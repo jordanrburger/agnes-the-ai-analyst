@@ -3021,6 +3021,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/google-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Google Chat Status
+         * @description Whether a service account key is stored and usable, and the service account's email. Never the key.
+         */
+        get: operations["google_chat_status_api_admin_google_chat_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/google-chat/bindings/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Forget Google Chat Binding
+         * @description Forget one person's Google Chat binding, so the next message looks them up in the Workspace directory again. Use it after their Workspace user changed.
+         */
+        delete: operations["forget_google_chat_binding_api_admin_google_chat_bindings__user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/google-chat/service-account-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Google Chat Key
+         * @description Store or rotate the Google Chat app's service account key (the JSON key file). Write-only; the next message uses it.
+         */
+        put: operations["set_google_chat_key_api_admin_google_chat_service_account_key_put"];
+        post?: never;
+        /**
+         * Delete Google Chat Key
+         * @description Clear the Google Chat service account key. Google Chat messages stop until a new key is stored.
+         */
+        delete: operations["delete_google_chat_key_api_admin_google_chat_service_account_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/google-chat/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Google Chat Test
+         * @description Send a test direct message to the calling admin in Google Chat and say what happened. `rebind` forgets your stored Google Chat binding first.
+         */
+        post: operations["send_google_chat_test_api_admin_google_chat_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/grants": {
         parameters: {
             query?: never;
@@ -26082,6 +26166,30 @@ export interface paths {
          * @description Choose which artifact comments email the caller: `all`, `mentions` or `none`. `none` also stops mention emails; Agnes notifications are unchanged.
          */
         put: operations["set_artifact_comment_emails_api_me_preferences_artifact_comment_emails_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/preferences/google-chat-notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Google Chat Notifications
+         * @description Whether Agnes may send the caller direct messages in Google Chat. On until they turn it off.
+         */
+        get: operations["get_google_chat_notifications_api_me_preferences_google_chat_notifications_get"];
+        /**
+         * Set Google Chat Notifications
+         * @description Turn Google Chat direct messages from Agnes on or off for the caller. Agnes notifications, email, Slack and Telegram are unchanged.
+         */
+        put: operations["set_google_chat_notifications_api_me_preferences_google_chat_notifications_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -60414,6 +60522,56 @@ export interface components {
             /** Matches Prefix */
             matches_prefix: boolean;
         };
+        /** GoogleChatKeyBody */
+        GoogleChatKeyBody: {
+            /** Value */
+            value: string;
+        };
+        /**
+         * GoogleChatNotifications
+         * @description Whether Agnes may send the caller direct messages in Google Chat. `true` until they turn it off.
+         */
+        GoogleChatNotifications: {
+            /** Google Chat Notifications */
+            google_chat_notifications: boolean;
+        };
+        /**
+         * GoogleChatStatus
+         * @description Whether Google Chat notifications can send. Never the key itself.
+         */
+        GoogleChatStatus: {
+            /** Client Email */
+            client_email?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Has Key */
+            has_key: boolean;
+            /** Usable */
+            usable: boolean;
+        };
+        /** GoogleChatTestBody */
+        GoogleChatTestBody: {
+            /**
+             * Rebind
+             * @default false
+             */
+            rebind: boolean;
+        };
+        /**
+         * GoogleChatTestResult
+         * @description The outcome of a test message to the calling admin: `status` is `sent`, `not_linked` or `failed`.
+         */
+        GoogleChatTestResult: {
+            /** Detail */
+            detail: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "sent" | "not_linked" | "failed";
+        };
         /** GoogleConfigBody */
         GoogleConfigBody: {
             /** Admin Group */
@@ -73166,6 +73324,8 @@ export interface components {
             /** Elevation Paused */
             elevation_paused: boolean;
             external_identity?: components["schemas"]["ProfileExternalIdentity"] | null;
+            /** Google Chat */
+            google_chat?: ("ready" | "not_configured" | "opted_out" | "not_reachable") | null;
             /** Google Group Prefix */
             google_group_prefix?: string | null;
             group_sync: components["schemas"]["ProfileGroupSync"];
@@ -95748,6 +95908,237 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    google_chat_status_api_admin_google_chat_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleChatStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forget_google_chat_binding_api_admin_google_chat_bindings__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_google_chat_key_api_admin_google_chat_service_account_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleChatKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleChatStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_google_chat_key_api_admin_google_chat_service_account_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_google_chat_test_api_admin_google_chat_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["GoogleChatTestBody"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleChatTestResult"];
                 };
             };
             /** @description Not authenticated */
@@ -144692,6 +145083,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactCommentEmails"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_google_chat_notifications_api_me_preferences_google_chat_notifications_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleChatNotifications"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_google_chat_notifications_api_me_preferences_google_chat_notifications_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleChatNotifications"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleChatNotifications"];
                 };
             };
             /** @description Not authenticated */

@@ -267,6 +267,33 @@ def test_a_public_link_open_stays_accessible_until_the_link_rotates(env, pg_engi
     assert item["accessible"] is False and "reader_url" not in item
 
 
+def test_a_password_gated_public_link_is_not_accessible(env, pg_engine):
+    pub = _create(env, instance_audience="shared")
+    _sql(
+        pg_engine,
+        "UPDATE artifacts SET visibility = 'public', password_hash = 'x' WHERE id = :id",
+        id=pub["id"],
+    )
+    _record(READER_ID, pub["id"], datetime.now(UTC), share=pub["share_id"])
+    [item] = _list(env, "reader")["items"]
+    assert item["accessible"] is False and "reader_url" not in item
+
+
+def test_the_list_prunes_by_the_retention_saved_now(env, pg_engine):
+    pub = _create(env)
+    _record(READER_ID, pub["id"], datetime.now(UTC) - timedelta(days=40))
+    _sql(
+        pg_engine,
+        "INSERT INTO user_preferences (user_id, recent_opens_retention_days) VALUES (:u, 60) "
+        "ON CONFLICT (user_id) DO UPDATE SET recent_opens_retention_days = 60",
+        u=READER_ID,
+    )
+    assert _repo().prune_user(READER_ID, 90) == 0
+    assert len(_rows(pg_engine, READER_ID)) == 1
+    _sql(pg_engine, "UPDATE user_preferences SET recent_opens_retention_days = 30 WHERE user_id = :u", u=READER_ID)
+    assert _repo().prune_user(READER_ID, 90) == 1
+
+
 def test_a_user_pat_reads_the_list_but_never_records(env, pg_engine):
     pub = _create(env)
     pat = _user_pat(READER_ID, "other@test.com")

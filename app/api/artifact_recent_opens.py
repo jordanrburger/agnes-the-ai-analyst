@@ -217,6 +217,7 @@ def _readable_rows(caller: _Caller, ids: list[str]) -> dict[str, dict]:
 def _public_link_rows(entries: list[dict]) -> dict[str, dict]:
     from app.artifacts.access import public_link_active
     from app.instance_config import artifacts_config
+    from src.artifacts.secrets import password_active
     from src.repositories import artifacts_repo
 
     if artifacts_config().get("external_access") == "deny":
@@ -231,7 +232,7 @@ def _public_link_rows(entries: list[dict]) -> dict[str, dict]:
             continue
         if str(artifact.get("share_id") or "") != str(wanted[artifact_id]):
             continue
-        if public_link_active(artifact):
+        if public_link_active(artifact) and not password_active(artifact):
             out[artifact_id] = artifact
     return out
 
@@ -324,7 +325,7 @@ def list_recent_artifacts(
     repo = _repo()
     days = recent_opens.effective_days(repo.user_retention_days(caller.user_id), recent_opens.server_retention_days())
     try:
-        repo.prune_user(caller.user_id, days)
+        repo.prune_user(caller.user_id, recent_opens.server_retention_days())
     except Exception as exc:
         log.warning("recently opened: pruning on read failed (%s)", type(exc).__name__)
     if caller.agent:

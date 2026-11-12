@@ -129,21 +129,24 @@ class ArtifactRecentOpensPgRepository:
                 {"uid": user_id, "days": effective},
             ).rowcount
 
-    def prune_user(self, user_id: str, days: int) -> int:
+    def prune_user(self, user_id: str, server_days: int) -> int:
+        effective = _EFFECTIVE_DAYS.format(
+            user_days="(SELECT q.recent_opens_retention_days FROM user_preferences q WHERE q.user_id = :uid)"
+        )
         with self._engine.begin() as conn:
             return conn.execute(
                 sa.text(
-                    """
+                    f"""
                     DELETE FROM artifact_recent_opens r
                      WHERE (r.user_id, r.artifact_id) IN (
                            SELECT o.user_id, o.artifact_id
                              FROM artifact_recent_opens o
                             WHERE o.user_id = :uid
-                              AND o.last_opened_at <= now() - make_interval(days => CAST(:days AS INTEGER))
+                              AND o.last_opened_at <= now() - make_interval(days => {effective})
                               FOR UPDATE SKIP LOCKED)
                     """
                 ),
-                {"uid": user_id, "days": days},
+                {"uid": user_id, "server": server_days},
             ).rowcount
 
     def page(
