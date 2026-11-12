@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { usePaneSectionTag, usePaneTitleTag } from './PaneHost'
 
 export interface RecordTitleProps {
@@ -25,15 +25,24 @@ export interface SectionTitleProps {
   variant?: 'lead'
   className?: string
   id?: string
+  ref?: Ref<HTMLHeadingElement>
+  tabIndex?: number
 }
 
-export function SectionTitle({ children, variant, className, id }: SectionTitleProps) {
+export function SectionTitle({
+  children,
+  variant,
+  className,
+  id,
+  ref,
+  tabIndex,
+}: SectionTitleProps) {
   const Tag = usePaneSectionTag()
   const classes = ['section-title', variant && `section-title--${variant}`, className]
     .filter(Boolean)
     .join(' ')
   return (
-    <Tag id={id} className={classes}>
+    <Tag id={id} ref={ref} tabIndex={tabIndex} className={classes}>
       {children}
     </Tag>
   )

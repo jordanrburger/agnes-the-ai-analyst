@@ -17,6 +17,6 @@
   `PageHeader`, `ActorHeader`, the Inbox pane and `DetailPage` use them. The
   paper and next-look theme sheets style bare `h1`–`h3` with zero specificity,
   so a component class always wins; the titles the themes used to restyle by
-  tag are now named in the theme sheets instead. `heading-guard.test.ts` stops
-  new routes and features from writing their own `h1` or `h2`. The rule is
+  tag are now named in the theme sheets instead. `scripts/verify_syncmap.py`
+  warns when a PR adds a raw `h1` or `h2` to a route or feature. The rule is
   under "Headings" in `web/src/patterns/README.md`.
