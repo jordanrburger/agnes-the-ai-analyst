@@ -3279,9 +3279,8 @@ def test_the_table_row_rule_joins_the_prompt_only_with_its_switch_and_a_row_quot
 
     off = fe.build_system_prompt(DEFAULT_EXTRACTION_PROMPT, ontology)
     on = fe.build_system_prompt(DEFAULT_EXTRACTION_PROMPT, ontology, table_relationships=True)
-    assert "deal_for: deal -> client" in off
     assert rule not in off
-    assert on.index(rule) < on.index("The ontology (authoritative")
+    assert on.index(rule) < on.index(ontology.strip())
     assert on.replace("\n\n" + rule, "", 1) == off
 
     text = "| Deal | Client |\n|---|---|\n| Northwind renewal | Contoso Ltd |\n"
