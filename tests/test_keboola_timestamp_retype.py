@@ -27,6 +27,7 @@ def _write(path, **columns):
         "2026-10-20T08:40:01Z",
         "Tue, 20 Oct 2026 08:40:01 Z",
         "Tue, 20 Oct 2026 08:40:01.000 Z",
+        "Tue, 20 Oct 2026 08:40:01.000000000 Z",
     ],
 )
 def test_storage_timestamp_text_loads_as_utc(tmp_path, text):

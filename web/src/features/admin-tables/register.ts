@@ -101,7 +101,7 @@ export const SOURCES: Record<RegisterSource, SourceSpec> = {
         value: 'direct',
         title: 'Direct extract (extension)',
         description:
-          'Supports incremental, partitioned and row filters. A plain full refresh reads through the DuckDB Keboola extension.',
+          'Supports incremental, partitioned and row filters. A plain full refresh reads through the DuckDB Keboola extension unless the Storage API export setting is on.',
       },
       {
         value: 'custom',
@@ -446,7 +446,7 @@ export async function registerPicked(
   }
 }
 
-function responseWarnings(body: unknown): string[] {
+export function responseWarnings(body: unknown): string[] {
   const warnings = (body as { warnings?: unknown } | null)?.warnings
   return Array.isArray(warnings) ? warnings.filter((w): w is string => typeof w === 'string') : []
 }

@@ -58,6 +58,7 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
     count: number
     text: string
     failed: boolean
+    warnings: string[]
   } | null>(null)
   const tables = useMemo(() => (token ? tablesClient(token) : null), [token, tablesClient])
   const unfinished = token === null ? admin.email !== '' || admin.password !== '' : !synced
@@ -128,6 +129,7 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
       text: failure
         ? `Registered ${tablesWord}. ${outcome.failed.length} could not be registered: ${errorText(failure.reason)} Browse again and pick them to retry, or continue and register them in Admin → Tables later.`
         : `Registered ${tablesWord}. The first sync starts in the next step.`,
+      warnings: outcome.warnings,
     })
     setBrowsing(false)
   }
@@ -206,7 +208,13 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
         lead="Browse your data source and register the tables you want. Use “Select all” for the fast path."
       >
         {registered ? (
-          <Note tone={registered.failed ? 'danger' : 'neutral'}>{registered.text}</Note>
+          <Note
+            tone={
+              registered.failed ? 'danger' : registered.warnings.length > 0 ? 'warn' : 'neutral'
+            }
+          >
+            {[registered.text, ...registered.warnings].join(' ')}
+          </Note>
         ) : verified ? (
           <Note tone="neutral">Connection verified!</Note>
         ) : null}

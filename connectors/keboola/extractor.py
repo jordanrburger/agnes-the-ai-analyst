@@ -5,6 +5,7 @@ import fcntl
 import logging
 import os
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -260,12 +261,12 @@ def _warn_on_coerced_nulls(src_parquet: Path, typed_parquet: str, cast_columns) 
 
 
 _TIMESTAMP_ZONE_GAP = r"\s+(Z|[+-][0-9]{2}(?::?[0-9]{2})?)\s*$"
-_UTC_HTTP_DATE_FORMATS = "['%a, %d %b %Y %H:%M:%SZ', '%a, %d %b %Y %H:%M:%S.%fZ']"
+_UTC_HTTP_DATE_FORMATS = "['%a, %d %b %Y %H:%M:%SZ', '%a, %d %b %Y %H:%M:%S.%fZ', '%a, %d %b %Y %H:%M:%S.%nZ']"
 
 
 def _timestamp_cast_sql(quoted_column: str, target) -> str:
     normalised = f"regexp_replace(trim({quoted_column}), '{_TIMESTAMP_ZONE_GAP}', '\\1')"
-    http_date = f"TRY_STRPTIME({normalised}, {_UTC_HTTP_DATE_FORMATS})"
+    http_date = f"TRY_CAST(TRY_STRPTIME({normalised}, {_UTC_HTTP_DATE_FORMATS}) AS TIMESTAMP)"
     if target.tz:
         return f"COALESCE(TRY_CAST({normalised} AS TIMESTAMPTZ), TRY_CAST({http_date} AS TIMESTAMPTZ))"
     return (
@@ -483,6 +484,22 @@ def _retype_best_effort(tmp_parquet: Path, storage_client, full_table_id: str) -
             )
 
 
+def _count_and_hash_parquet(path: Path) -> tuple[int, str, int]:
+    import hashlib
+
+    safe_path = str(path).replace("'", "''")
+    cnt_conn = _open_consolidation_conn()
+    try:
+        row_count = cnt_conn.execute(f"SELECT COUNT(*) FROM read_parquet('{safe_path}')").fetchone()[0]
+    finally:
+        cnt_conn.close()
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(8192), b""):
+            h.update(chunk)
+    return row_count, h.hexdigest(), path.stat().st_size
+
+
 def materialize_query(
     table_id: str,
     *,
@@ -527,7 +544,6 @@ def materialize_query(
         BQ branch returns, so ``app/api/sync.py:_run_materialized_pass``
         downstream code stays uniform.
     """
-    import hashlib
     import json
     import re
 
@@ -863,22 +879,12 @@ def materialize_query(
     # Row count from the parquet, not from `stats["rows"]` — Storage API
     # sometimes omits totalRowsCount on small results, and the parquet is
     # the authoritative count we'll be serving downstream anyway.
-    safe_tmp = str(tmp_parquet).replace("'", "''")
-    cnt_conn = _open_consolidation_conn()
     try:
-        row_count = cnt_conn.execute(f"SELECT COUNT(*) FROM read_parquet('{safe_tmp}')").fetchone()[0]
-    finally:
-        cnt_conn.close()
-
-    # Streaming MD5 — bounded memory regardless of parquet size.
-    h = hashlib.md5()
-    with open(tmp_parquet, "rb") as f:
-        for chunk in iter(lambda: f.read(8192), b""):
-            h.update(chunk)
-    md5 = h.hexdigest()
-    size = tmp_parquet.stat().st_size
-
-    atomic_publish_finalize(tmp_parquet, parquet_path)
+        row_count, md5, size = _count_and_hash_parquet(tmp_parquet)
+        atomic_publish_finalize(tmp_parquet, parquet_path)
+    except BaseException:
+        tmp_parquet.unlink(missing_ok=True)
+        raise
 
     if row_count == 0:
         logger.warning(
@@ -1429,9 +1435,19 @@ def _run_locked(
 
     try:
         # Try DuckDB Keboola extension
-        use_extension = _try_attach_extension(conn, keboola_url, keboola_token)
+        extension_attempted = not export_full_refresh or any(tc.get("query_mode") == "remote" for tc in table_configs)
+        use_extension = extension_attempted and _try_attach_extension(conn, keboola_url, keboola_token)
         if use_extension:
             attached_aliases.append(_KBC_GLOBAL_ALIAS)
+
+        def ensure_extension() -> bool:
+            nonlocal use_extension, extension_attempted
+            if not extension_attempted:
+                extension_attempted = True
+                use_extension = _try_attach_extension(conn, keboola_url, keboola_token)
+                if use_extension:
+                    attached_aliases.append(_KBC_GLOBAL_ALIAS)
+            return use_extension
 
         if merge:
             # Merge mode: keep foreign `_meta` rows (previous credential
@@ -1704,7 +1720,7 @@ def _run_locked(
                         keboola_url,
                         keboola_token,
                         where_filters=resolved_filters,
-                        extension_available=use_extension,
+                        ensure_extension=ensure_extension,
                     )
                 elif resolved_filters:
                     extracted_via = "legacy Storage API"
@@ -1974,13 +1990,13 @@ def _extract_full_refresh_via_export(
     keboola_token: str,
     *,
     where_filters: list[dict[str, Any]] | None,
-    extension_available: bool,
+    ensure_extension: Callable[[], bool],
 ) -> str:
     try:
         _extract_via_storage_export(tc, pq_path, keboola_url, keboola_token, where_filters=where_filters)
         return "Storage API export"
     except Exception as export_err:
-        if where_filters or not extension_available:
+        if where_filters or not ensure_extension():
             raise
         logger.warning(
             "Keboola Storage API export failed for %s (%s); falling back to the extension",
