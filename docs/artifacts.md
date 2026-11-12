@@ -654,10 +654,10 @@ resolved instant with its zone. A full ISO time with an offset is sent as given.
 alone is refused. `share`, `show` and `settings` print the ends ("ends 2026-12-31
 00:00 CET", "ended on ...") and `--json` carries them.
 An end-only `--group everyone` (no `--level`; MCP `group_id="everyone"` without
-`level`) never adds an Everyone share: it ends the Everyone access the artifact
-has, through the artifact settings when only the Everyone audience is on, through
-the share when an Everyone share is on (one stored end covers both), and is
-refused when neither is. Without a level, MCP also accepts a group already on the
+`level`) never adds an Everyone share: it writes the one stored Everyone end,
+which covers the Everyone audience and an Everyone share alike, in a single
+sharing write that leaves groups and roles alone (people named in the same
+command go in that write too), and is refused when the artifact has neither. Without a level, MCP also accepts a group already on the
 artifact that the caller cannot share into, so its end can be shortened; the
 server refuses a later end for such a group. The chat's Undo on an
 `artifact_share` change carries each target's end before and after and puts the

@@ -1877,13 +1877,13 @@ def share(
         audience = state.get("audience")
         typer.echo(f"visibility={state.get('visibility')}")
         everyone_end = group_ends.get("everyone") or {}
-        if everyone_end.get("ended"):
-            ended_on = access_end.stamp_label(everyone_end.get("ends_at"), True).removeprefix("ended on ")
-            typer.echo(f"The Everyone access ended on {ended_on}.")
-        elif audience == "everyone":
+        if audience == "everyone" and not everyone_end.get("ended"):
             typer.echo("Every signed-in user can open this artifact.")
         elif audience == "public_link":
             typer.echo("Anyone with the link can open this artifact (see its password and external-access settings).")
+        if everyone_end.get("ended"):
+            ended_on = access_end.stamp_label(everyone_end.get("ends_at"), True).removeprefix("ended on ")
+            typer.echo(f"The Everyone access ended on {ended_on}.")
         if not group_ids and not people and audience is None:
             typer.echo(
                 "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level reader"
@@ -1925,12 +1925,14 @@ def share(
         _fail(resp, ref=artifact_id)
     state = resp.json()
 
-    if group == "everyone" and stored is None and "everyone" not in (state.get("group_ids") or []):
-        _end_everyone_audience(artifact_id, end_iso, bool(user_op), as_json)
-        return
+    everyone_end_only = group == "everyone" and stored is None
+    if everyone_end_only and "everyone" not in (state.get("group_ids") or []):
+        _require_everyone_audience(artifact_id)
 
     body: dict[str, Any] = {}
-    if group_op:
+    if everyone_end_only:
+        body["group_ends_at"] = {"everyone": end_iso}
+    elif group_op:
         group_ids = set(state.get("group_ids") or [])
         levels = dict(state.get("levels") or {})
         if remove is not None:
@@ -2006,7 +2008,7 @@ def _detail_code(resp) -> str | None:
     return detail if isinstance(detail, str) else None
 
 
-def _end_everyone_audience(artifact_id: str, end_iso: str | None, with_people: bool, as_json: bool) -> None:
+def _require_everyone_audience(artifact_id: str) -> None:
     resp = api_get(f"{_BASE}/{artifact_id}")
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
@@ -2017,18 +2019,6 @@ def _end_everyone_audience(artifact_id: str, end_iso: str | None, with_people: b
             err=True,
         )
         raise typer.Exit(2)
-    if with_people:
-        typer.echo("Set the Everyone end on its own; run the command again for --user or --remove-user.", err=True)
-        raise typer.Exit(2)
-    resp = api_patch(f"{_BASE}/{artifact_id}", json={"everyone_ends_at": end_iso})
-    if resp.status_code != 200:
-        _fail(resp, ref=artifact_id)
-    row = resp.json()
-    if as_json:
-        typer.echo(json.dumps(row, indent=2, default=str))
-        return
-    label = access_end.stamp_label(row.get("everyone_ends_at"), row.get("everyone_ended"))
-    typer.echo(f"Everyone audience {label}" if label else "Everyone audience has no end date.")
 
 
 def _echo_access_ends(row: dict) -> None:

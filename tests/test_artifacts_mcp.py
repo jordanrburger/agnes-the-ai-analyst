@@ -195,17 +195,21 @@ class TestArtifactShareTool:
                 side_effect=[
                     _mock_resp({}, status=404),
                     _mock_resp(groups),
-                    _mock_resp(column_only),
+                    _mock_resp({**column_only, "share_generation": 2}),
                     _mock_resp(row),
-                    _mock_resp(after),
                 ]
             )
             client.put = AsyncMock(return_value=_mock_resp(after))
-            client.patch = AsyncMock(return_value=_mock_resp(row))
-            result = _run(mod.artifact_share("pub1", "everyone", ends_at="2026-12-31T00:00:00+01:00"))
-            client.put.assert_not_called()
-            assert client.patch.call_args[0][0].endswith("/api/artifacts/pub1")
-            assert client.patch.call_args[1]["json"] == {"everyone_ends_at": "2026-12-31T00:00:00+01:00"}
+            client.patch = AsyncMock()
+            result = _run(
+                mod.artifact_share("pub1", "everyone", users=["a@x.com"], ends_at="2026-12-31T00:00:00+01:00")
+            )
+            client.patch.assert_not_called()
+            assert client.put.call_args[1]["json"] == {
+                "group_ends_at": {"everyone": "2026-12-31T00:00:00+01:00"},
+                "users": [{"email": "a@x.com", "level": "read", "ends_at": "2026-12-31T00:00:00+01:00"}],
+                "expected_share_generation": 2,
+            }
             assert result["undo"]["groups"] == [
                 {
                     "id": "everyone",
@@ -222,11 +226,7 @@ class TestArtifactShareTool:
             client.patch = AsyncMock()
             _run(mod.artifact_share("pub1", "everyone", ends_at="none"))
             client.patch.assert_not_called()
-            assert client.put.call_args[1]["json"] == {
-                "group_ids": ["everyone"],
-                "levels": {},
-                "group_ends_at": {"everyone": None},
-            }
+            assert client.put.call_args[1]["json"] == {"group_ends_at": {"everyone": None}}
 
             neither = {**column_only, "audience": None}
             client.get = AsyncMock(

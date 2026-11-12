@@ -150,26 +150,57 @@ NO_EVERYONE_COLUMN = {"visibility": "instance", "instance_audience": "shared"}
 BARE_STATE = {"visibility": "instance", "audience": None, "group_ids": [], "levels": {}, "users": [], "group_ends": {}}
 
 
-def test_share_everyone_end_on_the_audience_column_patches_and_creates_no_grant(monkeypatch):
+def test_share_everyone_end_on_the_audience_column_writes_only_the_end(monkeypatch):
     calls = _everyone_api(monkeypatch, {**BARE_STATE, "audience": "everyone"}, EVERYONE_COLUMN)
     result = CliRunner().invoke(
         app, ["artifact", "share", "art1", "--group", "everyone", "--ends", "2026-12-30T23:00:00+00:00"]
     )
     assert result.exit_code == 0, result.output
-    assert calls == [("patch", "/api/artifacts/art1", {"everyone_ends_at": "2026-12-30T23:00:00+00:00"})]
+    assert calls == [
+        ("put", "/api/sharing/artifact/art1", {"group_ends_at": {"everyone": "2026-12-30T23:00:00+00:00"}})
+    ]
+
+
+def test_share_everyone_and_a_person_end_in_one_sharing_write(monkeypatch):
+    state = {**BARE_STATE, "audience": "everyone", "share_generation": 3}
+    calls = _everyone_api(monkeypatch, state, EVERYONE_COLUMN)
+    result = CliRunner().invoke(
+        app,
+        ["artifact", "share", "art1", "--group", "everyone", "--user", "ann@x.com", "--no-end"],
+    )
+    assert result.exit_code == 0, result.output
+    assert calls == [
+        (
+            "put",
+            "/api/sharing/artifact/art1",
+            {
+                "group_ends_at": {"everyone": None},
+                "users": [{"email": "ann@x.com", "level": "read", "ends_at": None}],
+                "expected_share_generation": 3,
+            },
+        )
+    ]
+
+
+def test_share_show_keeps_the_public_link_notice_beside_an_ended_everyone_share(monkeypatch):
+    state = {
+        **BARE_STATE,
+        "visibility": "public",
+        "audience": "public_link",
+        "group_ends": {"everyone": {"ends_at": "2026-01-02T00:00:00+00:00", "ended": True}},
+    }
+    _everyone_api(monkeypatch, state, {"visibility": "public"})
+    result = CliRunner().invoke(app, ["artifact", "share", "art1"])
+    assert result.exit_code == 0, result.output
+    assert "Anyone with the link can open this artifact" in result.output
+    assert "The Everyone access ended on 2026-01-0" in result.output
 
 
 def test_share_everyone_no_end_on_the_grant_keeps_the_grant_as_is(monkeypatch):
     calls = _everyone_api(monkeypatch, {**BARE_STATE, "group_ids": ["everyone"]}, NO_EVERYONE_COLUMN)
     result = CliRunner().invoke(app, ["artifact", "share", "art1", "--group", "everyone", "--no-end"])
     assert result.exit_code == 0, result.output
-    assert calls == [
-        (
-            "put",
-            "/api/sharing/artifact/art1",
-            {"group_ids": ["everyone"], "levels": {}, "group_ends_at": {"everyone": None}},
-        )
-    ]
+    assert calls == [("put", "/api/sharing/artifact/art1", {"group_ends_at": {"everyone": None}})]
 
 
 def test_share_everyone_end_without_everyone_access_is_refused(monkeypatch):

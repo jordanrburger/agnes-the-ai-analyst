@@ -15017,24 +15017,10 @@ def register_foundation_tools(
                         "this artifact has no Everyone access to end: neither the Everyone audience nor an "
                         "Everyone share is on it"
                     )
-                if users:
-                    raise ValueError("the Everyone audience end is set on its own: call again for the people in users")
-                pr = await c.patch(
-                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}",
-                    json={"everyone_ends_at": end_value},
-                    headers=headers_fn(),
-                    timeout=30,
-                )
-                _raise_for_status_with_detail(pr)
-                ar = await c.get(
-                    f"{base_url}/api/sharing/artifact/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
-                )
-                _raise_for_status_with_detail(ar)
-                return _with_share_undo(
-                    artifact_id, state, ar.json(), resolved_group, None, available, with_everyone=True
-                )
             body: dict[str, Any] = {}
-            if resolved_group is not None:
+            if end_only and resolved_group == "everyone":
+                body["group_ends_at"] = {"everyone": end_value}
+            elif resolved_group is not None:
                 group_ids = list(dict.fromkeys([*(state.get("group_ids") or []), resolved_group]))
                 levels = dict(state.get("levels") or {})
                 if stored == "read":
