@@ -66,13 +66,14 @@ from src.artifacts.transfer import MAX_HTML_BYTES_CEILING
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.disk_guard_config import (
     CHECKS as DISK_GUARD_CHECKS,
+)
+from src.disk_guard_config import (
     DEFAULT_ALERT_REMINDER_HOURS,
     DEFAULT_FLOOR_GIB,
     DEFAULT_FLOOR_PCT,
     DEFAULT_MAX_WAIT_MINUTES,
     DEFAULT_TRANSIENT_BACKOFF_MINUTES,
 )
-from src.sharepoint_access.graph_aggregate import MAX_CONCURRENT_DEFAULT
 from src.graph_read_bounds import (
     LIBRARY_READ_TIMEOUT_S_DEFAULT,
     LibraryReadTimeoutMisconfigured,
@@ -112,6 +113,7 @@ from src.scheduler import (
     parse_duration_minutes,
     refresh_mode_for_row,
 )
+from src.sharepoint_access.graph_aggregate import MAX_CONCURRENT_DEFAULT
 from src.source_access.refusals import refuse_unsupported_bigquery_path
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_guardrails import review_marker
@@ -2003,7 +2005,7 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
         )
 
 
-_CLOSED_SCHEMA_SECTIONS: tuple[str, ...] = ("memory", "acl_sync")
+_CLOSED_SCHEMA_SECTIONS: tuple[str, ...] = ("memory", "acl_sync", "mcp", "voice", "access_policies", "features")
 _MAX_SETTING_STRING_CHARS = 500_000
 _MAX_SETTING_NESTING = 12
 
@@ -2174,14 +2176,61 @@ def _validate_select_switches_in_patch(sections: dict[str, dict[str, Any]]) -> N
             )
 
 
-def _validate_closed_sections_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+def _validate_memory_auto_audience_hints_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import MEMORY_AUTO_AUDIENCE_HINTS
+
+    hints = sections.get("corporate_memory_v2", {}).get("auto_audience_hints")
+    if hints is None:
+        return
+    if not isinstance(hints, list) or any(
+        not isinstance(hint, str) or hint not in MEMORY_AUTO_AUDIENCE_HINTS for hint in hints
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "corporate_memory_v2.auto_audience_hints must be a list containing only "
+                f"{', '.join(MEMORY_AUTO_AUDIENCE_HINTS)}, got {hints!r}"
+            ),
+        )
+
+
+def _closed_section_keys(section: str) -> set[str]:
     from app.switches import SWITCHES
 
+    return set(_KNOWN_FIELDS[section]) | {s.config_keys[1] for s in SWITCHES if s.config_keys[0] == section}
+
+
+def _hide_unknown_closed_keys(sections: dict[str, Any]) -> list[str]:
+    hidden: list[str] = []
     for section in _CLOSED_SCHEMA_SECTIONS:
         patch = sections.get(section)
         if not isinstance(patch, dict):
             continue
-        allowed = set(_KNOWN_FIELDS[section]) | {s.config_keys[1] for s in SWITCHES if s.config_keys[0] == section}
+        allowed = _closed_section_keys(section)
+        for key in [key for key in patch if key not in allowed]:
+            patch.pop(key)
+            hidden.append(f"{section}.{key}")
+    return sorted(hidden)
+
+
+def _hide_invalid_stored_values(sections: dict[str, Any]) -> list[str]:
+    patch = sections.get("corporate_memory_v2")
+    if not isinstance(patch, dict):
+        return []
+    try:
+        _validate_memory_auto_audience_hints_in_patch({"corporate_memory_v2": patch})
+    except HTTPException:
+        patch.pop("auto_audience_hints")
+        return ["corporate_memory_v2.auto_audience_hints"]
+    return []
+
+
+def _validate_closed_sections_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    for section in _CLOSED_SCHEMA_SECTIONS:
+        patch = sections.get(section)
+        if not isinstance(patch, dict):
+            continue
+        allowed = _closed_section_keys(section)
         unknown = sorted(key for key, value in patch.items() if key not in allowed and value is not None)
         if unknown:
             raise HTTPException(
@@ -8577,8 +8626,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": ["org-wide"],
             "hint": (
                 "Under auto: which audience hints a create or update may carry and still apply without a person. "
-                "org-wide (default) and team; personal never applies automatically and an unknown value is "
-                "ignored. An empty list, or one with no known value, means org-wide only. The hint never changes "
+                "Only org-wide (default) and team can be saved; personal never applies automatically. "
+                "An unknown value in an instance.yaml list is ignored; an empty list, or an instance.yaml list "
+                "with no known value, means org-wide only. The hint never changes "
                 "the proposal's scope. Read on every call."
             ),
         },
@@ -13389,18 +13439,25 @@ async def get_server_config_overlay(
     prompt-injected chat session, not an agent affordance.
     """
     raw = _load_raw_overlay()
+    projected = {
+        section: _project_partial_section(section, raw[section])
+        for section in _EDITABLE_SECTIONS
+        if isinstance(raw.get(section), dict)
+    }
+    hidden_retired_keys = _hide_retired_keys(projected)
+    hidden_unknown_keys = _hide_unknown_closed_keys(projected)
+    hidden_invalid_keys = _hide_invalid_stored_values(projected)
     omitted: list[str] = []
     sections = {
         section: _export_scrub(
-            _project_partial_section(section, raw[section]),
+            patch,
             free_form=section in _FREE_FORM_EXPORT_SECTIONS,
             path=section,
             omitted=omitted,
         )
-        for section in _EDITABLE_SECTIONS
-        if isinstance(raw.get(section), dict) and _project_partial_section(section, raw[section])
+        for section, patch in projected.items()
+        if patch
     }
-    hidden_retired_keys = _hide_retired_keys(sections)
     sections = {section: patch for section, patch in sections.items() if patch}
     log_safe(
         user_id=user.get("id"),
@@ -13414,6 +13471,8 @@ async def get_server_config_overlay(
         "omitted_keys": sorted(omitted),
         "retired_keys": sorted(".".join(path) for path in _RETIRED_CONFIG_KEYS),
         "hidden_retired_keys": hidden_retired_keys,
+        "hidden_unknown_keys": hidden_unknown_keys,
+        "hidden_invalid_keys": hidden_invalid_keys,
     }
 
 
@@ -13799,6 +13858,7 @@ def update_server_config(
     _validate_retired_keys_in_patch(request.sections)
     _validate_closed_sections_in_patch(request.sections)
     _validate_select_switches_in_patch(request.sections)
+    _validate_memory_auto_audience_hints_in_patch(request.sections)
 
     # A `${VAR}` the overlay loader would keep verbatim is refused here, so the
     # editor never stores a reference that silently does nothing.
