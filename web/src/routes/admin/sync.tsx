@@ -46,6 +46,18 @@ function AdminSyncRoute() {
             Registration lives at <AppLink href="/admin/tables">Tables</AppLink>.
           </>
         ),
+        secondaryAction:
+          cancelEnabled && liveJob ? (
+            <CancelSyncAction job={liveJob} cancelling={cancelling} onCancel={cancel} />
+          ) : undefined,
+        primaryAction: (
+          <TriggerSyncButton
+            triggering={triggering}
+            onTrigger={() => {
+              if (!triggering) void trigger()
+            }}
+          />
+        ),
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/sync')} />}
       notice={
@@ -60,19 +72,6 @@ function AdminSyncRoute() {
       sections={
         <IndexSection
           title="Tables"
-          actions={
-            <>
-              {cancelEnabled && liveJob && (
-                <CancelSyncAction job={liveJob} cancelling={cancelling} onCancel={cancel} />
-              )}
-              <TriggerSyncButton
-                triggering={triggering}
-                onTrigger={() => {
-                  if (!triggering) void trigger()
-                }}
-              />
-            </>
-          }
           query={{ data: rows, isPending, isError, error }}
           toolbarLabel="Search tables"
           search={{
