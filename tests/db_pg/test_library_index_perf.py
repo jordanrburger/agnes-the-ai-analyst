@@ -738,3 +738,65 @@ def test_library_facets_typeahead_is_bounded_and_rbac_scoped(tmp_path, monkeypat
     analyst_values = resp_analyst.json()["values"]
     assert analyst_values
     assert all(int(v["label"].rsplit("-", 1)[1]) % N_FACET_COLLECTIONS < N_ANALYST_COLLECTIONS for v in analyst_values)
+
+
+def test_named_marketplace_skips_unrelated_library_reads(tmp_path, monkeypatch, pg_engine):
+    from app.auth.jwt import create_access_token
+    from src.db_pg import get_engine
+    from src.repositories import store_entities_repo
+
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "true")
+    collection = client.post(
+        "/api/collections",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"name": "Unrelated collection"},
+    )
+    assert collection.status_code == 201, collection.text
+    entities = store_entities_repo()
+    for entity_id, visibility in (("public-skill", "approved"), ("private-skill", "pending")):
+        entities.create(
+            id=entity_id,
+            owner_user_id="admin1",
+            owner_username="admin",
+            type="skill",
+            name=entity_id,
+            description="Performance regression fixture",
+            category=None,
+            version="v1",
+            visibility_status=visibility,
+        )
+    headers = {"Authorization": f"Bearer {create_access_token('analyst1', 'analyst@test.com')}"}
+    statements = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement.lower())
+
+    engine = get_engine()
+    sa.event.listen(engine, "before_cursor_execute", capture)
+    try:
+        response = client.get(LIBRARY_PAGE_API, params={"destination": "marketplace"}, headers=headers)
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", capture)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    rows = _page_rows(response)
+    assert {row["id"] for row in rows} == {"public-skill"}
+    assert body["counts"]["capabilities"] == len(rows)
+    assert body["definitions"] is None
+    assert body["load_errors"] == []
+    assert any("from store_entities" in statement for statement in statements)
+    assert not [
+        statement
+        for statement in statements
+        if any(
+            f"from {table}" in statement
+            for table in ("file_corpora", "corpus_files", "memory_domains", "data_packages", "metric_definitions")
+        )
+    ]
+    global_response = client.get("/api/library", headers=headers)
+    assert global_response.status_code == 200, global_response.text
+    global_rows = [
+        row for tab in global_response.json()["tabs"] for section in tab["sections"] for row in section["rows"]
+    ]
+    assert {row["id"] for row in global_rows if row["kind"] == "skill"} == {"public-skill"}

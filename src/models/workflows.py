@@ -809,6 +809,25 @@ class WorkflowJobGrant(Base):
     )
 
 
+class WorkflowJobLink(Base):
+    __tablename__ = "workflow_job_links"
+    __table_args__ = (UniqueConstraint("job_run_id", name="uq_workflow_job_links_job_run"),)
+
+    root_run_id: Mapped[str] = mapped_column(
+        String, ForeignKey("workflow_runs.id", ondelete="CASCADE"), primary_key=True
+    )
+    invocation_key: Mapped[str] = mapped_column(String, primary_key=True)
+    job_run_id: Mapped[str] = mapped_column(String, nullable=False)
+    artifact_id: Mapped[str] = mapped_column(String, nullable=False)
+    app_id: Mapped[str] = mapped_column(String, nullable=False)
+    app_slug: Mapped[str] = mapped_column(String, nullable=False)
+    job_name: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class WorkflowTriggerDelivery(Base):
     __tablename__ = "workflow_trigger_deliveries"
 

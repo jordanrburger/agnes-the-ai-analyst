@@ -111,6 +111,7 @@ interface MetricRow {
   name: string
   display_name?: string | null
   description?: string | null
+  description_text?: string | null
   unit?: string | null
   grain?: string | null
   table_name?: string | null
@@ -218,7 +219,7 @@ function metricRow(m: MetricRow, governance: boolean): DefinitionRow {
     kind: 'metric',
     id: m.id,
     name,
-    summary: (m.description ?? '').trim(),
+    summary: (m.description_text ?? m.description ?? '').trim(),
     status: reviewStatus(review),
     review,
     owner: personName(m.approval?.owner),
@@ -335,7 +336,9 @@ export async function loadDefinitions(
 ): Promise<DefinitionsLoad> {
   const metrics = unwrap(
     api.GET('/api/metrics', {
-      params: { query: on.certified_queries ? { include: 'approval' } : {} },
+      params: {
+        query: { view: 'summary', ...(on.certified_queries ? { include: 'approval' } : {}) },
+      },
     }),
   ).then((body) =>
     ((body as { metrics?: MetricRow[] }).metrics ?? []).map((m) =>

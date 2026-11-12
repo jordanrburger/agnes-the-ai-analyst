@@ -4,12 +4,14 @@ import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from src.workflows import contracts as contract_registry
 from src.workflows.actions.errors import ActionBlocked, ActionRefused
 from src.workflows.canonical import canonical_json
 from src.workflows.engine.executors import EffectPlan, StepContext
+from src.workflows.engine.status import deadline_after
 
 BINDING_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
 
@@ -261,3 +263,20 @@ def build_plan(
         evidence=evidence_for(ctx, contract, content, destination),
         policy=approval_policy_descriptor(ctx.body.get("approval"), in_rework_branch(ctx.branch)),
     )
+
+
+def remaining_seconds(ctx: StepContext) -> int | None:
+    from src.repositories import workflow_engine_repo
+    from src.workflows.actions import disclosure
+
+    now = datetime.now(UTC)
+    limits: list[float] = []
+    if ctx.deadline_at is not None:
+        limits.append((ctx.deadline_at - now).total_seconds())
+    definition, _ = disclosure.pinned_definition(ctx)
+    minutes = (definition.get("budget") or {}).get("minutes")
+    root = workflow_engine_repo().get_run(ctx.root_run_id)
+    run_deadline = deadline_after((root or {}).get("started_at"), minutes)
+    if run_deadline is not None:
+        limits.append((run_deadline - now).total_seconds())
+    return int(min(limits)) if limits else None
