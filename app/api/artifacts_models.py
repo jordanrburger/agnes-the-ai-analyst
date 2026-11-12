@@ -1290,6 +1290,10 @@ class DesignSystemVersionCreated(_Out):
     warnings: list[dict[str, str]]
 
 
+class DesignSystemCreated(DesignSystemOut):
+    version: DesignSystemVersionCreated | None = None
+
+
 class ArtifactLinkItem(_Out):
     id: str
     title: str

@@ -11103,12 +11103,16 @@ def register_foundation_tools(
         """Make your own copy of an agent you can use, including one shared with you.
 
         The copy is named "<name> (copy)" and keeps the role, instructions, tone,
-        greeting and model. Attached data, memory domains, plugins and connections
+        greeting and model, and the ``plugins_mode``, ``connections_mode``,
+        ``tables_mode`` and ``memory_mode`` of the source: an ``all`` mode on the
+        copy reaches what you can reach yourself. Attached data, memory domains,
+        plugins and connections
         are copied only where you have access yourself; the rest are left out and
         counted in ``dropped_items`` and by kind in ``dropped`` (never by name).
         Schedules, sharing, tokens, memories and sign-in modes are never copied. The default agent cannot be duplicated
         (``default_agent_not_duplicable``). Only a person can duplicate: an agent run is refused
-        (``person_credential_required``).
+        (``person_credential_required``). The connector cannot copy an agent with an ``all``
+        mode (``full_surface_credential_required``); use the web UI for that.
 
         Args:
             agent_id: The agent's id (from ``agent_list``).
@@ -19038,8 +19042,10 @@ def register_foundation_tools(
         Without ``bundle`` it is empty (nothing renders against it until a
         version exists — add one with ``design_system_version_add``). With
         ``bundle`` it is created and the bundle becomes version 1, like
-        ``agnes design-system register``; when the bundle is refused, the
-        design system is deleted again and the slug stays free.
+        ``agnes design-system register``; on current servers a refused bundle
+        or failed write leaves no empty design system holding the slug. An
+        older server uses a separate version upload; if it fails, inspect the
+        design system with ``design_system_get`` before retrying.
 
         Args:
             slug:        Lower-case letters, digits and hyphens (2-40 characters).
@@ -19054,21 +19060,15 @@ def register_foundation_tools(
         meta: dict[str, Any] = {"slug": slug, "name": name}
         if description is not None:
             meta["description"] = description
+        if bundle is not None:
+            meta["bundle"] = bundle
         created = await _artifact_call("post", "/api/design-systems", json=meta)
-        if bundle is None:
-            return created
-        created_path = f"/api/design-systems/{_path_segment(created['id'])}"
-        try:
-            version = await _artifact_call("post", f"{created_path}/versions", json={"bundle": bundle})
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code >= 500:
-                raise
-            try:
-                await _artifact_call("delete", created_path)
-            except httpx.HTTPError:
-                logger.warning("design_system_create could not remove %s after its bundle failed", created["id"])
-            raise
-        return {**created, "version": version}
+        if bundle is not None and created.get("version") is None:
+            version = await _artifact_call(
+                "post", f"/api/design-systems/{_path_segment(created['id'])}/versions", json={"bundle": bundle}
+            )
+            return {**created, "version": version}
+        return created
 
     @tool(read_only=False, title="Add Design System Version")
     async def design_system_version_add(ref: str, bundle: dict) -> dict:

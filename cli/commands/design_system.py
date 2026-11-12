@@ -192,26 +192,13 @@ def _report_unsettled(ds: dict) -> None:
     )
 
 
-def _discard_unversioned(ds: dict) -> None:
-    try:
-        removed = api_delete(f"{_BASE}/{ds['id']}").status_code == 204
-    except AgnesTransportError:
-        removed = False
-    if removed:
-        typer.echo(f"Nothing registered: removed {ds['id']} (slug={ds['slug']}) again.", err=True)
-    else:
-        typer.echo(
-            f"Could not remove {ds['id']} (slug={ds['slug']}), which has no version; "
-            f"delete it with: agnes design-system delete {ds['slug']}",
-            err=True,
-        )
-
-
 @design_system_app.command("register")
 def register(file: Path = typer.Argument(..., exists=True, dir_okay=False, help="starter bundle JSON")):
-    """Register a new design system from a starter file (`{slug, name, description?, bundle}`).
+    """Register a new design system from a starter file.
 
-    A refused bundle registers nothing: the design system created for it is deleted again.
+    The file contains slug, name, optional description and bundle. Creation and
+    the first version are atomic on current servers. Older servers use two calls;
+    if the upload fails, check the design system before retrying.
     """
     doc = _load_json(file)
     bundle = doc.get("bundle")
@@ -221,22 +208,21 @@ def register(file: Path = typer.Argument(..., exists=True, dir_okay=False, help=
     meta = {"slug": doc.get("slug"), "name": doc.get("name")}
     if doc.get("description") is not None:
         meta["description"] = doc["description"]
-    resp = api_post(_BASE, json=meta)
+    resp = api_post(_BASE, json={**meta, "bundle": bundle})
     if resp.status_code != 201:
         _fail(resp)
     ds = resp.json()
-    try:
-        resp = api_post(f"{_BASE}/{ds['id']}/versions", json={"bundle": bundle})
-    except AgnesTransportError:
-        _report_unsettled(ds)
-        raise
-    if resp.status_code != 201:
-        if resp.status_code < 500:
-            _discard_unversioned(ds)
-        else:
+    version = ds.get("version")
+    if version is None:
+        try:
+            resp = api_post(f"{_BASE}/{ds['id']}/versions", json={"bundle": bundle})
+        except AgnesTransportError:
             _report_unsettled(ds)
-        _fail(resp)
-    version = resp.json()
+            raise
+        if resp.status_code != 201:
+            _report_unsettled(ds)
+            _fail(resp)
+        version = resp.json()
     typer.echo(f"registered {ds['id']} (slug={ds['slug']}) — v{version.get('number')}")
     for warning in version.get("warnings") or []:
         typer.echo(f"  warning: {warning}")

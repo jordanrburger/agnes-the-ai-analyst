@@ -127,6 +127,14 @@ prefer to start from scratch. A design system's short name for links uses
 lower-case letters, digits and hyphens; `resolve` is reserved and refused,
 whether you create a design system or fork one.
 
+For agents and CLI users, `agnes design-system register <starter.json>` and
+`design_system_create` with a bundle create the design system and its first
+version together. A refused bundle or failed storage write leaves no empty
+design system holding the short name. Against an older server, the CLI and
+MCP tool use two calls instead; if the upload fails, inspect it with
+`agnes design-system show <slug>` before retrying. Upgrade the server for
+atomic registration.
+
 ### Embedding a video, a design or a Google file
 
 Where your administrator has turned on embeds, an HTML page can show a video,

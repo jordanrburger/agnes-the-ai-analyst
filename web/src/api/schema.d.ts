@@ -32345,11 +32345,15 @@ export interface paths {
          * @description Make your own copy of an agent you can use.
          *
          *     The copy is named "<name> (copy)" and keeps the role, instructions, tone,
-         *     greeting and model. Attached data, memory domains, plugins and connections
+         *     greeting and model, and the plugins, connections, tables and memory scope
+         *     modes: an `all` mode on the copy reaches what you can reach yourself.
+         *     Attached data, memory domains, plugins and connections
          *     are copied only where you have access yourself; the rest are left out,
          *     counted in `dropped_items` and by kind in `dropped` (never by name). Schedules, sharing, tokens, memories, sign-in modes and the
          *     action policy are never copied. Any user who can use the agent may copy it;
-         *     the default agent cannot be copied (`default_agent_not_duplicable`).
+         *     the default agent cannot be copied (`default_agent_not_duplicable`). A
+         *     stack-surface or connector credential cannot copy an agent with an `all`
+         *     mode (`full_surface_credential_required`).
          */
         post: operations["duplicate_agent_api_v1_agents__agent_id__duplicate_post"];
         delete?: never;
@@ -55985,12 +55989,63 @@ export interface components {
         };
         /** DesignSystemCreate */
         DesignSystemCreate: {
+            /** Bundle */
+            bundle?: {
+                [key: string]: unknown;
+            } | null;
             /** Description */
             description?: string | null;
             /** Name */
             name: string;
             /** Slug */
             slug: string;
+        };
+        /** DesignSystemCreated */
+        DesignSystemCreated: {
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /**
+             * Font Links
+             * @description Stylesheets that load the head version's fonts, as URLs the app can link: only Agnes's bundled font stylesheet; external font links are never emitted.
+             */
+            font_links?: string[] | null;
+            /** Forked From */
+            forked_from?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Guide Url
+             * @description Rendered style guide on the reader host; null when no reader host is configured.
+             */
+            guide_url?: string | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Owner Email */
+            owner_email?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Slug */
+            slug?: string | null;
+            /**
+             * Swatches
+             * @description The head version's role values (colours, font stacks, radius, chart palette); absent when there is no version or its bundle cannot be read.
+             */
+            swatches?: {
+                [key: string]: string | string[];
+            } | null;
+            /** Updated At */
+            updated_at?: string | null;
+            version?: components["schemas"]["DesignSystemVersionCreated"] | null;
         };
         /** DesignSystemDetail */
         DesignSystemDetail: {
@@ -134380,7 +134435,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DesignSystemOut"];
+                    "application/json": components["schemas"]["DesignSystemCreated"];
                 };
             };
             /** @description Not authenticated */

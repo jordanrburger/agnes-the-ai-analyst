@@ -9812,8 +9812,8 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .space-picker__label {
   margin: 0;
   color: var(--ds-text-muted);
-  font-size: 12px;
-  line-height: 16px;
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lh-12, 16px);
 }
 
 .space-picker__list {
@@ -9857,8 +9857,8 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .space-picker__meta {
   color: var(--ds-text-muted);
-  font-size: 12.5px;
-  line-height: 17px;
+  font-size: var(--fs-12-5, 12.5px);
+  line-height: var(--lh-12-5, 18px);
 }
 
 .space-picker__meta--remove {
@@ -9886,8 +9886,8 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .space-picker__note {
   margin: 0;
   color: var(--ds-text-muted);
-  font-size: 13px;
-  line-height: 18px;
+  font-size: var(--fs-13, 13px);
+  line-height: var(--lh-13, 18px);
 }
 
 .state-page {
