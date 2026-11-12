@@ -77,7 +77,7 @@ class MemoryDomainSuggestionsPgRepository:
             existing = conn.execute(
                 sa.text(
                     "SELECT id FROM memory_domain_suggestions "
-                    "WHERE created_by = :created_by AND name = :name "
+                    "WHERE created_by IS NOT DISTINCT FROM :created_by AND name = :name "
                     "AND status = 'pending' ORDER BY created_at, id LIMIT 1"
                 ),
                 {"created_by": created_by, "name": name},

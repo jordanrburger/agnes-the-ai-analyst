@@ -54,7 +54,7 @@ class MemoryDomainSuggestionsRepository:
         with self._pending_lock:
             existing = self.conn.execute(
                 "SELECT id FROM memory_domain_suggestions "
-                "WHERE created_by = ? AND name = ? AND status = 'pending' "
+                "WHERE created_by IS NOT DISTINCT FROM ? AND name = ? AND status = 'pending' "
                 "ORDER BY created_at, id LIMIT 1",
                 [created_by, name],
             ).fetchone()
