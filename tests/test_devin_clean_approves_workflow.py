@@ -458,6 +458,7 @@ def test_a_push_after_the_approval_dismisses_it_until_devin_analyses_the_new_hea
         ("Bot", ONE_ISSUE, VERDICT_ID, True, []),
         ("Bot", ONE_ISSUE, VERDICT_ID, False, ["DISMISS", "777"]),
         ("Bot", CLEAN, 900, True, ["DISMISS", "777"]),
+        ("Bot", SECURITY, VERDICT_ID, True, ["DISMISS", "777"]),
     ],
 )
 def test_a_migration_renumber_bot_push_keeps_the_approval_of_the_head_it_merged_main_into(

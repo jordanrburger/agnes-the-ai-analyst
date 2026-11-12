@@ -393,7 +393,8 @@ jobs:
                 echo "#$n: head moved past ${head:0:9} during this run; the next run decides"
               elif [ -n "$ours" ] && [ "$runtime" != "true" ] && [ -n "$RENUMBER_BOT_ID" ] \
                    && [[ "$verdict_id" =~ ^[0-9]+$ ]] && [[ "$ours" =~ ^[0-9]+$ ]] && [ "$verdict_id" -lt "$ours" ] \
-                   && { ! printf '%s' "$verdict" | grep -Eq "$issues_re" || [ "$(open_devin_threads "$n")" = "0" ]; } \
+                   && ! printf '%s' "$verdict" | grep -Eq 'Devin Review: [1-9][0-9]* security issue' \
+                   && [ "$(open_devin_threads "$n")" = "0" ] \
                    && GH_TOKEN="$ACTIONS_TOKEN" python3 -m scripts.ci.renumber_proven --repo "$REPO" \
                         --branch "$(jq -r '.headRefName' <<<"$pr")" --head "$head" --bot-id "$RENUMBER_BOT_ID" \
                         --main-branch "$default_branch" --approved "$ours_commit" >/dev/null; then
