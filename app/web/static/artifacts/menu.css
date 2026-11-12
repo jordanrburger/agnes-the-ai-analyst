@@ -27,6 +27,8 @@
 :where(:root) {
   --pubmenu-accent: #1442e0;
   --pubmenu-on-accent: #ffffff;
+  --pubmenu-danger: #c62828;
+  --pubmenu-on-danger: #ffffff;
   --pubmenu-accent-ink: #1442e0;
   --pubmenu-ink: #0d1622;
   --pubmenu-ink-2: #38455a;
