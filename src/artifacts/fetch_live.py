@@ -590,6 +590,8 @@ class Batch:
 
     def commit(self, conn: Any, entries: dict[str, dict]) -> dict[str, dict]:
         ctx = self.ctx
+        if ctx is not None and _clock() >= ctx.deadline:
+            return ctx.failed(_late())
         if ctx is None or not self.store or self.lease is None:
             return entries
         live = ctx.live
