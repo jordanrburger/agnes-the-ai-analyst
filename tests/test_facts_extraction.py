@@ -3412,6 +3412,70 @@ def test_a_batch_part_its_corrective_retry_fills_is_not_reported_empty_and_keeps
     work_out, nodes, _edges, _dropped, _retried, _repaired, _parse_errors = accepted[0]
     table_parts.note_done(report, work_out, entry)
 
-    assert entry["empty_retried_parts"] == [1]
+    assert entry["empty_pending_parts"] == [1]
     assert report.table_parts_empty == 0 and "empty_parts" not in entry
     assert [n["evidence"] for n in nodes if n["id"] == "product:sku-003"] == [good["evidence"]]
+
+
+def _sync_collector(report, accepted, retries, reply):
+    return table_parts.SplitBatchCollector(
+        report=report,
+        accept=lambda *args: accepted.append(args),
+        requeue=lambda *args, **kwargs: None,
+        sync_retry=lambda message, **kwargs: retries.append(message) or reply(message),
+        record_message=lambda file_id, message: "",
+        load_work=lambda file_id, limits: None,
+        limits=(3, 10_000),
+        pending_retries=[],
+        docs_state={},
+        batch_attempts={},
+        retry_mode="on_gate_fail",
+        retry_transport="sync",
+        deadline=None,
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+        provider="anthropic",
+        model="claude-haiku-4-5",
+    )
+
+
+def test_a_batch_row_fact_that_fails_its_quote_check_does_not_stop_the_empty_part_retry():
+    work = _price_list_parts()
+    mixed = {"id": "product:sku-003", "type": "product", "attrs": {}}
+    mixed["evidence"] = [{"quote": "SKU-003 | Widget 3"}, {"quote": "SKU-003 costs 3.5"}]
+
+    def reply(message: str) -> str:
+        if '"part": "2 of 3"' in message and table_parts.EMPTY_PART_NOTE not in message:
+            return _stream(mixed)
+        return _row_facts_reply(message)
+
+    retries: list[str] = []
+    accepted: list[tuple] = []
+    collector = _sync_collector(SimpleNamespace(), accepted, retries, reply)
+
+    collector._finalize_initial(work, work.parts, {i: reply(part.user_message) for i, part in enumerate(work.parts)})
+
+    assert sum(table_parts.EMPTY_PART_NOTE in message for message in retries) == 1
+    assert {"product:sku-003", "product:sku-004", "product:sku-005"} <= {n["id"] for n in accepted[0][1]}
+
+
+def test_a_batch_part_is_not_credited_with_a_fact_another_part_quoted_from_identical_row_text():
+    rows = ["| SKU-000 | Widget | 1 EUR |", "| SKU-001 | Gadget | 2 EUR |", "| SKU-002 | Gizmo | 3 EUR |"]
+    text = "Prices\n\n| SKU | Item | Price |\n| --- | --- | --- |\n" + "\n".join(rows + rows)
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    work = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(3, 10_000)
+    )
+
+    def reply(message: str) -> str:
+        return _stream() if '"part": "2 of 2"' in message else _row_facts_reply(message)
+
+    report = SimpleNamespace(docs_in_parts=0, document_parts=0, table_parts_empty=0)
+    accepted: list[tuple] = []
+    collector = _sync_collector(report, accepted, [], reply)
+
+    collector._finalize_initial(work, work.parts, {i: reply(part.user_message) for i, part in enumerate(work.parts)})
+    entry: dict[str, Any] = {}
+    table_parts.note_done(report, accepted[0][0], entry)
+
+    assert report.table_parts_empty == 1 and entry["empty_parts"] == [1]

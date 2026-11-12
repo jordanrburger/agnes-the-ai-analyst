@@ -1085,8 +1085,9 @@ default) reads such a table in parts:
   announce: no truncation, no failed quote, just no facts. A part counts as
   empty when none of its facts quotes text that is in one of its own rows
   and nowhere else in the part. A name the opening text, the header or the
-  text after the table also carries doesn't count as row evidence. In the
-  batch transport the part is judged on its final facts, after any
+  text after the table also carries doesn't count as row evidence, and only
+  facts that pass the quote check count. Each part is judged on its own
+  facts, never on another part's, and on its final facts, after any
   corrective retry, so a part that retry fills is not reported empty. An empty part is
   read once more, with a note that its rows are data, as an ordinary sync
   call in either transport. If it is still empty, the run report counts it
