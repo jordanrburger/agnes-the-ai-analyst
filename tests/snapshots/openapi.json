@@ -13553,6 +13553,17 @@
             "description": "The last real publish after an import; absent until one happens.",
             "title": "Last Edited At"
           },
+          "live_cursors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Cursors"
+          },
           "meta_url": {
             "anyOf": [
               {
@@ -14789,6 +14800,17 @@
             ],
             "description": "The last real publish after an import; absent until one happens.",
             "title": "Last Edited At"
+          },
+          "live_cursors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Cursors"
           },
           "meta_url": {
             "anyOf": [
@@ -17771,6 +17793,17 @@
             "description": "The last real publish after an import; absent until one happens.",
             "title": "Last Edited At"
           },
+          "live_cursors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Cursors"
+          },
           "meta_url": {
             "anyOf": [
               {
@@ -18828,6 +18861,17 @@
             ],
             "description": "The last real publish after an import; absent until one happens.",
             "title": "Last Edited At"
+          },
+          "live_cursors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Cursors"
           },
           "meta_url": {
             "anyOf": [
@@ -117436,6 +117480,17 @@
               }
             ],
             "title": "Instance Audience"
+          },
+          "live_cursors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Cursors"
           },
           "presentation": {
             "anyOf": [

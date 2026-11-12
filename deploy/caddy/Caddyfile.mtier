@@ -106,6 +106,14 @@ http://{$AGNES_ARTIFACTS_HOST:artifacts.invalid}:8080 {
 	@metrics path /metrics
 	respond @metrics 404
 
+	@presence path /p/*/presence/*
+	reverse_proxy @presence gateway:8000 {
+		health_uri /readyz
+		health_interval 5s
+		fail_duration 10s
+		flush_interval -1
+	}
+
 	reverse_proxy api1:8000 api2:8000 {
 		health_uri /readyz
 		health_interval 5s

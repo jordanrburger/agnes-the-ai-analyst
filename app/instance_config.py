@@ -3667,6 +3667,12 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "viewer_results_per_query": 5,
     "viewer_query_concurrency_per_reader": 4,
     "viewer_query_concurrency_total": 8,
+    "max_fetches_per_artifact": 10,
+    "max_fetch_pages": 10,
+    "max_fetch_rows": 10000,
+    "max_fetch_bytes": 5242880,
+    "max_fetch_run_bytes": 20971520,
+    "max_fetch_calls_per_day": 20000,
     # Floor under the author-set cadence: a document that could refresh every
     # second would turn every reader's tab into a query generator.
     "min_refresh_interval_s": 60,
@@ -3878,6 +3884,13 @@ def artifacts_origin(host: str | None = None) -> str:
         return f"https://{name}"
     scheme = parts.scheme if parts.scheme in ("http", "https") else "https"
     return f"{scheme}://{name}" + (f":{port}" if port else "")
+
+
+def artifacts_mcp_fetch_tools() -> frozenset[str]:
+    raw = get_value("artifacts", "mcp_fetch_tools", default=None)
+    if not isinstance(raw, list):
+        return frozenset()
+    return frozenset(item.strip() for item in raw if isinstance(item, str) and item.strip())
 
 
 def artifact_chat_enabled() -> bool:
