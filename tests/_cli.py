@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import builtins
 import contextlib
+import os
 import sys
 import threading
 from pathlib import Path
@@ -104,6 +105,7 @@ def run_agnes_main(monkeypatch, capsys, *argv: str) -> tuple[int, str, str]:
     monkeypatch.setattr(sys, "argv", ["agnes", *argv])
     capsys.readouterr()
     code = 0
+    environ = dict(os.environ)
     _close_shared_client()
     try:
         main()
@@ -111,5 +113,8 @@ def run_agnes_main(monkeypatch, capsys, *argv: str) -> tuple[int, str, str]:
         code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
     finally:
         _close_shared_client()
+        for name in set(os.environ) - set(environ):
+            del os.environ[name]
+        os.environ.update(environ)
     captured = capsys.readouterr()
     return code, captured.out, captured.err
