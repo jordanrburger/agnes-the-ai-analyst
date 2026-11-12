@@ -1485,7 +1485,7 @@ use `agnes mark-private`.
 
 When a session becomes restricted or not saved (the model's decision, a super admin's override or
 its owner's restriction), the memory signals and proposal evidence already captured from it
-are deleted; its facets stay, filtered from every aggregate while it is held.
+are deleted, and they are not recreated when it is released until the session next changes; its facets stay, filtered from every aggregate while it is held.
 A `not_saved` session whose owner is unknown, or whose stored copy belongs to someone else, cannot be erased by the sweep; the view does not offer Do not save for a session with no owner.
 
 ## Known limitations

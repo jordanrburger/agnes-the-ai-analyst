@@ -4402,7 +4402,7 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
         get_value("session_analysis", "sensitivity", "thresholds_version", default=1), default=1, lo=1, hi=1_000_000
     )
     raw = get_value("session_analysis", "sensitivity", "categories", default=None)
-    categories: dict[str, Category] = {}
+    categories: dict[str, Category] = dict(SENSITIVITY_DEFAULT_CATEGORIES)
     if isinstance(raw, dict):
         for name, entry in raw.items():
             if not isinstance(name, str) or not name.strip() or not isinstance(entry, dict):
@@ -4418,7 +4418,7 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
                 action=action if action in SENSITIVITY_ACTIONS else (base.action if base else SENSITIVITY_RESTRICTED),
                 threshold=threshold,
             )
-    return SensitivityConfig(version=version, categories=categories or dict(SENSITIVITY_DEFAULT_CATEGORIES))
+    return SensitivityConfig(version=version, categories=categories)
 
 
 SENSITIVITY_NOT_SAVED_HOLD_DAYS_DEFAULT = 7

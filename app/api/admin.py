@@ -24507,7 +24507,9 @@ async def run_retention_prune(
     ``client_sessions`` (sessions received over OTLP or uploaded, with their
     events), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``
     (OTLP request bodies the worker failed to process, fixed at 7 days) and
-    ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).
+    ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only) and
+    ``session_not_saved`` (content of sessions session analysis decided not saved, after
+    ``session_analysis.sensitivity.not_saved_hold_days``).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as

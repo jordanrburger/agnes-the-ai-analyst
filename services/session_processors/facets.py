@@ -474,7 +474,7 @@ class FacetsProcessor:
         # deliberate prompt change actually reprocess. Without it a `version`
         # bump re-offers every file and then skips every one of them.
         cached = repo.get_cache_key("analyst", thread_id)
-        if not force and already_extracted(cached, record.conversation_end, self.version):
+        if not force and already_extracted(cached, record.conversation_end, self.version) and not self._unclassified(thread_id):
             refs = (
                 _pending_refs(thread_id, record.conversation_end)
                 if self._knowledge_signals and capture_memory and not self._held_back(thread_id)
@@ -550,6 +550,11 @@ class FacetsProcessor:
 
     def _store_classification(self, facets: Facets) -> str:
         return store_classification(facets, self._sensitivity)
+
+    def _unclassified(self, thread_id: str) -> bool:
+        if self._sensitivity is None:
+            return False
+        return thread_id not in session_classification_repo().rows_for_threads("analyst", [thread_id])
 
     def _held_back(self, thread_id: str) -> bool:
         if self._sensitivity is None:

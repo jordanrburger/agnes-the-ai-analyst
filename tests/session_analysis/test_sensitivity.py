@@ -44,7 +44,9 @@ def test_memory_capture_accepts_facets_extracted_with_sensitivity_scoring():
     from src.corporate_memory.capture import FACET_VERSIONS
 
     for personal in (False, True):
-        assert facets_prompt_version(knowledge_signals=True, personal_signals=personal, sensitivity=True) in FACET_VERSIONS
+        assert (
+            facets_prompt_version(knowledge_signals=True, personal_signals=personal, sensitivity=True) in FACET_VERSIONS
+        )
         assert facets_prompt_version(knowledge_signals=True, personal_signals=personal) in FACET_VERSIONS
 
 
@@ -80,3 +82,62 @@ def test_a_session_that_becomes_restricted_has_its_captured_signals_withdrawn(mo
     assert processor.store_classification(_scored(secret), CONFIG) == RESTRICTED
     assert withdrawn == [["t1"]]
     assert [row["decision"] for row in stored] == [NORMAL, RESTRICTED]
+
+
+def test_a_partial_category_config_keeps_the_shipped_categories(monkeypatch):
+    import app.instance_config as cfg
+
+    values = {
+        ("session_analysis", "sensitivity", "categories"): {
+            "mnpi": {"threshold": 0.5},
+            "legal": {"definition": "legal"},
+        }
+    }
+    monkeypatch.setattr(cfg, "get_session_analysis_config", lambda: {"enabled": True})
+    monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+    monkeypatch.setattr(cfg, "get_value", lambda *keys, default=None: values.get(keys, default))
+    config = cfg.get_session_sensitivity_config()
+    assert set(config.categories) == {"mnpi", "personal", "pii_high", "legal"}
+    assert config.categories["mnpi"].threshold == 0.5
+    assert config.categories["personal"].action == NOT_SAVED
+
+
+def test_purge_one_erases_only_the_owners_uploaded_files(monkeypatch):
+    from types import SimpleNamespace
+
+    from src import session_sensitivity_purge as purge
+
+    erased = []
+    monkeypatch.setattr(
+        "src.repositories.client_sessions_repo",
+        lambda: SimpleNamespace(mark_private=lambda thread, user: SimpleNamespace(batches_since=None, legacy_keys=[])),
+    )
+    monkeypatch.setattr(
+        "src.repositories.usage_repo",
+        lambda: SimpleNamespace(session_files_for_owner=lambda thread, user: [f"{user}/{thread}.jsonl"]),
+    )
+    monkeypatch.setattr("src.session_purge.purge_session_analysis", lambda ids: SimpleNamespace(failed=[]))
+    monkeypatch.setattr(
+        "src.session_purge.purge_transcript_files",
+        lambda files: erased.extend(files) or SimpleNamespace(failed=[]),
+    )
+    failed = []
+    assert purge._purge_one("t1", "owner", failed) is True
+    assert erased == ["owner/t1.jsonl"]
+    assert failed == []
+
+
+def test_retention_days_stays_off_without_scoring_or_pending_rows(monkeypatch):
+    from types import SimpleNamespace
+
+    from src import session_sensitivity_purge as purge
+
+    monkeypatch.setattr("app.instance_config.get_session_sensitivity_config", lambda: None)
+    monkeypatch.setattr(
+        "src.repositories.session_classification_repo", lambda: SimpleNamespace(has_pending_not_saved=lambda: False)
+    )
+    assert purge.retention_days() == 0
+    monkeypatch.setattr(
+        "src.repositories.session_classification_repo", lambda: SimpleNamespace(has_pending_not_saved=lambda: True)
+    )
+    assert purge.retention_days() == 7

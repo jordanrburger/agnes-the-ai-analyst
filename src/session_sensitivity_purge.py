@@ -77,15 +77,4 @@ def _purge_one(thread_id: str, user_id: str, failed: list[str]) -> bool:
 def _uploaded_files(thread_id: str, user_id: str) -> list[str]:
     from src.repositories import usage_repo
 
-    rows = usage_repo().sessions_list(
-        {"since": datetime(1970, 1, 1, tzinfo=UTC), "q": thread_id},
-        sort_col="started_at",
-        direction="DESC",
-        limit=20,
-        offset=0,
-    )
-    return [
-        str(row["session_file"])
-        for row in rows
-        if row.get("session_id") == thread_id and row.get("session_file") and row.get("user_id") == user_id
-    ]
+    return usage_repo().session_files_for_owner(thread_id, user_id)

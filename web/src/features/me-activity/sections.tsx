@@ -710,7 +710,7 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
       toast.success(
         restricted
           ? 'Session restricted: only you and a super admin can read it.'
-          : 'Restriction removed.',
+          : 'Your restriction is removed. A decision by the model or a super admin still applies.',
       )
       void queryClient.invalidateQueries({ queryKey: ['me-activity', 'sessions'] })
     },

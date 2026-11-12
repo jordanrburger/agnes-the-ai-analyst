@@ -155,3 +155,20 @@ def test_a_not_saved_override_starts_its_own_hold_period(pg_engine_at_head):
     _age_all(pg_engine_at_head)
     repo.set_override("analyst", "old", "not_saved", "admin")
     assert repo.due_for_purge(datetime.now(UTC) - timedelta(days=7), 10) == []
+
+
+def test_uploaded_files_are_found_for_the_owner_only(pg_engine_at_head):
+    from src.repositories.usage_pg import UsagePgRepository
+
+    with pg_engine_at_head.begin() as conn:
+        for session_file, user_id in (("owner/s1.jsonl", "owner"), ("other/s1.jsonl", "other")):
+            conn.execute(
+                sa.text(
+                    "insert into usage_session_summary (session_file, session_id, user_id, processor_version) "
+                    "values (:f, 's1', :u, 1)"
+                ),
+                {"f": session_file, "u": user_id},
+            )
+    repo = UsagePgRepository(pg_engine_at_head)
+    assert repo.session_files_for_owner("s1", "owner") == ["owner/s1.jsonl"]
+    assert repo.session_files_for_owner("s1", "nobody") == []
