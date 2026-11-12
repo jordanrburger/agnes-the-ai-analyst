@@ -447,8 +447,8 @@ def test_a_restore_that_fails_validation_or_the_lineage_write_saves_nothing(
 
 
 _INSTANCE_YAML = """
-workflow: pbi-sync
-goal: Start the Power BI row rule sync
+workflow: data-sync
+goal: Start the nightly data sync
 trigger:
   schedule: every 15m
 budget:
@@ -458,7 +458,7 @@ do:
       call: app.run_job
       approval: none
       input:
-        app: pbi-sync
+        app: data-sync
         job: sync
 """
 
@@ -507,10 +507,10 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert c.get(f"/api/workflows/{wf}", headers=user).status_code == 404
 
     account_id = str(uuid.uuid4())
-    users_repo().create_service_account(account_id, "pbi-sync@service.local", "pbi-sync")
+    users_repo().create_service_account(account_id, "data-sync@service.local", "data-sync")
     apps = data_apps_repo()
-    app_id = apps.create(slug="pbi-sync", name="pbi-sync", owner_user_id="admin1")
-    apps.set_data_identity("pbi-sync", f"service_account:{account_id}")
+    app_id = apps.create(slug="data-sync", name="data-sync", owner_user_id="admin1")
+    apps.set_data_identity("data-sync", f"service_account:{account_id}")
     data_app_jobs_repo().replace_jobs(
         app_id,
         [{"name": "sync", "command": "python sync.py", "schedule": "manual", "timeout_s": 600, "position": 0}],
@@ -519,8 +519,8 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     )
 
     grant_path = f"/api/workflows/{wf}/job-grant"
-    assert c.put(grant_path, json={"app": "pbi-sync", "job": "sync"}, headers=user).status_code == 403
-    granted = c.put(grant_path, json={"app": "pbi-sync", "job": "sync"}, headers=admin)
+    assert c.put(grant_path, json={"app": "data-sync", "job": "sync"}, headers=user).status_code == 403
+    granted = c.put(grant_path, json={"app": "data-sync", "job": "sync"}, headers=admin)
     assert granted.status_code == 200, granted.text
     assert granted.json()["service_account_id"] == account_id
     assert check_job_start(wf, app_id, "sync") is None
@@ -537,7 +537,7 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
 
     users_repo().update(id=account_id, active=False)
     assert check_job_start(wf, app_id, "sync") == "service_account_inactive"
-    apps.set_data_identity("pbi-sync", "owner")
+    apps.set_data_identity("data-sync", "owner")
     assert check_job_start(wf, app_id, "sync") == "service_account_changed"
     assert c.delete(grant_path, headers=admin).status_code == 204
     assert check_job_start(wf, app_id, "sync") == "job_not_granted"

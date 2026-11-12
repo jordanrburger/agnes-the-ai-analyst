@@ -33,8 +33,8 @@ it runs as the Agnes identity, and admins operate it.
 2. Write the definition, for example:
 
    ```yaml
-   workflow: pbi-sync
-   goal: Start the Power BI row rule sync
+   workflow: data-sync
+   goal: Start the nightly data sync
    trigger:
      schedule: every 15m
    budget:
@@ -44,15 +44,15 @@ it runs as the Agnes identity, and admins operate it.
          call: app.run_job
          approval: none
          input:
-           app: pbi-sync
+           app: data-sync
            job: sync
    ```
 
 3. Create it, grant its job and activate it:
 
    ```bash
-   agnes workflow create pbi-sync.yaml --instance
-   agnes workflow grant-job <workflow> pbi-sync sync
+   agnes workflow create data-sync.yaml --instance
+   agnes workflow grant-job <workflow> data-sync sync
    agnes workflow activate <workflow>
    ```
 
