@@ -260,17 +260,7 @@ SWEEP_ROOTS = [REPO_ROOT / "connectors"]
 EXTRA_SWEEP_FILES = [REPO_ROOT / "src" / "ingest" / "tabular.py"]
 _EXCLUDED_PATH_PARTS = {"tests", "scripts"}
 
-# Names that prove a function participates in the shared publish protocol
-# (`src/parquet_publish.py`). Deliberately looser than "the write is lexically
-# inside a `with atomic_publish(...):` block": a few call sites (the BigQuery and
-# Keboola `materialize_query` functions) span retries and several branches too
-# spread out to nest inside one `with`, so they use the two-step
-# `atomic_publish_temp_path` + `atomic_publish_finalize` form instead. Requiring
-# only "the enclosing function references one of these names somewhere" still makes
-# the actual bug class — a function that stages nothing and writes straight onto
-# the served path — unrepresentable, without forcing every call site into one
-# lexical shape.
-_PUBLISH_PRIMITIVE_NAMES = {"atomic_publish", "atomic_publish_temp_path", "atomic_publish_finalize"}
+_PUBLISH_PRIMITIVE_NAMES = {"atomic_publish", "claim_publish_temp", "atomic_publish_finalize"}
 
 # Sites deliberately left unconverted — shrink-only, never grown without a reason
 # attached. Keyed by (path relative to repo root, enclosing function name).
@@ -278,7 +268,7 @@ _ALLOWED_OFFENDERS: dict[tuple[str, str], str] = {
     ("connectors/databricks/extractor.py", "_write_batches_to_parquet"): (
         "Not a publish: this helper streams record batches into a path its CALLER "
         "hands it, and that caller (`materialize_query`) obtains the path from "
-        "`atomic_publish_temp_path` and commits it with `atomic_publish_finalize`. "
+        "`claim_publish_temp` and commits it with `atomic_publish_finalize`. "
         "The sweep keys on the enclosing function, and this one is module-level "
         "rather than nested inside its caller (unlike BigQuery's `_copy_attempt` "
         "closure, which the reference-walk does reach), so it cannot see the "
