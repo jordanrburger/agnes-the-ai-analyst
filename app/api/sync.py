@@ -3799,7 +3799,7 @@ def trigger_sync(
 
 
 _DATA_REFRESH_KIND = "data-refresh"
-_LIVE_JOB_STATUSES = ("running", "queued")
+_LIVE_JOB_STATUSES = ("queued", "running")
 _LIVE_SYNC_JOBS_BATCH = 500
 _CANCEL_RERUN_NOTE = (
     "The scheduler starts a data sync on every tick (every 15 minutes by default), so the tables of this run "

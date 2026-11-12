@@ -1031,8 +1031,9 @@ def sync_cancel(
 ):
     """Cancel a queued or running data sync.
 
-    Posts to `/api/sync/cancel`. A running Keboola extractor is stopped and
-    tables the run had not reached keep their previous data. The scheduler
+    Posts to `/api/sync/cancel`. A running Keboola extractor is stopped and the
+    run's temporary files are removed; see the Admin guide for what data a
+    cancelled run keeps. The scheduler
     starts a new sync on every tick (every 15 minutes by default), so set a
     table's schedule to manual to keep it from syncing again.
     """

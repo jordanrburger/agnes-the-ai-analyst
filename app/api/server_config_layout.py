@@ -4391,7 +4391,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Data sources",
         "tier": "advanced",
         "help": "Lets admins stop a queued or running data sync from the Sync page or with the CLI. "
-        "The previous data stays; the next scheduled sync starts as usual.",
+        "The next scheduled sync starts as usual; the Admin guide says what data a cancelled run keeps.",
         "control": "toggle",
     },
     "features.google_group_source": {

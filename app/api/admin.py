@@ -10645,7 +10645,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "data_sync_cancel", False),
             "hint": (
                 "Admins can cancel a queued or running data sync from Admin, Sync or with "
-                "`agnes admin sync-cancel`. The previous data stays and the next scheduled sync starts as usual. "
+                "`agnes admin sync-cancel`. The next scheduled sync starts as usual; the Admin guide says what data a "
+                "cancelled run keeps. "
                 "OFF by default. Takes effect immediately."
             ),
         },
