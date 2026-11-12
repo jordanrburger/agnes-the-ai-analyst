@@ -100,6 +100,60 @@ def test_a_changed_workspace_user_is_never_switched_silently(google):
     assert _binding()["directory_id"] == "222"
 
 
+def test_a_lookup_that_finishes_after_a_rebind_cannot_cache_its_space(google):
+    from src.google_chat.sender import send_dm
+    from src.repositories import google_chat_bindings_repo
+
+    repo = google_chat_bindings_repo()
+    assert send_dm(PERSON, "first").sent
+    stale = _binding()
+    repo.delete(PERSON)
+    repo.upsert(PERSON, directory_id="222", email="person@example.com", key_fingerprint="f1")
+
+    assert repo.set_space(stale, "spaces/OLD") is False
+    assert repo.mark_dm_missing(stale, stale["verified_at"]) is False
+    assert _binding()["space"] is None and _binding()["directory_id"] == "222"
+    assert repo.upsert(PERSON, directory_id="333", email="person@example.com", key_fingerprint="f2") is None
+    assert _binding()["directory_id"] == "222"
+
+
+def test_a_negative_lookup_for_a_replaced_binding_is_a_failure_not_absence(google, monkeypatch):
+    from src.google_chat import client, sender
+    from src.repositories import google_chat_bindings_repo
+
+    repo = google_chat_bindings_repo()
+    google.dm_status = 404
+    real_find = client.find_direct_message
+
+    def find_then_rebind(token, directory_id):
+        found = real_find(token, directory_id)
+        repo.delete(PERSON)
+        repo.upsert(PERSON, directory_id="222", email="person@example.com", key_fingerprint="f1")
+        return found
+
+    monkeypatch.setattr(client, "find_direct_message", find_then_rebind)
+
+    result = sender.send_dm(PERSON, "x")
+
+    assert (result.status, result.reason) == ("failed", "unavailable")
+    assert _binding()["dm_missing_until"] is None
+
+
+def test_an_unreadable_key_never_settles_a_personal_agent_row_as_skipped(google, monkeypatch):
+    from src.google_chat import sender
+    from src.google_chat.secrets import UnreadableServiceAccountKey
+    from src.personal_agent import delivery
+
+    def unreadable():
+        raise UnreadableServiceAccountKey("cannot decrypt")
+
+    monkeypatch.setattr(sender, "stored_key", unreadable)
+
+    assert delivery._linked("google_chat", PERSON) is True
+    assert (sender.send_dm(PERSON, "x").status, sender.send_dm(PERSON, "x").reason) == ("failed", "key_invalid")
+    assert google.calls == []
+
+
 def test_identity_must_carry_the_agnes_email(google):
     from src.google_chat.sender import send_dm
 

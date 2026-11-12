@@ -125,11 +125,11 @@ def _deliver(user_id: str, email: str, key: StoredKey, text: str, request_id: st
     space = binding.get("space") or _find_space(repo, binding, chat_token, bypass_cache=rebind)
     if client.create_message(chat_token, space, text, request_id):
         return SENT
-    repo.clear_space(user_id)
+    repo.clear_space(binding)
     space = _find_space(repo, {**binding, "space": None, "dm_missing_until": None}, chat_token, bypass_cache=True)
     if client.create_message(chat_token, space, text, request_id):
         return SENT
-    repo.clear_space(user_id)
+    repo.clear_space(binding)
     return "chat_forbidden"
 
 
@@ -159,7 +159,10 @@ def _bind(repo: Any, user_id: str, email: str, key: StoredKey, previous: dict[st
             directory_id,
         )
         raise GoogleChatError("identity_mismatch", "the Workspace user for this email changed")
-    return repo.upsert(user_id, directory_id=directory_id, email=wanted, key_fingerprint=key.fingerprint)
+    bound = repo.upsert(user_id, directory_id=directory_id, email=wanted, key_fingerprint=key.fingerprint)
+    if bound is None:
+        raise GoogleChatError("identity_mismatch", "the Workspace user for this email changed")
+    return bound
 
 
 def _find_space(repo: Any, binding: dict[str, Any], chat_token: str, *, bypass_cache: bool) -> str:
@@ -169,9 +172,11 @@ def _find_space(repo: Any, binding: dict[str, Any], chat_token: str, *, bypass_c
         raise _Ineligible("dm_not_found")
     space = client.find_direct_message(chat_token, str(binding["directory_id"]))
     if space is None:
-        repo.mark_dm_missing(str(binding["user_id"]), now + DM_MISSING_FOR)
+        if not repo.mark_dm_missing(binding, now + DM_MISSING_FOR):
+            raise GoogleChatError("unavailable", "the binding changed while the direct message was looked up")
         raise _Ineligible("dm_not_found")
-    repo.set_space(str(binding["user_id"]), space)
+    if not repo.set_space(binding, space):
+        raise GoogleChatError("unavailable", "the binding changed while the direct message was looked up")
     return space
 
 

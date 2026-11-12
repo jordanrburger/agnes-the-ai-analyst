@@ -20,7 +20,7 @@ class GoogleChatBindingsPgRepository:
             )
         return dict(row) if row else None
 
-    def upsert(self, user_id: str, *, directory_id: str, email: str, key_fingerprint: str) -> dict[str, Any]:
+    def upsert(self, user_id: str, *, directory_id: str, email: str, key_fingerprint: str) -> dict[str, Any] | None:
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
             row = (
@@ -36,35 +36,44 @@ class GoogleChatBindingsPgRepository:
                              key_fingerprint = EXCLUDED.key_fingerprint,
                              verified_at = EXCLUDED.verified_at,
                              dm_missing_until = NULL
+                           WHERE google_chat_bindings.email <> EXCLUDED.email
+                              OR google_chat_bindings.directory_id = EXCLUDED.directory_id
                            RETURNING *"""
                     ),
                     {"u": user_id, "d": directory_id, "e": email, "f": key_fingerprint, "now": now},
                 )
                 .mappings()
-                .one()
+                .first()
             )
-        return dict(row)
+        return dict(row) if row else None
 
-    def set_space(self, user_id: str, space: str) -> None:
+    def set_space(self, binding: dict[str, Any], space: str) -> bool:
+        return self._update_bound(
+            binding, "space = :s, dm_missing_until = NULL, verified_at = :now", {"s": space, "now": datetime.now(UTC)}
+        )
+
+    def clear_space(self, binding: dict[str, Any]) -> bool:
+        return self._update_bound(binding, "space = NULL", {})
+
+    def mark_dm_missing(self, binding: dict[str, Any], until: datetime) -> bool:
+        return self._update_bound(binding, "space = NULL, dm_missing_until = :t", {"t": until})
+
+    def _update_bound(self, binding: dict[str, Any], assignments: str, params: dict[str, Any]) -> bool:
         with self._engine.begin() as conn:
-            conn.execute(
+            result = conn.execute(
                 sa.text(
-                    "UPDATE google_chat_bindings SET space = :s, dm_missing_until = NULL, verified_at = :now "
-                    "WHERE user_id = :u"
+                    f"UPDATE google_chat_bindings SET {assignments} "
+                    "WHERE user_id = :u AND directory_id = :d AND email = :e AND key_fingerprint = :f"
                 ),
-                {"u": user_id, "s": space, "now": datetime.now(UTC)},
+                {
+                    "u": binding["user_id"],
+                    "d": binding["directory_id"],
+                    "e": binding["email"],
+                    "f": binding["key_fingerprint"],
+                    **params,
+                },
             )
-
-    def clear_space(self, user_id: str) -> None:
-        with self._engine.begin() as conn:
-            conn.execute(sa.text("UPDATE google_chat_bindings SET space = NULL WHERE user_id = :u"), {"u": user_id})
-
-    def mark_dm_missing(self, user_id: str, until: datetime) -> None:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE google_chat_bindings SET space = NULL, dm_missing_until = :t WHERE user_id = :u"),
-                {"u": user_id, "t": until},
-            )
+        return bool(result.rowcount)
 
     def delete(self, user_id: str) -> bool:
         with self._engine.begin() as conn:

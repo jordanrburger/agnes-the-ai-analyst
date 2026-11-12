@@ -205,9 +205,9 @@ def _linked(destination: str, user_id: str) -> bool:
         return bool(watches.slack_user_id(user_id))
     if destination == "telegram":
         return watches.telegram_chat_id(user_id) is not None
-    from src.google_chat.sender import eligibility
+    from src.google_chat.sender import NOT_LINKED_REASONS, eligibility
 
-    return eligibility(user_id)[0] == ""
+    return eligibility(user_id)[0] not in NOT_LINKED_REASONS
 
 
 def _send(destination: str, user_id: str, text: str, outbox_id: str) -> str | None:
