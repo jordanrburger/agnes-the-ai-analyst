@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ChatLanding } from './ChatLanding'
 import type { LandingView } from './useLanding'
@@ -41,5 +41,32 @@ describe('chat landing hero on a branded instance', () => {
     expect(container.querySelector('[data-logo="image"] img')).toHaveAttribute('src', MARK)
     unmount()
     expect(mount(null).container.querySelector('[data-logo="monogram"]')).toHaveTextContent('AC')
+  })
+})
+
+describe('chat landing while the instance is being set up', () => {
+  it('makes the setup heading the page title', () => {
+    render(
+      <ChatLanding
+        view={{
+          ...VIEW,
+          setup: {
+            heading: 'Set up Agnes for your team',
+            lede: 'Nothing is connected yet.',
+            action: { label: 'Add your first data', href: '/admin/data-sources' },
+          },
+        }}
+        brand="Acme"
+        branded={false}
+        brandMark={null}
+        agentId={null}
+        picker={null}
+        composer={null}
+        starters={null}
+      />,
+    )
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Set up Agnes for your team' }),
+    ).toBeInTheDocument()
   })
 })

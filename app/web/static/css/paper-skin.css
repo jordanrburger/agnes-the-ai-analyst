@@ -66,7 +66,7 @@
     font-weight: var(--fw-600, 600);
 }
 
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])):where(:not([data-look="next"][data-palette="next"])) .prose-view__toc-title {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])):where(:not([data-look="next"][data-palette="next"])) :is(.prose-view__toc-title, .chat-landing__title) {
     font-weight: var(--fw-600, 600);
     letter-spacing: -0.15px;
 }

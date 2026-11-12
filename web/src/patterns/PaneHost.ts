@@ -14,6 +14,12 @@ export const InlineSidePanelContext = createContext(false)
 
 export const SplitPaneContext = createContext(false)
 
+export const PageTitledContext = createContext(false)
+
+export function useListTitleTag(): 'h1' | 'h2' {
+  return useContext(PageTitledContext) ? 'h2' : 'h1'
+}
+
 export function usePaneTitleTag(): 'h1' | 'h2' {
   return useContext(SplitPaneContext) ? 'h2' : 'h1'
 }
