@@ -1491,7 +1491,7 @@
   position: relative;
   display: block;
   margin: 0 calc(-1 * var(--space-2));
-  padding: var(--space-1) var(--space-6) var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-8) var(--space-1) var(--space-2);
   border: 0;
   border-radius: var(--radius-md, 8px);
   background: transparent;
@@ -1501,7 +1501,6 @@
   line-height: var(--lh-14, 20px);
   text-align: left;
   white-space: pre-wrap;
-  cursor: text;
 }
 
 .agent-panel-field__value > span {
@@ -1550,20 +1549,17 @@
   color: var(--ds-text-muted);
 }
 
-.agent-panel-field__value:hover {
-  background: var(--ds-state-hover);
-}
-
 .agent-panel-field__edit {
   position: absolute;
-  top: 7px;
-  right: var(--space-2);
+  top: 0;
+  right: 0;
+  display: flex;
   color: var(--ds-text-muted);
   opacity: 0;
   transition: opacity var(--ds-motion-fast) var(--ds-ease-standard);
 }
 
-.agent-panel-field__value:is(:hover, :focus-visible) .agent-panel-field__edit {
+.agent-panel-field__value:is(:hover, :focus-within) .agent-panel-field__edit {
   opacity: 1;
 }
 
@@ -1571,11 +1567,6 @@
   .agent-panel-field__edit {
     opacity: 1;
   }
-}
-
-.agent-panel-field__value:focus-visible {
-  outline: var(--ds-focus-outline);
-  outline-offset: var(--ds-focus-outline-offset);
 }
 
 .agents-pane__aside--compact .side-panel--docked .side-panel__lead {

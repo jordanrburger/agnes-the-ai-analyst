@@ -8,7 +8,7 @@ import { AsksBeforeField } from './AsksBeforeField'
 import { BoundInstructions } from './BoundInstructions'
 import { CardFailed } from './CardFailed'
 import { PanelCard } from './PanelCard'
-import { EditableText, PanelField } from '../../patterns/PanelField'
+import { EditableText, PanelField } from './PanelField'
 import { settingsKey, useSettingsSave } from './useSettingsSave'
 
 export function AboutCard({

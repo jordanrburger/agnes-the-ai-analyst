@@ -44,7 +44,7 @@ describe('AboutCard', () => {
     expect(await screen.findByText('Changed in the chat')).toBeTruthy()
   })
 
-  it('opens the instructions for editing when they are clicked', async () => {
+  it('opens the instructions for editing from their Edit button', async () => {
     const api = {
       settings: () => Promise.resolve(settings('Look for new leads daily')),
     } as unknown as CompactPanelApi
@@ -53,7 +53,8 @@ describe('AboutCard', () => {
         <AboutCard agent={AGENT} api={api} />
       </QueryClientProvider>,
     )
-    fireEvent.click(await screen.findByText('Look for new leads daily'))
+    await screen.findByText('Look for new leads daily')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Instructions' }))
 
     expect(await screen.findByDisplayValue('Look for new leads daily')).toBeTruthy()
   })
@@ -72,7 +73,8 @@ describe('AboutCard', () => {
         <AboutCard agent={AGENT} api={api} />
       </QueryClientProvider>,
     )
-    fireEvent.click(await screen.findByText('Look for new leads daily'))
+    await screen.findByText('Look for new leads daily')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Instructions' }))
     const field = await screen.findByDisplayValue('Look for new leads daily')
     fireEvent.change(field, { target: { value: 'Something else' } })
     fireEvent.keyDown(field, { key: 'Escape' })

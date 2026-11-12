@@ -1,27 +1,24 @@
 import { Textarea } from '@keboola/design'
 import { Pencil } from '@keboola/design/icons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { IconButton } from '../../patterns/IconButton'
 
 export function PanelField({
   label,
-  htmlFor,
+  labelId,
   hint,
   children,
 }: {
   label: string
-  htmlFor?: string
+  labelId?: string
   hint?: string
   children: ReactNode
 }) {
   return (
     <div className="agent-panel-field">
-      {htmlFor ? (
-        <label className="agent-panel-field__label" htmlFor={htmlFor}>
-          {label}
-        </label>
-      ) : (
-        <span className="agent-panel-field__label">{label}</span>
-      )}
+      <span className="agent-panel-field__label" id={labelId}>
+        {label}
+      </span>
       {children}
       {hint ? <span className="agent-panel-field__hint">{hint}</span> : null}
     </div>
@@ -50,7 +47,7 @@ export function EditableText({
   const [draft, setDraft] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
-  const button = useRef<HTMLButtonElement>(null)
+  const edit = useRef<HTMLButtonElement>(null)
   const refocus = useRef(false)
   const cancelled = useRef(false)
   useEffect(() => {
@@ -66,8 +63,12 @@ export function EditableText({
   useEffect(() => {
     if (editing || !refocus.current) return
     refocus.current = false
-    button.current?.focus()
+    edit.current?.focus()
   }, [editing])
+  const open = () => {
+    cancelled.current = false
+    setEditing(true)
+  }
   const close = (returnFocus = false) => {
     refocus.current = returnFocus
     setDraft(null)
@@ -89,53 +90,46 @@ export function EditableText({
       .finally(() => setSaving(false))
   }
   const text = value.trim()
+  const labelId = `${id}-label`
   return (
-    <div className="agent-panel-field">
+    <PanelField label={label} labelId={labelId}>
       {editing ? (
-        <>
-          <label className="agent-panel-field__label" htmlFor={id}>
-            {label}
-          </label>
-          <Textarea
-            id={id}
-            value={draft ?? value}
-            placeholder={placeholder}
-            minRows={lines.min}
-            maxRows={lines.max}
-            disabled={saving}
-            onValueChange={setDraft}
-            onValueBlur={commit}
-            onKeyDown={(event) => {
-              if (event.key !== 'Escape') return
-              cancelled.current = true
-              close(true)
-            }}
-          />
-        </>
+        <Textarea
+          id={id}
+          aria-labelledby={labelId}
+          value={draft ?? value}
+          placeholder={placeholder}
+          minRows={lines.min}
+          maxRows={lines.max}
+          disabled={saving}
+          onValueChange={setDraft}
+          onValueBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return
+            cancelled.current = true
+            close(true)
+          }}
+        />
       ) : (
-        <>
-          <span className="agent-panel-field__label" aria-hidden>
-            {label}
+        <div
+          className="agent-panel-field__value"
+          data-tone={tone}
+          data-empty={text ? undefined : ''}
+        >
+          <span>{text || placeholder}</span>
+          <span className="agent-panel-field__edit">
+            <IconButton
+              ref={edit}
+              label={`Edit ${label}`}
+              variant="invisible"
+              size="icon-sm"
+              onClick={open}
+            >
+              <Pencil aria-hidden size={14} />
+            </IconButton>
           </span>
-          <button
-            ref={button}
-            type="button"
-            id={id}
-            className="agent-panel-field__value"
-            data-tone={tone}
-            data-empty={text ? undefined : ''}
-            aria-label={`Edit ${label}`}
-            aria-describedby={`${id}-text`}
-            onClick={() => {
-              cancelled.current = false
-              setEditing(true)
-            }}
-          >
-            <span id={`${id}-text`}>{text || placeholder}</span>
-            <Pencil aria-hidden size={14} className="agent-panel-field__edit" />
-          </button>
-        </>
+        </div>
       )}
-    </div>
+    </PanelField>
   )
 }
