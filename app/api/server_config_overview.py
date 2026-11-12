@@ -259,7 +259,10 @@ def _same(a: Any, b: Any) -> bool:
 
 
 def compute_pending_restart(
-    rows: list[dict[str, Any]], started_at: datetime, acks: bool = False
+    rows: list[dict[str, Any]],
+    started_at: datetime,
+    acks: bool = False,
+    running: dict[str, Any] | None = None,
 ) -> list[PendingRestart]:
     from app.api import admin
     from app.startup_guards import is_multi_process
@@ -305,6 +308,8 @@ def compute_pending_restart(
             continue
         if _acked_restart(section, at):
             continue
+        if running is not None and key in live:
+            running[key] = live[key]
         pending.append(
             PendingRestart(
                 key=key,
@@ -319,13 +324,11 @@ def compute_pending_restart(
     return pending
 
 
-def _restart_state() -> RestartState:
+def _restart_rows() -> tuple[list[dict[str, Any]], datetime]:
     from app.api.health import _DEPLOYED_AT
-    from src.process_restart import supervisor_detected
     from src.repositories import audit_repo, use_pg
 
     started_at = _aware(_DEPLOYED_AT) or datetime.now(UTC)
-    can_restart = bool(use_pg() and supervisor_detected())
     since = started_at - timedelta(days=7) if use_pg() else started_at
     try:
         rows, _ = audit_repo().query(
@@ -333,6 +336,25 @@ def _restart_state() -> RestartState:
         )
     except Exception:  # noqa: BLE001 - a broken audit read must not hide the rest of the overview
         rows = []
+    return rows, started_at
+
+
+def chat_provider_before_restart() -> str | None:
+    from src.repositories import use_pg
+
+    rows, started_at = _restart_rows()
+    running: dict[str, Any] = {}
+    compute_pending_restart(rows, started_at, acks=use_pg(), running=running)
+    value = running.get("chat.llm.provider")
+    return value.strip().lower() if isinstance(value, str) else None
+
+
+def _restart_state() -> RestartState:
+    from src.process_restart import supervisor_detected
+    from src.repositories import use_pg
+
+    rows, started_at = _restart_rows()
+    can_restart = bool(use_pg() and supervisor_detected())
     return RestartState(
         can_restart=can_restart,
         reason=None if can_restart else "This server can't restart itself. Ask whoever runs it to restart Agnes.",

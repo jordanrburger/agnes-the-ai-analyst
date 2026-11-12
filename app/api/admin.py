@@ -1136,6 +1136,16 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
         )
 
 
+def _chat_still_runs_on_main() -> bool:
+    from app.api.server_config_overview import chat_provider_before_restart
+    from app.chat.llm_main import PROVIDER, running_route
+
+    running = running_route()
+    if running is not None and running.follows_main:
+        return True
+    return chat_provider_before_restart() == PROVIDER
+
+
 def _validate_chat_main(before: dict, prospective: dict) -> None:
     from app.chat.llm_main import (
         NOT_CLAUDE,
@@ -1147,7 +1157,6 @@ def _validate_chat_main(before: dict, prospective: dict) -> None:
         main_kind,
         refusal,
         refusal_message,
-        running_route,
     )
     from app.instance_config import coerce_flag_value
     from app.switches import switch_value
@@ -1158,8 +1167,7 @@ def _validate_chat_main(before: dict, prospective: dict) -> None:
     features = raw_features if isinstance(raw_features, dict) else {}
     was_on = bool(switch_value(SWITCH))
     stays_on = coerce_flag_value(features[SWITCH], False) if SWITCH in features else was_on
-    running = running_route()
-    if was_on and not stays_on and not following and running is not None and running.follows_main:
+    if was_on and not stays_on and not following and _chat_still_runs_on_main():
         raise _ai_routing_refusal(
             SWITCH_OFF,
             f"features.{SWITCH}",

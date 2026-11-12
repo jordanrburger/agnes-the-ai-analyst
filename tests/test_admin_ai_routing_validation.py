@@ -369,4 +369,10 @@ def test_chat_follows_the_main_provider_only_behind_its_switch_and_on_claude(see
         "features.ai_settings_redesign",
     )
     monkeypatch.setattr("app.chat.llm_main.running_route", lambda: None)
+    monkeypatch.setattr("app.api.server_config_overview.chat_provider_before_restart", lambda: "main")
+    assert refused({"chat": {"llm": {"provider": None}}, "features": {"ai_settings_redesign": False}})[:2] == (
+        422,
+        "chat_main_provider_switch_off",
+    )
+    monkeypatch.setattr("app.api.server_config_overview.chat_provider_before_restart", lambda: None)
     assert refused({"chat": {"llm": {"provider": None}}, "features": {"ai_settings_redesign": False}}) == (200, "", "")
