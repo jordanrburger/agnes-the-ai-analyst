@@ -70,12 +70,14 @@ export interface RuleState {
   comments_open: boolean
   comments_visible: boolean
   form_responses: boolean
+  live_cursors?: boolean
 }
 
 export const rulesOf = (artifact: ArtifactDetail): RuleState => ({
   comments_open: Boolean(artifact.comments_open),
   comments_visible: Boolean(artifact.comments_visible),
   form_responses: Boolean(artifact.form_responses),
+  ...(typeof artifact.live_cursors === 'boolean' ? { live_cursors: artifact.live_cursors } : {}),
 })
 
 export const RULES: readonly {
@@ -105,6 +107,13 @@ export const RULES: readonly {
     hint: 'On: the document can offer a send button; the reader confirms every answer, which is stored as a comment.',
     on: 'The document may ask readers to send answers.',
     off: 'The document cannot ask readers to send answers.',
+  },
+  {
+    key: 'live_cursors',
+    label: 'Live cursors',
+    hint: 'Readers see each other’s cursors. Needs the reader menu on.',
+    on: 'Readers see each other’s cursors.',
+    off: 'Readers do not see each other’s cursors.',
   },
 ]
 

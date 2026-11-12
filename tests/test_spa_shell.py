@@ -1473,6 +1473,19 @@ def test_route_entry_carries_the_resolved_detail_back(
     assert "detail_back" not in by_path["/me"]
 
 
+@pytest.mark.parametrize("kind", ["collection", "files"])
+def test_collection_and_file_pages_go_back_to_documents_under_the_brain(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    from app.web import route_helpers
+
+    monkeypatch.setattr(route_helpers, "get_knowledge_enabled", lambda: True)
+    assert route_helpers.detail_back(kind, "/library", "Library") == {
+        "href": "/library?view=files",
+        "label": "Documents",
+    }
+
+
 def test_a_sheet_route_paints_the_page_white_like_the_index_pages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -24,11 +24,11 @@
 
 @layer base {
   :where(#agnes-spa, [data-agnes-spa-portal]) a {
-    color: var(--ds-primary);
+    color: var(--ds-accent-text);
   }
 }
 
 :where(#agnes-spa, [data-agnes-spa-portal]) .tw\:prose {
-  --tw-prose-links: var(--ds-primary);
-  --tw-prose-invert-links: var(--ds-primary);
+  --tw-prose-links: var(--ds-accent-text);
+  --tw-prose-invert-links: var(--ds-accent-text);
 }

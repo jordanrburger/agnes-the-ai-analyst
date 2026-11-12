@@ -866,10 +866,12 @@ def filter_due_tables(
     check is unavailable. Either way a ``datetime`` may be naive and is then
     treated as UTC.
     """
+    from src import disk_guard
     from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
     if now is None:
         now = datetime.now(UTC)
+    wait_gate = disk_guard.enabled() and getattr(sync_state_repo, "get_table_state", None) is not None
     out: list[dict] = []
     for tc in table_configs:
         # B1: sync_state.table_id is the registry `id` when a matching
@@ -887,6 +889,15 @@ def filter_due_tables(
         # filter to "always sync" and defeating the schedule.
         name = tc.get("name") or tc.get("id")
         table_id = tc.get("id") or name
+        fetched_state = (
+            fetch_sync_state_row_for_registry_row(tc, sync_state_repo.get_table_state) if wait_gate else None
+        )
+        if wait_gate and disk_guard.wait_pending(fetched_state, now):
+            logger.info("Table %s skipped: waiting for disk, retry not due yet", table_id)
+            continue
+        if wait_gate and disk_guard.is_waiting(fetched_state):
+            out.append(tc)
+            continue
         schedule = tc.get("sync_schedule")
         if not schedule:
             out.append(tc)
@@ -911,7 +922,7 @@ def filter_due_tables(
         # and refuses only a hit the row's own provenance contradicts.
         _get_state = getattr(sync_state_repo, "get_table_state", None)
         if _get_state is not None:
-            state = fetch_sync_state_row_for_registry_row(tc, _get_state)
+            state = fetched_state if wait_gate else fetch_sync_state_row_for_registry_row(tc, _get_state)
             last_sync = (state or {}).get("last_sync")
         else:
             # Older duck-typed stand-in: timestamps only, no provenance.

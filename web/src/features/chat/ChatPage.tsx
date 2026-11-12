@@ -128,6 +128,9 @@ import { useDiscussSubject } from './useDiscussSubject'
 import { useSidePane } from './useSidePane'
 import { stackApi } from './stackApi'
 import { useMemoryChoice, type MemoryChoice } from './useMemoryChoice'
+import { useModelChoice, type ModelChoice } from './useModelChoice'
+import { ModelPicker } from './ModelPicker'
+import { lastAnswerAt } from './modelChoice'
 import { useSlashCommands } from './useSlashCommands'
 import { uploadsApi } from './uploadsApi'
 import { useComposerShortcuts } from './useComposerShortcuts'
@@ -313,6 +316,7 @@ export const ChatPage = ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const attachmentsRef = useRef<ComposerAttachments | null>(null)
   const memoryRef = useRef<MemoryChoice | null>(null)
+  const modelRef = useRef<ModelChoice | null>(null)
   const agentPickRef = useRef<AgentPick | null>(null)
   const composerContext = useComposerContext()
   const agentPick = useAgentPick(chatId)
@@ -453,6 +457,8 @@ export const ChatPage = ({
     memoryOff: () => memoryRef.current?.wantsOff() ?? false,
     pickedAgent: () => agentPickRef.current?.key ?? embeddedAgent,
     onAgentRefused: () => agentPickRef.current?.refuse(),
+    adoptModel: (id) => modelRef.current?.adopt(id),
+    applyModel: (id) => modelRef.current?.apply(id) ?? Promise.resolve(),
     onRestoreContext: (taken) => contextRestore.current(taken),
     onFrame: (frame) => {
       appPreview.onFrame(frame)
@@ -939,6 +945,26 @@ export const ChatPage = ({
       onCreated(id)
     },
   })
+  const modelChoice = useModelChoice({
+    client,
+    chatId,
+    row,
+    agentModel:
+      (
+        agents.data?.find((a) => a.id === agentPick.id) ??
+        embeddedProfile ??
+        agents.data?.find((a) => a.is_default === true)
+      )?.model ?? null,
+    lastAnswerAt: lastAnswerAt(
+      session.state.items.flatMap((item) => (item.kind === 'message' ? [item.message] : [])),
+      row?.last_message_at,
+    ),
+    streaming: session.state.turnInFlight,
+    off: readOnly || paused || agentsPending || lookingForMain,
+  })
+  useEffect(() => {
+    modelRef.current = modelChoice
+  })
 
   const paneAgentId = panelInParent
     ? (embeddedIdentity?.id ?? (agentsPending ? null : embeddedAgent))
@@ -1331,6 +1357,7 @@ export const ChatPage = ({
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
+      model={<ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />}
       call={
         target ? (
           <CallButton

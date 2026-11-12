@@ -321,6 +321,21 @@ def approval_gated(resource_type: str, resource_id: str) -> bool:
     return False
 
 
+def visible_share_group_names(granted: set[str], user_id: str, *, can_share: bool) -> list[str]:
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    if not can_share and EVERYONE_TARGET_ID in granted:
+        return []
+    named = set(granted) - {EVERYONE_TARGET_ID}
+    try:
+        if not can_share:
+            named &= set(user_group_members_repo().list_groups_for_user(user_id))
+        return sorted(user_groups_repo().list_names_by_ids(named), key=str.casefold)
+    except Exception:
+        logger.warning("visible_share_group_names failed", exc_info=True)
+        return []
+
+
 def visibility_from_group_ids(granted: set[str] | frozenset[str]) -> str:
     """``private`` | ``shared`` | ``workspace`` from an already-read audience
     set — so a caller that batched the read through
@@ -342,11 +357,24 @@ def artifact_audience(resource_id: str) -> str | None:
         return None
     if row.get("status") == "trashed":
         return None
-    if row.get("visibility") == "instance" and row.get("instance_audience") == "everyone":
+    from app.artifacts.access import everyone_column_active, public_link_active
+
+    if everyone_column_active(row):
         return "everyone"
-    if row.get("visibility") == "public":
+    if public_link_active(row):
         return "public_link"
     return None
+
+
+def _ended_artifact_targets(artifact_id: str) -> set[tuple[str, str]]:
+    from src.repositories import artifact_access_ends_repo
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        rows = artifact_access_ends_repo().list_for(artifact_id)
+    except RequiresPostgresBackend:
+        return set()
+    return {(str(r["target_kind"]), str(r["target_id"])) for r in rows if r.get("ended")}
 
 
 def visibility_for(resource_type: str, resource_id: str) -> str:
@@ -374,14 +402,22 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
     """
     if resource_type == "artifact" and artifact_audience(resource_id) == "everyone":
         return "workspace"
-    visibility = visibility_from_group_ids(current_share_group_ids(resource_type, resource_id))
+    ended = _ended_artifact_targets(resource_id) if resource_type == "artifact" else set()
+    group_ids = current_share_group_ids(resource_type, resource_id)
+    if ended:
+        group_ids = {
+            g for g in group_ids if (("everyone", "") if g == EVERYONE_TARGET_ID else ("group", g)) not in ended
+        }
+    visibility = visibility_from_group_ids(group_ids)
     if visibility == "private" and resource_type == "artifact":
         try:
             from src.repositories import artifacts_repo
             from src.repository_errors import RequiresPostgresBackend
 
             repo = artifacts_repo()
-            if repo.share_user_ids(resource_id) or repo.grants_for(resource_id):
+            users = [u for u in repo.share_user_ids(resource_id) if ("user", str(u)) not in ended]
+            roles = [r for r in repo.grants_for(resource_id) if ("group", str(r.get("group_id"))) not in ended]
+            if users or roles:
                 return "shared"
         except RequiresPostgresBackend:
             # Direct grants are a PG-only surface (A3 ratchet) — a

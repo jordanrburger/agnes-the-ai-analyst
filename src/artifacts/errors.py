@@ -383,6 +383,31 @@ class MessageTooLong(_Coded):
     STATUS = 422
 
 
+class TransferPending(_Coded):
+    CODE = "transfer_pending"
+    STATUS = 409
+
+
+class TransferClosed(_Coded):
+    CODE = "transfer_closed"
+    STATUS = 409
+
+
+class UseWorkflowHandover(_Coded):
+    CODE = "use_workflow_handover"
+    STATUS = 409
+
+
+class ArtifactTrashed(_Coded):
+    CODE = "artifact_trashed"
+    STATUS = 409
+
+
+class InvalidTransferTarget(_Coded):
+    CODE = "invalid_transfer_target"
+    STATUS = 422
+
+
 #: ``code -> HTTP status`` for every cataloged failure, so a router can map a
 #: code it received over a boundary (CLI, MCP) back to a status without
 #: re-deriving the table. Built from the subclasses so the two cannot drift.
@@ -419,6 +444,11 @@ CODE_STATUS: dict[str, int] = {
         RequestClosed,
         RequestDeclinedRecently,
         MessageTooLong,
+        TransferPending,
+        TransferClosed,
+        UseWorkflowHandover,
+        ArtifactTrashed,
+        InvalidTransferTarget,
         StaleRevision,
         PublishInProgress,
         WorkingCopyNotFound,

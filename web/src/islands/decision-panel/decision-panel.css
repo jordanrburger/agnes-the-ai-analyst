@@ -31,7 +31,7 @@
   flex: none;
   width: 1.125rem;
   height: 1.125rem;
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
 }
 
 .question-panel__title {

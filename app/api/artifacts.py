@@ -43,7 +43,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, SkipValidation
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation
 from starlette.concurrency import run_in_threadpool
 
 from app.api._people_search import find_people
@@ -89,11 +89,13 @@ from app.artifacts import access as pub_access
 from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
 from app.artifacts.export_response import TempFileResponse
+from app.auth.critical_actions import MAKE_PUBLIC, SHARE_WITH_EVERYONE, require_person_ok
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
 from app import instance_config
 from src.artifacts import covers, page_tree, semantic_search
+from src.artifacts.access_ends import UNSET
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.embeds import publish_notices
 from src.artifacts.errors import ArtifactError
@@ -189,6 +191,21 @@ def _content_of(html: str | None, markdown: str | None, markdown_source: str | N
     return {"markdown": markdown}
 
 
+class DataSettingsUpdate(BaseModel):
+    data_mode: Literal["none", "shared", "viewer"] | None = None
+    data_identity_user_id: str | None = None
+    refresh_min_interval_s: int | None = None
+    remote_allowed: bool | None = None
+    public_snapshot_allowed: bool | None = None
+
+    def fields(self) -> dict:
+        return {k: v for k, v in self.model_dump().items() if v is not None}
+
+
+class CreateDataSettings(DataSettingsUpdate):
+    model_config = ConfigDict(extra="forbid")
+
+
 class ArtifactCreate(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     html: str | None = None
@@ -223,7 +240,21 @@ class ArtifactCreate(BaseModel):
             "Must be a writing style; a document type goes in content_system."
         ),
     )
-    queries: list[dict] | None = None
+    queries: list[dict] | dict | None = Field(
+        default=None,
+        description=(
+            "Live-data bundle for this first version: a list of queries, or the object "
+            '{"schema": 1, "fetches": [...], "queries": [...]} when it declares MCP tool fetches.'
+        ),
+    )
+    data_settings: CreateDataSettings | None = Field(
+        default=None,
+        description=(
+            "Live-data settings for the new artifact, the same fields as PUT /data-settings, applied through the "
+            "same gate before the first version exists. Send remote_allowed=true with data_mode 'viewer' or "
+            "'shared' to publish queries over remote tables in one call. Omitted, null or {} changes nothing."
+        ),
+    )
     actions: list[dict] | None = Field(
         default=None,
         description=(
@@ -294,11 +325,12 @@ class VersionSubmit(BaseModel):
             "null removes it; a value replaces it. Must be a writing style."
         ),
     )
-    queries: list[dict] | None = Field(
+    queries: list[dict] | dict | None = Field(
         default=None,
         description=(
             "Live-data bundle for this version. Omitted or null keeps the base "
-            "version's bundle (carried forward unchanged); [] removes it; a list "
+            "version's bundle (carried forward unchanged); [] removes it; a list, "
+            'or the object {"schema": 1, "fetches": [...], "queries": [...]}, '
             "replaces it."
         ),
     )
@@ -357,10 +389,19 @@ class SettingsUpdate(BaseModel):
     # it back to the full menu; an omitted key leaves it untouched.
     reader_menu_hidden: list[str] | None = None
     instance_audience: Literal["everyone", "shared"] | None = None
+    everyone_ends_at: str | None = Field(
+        default=None,
+        description=(
+            "When the Everyone audience's access ends (owner or Admin only): an ISO 8601 instant with an offset, "
+            "in the future. Omitted leaves the stored end untouched, null removes it. 422 invalid_access_end, "
+            "access_end_in_past or access_end_without_access."
+        ),
+    )
     comments_open: bool | None = None
     comments_visible: bool | None = None
     form_responses: bool | None = None
     readership_enabled: bool | None = None
+    live_cursors: bool | None = None
     # Not a ``Literal`` (unlike ``status``/``instance_audience``): an invalid
     # value must reach the service so it comes back as the cataloged
     # ``422 invalid_presentation``, not FastAPI's generic validation error.
@@ -408,6 +449,8 @@ class SettingsUpdate(BaseModel):
             result["chat_agent_id"] = None
         if "chat_suggested_questions" in self.model_fields_set and self.chat_suggested_questions is None:
             result["chat_suggested_questions"] = None
+        if "everyone_ends_at" in self.model_fields_set and self.everyone_ends_at is None:
+            result["everyone_ends_at"] = None
         return result
 
 
@@ -432,6 +475,14 @@ class VisibilityUpdate(BaseModel):
     password: str | None = Field(
         default=None,
         description="Reader password set in the same write; only with visibility 'public'. Omit to keep the current one.",
+    )
+    ends_at: str | None = Field(
+        default=None,
+        description=(
+            "When the public link's access ends: an ISO 8601 instant with an offset, in the future. Omitted leaves "
+            "the stored end untouched, null removes it; it is removed too when the artifact stops being public. "
+            "422 invalid_access_end, access_end_in_past or access_end_without_access."
+        ),
     )
 
 
@@ -849,18 +900,28 @@ class TagsUpdate(BaseModel):
 
 def _guard_widening(
     request: Request, user: Any, *, visibility: str | None, audience: str | None, current: dict
-) -> None:
+) -> bool:
     from app.auth.critical_actions import MAKE_PUBLIC, SHARE_WITH_EVERYONE, require_person_ok
 
     resource = f"artifact:{current.get('id') or 'new'}"
     if visibility == "public" and current.get("visibility") != "public":
         require_person_ok(request, user, what=MAKE_PUBLIC, resource=resource)
-    elif (
+        return True
+    if (
         audience == "everyone"
         and current.get("instance_audience") != "everyone"
         and current.get("visibility") != "public"
     ):
         require_person_ok(request, user, what=SHARE_WITH_EVERYONE, resource=resource)
+        return True
+    return False
+
+
+def _require_end_step_up(request: Request, user: Any, wants_end: bool, current: dict, what: str) -> bool:
+    if not wants_end:
+        return False
+    require_person_ok(request, user, what=what, resource=f"artifact:{current.get('id') or 'new'}")
+    return True
 
 
 @router.post("", status_code=201, response_model=ArtifactCreated, response_model_exclude_unset=True)
@@ -884,6 +945,7 @@ def create_artifact(
         current={},
     )
     actor = _actor(user)
+    data_settings = body.data_settings.fields() if body.data_settings is not None else {}
     content = None
     design_system = RefChange.from_request(body.model_fields_set, "design_system", body.design_system)
     content_system = body.content_system
@@ -920,6 +982,7 @@ def create_artifact(
             keywords=body.keywords,
             properties=body.properties,
             cover=body.cover,
+            data_settings=data_settings,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -927,7 +990,7 @@ def create_artifact(
         user_id=human_id(user),
         action="artifact.create",
         resource=pub["id"],
-        params={"visibility": pub["visibility"], "source_type": pub.get("source_type")},
+        params={"visibility": pub["visibility"], "source_type": pub.get("source_type"), **data_settings},
     )
     return {**pub, "notices": publish_notices(body.html, pub)}
 
@@ -953,6 +1016,7 @@ def get_artifact(
     out.update(svc.cover_view(out))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
+    _add_ownership_transfer(out, pub, user)
     if include in ("viewer", "settings"):
         out["viewer"] = _viewer_context(request, user, pub, level, svc)
     if include == "settings":
@@ -960,6 +1024,22 @@ def get_artifact(
 
         out["settings"] = artifact_settings_context(user, pub, level, svc)
     return out
+
+
+def _add_ownership_transfer(out: dict, pub: dict, user: Any) -> None:
+    import logging
+
+    from src.artifacts import ownership_offers
+
+    try:
+        transfer = ownership_offers.detail_for(pub, user)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logging.getLogger(__name__).warning("artifacts: could not read the ownership offer of %s", pub.get("id"), exc_info=True)
+        return
+    if transfer is not None:
+        out["ownership_transfer"] = transfer
 
 
 @router.get("/{artifact_id}/page-context", response_model=ArtifactPageContext)
@@ -1126,7 +1206,7 @@ def get_cover(
 ) -> Response:
     """The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
 
-    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.
+    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set); the ``h`` query parameter in ``cover_url`` changes with the image.
     """
     _user, pub, _level = ctx
     try:
@@ -1135,11 +1215,14 @@ def get_cover(
         raise _translate(exc) from exc
     if w == covers.THUMBNAIL_WIDTH:
         data = covers.thumbnail(data)
+    from app.artifacts.access import access_end_rows
+
+    cache = "private, no-store" if access_end_rows(str(pub["id"])) else "private, max-age=300"
     return Response(
         content=data,
         media_type=content_type,
         headers={
-            "cache-control": "private, max-age=300",
+            "cache-control": cache,
             "x-content-type-options": "nosniff",
             "content-security-policy": "default-src 'none'; sandbox",
         },
@@ -1172,13 +1255,26 @@ def update_artifact_settings(
     body: SettingsUpdate, request: Request, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
-    _guard_widening(request, user, visibility=None, audience=body.instance_audience, current=pub)
+    approved = _guard_widening(request, user, visibility=None, audience=body.instance_audience, current=pub)
     fields = body.fields()
+    cleared = approved or _require_end_step_up(request, user, "everyone_ends_at" in fields, pub, SHARE_WITH_EVERYONE)
+    end_changes: list[dict] = []
     try:
-        updated = svc.update_settings(actor=_actor(user, level=level), artifact_id=pub["id"], **fields)
+        updated = svc.update_settings(
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            end_changes=end_changes,
+            widening_cleared=cleared,
+            **fields,
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=human_id(user), action="artifact.settings.update", resource=pub["id"], params=fields)
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.settings.update",
+        resource=pub["id"],
+        params={**fields, **({"end_changes": end_changes} if end_changes else {})},
+    )
     return updated
 
 
@@ -1187,10 +1283,19 @@ def set_visibility(
     body: VisibilityUpdate, request: Request, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
-    _guard_widening(request, user, visibility=body.visibility, audience=None, current=pub)
+    approved = _guard_widening(request, user, visibility=body.visibility, audience=None, current=pub)
+    wants_end = "ends_at" in body.model_fields_set
+    cleared = approved or _require_end_step_up(request, user, wants_end, pub, MAKE_PUBLIC)
+    end_changes: list[dict] = []
     try:
         updated = svc.set_visibility(
-            actor=_actor(user, level=level), artifact_id=pub["id"], visibility=body.visibility, password=body.password
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            visibility=body.visibility,
+            password=body.password,
+            ends_at=body.ends_at if wants_end else UNSET,
+            end_changes=end_changes,
+            widening_cleared=cleared,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -1198,7 +1303,11 @@ def set_visibility(
         user_id=human_id(user),
         action="artifact.visibility.update",
         resource=pub["id"],
-        params={"visibility": body.visibility, "password_set": body.password is not None},
+        params={
+            "visibility": body.visibility,
+            "password_set": body.password is not None,
+            **({"end_changes": end_changes} if end_changes else {}),
+        },
     )
     return updated
 
@@ -2074,17 +2183,6 @@ def send_webhook_test(webhook_id: str, ctx: Any = Depends(_require_manage), svc:
 # ---------------------------------------------------------------------------
 # live data (wave 2, Task 4, spec §2.1/§2.3/§6)
 # ---------------------------------------------------------------------------
-class DataSettingsUpdate(BaseModel):
-    data_mode: Literal["none", "shared", "viewer"] | None = None
-    data_identity_user_id: str | None = None
-    refresh_min_interval_s: int | None = None
-    remote_allowed: bool | None = None
-    public_snapshot_allowed: bool | None = None
-
-    def fields(self) -> dict:
-        return {k: v for k, v in self.model_dump().items() if v is not None}
-
-
 @router.get("/{artifact_id}/data-settings", response_model=ArtifactDataSettings, response_model_exclude_unset=True)
 def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     _user, pub, _level = ctx
@@ -2107,7 +2205,11 @@ def set_data_settings(
 
 @router.get("/{artifact_id}/data", response_model=ArtifactDataResponse, response_model_exclude_unset=True)
 @read_once_per_request
-def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def get_data(
+    request: Request = None,  # type: ignore[assignment]
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
     """Manifest + current snapshots for scripts (CLI/MCP), main-origin —
     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
     ``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs
@@ -2127,7 +2229,18 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     except ArtifactError as exc:
         raise _translate(exc) from exc
     live = live_data_service()
-    manifest = live.manifest_for(pub)
+    from src.artifacts.mcp_fetch_admission import enabled as fetches_enabled
+
+    parsed = live.manifest(pub) if pub.get("data_mode") == "viewer" and fetches_enabled() else None
+    has_fetches = bool(getattr(parsed, "fetches", None))
+    reader = user if has_fetches and pub.get("data_mode") == "viewer" and _plain_person(user) else None
+    if reader is not None and not _may_see_own_viewer_data(live, pub, reader, request):
+        reader = None
+    manifest = live.manifest_for(pub, viewer=reader) if reader is not None else live.manifest_for(pub)
+    if has_fetches:
+        from src.artifacts.fetch_live import manifest_fetches
+
+        manifest["fetches"] = manifest_fetches(parsed)
     # Editors see each query's SQL (the detail page's Data table expands a
     # row to it); a reader gets names and freshness only, as on the reader host.
     if at_least(level, "manage") and pub.get("data_mode") in ("shared", "viewer"):
@@ -2148,6 +2261,29 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
                 (snapshot.get("verification") or {}).get("result_id"),
             )
     return {**manifest, "snapshots": snapshots}
+
+
+def _may_see_own_viewer_data(live: Any, pub: dict, reader: dict, request: Request | None) -> bool:
+    from src.artifacts.code_review import viewer_hold
+    from src.source_access.refusals import SourceAccessRefusal
+
+    try:
+        if viewer_hold(pub, pub.get("head_version"), schedule=False) is not None:
+            return False
+        live.require_person_session(pub, reader, request)
+    except (ArtifactError, SourceAccessRefusal):
+        return False
+    return True
+
+
+def _plain_person(user: Any) -> bool:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    from src.source_access.principal import is_view_as
+
+    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or not user.get("id"):
+        return False
+    return not is_view_as(user)
 
 
 @router.post(

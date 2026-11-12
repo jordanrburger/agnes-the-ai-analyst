@@ -48,12 +48,14 @@ def test_main_origin_artifact_handlers_are_sync():
 
 
 def test_reader_host_async_handlers_are_only_the_body_readers():
+    from fastapi.routing import APIRoute
+
     from app.api import artifacts_reader
 
     still_async = sorted(
         route.endpoint.__name__
         for route in artifacts_reader.router.routes
-        if inspect.iscoroutinefunction(getattr(route, "endpoint", None))
+        if isinstance(route, APIRoute) and inspect.iscoroutinefunction(getattr(route, "endpoint", None))
     )
     # These await the request body, then run their service call through
     # asyncio.to_thread — see each handler.
@@ -64,6 +66,7 @@ def test_reader_host_async_handlers_are_only_the_body_readers():
         "create_form_response",
         "data_filtered_run",
         "engagement_report",
+        "presence_visibility",
         "reply",
     ]
 

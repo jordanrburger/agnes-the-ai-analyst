@@ -89,12 +89,18 @@ def transfer_ownership(
                     conn, artifact_id, previous_owner, previous_owner_role, actor_id=previous_owner
                 )
             repo.bump_share_generation(conn, artifact_id)
-            artifact_ownership_transfers_repo().supersede_pending_in(conn, artifact_id, None, OWNER_CHANGED_REASON)
+            superseded = artifact_ownership_transfers_repo().supersede_pending_in(
+                conn, artifact_id, None, OWNER_CHANGED_REASON
+            )
             if previous_owner and previous_owner != new_owner:
                 artifact_agent_content_grants_repo().delete_granted_by_in(conn, artifact_id, previous_owner)
             from src.workflows.lifecycle import handover_in
 
             handover = handover_in(conn, artifact_id, new_owner, expected_workflow_owner)
+    if superseded:
+        from src.artifacts.ownership_offers import settle_closed
+
+        settle_closed(superseded, OWNER_CHANGED_REASON, artifact_id=artifact_id)
     return OwnershipTransferResult(
         applied=True, previous_owner_id=previous_owner or None, handover=handover, hook_result=hook_result
     )

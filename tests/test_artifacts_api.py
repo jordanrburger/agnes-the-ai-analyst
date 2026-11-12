@@ -680,6 +680,15 @@ def created_pub(client: TestClient, auth_headers) -> dict:
 # ---------------------------------------------------------------------------
 # the plan's three named cases
 # ---------------------------------------------------------------------------
+def test_create_refuses_a_data_setting_it_would_otherwise_drop(client: TestClient, fake_service, auth_headers):
+    r = client.post(
+        "/api/artifacts",
+        json={"markdown": "# Q3", "data_settings": {"data_mode": "viewer", "refresh_min_intervals_s": 7200}},
+        headers=auth_headers,
+    )
+    assert r.status_code == 422, r.text
+
+
 def test_create_and_read_roundtrip(client: TestClient, fake_service, auth_headers):
     r = client.post("/api/artifacts", json={"markdown": "# Q3"}, headers=auth_headers)
     assert r.status_code == 201, r.text
@@ -1488,7 +1497,9 @@ def test_content_length_over_cap_is_413(_small_limits, client: TestClient, auth_
     _assert_too_large(r)
 
 
-def test_the_refusal_hint_names_the_setting_that_binds_each_path(_small_limits, monkeypatch, client: TestClient, auth_headers):
+def test_the_refusal_hint_names_the_setting_that_binds_each_path(
+    _small_limits, monkeypatch, client: TestClient, auth_headers
+):
     import app.instance_config as ic
     from app.middleware.artifacts_body_limit import _body_cap
 
