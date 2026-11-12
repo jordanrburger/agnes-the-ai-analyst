@@ -7231,7 +7231,25 @@ request follows. Live data in `viewer` mode additionally waits for a
 per-version security check (see [Viewer data](#viewer-data-approved-authors-and-a-security-check-per-version)).
 
 **Embeds (switch `artifact_embeds`).** An author marks a link
-`<a href="PROVIDER URL" data-agnes-embed>Title</a>`. With the switch off,
+`<a href="PROVIDER URL" data-agnes-embed>Title</a>`, or in Markdown writes
+`[Title](PROVIDER URL){embed}`: the Markdown renderer (`_embed_link_rule` in
+`src/artifacts/builder.py`, part of every `make_markdown`) turns a `text`
+token that starts with `{embed}` directly after an inline or reference link
+into the same attribute, at publish time and regardless of the switch, so the
+stored document carries the marker and only the reader-host helper decides.
+It skips autolinks, an escaped `\{embed}` (a `text_special` token) and code
+spans, and strips the suffix from page links and media links without marking
+them. The web editor keeps the mark as an `embed` attribute of its link
+(`web/src/features/artifact-editor/embedLink.ts`), reads and writes the suffix
+whether or not the switch is on, escapes a literal `{embed}` after a link, and
+offers the "Show as embed" choice only with the switch on and for an address
+the TypeScript twin of the parser (`web/src/features/artifact-embeds/embedUrl.ts`,
+tested against the same vectors) accepts. Publish notices come from the
+document the publish itself built: the service reports a Google embed in that
+document with the written version (`built_embed_flags`), the route combines it
+with the artifact's live-data and form-response state, and the working-copy
+publish (`POST /api/artifacts/working-copies/{id}/publish`) returns the same
+`notices`; an idempotent retry that built nothing returns none. With the switch off,
 outside Agnes, without JavaScript and for an agent it is an ordinary working
 link. With it on, the reader host appends `/_static/embeds.js` to every route
 that serves a document for reading (`/p/{s}`, `/p/{s}/v/{n}`, HTML subpages,
@@ -7310,7 +7328,9 @@ makes, never those attributes.
   not revoke a provider link they copied. A switch turned off or a changed
   setting reaches pages when they are next requested; a page that is open
   keeps what it loaded. The publish notice (`embeds_google_hidden`) and the
-  code-review scan (`embedded_frame` stays) are advisory, never gates.
+  code-review scan (`embedded_frame` stays) are advisory, never gates. A
+  Markdown page whose text already had `{embed}` right after a link loses
+  that text on its next render, even with the switch off; `\{embed}` keeps it.
 
 **An artifact cannot drive the main origin (audited 2026-09-24).** The
 reader host is same-site with the main app, and with hosted data apps the
