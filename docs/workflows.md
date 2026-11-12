@@ -728,14 +728,15 @@ and `job` (a job name from the app's `agnes-config/jobs.json`). Output: `job_run
 - **After a crash.** Only this action recovers an orphaned attempt instead of recording `outcome_unknown`
   (`RecoverableExecutor` in `src/workflows/engine/recovery.py`): a link and its job run found → the attempt is
   accepted and the step keeps observing that job run; no link → nothing was started (both rows commit together), the
-  attempt is rejected and the step fails; a link whose job run is gone → the step fails with
+  attempt is rejected and the step fails with `job_lost` (transient for the watcher); a link whose job run is gone → the step fails with
   `job_link_irreconcilable`. A failed lookup is raised and retried on the next tick, never read as "no job". The run's
   deadline is unchanged. `send` never ends unknown: after the commit it answers accepted, before it rejected.
 - **An unclear runner answer.** A runner that does not answer while starting the container leaves the job run
   `running`; the reaper settles it (present → keeps running, absent after the start grace → `lost`). Before W12 the
   run was marked failed at once, while the container could be up.
 - **Stopping.** Cancel and the run's time limit stop the job (`stop_run`). A stop the runner does not confirm keeps
-  `stop_unconfirmed` on the step with code `job_stop_unconfirmed`. Until the watcher acts, the unique index of
+  `stop_unconfirmed` on the step and ends the run with `error_code` `job_stop_unconfirmed`, so the watcher pauses the
+  workflow and alerts admins. Until the watcher acts, the unique index of
   running job runs refuses a second start of the same job.
 - **Test runs and replays** simulate the step and start nothing.
 

@@ -17,6 +17,7 @@ class NothingSent:
 @dataclass(frozen=True)
 class Irreconcilable:
     reason: str
+    code: str
 
 
 Verdict = Recovered | NothingSent | Irreconcilable
@@ -27,12 +28,28 @@ class RecoverableExecutor(Protocol):
     def recover(self, root_run_id: str, invocation_key: str) -> Verdict: ...
 
 
-def recovered_result(executor: Any, root_run_id: str, attempt: dict[str, Any]) -> tuple[str, str | None, str] | None:
+@dataclass(frozen=True)
+class Recovery:
+    outcome: str
+    provider_ref: str | None
+    why: str
+    code: str | None
+
+
+LOST_BEFORE_START = "job_lost"
+
+
+def recovered_result(executor: Any, root_run_id: str, attempt: dict[str, Any]) -> Recovery | None:
     if not isinstance(executor, RecoverableExecutor):
         return None
     verdict = executor.recover(root_run_id, str(attempt["invocation_key"]))
     if isinstance(verdict, Recovered):
-        return "accepted", verdict.provider_ref, "recovered through the stored link after the worker was lost"
+        return Recovery("accepted", verdict.provider_ref, "recovered through the stored link", None)
     if isinstance(verdict, NothingSent):
-        return "rejected", None, "the worker that held this attempt was lost before it started anything"
-    return "rejected", None, verdict.reason
+        return Recovery(
+            "rejected",
+            None,
+            "the worker that held this attempt was lost before it started anything",
+            LOST_BEFORE_START,
+        )
+    return Recovery("rejected", None, verdict.reason, verdict.code)

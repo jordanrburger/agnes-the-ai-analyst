@@ -10,13 +10,13 @@ from typing import Any
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
-from src.repositories.workflow_engine_pg import CancelPending, settle_pending_in
+from src.repositories.workflow_engine_pg import CancelPending, merge_step_decision_in, settle_pending_in
 from src.workflows import contracts as contract_registry
 from src.workflows.dsl import BINDING_KINDS
 from src.workflows.engine import status as S
 from src.workflows.run_record import record_finished_run
 from src.workflows.engine.evaluate import EvaluationError, Scope, output_problems, resolve
-from src.workflows.engine.recovery import recovered_result
+from src.workflows.engine.recovery import Recovery, recovered_result
 from src.workflows.engine.executors import (
     ExecutorRegistry,
     StepBlocked,
@@ -493,7 +493,8 @@ class Coordinator:
             self.finalize_cancel(root_run_id)
             return TickResult(True, None, "cancelled")
         if result.kind in ("failed", "rejected"):
-            self.stop_open_work(root_run_id, result.kind)
+            if self.stop_open_work(root_run_id, result.kind) and result.kind == "failed":
+                result = S.failed(result.reason, STOP_UNCONFIRMED)
             self.reconcile_agent_costs(root_run_id)
         applied = self.apply(root_run_id, root_run_id, result)
         if applied and (result.kind in ("failed", "rejected") or result.finished):
@@ -532,12 +533,13 @@ class Coordinator:
     def resolve_orphans(self, root_run_id: str) -> None:
         for attempt in self.engine.inflight_attempts(root_run_id):
             write = attempt["effect"] == "write"
-            executor = self.registry.action_executor(str(attempt.get("contract_name") or ""))
-            recovered = recovered_result(executor, root_run_id, attempt)
-            provider_ref = None
+            recovered = recovered_result(
+                self.registry.action_executor(str(attempt["contract_name"])), root_run_id, attempt
+            )
             if recovered is not None:
-                outcome, provider_ref, why = recovered
-            elif attempt["state"] == "sent" and write:
+                self.record_recovered(attempt, recovered)
+                continue
+            if attempt["state"] == "sent" and write:
                 outcome, why = "unknown", "the worker that held this attempt was lost while sending"
             elif attempt["state"] == "claimed" and write and attempt["retry"] == "once":
                 outcome, why = (
@@ -549,21 +551,37 @@ class Coordinator:
                 )
             else:
                 outcome, why = "rejected", "the worker that held this attempt was lost before it sent anything"
-            settled = outcome in ("rejected", "accepted")
+            release = outcome == "rejected"
             self.dispatcher.record_result(
                 attempt["id"],
                 outcome,
-                provider_ref=provider_ref,
-                error=None if outcome == "accepted" else why,
+                error=why,
                 fence=self.fence,
-                in_txn=(
-                    lambda conn, receipt, owner=attempt["invocation_id"], sent=outcome == "accepted": settle_pending_in(
-                        conn, owner, sent
-                    )
-                )
-                if settled
+                in_txn=(lambda conn, receipt, owner=attempt["invocation_id"]: settle_pending_in(conn, owner, False))
+                if release
                 else None,
             )
+
+    def record_recovered(self, attempt: dict[str, Any], recovered: Recovery) -> None:
+        accepted = recovered.outcome == "accepted"
+
+        def in_txn(conn: Any, receipt: dict[str, Any]) -> None:
+            settle_pending_in(conn, attempt["invocation_id"], accepted)
+            if recovered.code and attempt.get("step_run_id"):
+                merge_step_decision_in(
+                    conn,
+                    attempt["step_run_id"],
+                    {"last_error": recovered.why, "last_error_code": recovered.code, "permanent": True},
+                )
+
+        self.dispatcher.record_result(
+            attempt["id"],
+            recovered.outcome,
+            provider_ref=recovered.provider_ref,
+            error=None if accepted else recovered.why,
+            fence=self.fence,
+            in_txn=in_txn,
+        )
 
     def async_action_executor(self, body: dict[str, Any]) -> Any:
         name = body.get("call") or body.get("action")
@@ -622,16 +640,18 @@ class Coordinator:
         self.release_leftovers(root_run_id, confirmed=confirmed)
         return confirmed
 
-    def stop_open_work(self, root_run_id: str, reason: str) -> None:
+    def stop_open_work(self, root_run_id: str, reason: str) -> bool:
         self.cleanup(root_run_id)
+        any_unconfirmed = False
         for step in self.engine.open_step_runs(root_run_id):
             unconfirmed = bool((step.get("decision") or {}).get("stop_unconfirmed"))
+            any_unconfirmed = any_unconfirmed or unconfirmed
             self.engine.finish_step(
                 root_run_id,
                 step["id"],
                 "failed",
                 {"cancelled": True, "error": f"the run {reason}"}
-                | ({"stop_unconfirmed": True, "code": STOP_UNCONFIRMED} if unconfirmed else {}),
+                | ({"stop_unconfirmed": True, "error_code": STOP_UNCONFIRMED} if unconfirmed else {}),
                 None,
                 fence=self.fence,
                 respect_cancel=False,
@@ -641,6 +661,7 @@ class Coordinator:
                 self.engine.set_run_state(
                     root_run_id, run["id"], OPEN_STATES, "failed", error=f"the root run {reason}", fence=self.fence
                 )
+        return any_unconfirmed
 
     def reconcile_agent_costs(self, root_run_id: str) -> None:
         try:

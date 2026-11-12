@@ -110,7 +110,7 @@ def _linked_run(link: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def _refused(exc: ActionRefused) -> SendResult:
-    return SendResult("rejected", error=f"{exc.code}: {exc.message}", permanent=True)
+    return SendResult("rejected", error=exc.message, permanent=True, error_code=exc.code)
 
 
 class AppRunJob:
@@ -219,7 +219,9 @@ class AppRunJob:
     def observe(self, ctx: StepContext, plan: EffectPlan) -> AsyncObservation:
         link = _links().get(ctx.root_run_id, ctx.invocation_key)
         if link is None:
-            return AsyncObservation("failed", error=f"{JOB_LINK_IRRECONCILABLE}: the step's job run link is missing")
+            return AsyncObservation(
+                "failed", error="the step's job run link is missing", error_code=JOB_LINK_IRRECONCILABLE
+            )
         run = _linked_run(link)
         if run is not None and run["status"] == "running":
             from app.services.data_app_jobs import settle_run
@@ -228,7 +230,9 @@ class AppRunJob:
             run = _linked_run(link)
         if run is None:
             return AsyncObservation(
-                "failed", error=f"{JOB_LINK_IRRECONCILABLE}: the job run {link['job_run_id']} no longer exists"
+                "failed",
+                error=f"the job run {link['job_run_id']} no longer exists",
+                error_code=JOB_LINK_IRRECONCILABLE,
             )
         if run["status"] == "running":
             return AsyncObservation(
@@ -240,7 +244,7 @@ class AppRunJob:
         if run["status"] == "succeeded":
             return AsyncObservation("done", output=job_result(run))
         code = _FINISHED_CODES.get(str(run["status"]), "job_failed")
-        return AsyncObservation("failed", error=f"{code}: {run.get('summary') or run['status']}")
+        return AsyncObservation("failed", error=str(run.get("summary") or run["status"]), error_code=code)
 
     def cancel(self, ctx: StepContext) -> bool:
         from app.services.data_app_jobs import stop_run
@@ -265,7 +269,7 @@ class AppRunJob:
         if link is None:
             return NothingSent()
         if _linked_run(link) is None:
-            return Irreconcilable(f"{JOB_LINK_IRRECONCILABLE}: the job run {link['job_run_id']} no longer exists")
+            return Irreconcilable(f"the job run {link['job_run_id']} no longer exists", JOB_LINK_IRRECONCILABLE)
         return Recovered(str(link["job_run_id"]))
 
 
