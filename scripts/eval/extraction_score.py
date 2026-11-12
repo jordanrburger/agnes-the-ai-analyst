@@ -265,6 +265,27 @@ def _rate(part: int, whole: int) -> float | None:
     return round(part / whole, 4) if whole else None
 
 
+def edge_types_accepted(
+    facts: Sequence[Mapping[str, Any]], items: Sequence[Emitted], index: _Index
+) -> dict[str, frozenset[str]]:
+    counts: dict[str, Counter[str]] = defaultdict(Counter)
+    for fact in facts:
+        documents = _documents(fact)
+        for i in index.candidates(fact):
+            item = items[i]
+            if item.kind == "edge" and item.doc in documents and _matches(fact, item):
+                counts[str(fact["relation"])][item.name] += 1
+    accepted: dict[str, frozenset[str]] = {}
+    for relation, by_name in counts.items():
+        top = max(by_name.values())
+        accepted[relation] = frozenset(name for name, n in by_name.items() if n == top)
+    return accepted
+
+
+def _type_ok(item: Emitted, relation: str, accepted: Mapping[str, frozenset[str]]) -> bool:
+    return item.kind != "edge" or relation not in accepted or item.name in accepted[relation]
+
+
 def score_extraction(
     facts: Sequence[Mapping[str, Any]], extracted: Sequence[Mapping[str, Any]], heldout: Iterable[str] = ()
 ) -> dict[str, Any]:
@@ -279,12 +300,19 @@ def score_extraction(
     maps_to: dict[str, Counter[str]] = defaultdict(Counter)
     missed: list[str] = []
     periods_found = periods_kept = qualifiers_found = qualifiers_kept = 0
+    accepted = edge_types_accepted(facts, items, index)
+    wrong_type: set[int] = set()
+    found_only_under_wrong_type = 0
     for fact in facts:
         relation = str(fact["relation"])
         split = "heldout" if fact["id"] in held else "train"
         known[relation] += 1
         split_known[split] += 1
-        hits = {i for i in index.candidates(fact) if _matches(fact, items[i])}
+        matched = {i for i in index.candidates(fact) if _matches(fact, items[i])}
+        hits = {i for i in matched if _type_ok(items[i], relation, accepted)}
+        wrong_type |= matched - hits
+        if matched and not hits:
+            found_only_under_wrong_type += 1
         correct |= hits
         for position in hits:
             maps_to[items[position].name][relation] += 1
@@ -301,12 +329,15 @@ def score_extraction(
         if fact.get("qualifier"):
             qualifiers_found += 1
             qualifiers_kept += _kept(fact.get("qualifier_aliases") or [fact["qualifier"]], located)
+    wrong_type -= correct
     emitted: Counter[str] = Counter(item.name for item in items)
     right: Counter[str] = Counter(items[index].name for index in correct)
     return {
         "note": (
             "Graded against facts.jsonl: a fact counts as found when the document facts.jsonl names for it yields its "
-            "subject and object together as an edge or an attribute, whatever name the ontology gave it. An edge that "
+            "subject and object together as an edge or an attribute. An edge counts only under the edge type most of that "
+            "fact type's edges use (edge_types_accepted); one matching only under another type is a wrong-type edge, "
+            "counted in wrong_type_edges and against precision. An edge that "
             "uses the fact's own relation name must also point the same way. An id may drop the known name's last word, so "
             "region:prairie names the Prairie region, and a value may be its complete leading number, so 4.5 names 4.5 out "
             "of 5 and 4 does not; entities_with_split_ids lists every entity found under more than one id of a type. "
@@ -345,6 +376,9 @@ def score_extraction(
         },
         "missed": sorted(missed),
         "entities_with_split_ids": _split_entities(facts, extracted),
+        "edge_types_accepted": {relation: sorted(names) for relation, names in sorted(accepted.items())},
+        "wrong_type_edges": len(wrong_type),
+        "facts_found_only_under_wrong_type": found_only_under_wrong_type,
     }
 
 
@@ -366,6 +400,7 @@ def case_completeness(
     index = _index(items)
     by_id = {str(fact["id"]): fact for fact in facts}
     entity_nodes = {entity: {node(i) for i in ids} for entity, ids in _entity_ids(facts, extracted).items()}
+    accepted = edge_types_accepted(facts, items, index)
     located: dict[str, list[Emitted]] = {}
 
     def found(fact_id: str) -> list[Emitted]:
@@ -373,7 +408,11 @@ def case_completeness(
             fact = by_id[fact_id]
             documents = _documents(fact)
             located[fact_id] = [
-                items[i] for i in index.candidates(fact) if items[i].doc in documents and _matches(fact, items[i])
+                items[i]
+                for i in index.candidates(fact)
+                if items[i].doc in documents
+                and _matches(fact, items[i])
+                and _type_ok(items[i], str(fact["relation"]), accepted)
             ]
         return located[fact_id]
 
@@ -468,6 +507,9 @@ def score_markdown(score: Mapping[str, Any]) -> str:
         f"- **Precision:** {score['precision']} ({score['emitted_correct']} of {score['emitted']} emitted)",
         f"- **Recall by split:** {dict(score['recall_by_split'])}",
         f"- **Entities with split ids:** {len(score['entities_with_split_ids'])}",
+        f"- **Wrong-type edges:** {score.get('wrong_type_edges', 0)} "
+        f"({score.get('facts_found_only_under_wrong_type', 0)} facts matched only under a wrong type)",
+        f"- **Edge types accepted:** {dict(score.get('edge_types_accepted') or {})}",
         f"- **Period kept on found facts:** {score['period_kept']['kept']} of {score['period_kept']['found']}",
         f"- **Qualifier kept on found facts:** {score['qualifier_kept']['kept']} of {score['qualifier_kept']['found']}",
         f"- {score['note']}",
