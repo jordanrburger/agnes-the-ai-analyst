@@ -2601,6 +2601,7 @@ async def duplicate_agent(
         _leave_out("skill", len(plugins) - len(kept_plugins))
     dropped = sum(left_out.values())
     modes_all = [field for field in _SELECTED_MODE_FIELDS if row.get(field) == "all"]
+    refuse_restricted_control_fields(user, set(modes_all))
     request = CreateAgentRequest(
         name=f"{_plain_agent_name(row['name'] or '', AGENT_NAME_MAX - len(' (copy)'))} (copy)",
         description=(row.get("description") or "")[:DESCRIPTION_MAX] or None,
