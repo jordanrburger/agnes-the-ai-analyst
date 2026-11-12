@@ -251,7 +251,8 @@ export function useRecentlyOpened(
   const retention = useMutation({
     mutationFn: api.setRetention,
     meta: { errorShownInline: true },
-    onSuccess: (saved) => {
+    onSuccess: async (saved) => {
+      await queryClient.cancelQueries({ queryKey: RECENT_KEYS.settings })
       queryClient.setQueryData(RECENT_KEYS.settings, saved)
       setEditing(false)
       toast.success(

@@ -92,7 +92,11 @@ function mount(
     route: '/artifacts',
     routes: [{ path: '/artifacts', spa: true }],
     artifacts: { public_links: true, default_visibility: 'instance', host: null },
-    switches: { artifact_recently_opened: recentlyOpened },
+    switches: {
+      plugins_destination: false,
+      agents_inbox_next: false,
+      artifact_recently_opened: recentlyOpened,
+    },
   }
   const history = createMemoryHistory({ initialEntries: [url] })
   render(
