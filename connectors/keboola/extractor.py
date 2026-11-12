@@ -632,15 +632,6 @@ def materialize_query(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     parquet_path = output_dir / f"{table_id}.parquet"
-    # Published atomically (#1359) via `atomic_publish_temp_path` +
-    # `atomic_publish_finalize` — the manual two-step form, since this
-    # function's several branches (slice consolidation, empty placeholder,
-    # CSV path, one retry) all write into the same temp before the single
-    # commit at the end, too spread out to nest inside `atomic_publish`'s
-    # `with` block. Per-process naming replaces the previous shared
-    # `<id>.parquet.tmp` name, which raced two writers (#1274); the final
-    # commit chmods 0644, which a restrictive umask needs (#203).
-
     # Per-call temp dir for the intermediate file (CSV or parquet) —
     # separates concurrent exports cleanly without the os.chdir() race
     # the kbcstorage SDK has. ``ignore_cleanup_errors=True`` keeps

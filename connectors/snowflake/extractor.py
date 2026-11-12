@@ -203,16 +203,6 @@ def materialize_query(
     data_dir.mkdir(parents=True, exist_ok=True)
 
     parquet_path = data_dir / f"{table_id}.parquet"
-    # Per-process temp + chmod 0644 + os.replace, via the shared publish
-    # protocol (#1359). A bare `os.replace` off a fixed `{table_id}.parquet.tmp`
-    # was two bugs at once: the shared name let two writers replace each other's
-    # in-flight file while the loser's cleanup deleted the winner's temp (#1274),
-    # and skipping the chmod let the DuckDB COPY's own umask decide the published
-    # mode — 0600 under a restrictive umask, so `agnes pull` could no longer read
-    # it (#203). The two-step form (temp path here, `atomic_publish_finalize`
-    # below) rather than the `with atomic_publish(...)` block, because the write
-    # spans the COPY, a `finally` that tears down the DuckDB session, and a
-    # budget check that deletes the temp instead of publishing it.
     tmp_path = claim_publish_temp(parquet_path)
     tmp_db = out_path / f".tmp_materialize_{table_id}.duckdb"
 
@@ -250,14 +240,6 @@ def materialize_query(
         except Exception:
             rows = None
     except BaseException:
-        # Write-half cleanup is the caller's job under the publish protocol
-        # (`atomic_publish_finalize` only owns the commit half). Needed now
-        # that the temp name carries the pid: a failed COPY used to leave a
-        # partial `{table_id}.parquet.tmp` that the NEXT run's pre-clean
-        # removed, but a per-process name is never the next run's name, so
-        # without this every failure strands one more file. Only ever this
-        # process's own temp — never a glob — so a concurrent writer's
-        # in-flight publish is untouched.
         discard_publish_temp(tmp_path)
         raise
     finally:

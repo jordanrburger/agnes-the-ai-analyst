@@ -127,6 +127,7 @@ def test_two_concurrent_writers_do_not_clobber_each_others_temp(tmp_path, monkey
     with pytest.raises(RuntimeError):
         with pub.atomic_publish(dest) as tmp_a2:
             assert tmp_a2 != tmp_a
+            tmp_a2.write_bytes(FOOTERLESS)
             raise RuntimeError("writer A died")
     assert not tmp_a2.exists(), "writer A's own cleanup should remove its own temp"
     assert tmp_a.read_bytes() == b"A-IN-FLIGHT", "a cleanup must never remove another call's temp"

@@ -296,12 +296,6 @@ def materialize_query(
     data_dir = out_path / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
     parquet_path = data_dir / f"{table_id}.parquet"
-    # Per-process temp + chmod + os.replace, via the shared publish protocol
-    # (#1359). The previous `{table_id}.parquet.tmp` was shared across
-    # processes, so two writers could os.replace each other's in-flight file
-    # while the loser's cleanup deleted the winner's temp (#1274), and the
-    # bare os.replace preserved whatever mode ParquetWriter created under the
-    # ambient umask (#203).
     effective_timeout = statement_timeout_s if statement_timeout_s and statement_timeout_s > 0 else 900.0
     result = client.execute_to_arrow_batches(
         sql,

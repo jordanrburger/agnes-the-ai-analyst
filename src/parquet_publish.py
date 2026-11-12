@@ -33,18 +33,8 @@ out of the way; every call site still writes its own bytes with its own
 writer and its own options, visible at the call site, not funneled through a
 lowest-common-denominator wrapper here.
 
-Mechanism (unchanged from the Jira original — see git history for
-``connectors/jira/transform.py::write_parquet_atomic`` prior to this move):
-write the full file to a temp path beside the destination,
-``chmod`` it ``0o644``, then ``os.replace`` it onto the destination.
-``os.replace`` is atomic within a filesystem, so every reader sees either the
-whole previous file or the whole new one, never a prefix.
-
 Two incidents shaped this, both worth keeping in mind before changing it:
 
-- A shared name let two writers each
-  ``os.replace`` the other's in-flight file, with the loser's cleanup then
-  deleting the winner's temp out from under it (Devin Review on #1274).
 - This deliberately does not use ``tempfile.mkstemp``: it creates the file
   ``0600``, and ``os.replace`` preserves the mode, so the published parquet
   would silently drop from ``0644`` to ``0600`` (incident #203). The explicit
@@ -145,17 +135,20 @@ def _hold_owner_lock(tmp: Path) -> int:
     import fcntl
 
     lock_path = _owner_lock_path(tmp)
-    staged = _staged_lock_path(lock_path)
-    fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        os.link(staged, lock_path)
-    except BaseException:
-        os.close(fd)
-        raise
-    finally:
-        staged.unlink(missing_ok=True)
-    return fd
+    while True:
+        staged = _staged_lock_path(lock_path)
+        fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            os.link(staged, lock_path)
+            staged.unlink(missing_ok=True)
+            return fd
+        except FileNotFoundError:
+            os.close(fd)
+        except BaseException:
+            os.close(fd)
+            staged.unlink(missing_ok=True)
+            raise
 
 
 def _release_owner_lock(tmp: Path, *, keep_lock_file: bool = False) -> None:
@@ -233,20 +226,11 @@ def atomic_publish_finalize(tmp: Path | str, dest: Path | str) -> Path:
 def atomic_publish(dest: Path | str) -> Iterator[Path]:
     """Publish *dest* so no reader ever observes a partial file.
 
-    Yields the temp path to
-    write the FULL new content of *dest* to. Write it with whatever writer
-    and options belong at your call site — ``pq.write_table(table, tmp,
-    **your_options)``, ``df.to_parquet(tmp)``, or a DuckDB
-    ``conn.execute(f"COPY (...) TO '{tmp}' (FORMAT PARQUET)")`` all work
-    identically; this context manager has no opinion on format.
-
     On a clean exit, the temp is committed onto *dest* via
     `atomic_publish_finalize` (``chmod 0o644`` then ``os.replace`` — atomic
     within a filesystem). On any exception raised inside the ``with`` block,
     the temp is removed and the exception propagates; *dest* is left exactly
-    as it was before the call. See the module docstring for the
-    cleanup-not-``finally`` reasoning (incidents
-    #1274, #203).
+    as it was before the call.
     """
     dest = Path(dest)
     tmp = claim_publish_temp(dest)

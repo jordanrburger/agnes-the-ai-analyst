@@ -6,10 +6,6 @@ SECRET token live in one place across the codebase (cf. `v2_scan` / `v2_sample`
 an in-memory connection with a pre-attached `bq` catalog containing fixture
 tables, exercising the COPY path end-to-end without any GCP traffic.
 
-The atomic-write section is routed through `src.parquet_publish` (#1359) —
-`atomic_publish_temp_path` + `atomic_publish_finalize`, the manual two-step
-form (this function's retry-on-timeout / lock-guarded structure spans too
-much control flow to nest inside `atomic_publish`'s single `with` block).
 Modeled on tests/test_parquet_publish.py / tests/test_jira_atomic_parquet_writes.py:
 the failure stub writes the footerless bytes a killed COPY leaves AT THE PATH
 THE STATEMENT TARGETS, then raises — a no-op stub that raises without

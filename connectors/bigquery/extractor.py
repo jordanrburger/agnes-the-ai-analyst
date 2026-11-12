@@ -1022,15 +1022,6 @@ def materialize_query(
     data_dir.mkdir(parents=True, exist_ok=True)
 
     parquet_path = data_dir / f"{table_id}.parquet"
-    # Published atomically (#1359) via `atomic_publish_temp_path` +
-    # `atomic_publish_finalize` — the manual two-step form, since the
-    # retry-on-timeout / lock-guarded structure below spans too much control
-    # flow to nest inside `atomic_publish`'s single `with` block. Per-process
-    # naming replaces the previous shared `<id>.parquet.tmp` name (harmless
-    # here in practice — the locks below already serialize materializes of
-    # the same table_id — but removes the residual race outright rather than
-    # relying solely on that locking); the final commit chmods 0644, which a
-    # restrictive umask needs (#203).
     tmp_path = claim_publish_temp(parquet_path)
     lock_path = data_dir / f"{table_id}.parquet.lock"
 
