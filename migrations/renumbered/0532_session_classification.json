@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0532_drop_required_identity"
+    "0532_drop_required_identity",
+    "0533_workflow_job_grants"
   ],
-  "stamp": "0533_session_classification"
+  "stamp": "0534_session_classification"
 }

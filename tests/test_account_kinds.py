@@ -101,6 +101,9 @@ def test_the_migration_inlines_the_same_addresses():
     spec.loader.exec_module(mod)
 
     assert set(mod.SYSTEM_IDENTITY_EMAILS) <= set(SYSTEM_IDENTITY_EMAILS)
-    assert set(SYSTEM_IDENTITY_EMAILS) - set(mod.SYSTEM_IDENTITY_EMAILS) == {"memory-check-runner@system.local"}
+    assert set(SYSTEM_IDENTITY_EMAILS) - set(mod.SYSTEM_IDENTITY_EMAILS) == {
+        "memory-check-runner@system.local",
+        "agnes@system.local",
+    }
     assert mod.SYSTEM_IDENTITY_KIND == SYSTEM_IDENTITY_KIND
     assert mod.HUMAN_KIND == HUMAN_KIND

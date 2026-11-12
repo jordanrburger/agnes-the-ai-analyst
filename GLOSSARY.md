@@ -466,6 +466,10 @@ _Avoid_: Page (retired as the name of the kind; a Page is part of an Artifact), 
 An image, video, audio clip or file stored once for an Artifact and named by the SHA-256 of its bytes, so the same bytes are never stored twice for that Artifact. A page shows an Asset through its marker, `agnes-asset:` followed by the hash. An Asset nobody uses is deleted after a grace period.
 _Avoid_: Attachment, upload, media file, image (as the name of the thing in general)
 
+**Embed**:
+A link in an Artifact page that readers see as the thing it points to: a card that plays a YouTube, Vimeo, Loom or Figma file outside the page's sandbox, or a Google Sheets or Docs file shown inline. The author marks it, with `data-agnes-embed` in HTML or `{embed}` right after a Markdown link (in the web editor: "Show as embed"); an unmarked link, a marked link Agnes cannot embed, or a Google file on a page with live data or form responses stays an ordinary link.
+_Avoid_: Embed code, iframe, preview (the editor's view of an unpublished page), widget
+
 **Media conversion**:
 An Editor's explicit action on one page that moves the images, video and audio embedded in its text into Assets and publishes the result as one new version of that page, or changes nothing when there is nothing it can safely move. It is never applied on its own and never to a whole Artifact at once; the page afterwards shows each moved item through its Asset marker.
 _Avoid_: Media migration, extraction, optimize (for the action)
@@ -475,7 +479,7 @@ A named step an Artifact version declares: a pinned agent, a task with `{alias}`
 _Avoid_: Macro, automation, webhook (a Report action opens a chat, it does not call a fixed URL), Action run (retired: a Report action no longer runs on its own)
 
 **Access request**:
-A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
+A signed-in person's request to an Artifact's owner for access, sent from a link they cannot open. The person only asks to read it and never picks a role. The owner, or an Admin, shares it as Reader, Commenter or Editor (Reader only while quick sharing is not rolled out), or declines it.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
 
 **Artifact handover**:
@@ -1804,7 +1808,7 @@ A process written in the Agnes workflow language: a goal, a trigger, bindings an
 _Avoid_: Flow, pipeline, automation, playbook
 
 **Instance Workflow**:
-A Workflow owned by the Agnes system identity rather than by a person; admins operate it for the whole instance. While only `agent_workflows_engine` is on, it is the only kind of Workflow anyone sees, and only admins see it.
+A Workflow owned by the Agnes system identity rather than by a person; admins operate it for the whole instance. It runs as Agnes, and its only authority is to start the one service app Job Grant names, which runs with its service account's current rights. While only `agent_workflows_engine` is on, it is the only kind of Workflow anyone sees, and only admins see it.
 _Avoid_: System workflow, admin workflow, global workflow
 
 **Transient Error**:
@@ -1818,6 +1822,10 @@ _Avoid_: Permanent error, hard failure, fatal error
 **Delay after the previous run**:
 A Workflow schedule (`after <N>m`) that starts the next run N minutes after the previous live run finished, whatever its result; at least 1 minute. It sits next to the interval and cron schedules (at least 15 minutes). A Workflow with any schedule runs one live run at a time.
 _Avoid_: Interval (that counts from activation), cooldown
+
+**Job Grant**:
+The one service app job an Instance Workflow may start, set by an admin and bound to the app's service account at that moment. Revoking it, or a change of the app's service account, stops new runs.
+_Avoid_: Job permission, job binding
 
 **Workflow Version**:
 One saved, immutable form of a Workflow's definition, identified by its digest. Saving a version never makes it run; only a Workflow Activation does.

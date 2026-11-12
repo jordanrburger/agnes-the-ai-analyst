@@ -1,5 +1,6 @@
 import { Editor } from '@tiptap/core'
 import { diffArrays, diffLines, structuredPatch } from 'diff'
+import { protectEmbedLookalikes } from './embedLink'
 import { editorExtensions } from './extensions'
 import { protectSizeLookalikes, restoreSizeLookalikes } from './resizableImage'
 
@@ -103,7 +104,9 @@ export function splitBlocks(markdownBody: string): string[] {
       blocks.push(
         manager
           ? restoreSizeLookalikes(
-              manager.serialize(protectSizeLookalikes({ type: 'doc', content: [json] })),
+              manager.serialize(
+                protectSizeLookalikes(protectEmbedLookalikes({ type: 'doc', content: [json] })),
+              ),
             ).trim()
           : JSON.stringify(json),
       )

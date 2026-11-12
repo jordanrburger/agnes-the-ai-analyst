@@ -50,6 +50,10 @@ class AccessRequestItem(BaseModel):
     decided_at: datetime | None = None
 
 
+class AccessRequestDetail(AccessRequestItem):
+    granted_level: str | None = None
+
+
 class AccessRequestList(BaseModel):
     items: list[AccessRequestItem]
 
@@ -187,13 +191,37 @@ def _decided(row: dict, user: Any, action: str) -> dict:
         user_id=str(user["id"]),
         action=action,
         resource=row["artifact_id"],
-        params={"request_id": row["id"], "status": row["status"]},
+        params={"request_id": row["id"], "status": row["status"], "granted_level": row.get("granted_level")},
     )
     return row
 
 
+@router.get("/{request_id}", response_model=AccessRequestDetail)
+def get_access_request(
+    request_id: str,
+    response: Response,
+    user: dict = Depends(require_person_credential),
+) -> dict:
+    """One access request, for its artifact's owner or an Admin: the page an
+    owner's request email links to. Any status, so a request answered
+    elsewhere says so. `404 not_found` for anyone else and while the rollout
+    switch `artifact_quick_share` is off."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    try:
+        row = access_requests.get_for_decider(request_id, user)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    return {**_item(row), "granted_level": row.get("granted_level")}
+
+
 class AccessRequestDecision(BaseModel):
     decision: Literal["approve", "decline"]
+    level: str | None = Field(
+        default=None,
+        description='The role an approval grants: "reader", "commenter" or "editor" (or "read", "contribute", '
+        '"manage"). Omitted: Reader. A role other than Reader needs the rollout switch `artifact_quick_share`.',
+    )
 
 
 @router.post("/{request_id}/decision", response_model=AccessRequestDecided)
@@ -205,15 +233,17 @@ def decide_access_request(
 ) -> dict:
     """Approve or decline the request (owner or Admin).
 
-    `approve` grants the requester Reader access: it adds one grant and keeps
-    every other. `decline` tells the requester once, neutrally, with no
+    `approve` grants the requester the role in `level` (Reader when omitted):
+    it adds one grant and keeps every other. `422 invalid_level` for an
+    unknown role, `422 level_not_available` for a role other than Reader
+    while `artifact_quick_share` is off. `decline` tells the requester once, neutrally, with no
     reviewer identity. `404 not_found` for anyone who may not decide, `409
     request_closed` when the request was already answered or is no longer
     open, `409 audience_exceeded` when the artifact's audience rule forbids
     the grant."""
     try:
         if body.decision == "approve":
-            row = access_requests.approve(request_id, user)
+            row = access_requests.approve(request_id, user, access_requests.approval_level(body.level))
         else:
             row = access_requests.decline(request_id, user, notify=False)
     except ArtifactError as exc:

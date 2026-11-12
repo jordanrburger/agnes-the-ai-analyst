@@ -141,10 +141,15 @@ def start_due_schedules(now: datetime) -> int:
     from src.repositories import workflow_engine_repo, workflow_runs_repo
     from src.repositories.workflow_runs_pg import last_live_finish_in
 
+    from src.workflows import exposure
+
     engine = workflow_engine_repo()
     runs = workflow_runs_repo()
     started = 0
+    instance_owner = None if exposure.instance_ops_on() else exposure.instance_owner_id()
     for candidate in engine.schedule_candidates():
+        if instance_owner is not None and candidate["owner_user_id"] == instance_owner:
+            continue
         schedule = candidate["schedule"]
         try:
             anchor = schedule_anchor(schedule, candidate["activated_at"], candidate.get("last_finished_at"))

@@ -1017,28 +1017,24 @@ def test_knowledge_pages_carry_the_canonical_id_and_kind(state_backend, seeded_a
 
 
 @pytest.mark.pg_only
-def test_creating_an_html_page_carries_the_publish_notices(state_backend, seeded_app_both, monkeypatch):
+def test_a_markdown_page_with_a_google_embed_on_a_form_artifact_gets_the_notice(
+    state_backend, seeded_app_both, monkeypatch
+):
     _skip_unless_pg(state_backend)
     from app import switches
 
     real = switches.switch_value
-    on = {"artifact_knowledge_spaces", "artifact_space_reader"}
+    on = {"artifact_knowledge_spaces", "artifact_space_reader", "artifact_embeds"}
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
-    seen: list[tuple[str | None, str]] = []
-
-    def notices(html, artifact):
-        seen.append((html, artifact["id"]))
-        return [{"code": "embeds_google_hidden", "message": "hidden"}]
-
-    monkeypatch.setattr("app.api.artifact_pages.publish_notices", notices)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# Q3\n\nBody."}, headers=tok).json()
-    html = "<html><body>page</body></html>"
-    created = c.post(
-        f"/api/artifacts/{pub['id']}/pages",
-        json={"title": "Page", "html": html, "markdown_source": "# Page\n\nThe page body."},
-        headers=tok,
-    )
+    assert c.patch(f"/api/artifacts/{pub['id']}", json={"form_responses": True}, headers=tok).status_code == 200
+    sheet = "https://docs.google.com/spreadsheets/d/" + "1" * 44 + "/edit"
+    page = {"title": "Page", "markdown": f"# Page\n\n[Budget]({sheet}){{embed}}\n"}
+    created = c.post(f"/api/artifacts/{pub['id']}/pages", json=page, headers=tok)
     assert created.status_code == 201, created.text
-    assert created.json()["notices"] == [{"code": "embeds_google_hidden", "message": "hidden"}]
-    assert seen == [(html, pub["id"])]
+    assert [notice["code"] for notice in created.json()["notices"]] == ["embeds_google_hidden"]
+    on.discard("artifact_embeds")
+    quiet = c.post(f"/api/artifacts/{pub['id']}/pages", json=page, headers=tok)
+    assert quiet.status_code == 201, quiet.text
+    assert quiet.json()["notices"] == []
