@@ -5,6 +5,7 @@ import logging
 import re
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, Literal
 
@@ -470,9 +471,14 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
+def _plain_number(value: int | float) -> str:
+    text = format(Decimal(str(value)), "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 def _money(value: Any) -> str:
     try:
-        return f"${float(value):g}"
+        return f"${_plain_number(float(value))}"
     except (TypeError, ValueError):
         return "No limit set"
 
@@ -829,7 +835,7 @@ def _fmt_value(value: Any, meta: dict[str, Any] | None) -> str:
     scale = (meta or {}).get("display_scale")
     unit = (meta or {}).get("unit")
     if isinstance(value, int | float):
-        text = f"{(value / scale) if scale else value:g}"
+        text = _plain_number((value / scale) if scale else value)
     text = text if len(text) <= 60 else text[:59] + "…"
     return f"{text} {unit}" if unit else text
 

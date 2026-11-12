@@ -550,6 +550,26 @@ def test_history_formats_config_diffs_with_layout_labels(seeded_app):
     assert entries[0]["at"]
 
 
+@pytest.mark.parametrize(
+    ("path", "before", "after", "expected"),
+    [
+        pytest.param("agent_conversations.max_open_topics_per_agent", None, 2147483648,
+                     "not set → 2147483648", id="TEAG-918-large-integer"),
+        pytest.param("memory.rules_budget_tokens", 0, 1500000000000,
+                     "0 tokens → 1500000000000 tokens", id="TEAG-918-legacy-budget"),
+        pytest.param("agent_conversations.max_open_topics_per_agent", 20, None,
+                     "20 → not set", id="ordinary-and-null"),
+        pytest.param("memory.rules_share_organisation", 0.1234567890123456, 0.0000001,
+                     "0.1234567890123456 → 0.0000001", id="fraction-precision"),
+        pytest.param("memory.rules_budget_tokens", None, 0,
+                     "not set → 0 tokens", id="default-budget"),
+    ],
+)
+def test_history_retains_saved_numeric_precision(seeded_app, path, before, after, expected):
+    _log("instance_config.update", _diff((path, before, after)))
+    assert _history(seeded_app)[0]["items"] == [f"{FIELDS[path]['label']}: {expected}"]
+
+
 def test_history_card_actions_use_fixed_phrases(seeded_app):
     _log("slack.secret.set", {})
     _log("chat.secrets.update", {"changed": ["anthropic_api_key"]})
