@@ -303,7 +303,9 @@ repositories already enforce.
    root run at a time: creating a live root run while another one is open is
    refused (`run_already_open`, `409` for a manual start; the sweep skips the
    slot), checked under the workflow lock in `insert_root_run_in`; test runs
-   and replays are not counted. An `after` slot is the newest live root run's
+   and replays are not counted. An `outcome_unknown` run stays open (the sweep does not
+   wake it and its time limit does not end it) until the action is reconciled, so it
+   holds the schedule too, as it did before for scheduled runs. An `after` slot is the newest live root run's
    end plus the delay (the activation time before any run), recomputed under
    the same lock. A schedule slot is deduplicated by `(activation, trigger_kind,
    trigger_key)` and a nested run by `(parent_run, invocation_key)`. A logical

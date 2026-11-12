@@ -81,7 +81,8 @@ The rules that matter most:
   that hangs cannot hold back every later one.
 - A workflow with a schedule runs one live run at a time: **Run now** is
   refused while a run is still open, and a scheduled run waits for it. Test
-  runs are not held back.
+  runs are not held back. A run with an action marked "Not sure it was sent"
+  stays open, and so holds the schedule, until someone settles that action.
 - A saved workflow that still uses one of the forms refused above fails when its
   run starts, before any step runs, and its readiness shows the definition as
   invalid until you fix it in the workflow designer.
