@@ -1012,7 +1012,7 @@ def check_code_comments(added: dict[str, list[tuple[int, str]]], sources: dict[s
     return findings
 
 
-_RAW_HEADING_RE = re.compile(r"<h[12][\s>/]|['\"]h[12]['\"]")
+_RAW_HEADING_RE = re.compile(r"<h[12](?![\w-])|['\"]h[12]['\"]")
 _RAW_HEADING_ROOTS = ("web/src/routes/", "web/src/features/")
 
 

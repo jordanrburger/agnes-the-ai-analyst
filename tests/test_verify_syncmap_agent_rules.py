@@ -458,4 +458,10 @@ def test_raw_page_heading_in_a_feature_is_reported_and_shared_patterns_are_not()
     )
     findings = check_raw_page_headings(added)
     assert [(f.file, f.line, f.severity) for f in findings] == [("web/src/features/inbox/Pane.tsx", 2, WARN)]
+    assert "2, 3" in findings[0].message
+    multiline = check_raw_page_headings(
+        _lines("web/src/features/x/X.tsx", "<div>", "        <h1", '          className="x"')
+    )
+    assert [(f.line) for f in multiline] == [2]
+    assert check_raw_page_headings(_lines("web/src/features/x/X.tsx", "<h10>", "<header>")) == []
     assert check_raw_page_headings(_lines("web/src/patterns/RecordTitle.tsx", "<h1>{t}</h1>")) == []
