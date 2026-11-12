@@ -11,6 +11,7 @@ person asking and is never stored.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -605,7 +606,10 @@ def test_a_reader_gets_the_reader_versions_page_and_source_and_the_split_in_the_
 
     page = client.get(f"/p/{share}")
     assert page.status_code == 200, page.text
-    assert "<p>hi</p>" in page.text and "SELECT 2" not in page.text
+    from app.artifacts.reader_auth import read_data_token
+
+    token = re.search(r'data-token="([^"]+)"', page.text)
+    assert token and read_data_token(token.group(1))["ver"] == 1
     source = client.get(f"/p/{share}/source")
     assert source.status_code == 200 and "SELECT 2" not in source.text
     history = client.get(f"/p/{share}/versions").json()
