@@ -844,10 +844,50 @@ def require_built_graph(
     return build
 
 
-def load_build(driver: Driver, lock: Lock, *, log: Callable[[str], None] = print) -> dict[str, Any]:
+IDENTITY_ROLES = {"true": True, "alias": "alias", "person_name": "person_name"}
+
+
+def parse_identity(flags: Iterable[str]) -> dict[tuple[str, str], Any]:
+    out: dict[tuple[str, str], Any] = {}
+    for flag in flags:
+        target, _, role = flag.partition("=")
+        type_, _, attr = target.partition(".")
+        if not type_ or not attr or role not in IDENTITY_ROLES:
+            raise BuildRefused(f"--identity expects type.attr=true|alias|person_name, got {flag!r}")
+        out[(type_, attr)] = IDENTITY_ROLES[role]
+    return out
+
+
+def with_identity(ontology_text: str, identity: Mapping[tuple[str, str], Any]) -> str:
+    if not identity:
+        return ontology_text
+    ontology = yaml.safe_load(ontology_text)
+    for (type_, attr), role in identity.items():
+        attrs = ((ontology.get("node_types") or {}).get(type_) or {}).get("attrs") or {}
+        if attr not in attrs:
+            raise BuildRefused(f"the build's ontology has no attribute {type_}.{attr} to mark with identity")
+        attrs[attr] = {**(attrs[attr] or {}), "identity": role}
+    return yaml.safe_dump(ontology, sort_keys=False, allow_unicode=True)
+
+
+def load_build(
+    driver: Driver,
+    lock: Lock,
+    *,
+    identity: Mapping[tuple[str, str], Any] | None = None,
+    log: Callable[[str], None] = print,
+) -> dict[str, Any]:
     verify_lock(lock)
     build = pinned_build(lock)
     fixture = load_fixture(lock)
+    if identity:
+        build = SavedBuild(
+            ontology=build.ontology,
+            ontology_text=with_identity(build.ontology_text, identity),
+            extracted=build.extracted,
+            manifest=build.manifest,
+        )
+        log(f"load-build: identity {', '.join(f'{t}.{a}={r}' for (t, a), r in sorted(identity.items()))}")
     return load_saved(driver, fixture, build, lock, log=log)
 
 

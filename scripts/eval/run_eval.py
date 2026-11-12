@@ -211,12 +211,12 @@ def _cmd_sample_extraction(args: argparse.Namespace) -> int:
 
 def _cmd_load_build(args: argparse.Namespace) -> int:
     from scripts.eval.checks import CheckRefused, connect
-    from scripts.eval.company_build import load_build
+    from scripts.eval.company_build import load_build, parse_identity
     from scripts.eval.lock import load_lock
 
     try:
         driver, _ = connect(args.base_url, args.instance_dir)
-        result = load_build(driver, load_lock(args.lock))
+        result = load_build(driver, load_lock(args.lock), identity=parse_identity(args.identity))
     except (CheckRefused, *_build_errors()) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -338,6 +338,12 @@ def _build_parser() -> argparse.ArgumentParser:
     load_p.add_argument("--lock", required=True, type=Path, help="A protocol.lock that pins a saved build")
     load_p.add_argument("--base-url", default="http://127.0.0.1:8765", help="The bench stack")
     load_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
+    load_p.add_argument(
+        "--identity",
+        action="append",
+        default=[],
+        help="type.attr=true|alias|person_name, marked in the ontology before it is imported, as an admin would",
+    )
     load_p.set_defaults(func=_cmd_load_build)
 
     pin_p = sub.add_parser("pin-build", help="Pin a saved build in the lock, as a new lock version.")
