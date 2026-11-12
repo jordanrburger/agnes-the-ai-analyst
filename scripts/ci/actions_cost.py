@@ -20,6 +20,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+from scripts.ci.shadow_recall import coverage_complete
 from scripts.rc.slack_message import SECTION_LIMIT, escape, message
 from scripts.rc.slack_message import field as slack_field
 
@@ -440,7 +441,7 @@ def suite_bucket(run: Run, job_set: dict[str, Any]) -> str | None:
     if run.path != job_set["workflow_path"]:
         return None
     post = job_set["post_merge"]
-    if run.event == post["event"]:
+    if run.event in post["events"]:
         return post["bucket"] if run.branch == post["branch"] else None
     return job_set["buckets"].get(run.event)
 
@@ -470,7 +471,16 @@ def suite_minutes_summary(
     }
 
 
-def latest_recall(counter: list[int] | None = None) -> dict[str, Any] | None:
+def selector_recall(data: dict[str, Any], pr_selector: str) -> dict[str, Any] | None:
+    if pr_selector != "coverage":
+        return data["overall"]
+    section = data.get("coverage_selector")
+    if not section or not coverage_complete(section) or "pr_lane" not in section:
+        return None
+    return section["pr_lane"]["overall"]
+
+
+def latest_recall(pr_selector: str, counter: list[int] | None = None) -> dict[str, Any] | None:
     config = load_job_set()["recall"]
     try:
         runs = gh_json(
@@ -491,8 +501,11 @@ def latest_recall(counter: list[int] | None = None) -> dict[str, Any] | None:
         raw = gh_bytes([f"repos/{{owner}}/{{repo}}/actions/artifacts/{usable[0]['id']}/zip"], counter)
         with zipfile.ZipFile(BytesIO(raw)) as archive:
             data = json.loads(archive.read(config["file"]))
-        overall = data["overall"]
+        overall = selector_recall(data, pr_selector)
+        if overall is None:
+            return None
         return {
+            "selector": "coverage" if pr_selector == "coverage" else "impacted",
             "change_level": overall["change_level_recall"],
             "test_level": overall["test_level_recall"],
             "runs_replayed": overall["runs_replayed"],
@@ -751,9 +764,9 @@ def suite_minutes_text(report: dict[str, Any]) -> str | None:
 def recall_text(report: dict[str, Any]) -> str:
     recall = report.get("recall")
     if not recall:
-        return "Selection recall: not available (no readable weekly recall report)"
+        return "Selection recall: not available (no complete weekly recall report for the active PR selector)"
     return (
-        f"Selection recall (weekly, {recall['date']}): change-level {fmt_pct(recall['change_level'])}, "
+        f"Selection recall, {recall['selector']} selector (weekly, {recall['date']}): change-level {fmt_pct(recall['change_level'])}, "
         f"test-level {fmt_pct(recall['test_level'])}, {recall['runs_replayed']} runs replayed"
     )
 
@@ -934,6 +947,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--days", type=int, default=DEFAULT_WINDOW_DAYS)
     parser.add_argument("--budget", type=float, default=float(os.environ.get("CI_MONTHLY_BUDGET_USD") or 3000))
+    parser.add_argument("--pr-selector", default="", help="the PR_SELECTION repository variable; coverage or impacted")
     parser.add_argument("--until", type=date.fromisoformat, default=None, help="end of the window, UTC date, exclusive")
     parser.add_argument("--max-requests", type=int, default=DEFAULT_REQUEST_BUDGET)
     parser.add_argument("--cache-dir", type=Path, default=None)
@@ -1004,7 +1018,7 @@ def main(argv: list[str] | None = None) -> int:
         org = args.org or repo.split("/")[0]
         billing = billing_cost(org, repo.split("/")[1], boundary, window_end)
         tests = suite_minutes_summary(current, runs_now, merged_now)
-        recall = latest_recall(counter)
+        recall = latest_recall(args.pr_selector, counter)
     except CostError as exc:
         print(f"actions_cost: {exc}", file=sys.stderr)
         return 1

@@ -18,7 +18,10 @@
     "merge_group": "merge_queue"
   },
   "post_merge": {
-    "event": "push",
+    "events": [
+      "push",
+      "workflow_dispatch"
+    ],
     "branch": "main",
     "bucket": "post_merge"
   },

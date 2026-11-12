@@ -147,6 +147,7 @@ def test_test_minutes_split_by_event_and_count_only_the_declared_test_jobs():
         run(2, "merge_group"),
         run(3, "push", "main"),
         run(4, "push", "feature/x"),
+        run(6, "workflow_dispatch", "main"),
         Run(5, "Other", ".github/workflows/other.yml", "pull_request", "success", 1, NOW, NOW, NOW),
     ]
     jobs = {
@@ -155,11 +156,12 @@ def test_test_minutes_split_by_event_and_count_only_the_declared_test_jobs():
         3: [JobCost("test-pg (1)", 7, 0.006)],
         4: [JobCost("test-pg (1)", 9, 0.006)],
         5: [JobCost("test-shard (1)", 50, 0.006)],
+        6: [JobCost("test-shard (1)", 3, 0.006)],
     }
     agg = aggregate(runs, jobs, {}, set())
     summary = suite_minutes_summary(agg, runs, 2)
-    assert summary["minutes"] == {"pr": 15, "merge_queue": 24, "post_merge": 7, "total": 46}
-    assert summary["runs"] == {"pr": 1, "merge_queue": 1, "post_merge": 1}
+    assert summary["minutes"] == {"pr": 15, "merge_queue": 24, "post_merge": 10, "total": 49}
+    assert summary["runs"] == {"pr": 1, "merge_queue": 1, "post_merge": 2}
     assert summary["runs_counted_exactly"] == summary["runs"]
-    assert summary["per_merged_pr"]["total"] == 23.0
+    assert summary["per_merged_pr"]["total"] == 24.5
     assert suite_minutes_summary(agg, runs, None)["per_merged_pr"]["total"] is None
