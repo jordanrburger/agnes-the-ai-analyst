@@ -1295,11 +1295,11 @@ An iPhone registered to receive its owner's Push notifications. It is tied to th
 _Avoid_: Registration, device token (alone), endpoint
 
 **Google Chat app**:
-The instance's own Chat app in Google Chat, named Agnes, through which Agnes sends a person direct messages for share, access-request and ownership notices and for the personal artifact agent's important messages. Each organization creates it in its own Google Cloud project, installs it for its Workspace, and gives Agnes the app's service account key; Agnes only sends, and replies in Google Chat are not read. Exists only where the `google_chat_notifications` switch is on. A person can turn Google Chat messages off for themselves.
+The organization's own Chat app in Google Chat, named Agnes, through which Agnes sends a person direct messages about notices and their personal artifact agent's important messages. It only sends; replies in Google Chat are not read.
 _Avoid_: Google Chat bot, Google Chat integration, Google Chat webhook (the issue-report webhook is a different thing)
 
 **Google Chat binding**:
-The pairing of one Agnes account with one Google Workspace user (their Directory user ID) and the direct message the Google Chat app has with them, made by matching the Agnes email to the Workspace user. If the same email later belongs to a different Workspace user, Agnes stops sending until an admin forgets the binding (`agnes admin google-chat forget-binding`).
+The pairing of one Agnes account with one Google Workspace user and the direct message the Google Chat app has with them, made by matching the Agnes email to the Workspace user. If the same email later belongs to a different Workspace user, Agnes stops sending until an admin forgets the binding.
 _Avoid_: Google Chat link, Google Chat account link (a person never links it themselves), mapping
 
 **Metric owner notification**:

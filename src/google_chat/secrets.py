@@ -56,7 +56,7 @@ def parse_key(raw: str) -> dict[str, Any]:
     for field in ("client_email", "private_key"):
         value = info.get(field)
         if not isinstance(value, str) or not value.strip():
-            raise InvalidServiceAccountKey(f'the key has no "{field}"')
+            raise InvalidServiceAccountKey(f"the key has no {field} field")
     _require_rsa_private_key(info["private_key"])
     if info.get("token_uri") != TOKEN_URI:
         raise InvalidServiceAccountKey(f'the key\'s "token_uri" must be {TOKEN_URI}')
