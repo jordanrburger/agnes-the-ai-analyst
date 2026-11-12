@@ -738,7 +738,6 @@ class LiveDataService:
         # run that loses the fence below has written only keys nothing will
         # ever reference; the reconcile pass sweeps them
         # (:func:`src.artifacts.gc.data_key_sweepable`).
-        identity_active = self._identity_still_active(artifact)
         with self.data_repo.engine.begin() as conn:
             # The lock makes the fence below a real one: without it two runs
             # that claimed the same generation both read the old maximum
@@ -759,7 +758,7 @@ class LiveDataService:
                 # deactivation during the run moves neither the head nor the
                 # settings, so re-read it here. Results computed under an
                 # authority that has since been revoked must not publish.
-                or not identity_active
+                or not self._identity_still_active(current)
             )
             head_moved = current is not None and current.get("head_version") != head
             if superseded:
