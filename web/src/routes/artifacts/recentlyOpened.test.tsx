@@ -159,9 +159,11 @@ describe('Recently opened', () => {
     const gone = screen.getByText('Old board deck').closest('[role="listitem"]') as HTMLElement
     expect(within(gone).getByText('You no longer have access')).toBeInTheDocument()
     expect(within(gone).queryByRole('link')).not.toBeInTheDocument()
-    expect(within(gone).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
-      'Remove “Old board deck” from history',
-    ])
+    expect(
+      within(gone)
+        .getAllByRole('button')
+        .map((b) => b.getAttribute('aria-label')),
+    ).toEqual(['Remove “Old board deck” from history'])
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('search')).not.toBeInTheDocument()
   })

@@ -364,10 +364,6 @@ export function ArtifactsFiltersPage({
   const searchRef = useRef<HTMLInputElement | null>(null)
   const place = placeOf(search)
   const isRecent = place === 'recent' && recentlyOpened
-  const recentOff = place === 'recent' && !recentlyOpened
-  useEffect(() => {
-    if (recentOff) onSearch(placeSearch('all'), { replace: true })
-  }, [recentOff, onSearch])
   const recentApi = useMemo(() => recentArtifactsApi(client), [client])
   const recent = useRecentlyOpened(recentApi, isRecent)
   const selectedTags = tagsOf(search)
@@ -2420,7 +2416,7 @@ export function ArtifactsFiltersPage({
             )}
             {bulkBar}
             {isRecent && recent.view}
-            {!isLibrary && !isRecent && !recentOff && (
+            {!isLibrary && !isRecent && (
               <div>
                 {searchMode && <SearchModeBadge mode={searchMode} />}
                 {body()}
