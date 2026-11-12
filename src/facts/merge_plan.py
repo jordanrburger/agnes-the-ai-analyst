@@ -16,11 +16,13 @@ from src.facts.match_keys import (
     IDENTIFIER,
     INITIAL_FORM,
     INITIAL_INDEX,
+    NAME,
     PERSON_NAME,
     MatchKey,
     TypeIdentity,
     match_keys,
     slug,
+    tokens,
 )
 from src.facts.resolution import (
     DEFAULT_MAX_BLOCK,
@@ -413,21 +415,57 @@ def _person_word(word: str) -> bool:
 
 
 def _person_shaped(raw: Any) -> bool:
-    words = str(raw or "").replace(",", " ").split()
+    text = str(raw or "").replace(",", " ")
+    words = text.split() if " " in text.strip() else text.split("-")
     return 2 <= len(words) <= _PERSON_MAX_TOKENS and all(_person_word(word) for word in words)
 
 
+def _name_labels(type_: str, words: Sequence[str]) -> set[str]:
+    return {key.value for key in match_keys(f"{type_}:{'-'.join(words)}", type_, None, None) if key.kind == NAME}
+
+
+def _value_groups(
+    value: str, holders: set[str], aliases: Mapping[str, Sequence[str]], base: _Clusters, type_: str
+) -> tuple[int, bool]:
+    value_words = value.split("-")
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    named = False
+    counted: list[str] = []
+    for fact_id in sorted(holders):
+        names = [tokens(natural_key.partition(":")[2]) for natural_key in aliases[fact_id]]
+        if value_words in names:
+            named = True
+            continue
+        labels = {f"root:{base.roots[fact_id]}"}
+        for words in names:
+            labels |= {f"name:{label}" for label in _name_labels(type_, words)}
+            if len(words) > len(value_words) and words[-len(value_words) :] == value_words:
+                named = True
+                labels |= {f"name:{label}" for label in _name_labels(type_, words[: -len(value_words)])}
+        first, *rest = sorted(labels)
+        for label in rest:
+            ra, rb = find(first), find(label)
+            if ra != rb:
+                parent[max(ra, rb)] = min(ra, rb)
+        counted.append(first)
+    return len({find(label) for label in counted}), named
+
+
 def _candidates(
+    type_: str,
     facts: Sequence[str],
     aliases: Mapping[str, Sequence[str]],
     attrs: Mapping[str, Mapping[str, Any]],
     base: _Clusters,
     flagged: frozenset[str],
 ) -> dict[str, dict[str, Any]]:
-    own_names: dict[str, set[str]] = defaultdict(set)
-    for fact_id in facts:
-        for natural_key in aliases[fact_id]:
-            own_names[slug(natural_key.partition(":")[2])].add(fact_id)
     carriers: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for fact_id in facts:
         for attr, value in attrs[fact_id].items():
@@ -441,10 +479,9 @@ def _candidates(
         counted = 0
         named_nodes = 0
         for value, holders in by_value.items():
-            others = holders - own_names.get(value, set())
-            counted += max(1, len({base.roots[f] for f in others}))
-            if others and own_names.get(value):
-                named_nodes += 1
+            groups, named = _value_groups(value, holders, aliases, base, type_)
+            counted += max(1, groups)
+            named_nodes += int(named and len(holders) > 1)
         share = len(by_value) / counted
         if share >= _SUGGESTION_MIN_UNIQUE_SHARE:
             out[attr] = {
@@ -511,7 +548,12 @@ def _describe(
         "examples": sorted(examples)[:_SUGGESTION_EXAMPLES],
         "conflicts": len(conflicts),
         "conflict_examples": sorted(conflicts, key=lambda c: c["pair"])[:_SUGGESTION_EXAMPLES],
+        "initial_only_joins": sum(1 for members in groups if any(_initial_only(names[m]) for m in members)),
     }
+
+
+def _initial_only(natural_keys: Sequence[str]) -> bool:
+    return all(len(words) > 1 and len(words[0]) == 1 for words in (tokens(nk.partition(":")[2]) for nk in natural_keys))
 
 
 def identity_suggestions(
@@ -534,7 +576,7 @@ def identity_suggestions(
         current = identity.get(type_) or TypeIdentity()
         flagged = current.identifiers | current.aliases | current.person_names
         state = _clusters(aliases, types, attrs, {type_: current})
-        candidates = _candidates(facts, aliases, attrs, state, flagged)
+        candidates = _candidates(type_, facts, aliases, attrs, state, flagged)
         accepted: list[tuple[dict[str, Any], list[list[str]], _Clusters]] = []
         while candidates:
             best: tuple[tuple[int, int, str], str, str, dict[str, int], _Clusters] | None = None
@@ -578,7 +620,10 @@ def identity_suggestions(
             state = after
         for suggestion, groups, before in accepted:
             others = current.identifiers - {suggestion["attr"]}
-            out.append({**suggestion, **_describe(groups, before, aliases, attrs, others)})
+            described = _describe(groups, before, aliases, attrs, others)
+            if suggestion["role"] != PERSON_NAME:
+                described.pop("initial_only_joins")
+            out.append({**suggestion, **described})
     out.sort(key=lambda s: (-s["joins"], s["type"], s["attr"]))
     return out
 

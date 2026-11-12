@@ -102,6 +102,8 @@ def test_suggestions_pick_the_role_that_closes_splits():
     for given, last in [("asha", "abara"), ("bruno", "costa"), ("chen", "dalby"), ("dara", "evans"), ("emil", "frost")]:
         nodes[f"person:{given}-{last}"] = {"name": f"{given.title()} {last.title()}"}
         nodes[f"person:{last}-{given}"] = {"name": f"{last.title()}, {given.title()}"}
+    nodes["person:greta-hale"] = {"name": "Greta Hale"}
+    nodes["person:g-hale"] = {"name": "G. Hale"}
     nodes["person:emil-frost"]["employee_id"] = "E-1"
     nodes["person:frost-emil"]["employee_id"] = "E-2"
     for old, new in [
@@ -113,6 +115,10 @@ def test_suggestions_pick_the_role_that_closes_splits():
     ]:
         nodes[f"supplier:{old}-textiles-ltd"] = {}
         nodes[f"supplier:{new}-weaving"] = {"former_name": f"{old.title()} Textiles"}
+    for i, name in enumerate(["alder-review", "birch-trial", "cedar-refresh", "dune-study", "elm-audit"]):
+        code = f"P-010{i}"
+        nodes[f"project:{name}"] = {"project_code": code}
+        nodes[f"project:{name}-{code.lower()}"] = {"project_code": code}
     facts = {f"f{i}": nk for i, nk in enumerate(sorted(nodes))}
 
     found = identity_suggestions(
@@ -123,13 +129,15 @@ def test_suggestions_pick_the_role_that_closes_splits():
     )
 
     assert [(s["type"], s["attr"], s["role"], s["joins"]) for s in found] == [
+        ("person", "name", "person_name", 6),
         ("product", "sku", "identifier", 6),
-        ("person", "name", "person_name", 5),
+        ("project", "project_code", "identifier", 5),
         ("supplier", "former_name", "alias", 5),
     ]
-    assert found[0]["examples"][0] == ["product:ab-5126001", "product:alpine-harness"]
-    assert [s["conflicts"] for s in found] == [0, 1, 0]
-    assert found[1]["conflict_examples"] == [
+    assert found[1]["examples"][0] == ["product:ab-5126001", "product:alpine-harness"]
+    assert [s["conflicts"] for s in found] == [1, 0, 0, 0]
+    assert found[0]["initial_only_joins"] == 1
+    assert found[0]["conflict_examples"] == [
         {"attr": "employee_id", "pair": ["person:emil-frost", "person:frost-emil"]}
     ]
 
@@ -147,6 +155,7 @@ def test_person_shape_accepts_names_in_any_script():
         "Nakamura, Quinn",
         "A. Fontaine",
         "Dara O’Neill",
+        "asha-abara",
     ]:
         assert _person_shaped(name), name
     for name in ["AACH-5126001", "Project P-0622", "Alpine", "Grade A Merino Blend Extra Soft", "-x Smith"]:
