@@ -193,18 +193,8 @@ function DocSheet({
 function PlaceholderPreview({ row, next }: { row: ArtifactRowData; next: boolean }) {
   if (next) return <DocSheet row={row} state="placeholder" />
   return (
-    <div
-      aria-hidden
-      data-preview="placeholder"
-      className={CLASSIC_FRAME.className}
-      style={{ aspectRatio: `${FRAME_WIDTH} / ${FRAME_HEIGHT}`, ...CLASSIC_FRAME.style }}
-    >
-      <span
-        className="tw:absolute tw:inset-0 tw:flex tw:items-center tw:justify-center"
-        style={{ color: T.textMuted }}
-      >
-        <FileText size={28} strokeWidth={1.5} />
-      </span>
+    <div className={CLASSIC_FRAME.className} style={CLASSIC_FRAME.style}>
+      <DocSheet row={row} state="placeholder" />
     </div>
   )
 }
