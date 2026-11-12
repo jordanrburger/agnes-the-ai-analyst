@@ -1,6 +1,6 @@
 import type { components } from '../../api/schema'
 import type { RunCardItem, RunCardType } from '../agent-conversation/runCardModel'
-import type { TranscriptItem } from './model'
+import type { ChatMessage, TranscriptItem } from './model'
 
 export type RunRow = components['schemas']['RunCard']
 
@@ -25,11 +25,12 @@ export const momentMs = (item: RunCardItem): number => {
 }
 
 const sameError = (a: RunRow, b: RunRow): boolean =>
+  !!a.schedule_id &&
   a.schedule_id === b.schedule_id &&
   (a.error?.code ?? '') === (b.error?.code ?? '') &&
   (a.error?.text ?? '') === (b.error?.text ?? '')
 
-const entryType = (item: RunRow): RunCardType => {
+export const entryType = (item: RunRow): RunCardType => {
   if (item.live) return 'live'
   if (item.status === 'cancelled') return 'stopped'
   if (item.status === 'failed' && item.superseded_by_run_id) return 'fixed'
@@ -44,9 +45,24 @@ const entryType = (item: RunRow): RunCardType => {
   return item.report_kind === 'findings' ? 'findings' : 'quiet'
 }
 
-export const groupRuns = (items: readonly RunRow[]): RunEntry[] => {
+export const postedRunId = (message: ChatMessage): string | undefined =>
+  message.role === 'assistant' && message.persistedId && !message.streaming
+    ? message.producerRunId
+    : undefined
+
+export const groupRuns = (
+  items: readonly RunRow[],
+  transcript: readonly TranscriptItem[] = [],
+): RunEntry[] => {
+  const posted = new Set(
+    transcript.flatMap((item) => {
+      const runId = item.kind === 'message' ? postedRunId(item.message) : undefined
+      return runId ? [runId] : []
+    }),
+  )
+  const visible = items.filter((item) => item.status !== 'succeeded' || !posted.has(item.run_id))
   const groups: { type: RunCardType; items: RunRow[] }[] = []
-  const ordered = items.filter((i) => !i.live).sort((a, b) => momentMs(a) - momentMs(b))
+  const ordered = visible.filter((i) => !i.live).sort((a, b) => momentMs(a) - momentMs(b))
   for (const item of ordered) {
     const type = entryType(item)
     const last = groups[groups.length - 1]
@@ -56,7 +72,7 @@ export const groupRuns = (items: readonly RunRow[]): RunEntry[] => {
       last.items.push(item)
     } else groups.push({ type, items: [item] })
   }
-  for (const item of items) if (item.live) groups.push({ type: 'live', items: [item] })
+  for (const item of visible) if (item.live) groups.push({ type: 'live', items: [item] })
   return groups.flatMap(({ type, items: grouped }) => {
     const first = grouped[0]
     const last = grouped[grouped.length - 1]

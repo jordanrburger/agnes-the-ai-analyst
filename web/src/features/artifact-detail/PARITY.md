@@ -41,6 +41,7 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 - [x] Browser title "{title} — Artifacts — {INSTANCE_NAME}" — `block title` — all (React: `document.title` set from the loaded title)
 - [x] `<body class="detail-page">` — `block body_attrs` — all (n/a: the SPA shell owns `<body>`)
 - [x] `?return=` back target: `/artifacts-filters…` rewritten to `/artifacts…`; only `/artifacts` or `/artifacts?…` without `\` or `//` accepted, else `/artifacts` — `_artifact_list_return` → `list_href` — all (React: `listHref`)
+- [x] `?edit=1&page=<id>` on load: the same, resolved against that Page's edit entry (`GET page-context?page_id=`) and opening `openEditor(artifactId, pageId)`; the reader menu on a Page's latest revision links here.
 - [x] `?edit=1` on load: strips `edit` from the URL (`history.replaceState`), then opens the editor (button), follows the Agnes link (anchor), or toasts "This page cannot be edited from here right now. It may be final, or editing may not be available to you." — `artifacts.js` `detailPage` (`editParams`) → `POST /api/artifacts/working-copies` — manage+ (toast for anyone else)
 - [x] `#lifecycle` hash opens the Lifecycle panel and focuses `#pd-expires` — `detail_sections.js` `openHashTarget` + `artifacts.js` (`expiresInput.focus()`) — manage+, not trashed (React: `useFocusOnHash` focuses the Valid until date, or the first lifecycle field while a draft has none; audit row U7)
 - [x] `#pd-access` hash opens People & access and focuses the group picker after 350 ms — `accessPanel` `focusAccessPicker` — all (focus only owner+) (decided: option A, People & access is a summary plus ShareDialog; `#pd-access` opens the section, there is no inline picker to focus)
@@ -152,7 +153,7 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 
 ### How others can contribute / Comments rules
 
-- [x] Heading "How others can contribute" with "**Passage comments** — people on the page select text and comment on it." and "**Document comments** — a whole Markdown reply from a person or their assistant, often a complete suggested text. The author folds comments into a new version and marks them addressed." — `.pd-contrib` — all
+- [x] Heading "Collaboration settings" with "**Passage comments** — people on the page select text and comment on it." and "**Document comments** — a whole Markdown reply from a person or their assistant, often a complete suggested text. The author folds comments into a new version and marks them addressed." — `.pd-contrib` — all
 - [x] Checkbox "Anyone who can open it may comment" (hint "Off: only Commenters and Editors may comment.") — `#pd-access-comments-open` — manage+, not trashed
 - [x] Checkbox "Comments are visible to everyone who can open it" (hint "Off: each person sees only their own comments; Editors see all.") — `#pd-access-comments-visible` — manage+, not trashed
 - [x] Checkbox "The document may ask readers to send answers" (hint "On: the document can offer a send button; the reader confirms every answer, which is stored as a comment.") — `#pd-access-form-responses` — manage+, not trashed

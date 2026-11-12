@@ -26,26 +26,29 @@ type AppUsageSearch = {
   sort?: string
 }
 
+function validateSearch(raw: Record<string, unknown>): AppUsageSearch {
+  const out: AppUsageSearch = {}
+  const window = APP_USAGE_WINDOWS.find((choice) => choice === String(raw.window))
+  if (window && window !== DEFAULT_APP_USAGE_WINDOW) out.window = window
+  for (const key of ['q', 'owner', 'opened'] as const)
+    if (typeof raw[key] === 'string' && raw[key]) out[key] = raw[key]
+  if (
+    typeof raw.sort === 'string' &&
+    raw.sort !== DEFAULT_ORDERING &&
+    ORDERINGS.some((o) => o.value === raw.sort)
+  )
+    out.sort = raw.sort
+  return out
+}
+
 export const Route = createFileRoute('/admin/app-usage')({
-  validateSearch: (raw: Record<string, unknown>): AppUsageSearch => {
-    const out: AppUsageSearch = {}
-    const window = APP_USAGE_WINDOWS.find((choice) => choice === String(raw.window))
-    if (window && window !== DEFAULT_APP_USAGE_WINDOW) out.window = window
-    for (const key of ['q', 'owner', 'opened'] as const)
-      if (typeof raw[key] === 'string' && raw[key]) out[key] = raw[key]
-    if (
-      typeof raw.sort === 'string' &&
-      raw.sort !== DEFAULT_ORDERING &&
-      ORDERINGS.some((o) => o.value === raw.sort)
-    )
-      out.sort = raw.sort
-    return out
-  },
+  validateSearch,
   component: AdminAppUsageRoute,
 })
 
 function AdminAppUsageRoute() {
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const window = search.window ?? DEFAULT_APP_USAGE_WINDOW
   const sort = search.sort ?? DEFAULT_ORDERING
   const navigate = Route.useNavigate()

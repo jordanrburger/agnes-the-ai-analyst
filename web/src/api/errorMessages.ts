@@ -285,3 +285,31 @@ export function humanError(error: unknown): string {
   if (typeof info.hint === 'string' && info.hint) return info.hint
   return statusMessage(error.status)
 }
+
+export interface PlacedErrors {
+  at: (field: string) => string | undefined
+  rest: string | undefined
+}
+
+export function placeErrors(
+  error: unknown,
+  fields: Readonly<Record<string, readonly string[]>>,
+): PlacedErrors {
+  if (!error) return { at: () => undefined, rest: undefined }
+  const listed = error instanceof ApiError ? error.fieldErrors : []
+  const code = apiErrorCode(error)
+  const coded = Object.keys(fields).find(
+    (field) => code !== undefined && fields[field]?.includes(code),
+  )
+  const at = (field: string): string | undefined => {
+    if (coded === field) return humanError(error)
+    const messages = listed
+      .filter((item) => item.field === field)
+      .flatMap((item) => validationMessage([{ msg: item.message }]) ?? [])
+    return messages.length > 0 ? messages.join(' ') : undefined
+  }
+  const placed =
+    (coded !== undefined || listed.length > 0) &&
+    listed.every((item) => Object.hasOwn(fields, item.field))
+  return { at, rest: placed ? undefined : humanError(error) }
+}

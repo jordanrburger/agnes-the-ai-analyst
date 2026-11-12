@@ -207,6 +207,8 @@ def run_summarize_job(payload: dict) -> dict:
         return _skipped("artifacts.summaries.llm_enabled is off")
 
     svc = service()
+    if svc.repo.get(artifact_id) is None:
+        return _skipped("artifact is gone")
     version = svc.repo.get_version(artifact_id, number)
     if version is None or version.get("state") != "live":
         return _skipped("version is gone or not published")

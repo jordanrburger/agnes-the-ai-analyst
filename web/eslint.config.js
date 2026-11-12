@@ -290,6 +290,29 @@ const noRawNumberFormat = {
   },
 }
 
+const RAW_ERROR_TEXT =
+  "MemberExpression[property.name='message']:matches([object.name=/^(e|err|error|reason|cause)$/], [object.property.name='error'])"
+const noRawErrorText = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: {
+      raw: 'An error shown in a Note, StateView, Alert, FormGroup.Error or an error prop reads humanError(error) from web/src/api/errorMessages, never error.message: an API error message can be raw JSON or "HTTP 500" (docs/ux-principles/errors-are-readable.md).',
+    },
+  },
+  create(context) {
+    return {
+      [`:matches(JSXElement[openingElement.name.name=/^(Note|StateView|Alert)$/], JSXElement[openingElement.name.object.name='FormGroup'][openingElement.name.property.name='Error'], JSXAttribute[name.name=/^(error|errorMessage)$/]) ${RAW_ERROR_TEXT}`]:
+        (node) => {
+          const inDetails = context.sourceCode
+            .getAncestors(node)
+            .some((up) => up.type === 'JSXAttribute' && up.name.name === 'details')
+          if (!inDetails) context.report({ node, messageId: 'raw' })
+        },
+    }
+  },
+}
+
 const agnes = {
   rules: {
     'no-raw-number-format': noRawNumberFormat,
@@ -297,6 +320,7 @@ const agnes = {
     'no-low-contrast-badge': noLowContrastBadge,
     'no-loading-text': noLoadingText,
     'button-variant': buttonVariant,
+    'no-raw-error-text': noRawErrorText,
   },
 }
 
@@ -353,6 +377,9 @@ const rawErrorToast = {
 }
 
 const numberExemptFiles = Object.keys(uxExemptions.numbers ?? {}).map((file) => `src/${file}`)
+const readableErrorExemptFiles = Object.keys(uxExemptions['errors-are-readable'] ?? {}).map(
+  (file) => `src/${file}`,
+)
 
 const MOTION_LIBRARIES = ['thinking-orbs', 'voice-glow'].map((name) => ({
   name,
@@ -373,6 +400,18 @@ const TOAST_LIBRARIES = [
       'Toasts go through `toast` from web/src/patterns/toast; the one Toaster is mounted by the shell (#3333).',
   },
 ]
+
+const SEARCH_SERIALIZERS = {
+  name: '@tanstack/react-router',
+  importNames: [
+    'defaultParseSearch',
+    'defaultStringifySearch',
+    'parseSearchWith',
+    'stringifySearchWith',
+  ],
+  message:
+    'Search strings go through `parseSearch` / `stringifySearch` from web/src/searchParams, which keep a typed value such as ?q=2025 as text (TEAG-1469).',
+}
 
 const MARKDOWN_LIBRARY = {
   name: '@keboola/design',
@@ -411,7 +450,7 @@ export default defineConfig([
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
-          paths: [...TOAST_LIBRARIES, MARKDOWN_LIBRARY, ...MOTION_LIBRARIES],
+          paths: [...TOAST_LIBRARIES, MARKDOWN_LIBRARY, ...MOTION_LIBRARIES, SEARCH_SERIALIZERS],
         },
       ],
       'no-restricted-properties': [
@@ -442,7 +481,16 @@ export default defineConfig([
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
-        { paths: [...TOAST_LIBRARIES, MARKDOWN_LIBRARY] },
+        { paths: [...TOAST_LIBRARIES, MARKDOWN_LIBRARY, SEARCH_SERIALIZERS] },
+      ],
+    },
+  },
+  {
+    files: ['src/searchParams.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        { paths: [...TOAST_LIBRARIES, MARKDOWN_LIBRARY, ...MOTION_LIBRARIES] },
       ],
     },
   },
@@ -451,7 +499,7 @@ export default defineConfig([
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
-        { paths: [MARKDOWN_LIBRARY, ...MOTION_LIBRARIES] },
+        { paths: [MARKDOWN_LIBRARY, ...MOTION_LIBRARIES, SEARCH_SERIALIZERS] },
       ],
     },
   },
@@ -460,7 +508,7 @@ export default defineConfig([
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
-        { paths: [...TOAST_LIBRARIES, ...MOTION_LIBRARIES] },
+        { paths: [...TOAST_LIBRARIES, ...MOTION_LIBRARIES, SEARCH_SERIALIZERS] },
       ],
     },
   },
@@ -541,6 +589,12 @@ export default defineConfig([
     ignores: ['**/*.test.{ts,tsx}', '**/*.stories.tsx', ...pluralExemptFiles],
     plugins: { agnes },
     rules: { 'agnes/no-manual-plural': 'error' },
+  },
+  {
+    files: ['src/{routes,features}/**/*.tsx'],
+    ignores: ['**/*.test.tsx', '**/*.stories.tsx', ...readableErrorExemptFiles],
+    plugins: { agnes },
+    rules: { 'agnes/no-raw-error-text': 'error' },
   },
   {
     files: ['src/{routes,features,chrome,api}/**/*.{ts,tsx}'],

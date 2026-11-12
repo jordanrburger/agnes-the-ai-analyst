@@ -1319,6 +1319,124 @@ def test_move_file_file_row_failure_puts_the_content_back(seeded_app, monkeypatc
     assert [ch["corpus_id"] for ch in corpus_chunks_repo().list_for_file(fid)] == [dst_id]
 
 
+def _two_collections_with_csv(seeded_app):
+    from src.db import _get_data_dir
+    from src.repositories import corpus_files_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    src_id = c.post("/api/collections", json={"name": "Table Move Src"}, headers=admin).json()["id"]
+    dst_id = c.post("/api/collections", json={"name": "Table Move Dst"}, headers=admin).json()["id"]
+    _seed_collection_grant(src_id, "analyst1")
+    up = _upload_csv(seeded_app, src_id, "sales.csv", b"a,b\n1,2\n3,4\n", token_key="admin_token")
+    assert up.status_code == 201, up.text
+    _seed_files_direct(src_id, ["stays.txt"])
+    file_id = up.json()[0]["file_id"]
+    assert corpus_files_repo().get(file_id)["corpus_id"] == src_id
+    return src_id, dst_id, file_id, _derived_row(src_id)["id"], _get_data_dir() / "extracts"
+
+
+def _count_rows(table_id: str) -> int:
+    from src.db import get_analytics_db_readonly
+    from src.sql_ident import quote_ident
+
+    conn = get_analytics_db_readonly()
+    try:
+        return conn.execute(f"SELECT COUNT(*) FROM {quote_ident(table_id)}").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _move(seeded_app, from_id: str, to_id: str, file_id: str):
+    return seeded_app["client"].post(
+        f"/api/collections/{from_id}/files/{file_id}/move",
+        json={"target_collection_id": to_id},
+        headers=_auth(seeded_app["admin_token"]),
+    )
+
+
+def test_move_file_refiles_its_derived_table_under_the_target_collection(seeded_app):
+    from src.rbac import can_access_table
+    from src.repositories import table_registry_repo
+
+    src_id, dst_id, file_id, table_id, _ = _two_collections_with_csv(seeded_app)
+    analyst = {"id": "analyst1"}
+    assert can_access_table(analyst, table_id)
+
+    assert _move(seeded_app, src_id, dst_id, file_id).status_code == 200
+
+    assert table_registry_repo().get(table_id)["bucket"] == dst_id
+    assert not can_access_table(analyst, table_id)
+    assert _count_rows(table_id) == 2
+    _seed_collection_grant(dst_id, "analyst1")
+    assert can_access_table(analyst, table_id)
+
+    assert _move(seeded_app, dst_id, src_id, file_id).status_code == 200
+    assert table_registry_repo().get(table_id)["bucket"] == src_id
+    assert _count_rows(table_id) == 2
+
+
+def test_purging_the_source_keeps_a_moved_table_and_purging_the_target_removes_its_files(seeded_app):
+    from src.repositories import table_registry_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    src_id, dst_id, file_id, table_id, extracts = _two_collections_with_csv(seeded_app)
+    assert _move(seeded_app, src_id, dst_id, file_id).status_code == 200
+
+    assert c.delete(f"/api/collections/{src_id}", headers=admin).status_code == 204
+    assert table_registry_repo().get(table_id)["bucket"] == dst_id
+    assert _count_rows(table_id) == 2
+
+    assert c.delete(f"/api/collections/{dst_id}", headers=admin).status_code == 204
+    assert table_registry_repo().get(table_id) is None
+    assert list(extracts.glob(f"collection_*/data/{table_id}.parquet")) == []
+
+
+def test_deleting_a_moved_file_removes_its_table_and_files(seeded_app):
+    from src.repositories import table_registry_repo
+
+    c = seeded_app["client"]
+    src_id, dst_id, file_id, table_id, extracts = _two_collections_with_csv(seeded_app)
+    assert _move(seeded_app, src_id, dst_id, file_id).status_code == 200
+
+    deleted = c.delete(f"/api/collections/{dst_id}/files/{file_id}", headers=_auth(seeded_app["admin_token"]))
+
+    assert deleted.status_code == 204, deleted.text
+    assert table_registry_repo().get(table_id) is None
+    assert list(extracts.glob(f"collection_*/data/{table_id}.parquet")) == []
+
+
+def test_move_file_failure_leaves_the_derived_table_where_it_was(seeded_app, monkeypatch):
+    from src.repositories import corpus_files_repo, table_registry_repo
+
+    c = seeded_app["client"]
+    src_id, dst_id, file_id, table_id, _ = _two_collections_with_csv(seeded_app)
+
+    real_files_repo = corpus_files_repo
+
+    def _exploding_files_repo():
+        repo = real_files_repo()
+
+        class _Boom:
+            def __getattr__(self, name):
+                if name == "move_to_corpus":
+                    raise RuntimeError("simulated file-row move failure")
+                return getattr(repo, name)
+
+        return _Boom()
+
+    monkeypatch.setattr("app.api.collections.corpus_files_repo", _exploding_files_repo)
+    with pytest.raises(RuntimeError, match="simulated file-row move failure"):
+        c.post(
+            f"/api/collections/{src_id}/files/{file_id}/move",
+            json={"target_collection_id": dst_id},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+
+    assert table_registry_repo().get(table_id)["bucket"] == src_id
+
+
 def test_move_file_rollback_never_undoes_a_concurrent_successful_move(seeded_app, monkeypatch):
     """A failed move's compensation must not drag back content that a
     concurrent, SUCCESSFUL move of the same file has since claimed.
@@ -1757,6 +1875,30 @@ def test_delete_collection_cleans_extract_attached_by_a_reader(seeded_app):
         reader.close()
 
     assert not source_dir.exists()
+
+
+def test_an_ingest_after_its_collection_was_deleted_writes_nothing(seeded_app, tmp_path):
+    from pathlib import Path
+
+    import pytest
+
+    from src.ingest import tabular
+    from src.repositories import table_registry_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    corpus_id = c.post("/api/collections", json={"name": "Deleted Mid Ingest"}, headers=admin).json()["id"]
+    up = _upload_csv(seeded_app, corpus_id, "a.csv", b"a,b\n1,2\n", token_key="admin_token")
+    assert up.status_code == 201, up.text
+    assert c.delete(f"/api/collections/{corpus_id}", headers=admin).status_code == 204
+
+    late_member = tmp_path / "member.csv"
+    late_member.write_text("a,b\n3,4\n")
+    with pytest.raises(tabular.CollectionDeleted):
+        tabular.ingest_tabular(corpus_id, "cf_late00000001", str(late_member), "csv", filename="member.csv")
+
+    assert not (Path(seeded_app["env"]["data_dir"]) / "extracts" / f"collection_{corpus_id}").exists()
+    assert not [r for r in table_registry_repo().list_by_source("collection") if r.get("bucket") == corpus_id]
 
 
 def test_ingest_reingest_and_replace_succeed_while_a_reader_holds_the_extract(seeded_app):

@@ -18,12 +18,7 @@ import {
   proposalPath,
 } from '../../../features/improvement/paths'
 import { proposalSearchText } from '../../../features/improvement/proposal-columns'
-import {
-  listSearch,
-  useListState,
-  viewHref,
-  type ListSearch,
-} from '../../../features/improvement/listState'
+import { listSearch, useListState, viewHref, type ListSearch } from '../../../patterns/listState'
 import type { ProposalSummary } from '../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
@@ -40,8 +35,9 @@ function viewSearch(raw: Record<string, unknown>): { view?: ConflictView } {
 
 export const Route = createFileRoute('/admin/improvement/conflicts')({
   validateSearch,
-  beforeLoad: ({ context, search }) => {
+  beforeLoad: ({ context, search: routed }) => {
     if (!fiveTabsOn(context.bootstrap)) return
+    const search = validateSearch(routed)
     throw redirect({
       to: '/admin/improvement',
       search: {
@@ -59,7 +55,8 @@ function ConflictsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const view = search.view ?? 'open'
   const update = useCallback(
     (patch: ListSearch) =>

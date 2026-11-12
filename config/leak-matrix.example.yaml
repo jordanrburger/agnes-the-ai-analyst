@@ -21,6 +21,7 @@ fact_subjects:
   - id: <opaque subject id>
     name: <its alias, e.g. a client name>
     type: <its fact type, e.g. client>
+    edge_type: <optional, a relationship type this subject has, to probe the edge read>
     visible_to: [analyst-with-package]
   - id: <opaque subject id>
     name: <its alias>

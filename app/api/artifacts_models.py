@@ -65,6 +65,12 @@ class _Out(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class _Imported(_Out):
+    imported_author_name: str | None = None
+    imported_created_at: Stamp | None = None
+    imported_original_id: str | None = None
+
+
 # ---------------------------------------------------------------------------
 # the artifact row
 # ---------------------------------------------------------------------------
@@ -98,6 +104,10 @@ class ArtifactOut(ArtifactReaderUrls):
     status: str | None = None
     trashed_at: Stamp | None = None
     expires_at: Stamp | None = None
+    public_link_ends_at: Stamp | None = None
+    public_link_ended: bool | None = None
+    everyone_ends_at: Stamp | None = None
+    everyone_ended: bool | None = None
     presentation: str | None = None
     # Expiry-reminder settings (migration 0168, spec §1 Settings).
     # `expiry_reminder_days` NULL = the instance default, 0 = off, 1-365 an
@@ -141,11 +151,32 @@ class ArtifactOut(ArtifactReaderUrls):
     refresh_min_interval_s: int | None = None
     remote_allowed: bool | None = None
     readership_enabled: bool | None = None
+    live_cursors: bool | None = None
     share_generation: int | None = None
     data_generation: int | None = None
     public_snapshot_allowed: bool | None = None
     created_at: Stamp | None = None
     updated_at: Stamp | None = None
+    original_created_at: Stamp | None = Field(
+        default=None, description="When an imported artifact was first created at its source; absent for one made here."
+    )
+    original_updated_at: Stamp | None = Field(
+        default=None, description="When an imported artifact last changed at its source; absent for one made here."
+    )
+    last_edited_at: Stamp | None = Field(
+        default=None, description="The last real publish after an import; absent until one happens."
+    )
+    origin: str | None = Field(default=None, description="Where it came from: person, agent, confluence or notion.")
+    effective_created_at: Stamp | None = Field(
+        default=None, description="original_created_at when the import switch is on and it is set, else created_at."
+    )
+    effective_updated_at: Stamp | None = Field(
+        default=None,
+        description="last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
+    )
+    imported_from: dict[str, Any] | None = Field(
+        default=None, description="Where an imported artifact came from; absent for one made here."
+    )
     source_type: str | None = Field(default=None, description="Set by some publish paths; absent otherwise.")
 
 
@@ -164,6 +195,34 @@ class ArtifactCover(_Out):
     )
 
 
+class OwnershipTransferPerson(_Out):
+    id: str
+    name: str | None = None
+    email: str | None = None
+
+
+class OwnershipTransfer(_Out):
+    """One ownership offer: an owner handing an artifact to another person, effective only when that person accepts."""
+
+    id: str
+    artifact_id: str
+    artifact_title: str | None = Field(default=None, description="The artifact's title as the offer discloses it.")
+    from_user: OwnershipTransferPerson = Field(description="The owner who made the offer.")
+    to_user: OwnershipTransferPerson = Field(description="The person who would become the owner.")
+    message: str = Field(description="The owner's optional note, at most 1000 characters; empty when none.")
+    status: Literal["pending", "accepted", "declined", "cancelled", "superseded"]
+    close_reason: str | None = Field(
+        default=None,
+        description="Why a cancelled or superseded offer closed: trashed, deactivated, workflow or owner_changed.",
+    )
+    created_at: Stamp
+    decided_at: Stamp | None = None
+    target_can_open: bool = Field(
+        description="Whether the offered person can already open the artifact; when false the offer is "
+        "answered from the inbox, not from the artifact page."
+    )
+
+
 class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
     """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary and cover."""
 
@@ -175,6 +234,11 @@ class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
         default=None,
         description="Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
     )
+    ownership_transfer: OwnershipTransfer | None = Field(
+        default=None,
+        description="The pending ownership offer, present only for the owner who made it and the person it is "
+        "offered to.",
+    )
 
 
 class ArtifactCapabilities(_Out):
@@ -185,6 +249,20 @@ class ArtifactCapabilities(_Out):
         default=True,
         description="The instance allows public links; false when artifacts.external_access is deny.",
     )
+
+
+class ArtifactBestSection(_Out):
+    """The section of the current document, or of one of its Pages, that best matches a semantic search."""
+
+    heading: str = Field(
+        description="Heading path of the section, levels joined by ' > '; empty before the first heading."
+    )
+    snippet: str = Field(description="The start of the section's text, plain text.")
+    page_id: str | None = Field(
+        default=None,
+        description="The Page the section belongs to, for a link to /artifacts/{id}/pages/{page_id}; null for the home document.",
+    )
+    page_title: str | None = Field(default=None, description="Title of that Page; null for the home document.")
 
 
 class ArtifactListItem(ArtifactDetail):
@@ -205,6 +283,10 @@ class ArtifactListItem(ArtifactDetail):
             "With a search term: a short excerpt of the document body around the match, HTML-escaped, "
             "the matched words wrapped in <mark>. Null when the match was in the title or summary."
         ),
+    )
+    best_section: ArtifactBestSection | None = Field(
+        default=None,
+        description="With a search term and semantic search on: the section of the current document that matched best.",
     )
     webhook_count: int | None = None
     shared_directly: bool | None = None
@@ -244,6 +326,28 @@ class ArtifactListResponse(_Out):
     limit: int
     offset: int
     view: str
+    search_mode: Literal["semantic", "degraded"] | None = Field(
+        default=None,
+        description=(
+            "Only with better search on and a search term ranked by relevance: semantic when the results were "
+            "ranked by meaning, degraded when the instance fell back to word matching."
+        ),
+    )
+    reranked: bool | None = Field(
+        default=None,
+        description=(
+            "Only with search_mode semantic: true when the re-ranking model reordered the best results, false when "
+            "it is not configured, failed or ran out of time and the results keep the order of the meaning and word "
+            "ranking combined."
+        ),
+    )
+    partial: bool | None = Field(
+        default=None,
+        description=(
+            "Only with search_mode set: true when the search deadline skipped or cut a stage (the meaning ranking, "
+            "re-ranking or the match snippets), so the results are complete but carry less ranking or fewer snippets."
+        ),
+    )
 
 
 class ArtifactFacetStatus(_Out):
@@ -269,6 +373,11 @@ class ArtifactFacetAgent(_Out):
     count: int
 
 
+class ArtifactFacetOrigin(_Out):
+    origin: str
+    count: int
+
+
 class ArtifactFacetLabel(_Out):
     tag: str
     count: int
@@ -280,6 +389,9 @@ class ArtifactFacetsResponse(_Out):
     owners: list[ArtifactFacetOwner]
     agents: list[ArtifactFacetAgent]
     made_by_my_agents: int
+    origins: list[ArtifactFacetOrigin] | None = Field(
+        default=None, description="Rows per origin, ignoring the origin filter; absent while confluence_import is off."
+    )
     my_labels: list[ArtifactFacetLabel] | None = Field(
         default=None, description="The caller's private labels over the filtered rows; null for an agent credential."
     )
@@ -322,7 +434,7 @@ class ArtifactByShareResponse(_Out):
 # ---------------------------------------------------------------------------
 # versions
 # ---------------------------------------------------------------------------
-class ArtifactVersion(_Out):
+class ArtifactVersion(_Imported):
     """One ``artifact_versions`` row."""
 
     artifact_id: str | None = None
@@ -349,6 +461,7 @@ class ArtifactVersion(_Out):
     summary: str | None = None
     keywords: list[str] | None = None
     summary_source: str | None = None
+    properties: dict[str, Any] = Field(default_factory=dict)
     code_review_state: str | None = None
     code_review_findings: list[dict[str, Any]] | None = None
     code_review_reviewer: str | None = None
@@ -364,8 +477,25 @@ class ArtifactVersion(_Out):
     finalized_at: Stamp | None = None
 
 
+class ArtifactNotice(_Out):
+    code: str
+    message: str
+
+
+class ArtifactCreated(ArtifactOut):
+    notices: list[ArtifactNotice] = Field(default_factory=list)
+
+
 class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
-    """``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs."""
+    """``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
+
+    ``head_version`` is the version readers see now and ``head_pinned`` says
+    whether the head is pinned, in which case it is not the new version.
+    """
+
+    head_version: int | None = None
+    head_pinned: bool = False
+    notices: list[ArtifactNotice] = Field(default_factory=list)
 
 
 class ArtifactVersionsResponse(_Out):
@@ -455,6 +585,42 @@ class ArtifactReadsResponse(_Out):
     readers: list[ArtifactReader]
 
 
+class ArtifactVisitReader(_Out):
+    """Who a visit belongs to: a signed-in person, or ``Anonymous`` for a public-link reader."""
+
+    kind: Literal["user", "anonymous"]
+    name: str
+    user_id: str | None = None
+    email: str | None = None
+
+
+class ArtifactVisit(_Out):
+    """One measured document load. ``utm`` holds the short
+    names (``source``, ``medium``, ``campaign``, ``term``, ``content``) that
+    the link carried; ``scroll_mode`` ``none`` means scroll was not measurable."""
+
+    id: str
+    page_id: str | None = None
+    page_title: str | None = None
+    version_number: int | None = None
+    utm: dict[str, str]
+    active_seconds: int
+    scroll_max_pct: int | None = None
+    scroll_mode: Literal["document", "element", "none"]
+    interacted: bool
+    started_at: Stamp
+    last_report_at: Stamp
+    closed_at: Stamp | None = None
+    reader: ArtifactVisitReader
+
+
+class ArtifactVisitsResponse(_Out):
+    visits: list[ArtifactVisit]
+    total: int
+    limit: int
+    offset: int
+
+
 class ArtifactWebhook(_Out):
     """A webhook row without its signing key; ``secret`` only on create."""
 
@@ -518,6 +684,32 @@ class ArtifactDataQuery(_Out):
             "resolved for today; run the entry with your own values through `POST .../data/{name}/runs` `params`."
         ),
     )
+    over: str | None = Field(default=None, description='"fetches" for a query over the artifact\'s MCP tool fetches.')
+    complete: bool | None = Field(
+        default=None, description="False when the fetched data behind this query may be incomplete."
+    )
+    completeness: dict[str, Any] | None = Field(
+        default=None,
+        description="Your own last run: {complete, reason, fetches: {name: {complete, pages, rows, reason}}}.",
+    )
+    stale: bool | None = Field(default=None, description="True when an earlier result is shown after a failed run.")
+    run_date: str | None = Field(default=None, description="The UTC date the fetch arguments were resolved for.")
+    refusal: dict[str, Any] | None = Field(
+        default=None,
+        description="Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | "
+        "budget_exhausted, source, connect_url?}.",
+    )
+
+
+class ArtifactDataFetch(_Out):
+    name: str
+    source: str
+    tool: str
+    rows_path: str
+    columns: list[dict[str, Any]]
+    paging: dict[str, Any] | None = None
+    max_pages: int
+    missing_rows_are_empty: bool = False
 
 
 class ArtifactVerification(_Out):
@@ -572,6 +764,9 @@ class ArtifactDataResponse(_Out):
     refresh_min_interval_s: int
     can_refresh: bool
     next_allowed_at: str | None = None
+    fetches: list[ArtifactDataFetch] | None = Field(
+        default=None, description="The MCP tool fetches the queries over fetches read (viewer data mode only)."
+    )
     snapshots: dict[str, ArtifactDataSnapshot | None]
 
 
@@ -610,6 +805,13 @@ class ArtifactCodeReview(_Out):
 # ---------------------------------------------------------------------------
 # Ask Agnes in Artifacts, phase 1 — agent read surface
 # ---------------------------------------------------------------------------
+class ArtifactPageLink(_Out):
+    target: str
+    resolved_page_id: str | None = None
+    url: str | None = None
+    status: Literal["resolved", "trashed", "unpublished", "unknown"]
+
+
 class ArtifactContentResponse(_Out):
     artifact_id: str
     title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
@@ -629,6 +831,18 @@ class ArtifactContentResponse(_Out):
         ),
     )
     content: str
+    links: list[ArtifactPageLink] | None = Field(
+        default=None,
+        description="Page links in the text with what each resolves to; absent when the text links to no page.",
+    )
+    links_omitted: Literal["too_large"] | None = Field(
+        default=None,
+        description="Set when the text is over artifacts.limits.max_link_rewrite_bytes and its links are not listed.",
+    )
+    html_available: bool | None = Field(
+        default=None,
+        description="True when this version's HTML page can be read with representation=html instead.",
+    )
 
 
 class ArtifactErrorConnection(_Out):
@@ -658,6 +872,17 @@ class ArtifactQueryResult(_Out):
         ),
     )
     stale_seconds: int | None = None
+    complete: bool | None = Field(
+        default=None, description="Queries over MCP tool fetches: false when the fetched data may be incomplete."
+    )
+    completeness: dict[str, Any] | None = Field(
+        default=None, description="Queries over fetches: {complete, reason, fetches: {name: {complete, pages, rows}}}."
+    )
+    stale: bool | None = Field(default=None, description="Queries over fetches: an earlier result after a failed run.")
+    run_date: str | None = Field(default=None, description="Queries over fetches: the UTC date the run resolved.")
+    refusal: dict[str, Any] | None = Field(
+        default=None, description="Queries over fetches: why no numbers are shown (kind, source)."
+    )
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = Field(
         default=None,
@@ -694,6 +919,10 @@ class ArtifactFilteredRun(_Out):
     status: str = Field(description="running, ready or failed.")
     name: str | None = None
     result_url: str | None = None
+    max_wait_s: int | None = Field(
+        default=None,
+        description="On a 202 from the POST: how long the run may stay in flight, queue wait included; poll until then.",
+    )
     mode: str | None = None
     columns: list[Any] | None = None
     rows: list[Any] | None = None
@@ -732,7 +961,7 @@ class ArtifactMentionablePeopleResponse(_Out):
     data: list[ArtifactMentionablePerson]
 
 
-class ArtifactCommentReply(_Out):
+class ArtifactCommentReply(_Imported):
     id: str
     thread_id: str | None = None
     body: str
@@ -744,9 +973,12 @@ class ArtifactCommentReply(_Out):
     url: str | None = None
 
 
-class ArtifactCommentThread(_Out):
+class ArtifactCommentThread(_Imported):
+    imported_status_by_name: str | None = None
     id: str
     artifact_id: str | None = None
+    page_id: str | None = None
+    page_canonical_id: str | None = None
     version_number: int | None = None
     selector: dict[str, Any] | None = None
     title: str | None = None
@@ -1062,6 +1294,20 @@ class ArtifactRelatedCreated(_Out):
     created: bool
 
 
+class ArtifactImportAccepted(_Out):
+    artifact_id: str
+    import_state: Literal["importing", "failed", "complete"]
+
+
+class ArtifactImportStatus(_Out):
+    artifact_id: str
+    import_state: Literal["importing", "failed", "complete"]
+    phase: str | None = None
+    progress: dict[str, int] = Field(default_factory=dict)
+    error: str | None = None
+    report: dict[str, Any] | None = None
+
+
 class ArtifactContextNode(_Out):
     id: str
     type: str = Field(description="Node type: artifact or decision.")
@@ -1129,6 +1375,7 @@ class ArtifactKnowledgeDecision(_Out):
     statement_truncated: bool
     decided_by_name: str | None = None
     decided_at: Stamp | None = None
+    page_id: str | None = None
     version_number: int | None = None
 
 
@@ -1143,6 +1390,7 @@ class ArtifactKnowledgeComment(_Out):
     kind: str | None = None
     origin: str | None = None
     author_name: str | None = None
+    page_id: str | None = None
     version_number: int | None = None
     addressed_in_version: int | None = None
     quote: str | None = None
@@ -1209,14 +1457,20 @@ class ArtifactKnowledgePage(_Out):
     reader_url: str | None = None
     source_type: Literal["markdown", "html"] = "markdown"
     id: str
+    canonical_id: str | None = None
+    kind: Literal["home", "page"] | None = None
     title: str
     head_version: int | None = None
+    summary: str | None = None
+    keywords: list[str] = Field(default_factory=list)
+    backlink_count: int = 0
     mcp: str
     cli: str
 
 
 class ArtifactKnowledgePages(_Out):
     total: int
+    backlinks_complete: bool = True
     data: list[ArtifactKnowledgePage]
 
 
@@ -1371,8 +1625,11 @@ class ArtifactAskContext(_Out):
 
 
 class ArtifactPageContext(_Out):
+    settings_redesign_enabled: bool = False
     space_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False
+    imported_first: bool = False
+    confluence_import_enabled: bool = False
     is_space: bool = False
     has_pages: bool = False
     level: Literal["read", "contribute", "manage", "owner", "admin"]
@@ -1392,6 +1649,10 @@ class ArtifactPageContext(_Out):
         default=None, description="Chat that folds a comment into a new version; Editors on a live artifact only."
     )
     edit: ArtifactEditEntry | None = None
+    page_edit: ArtifactEditEntry | None = Field(
+        default=None,
+        description="The edit entry of the Page named by the page query parameter; null when it cannot be edited.",
+    )
     reach: ArtifactReach
     chat_switch: bool = False
     remind_agent_ref: str | None = Field(default=None, description="Editors only: the reminder agent's slug.")

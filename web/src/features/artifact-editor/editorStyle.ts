@@ -11,7 +11,7 @@ const BORDER = '1px solid var(--ds-border)'
 
 export const SLIDE_BREAK_STYLE =
   'display:flex;align-items:center;gap:8px;margin:12px 0;user-select:none;color:var(--ds-text-muted);font-size:12px'
-export const SLIDE_BREAK_RULE_STYLE = 'flex:1;border-top:2px dashed var(--ds-primary)'
+export const SLIDE_BREAK_RULE_STYLE = 'flex:1;border-top:2px dashed var(--ds-accent)'
 
 const TIGHT_PARENTS = new Set(['listItem', 'taskItem', 'tableCell', 'tableHeader'])
 
@@ -48,7 +48,7 @@ function nodeStyle(
       return `margin:0 0 .75rem;padding:.75rem 1rem;border-radius:var(--ds-radius-md);background:var(--ds-surface-sunken);color:var(--ds-text-primary);border:${BORDER};font-family:${MONO};font-size:.875rem;overflow-x:auto;white-space:pre`
     case 'horizontalRule':
       return mode === 'slides'
-        ? 'border:0;border-top:2px dashed var(--ds-primary);margin:.5rem 0 1.5rem'
+        ? 'border:0;border-top:2px dashed var(--ds-accent);margin:.5rem 0 1.5rem'
         : 'border:0;border-top:1px solid var(--ds-border);margin:1.5rem 0'
     case 'table':
       return 'overflow-x:auto;margin:0 0 .75rem;font-size:.95em'
@@ -56,6 +56,10 @@ function nodeStyle(
       return `border:${BORDER};padding:.375rem .625rem;background:var(--ds-surface-sunken);font-weight:600;text-align:left;vertical-align:top`
     case 'tableCell':
       return `border:${BORDER};padding:.375rem .625rem;vertical-align:top`
+    case 'mathInline':
+      return 'cursor:pointer'
+    case 'mathBlock':
+      return 'display:block;margin:0 0 .75rem;overflow-x:auto;text-align:center;cursor:pointer'
     case 'opaqueBlock':
       if (isDiagram(node)) return 'margin:0 0 .75rem;user-select:none'
       return `margin:0 0 .75rem;padding:.625rem .875rem;border-radius:var(--ds-radius-md);background:var(--ds-surface-sunken);font-family:${MONO};font-size:.8125rem;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ds-text-secondary);user-select:none`

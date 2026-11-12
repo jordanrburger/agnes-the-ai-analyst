@@ -1,7 +1,23 @@
 import { Badge } from '@keboola/design'
-import { StatusMark, TitleCell, Timestamp, type Column, type IndexOrdering } from '../../patterns'
+import { useRouter } from '@tanstack/react-router'
+import type { Bootstrap } from '../../bootstrap'
+import {
+  StatusMark,
+  TitleCell,
+  Timestamp,
+  type Column,
+  type IndexOrdering,
+  type StatusMarkProps,
+} from '../../patterns'
 import type { AdminAppRow } from './api'
+import { identityKind, type IdentityKind } from '../data-app-detail/identityCopy'
 import { pluralize } from '../../patterns/pluralize'
+
+const IDENTITY_WORDS: Record<IdentityKind, string> = {
+  owner: 'owner',
+  viewer: 'viewer',
+  service_account: 'service account',
+}
 
 export const ORDERINGS: IndexOrdering<AdminAppRow>[] = [
   {
@@ -35,7 +51,19 @@ const BADGE_COLOR = {
   sleeping: 'amber-inverse',
 } as const
 
+const HOSTED_MARK: Partial<Record<string, StatusMarkProps>> = {
+  running: { tone: 'ready', label: 'Running', quiet: true },
+  deploying: { tone: 'running', label: 'Deploying' },
+  sleeping: { tone: 'paused', label: 'Sleeping' },
+  stopped: { tone: 'stopped' },
+  error: { tone: 'failed' },
+}
+
 function StateCell({ row }: { row: AdminAppRow }) {
+  const context = useRouter().options.context as { bootstrap?: Bootstrap } | undefined
+  const marks = context?.bootstrap?.switches?.admin_apps_status_marks === true
+  const mark = marks && row.kind === 'hosted' ? HOSTED_MARK[row.state] : undefined
+  if (mark) return <StatusMark {...mark} />
   if (row.kind === 'hosted' && row.state === 'error') return <StatusMark tone="failed" />
   if (row.kind === 'hosted' && row.state === 'stopped') return <StatusMark tone="stopped" />
   const color =
@@ -94,5 +122,9 @@ export const COLUMNS: Column<AdminAppRow>[] = [
     headTitle: 'Total opens / people who opened it',
     cell: (row) => <OpensCell row={row} />,
   },
-  { id: 'identity', header: 'Data identity', cell: (row) => row.data_identity },
+  {
+    id: 'identity',
+    header: 'Data identity',
+    cell: (row) => IDENTITY_WORDS[identityKind(row.data_identity)],
+  },
 ]

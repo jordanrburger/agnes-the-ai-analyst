@@ -84,6 +84,12 @@ FEATURES: dict[str, OffFeature] = {
         "How often each app is opened and by how many people.",
         "open_counts",
     ),
+    "service_accounts_v2": OffFeature(
+        "Service accounts for automations",
+        "Accounts your automations run as, each with an owner group, a purpose and a page of its own that lists "
+        "its groups, grants and tokens.",
+        "service_accounts_v2",
+    ),
     "wallet": OffFeature(
         "Wallet", "Budgets and purchases of paid data and tools, in one place.", "wallet", lambda: _wallet_available()
     ),
@@ -112,13 +118,11 @@ def _wallet_available() -> bool:
         return False
 
 
-def feature_off(guard: str | None, user: dict[str, Any] | None = None, path: str = "") -> OffFeature | None:
+def feature_off(guard: str | None) -> OffFeature | None:
     feature = FEATURES.get(guard or "")
     if feature is None:
         return None
     if feature.switched_on() if feature.switched_on is not None else _switch_on(feature.switch):
-        return None
-    if path.startswith("/admin") and not (user or {}).get("is_admin"):
         return None
     return feature
 
@@ -131,14 +135,10 @@ def setting_href(feature: OffFeature) -> str | None:
     return setting_path(key) if key in FIELDS else None
 
 
-def off_payload(feature: OffFeature, user: dict[str, Any] | None, path: str = "") -> dict[str, Any]:
-    name, what = next(
-        ((n, w) for prefix, (n, w) in PATH_NAMES.items() if path == prefix or path.startswith(prefix + "/")),
-        (feature.name, feature.what),
-    )
+def off_payload(feature: OffFeature, user: dict[str, Any] | None) -> dict[str, Any]:
     is_admin = bool((user or {}).get("is_admin"))
     return {
-        "name": name,
-        "what": what,
+        "name": feature.name,
+        "what": feature.what,
         "setting_href": setting_href(feature) if is_admin else None,
     }

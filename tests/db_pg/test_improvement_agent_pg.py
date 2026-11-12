@@ -256,6 +256,44 @@ def test_an_update_of_an_existing_item_targets_it(store):
     assert items.get("mem_1", reader=MemoryReader.organisation())["revision"] == 1
 
 
+@pytest.mark.parametrize("recovery", [False, True])
+def test_an_update_that_repeats_the_item_is_not_proposed(store, monkeypatch, recovery):
+    from app import switches
+
+    signals, proposals, items = store
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: recovery if name == "memory_check_recovery" else real(name)
+    )
+    items.create_item(
+        item_id="mem_1",
+        title="definition of bench",
+        statement="Bench means the is_bench flag.",
+        entities=[],
+        scope="all",
+        domain_ids=["md_finance"],
+        provenance="proposal",
+        proposal_id=None,
+        created_by=None,
+    )
+    _capture(signals, "c1", [_signal(0, kind="user_corrected")])
+    stats = _run(
+        Scripted(
+            {
+                "action": "update",
+                "target_id": "mem_1",
+                "conflict_item_ids": [],
+                "title": "definition of bench",
+                "statement": "  bench means the IS_BENCH  flag. ",
+                "domain_ids": [],
+                "reason": "correction",
+            }
+        )
+    )
+    filed = proposals.list(reader=MemoryReader.organisation())
+    assert (len(filed), stats["same_as_item"]) == ((0, 1) if recovery else (1, 0))
+
+
 def test_a_hallucinated_target_becomes_a_reviewable_create(store):
     signals, proposals, items = store
     items.create_item(
@@ -953,3 +991,276 @@ def test_the_outside_group_warning_follows_who_joined_and_their_current_groups(s
 
     user_group_members_repo().add_member("no_group_user", two_groups["Alpha"], source="admin")
     assert authors_outside_listed_groups() == 0
+
+
+@pytest.fixture
+def team_groups(store, monkeypatch):
+    from app import switches
+    from src.repositories import (
+        memory_domains_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        users_repo,
+    )
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_team_hint_scope" or real(name))
+    ids = {}
+    for name, domain in (("Sales", "md_sales"), ("Support", "md_support"), ("All staff", "md_staff")):
+        group = user_groups_repo().ensure(name)
+        ids[name] = group["id"]
+        memory_domains_repo().ensure_seed(domain_id=domain, slug=domain, name=domain)
+        resource_grants_repo().ensure_grant(group["id"], "memory_domain", domain)
+    members = {
+        "sales_user": ["Sales", "All staff"],
+        "sales_user2": ["Sales", "All staff"],
+        "multi_user": ["Sales", "Support", "All staff"],
+        "lone_user": ["All staff"],
+    }
+    for user, groups in members.items():
+        users_repo().create(id=user, email=f"{user}@test.com", name=user)
+        for group in groups:
+            user_group_members_repo().add_member(user, ids[group], source="admin")
+    return ids
+
+
+def _team(ordinal, statement, user):
+    return {**_signal(ordinal, statement=statement, user=user), "audience_hint": "team"}
+
+
+def test_a_team_lesson_reaches_only_its_authors_one_group(store, team_groups):
+    from src.corporate_memory.check_sessions import check_audience
+    from src.corporate_memory.delivery import DeliveryAudience, admits
+    from src.corporate_memory.scope import MemoryReader as Reader
+
+    signals, proposals, _ = store
+    team, wide = "Sales renewals fall on the first.", "Bench means the is_bench flag."
+    _capture(signals, "c1", [_team(0, team, "sales_user")])
+    _capture(signals, "c2", [_signal(0, statement=wide, user="sales_user")])
+    _run(Scripted({**_create(team), "domain_ids": ["md_sales"]}, _create(wide)))
+
+    lessons = _lessons(proposals)
+    scope = f"group:{team_groups['Sales']}"
+    assert lessons[team]["payload"]["scope"] == scope
+    assert lessons[team]["payload"]["team_hint_group"] == {"id": team_groups["Sales"], "name": "Sales"}
+    assert "scope_held" not in lessons[team]["payload"]
+    assert lessons[wide]["payload"]["scope"] == "all" and "team_hint_group" not in lessons[wide]["payload"]
+
+    audience = check_audience({"scope": scope, "domain_ids": ["md_sales"]}, domain_ids=frozenset({"md_sales"}))
+    assert audience is not None
+    item = {"id": "mem_s", "status": "active", "scope": scope, "domain_ids": ["md_sales"]}
+    domains = frozenset({"md_sales"})
+    assert admits(DeliveryAudience(reader=Reader.member((team_groups["Sales"],)), domain_ids=domains), item)
+    assert not admits(DeliveryAudience(reader=Reader.member((team_groups["Support"],)), domain_ids=domains), item)
+
+
+def test_a_team_lesson_from_an_author_in_several_groups_waits_even_under_automatic_approval(store, team_groups):
+    from src.corporate_memory.policy import policy_decision
+
+    signals, proposals, _ = store
+    several, alone = "Escalations go to the duty lead.", "Tickets close after a week."
+    _capture(signals, "c1", [_team(0, several, "multi_user")])
+    _capture(signals, "c2", [_team(0, alone, "lone_user")])
+    _run(Scripted(_create(several), _create(alone)))
+
+    lessons = _lessons(proposals)
+    held, everyone = lessons[several]["payload"], lessons[alone]["payload"]
+    assert held["scope"] == everyone["scope"] == "all"
+    assert held["scope_held"] is True
+    assert held["team_hint_choices"] == [
+        {"id": team_groups["Sales"], "name": "Sales"},
+        {"id": team_groups["Support"], "name": "Support"},
+    ]
+    assert not {"scope_held", "team_hint_choices", "team_hint_group"} & set(everyone)
+    config = {"approval_policy": "auto", "min_distinct_users": 1, "auto_audience_hints": ["org-wide", "team"]}
+    assert policy_decision({**lessons[several], "status": "verified", "support_distinct_users": 5}, config) == "review"
+    assert policy_decision({**lessons[alone], "status": "verified", "support_distinct_users": 5}, config) == "auto"
+
+
+def test_evidence_from_outside_the_team_holds_the_proposal_and_never_widens_it(store, team_groups):
+    signals, proposals, _ = store
+    statement = "Sales renewals fall on the first."
+    _capture(signals, "c1", [_team(0, statement, "sales_user")])
+    _run(Scripted({**_create(statement), "domain_ids": ["md_sales"]}))
+    _capture(signals, "c2", [_signal(0, statement=statement, user="sales_user2")])
+    _run(Scripted())
+    assert "scope_held" not in _lessons(proposals)[statement]["payload"]
+
+    _capture(signals, "c3", [_signal(0, statement=statement, user="lone_user")])
+    stats = _run(Scripted())
+    payload = _lessons(proposals)[statement]["payload"]
+    assert stats["attached"] == 1
+    assert payload["scope"] == f"group:{team_groups['Sales']}" and payload["scope_held"] is True
+
+
+def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_proposal(
+    store, team_groups, monkeypatch
+):
+    from app import switches
+    from src.corporate_memory.policy import counted_support, policy_decision
+
+    signals, proposals, _ = store
+    statement = "Tickets close after a week."
+    config = {"approval_policy": "auto", "min_distinct_users": 2, "auto_audience_hints": ["org-wide", "team"]}
+    _capture(signals, "c1", [_signal(0, statement=statement, user="lone_user")])
+    _run(Scripted(_create(statement)))
+    _capture(signals, "c2", [_team(0, statement, "sales_user")])
+    assert _run(Scripted())["attached"] == 1
+
+    lesson = _lessons(proposals)[statement]
+    assert lesson["payload"]["scope"] == "all" and "scope_held" not in lesson["payload"]
+    assert lesson["payload"]["team_hinted_evidence"] == [["chat", "c2"]]
+    assert (lesson["support_distinct_users"], counted_support(lesson)) == (2, 1)
+    assert policy_decision({**lesson, "status": "verified"}, config) == "review"
+    withdrawn = {**lesson, "evidence": [{**e, "withdrawn_at": T0} for e in lesson["evidence"]]}
+    assert counted_support(withdrawn) == 0
+
+    _capture(signals, "c3", [_signal(0, statement=statement, user="sales_user2")])
+    _run(Scripted())
+    lesson = _lessons(proposals)[statement]
+    assert counted_support(lesson) == 2
+    assert policy_decision({**lesson, "status": "verified"}, config) == "auto"
+    on = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_team_hint_scope" and on(name))
+    assert counted_support({**lesson, "support_distinct_users": 3}) == 3
+
+
+def test_a_team_lesson_counts_only_listed_groups_while_group_scoping_is_off(store, team_groups, monkeypatch):
+    from app import instance_config
+
+    real = instance_config.get_value
+
+    def value(*keys, **kw):
+        if keys == ("corporate_memory_v2", "knowledge_groups"):
+            return ["Support", "Missing"]
+        return real(*keys, **kw)
+
+    monkeypatch.setattr(instance_config, "get_value", value)
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_team(0, "Escalations go to the duty lead.", "multi_user")])
+    _run(Scripted(_create("Escalations go to the duty lead.")))
+    payload = _lessons(proposals)["Escalations go to the duty lead."]["payload"]
+    assert payload["scope"] == f"group:{team_groups['Support']}" and "scope_held" not in payload
+
+
+def test_listed_knowledge_groups_decide_a_team_lesson(store, two_groups, monkeypatch):
+    from app import switches
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_team_hint_scope" or real(name))
+    gamma = user_groups_repo().ensure("Gamma")
+    user_group_members_repo().add_member("gamma_user", gamma["id"], source="admin")
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_team(0, "Gamma closes on Fridays.", "gamma_user")])
+    _capture(signals, "c2", [_team(0, "Alpha closes on Mondays.", "alpha_user")])
+    alpha = {**_create("Alpha closes on Mondays."), "domain_ids": ["md_alpha"]}
+    _run(Scripted(_create("Gamma closes on Fridays."), alpha))
+
+    lessons = _lessons(proposals)
+    assert lessons["Gamma closes on Fridays."]["payload"]["scope"] == "all"
+    assert "team_hint_group" not in lessons["Gamma closes on Fridays."]["payload"]
+    assert lessons["Alpha closes on Mondays."]["payload"]["scope"] == f"group:{two_groups['Alpha']}"
+    assert "team_hint_group" not in lessons["Alpha closes on Mondays."]["payload"]
+
+
+@pytest.mark.parametrize("guard_on", [True, False], ids=["guard_on", "guard_off"])
+def test_a_lesson_naming_an_agreed_metric_waits_for_a_person_and_reaches_the_metric_owner(store, monkeypatch, guard_on):
+    from app import switches
+    from src.corporate_memory.policy import policy_decision
+    from src.grant_scopes import EVERYONE
+    from src.repositories import memory_domains_repo, metric_repo, resource_grants_repo, user_groups_repo
+
+    signals, proposals, _ = store
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: guard_on if name == "memory_defined_term_guard" else real(name)
+    )
+    metric_repo().create(
+        id="finance/revenue", name="revenue", display_name="Revenue", category="finance", sql="SELECT 1", grain="day"
+    )
+    memory_domains_repo().ensure_seed(domain_id="md_all", slug="all", name="All")
+    everyone = user_groups_repo().ensure("Everyone")
+    resource_grants_repo().ensure_grant(everyone["id"], "memory_domain", "md_all", scope=EVERYONE)
+    statement = "The sales team excludes refunds from revenue."
+    _capture(signals, "c1", [{**_signal(0, statement=statement, kind="user_corrected"), "entities": ["Revenue"]}])
+    extractor = Scripted({**_create(statement), "domain_ids": ["md_all", "md_finance"]})
+    stats = _run(extractor)
+    assert stats["created"] == 1
+    reader = MemoryReader.organisation()
+    [lesson] = [proposals.get(row["id"], reader=reader) for row in proposals.list(reader=reader)]
+    gaps = [proposals.get(row["id"], reader=reader) for row in proposals.list(target_kind="source_gap", reader=reader)]
+    config = {"approval_policy": "auto", "min_distinct_users": 1, "auto_audience_hints": ["org-wide"]}
+    verified = {**lesson, "status": "verified", "support_distinct_users": 5}
+    if guard_on:
+        assert lesson["payload"]["defined_terms"] == ["Revenue"]
+        assert lesson["payload"]["domain_ids"] == ["md_finance"]
+        assert policy_decision(verified, config) == "review"
+        assert [gap["payload"]["metric_id"] for gap in gaps] == ["finance/revenue"]
+    else:
+        assert "defined_terms" not in lesson["payload"]
+        assert lesson["payload"]["domain_ids"] == ["md_all", "md_finance"]
+        assert gaps == []
+
+
+def _guard_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_defined_term_guard" or real(name))
+
+
+def test_a_lesson_naming_a_definition_brings_its_hold_to_the_open_proposal_it_joins(store, monkeypatch):
+    from src.corporate_memory.policy import already_known, policy_decision
+    from src.grant_scopes import EVERYONE
+    from src.repositories import memory_domains_repo, metric_repo, resource_grants_repo, user_groups_repo
+
+    signals, proposals, _ = store
+    memory_domains_repo().ensure_seed(domain_id="md_all", slug="all", name="All")
+    everyone = user_groups_repo().ensure("Everyone")
+    resource_grants_repo().ensure_grant(everyone["id"], "memory_domain", "md_all", scope=EVERYONE)
+    statement = "Revenue excludes refunds."
+    _capture(signals, "c1", [_signal(0, statement=statement)])
+    _run(Scripted({**_create(statement), "domain_ids": ["md_all", "md_finance"]}))
+    assert "defined_terms" not in _lessons(proposals)[statement]["payload"]
+
+    _guard_on(monkeypatch)
+    metric_repo().create(
+        id="finance/revenue", name="revenue", display_name="Revenue", category="finance", sql="SELECT 1", grain="day"
+    )
+    _capture(signals, "c2", [{**_signal(0, statement=statement, user="u2"), "entities": ["Revenue"]}])
+    _run(Scripted())
+    lesson = _lessons(proposals)[statement]
+    assert lesson["payload"]["defined_terms"] == ["Revenue"]
+    assert lesson["payload"]["domain_ids"] == ["md_finance"]
+    reader = MemoryReader.organisation()
+    gaps = [proposals.get(row["id"], reader=reader) for row in proposals.list(target_kind="source_gap", reader=reader)]
+    assert [gap["payload"]["metric_id"] for gap in gaps] == ["finance/revenue"]
+    config = {"approval_policy": "auto", "min_distinct_users": 1, "settle_unproven": True}
+    verified = {**lesson, "status": "verified", "support_distinct_users": 5}
+    assert policy_decision(verified, config) == "review"
+    unproven = {**lesson, "status": "unverified"}
+    evaluation = {"status": "unverified", "reason": "no_lift", "baseline_rate": 1.0, "candidate_rate": 1.0}
+    assert already_known(unproven, config, evaluation) is False
+
+
+def test_every_lesson_waits_for_a_person_when_definitions_cannot_be_read(store, monkeypatch):
+    from src import repositories
+    from src.corporate_memory.policy import policy_decision
+    from src.corporate_memory.source_gaps import DEFINITIONS_UNREADABLE
+
+    signals, proposals, _ = store
+    _guard_on(monkeypatch)
+
+    def unreadable():
+        raise RuntimeError("definitions unavailable")
+
+    monkeypatch.setattr(repositories, "metric_repo", unreadable)
+    statement = "Fiscal year starts in July."
+    _capture(signals, "c1", [_signal(0, statement=statement)])
+    _run(Scripted(_create(statement)))
+    lesson = _lessons(proposals)[statement]
+    assert lesson["payload"]["defined_terms"] == [DEFINITIONS_UNREADABLE]
+    config = {"approval_policy": "auto", "min_distinct_users": 1}
+    assert policy_decision({**lesson, "status": "verified", "support_distinct_users": 5}, config) == "review"

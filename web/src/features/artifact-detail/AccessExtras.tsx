@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { PeopleEditor } from '../share-dialog/ShareDialog'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { ExtraSave, PeopleEditor } from '../share-dialog/ShareDialog'
 import { CommentRules } from './CommentRules'
 import type { ArtifactDetail, ArtifactDetailApi } from './api'
 import { LinkReach } from './LinkReach'
@@ -33,6 +33,14 @@ export function AccessExtras({
   const [onLink, onRules] = [mark('link'), mark('rules')]
   const anyDirty = dirty.link || dirty.rules
   useEffect(() => onDirtyChange(anyDirty), [anyDirty, onDirtyChange])
+  const { registerSave } = people
+  const [registerLink, registerRules] = useMemo(
+    () =>
+      (['link', 'rules'] as const).map(
+        (panel) => (entry: ExtraSave | null) => registerSave(panel, entry),
+      ),
+    [registerSave],
+  )
   return (
     <div className="tw:flex tw:flex-col tw:text-sm" style={{ gap: 20, marginTop: 16 }}>
       <PeopleGrants client={client} editor={people} />
@@ -42,8 +50,14 @@ export function AccessExtras({
         brand={brand}
         publicLinks={publicLinks}
         onDirtyChange={onLink}
+        register={registerLink}
       />
-      <CommentRules client={client} artifact={artifact} onDirtyChange={onRules} />
+      <CommentRules
+        client={client}
+        artifact={artifact}
+        onDirtyChange={onRules}
+        register={registerRules}
+      />
     </div>
   )
 }

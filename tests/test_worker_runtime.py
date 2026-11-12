@@ -1697,6 +1697,31 @@ def test_facts_extraction_completion_runs_the_continuation_check_after_complete(
     assert calls == [{"connection_id": "conn-1", "original_job_id": job["id"], "original_status_when_called": "done"}]
 
 
+def test_embedding_backfill_continues_from_its_cursor_until_nothing_remains(worker_db):
+    from app.worker.registry import LIGHT_LANE, JobKind, register_kind
+    from app.worker.runtime import worker_loop
+    from src.repositories import jobs_repo
+
+    seen: list[dict] = []
+
+    def _backfill(payload: dict) -> dict:
+        seen.append(dict(payload))
+        if len(seen) == 1:
+            return {"status": "ok", "reason": None, "embedded": 64, "remaining": True, "after_id": "chunk-64"}
+        return {"status": "ok", "reason": None, "embedded": 10, "remaining": False}
+
+    register_kind(JobKind(name="corpus-chunks-embed", handler=_backfill, lane=LIGHT_LANE))
+    jobs_repo().enqueue("corpus-chunks-embed", {}, idempotency_key="corpus-chunks-embed")
+
+    asyncio.run(
+        _run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 1.0, until=lambda: len(seen) >= 2)
+    )
+
+    jobs = sorted(jobs_repo().list(kind="corpus-chunks-embed", limit=10), key=lambda j: j["created_at"])
+    assert seen == [{}, {"after_id": "chunk-64"}]
+    assert [(j["status"], j["priority"]) for j in jobs] == [("done", 0), ("done", -1)]
+
+
 def test_agent_response_fail_notifies_despite_retry_config_when_attempts_exhausted(worker_db, monkeypatch):
     """MEDIUM 2b: `fail()` finalizes to 'failed' whenever attempts are
     exhausted, REGARDLESS of the kind's static `retry_in_seconds` config —

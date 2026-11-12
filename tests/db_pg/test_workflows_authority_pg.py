@@ -977,6 +977,25 @@ def test_service_contracts_are_rechecked_at_the_claim(world):
         dispatch.claim_attempt(_plan_slack(run, "agent", contract_name="agent.start")["id"], worker="w1")
 
 
+def test_an_ended_manage_grant_no_longer_lets_a_workflow_update_the_artifact(world):
+    from src.repositories import artifact_access_ends_repo, artifacts_repo, workflow_dispatch_repo
+
+    target = _save(world)
+    aid = workflows.create_workflow(
+        actor={"id": OWNER}, title=None, raw=_publisher(target), artifacts_service=world.svc
+    )["artifact_id"]
+    run = _run(_activate(aid))
+    dispatch = workflow_dispatch_repo()
+    _sql(world, "UPDATE artifacts SET owner_user_id = :o WHERE id = :a", o=STRANGER, a=target)
+    with world.engine.begin() as conn:
+        artifacts_repo().replace_user_grants(conn, target, {OWNER: "manage"}, actor_id=STRANGER)
+    assert dispatch.claim_attempt(_plan_slack(run, "granted", contract_name="artifact.update")["id"], worker="w1")
+
+    artifact_access_ends_repo().set(target, "user", OWNER, datetime.now(UTC) - timedelta(minutes=5))
+    with pytest.raises(E.AuthorityRevoked):
+        dispatch.claim_attempt(_plan_slack(run, "ended", contract_name="artifact.update")["id"], worker="w1")
+
+
 def test_a_grant_on_an_ownerless_workflow_is_refused_and_connection_names_are_normalized(world):
     from src.repositories import workflow_authority_repo, workflows_repo
 

@@ -17,6 +17,7 @@ import type {
   DigestPreview,
 } from '../../features/knowledge-digests/types'
 import { apiErrorCode, humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const SUBTITLE =
   'Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_<slug>.md on agnes pull.'
@@ -45,7 +46,7 @@ function KnowledgeDigestsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => digestsApi(api), [api])
   const queryClient = useQueryClient()
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [editOpen, setEditOpen] = useState(false)
   const [editing, setEditing] = useState<DigestDetail | null>(null)
   const [deleting, setDeleting] = useState<DigestPreview | null>(null)

@@ -17,7 +17,6 @@ import { claimRefOf, type Citations } from './citation'
 import { FactsScopeLine } from './FactsScopeLine'
 import { factsScopeOf } from './factsScope'
 import type { ChatMessage, ToolPart } from './model'
-import { messageText } from './segments'
 import { SOURCE_ICONS } from './sourceIcons'
 import {
   assumptionsOf,
@@ -48,10 +47,7 @@ export const AnswerProvenance = ({
   const scope = factsScopeOf(message.parts)
   const steps = trailSteps(message.parts.filter((p): p is ToolPart => p.type === 'tool'))
   const claims = mergeClaims(message.sources?.claims ?? [], derivedClaims(steps))
-  const show = showsSourcesRow(
-    { declared: message.sources?.declared ?? false, claims },
-    messageText(message.parts),
-  )
+  const show = showsSourcesRow(claims)
   if (!show.sources && !show.assumptions && !scope) return null
   const assumptions = assumptionsOf(claims)
   const judged = judgedCount(assumptions)
@@ -110,7 +106,7 @@ export const AnswerProvenance = ({
       <ChatAnswerFoot
         row={
           <ChatFootToggles>
-            {!show.sources && !show.assumptions ? null : sourcesLabel || assumptionsLabel ? (
+            {!show.sources && !show.assumptions ? null : (
               <ChatFootHover
                 icon={sourcesLabel ? <Database aria-hidden /> : <Lightbulb aria-hidden />}
                 label={sourcesLabel || assumptionsLabel}
@@ -143,8 +139,6 @@ export const AnswerProvenance = ({
                   />
                 )}
               </ChatFootHover>
-            ) : (
-              <span className="chat-foot-toggle chat-foot-toggle--static">No sources named</span>
             )}
           </ChatFootToggles>
         }
@@ -160,7 +154,6 @@ export const AnswerProvenance = ({
           {show.sources && (
             <AnswerSources
               label="Sources"
-              emptyLabel="none declared"
               visibleCount={SOURCES_VISIBLE}
               verifiedStyle={next ? 'quiet' : undefined}
               trailing={next ? toggles : undefined}

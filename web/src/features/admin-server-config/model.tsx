@@ -1,4 +1,5 @@
 import { formatTimestamp } from '../../patterns'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 import type { AttentionItem, SetupStep } from '../../patterns/SettingsOverview'
 import {
   settingAnchor,
@@ -12,7 +13,13 @@ import {
   type SettingKind,
   type SettingValue,
 } from '../../patterns/settingsParts'
-import type { ApiSetting, HistoryResponse, OverviewResponse, SettingsResponse } from './api'
+import type {
+  ApiSetting,
+  HistoryResponse,
+  OverviewResponse,
+  SaveResponse,
+  SettingsResponse,
+} from './api'
 import {
   ALIAS_OPTIONS,
   CARD_COPY,
@@ -346,4 +353,17 @@ export function searchIndex(data: SettingsResponse): SearchEntry[] {
       kind: 'connection' as const,
     },
   ]
+}
+
+export function savedMessage(
+  count: number,
+  result: Pick<SaveResponse, 'sections_effect' | 'restart_targets'>,
+): string {
+  const saved = `Saved ${pluralize(count, 'change')}.`
+  const restart = Object.values(result.sections_effect ?? {}).some((e) => e !== 'live')
+  if (!restart) return saved
+  const applies = pluralWord(count, 'It applies', 'Some apply')
+  return result.restart_targets.length
+    ? `${saved} ${applies} after Agnes restarts.`
+    : `${saved} ${applies} only after whoever runs the server restarts it.`
 }

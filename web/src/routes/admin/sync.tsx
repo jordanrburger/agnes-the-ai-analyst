@@ -1,12 +1,12 @@
 import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
 import { IndexPage, IndexSection, SectionTabs } from '../../patterns'
 import { SYNC_COLUMNS, searchText, syncRowActions } from '../../features/sync/columns'
 import { SyncNotice } from '../../features/sync/SyncNotice'
 import { TriggerSyncButton } from '../../features/sync/TriggerSyncButton'
 import { useSyncPage } from '../../features/sync/useSyncPage'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const SUBTITLE_PREFIX = 'Extraction status for every registered table, and the manual trigger. '
 
@@ -16,7 +16,7 @@ export const Route = createFileRoute('/admin/sync')({
 
 function AdminSyncRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const {
     rows,
     isPending,

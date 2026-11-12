@@ -64,10 +64,11 @@ def _parse(markdown: str) -> list[Any]:
 
 
 def _parse_with_references(markdown: str) -> tuple[list[Any], list[str]]:
+    from app.switches import switch_value
     from src.artifacts.builder import make_markdown
 
     env: dict[str, Any] = {}
-    tokens = make_markdown().parse(markdown, env)
+    tokens = make_markdown(math=bool(switch_value("artifact_web_editor"))).parse(markdown, env)
     return tokens, [str(entry.get("href") or "") for entry in (env.get("references") or {}).values()]
 
 

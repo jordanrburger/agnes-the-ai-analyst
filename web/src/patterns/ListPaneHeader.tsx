@@ -1,5 +1,14 @@
 import { SearchInput, TooltipProvider } from '@keboola/design'
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { SearchIcon } from '@keboola/design/icons'
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+import { IconButton } from './IconButton'
 import './ListPaneHeader.css'
 import { Segmented } from './Segmented'
 
@@ -15,6 +24,7 @@ export interface ListPaneSearch {
   placeholder: string
   value: string
   onChange: (value: string) => void
+  collapsible?: boolean
 }
 
 export interface ListPaneHeaderProps {
@@ -120,6 +130,69 @@ function PaneViews({
   )
 }
 
+function SearchField({
+  search,
+  autoFocus,
+  onCollapse,
+}: {
+  search: ListPaneSearch
+  autoFocus: boolean
+  onCollapse?: (returnFocus: boolean) => void
+}) {
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Escape' || !onCollapse) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (search.value === '') onCollapse(true)
+    else search.onChange('')
+  }
+  return (
+    <div className="list-pane-header__search">
+      <SearchInput
+        type="search"
+        placeholder={search.placeholder}
+        aria-label={search.label}
+        autoComplete="off"
+        autoFocus={autoFocus}
+        value={search.value}
+        disableDebounce
+        allowClear
+        onValueChange={search.onChange}
+        onKeyDown={onKeyDown}
+        onBlur={() => {
+          if (search.value === '') onCollapse?.(false)
+        }}
+      />
+    </div>
+  )
+}
+
+function SearchToggle({
+  label,
+  expanded,
+  onToggle,
+}: {
+  label: string
+  expanded: boolean
+  onToggle: () => void
+}) {
+  return (
+    <IconButton
+      variant="invisible"
+      size="icon-sm"
+      label={label}
+      aria-expanded={expanded}
+      data-search-toggle
+      onMouseDown={(event) => {
+        if (expanded) event.preventDefault()
+      }}
+      onClick={onToggle}
+    >
+      <SearchIcon aria-hidden size={16} />
+    </IconButton>
+  )
+}
+
 export function ListPaneHeader({
   title,
   menu,
@@ -129,32 +202,47 @@ export function ListPaneHeader({
   search,
   phone = false,
 }: ListPaneHeaderProps) {
+  const [expanded, setExpanded] = useState(false)
+  const toggle = useRef<HTMLDivElement>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const collapsible = search?.collapsible === true
+  const searchShown = search != null && (!collapsible || expanded || search.value !== '')
+  const collapse = (returnFocus: boolean) => {
+    setExpanded(false)
+    if (returnFocus)
+      toggle.current?.querySelector<HTMLButtonElement>('[data-search-toggle]')?.focus()
+  }
   return (
     <TooltipProvider>
-      <div className="list-pane-header" data-phone={phone || undefined}>
+      <div className="list-pane-header" data-phone={phone || undefined} ref={root}>
         <div className="list-pane-header__bar" data-list-header data-phone={phone || undefined}>
           <h1 className="list-pane-header__title">{title}</h1>
           {menu}
-          {actions ? (
-            <div className="list-pane-header__actions" data-header-actions>
+          {actions || collapsible ? (
+            <div className="list-pane-header__actions" data-header-actions ref={toggle}>
+              {collapsible && search ? (
+                <SearchToggle
+                  label={search.label}
+                  expanded={searchShown}
+                  onToggle={() => {
+                    if (!searchShown) setExpanded(true)
+                    else if (search.value === '') collapse(true)
+                    else
+                      root.current?.querySelector<HTMLInputElement>('input[type=search]')?.focus()
+                  }}
+                />
+              ) : null}
               {actions}
             </div>
           ) : null}
         </div>
         {tabs ? <PaneViews tabs={tabs} fill={fillViews} phone={phone} /> : null}
-        {search ? (
-          <div className="list-pane-header__search">
-            <SearchInput
-              type="search"
-              placeholder={search.placeholder}
-              aria-label={search.label}
-              autoComplete="off"
-              value={search.value}
-              disableDebounce
-              allowClear
-              onValueChange={search.onChange}
-            />
-          </div>
+        {search && searchShown ? (
+          <SearchField
+            search={search}
+            autoFocus={collapsible && expanded}
+            onCollapse={collapsible ? collapse : undefined}
+          />
         ) : null}
       </div>
     </TooltipProvider>

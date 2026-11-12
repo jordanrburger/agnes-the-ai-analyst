@@ -1,7 +1,13 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { DecisionDomain } from './form'
-import type { Decision, DecisionInput, DecisionList, DecisionStatusFilter } from './types'
+import type {
+  Decision,
+  DecisionInput,
+  DecisionList,
+  DecisionPerson,
+  DecisionStatusFilter,
+} from './types'
 
 export const DECISIONS_PAGE_SIZE = 50
 const FILTER_MAX_CHARS = 200
@@ -18,21 +24,40 @@ export interface DecisionListParams {
 }
 
 export function decisionsApi(api: ApiClient) {
-  return {
-    list: (params: DecisionListParams): Promise<DecisionList> =>
-      unwrap(
-        api.GET('/api/decisions', {
-          params: {
-            query: {
-              status: params.status,
-              q: clampFilter(params.q),
-              domain_id: params.domainId || undefined,
-              offset: params.offset ?? 0,
-              limit: DECISIONS_PAGE_SIZE,
-            },
+  const list = (params: DecisionListParams): Promise<DecisionList> =>
+    unwrap(
+      api.GET('/api/decisions', {
+        params: {
+          query: {
+            status: params.status,
+            q: clampFilter(params.q),
+            domain_id: params.domainId || undefined,
+            offset: params.offset ?? 0,
+            limit: DECISIONS_PAGE_SIZE,
           },
-        }),
-      ),
+        },
+      }),
+    )
+  return {
+    list,
+    listAll: async (params: Omit<DecisionListParams, 'offset'>): Promise<Decision[]> => {
+      const found: Decision[] = []
+      let offset = 0
+      for (;;) {
+        const page = await list({ ...params, offset })
+        const seen = new Set(found.map((d) => d.id))
+        const fresh = page.items.filter((d) => !seen.has(d.id))
+        found.push(...fresh)
+        if (!page.has_more || fresh.length === 0) return found
+        offset += page.items.length
+      }
+    },
+    people: async (q: string, domainId?: string): Promise<DecisionPerson[]> =>
+      (
+        await unwrap(
+          api.GET('/api/decisions/people', { params: { query: { q, domain_id: domainId } } }),
+        )
+      ).people,
     decisionDomains: async (): Promise<DecisionDomain[] | null> =>
       (await unwrap(api.GET('/api/decisions', { params: { query: { limit: 1 } } })))
         .decision_domains,
@@ -47,10 +72,11 @@ export function decisionsApi(api: ApiClient) {
           body,
         }),
       ),
-    confirm: (id: string): Promise<Decision> =>
+    confirm: (id: string, init: { keepalive?: boolean } = {}): Promise<Decision> =>
       unwrap(
         api.POST('/api/decisions/{decision_id}/confirmation', {
           params: { path: { decision_id: id } },
+          ...init,
         }),
       ),
     reject: (id: string, note: string): Promise<Decision> =>

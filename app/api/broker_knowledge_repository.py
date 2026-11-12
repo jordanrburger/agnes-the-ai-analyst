@@ -132,7 +132,7 @@ def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
 
     async def repository_git(path: str, request: Request, row: dict[str, Any] = Depends(require_ticket)) -> Response:
         """Clone, fetch or push the session owner's Personal Knowledge Repository, with no credential in the sandbox."""
-        from app.api.knowledge_repository_git import serve_fetch, serve_push
+        from app.api.knowledge_repository_git import flush_probe, serve_fetch, serve_push
 
         if path == "info/refs":
             if request.method != "GET":
@@ -152,6 +152,9 @@ def build_router(require_ticket: Callable[..., dict[str, Any]]) -> APIRouter:
             return owner
         if path == "info/refs" or service == _UPLOAD_PACK:
             return await serve_fetch(request, path, owner.user_id, owner.user_id, client_kind="broker")
+        probe = await flush_probe(request, owner.user_id, client_kind="broker")
+        if probe is not None:
+            return probe
         taken = await _take_lease(owner)
         if isinstance(taken, JSONResponse):
             await asyncio.to_thread(_audit_refusal, row, service, taken, owner.user_id)

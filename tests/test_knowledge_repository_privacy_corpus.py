@@ -9,7 +9,7 @@ import pytest
 from src.knowledge_repository.privacy import classify, policy_from_bytes, policy_from_overlay
 
 CORPUS = Path(__file__).parent / "fixtures" / "scout_privacy" / "privacy-corpus.json"
-SCOUT_SHA256 = "14fa35bd828e8fcaefa8295e8fc2caac44f35e8d36bc2a19f03fa37eb12b4f2e"
+SCOUT_SHA256 = "17cea066c8688ad8be8251a3506283fdfd6daab48cc7bdff8ddca20d808fd2b7"
 CASES = json.loads(CORPUS.read_text(encoding="utf-8"))
 
 

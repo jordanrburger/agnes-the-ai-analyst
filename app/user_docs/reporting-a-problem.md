@@ -32,7 +32,8 @@ a support team, you also get a notification in your [Inbox](/inbox) when
 support replies, resolves your report, waits for your answer or closes it to
 replies. When a team answers your report inside {{ brand }}, you get **New
 reply** when it replies and **Resolved** when it resolves the report, and its
-replies carry the team's name.
+replies carry the team's name. A report the support team resolved shows who
+resolved it, or **Automation** when their system closed it automatically.
 
 A report marked **Waiting for your reply** needs an answer from you. The
 support team can mark it, and so, if your admin has turned this on, can your

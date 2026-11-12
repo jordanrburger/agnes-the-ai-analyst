@@ -7,6 +7,7 @@ import {
   type McpSourcesApi,
 } from './api'
 import { alternativeName, catalogSourceName } from './catalog'
+import { mcpDisplayNamesOn } from './displayName'
 import * as copy from './connectCopy'
 import {
   isAbandonable,
@@ -108,6 +109,7 @@ async function createSource(
   try {
     return await fx.client.create({
       name,
+      ...(mcpDisplayNamesOn() && entry.name.trim() ? { display_name: entry.name.trim() } : {}),
       transport: entry.transport,
       url: entry.endpoint,
       enabled: true,

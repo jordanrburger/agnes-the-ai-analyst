@@ -80,7 +80,7 @@ def _answer(
 def reconcile_invocation(
     *, user_id: str, run_id: str, invocation_id: str, outcome: str, note: str | None
 ) -> dict[str, Any]:
-    from src.repositories import workflow_authority_repo, workflow_dispatch_repo, workflow_runs_repo
+    from src.repositories import artifacts_repo, workflow_authority_repo, workflow_dispatch_repo, workflow_runs_repo
 
     target = OUTCOMES.get(outcome)
     if target is None:
@@ -96,6 +96,8 @@ def reconcile_invocation(
         run = workflow_runs_repo().get(invocation["run_id"]) or run
         run_id = run["id"]
     artifact_id = run["artifact_id"]
+    if artifacts_repo().get(artifact_id) is None:
+        raise ReconcileRefused("invocation_not_found", "no such action in this run", 404)
     role = role_for(user_id, artifact_id, invocation)
     if role is None:
         raise _refusal_for(user_id, run)

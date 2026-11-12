@@ -133,7 +133,11 @@ export function TrackedConnectionCard({
   config,
   adminKeys = false,
   ...given
-}: ConnectionCardProps & { ready: boolean; config?: string; adminKeys?: boolean }) {
+}: Omit<ConnectionCardProps, 'outdated'> & {
+  ready: boolean
+  config?: string
+  adminKeys?: boolean
+}) {
   const canEdit = useContext(EditContext)
   const props = canEdit ? given : { ...given, ...readOnlyView(given, adminKeys) }
   const { results, record } = useContext(TestsContext)
@@ -183,6 +187,7 @@ export function TrackedConnectionCard({
             ? `${checked(staleFailure)}. Test again to check.`
             : props.statusNote
       }
+      outdated={!current}
       onTested={(result) => {
         record(props.id, result, settings)
         props.onTested?.(result)

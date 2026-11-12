@@ -44,7 +44,7 @@ export interface PageHeaderProps {
 }
 
 export type PageHeaderStatus =
-  | { label: string; tone: StatusTone; hint?: ReactNode }
+  | { label: string; tone: StatusTone; hint?: ReactNode; glyph?: boolean }
   | { signIn: SignInState; hint?: ReactNode }
 
 export type PageHeaderFact = StripFact
@@ -54,7 +54,7 @@ function StatusBadge(status: PageHeaderStatus) {
     'signIn' in status ? (
       <SignInStatus state={status.signIn} />
     ) : (
-      <StatusMark tone={status.tone} label={status.label} />
+      <StatusMark tone={status.tone} label={status.label} glyph={status.glyph} />
     )
   const { hint } = status
   if (!hint) return badge

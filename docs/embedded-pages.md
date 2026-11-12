@@ -185,9 +185,11 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
 - **Route:** `/chat`
 - **Who can open it:** anyone who may chat, as on the full page; a caller
   without chat access is redirected home inside the frame, which the host
-  detects and replaces with a plain message. Only the Agents page frames it,
-  with `?agent=<id>` and optionally `&session=<id>` for an earlier
-  conversation. Inbox links never frame it (`inbox=False`).
+  detects and replaces with a plain message. The Agents page frames it with
+  `?agent=<id>` and optionally `&session=<id>` for an earlier conversation.
+  The Inbox frames it with `?session=<id>` when a notice links to a
+  conversation (an agent's question, a task that could not be finished), so
+  the pane shows the conversation itself, not only the notice text.
 - **Actions:** the conversation itself: send, stop, start fresh, restore and
   read earlier conversations. All are `fetch` calls to `/api/chat/*` or the
   chat WebSocket, gated per caller server-side and by `CsrfOriginMiddleware`.

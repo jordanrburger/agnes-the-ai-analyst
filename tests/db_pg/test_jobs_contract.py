@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -43,12 +44,9 @@ def _make_duckdb_repo(tmp_path):
     # the session timezone is pinned to UTC — keeps `tests/db_pg/`'s
     # `test_no_bare_duckdb_connect_in_production_code` regression guard
     # green on new files.
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.jobs import JobsRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return JobsRepository(conn), conn
 
 
@@ -263,6 +261,25 @@ def test_enqueue_require_sql_false_wins_over_a_live_dedup_match_on_both_backends
     matches = repo.list_by_idempotency_prefix("guard-vs-dedup-key")
     assert len(matches) == 1
     assert matches[0]["id"] == first["id"]
+
+
+def test_enqueue_retries_when_the_guard_flips_true_between_insert_and_recheck(pg_engine_at_head, monkeypatch):
+    """Replays the 2026-10-30 production AssertionError: a keyless enqueue
+    whose ``require_sql`` guard was false for the INSERT and true by the
+    recheck (a worker claimed the queued projection in between). The guard
+    now allows the job, so the insert is retried instead of asserting on a
+    missing idempotency key."""
+    import sqlalchemy as sa
+
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("CREATE SEQUENCE guard_flip_seq"))
+
+    row = repo.enqueue("client-session-projection", {"session_id": "s1"}, require_sql="nextval('guard_flip_seq') > 1")
+
+    assert row is not None
+    assert row["deduped"] is False
+    assert [j["id"] for j in repo.list(kind="client-session-projection")] == [row["id"]]
 
 
 def test_list_filters_by_status(repo):

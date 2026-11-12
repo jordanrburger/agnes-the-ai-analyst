@@ -30,7 +30,7 @@ export function Address({ value, network }: AddressProps) {
       <code title={value}>{shortAddress(value)}</code>
       <CopyButton value={value} label="Copy address" text="Copy" />
       {href && (
-        <AppLink href={href} target="_blank" rel="noopener noreferrer">
+        <AppLink href={href} external>
           View on explorer
         </AppLink>
       )}

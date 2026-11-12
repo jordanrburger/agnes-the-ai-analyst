@@ -74,7 +74,7 @@ function statusFact(task: Task, detail: IssueDetail | undefined, now: Date): Fac
 function issueLink(key: string, url: string | null | undefined, title?: string | null) {
   const text = title ? `${key} ${title}` : key
   return url ? (
-    <AppLink href={url} target="_blank" rel="noopener noreferrer" className="landing-card__link">
+    <AppLink href={url} external className="landing-card__link">
       {text}
     </AppLink>
   ) : (
@@ -183,12 +183,7 @@ function Comments({ detail, url, now }: { detail: IssueDetail; url?: string; now
       ) : (
         (more > 0 || detail.more_comments) &&
         (url ? (
-          <AppLink
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="landing-card__more"
-          >
+          <AppLink href={url} external className="landing-card__more">
             {detail.more_comments ? 'Older comments' : `${more} older`} in Linear
           </AppLink>
         ) : (

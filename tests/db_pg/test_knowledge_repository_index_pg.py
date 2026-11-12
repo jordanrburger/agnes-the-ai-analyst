@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 import json
+from pathlib import Path
 
 import pytest
 
@@ -33,6 +34,16 @@ VAULT = {
     "knowledge-base/personal/vet.md": "# Vet\n\nThe cat sees the vet on Friday.\n",
     "knowledge-base/topics/broken.md": "---\nvisibility: [unclosed\n---\n# Broken\n",
     "knowledge-base/topics/standup.md": "---\ntype: topic\nfederation_scope: org\n---\n# Standup\n\nThe user hosts it.\n",
+    ".scout-state/privacy-policy.json": json.dumps(
+        {
+            "policy": {
+                **json.loads(
+                    (Path(__file__).parents[2] / "src/knowledge_repository/privacy_snapshot.json").read_text()
+                )["policy"],
+                "federation": {"enabled": True},
+            }
+        }
+    ),
 }
 
 

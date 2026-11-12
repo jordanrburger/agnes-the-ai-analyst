@@ -7,6 +7,7 @@ import { LeaveGuard } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
 import { spaceManageHref, spaceReaderHref } from './model'
+import { humanError } from '../../api/errorMessages'
 
 type Curation = Awaited<ReturnType<ArtifactDetailApi['spaceCuration']>>
 type Members = Awaited<ReturnType<ArtifactDetailApi['spaceMembers']>>
@@ -176,14 +177,13 @@ function CurationDraft({
   const busy = save.isPending || refresh.isPending || membershipBusy
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
-      <LeaveGuard dirty={dirty} />
+      <LeaveGuard dirty={dirty} tabParam="view" />
       {readerUrl && (
         <AppLink
           href={
             spaceReaderHref(readerUrl, readerUrl, ancestorPath.at(-1), ancestorPath) ?? readerUrl
           }
-          target="_blank"
-          rel="noopener noreferrer"
+          external
         >
           Preview Home Page
         </AppLink>
@@ -438,7 +438,7 @@ function CurationDraft({
         body="Your unsaved group, order, navigation and Home Page changes will be replaced by the latest saved settings."
         confirmLabel="Discard and reload"
         busy={refresh.isPending}
-        error={refresh.error?.message}
+        error={refresh.error ? humanError(refresh.error) : undefined}
         onCancel={() => setConfirmReload(false)}
         onConfirm={() => refresh.mutate()}
       />

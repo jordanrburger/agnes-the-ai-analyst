@@ -35,7 +35,7 @@ export const ArtifactPreviewFrame = ({
           if (!active) return
           if (minted.ok && minted.code) {
             setSrc(
-              `${artifact.url}/v/${artifact.version}/embed?c=${encodeURIComponent(minted.code)}`,
+              `${artifact.url}/v/${artifact.version}/embed?c=${encodeURIComponent(minted.code)}&inert=1`,
             )
           } else if (!minted.ok && minted.status === 404) onGone()
           else setState('unavailable')
@@ -110,12 +110,7 @@ export const ArtifactPreviewFrame = ({
           onLoad={() => setState('ready')}
         />
       )}
-      <AppLink
-        href={artifact.url}
-        target="_blank"
-        rel="noopener"
-        className="tw:absolute tw:inset-0"
-      >
+      <AppLink href={artifact.url} external className="tw:absolute tw:inset-0">
         <span className="tw:sr-only">{`Open ${artifact.title}`}</span>
       </AppLink>
     </div>

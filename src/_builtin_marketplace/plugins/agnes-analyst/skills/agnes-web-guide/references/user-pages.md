@@ -22,7 +22,8 @@ user sees there, and when to send them.
   search with no matches on one tab lists the tabs that have matches, plus
   Definitions and Plugins. A row opens a details panel beside the list. Skills, plugins and
   connections are on `/plugins`, hosted apps on `/apps`, agent templates in
-  the Agents page's *Templates* view. What the Library holds depends
+  the Agents page's *Templates* view (with the simple agents list on: **+**,
+  then **Start from a template**). What the Library holds depends
   on the instance's `named_browse_destinations` switch. **Switch off
   (default):** everything above, and an old `/library?view=skills`,
   `?view=connections` or `?section=skill|plugin|mcp_source` link forwards to
@@ -84,6 +85,19 @@ user sees there, and when to send them.
   that reach the user (title, text, revision) — read-only, no vote or
   dismiss. With corporate memory off (`corporate_memory_v2`, the default)
   every domain is empty and no memory reaches the agent.
+- `/knowledge` — (only when the `knowledge` switch is on, off by default;
+  otherwise it does not exist and answers 404) what the company knows, in one
+  place with three tabs: `/knowledge/definitions` (metrics, glossary terms,
+  ready answers and semantic models), `/knowledge/decisions` (the company decision log, needs
+  company decisions on) and `/knowledge/memory` (the memory domains). The
+  rail gets a Knowledge row after Library and the Decisions row goes away; the
+  Library keeps data and files. With the switch on, the old index addresses
+  forward: `/memory` (also with named browse destinations on) to
+  `/knowledge/memory`, `/semantic-layer` without a `tab` to
+  `/knowledge/definitions`, and `/decisions` to `/knowledge/decisions`, each
+  keeping `?q=`, `?sel=`, `?entity=` and `?from_chat=`. Detail pages stay where they were: `/decisions/{id}`,
+  `/decisions/new`, `/decisions/requests…`, `/semantic-layer/{slug}`,
+  `/memory/d/{slug}`.
 - `/agents` — the user's agents as a list; picking one opens the
   conversation with it beside the list. The *Needs you* view lists agents
   with a scheduled run that failed, asked a question or is stuck; the
@@ -94,7 +108,14 @@ user sees there, and when to send them.
   each with Run now, and its run history, filterable by schedule; a run opens
   there with what happened and its transcript. A run stuck for over an hour
   can be stopped on the agent or dismissed on the run. Run outcomes need the
-  Postgres app-state backend.
+  Postgres app-state backend. Where the admin switched on the simple agents
+  list (`simple_agents_list`), there are no views or Templates tab: the list
+  starts with Agnes (her own lasting conversation, never among Chats), then
+  the user's agents by their newest message or finished run (a settings
+  change doesn't move one), each with a one-line preview of its last
+  message, an unread dot until it is opened, and a separate mark when it
+  needs them; the ⋯ menu or a right-click holds Mark as unread, Rename and
+  Delete, **+** asks only for a name, and a magnifier opens search.
 - `/agents/build` — the agent builder: create a named, scoped agent over the
   user's own stack — identity, knowledge, capabilities, surfaces,
   schedules, boundaries. The model and other boundaries are admin-set
@@ -145,6 +166,13 @@ user sees there, and when to send them.
   default (`artifacts.enabled`); the rail entry is hidden and these pages
   redirect home when the feature is off. A `.html` or `.md` chat file or
   Library file also has its own *Publish* action that lands here.
+  A Page of a Space has its own review screen on the reader host
+  (`/p/{share_id}/pages/{page_id}/review`, or `/v/{n}/review` for one version),
+  opened from *Comment* in the Page's reader menu: select a passage to comment,
+  reply and change a comment's status, with each comment kept on that Page and
+  version and its original quote shown as present, repeated or gone in the
+  version being viewed. It exists only while the `artifact_knowledge_spaces`
+  and `artifact_space_reader` switches are on.
 - `/artifacts/{id}/ask` — "Ask Agnes" for one artifact: the document
   framed on the left, a companion chat grounded in it on the right. Opened
   from the artifact's *Ask* button or the reader menu's *Ask Agnes*; only
@@ -278,3 +306,9 @@ user sees there, and when to send them.
   docs show <slug>`) before answering from it, and link the page.
 - `/documentation/api` — the REST API guide; interactive Swagger lives at
   `/docs` and the reference at `/redoc`.
+- `/teams/bind` — confirms linking the user's Microsoft Teams account to
+  their account here, from the one-time link the Teams bot sends in a Teams
+  chat: it names the Teams account and links it on "Link my Teams account".
+  A link works once and for 10 minutes; for a used or expired one, send the
+  user back to the Teams chat for a new link. Exists only where the Teams bot
+  is turned on.

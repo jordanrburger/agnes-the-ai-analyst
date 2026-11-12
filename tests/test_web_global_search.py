@@ -16,9 +16,7 @@ classes did (`.rail-search-*`).
 
 from __future__ import annotations
 
-import pytest
-
-pytestmark = pytest.mark.usefixtures("server_rail")
+from tests._page_refusal import page_bootstrap
 
 
 def _auth(token: str) -> dict:
@@ -42,12 +40,10 @@ class TestGlobalSearchHeader:
         that no chrome emits them, which is a guard that cannot fail.
         """
         c = seeded_app["client"]
-        analyst = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
-        assert analyst.status_code == 200
-        assert 'href="/admin"' not in analyst.text
+        analyst = page_bootstrap(c, "/library", headers=_auth(seeded_app["analyst_token"]))["nav"]
+        assert analyst["user"]["admin"] is False and analyst["admin"] is None
 
         # The same page for an admin DOES carry it — without this half the
         # assertion above would also pass if the entry vanished for everyone.
-        admin = c.get("/library", headers=_auth(seeded_app["admin_token"]))
-        assert admin.status_code == 200
-        assert 'href="/admin"' in admin.text
+        admin = page_bootstrap(c, "/library", headers=_auth(seeded_app["admin_token"]))["nav"]
+        assert admin["user"]["admin"] is True and admin["admin"]["home"]["href"] == "/admin"

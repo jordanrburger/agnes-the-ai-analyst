@@ -8,7 +8,8 @@
     "title": "Decisions",
     "chrome": "app",
     "guard": "company_decisions",
-    "admin": false
+    "admin": false,
+    "redirect": "decisions_into_knowledge"
   },
   "gate": {}
 }

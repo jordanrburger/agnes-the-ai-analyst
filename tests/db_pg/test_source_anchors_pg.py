@@ -1018,7 +1018,7 @@ def test_anchor_stores_identity_and_source_hash(repo):
     assert _anchors().delete_source_anchor(kind="artifact", source_id="art1") is False
 
 
-@pytest.mark.parametrize("kind", ["skill", "memory", "person", "nonsense"])
+@pytest.mark.parametrize("kind", ["agent", "person", "nonsense"])
 def test_kinds_without_a_reader_are_refused(repo, kind):
     from src.source_anchors import UnknownAnchorKind, read_kind
 

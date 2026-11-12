@@ -188,6 +188,12 @@ _RULES: List[tuple[str, str, re.Pattern[str], str]] = [
 ]
 
 
+def secret_findings(text: str) -> List[str]:
+    return sorted(
+        {reason for _severity, category, regex, reason in _RULES if category == "secret_leak" and regex.search(text)}
+    )
+
+
 def scan_dir(plugin_dir: Path) -> Dict[str, Any]:
     """Walk the plugin directory and apply every rule to every text file.
 

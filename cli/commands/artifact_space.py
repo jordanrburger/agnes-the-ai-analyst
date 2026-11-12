@@ -11,6 +11,16 @@ from cli.lib.user_input import read_user_text
 space_app = typer.Typer(help="Organize independently shared artifacts around a homepage.", no_args_is_help=True)
 
 
+def pinned_head_notice(row: dict, artifact_id: str, number: int | None) -> None:
+    head = row.get("head_version")
+    if row.get("head_pinned") and head is not None and head != number:
+        typer.echo(
+            f"Readers still see v{head}: the current version is pinned. "
+            f"Show the new version with: agnes artifact head {artifact_id} latest",
+            err=True,
+        )
+
+
 def _resolve(ctx: typer.Context, value: str) -> str:
     from cli.commands.artifact import _resolve_ref
 

@@ -9,8 +9,12 @@ from app.chat import agent_run_cancel, durable_turns
 from app.chat.types import Surface
 from app.coordination.factory import reset_coordination_for_tests
 from app.middleware.csrf_origin import CsrfOriginMiddleware
+from tests import test_chat_api
 from tests._fake_chat_turns import FakeTurnsRepo
+from tests.test_chat_api import TEST_USER
 from tests.test_chat_turn_status import _client_and_session
+
+socket_client = test_chat_api.fake_provider_client
 
 
 @pytest.fixture(autouse=True)
@@ -53,7 +57,9 @@ def _seed(fake: FakeTurnsRepo, chat_id: str, *turn_ids: str) -> None:
         "quiesce_sandbox_id": None,
     }
     for seq, turn_id in enumerate(turn_ids, start=1):
-        fake.turns[(chat_id, turn_id)] = fake.new_row(chat_id, turn_id, seq=seq, sandbox_id="sbx", exec_state="delivered")
+        fake.turns[(chat_id, turn_id)] = fake.new_row(
+            chat_id, turn_id, seq=seq, sandbox_id="sbx", exec_state="delivered"
+        )
 
 
 def _cancel(client, chat_id, turn_ids):
@@ -244,3 +250,41 @@ def test_each_turn_id_has_a_length_bound(durable, signals):
     assert _cancel(client, session.id, ["x" * 129]).status_code == 422
     assert _cancel(client, session.id, [""]).status_code == 422
     assert _cancel(client, session.id, ["x" * 128]).status_code in (200, 202)
+
+
+@pytest.mark.parametrize("state", ["running", "same_sequence", "completed", "stale"])
+def test_socket_stop_records_only_current_live_turns_before_signalling(
+    socket_client, durable, signals, monkeypatch, state
+):
+    from src.repositories import users_repo
+    from tests.test_chat_frames_contract import _receive_until
+
+    if users_repo().get_by_id(TEST_USER["id"]) is None:
+        users_repo().create(id=TEST_USER["id"], email=TEST_USER["email"], name="Owner")
+    monkeypatch.setattr(durable_turns, "enabled", lambda: False)
+    chat_id = socket_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+    ws_url = socket_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+    with socket_client.websocket_connect(ws_url) as ws:
+        _receive_until(ws, "ready")
+        _seed(durable, chat_id, "current", "queued")
+        durable.turn(chat_id, "queued")["exec_state"] = "reserved"
+        if state == "same_sequence":
+            durable.turn(chat_id, "queued").update(exec_state="delivered", seq=durable.turn(chat_id, "current")["seq"])
+        elif state == "completed":
+            durable.turn(chat_id, "current").update(exec_state="ended", outcome="completed", evidence="verified")
+            durable.turn(chat_id, "queued").update(exec_state="ended", outcome="completed", evidence="verified")
+        elif state == "stale":
+            durable.owners[chat_id]["lease_live"] = False
+        monkeypatch.setattr(durable_turns, "enabled", lambda: True)
+        ws.send_json({"type": "cancel"})
+        result = _receive_until(ws, "cancel_result")[-1]
+        active = state in {"running", "same_sequence"}
+        assert result["outcome"] == ("delivered" if active else "not_running")
+        assert durable.turn(chat_id, "current")["stop_requested_at"] is (True if active else None)
+        assert durable.turn(chat_id, "queued")["stop_requested_at"] is (True if state == "same_sequence" else None)
+        expected = [(chat_id, "current", "")] if active else []
+        if state == "same_sequence":
+            expected.append((chat_id, "queued", ""))
+        assert signals == expected
+        if state == "completed":
+            assert durable.turn(chat_id, "current")["outcome"] == "completed"

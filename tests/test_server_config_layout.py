@@ -132,7 +132,7 @@ def test_host_memory_reserve_round_trips_settings_and_overlay_export(seeded_app)
 def test_hidden_settings_say_why_and_never_lead_an_area():
     for key, meta in FIELDS.items():
         if "hidden" in meta:
-            assert meta["hidden"] in {"duplicate", "locked", "internal", "unused"}, key
+            assert meta["hidden"] in {"duplicate", "locked", "internal", "unused", "tuning"}, key
             assert "essential" not in meta, key
 
 
@@ -244,6 +244,22 @@ def test_env_pinned_switch_is_locked(seeded_app, monkeypatch):
     assert row["env_var"] == "AGNES_SHAREPOINT_ENABLED"
     assert row["value"] is True
     assert row["kind"] == "toggle"
+
+
+def test_env_pinned_email_sender_is_locked(seeded_app, monkeypatch):
+    monkeypatch.delenv("SMTP_FROM", raising=False)
+    monkeypatch.setenv("EMAIL_FROM_ADDRESS", "ops@example.com")
+    row = _settings(seeded_app)["email.from_address"]
+    assert row["source"] == "env"
+    assert row["locked"] is True
+    assert row["env_var"] == "EMAIL_FROM_ADDRESS"
+    assert row["value"] == "ops@example.com"
+
+
+def test_email_sender_is_editable_without_an_env_pin(seeded_app, monkeypatch):
+    monkeypatch.delenv("SMTP_FROM", raising=False)
+    monkeypatch.delenv("EMAIL_FROM_ADDRESS", raising=False)
+    assert _settings(seeded_app)["email.from_address"]["locked"] is False
 
 
 def test_auth_leaf_and_danger_field_need_confirmation(seeded_app):

@@ -18,6 +18,9 @@ switches:
   agent_profiles:
     path: agent_profiles.enabled
     value: true
+  product_events:
+    path: product_events.enabled
+    value: false
   stack_auto_membership:
     path: features.stack_auto_membership
     value: true
@@ -26,12 +29,6 @@ switches:
     value: false
   access_policies:
     path: access_policies.enabled
-    value: false
-  artifacts:
-    path: artifacts.enabled
-    value: false
-  data_apps:
-    path: data_apps.enabled
     value: false
   agent_inbound_triggers:
     path: agents.inbound_triggers.enabled
@@ -96,6 +93,9 @@ switches:
   wallet:
     path: wallet.enabled
     value: false
+fingerprint_sections:
+  - artifacts
+  - data_apps
 settings:
   ai.provider: vertex
   ai.model: claude-opus-5-5
@@ -107,6 +107,7 @@ settings:
   chat.rate_messages_per_hour: 100
   chat.daily_anthropic_spend_usd: 20
   chat.max_session_tokens: 2000000
+  chat.max_message_chars: 100000
   chat.companion_copy_stale_after_seconds: 1800
   artifacts.chat.enabled: false
 required_groups:

@@ -117,7 +117,7 @@ def _run(
         stub.write_text(
             "#!/bin/bash\n"
             f'echo "{name} $*" >> "$CALLS"\n'
-            + (f'printf "%s" "$BLKID_OUT"\n' if name == "blkid" else "")
+            + ('printf "%s" "$BLKID_OUT"\n' if name == "blkid" else "")
             # `mountpoint -q` decides whether the block mounts; drive it from
             # the fixture rather than from the sandbox's real mount table.
             + (f"exit {0 if already_mounted else 1}\n" if name == "mountpoint" else "")

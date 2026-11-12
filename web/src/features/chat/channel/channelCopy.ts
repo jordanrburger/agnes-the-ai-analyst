@@ -151,10 +151,19 @@ export const postErrorText = (error: unknown, saved: boolean): string => {
   return saved ? `Your message was posted. ${base}` : base
 }
 
-export const systemText = (body: string): string => {
+const MEMBER_NOTE_TEXT: Record<string, string> = {
+  member_joined: 'joined the session',
+  member_left: 'left the session',
+  member_removed: 'was removed from the session',
+}
+
+export const systemText = (body: string, subjectName?: string | null): string => {
   const sep = body.indexOf(':')
   const kind = sep === -1 ? body : body.slice(0, sep)
   const code = sep === -1 ? '' : body.slice(sep + 1)
+  if (kind === 'guard_rail_question') return 'A use of what you lend is waiting for your answer.'
+  const memberNote = MEMBER_NOTE_TEXT[kind]
+  if (memberNote) return `${subjectName || 'Someone'} ${memberNote}.`
   const lead = NOTE_TEXT[kind]
   if (!lead) return "The agent's answer was not published."
   const why = CODE_TEXT[code]

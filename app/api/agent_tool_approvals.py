@@ -127,10 +127,11 @@ def _approvable_foundation_names(engine: bool) -> list[str]:
     from app.api.mcp.foundation_tools import (
         ADMIN_TOOL_NAMES,
         INTERACTIVE_SESSION_ONLY_TOOL_NAMES,
+        PERSON_AGENT_TOOL_NAMES,
         feature_hidden_tool_names,
     )
 
-    hidden = feature_hidden_tool_names() | INTERACTIVE_SESSION_ONLY_TOOL_NAMES
+    hidden = feature_hidden_tool_names() | INTERACTIVE_SESSION_ONLY_TOOL_NAMES | PERSON_AGENT_TOOL_NAMES
     names = ta.approvable_agnes_tool_names(engine)
     if not engine and ta.native_foundation_approvals_available():
         names = names | ta.approvable_native_foundation_tool_names()
@@ -154,10 +155,12 @@ def _read_only_foundation_names() -> frozenset[str] | None:
 
 
 def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:
+    from src.mcp_catalog import own_display_name
     from src.wallet.access_classify import without_purchased
 
     source_names = {
-        s["id"]: s.get("name") or s["id"] for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))
+        s["id"]: own_display_name(s) or s.get("name") or s["id"]
+        for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))
     }
     out: list[dict[str, Any]] = []
     for tool in _reachable_passthrough_tools(agent):

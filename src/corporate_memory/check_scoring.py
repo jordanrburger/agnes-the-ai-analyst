@@ -111,7 +111,9 @@ def _pairs(results: Sequence[ArmResult]) -> dict[str, dict[str, ArmResult]]:
     return pairs
 
 
-def score_evaluation(results: Sequence[ArmResult], *, margin: float, revised: Collection[str] = ()) -> Verdict:
+def score_evaluation(
+    results: Sequence[ArmResult], *, margin: float, revised: Collection[str] = (), fair: bool = False
+) -> Verdict:
     proposal_ids = {r.check_id for r in results if r.role == ROLE_PROPOSAL}
     if not proposal_ids:
         return _unverified("no_checks")
@@ -136,7 +138,7 @@ def score_evaluation(results: Sequence[ArmResult], *, margin: float, revised: Co
     for check_id, arms in pairs.items():
         if check_id in proposal_ids:
             continue
-        if got_worse(_rate(arms[ARM_CANDIDATE]), _rate(arms[ARM_BASELINE])):
+        if neighbour_worse(arms[ARM_BASELINE], arms[ARM_CANDIDATE], margin=margin, fair=fair):
             return _unverified("regression", baseline_rate, candidate_rate)
     if not clears_margin(candidate_rate - baseline_rate, margin):
         return _unverified("no_lift", baseline_rate, candidate_rate)
@@ -151,6 +153,12 @@ def _best_rate(result: ArmResult) -> float:
 def _worst_rate(result: ArmResult) -> float:
     open_positions = max(0, result.expected - result.attempts)
     return result.passes / (result.attempts + open_positions)
+
+
+def neighbour_worse(baseline: ArmResult, candidate: ArmResult, *, margin: float, fair: bool) -> bool:
+    if not fair:
+        return got_worse(_rate(candidate), _rate(baseline))
+    return clears_margin(_worst_rate(baseline) - _best_rate(candidate), margin)
 
 
 def cannot_verify(results: Sequence[ArmResult], *, margin: float) -> bool:

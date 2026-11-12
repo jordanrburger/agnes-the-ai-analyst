@@ -82,7 +82,7 @@ export function useInboxKeys({
       if (idle && openId && zone.current === 'pane') return
       const decision =
         event.metaKey || event.ctrlKey || event.shiftKey ? null : decisionFor(event.key)
-      if (decision && decide && next) {
+      if (decision && decide) {
         const id = row?.dataset.inboxRow ?? cursor.current
         const item = order.find((candidate) => candidate.id === id)
         if (item && decide(item, decision)) {

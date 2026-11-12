@@ -301,11 +301,6 @@ class TestEveryConnectionSaveSurfaceIsWired:
     three into dead ends — an operator rotating a credential from the Add-data
     wizard would be stopped by a refusal that page cannot answer."""
 
-    def test_the_helper_is_loaded_on_every_page(self):
-        from pathlib import Path
-
-        assert "js/connection_repoint.js" in Path("app/web/templates/_app_scripts.html").read_text()
-
 
 class TestIdentityMapCoverage:
     def test_every_config_backed_connector_declares_its_identity_leaves(self):

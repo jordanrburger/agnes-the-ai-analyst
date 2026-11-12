@@ -49,6 +49,9 @@ def _invalidate_remote_attach_cache() -> None:
         pass
 
 
+_KEEP = object()
+
+
 class TableRegistryPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -358,9 +361,7 @@ class TableRegistryPgRepository:
                 ).bindparams(sa.bindparam("keep_ids", expanding=True))
                 params = {"keep_ids": keep_ids}
             else:
-                select = sa.text(
-                    "SELECT id FROM table_registry WHERE source_type = 'internal' AND id NOT IN ('')"
-                )
+                select = sa.text("SELECT id FROM table_registry WHERE source_type = 'internal' AND id NOT IN ('')")
                 delete = sa.text(
                     """DELETE FROM table_registry
                         WHERE source_type = 'internal' AND id NOT IN ('')
@@ -400,6 +401,22 @@ class TableRegistryPgRepository:
         _invalidate_remote_attach_cache()
         return ids
 
+    def reassign_collection_tables(self, table_ids: List[str], from_corpus_id: str, to_corpus_id: str) -> List[str]:
+        if not table_ids:
+            return []
+        with self._engine.begin() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "UPDATE table_registry SET bucket = :to_corpus "
+                    "WHERE source_type = 'collection' AND bucket = :from_corpus AND id = ANY(:ids) "
+                    "RETURNING id"
+                ),
+                {"to_corpus": to_corpus_id, "from_corpus": from_corpus_id, "ids": list(table_ids)},
+            ).fetchall()
+        if rows:
+            _invalidate_remote_attach_cache()
+        return [r[0] for r in rows]
+
     def set_description(self, table_id: str, description: str) -> None:
         """Set only the ``description`` column, leaving every other field
         untouched (unlike ``register()``'s full upsert). Used by the LLM
@@ -417,6 +434,7 @@ class TableRegistryPgRepository:
         sql: Optional[str],
         note: Optional[str],
         updated_by: str,
+        required_identity: str | None | object = _KEEP,
     ) -> None:
         """Postgres mirror of ``TableRegistryRepository.set_access_policy``.
 
@@ -431,7 +449,8 @@ class TableRegistryPgRepository:
                            SET access_policy_sql = NULL,
                                access_policy_note = NULL,
                                access_policy_updated_at = NULL,
-                               access_policy_updated_by = NULL
+                               access_policy_updated_by = NULL,
+                               access_policy_required_identity = NULL
                            WHERE id = :id"""
                     ),
                     {"id": table_id},
@@ -443,12 +462,16 @@ class TableRegistryPgRepository:
                        SET access_policy_sql = :sql,
                            access_policy_note = :note,
                            access_policy_updated_at = :updated_at,
-                           access_policy_updated_by = :updated_by
+                           access_policy_updated_by = :updated_by,
+                           access_policy_required_identity = CASE WHEN :keep_identity
+                               THEN access_policy_required_identity ELSE :required_identity END
                        WHERE id = :id"""
                 ),
                 {
                     "sql": sql,
                     "note": note,
+                    "keep_identity": required_identity is _KEEP,
+                    "required_identity": None if required_identity is _KEEP else required_identity,
                     "updated_at": datetime.now(timezone.utc),
                     "updated_by": updated_by,
                     "id": table_id,

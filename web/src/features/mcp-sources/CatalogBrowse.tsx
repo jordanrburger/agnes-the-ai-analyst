@@ -13,6 +13,7 @@ import {
 import { sourceStatusMark } from './columns'
 import { McpIcon } from './McpIcon'
 import type { CatalogEntry, MCPSource } from './types'
+import { humanError } from '../../api/errorMessages'
 
 export const CUSTOM_MCP_HREF = '/admin/mcp-sources/new?from=admin'
 
@@ -136,7 +137,7 @@ export function CatalogBrowse({
     return (
       <StateView
         state="failed"
-        message={`Failed to load the catalog: ${error.message}`}
+        message={`Failed to load the catalog: ${humanError(error)}`}
         action={
           <Button type="button" variant="secondary" size="small" onClick={onRetry}>
             Try again

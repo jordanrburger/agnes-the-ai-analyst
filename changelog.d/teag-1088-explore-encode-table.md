@@ -1,2 +1,0 @@
-### Fixed
-- `agnes explore`, `agnes describe`, `agnes schema`, `agnes metrics` lookups and the MCP `schema` and `describe` tools now percent-encode the table or metric name in the request path, so a name containing `?`, `#` or a control character is looked up as named and reports "not found" instead of crashing or requesting a different path. The table profile route accepts a table name containing `/`.

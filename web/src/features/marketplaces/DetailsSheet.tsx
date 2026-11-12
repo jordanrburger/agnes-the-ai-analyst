@@ -38,8 +38,8 @@ function PluginItem({
   const homepage = safeHttpUrl(plugin.homepage)
   if (homepage)
     meta.push(
-      <AppLink href={homepage} target="_blank" rel="noopener noreferrer">
-        homepage ↗
+      <AppLink href={homepage} external>
+        homepage
       </AppLink>,
     )
 

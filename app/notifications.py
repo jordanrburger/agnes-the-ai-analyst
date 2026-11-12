@@ -43,14 +43,22 @@ BELL_COUNT_CAP = 99
 _REASONS: dict[str, str] = {
     "artifact_access_request": "You own this artifact",
     "artifact_access_request_declined": "You asked for access to an artifact",
+    "artifact_ownership_offer": "Someone offered you an artifact",
+    "artifact_ownership_answered": "You offered this artifact",
+    "connection_access_request": "You are an admin on this instance",
+    "connection_access_decision": "You asked for access to a connection",
     "artifact_share": "Someone shared an artifact with you",
     "artifact_mention": "You were mentioned",
     "channel_mention": "You were mentioned in a team channel",
+    "collaborative_session_invitation": "You were invited to a Collaborative Session",
+    "collaborative_session_message": "Another member's session wrote to your member session",
+    "collaborative_session_question": "The session asked you about a use of your harness",
     "artifact_watch": "You watch this artifact",
     "personal_agent_message": "Your artifact agent wrote this",
     "personal_agent_budget": "Your artifact agent ran out of budget",
     "report_action_outcome": "You ran this report action",
     "artifact_expiry": "You own or edit this artifact",
+    "artifact_access_end": "You own this artifact",
     "workflow_task": "A workflow step is waiting for your answer",
     "workflow_approval": "A workflow action is waiting for your approval",
     "artifact_code_review": "You own this artifact",
@@ -70,6 +78,8 @@ _REASONS: dict[str, str] = {
     "data_request_resolved": "You reported that this data was missing",
     "admin_queue": "You are an admin on this instance",
     "sharepoint_crawl_overdue": "You are an admin on this instance",
+    "service_account_token_expiry": "You are an admin on this instance",
+    "service_problem": "You are an admin on this instance",
     "agent_share_decision": "You asked to share this agent",
     "agent_share_declined": "You asked to share this agent",
     "agent_share_changed": "You own this agent",
@@ -87,20 +97,26 @@ _REASONS: dict[str, str] = {
     "decision_confirmation_requested": "A decision was recorded in your name",
     "decision_rejected": "You decided or recorded this decision",
     "decision_retired": "You decided or recorded this decision",
-    "decision_linked": "You decide for this decision's domain",
-    "decision_request_routed": "You decide for this request's domain",
+    "decision_linked": "You decide for this area",
+    "decision_request_routed": "You decide for this area",
     "decision_request_draft": "Your agent drafted this decision request",
     "decision_request_resolved": "You asked for or voted on this decision",
     "metric_owner": "You own this metric",
+    "knowledge_report": "You own or decide for this Knowledge item",
+    "knowledge_report_resolved": "You reported a problem with a Knowledge item",
     "semantic_sync_prune_skipped": "You are an admin on this instance",
-    "memory_curator": "You curate this memory domain",
-    "memory_curator_role": "Your group was given curation of this memory domain",
+    "memory_curator": "You curate this memory area",
+    "memory_curator_role": "Your group was given curation of this memory area",
     "issue_responder": "Your group responds to this report",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
         "admin_queue",
+        "collaborative_session_question",
+        "collaborative_session_invitation",
         "artifact_access_request",
+        "artifact_ownership_offer",
+        "connection_access_request",
         "agent_schedule_attention",
         "agent_task_failed",
         "agent_question",
@@ -111,10 +127,13 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "workflow_task",
         "workflow_approval",
         "sharepoint_crawl_overdue",
+        "service_account_token_expiry",
+        "service_problem",
         "decision_confirmation_requested",
         "decision_request_routed",
         "decision_request_draft",
         "metric_owner",
+        "knowledge_report",
         "memory_curator",
         "issue_responder",
         "issue_awaiting_reply",
@@ -173,7 +192,12 @@ def safe_inbox_url(url: Any) -> str | None:
         port = parts.port
     except ValueError:
         return None
-    if parts.scheme not in ("https", "http") or not parts.hostname or parts.username is not None or parts.password is not None:
+    if (
+        parts.scheme not in ("https", "http")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+    ):
         return None
     origin = f"{parts.scheme}://{parts.hostname.lower()}" + (f":{port}" if port else "")
     return url if origin in _agnes_origins() else None

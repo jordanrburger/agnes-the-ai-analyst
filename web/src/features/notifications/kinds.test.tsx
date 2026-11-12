@@ -32,6 +32,26 @@ describe('kindStyle', () => {
   })
 })
 
+describe('kindStyle labels', () => {
+  it.each([
+    ['decision_confirmation_requested', 'Decision waiting for your confirmation'],
+    ['decision_rejected', 'Decision not confirmed'],
+    ['decision_retired', 'Decision retired'],
+    ['decision_linked', 'Your decision answers a request'],
+    ['decision_request_routed', 'Decision request in your area'],
+    ['decision_request_draft', 'Your agent drafted a request'],
+    ['decision_request_resolved', 'Decision request answered'],
+    ['metric_owner', 'Metric needs your attention'],
+    ['certification_request_resolved', 'Your certification request'],
+    ['memory_sensitive_archive', 'What Agnes remembers'],
+    ['semantic_sync_prune_skipped', 'Semantic layer sync'],
+    ['knowledge_report', 'Reported in Brain'],
+    ['knowledge_report_resolved', 'Your report was resolved'],
+  ])('names %s in plain words', (kind, label) => {
+    expect(kindStyle(kind).label).toBe(label)
+  })
+})
+
 describe('InboxMark', () => {
   it('draws the kind on the shared kind tile with its kind icon', () => {
     const { container } = render(<InboxMark kind="store_submission" />)

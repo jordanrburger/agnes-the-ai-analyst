@@ -124,6 +124,14 @@ Claude Code session.
 If `agnes` isn't found at all, add `~/.local/bin` to your `PATH` or reinstall
 it using **Set up your tools** on [Home](/home#cli).
 
+On Windows a new CLI version can only be installed while nothing runs from the
+installed one, and every open Claude session runs `agnes mcp` from it. When the
+update has to wait, the status line says so, for example
+`CLI 2026.44.0 -> 2026.45.0 (deferred: held by 2 open sessions)`. It is
+retried at the next session start. To install it now, quit Claude, run
+`agnes update` in a terminal and start Claude again. `agnes mcp` servers left
+over from sessions that already closed are stopped by the update itself.
+
 ## The CLI is too old to upgrade itself
 
 A CLI older than version 1.0.0 cannot recognise newer versions on the server,

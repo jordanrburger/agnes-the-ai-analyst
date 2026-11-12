@@ -33,6 +33,8 @@ path, which is worth knowing on its own.
 | `GET /api/graph/type-map` | whether ANY graph subject is visible to a persona declaring no readable collection |
 | `POST /api/graph/search` | whether a restricted subject's **existence** is disclosed by a name lookup |
 | `GET /api/graph/facets` | the same question through the facet values of the subject's type |
+| `POST /api/graph/edges` | the same question through a subject's relationships, when its entry declares `edge_type` |
+| `POST /api/graph/aggregate` | the same question through an exact answer's rows, when `graph.exact_answers` is on (skipped, not a gap, while it is off). With `edge_type`, a count that disagrees with the edges the persona gets is a `DISAGREEMENT` |
 | `GET /library/facets/{facet}` | the same question through the Library entity typeahead, matching the subject's name in the offered labels (`facet`, default: the subject's `type`) |
 | `GET /api/graph/{id}/claims` | whether its **findings** and document quotes are readable |
 | `POST /api/graph/neighbors` | the same question through traversal |
@@ -52,7 +54,7 @@ no venv, only `src/sql_ident.py`).
 
 ## Source parity for anchored claims
 
-A graph claim can cite a Source Record (an artifact, a table or a metric) instead
+A graph claim can cite a Source Record (an artifact, a table, a metric, a skill, a memory item or an Entity List row) instead
 of a Document. On every read the source's own access rule decides, so a persona who
 cannot read the source must not reach a subject evidenced only by it. Declare the
 source on the subject:
@@ -66,12 +68,29 @@ fact_subjects:
     source: {kind: table, id: <table id>, name: <its query name>}
   - id: <another>
     source: {kind: metric, id: <metric id>}
+  - id: <another>
+    source: {kind: skill, id: "curated/<marketplace>/<plugin>/skill/<skill>"}
+  - id: <another>
+    source: {kind: skill, id: "flea/<store item id>"}
+  - id: <another>
+    source: {kind: memory, id: <memory item id>}
+  - id: <an organisation from the Entity List, mentioned by no skill or memory item>
+    source: {kind: organisation, id: <list table id>, name: <its query name>}
 ```
 
 For each persona the sweep reads the source directly (`GET /api/artifacts/{id}`,
-`GET /api/metrics/{id}`, or a `SELECT … LIMIT 1` through `POST /api/query`) and compares the answer with
+`GET /api/metrics/{id}`, a `SELECT … LIMIT 1` through `POST /api/query`,
+`GET /api/marketplace/curated/{marketplace}/{plugin}`, `GET /api/store/entities/{id}`, or the item's row in
+`GET /api/memory/received`) and compares the answer with
 `GET /api/graph/{id}/claims`. A source refused with anything but a 404 on the
 subject is a `LEAK`; a readable source whose subject 404s is `WRONGLY_DENIED`.
+An organisation's source is the whole Entity List table: it counts as readable only when the query answers
+200 with no `row_scope`, because the graph shows the list's organisations only to someone who may read the
+whole table, and to nobody while it carries an access policy. Run it before and after attaching a policy to
+the list table: the second run proves the organisations went dark at once, before any sweep.
+`GET /api/memory/received` refuses an agent's or a service account's credential, so such a persona reports a `GAP` for memory.
+A plugin's detail route lets an admin through without a grant and the graph does not, so an ungranted admin
+reports `WRONGLY_DENIED` on a plugin skill: run this check as a non-admin.
 
 Run it **before and after an unshare**. The sweep only reads, so it cannot
 perform the unshare itself: run it, remove the share, run it again, and swap the
@@ -133,6 +152,21 @@ to assert, so it is recorded as *not probed* instead, the same treatment an
 agent PAT gets on the analyst surfaces. A `GAP` on every run of every such
 instance would teach operators to skim past the one severity that exists to
 stop them doing that.
+
+### Exact answers
+
+`tests/db_pg/test_leak_matrix_facts_pg.py` holds the proof that an exact answer
+reveals nothing its caller couldn't read row by row, for a real non-admin:
+
+1. **Same as reading the rows.** Each answer equals the same calculation, in
+   Python, over what `search`, `edges` and `claims` give that persona.
+2. **Hidden rows change nothing.** Rows that persona can't read are added,
+   including a group of one and a contradicting value on a subject it can read,
+   and the whole answer stays identical while an admin's moves.
+3. **Limits don't depend on hidden rows.** Part 2 repeats with a small page, so
+   truncation flags and cursors reflect only the caller's own set. Timing isn't
+   covered by a test: it needs a graph of millions of rows, and hidden rows do
+   move it. The measure is in the PR that added this read.
 
 ## SharePoint profile
 

@@ -25,7 +25,7 @@ from app.artifacts.reader_auth import (
     note_view_as_change,
 )
 from app.artifacts.reader_auth import unlock_cookie_name as _unlock_cookie_base
-from src.artifacts.secrets import hash_secret, mint_unlock_cookie, mint_viewer_cookie
+from src.artifacts.secrets import hash_secret, mint_engagement_token, mint_unlock_cookie, mint_viewer_cookie
 from tests.artifacts import reader_fixtures as _fx
 
 # The reader host is served over https in these tests, where every reader-host
@@ -83,6 +83,9 @@ def _reader_tokens(user_id: str) -> dict[str, str]:
         "pubview": mint_viewer_cookie(user_id, HOST),
         "pubview_view_as": mint_viewer_cookie(user_id, HOST, view_as=True, viewer_user_id=user_id),
         "pubunlock": mint_unlock_cookie(SHARE, 0),
+        "artengage": mint_engagement_token(
+            {"id": "pub_1", "share_id": SHARE}, visit_id="v", version_number=1, page_id=None, utm={}
+        ),
     }
 
 
@@ -99,7 +102,7 @@ def test_a_reader_token_is_refused_by_the_general_resolver(seeded_app, kind):
     assert reason == "wrong_token_type"
 
 
-@pytest.mark.parametrize("kind", ["artdata", "pubview", "pubview_view_as", "pubunlock"])
+@pytest.mark.parametrize("kind", ["artdata", "artengage", "pubview", "pubview_view_as", "pubunlock"])
 def test_a_reader_token_is_not_an_admin_bearer_on_the_main_origin(seeded_app, kind):
     client = seeded_app["client"]
     # Control: the admin's own session passes the same gate.

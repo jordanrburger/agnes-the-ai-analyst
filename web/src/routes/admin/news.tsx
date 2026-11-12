@@ -95,7 +95,7 @@ function AdminNewsRoute() {
       notice={
         current.isPending ? null : current.isError ? (
           <Note tone="warn" heading="Currently published">
-            {'Could not load the published version: ' + current.error.message}
+            {'Could not load the published version: ' + humanError(current.error)}
           </Note>
         ) : live ? (
           <Note

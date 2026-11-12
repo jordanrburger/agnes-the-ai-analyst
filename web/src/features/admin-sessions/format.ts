@@ -139,6 +139,7 @@ export function costTitle(r: SessionRow): string {
     return r.cost_models
       .map((m) => `${m.model ?? '?'}: ${fmtCost(m.cost_usd)} (${fmtTokens(m.total_tokens)} tokens)`)
       .join('\n')
+  if (r.cost_usd == null) return 'A complete cost is not available for this session.'
   if (r.priced_as == null) return 'Priced at the fallback rate: this model has no price of its own.'
   return `Priced as ${r.priced_as}`
 }

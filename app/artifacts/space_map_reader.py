@@ -15,7 +15,7 @@ from src.artifacts.errors import InvalidContent
 
 ENTRY = "src/islands/space-map/main.tsx"
 STATIC = Path(__file__).resolve().parents[1] / "web" / "static"
-SAFE_ASSET = re.compile(r"assets/[A-Za-z0-9_.-]+\.(?:js|css|woff2|svg|png)$")
+SAFE_ASSET = re.compile(r"assets/[A-Za-z0-9_.-]+\.(?:js|css|woff2|woff|ttf|svg|png)$")
 
 
 def bundle() -> tuple[str, set[str]]:
@@ -64,7 +64,7 @@ def _number(request: Request, name: str, default: int, maximum: int) -> int:
 
 
 def _authorize(request: Request, ctx: ReaderContext) -> Callable[[dict[str, dict]], dict[str, MapAccess]]:
-    from app.artifacts.access import effective_levels, human_id, role_name
+    from app.artifacts.access import effective_levels, human_id, public_link_active, role_name
     from app.artifacts.reader_auth import _without_admin
     from app.instance_config import artifacts_config
     from src.artifacts.secrets import password_active
@@ -85,7 +85,7 @@ def _authorize(request: Request, ctx: ReaderContext) -> Callable[[dict[str, dict
                 output[key] = MapAccess(True, "Owner" if owner else role_name(member.level) or "Reader")
             else:
                 level = levels.get(key)
-                public = artifact.get("visibility") == "public" and artifacts_config().get("external_access") != "deny"
+                public = public_link_active(artifact) and artifacts_config().get("external_access") != "deny"
                 reason = (
                     "password"
                     if password_active(artifact) and (level or public)

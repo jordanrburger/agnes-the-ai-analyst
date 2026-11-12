@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 import time
 import zlib
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 
@@ -13,7 +14,7 @@ from src.db_pg import bounded_statements
 from src.db_transient import is_transient_db_error
 from src.repositories import otlp_inbox_repo, users_repo
 from src.repositories.otlp_inbox_pg import InboxRow
-from src.session_telemetry.ingest import IngestResult, ingest
+from src.session_telemetry.ingest import GroupResult, IngestResult, PreparedBatch, ingest, ingest_group, prepare_batch
 from src.session_telemetry.otlp import UndecodableBatch
 
 MAX_BODY_BYTES = 8 * 1024 * 1024
@@ -59,6 +60,12 @@ def store_first_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("otlp_store_first"))
+
+
+def grouped_drain_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("otlp_grouped_drain"))
 
 
 def inbox_limit_bytes() -> int:
@@ -163,3 +170,25 @@ def process(row: InboxRow) -> IngestResult:
         with inbox.engine.begin() as conn:
             settle(conn)
     return result
+
+
+def prepare(row: InboxRow, owners: dict[str, dict[str, Any] | None]) -> PreparedBatch:
+    body = inflate_gzip(row.body) if row.encoding == GZIP else row.body
+    if row.user_id not in owners:
+        owners[row.user_id] = users_repo().get_by_id(row.user_id)
+    user = owners[row.user_id]
+    if user is None:
+        raise UnknownOwner(row.user_id)
+    return prepare_batch(
+        row.signal, body, token_user=user, token_id=row.token_id, received_at=row.received_at, folder=row.folder
+    )
+
+
+def process_group(rows: Sequence[InboxRow], batches: Sequence[PreparedBatch]) -> GroupResult:
+    inbox = otlp_inbox_repo()
+
+    def settle(conn) -> None:
+        if inbox.delete_claimed_many_in(conn, rows) != len(rows):
+            raise ClaimLost([row.id for row in rows])
+
+    return ingest_group(batches, settle)

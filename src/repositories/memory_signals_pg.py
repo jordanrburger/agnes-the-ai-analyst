@@ -157,8 +157,10 @@ class MemorySignalsPgRepository:
         prompt_version: int,
         conversation_end: datetime | None,
         superseded: Any,
+        same_version: bool = False,
     ) -> tuple[dict[tuple[str, str], dict[str, Any]], bool]:
         table, captures = self._table, self._captures
+        below = prompt_version + 1 if same_version else prompt_version
         same_state = table.c.conversation_end.is_not_distinct_from(conversation_end)
         capture_consumed = sa.and_(
             captures.c.consumed_end.is_not(None),
@@ -188,7 +190,7 @@ class MemorySignalsPgRepository:
                 table.c.source == source,
                 table.c.thread_id == thread_id,
                 table.c.origin == ORIGIN_SESSION_ANALYSIS,
-                table.c.prompt_version < prompt_version,
+                table.c.prompt_version < below,
                 sa.or_(superseded, same_state),
             )
             .order_by(table.c.prompt_version.desc(), table.c.signal_ordinal)
@@ -207,7 +209,7 @@ class MemorySignalsPgRepository:
             sa.select(sa.literal(True)).where(
                 captures.c.source == source,
                 captures.c.thread_id == thread_id,
-                captures.c.prompt_version < prompt_version,
+                captures.c.prompt_version < below,
                 captures.c.conversation_end.is_not_distinct_from(conversation_end),
                 captures.c.consumed_end.is_not(None),
                 sa.or_(captures.c.conversation_end.is_(None), captures.c.consumed_end >= captures.c.conversation_end),
@@ -223,17 +225,19 @@ class MemorySignalsPgRepository:
         thread_id: str,
         prompt_version: int,
         conversation_end: datetime | None,
+        same_version: bool = False,
     ) -> list[dict[str, Any]]:
         if conversation_end is None:
             return []
         table = self._table
+        below = prompt_version + 1 if same_version else prompt_version
         stmt = (
             sa.select(table)
             .where(
                 table.c.source == source,
                 table.c.thread_id == thread_id,
                 table.c.origin == ORIGIN_SESSION_ANALYSIS,
-                table.c.prompt_version < prompt_version,
+                table.c.prompt_version < below,
                 table.c.conversation_end == conversation_end,
             )
             .order_by(table.c.prompt_version.desc(), table.c.signal_ordinal)
@@ -251,6 +255,7 @@ class MemorySignalsPgRepository:
         on_superseded: SupersededHook | None = None,
         knowledge_signals: list[dict[str, Any]] | None = None,
         agent_rows: Sequence[dict[str, Any]] = (),
+        same_end_recapture: bool = False,
     ) -> bool:
         table = self._table
         older = table.c.prompt_version < prompt_version
@@ -277,9 +282,15 @@ class MemorySignalsPgRepository:
                 prompt_version=prompt_version,
                 conversation_end=conversation_end,
                 superseded=older,
+                same_version=same_end_recapture,
             )
             superseded = self._superseded(
-                conn, source=source, thread_id=thread_id, prompt_version=prompt_version, conversation_end=conversation_end
+                conn,
+                source=source,
+                thread_id=thread_id,
+                prompt_version=prompt_version,
+                conversation_end=conversation_end,
+                same_version=same_end_recapture,
             )
             conn.execute(sa.delete(table).where(same_conversation))
             unconsumed = 0

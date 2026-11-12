@@ -16,18 +16,16 @@ rows, but count NULL / empty-string source_type as non-internal.
 from __future__ import annotations
 
 import pytest
+from tests._system_db import migrated_system_db
 
 
 def _make_duckdb_repo(tmp_path):
     # Route through `_open_duckdb` (rather than bare `duckdb.connect`) so the
     # session timezone is pinned to UTC — `tests/test_duckdb_session_tz.py`
     # regression guard catches any new bare connect under `tests/db_pg/`.
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.table_registry import TableRegistryRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return {
         "registry": TableRegistryRepository(conn),
         "conn": conn,
@@ -459,6 +457,48 @@ class TestDeleteForCorpusCascade:
 
     def test_empty_corpus_is_still_a_no_op(self, repos):
         assert repos["registry"].delete_for_corpus("col_nonexistent") == []
+
+
+class TestReassignCollectionTables:
+    def _seed(self, repos, table_id, corpus_id="col_1", source_type="collection"):
+        repos["registry"].register(id=table_id, name=table_id, source_type=source_type, bucket=corpus_id)
+
+    def test_repoints_only_rows_still_filed_under_the_source(self, repos):
+        self._seed(repos, "col_1_a")
+        self._seed(repos, "col_1_b")
+        self._seed(repos, "col_9_c", corpus_id="col_9")
+
+        moved = repos["registry"].reassign_collection_tables(["col_1_a", "col_9_c"], "col_1", "col_2")
+
+        assert moved == ["col_1_a"]
+        assert repos["registry"].get("col_1_a")["bucket"] == "col_2"
+        assert repos["registry"].get("col_1_b")["bucket"] == "col_1"
+        assert repos["registry"].get("col_9_c")["bucket"] == "col_9"
+
+    def test_leaves_a_non_collection_row_alone(self, repos):
+        self._seed(repos, "keb_a", source_type="keboola")
+
+        assert repos["registry"].reassign_collection_tables(["keb_a"], "col_1", "col_2") == []
+        assert repos["registry"].get("keb_a")["bucket"] == "col_1"
+
+    def test_keeps_the_rows_dependants(self, repos):
+        self._seed(repos, "col_1_a")
+        _seed_dependants(repos, "col_1_a")
+
+        repos["registry"].reassign_collection_tables(["col_1_a"], "col_1", "col_2")
+
+        assert _count(repos, "SELECT COUNT(*) FROM data_package_tables WHERE table_id = :t", "col_1_a") == 1
+        assert (
+            _count(
+                repos,
+                "SELECT COUNT(*) FROM resource_grants WHERE resource_type = 'table' AND resource_id = :t",
+                "col_1_a",
+            )
+            == 1
+        )
+
+    def test_empty_id_list_is_a_no_op(self, repos):
+        assert repos["registry"].reassign_collection_tables([], "col_1", "col_2") == []
 
 
 class TestPoliciedRowRegisterInvariant:

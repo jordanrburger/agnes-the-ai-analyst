@@ -708,6 +708,21 @@ def is_chat_session_credential(request: Request) -> bool:
     return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") == "chat")
 
 
+def credential_chat_session_id(request: Request) -> str | None:
+    stashed = getattr(request.state, "chat_session_id", None)
+    if stashed:
+        return str(stashed)
+    _token, payload = _request_credential(request)
+    session_id = payload.get("chat_session_id")
+    return str(session_id) if session_id else None
+
+
+def credential_type(request: Request) -> str | None:
+    _token, payload = _request_credential(request)
+    typ = payload.get("typ")
+    return str(typ) if typ else None
+
+
 def is_mcp_connector_credential(request: Request) -> bool:
     _token, payload = _request_credential(request)
     return bool(

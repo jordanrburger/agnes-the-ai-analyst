@@ -355,3 +355,70 @@ def test_usage_pin_roundtrip_counts_the_window_against_the_one_before(state_back
         p["kind"] != "usage" or p["query_name"] != "my_agent_runs"
         for p in c.get("/api/me/home/pins", headers=tok).json()["pins"]
     )
+
+
+@pytest.fixture
+def metrics_on(home_on, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "home_semantic_metric_numbers" or real(name))
+
+
+def _metric(metric_id: str, sql: str, **extra) -> None:
+    from src.repositories import metric_repo
+
+    metric_repo().create(
+        id=metric_id, name=metric_id, display_name=metric_id.title(), category="revenue", sql=sql, **extra
+    )
+
+
+SERIES_SQL = (
+    "SELECT DATE '2026-09-01' AS month, 8 AS mrr UNION ALL "
+    "SELECT DATE '2026-10-01', 10 UNION ALL SELECT DATE '2026-08-01', 5"
+)
+
+
+def test_metric_pin_shows_the_latest_periods_of_the_metric(state_backend, seeded_app_both, metrics_on):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _metric("mrr", SERIES_SQL, unit="USD")
+
+    offered = c.get("/api/me/home/tile-candidates", headers=tok).json()["metrics"]
+    assert [(m["metric_id"], m["unit"], m["pinned"]) for m in offered] == [("mrr", "USD", False)]
+    r = c.post("/api/me/home/pins/metric", json={"metric_id": "mrr"}, headers=tok)
+    assert r.status_code == 201, r.text
+    pin = r.json()
+    assert pin["kind"] == "metric" and pin["available"] is True and pin["artifact_id"] == ""
+    assert c.post("/api/me/home/pins/metric", json={"metric_id": "mrr"}, headers=tok).status_code == 200
+
+    value = c.get("/api/me/home/metrics/mrr", headers=tok).json()
+    assert value["error"] is None and value["columns"] == ["period", "value", "unit"]
+    assert value["rows"] == [["2026-08-01", 5, "USD"], ["2026-09-01", 8, "USD"], ["2026-10-01", 10, "USD"]]
+
+    from src.repositories import metric_repo
+
+    metric_repo().delete("mrr")
+    gone = c.get("/api/me/home/pins", headers=tok).json()["pins"]
+    assert gone[0]["available"] is False and gone[0]["unavailable_reason"] == "metric_gone"
+
+
+def test_metric_on_a_table_the_caller_cannot_read_is_not_offered(state_backend, seeded_app_both, metrics_on):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _metric("secret_revenue", "SELECT SUM(amount) FROM unregistered_orders", table_name="unregistered_orders")
+
+    assert c.get("/api/me/home/tile-candidates", headers=tok).json()["metrics"] == []
+    assert c.post("/api/me/home/pins/metric", json={"metric_id": "secret_revenue"}, headers=tok).status_code == 404
+    assert c.get("/api/me/home/metrics/secret_revenue", headers=tok).status_code == 404
+
+
+def test_metric_that_is_not_one_number_comes_back_as_a_failing_number(state_backend, seeded_app_both, metrics_on):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _metric("mrr_by_plan", "SELECT DATE '2026-10-01' AS month, 'pro' AS plan, 10 AS mrr")
+
+    value = c.get("/api/me/home/metrics/mrr_by_plan", headers=tok).json()
+    assert value["rows"] == [] and value["error"]
+    refused = c.post("/api/me/home/pins/metric", json={"metric_id": "mrr_by_plan"}, headers=tok)
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "metric_not_a_number"

@@ -4,6 +4,8 @@ import re
 
 import pytest
 
+from tests._page_refusal import page_refusal
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -24,11 +26,12 @@ def ungranted_table(seeded_app):
 
 
 def test_a_table_not_shared_with_the_caller_is_a_403(ungranted_table):
-    resp = ungranted_table["client"].get("/catalog/t/spa_orders", headers=_auth(ungranted_table["analyst_token"]))
-    assert resp.status_code == 403
-    assert 'id="agnes-spa"' not in resp.text
-    assert "spa_orders" in resp.text
-    assert "Spa Orders Q3" not in resp.text
+    error = page_refusal(
+        ungranted_table["client"], "/catalog/t/spa_orders", headers=_auth(ungranted_table["analyst_token"])
+    )
+    assert error is not None and error["code"] == 403
+    assert "spa_orders" in json.dumps(error)
+    assert "Spa Orders Q3" not in json.dumps(error)
     api = ungranted_table["client"].get(
         "/api/catalog/tables/spa_orders", headers=_auth(ungranted_table["analyst_token"])
     )

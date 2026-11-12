@@ -11,6 +11,7 @@ table is answered with SQL, not embedding similarity.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import zipfile
@@ -60,6 +61,10 @@ class UnsupportedTabular(Exception):
     """Raised when a file's extension has no tabular reader."""
 
 
+class CollectionDeleted(UnsupportedTabular):
+    pass
+
+
 class SheetUnreadable(UnsupportedTabular):
     pass
 
@@ -106,12 +111,12 @@ def _sanitize(filename: str) -> str:
     return _sanitize_identifier(base)
 
 
-def _file_id_suffix(file_id: str) -> str:
+def file_id_suffix(file_id: str) -> str:
     return (file_id or "").replace("cf_", "")[:8]
 
 
 def _table_name_room(corpus_id: str, file_id: str) -> int:
-    fid_suffix = _file_id_suffix(file_id)
+    fid_suffix = file_id_suffix(file_id)
     tail = len(fid_suffix) + 1 if fid_suffix else 0
     return MAX_IDENTIFIER_CHARS - len(f"collection_{corpus_id}_") - tail
 
@@ -165,6 +170,8 @@ def ingest_tabular(
     if is_legacy_xls(ext):
         raise UnsupportedTabular(LEGACY_XLS_REFUSAL)
 
+    if _collection_is_deleted(corpus_id):
+        raise CollectionDeleted(f"collection_deleted: {corpus_id}")
     source_name = f"collection_{corpus_id}"
     out_dir = _extracts_dir() / source_name
     data_dir = out_dir / "data"
@@ -176,7 +183,7 @@ def ingest_tabular(
     # the same base (e.g. sales.csv + sales.xlsx, or two data.csv) don't collide
     # on the derived table — parquet path, _meta row, view, and table_registry id
     # all key off table_id, so a collision would silently overwrite the first.
-    fid_suffix = _file_id_suffix(file_id)
+    fid_suffix = file_id_suffix(file_id)
     table_id = f"{source_name}_{base}_{fid_suffix}" if fid_suffix else f"{source_name}_{base}"
     if not is_safe_identifier(table_id):
         raise UnsupportedTabular(f"table_id_unavailable: {table_id!r} is not a valid table name")
@@ -190,58 +197,61 @@ def ingest_tabular(
     # write-then-unlink dance, which had its own brief window where a 0-row
     # parquet was visible at the served path.
     columns_read_as_text = False
-    with atomic_publish(parquet_path) as tmp_pq:
-        con = _open_duckdb(":memory:")
-        try:
-            reader = _reader_expr(ext, storage_path)
-            if reader is None:
-                try:
-                    xlsx = open_xlsx(con, storage_path, sheet=sheet)
-                except ExcelExtensionUnavailable as exc:
-                    raise UnsupportedTabular(f"xlsx needs the DuckDB excel extension (unavailable): {exc}") from exc
-                except SpreadsheetUnreadable as exc:
-                    raise SheetUnreadable(str(exc)) from exc
-                reader = xlsx.relation
-                columns_read_as_text = xlsx.columns_read_as_text
-            safe_tmp_pq = str(tmp_pq).replace("'", "''")
-            con.execute(f"COPY (SELECT * FROM {reader}) TO '{safe_tmp_pq}' (FORMAT PARQUET)")
-            rows = con.execute(f"SELECT COUNT(*) FROM read_parquet('{safe_tmp_pq}')").fetchone()[0]
-        finally:
-            con.close()
-
-        if rows == 0:
-            raise EmptyExtraction(f"extraction produced empty table (0 rows) from {filename!r}")
-
-    size_bytes = parquet_path.stat().st_size
-
     from src.orchestrator import rebuild_mutex
 
-    with rebuild_mutex(), edit_extract(out_dir / "extract.duckdb") as ec:
-        ec.execute(
-            """CREATE TABLE IF NOT EXISTS _meta (
-                table_name VARCHAR NOT NULL, description VARCHAR, rows BIGINT,
-                size_bytes BIGINT, extracted_at TIMESTAMP,
-                query_mode VARCHAR DEFAULT 'local'
-            )"""
-        )
-        ec.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
-        ec.execute(
-            "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, 'local')",
-            [table_id, f"Uploaded file in collection {label}", rows, size_bytes, datetime.now(timezone.utc)],
-        )
-        safe_pq2 = str(parquet_path).replace("'", "''")
-        ec.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_pq2}')")
+    with contextlib.ExitStack() as held:
+        with atomic_publish(parquet_path) as tmp_pq:
+            con = _open_duckdb(":memory:")
+            try:
+                reader = _reader_expr(ext, storage_path)
+                if reader is None:
+                    try:
+                        xlsx = open_xlsx(con, storage_path, sheet=sheet)
+                    except ExcelExtensionUnavailable as exc:
+                        raise UnsupportedTabular(f"xlsx needs the DuckDB excel extension (unavailable): {exc}") from exc
+                    except SpreadsheetUnreadable as exc:
+                        raise SheetUnreadable(str(exc)) from exc
+                    reader = xlsx.relation
+                    columns_read_as_text = xlsx.columns_read_as_text
+                safe_tmp_pq = str(tmp_pq).replace("'", "''")
+                con.execute(f"COPY (SELECT * FROM {reader}) TO '{safe_tmp_pq}' (FORMAT PARQUET)")
+                rows = con.execute(f"SELECT COUNT(*) FROM read_parquet('{safe_tmp_pq}')").fetchone()[0]
+            finally:
+                con.close()
 
-    table_registry_repo().register(
-        id=table_id,
-        name=table_id,
-        source_type="collection",
-        bucket=corpus_id,
-        source_table=table_id,
-        query_mode="local",
-        description=upload_description(base, label),
-        registered_by=registered_by,
-    )
+            if rows == 0:
+                raise EmptyExtraction(f"extraction produced empty table (0 rows) from {filename!r}")
+            held.enter_context(rebuild_mutex())
+            if _collection_is_deleted(corpus_id):
+                raise CollectionDeleted(f"collection_deleted: {corpus_id}")
+
+        size_bytes = parquet_path.stat().st_size
+        with edit_extract(out_dir / "extract.duckdb") as ec:
+            ec.execute(
+                """CREATE TABLE IF NOT EXISTS _meta (
+                    table_name VARCHAR NOT NULL, description VARCHAR, rows BIGINT,
+                    size_bytes BIGINT, extracted_at TIMESTAMP,
+                    query_mode VARCHAR DEFAULT 'local'
+                )"""
+            )
+            ec.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
+            ec.execute(
+                "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, 'local')",
+                [table_id, f"Uploaded file in collection {label}", rows, size_bytes, datetime.now(timezone.utc)],
+            )
+            safe_pq2 = str(parquet_path).replace("'", "''")
+            ec.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_pq2}')")
+
+        table_registry_repo().register(
+            id=table_id,
+            name=table_id,
+            source_type="collection",
+            bucket=corpus_id,
+            source_table=table_id,
+            query_mode="local",
+            description=upload_description(base, label),
+            registered_by=registered_by,
+        )
 
     # Refresh the master views so the table is immediately queryable. Best-effort:
     # the durable contract (parquet + extract.duckdb + registry row) is already
@@ -253,6 +263,11 @@ def ingest_tabular(
     ingested = IngestedTable(table_id)
     ingested.columns_read_as_text = columns_read_as_text
     return ingested
+
+
+def _collection_is_deleted(corpus_id: str) -> bool:
+    collection = file_corpora_repo().get(corpus_id, include_deleted=True)
+    return collection is not None and collection.get("deleted_at") is not None
 
 
 def _collection_name(corpus_id: str) -> str:

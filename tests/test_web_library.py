@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests._page_refusal import refused_with
+
 
 @pytest.fixture(autouse=True)
 def _rail_layout(monkeypatch):
@@ -21,16 +23,16 @@ def _create(seeded_app, name: str) -> dict:
 
 
 def test_library_detail_404_for_missing(seeded_app):
-    r = seeded_app["client"].get("/library/does-not-exist", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 404
+    assert (
+        refused_with(seeded_app["client"], "/library/does-not-exist", headers=_auth(seeded_app["admin_token"])) == 404
+    )
 
 
 def test_library_detail_404_for_non_member(seeded_app):
     c = seeded_app["client"]
     col = _create(seeded_app, "Private UI")
     # analyst1 has no grant — returns 404 (not 403) so existence isn't leaked.
-    r = c.get(f"/library/{col['slug']}", headers=_auth(seeded_app["analyst_token"]))
-    assert r.status_code == 404
+    assert refused_with(c, f"/library/{col['slug']}", headers=_auth(seeded_app["analyst_token"])) == 404
 
 
 # ── Stack pill: what a row says about how it got into the Stack ────────────
@@ -106,22 +108,6 @@ def _seed_app(seeded_app, slug: str, name: str, monkeypatch):
 # ---------------------------------------------------------------------------
 # Why the caller has a granted row
 # ---------------------------------------------------------------------------
-
-
-def test_the_definitions_glyph_is_in_both_sources():
-    """`kind_glyph` in macros/_catalog_card.html is the ORIGINAL and
-    static/js/kind_glyph.js is its transcription — the macro's own note says
-    adding a kind means adding it to both and nowhere else. The JS copy had
-    already fallen six kinds behind once, which is the failure that file
-    exists to prevent, so a new kind is pinned in both."""
-    from pathlib import Path
-
-    path = "M12 7.2C10.4 5.7 7.9 5.1 4 5.6v12.6c3.9-.5 6.4.1 8 1.6 1.6-1.5 4.1-2.1 8-1.6V5.6c-3.9-.5-6.4.1-8 1.6Z"
-    macro = Path("app/web/templates/macros/_catalog_card.html").read_text(encoding="utf-8")
-    js = Path("app/web/static/js/kind_glyph.js").read_text(encoding="utf-8")
-    assert "kind == 'definitions'" in macro
-    assert "definitions:" in js
-    assert path in macro and path in js, "the same drawing, not two drawings of the same idea"
 
 
 def test_a_saturated_glossary_count_is_not_stated_as_an_exact_total():

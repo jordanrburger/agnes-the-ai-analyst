@@ -18,6 +18,7 @@ from cli.commands.admin_conversations import app as admin_conversations_app
 from cli.commands.admin_data_app_files import admin_data_app_files_secret_app
 from cli.commands.admin_data_apps import admin_data_apps_app
 from cli.commands.admin_data_package import admin_data_package_app
+from cli.commands.admin_data_request import admin_data_request_app
 from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_directory import admin_directory_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
@@ -32,13 +33,13 @@ from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_marketplace import admin_marketplace_app
 from cli.commands.admin_mcp import mcp_app as admin_mcp_app
 from cli.commands.admin_memory_domain import admin_memory_domain_app
-from cli.commands.admin_data_request import admin_data_request_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
-from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_ops_export import admin_ops_export_app
+from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_product_events import admin_product_events_app
 from cli.commands.admin_push import admin_push_secret_app
+from cli.commands.admin_search import admin_search_key_app
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_session_analysis import session_analysis_app
@@ -49,6 +50,7 @@ from cli.commands.admin_sso import admin_sso_app
 from cli.commands.admin_store import admin_store_app
 from cli.commands.admin_super_admin import super_admin_app as admin_super_admin_app
 from cli.commands.admin_support import admin_support_secret_app
+from cli.commands.admin_teams import admin_teams_secret_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
 from cli.commands.admin_user_memory import admin_user_app
@@ -114,7 +116,7 @@ admin_app.add_typer(
 admin_app.add_typer(
     session_analysis_app,
     name="session-analysis",
-    help="Read and curate the Conversation Taxonomy.",
+    help="Check session analysis and curate the Conversation Taxonomy.",
     rich_help_panel=_SECTION_MONITORING,
 )
 admin_app.add_typer(admin_store_app, name="store", rich_help_panel=_SECTION_CONTENT)
@@ -253,6 +255,18 @@ admin_app.add_typer(
     admin_data_app_files_secret_app,
     name="data-app-files-secret",
     help="Set the object-store credentials for hosted app files.\n\nWrite-only; the values are kept in the server's vault.",
+    rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_search_key_app,
+    name="search-key",
+    help="Set the API key for the artifact search models.\n\nWrite-only; the value is kept in the server's vault.",
+    rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_teams_secret_app,
+    name="teams-secret",
+    help="Set the Microsoft Teams bot's app password.\n\nWrite-only; the value is kept in the server's vault.",
     rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(
@@ -467,14 +481,28 @@ def list_users(as_json: bool = typer.Option(False, "--json")):
 
 
 @admin_app.command("remove-user", rich_help_panel=_SECTION_USERS)
-def remove_user(user_ref: str = typer.Argument(..., help="User id or email")):
+def remove_user(
+    user_ref: str = typer.Argument(..., help="User id or email"),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="For a service account that manages Power BI sync groups: also delete those groups, "
+        "with their members and the table grants on them.",
+    ),
+):
     """Remove a user."""
-    resp = api_delete(f"/api/users/{_resolve_user_id(user_ref)}")
+    path = f"/api/users/{_resolve_user_id(user_ref)}"
+    resp = api_delete(path, params={"delete_sync_groups": "true"}) if force else api_delete(path)
     if resp.status_code == 204:
         typer.echo("User removed.")
-    else:
-        typer.echo(f"Failed: {resp.text}", err=True)
+        return
+    detail = error_detail_object(resp)
+    if isinstance(detail, dict) and detail.get("code") == "owns_sync_groups":
+        typer.echo(f"Not removed: {detail.get('message')}", err=True)
+        typer.echo("Run again with --force to delete the account and its groups.", err=True)
         raise typer.Exit(1)
+    typer.echo(f"Failed: {resp.text}", err=True)
+    raise typer.Exit(1)
 
 
 _TABLE_ENFORCEMENT_MODES = ("inherit", "service", "passthrough")
@@ -1151,6 +1179,16 @@ def update_table(
         "--policy-note",
         help="Why this access policy exists. Required whenever --policy sets a non-empty body.",
     ),
+    require_identity: str = typer.Option(
+        None,
+        "--require-identity",
+        help=(
+            "Linked identity the access policy requires of every non-admin reader, as "
+            "`entra_oidc:<Entra tenant GUID>`; a reader whose account is not linked to that tenant "
+            "gets 403 with the fix to sign in with SSO. `--require-identity=` (empty) clears it. "
+            "Needs a policy on the table and the synced_row_rules switch."
+        ),
+    ),
     policy_mapping: bool | None = typer.Option(
         None,
         "--policy-mapping/--no-policy-mapping",
@@ -1266,6 +1304,8 @@ def update_table(
             raise typer.Exit(2)
     if policy_note is not None:
         payload["access_policy_note"] = policy_note
+    if require_identity is not None:
+        payload["access_policy_required_identity"] = require_identity or None
     if policy_mapping is not None:
         payload["policy_mapping"] = policy_mapping
     if connection_id is not None:
@@ -1371,6 +1411,7 @@ def table_policy_show(
                     "access_policy_note": row.get("access_policy_note"),
                     "access_policy_updated_at": row.get("access_policy_updated_at"),
                     "access_policy_updated_by": row.get("access_policy_updated_by"),
+                    "access_policy_required_identity": row.get("access_policy_required_identity"),
                     "policy_mapping": bool(row.get("policy_mapping")),
                     "policy_mapping_status": mapping_status,
                 },
@@ -1390,6 +1431,7 @@ def table_policy_show(
     typer.echo(f"  updated_by:     {row.get('access_policy_updated_by') or ''}")
     typer.echo(f"  updated_at:     {row.get('access_policy_updated_at') or ''}")
     typer.echo(f"  policy_mapping: {bool(row.get('policy_mapping'))}")
+    typer.echo(f"  requires:       {row.get('access_policy_required_identity') or 'any caller'}")
     if mapping_status:
         typer.echo("  mapping status:")
         for entry in mapping_status:
@@ -1789,11 +1831,61 @@ def set_role(
 
 
 @admin_app.command("deactivate", rich_help_panel=_SECTION_USERS)
-def deactivate(user_ref: str = typer.Argument(..., help="User id or email")):
-    """Deactivate a user (blocks login, existing tokens also rejected)."""
+def deactivate(
+    user_ref: str = typer.Argument(..., help="User id or email"),
+    reassign_artifacts_to: str | None = typer.Option(
+        None,
+        "--reassign-artifacts-to",
+        help="After deactivating, move the Artifacts this person owns to this active user (id or email).",
+    ),
+):
+    """Deactivate a user (blocks login, existing tokens also rejected).
+
+    Prints how many Artifacts the person still owns. With --reassign-artifacts-to
+    the new owner is checked first (nobody is deactivated when it is unknown or
+    inactive) and the Artifacts are then moved; exits 1 when the move is incomplete.
+    """
+    from cli.commands.admin_artifacts import print_reassign_summary, reassign_artifacts, resolve_user_id
+
     uid = _resolve_user_id(user_ref)
+    target_id: str | None = None
+    if reassign_artifacts_to:
+        target_id = resolve_user_id(reassign_artifacts_to)
+        if target_id == uid:
+            typer.echo("Error: the new owner is the person being deactivated.", err=True)
+            raise typer.Exit(1)
+        check = api_get(f"/api/users/{target_id}")
+        if check.status_code != 200:
+            typer.echo(f"Error: cannot use {reassign_artifacts_to} as the new owner: {error_detail(check)}", err=True)
+            raise typer.Exit(1)
+        target = check.json()
+        if not target.get("active", True) or target.get("deactivated_at"):
+            typer.echo(f"Error: {reassign_artifacts_to} is not an active account; nobody was deactivated.", err=True)
+            raise typer.Exit(1)
     resp = api_post(f"/api/users/{uid}/deactivate")
     _print_user_result(resp, f"Deactivated {user_ref}")
+    count_resp = api_get(f"/api/admin/artifacts/owned-by/{uid}", params={"limit": 1})
+    if count_resp.status_code != 200:
+        typer.echo("Could not check which Artifacts this person owns.", err=True)
+        raise typer.Exit(1 if target_id else 0)
+    owned = int(count_resp.json().get("artifact_count", 0))
+    if owned == 0:
+        return
+    if target_id is None:
+        typer.echo(
+            f"{user_ref} still owns {owned} Artifact(s). Move them with: "
+            f"agnes admin artifacts reassign --from {user_ref} --to <new owner>"
+        )
+        return
+    typer.echo(f"Reassigning {owned} Artifact(s) to {reassign_artifacts_to} ...")
+    summary = reassign_artifacts(uid, target_id, None)
+    if not print_reassign_summary(summary):
+        typer.echo(
+            f"The reassignment is incomplete; {user_ref} is deactivated. Retry with: "
+            f"agnes admin artifacts reassign --from {user_ref} --to {reassign_artifacts_to}",
+            err=True,
+        )
+        raise typer.Exit(1)
 
 
 @admin_app.command("activate", rich_help_panel=_SECTION_USERS)
@@ -2647,10 +2739,10 @@ def break_glass_grant_super_admin(
     instance.yaml. The membership is recorded with source='cli_break_glass' and takes effect while super
     admin mode is on (access.super_admin_enabled with at least one address in access.super_admins).
     """
+    require_local_state()
     from app.auth.super_admin import SuperAdminGroupUnavailable, add_super_admin_member
     from src.db import SYSTEM_SUPER_ADMIN_GROUP
 
-    require_local_state()
     if not yes and not typer.confirm(f"Make {email!r} a super admin (break-glass)?", default=False):
         typer.echo("Aborted.")
         raise typer.Exit(1)

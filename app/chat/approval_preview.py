@@ -178,9 +178,9 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
     ),
 }
 GENERIC_ARGUMENTS: dict[str, frozenset[str]] = {
-    "comment": frozenset({"mentions"}),
+    "comment": frozenset({"mentions", "page_id"}),
     "reply": frozenset({"mentions"}),
-    "version": frozenset(),
+    "version": frozenset({"properties"}),
 }
 
 #: MCP server segments, per provider — pinned equal to the grants module's
@@ -749,7 +749,12 @@ def _reply_refusals(body: Any) -> list[str]:
 
 
 def _version_dry_run(
-    payload: dict, *, remote_allowed: bool, latest_version: int | None, viewer: str | None = None
+    payload: dict,
+    *,
+    remote_allowed: bool,
+    latest_version: int | None,
+    viewer: str | None = None,
+    artifact_id: str | None = None,
 ) -> tuple[dict | None, list[str]]:
     """``(normalised input as the write stores it, refusals)`` for ``POST
     …/versions``: the route's request model first, then the service's own
@@ -757,6 +762,7 @@ def _version_dry_run(
     the content's shape, the summary / keyword normalisers and the FULL
     live-data bundle validation)."""
     from app.api.artifacts import VersionSubmit
+    from src.artifacts import asset_refs
     from src.artifacts.service import ArtifactsService, RefChange
 
     out = _model_refusals(VersionSubmit, payload, "the version")
@@ -769,6 +775,7 @@ def _version_dry_run(
         note=payload.get("note"),
         summary=payload.get("summary"),
         keywords=payload.get("keywords"),
+        properties=payload.get("properties"),
         content=content,
         queries=payload.get("queries"),
         actions=payload.get("actions"),
@@ -782,6 +789,7 @@ def _version_dry_run(
         content_system_ref=payload.get("content_system"),
         content_system_viewer=viewer,
         writing_style_ref=payload.get("writing_style"),
+        media=asset_refs.media_lookup(artifact_id),
     )
     return (checked if isinstance(checked, dict) else None), list(dict.fromkeys(out))
 
@@ -1101,7 +1109,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             full["content_system"] = None
         if args.get("clear_writing_style") is True:
             full["writing_style"] = None
-        _artifact_summary_payload(full, args.get("summary"), args.get("keywords"))
+        _artifact_summary_payload(full, args.get("summary"), args.get("keywords"), args.get("properties"))
         preview["require_head"] = args.get("require_head") is not False
         full["require_head"] = preview["require_head"]
         # `require_head` is checked against the service's own newest
@@ -1113,6 +1121,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             remote_allowed=bool(artifact.get("remote_allowed")) if artifact else False,
             latest_version=_latest_version(artifact) if preview["require_head"] and not base_refusals else None,
             viewer=_viewer(user),
+            artifact_id=str(artifact["id"]) if artifact else None,
         )
         preview["refusals"] = list(dict.fromkeys(base_refusals + preview["refusals"]))
         head_row = _head_version_row(str(artifact["id"]), head) if artifact else None

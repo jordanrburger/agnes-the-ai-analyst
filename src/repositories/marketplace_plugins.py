@@ -382,10 +382,10 @@ class MarketplacePluginsRepository:
                         now,
                     ],
                 )
-            self.conn.execute("COMMIT")
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
+        self.conn.execute("COMMIT")
         return sum(1 for p in plugins_list if (p.get("name") or "").strip())
 
     def clear_for_marketplace(self, marketplace_id: str) -> None:

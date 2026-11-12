@@ -28,6 +28,8 @@ export const SURFACE_SUBTITLES: Record<Surface, string> = {
   plugins: 'Skills, plugins and the tools your agents connect to.',
 }
 
+export const SLIM_LIBRARY_SUBTITLE = 'Data and files your agents can use.'
+
 export const ALL_LABEL = 'All'
 
 const fieldKey = (fields: string[] | null) => (fields === null ? null : [...fields].sort())

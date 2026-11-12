@@ -4,6 +4,7 @@ import re
 
 import pytest
 
+from app.auth.agent_management import require_agent_creator
 from app.auth.dependencies import require_session_token
 from cli.main import app
 from tests._cli import CliRunner
@@ -13,7 +14,6 @@ runner = CliRunner()
 NOTE = "Needs an interactive (web) sign-in; the server refuses personal access tokens."
 
 SESSION_ONLY = [
-    (("agent", "create"), "POST", "/api/v1/agents"),
     (("agent", "delete"), "DELETE", "/api/v1/agents/{agent_id}"),
     (("agent", "scope", "set"), "PUT", "/api/v1/agents/{agent_id}/scope"),
     (("agent", "token"), "POST", "/api/v1/agents/{agent_id}/tokens"),
@@ -74,6 +74,12 @@ PAT_CAPABLE = [
 ]
 
 
+SWITCH_GATED = [
+    (("agent", "create"), "POST", "/api/v1/agents"),
+    (("agent", "duplicate"), "POST", "/api/v1/agents/{agent_id}/duplicate"),
+]
+
+
 def _help(path: tuple[str, ...]) -> str:
     result = runner.invoke(app, [*path, "--help"], env={"COLUMNS": "200", "NO_COLOR": "1"})
     assert result.exit_code == 0, result.output
@@ -114,3 +120,11 @@ def test_pat_capable_command_help_does_not_claim_web_sign_in(command, method, pa
 )
 def test_label_matches_the_server_dependency(shared_app, command, method, path):
     assert _requires_session(_route(shared_app, method, path).dependant) is ((command, method, path) in SESSION_ONLY)
+
+
+@pytest.mark.parametrize(
+    ("command", "method", "path"), SWITCH_GATED, ids=lambda v: " ".join(v) if isinstance(v, tuple) else None
+)
+def test_switch_gated_command_is_gated_by_the_creator_dependency(shared_app, command, method, path):
+    assert NOTE not in _help(command)
+    assert any(sub.call is require_agent_creator for sub in _route(shared_app, method, path).dependant.dependencies)

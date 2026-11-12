@@ -74,7 +74,9 @@ describe('MentionPanel', () => {
   it('opens the document in a new tab and marks the item read', async () => {
     stubApi({ [`GET ${THREAD_PATH}`]: () => json(THREAD) })
     const onMarkRead = renderPanel()
-    const link = await screen.findByRole('link', { name: 'Open in document' })
+    const link = await screen.findByRole('link', {
+      name: /^Open in document\s?\(opens in a new tab\)$/,
+    })
     expect(link).toHaveAttribute(
       'href',
       'https://reader.example.com/p/sh_9f2/review#rv-thread-th_41',
@@ -89,7 +91,9 @@ describe('MentionPanel', () => {
     stubApi({ [`GET ${THREAD_PATH}`]: () => json(THREAD) })
     renderPanel(vi.fn(), null)
     await screen.findByRole('heading', { name: 'Q3 revenue plan' })
-    expect(screen.queryByRole('link', { name: 'Open in document' })).toBeNull()
+    expect(
+      screen.queryByRole('link', { name: /^Open in document\s?\(opens in a new tab\)$/ }),
+    ).toBeNull()
   })
 
   it.each([403, 404])('falls back to the lost-access message on %i', async (status) => {

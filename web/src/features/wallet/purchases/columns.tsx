@@ -59,7 +59,7 @@ function Settlement({ purchase }: { purchase: FinancePurchase }) {
   const label = shortHash(purchase.tx_hash)
   if (!href) return <code title={purchase.tx_hash}>{label}</code>
   return (
-    <AppLink href={href} target="_blank" rel="noopener noreferrer" title={purchase.tx_hash}>
+    <AppLink href={href} external title={purchase.tx_hash}>
       {label}
     </AppLink>
   )

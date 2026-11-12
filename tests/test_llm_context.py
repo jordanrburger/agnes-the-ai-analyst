@@ -71,6 +71,7 @@ def test_workload_vocabulary_is_the_spec_list():
     assert WORKLOADS == frozenset(
         {
             "chat",
+            "chat_channels",
             "agent_api",
             "agent_review",
             "builder",

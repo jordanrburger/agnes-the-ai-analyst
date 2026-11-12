@@ -9,7 +9,7 @@ unreachable, full stop.
 
 So the guard is re-aimed at the thing itself. It reads the user-facing,
 template-rendering routes out of ``app/web/router.py`` and requires each to be
-reachable, where reachable means a literal href in ``_app_rail.html`` OR in
+reachable, where reachable means a literal href in the React rail OR in
 ``library.html`` (the Library is a rail destination and its "+ Add" menu is the
 rail's designated home for browse/install paths) OR the global search box —
 restored to the rail in the same wave — OR an explicit entry in one of the two
@@ -33,7 +33,16 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-RAIL = Path("app/web/templates/_app_rail.html")
+RAIL_SOURCES = (
+    *sorted(p for p in Path("web/src/chrome").rglob("*.tsx") if ".test." not in p.name),
+    Path("app/web/rail_model.py"),
+)
+OVERLAYS = Path("app/web/templates/_app_rail_overlays.html")
+
+
+def _rail_text() -> str:
+    return "\n".join(p.read_text(encoding="utf-8") for p in RAIL_SOURCES)
+
 ROUTER = Path("app/web/server_routes.py")
 
 #: Pages the chrome reaches through a RESOLVER rather than a literal href, so
@@ -149,14 +158,15 @@ def _reachable_links() -> set[str]:
     The chrome doors first — these are what a caller has without already being
     somewhere:
 
-    * ``_app_rail.html`` — the rail's own rows and account menu;
+    * the React rail (``web/src/chrome``, ``rail_model.py``) — its rows and account menu;
     * ``admin_nav.py`` — the admin sidebar's inventory, which carries a few
       non-``/admin/*`` rows (the API-docs group).
     """
-    rail = RAIL.read_text()
+    rail = _rail_text()
     links = set(_hrefs(rail))
-    links |= {h.split("?", 1)[0].split("#", 1)[0] for h in re.findall(r"'href':\s*'(/[^']*)'", rail)}
-    links |= {h.split("?", 1)[0].split("#", 1)[0] for h in re.findall(r"_sp\([^\n]*?,\s*'(/[^']*)'", rail)}
+    links |= {h.split("?", 1)[0].split("#", 1)[0] for h in re.findall(r"""['"]?href['"]?:\s*['"](/[^'"]*)['"]""", rail)}
+    overlays = OVERLAYS.read_text(encoding="utf-8")
+    links |= {h.split("?", 1)[0].split("#", 1)[0] for h in re.findall(r"_sp\([^\n]*?,\s*'(/[^']*)'", overlays)}
 
     from app.web.admin_nav import ADMIN_NAV_DOCS, ADMIN_NAV_SECTIONS, _section_entries
 
@@ -269,7 +279,7 @@ def test_a_retired_browse_page_is_folded_not_stranded(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
     resp = c.get("/marketplace", headers=headers, follow_redirects=False)
     assert resp.status_code == 200, "/marketplace must render, not redirect, once the switch is on"
-    assert 'href="/marketplace"' in RAIL.read_text(), "/marketplace needs a rail row once it is a real page"
+    assert 'href="/marketplace"' in _rail_text(), "/marketplace needs a rail row once it is a real page"
     resp = c.get("/catalog", headers=headers, follow_redirects=False)
     assert resp.status_code == 302, "/catalog must still fold — into Data packages, not render itself"
     assert resp.headers["location"] == "/data-packages"
@@ -283,10 +293,10 @@ RAIL_DESTINATIONS = ("/chat", "/chats", "/library", "/agents", "/admin")
 
 
 def test_rail_carries_its_core_destinations():
-    rail = RAIL.read_text()
-    missing = [h for h in RAIL_DESTINATIONS if f'href="{h}"' not in rail]
+    rail = _rail_text()
+    missing = [h for h in RAIL_DESTINATIONS if f'href="{h}"' not in rail and f"href: '{h}'" not in rail]
     assert not missing, (
-        f"_app_rail.html no longer links {missing}. These are the rail's own rows — "
+        f"the React rail no longer links {missing}. These are the rail's own rows — "
         "losing one leaves the surface reachable only from page bodies, which is how "
         "the first rail generation stranded five destinations."
     )
@@ -294,10 +304,10 @@ def test_rail_carries_its_core_destinations():
 
 def test_global_search_is_a_reachability_path():
     """Search is the catch-all door the rail deliberately leans on — the IA
-    note in _app_rail.html cites it when explaining why a surface can lose its
+    note in the rail cites it when explaining why a surface can lose its
     row. It only counts while the box is actually there (it was missing for
     the whole first rail generation, which is what made those five pages
     unreachable rather than merely unlisted)."""
-    rail = RAIL.with_name("_app_rail_overlays.html").read_text()
+    rail = OVERLAYS.read_text()
     assert 'id="global-search"' in rail
     assert 'id="globalSearchResults"' in rail

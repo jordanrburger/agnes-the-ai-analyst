@@ -161,7 +161,7 @@ function settlementSection(p: PurchaseDetail): DetailSection {
             value: (
               <span className="tw:inline-flex tw:items-center tw:gap-2">
                 {href ? (
-                  <AppLink href={href} target="_blank" rel="noopener noreferrer">
+                  <AppLink href={href} external>
                     {shortHash(s.tx_hash)}
                   </AppLink>
                 ) : (

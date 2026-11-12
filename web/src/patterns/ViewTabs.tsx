@@ -62,7 +62,7 @@ function ChangedDot({ name }: { name: string }) {
       role="img"
       aria-label={`${name} has unsaved changes`}
       className="tw:inline-block tw:size-1.5 tw:shrink-0 tw:rounded-full"
-      style={{ background: 'var(--ds-primary)' }}
+      style={{ background: 'var(--ds-accent)' }}
     />
   )
 }
@@ -392,7 +392,7 @@ function ViewTabsBody({
                     ? `More views (${menuCount}), including the open view ${activeSaved.label}`
                     : `More views (${menuCount})`
                 }
-                style={activeInMore ? { color: 'var(--ds-primary)' } : undefined}
+                style={activeInMore ? { color: 'var(--ds-accent-text)' } : undefined}
               >
                 {activeInMore && <Layers aria-hidden size={14} />}
                 {inline.length > 0 || shownBuiltins.length > 0

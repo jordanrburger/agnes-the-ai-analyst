@@ -75,8 +75,7 @@ new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
 
 `agnes auth login --password` signs in with your email and password in the
 terminal instead. It saves a personal access token named after this machine
-that expires in 30 days and appears under **Personal access tokens** in [API
-settings](/settings/api); `agnes auth logout` revokes it. As after a browser
+that expires in 30 days and appears under **Personal access tokens** in [API & CLI](/settings/api); `agnes auth logout` revokes it. As after a browser
 sign-in, create further tokens on that page, not with `agnes auth token
 create`. A wrong address, a wrong password and an account without a password
 all fail with the same message; an account that signs in with Google, SSO or a

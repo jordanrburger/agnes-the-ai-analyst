@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from src.repositories.artifact_access_ends_pg import group_live, user_live
 from src.workflows import consents as consent_rules
 from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
@@ -110,7 +111,7 @@ class _Gate:
 
 
 def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
     from src.repositories import (
         workflow_activations_repo,
         workflow_authority_repo,
@@ -118,7 +119,7 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
         workflows_repo,
     )
 
-    if not get_agent_workflows_enabled():
+    if not get_agent_workflows_works():
         return deny("feature_disabled", "workflows are turned off")
     run = workflow_runs_repo().get(op.run_id)
     if run is None:
@@ -568,12 +569,13 @@ def claim_check(conn: Any, inv: Any) -> None:
             for artifact in view.step_destinations(definition, step, name) or ():
                 manages = conn.execute(
                     text(
-                        "SELECT EXISTS (SELECT 1 FROM artifacts WHERE id = :a AND owner_user_id = :u) "
-                        "OR EXISTS (SELECT 1 FROM artifacts t WHERE t.id = :a AND t.status <> 'trashed' AND ("
+                        "SELECT EXISTS (SELECT 1 FROM artifacts WHERE id = :a AND owner_user_id = :u AND import_state IS NULL) "
+                        "OR EXISTS (SELECT 1 FROM artifacts t WHERE t.id = :a AND t.status <> 'trashed' AND t.import_state IS NULL AND ("
                         "EXISTS (SELECT 1 FROM artifact_user_grants x WHERE x.artifact_id = t.id AND x.user_id = :u "
-                        "AND x.level = 'manage') OR EXISTS (SELECT 1 FROM artifact_grants g JOIN user_group_members m "
+                        f"AND x.level = 'manage' AND {user_live('x.artifact_id', 'x.user_id')}) "
+                        "OR EXISTS (SELECT 1 FROM artifact_grants g JOIN user_group_members m "
                         "ON m.group_id = g.group_id WHERE g.artifact_id = t.id AND m.user_id = :u "
-                        "AND g.level = 'manage')))"
+                        f"AND g.level = 'manage' AND {group_live('g.artifact_id', 'g.group_id')})))"
                     ),
                     {"a": artifact, "u": head["owner_user_id"]},
                 ).scalar()

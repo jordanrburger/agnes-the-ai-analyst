@@ -9,6 +9,7 @@ export interface ProposalQuickActionsProps {
   onApprove: (proposal: ProposalSummary) => void
   onReject: (proposal: ProposalSummary) => void
   statusShown?: boolean
+  holdApprove?: boolean
 }
 
 export function ProposalQuickActions({
@@ -17,6 +18,7 @@ export function ProposalQuickActions({
   onApprove,
   onReject,
   statusShown = false,
+  holdApprove = false,
 }: ProposalQuickActionsProps) {
   const title = proposalTitle(proposal, statusShown)
   if (!proposal.can_decide && statusShown) return null
@@ -28,7 +30,7 @@ export function ProposalQuickActions({
     )
   return (
     <>
-      {proposal.target_kind !== 'skill' && (
+      {proposal.target_kind !== 'skill' && !holdApprove && (
         <Button
           type="button"
           size="small"

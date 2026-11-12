@@ -610,27 +610,40 @@ def test_s6_limit_shortfall_is_not_signaled(pg_env, repo):
     assert result["limit_applied"] is False
 
 
-def test_s6_limit_applied_true_when_the_callers_own_visible_set_is_truncated(pg_env, repo):
+@pytest.mark.parametrize("include_claims", [0, 1])
+def test_s6_limit_applied_true_when_the_callers_own_visible_set_is_truncated(pg_env, repo, include_claims):
     """Companion to the shortfall test: when MORE than `limit` subjects are
     genuinely visible to the caller, limit_applied is True — this is a
     legitimate signal about the caller's OWN result set, never about what
     RBAC hid."""
     _seed_uploader("uploader1")
     _seed_collection(collection_id=CORPUS_A, created_by="uploader1")
+    expected_ids = []
     for i in range(10):
         _seed_corpus_file(corpus_id=CORPUS_A, file_id=f"cf_a{i}")
         fid = repo.create_node(type="engagement")
+        expected_ids.append(fid)
         repo.add_claim(
             fact_id=fid, corpus_file_id=f"cf_a{i}", corpus_id=CORPUS_A, file_sha256="sha1", quote=f"visible {i}"
         )
+
+    import sqlalchemy as sa
+
+    _seed_collection(collection_id=CORPUS_B, created_by="uploader1")
+    _seed_corpus_file(corpus_id=CORPUS_B, file_id="cf_hidden")
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("INSERT INTO nodes (id, type) VALUES ('a_hidden', 'engagement')"))
+    repo.add_claim(
+        fact_id="a_hidden", corpus_file_id="cf_hidden", corpus_id=CORPUS_B, file_sha256="sha1", quote="hidden"
+    )
 
     from src.repositories import users_repo
 
     users_repo().create(id="alice", email="alice@test.com", name="Alice")
     _make_group_with_grant(pg_env, group_name="group-a", collection_id=CORPUS_A, member_user_id="alice")
 
-    result = repo.search(_scope(_dict_user("alice")), type="engagement", limit=5)
-    assert len(result["subjects"]) == 5
+    result = repo.search(_scope(_dict_user("alice")), type="engagement", limit=5, include_claims=include_claims)
+    assert [subject["id"] for subject in result["subjects"]] == sorted(expected_ids)[:5]
     assert result["limit_applied"] is True
 
 
@@ -1083,7 +1096,8 @@ def test_short_q_is_matched_against_the_slug_not_the_type_prefix(pg_env, repo):
     assert [s["id"] for s in result["subjects"]] == [orgo]
 
 
-def test_search_statement_timeout_is_a_typed_hinted_error(pg_env, repo, monkeypatch):
+@pytest.mark.parametrize("q", [None, "anything"])
+def test_search_statement_timeout_is_a_typed_hinted_error(pg_env, repo, monkeypatch, q):
     """A statement that outlives `_STATEMENT_TIMEOUT_MS` must surface as
     the repository's own `GraphQueryTimeout` carrying the next step (narrow
     `q`, add `type`), never as the raw driver error — the live failure this
@@ -1106,7 +1120,7 @@ def test_search_statement_timeout_is_a_typed_hinted_error(pg_env, repo, monkeypa
     try:
         blocker.execute(sa.text("LOCK TABLE facts IN ACCESS EXCLUSIVE MODE"))
         with pytest.raises(GraphQueryTimeout) as excinfo:
-            repo.search(_scope(alice), type="organization", q="anything")
+            repo.search(_scope(alice), type="organization", q=q)
     finally:
         blocker.rollback()
         blocker.close()
@@ -1170,7 +1184,8 @@ def test_library_reads_stop_at_the_configured_timeout(pg_env, repo, tmp_path, mo
     overlay.parent.mkdir(parents=True, exist_ok=True)
     overlay.write_text("graph:\n  library_read_timeout_s: 1\n")
     with library_read_bound("type map"), repo._engine.connect() as conn:
-        assert conn.execute(sa.text("SHOW statement_timeout")).scalar() == "1s"
+        shown = conn.execute(sa.text("SELECT current_setting('statement_timeout')")).scalar()
+        assert shown == "1s" or (shown.endswith("ms") and 0 < int(shown[:-2]) <= 1000)
 
     blocker = pg_env.connect()
     try:

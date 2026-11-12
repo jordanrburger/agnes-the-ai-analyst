@@ -314,6 +314,22 @@ def test_a_refused_thread_wait_leaves_no_watch_that_could_resume_the_task(world)
             {"s": topic_id},
         )
 
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_channel_threads SET member_session_user_id = 'owner1' WHERE id = :t"),
+            {"t": asked["thread_id"]},
+        )
+    with pytest.raises(TaskRefusal) as private:
+        service.thread_wait(
+            session_id=topic_id, caller_user_id=ASKER_ID, thread_id=asked["thread_id"], until="2d", note="Waiting."
+        )
+    assert (private.value.status, private.value.code) == (404, "thread_not_found")
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_channel_threads SET member_session_user_id = NULL WHERE id = :t"),
+            {"t": asked["thread_id"]},
+        )
+
     with pytest.raises(TaskRefusal) as refused:
         service.thread_wait(
             session_id=topic_id, caller_user_id=ASKER_ID, thread_id=asked["thread_id"], until="2d", note="Waiting."

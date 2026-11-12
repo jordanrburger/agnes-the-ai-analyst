@@ -13,6 +13,8 @@ and its content can be read back.
 - `artifact-pages` publishes independent page revisions, reads history and restores a trashed page.
 - `artifact-spaces` organizes independent artifacts without changing source access.
 - `artifact-agent-content` explicitly delegates content editing while preserving ordinary read access and owner-only sharing.
+- `artifact-settings` configures reader tools inline, preserves unsaved changes and keeps Final artifacts editable.
+- `artifact-sharing` stages audience, people and group roles inline, preserves existing access when adding a recipient, and distinguishes saved access from proposed changes.
 
 ## How to get to it (user POV)
 
@@ -57,6 +59,8 @@ Preconditions:
   `.../artifacts/<id>/v1/source.md`.
 
 Knowledge spaces preconditions:
+
+- **Sharing draft.** Enable `features.artifact_settings_redesign` in the isolated instance configuration. Open the artifact detail and its Sharing section. Add an existing test account, check that the selected audience stays unchanged, then choose Save sharing. Read back `GET /api/sharing/artifact/<id>` and `GET /api/artifacts/<id>` independently: the new direct role exists, other grants and the audience are unchanged. Stage another role or audience change, then Cancel: the saved summary remains the same and Save sharing is disabled. Check that copying a link during pending edits reports the saved audience. Explicitly switch the audience and verify both the form and a second read-only view after saving. Run the permission check as a non-owner: the sharing editor is unavailable and the sharing write endpoint refuses the mutation.
 
 - Enable `features.artifact_knowledge_spaces` through the server-config UI
   or `POST /api/admin/server-config` with
@@ -124,6 +128,13 @@ Knowledge spaces preconditions:
   refused. `cli artifact agent-access revoke <id> <agent-id>` and list again;
   the grant is gone and subsequent content publishing is refused. Verify
   the MCP mirrors with the same owner and restricted credentials separately.
+
+- With `features.artifact_settings_redesign` enabled, open an artifact and inspect **Overview**, **Connections** and **Settings**. Existing version, decision, comment, Page, Space, data, webhook, private-label and watch controls retain their original API paths and permissions.
+- In **Settings → Reader experience**, change the opening mode or one of the eight menu shortcuts. Switch to Overview and back: the unfinished edit remains. Save, reload, then read the artifact through CLI/REST to confirm the saved value. Turn the whole menu off and on and verify individual shortcuts are preserved. Cancel a later edit and verify the last saved values remain.
+- Follow **Manage sharing** from Overview, switch away while its hash remains in the URL, and follow it again. Settings and Sharing must open. Check the nested access-request and transfer anchors, plus `#pd-tags` opening the private sidebar disclosure. Collapse and Expand all affect only the active view.
+- In **Publication & review**, change Draft/Final through the phase field and Save publication settings. Check default/off/custom reminders and an admin-enforced lead time. Change validity, save, reload and read back. Final remains editable: publish an update and confirm Final stays set. A Reader cannot change the phase or open a working copy.
+- Check desktop, 768 px and dark theme. The saved right column must show audience, permitted named recipients, owner, role, data context and published content/design systems. Unfinished settings never appear as saved context.
+- A Final Space can add members while retaining independent member access. The opt-in **Marked as final** webhook identifies the current published version. Keep custom receiver headers separate from HMAC verification; do not send a verification delivery to an unrelated receiver.
 
 ## Gotchas
 

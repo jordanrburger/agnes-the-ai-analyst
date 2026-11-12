@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Optional, List, Dict, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import duckdb
 
@@ -583,6 +583,17 @@ class TableRegistryRepository:
             )
         _invalidate_remote_attach_cache()
         return ids
+
+    def reassign_collection_tables(self, table_ids: List[str], from_corpus_id: str, to_corpus_id: str) -> List[str]:
+        if not table_ids:
+            return []
+        where = f"source_type = 'collection' AND bucket = ? AND id IN ({','.join('?' for _ in table_ids)})"
+        params = [from_corpus_id, *table_ids]
+        matching = [r[0] for r in self.conn.execute(f"SELECT id FROM table_registry WHERE {where}", params).fetchall()]
+        self.conn.execute(f"UPDATE table_registry SET bucket = ? WHERE {where}", [to_corpus_id, *params])
+        if matching:
+            _invalidate_remote_attach_cache()
+        return matching
 
     def set_description(self, table_id: str, description: str) -> None:
         """Set only the ``description`` column, leaving every other field

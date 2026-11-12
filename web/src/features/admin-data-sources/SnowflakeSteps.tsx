@@ -22,6 +22,7 @@ import {
   type SfRow,
 } from './snowflake'
 import type { SourceConnection, SourceTablesListing } from './types'
+import { humanError } from '../../api/errorMessages'
 
 const PASSPHRASE_WORDS: Record<string, string> = {
   set: 'Set',
@@ -321,7 +322,7 @@ export function SnowflakeTablesBody({
         <StateView state="loading" message="Listing tables in the configured Snowflake account…" />
       ) : listing.error ? (
         <Note tone="danger" heading="Could not list the Snowflake tables">
-          {`${listing.error.message} Go Back to fix the connection, or name the tables by hand below.`}
+          {`${humanError(listing.error)} Go Back to fix the connection, or name the tables by hand below.`}
         </Note>
       ) : empty ? (
         <StateView

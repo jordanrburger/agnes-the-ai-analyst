@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _check_suggest_rate, _service, _translate
 from app.artifacts.access import human_id, require_artifact_level, require_artifacts_enabled
-from app.instance_config import artifacts_config
+from app import instance_config
 from src.artifacts.decisions import MAX_DECIDED_BY_CHARS, MAX_DECISION_TEXT_CHARS, MAX_DECISION_TITLE_CHARS
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
@@ -30,6 +30,10 @@ class DecisionCreate(BaseModel):
         default=None, max_length=MAX_DECIDED_BY_CHARS, description='Who decided, as text, e.g. "CEO".'
     )
     decided_at: str | None = Field(default=None, description="ISO 8601 date or timestamp; now when omitted.")
+    page_id: str | None = Field(
+        default=None,
+        description="The page it is about: 'home' or a page id. With a version and no page it is the home page; with neither it stays about the whole artifact.",
+    )
     version_number: int | None = Field(default=None, ge=1, description="The version this decision belongs to.")
     source_thread_ids: list[str] = Field(default_factory=list, description="Comment threads it came from.")
     supersedes_id: str | None = Field(default=None, description="The accepted decision this one replaces.")
@@ -43,6 +47,7 @@ class DecisionUpdate(BaseModel):
     decided_by_user_id: str | None = None
     decided_by_name: str | None = Field(default=None, max_length=MAX_DECIDED_BY_CHARS)
     decided_at: str | None = None
+    page_id: str | None = None
     version_number: int | None = Field(default=None, ge=1)
     source_thread_ids: list[str] | None = None
     supersedes_id: str | None = None
@@ -67,6 +72,8 @@ class DecisionOut(BaseModel):
     decided_by_user_id: str | None = None
     decided_by_name: str | None = None
     decided_at: datetime
+    page_id: str | None = None
+    page_canonical_id: str | None = None
     version_number: int | None = None
     supersedes_id: str | None = None
     superseded_by_id: str | None = None
@@ -76,6 +83,10 @@ class DecisionOut(BaseModel):
     source_threads: list[DecisionSource]
     created_at: datetime
     updated_at: datetime
+    imported_author_name: str | None = None
+    imported_created_at: datetime | None = None
+    imported_original_id: str | None = None
+    imported_recorder_name: str | None = None
 
 
 class DecisionsResponse(BaseModel):
@@ -192,7 +203,7 @@ def suggest_decisions(number: int, ctx: Any = Depends(_require_read), svc: Any =
 
     user, pub, level = ctx
     actor = _actor(user, level=level)
-    config = artifacts_config()
+    config = instance_config.artifacts_config()
     try:
         svc.decisions.require_editor(actor, pub["id"])
         _check_suggest_rate(str(actor["id"]), config["summaries_suggest_per_minute"])

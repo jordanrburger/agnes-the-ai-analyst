@@ -160,6 +160,11 @@ def setup(
         None, "--token-file", exists=True, dir_okay=False, help="File holding the Storage token."
     ),
     interval_hours: int | None = typer.Option(None, "--interval-hours", min=1, max=168),
+    product_events: bool = typer.Option(
+        False,
+        "--product-events",
+        help="Also turn product events on, delivered to the table agnes_event, unless product_events.enabled was set.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Configure the ops export by hand on this instance.
@@ -175,6 +180,8 @@ def setup(
     payload: dict = {"endpoint": endpoint, "bucket": bucket, "instance_slug": instance_slug, "project_id": project_id}
     if interval_hours is not None:
         payload["interval_hours"] = interval_hours
+    if product_events:
+        payload["product_events"] = True
     payload["token"] = _read_token(token_file)
     resp = api_post(f"{_BASE}/setup", json=payload)
     if resp.status_code != 200:

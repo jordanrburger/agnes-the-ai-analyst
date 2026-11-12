@@ -187,7 +187,6 @@ from app.api.admin_sharepoint_models import (
     SCOPES_RESPONSE,
     SEARCH_RESPONSE,
     TREE_RESPONSE,
-    ScopeCollectionRef,
     ScopeRemovalOut,
 )
 
@@ -215,6 +214,7 @@ from connectors.sharepoint.graph_client import (
     search_document_count,
     search_folders,
 )
+from connectors.sharepoint.parent_scope import propose_parent_scopes
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
 from connectors.sharepoint.site_split import bulk_scope_id, format_group_name, pack_folders_into_groups
 from connectors.sharepoint.webhook_secret import store_rotated_secret
@@ -1793,12 +1793,12 @@ def facts_graph_counts(
     ``graph_repo().count_visible_nodes_for_collections``/``count_visible_
     edges_for_collections`` are one query PER corpus_id; on an instance with
     ~390 collections one of them ran 250-316s and starved the shared
-    Postgres pool (production incident, 2026-09-03). An unrestricted caller
-    therefore reads ``graph_repo().approximate_counts_for_collections`` — one
-    flat, indexed `GROUP BY` over `claims`, capped at a 5s
-    `statement_timeout` (see that method's own docstring for what it does
-    not account for). A caller the read scope restricts gets null counts and
-    ``graph_counts_kind: "unavailable"``: the exact count is the incident.
+    Postgres pool (production incident, 2026-09-03). An admin who reads every
+    collection reads ``graph_repo().approximate_counts_for_collections`` — one
+    flat, indexed `GROUP BY` over `claims`, capped at a 5s `statement_timeout`,
+    also while a Source Record kind refuses, since these are document counts.
+    Any other caller, or all-evidence mode while a kind refuses, gets null
+    counts and ``graph_counts_kind: "unavailable"``: the exact count is the incident.
 
     Plain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O
     (Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) — a
@@ -1814,7 +1814,7 @@ def facts_graph_counts(
     from src.repositories import graph_repo
     from src.sharepoint_access.scope import read_scope_for_request
 
-    if not read_scope_for_request(_user).admin_fast_path(True):
+    if not read_scope_for_request(_user).document_evidence_open:
         return {"facts": None, "edges": None, "graph_counts_kind": "unavailable"}
     counts = graph_repo().approximate_counts_for_collections(scope_ids)
     nodes_count = sum(c["facts"] for c in counts.values())
@@ -2217,13 +2217,12 @@ async def bulk_add_scopes(
     before that point is still persisted (already-report paths are not
     rolled back by a later path's outage).
 
-    ``drive_id`` is required unless this connection already has at least
-    one scope with one set (reused from the first match) — a brand-new
-    connection with zero scopes (:func:`clone_connection`'s own starting
-    point) must supply it explicitly (``400 drive_id_required``
-    otherwise); a malformed one is a typed ``422`` (see
-    :func:`_validate_graph_id`), same as ``POST …/scopes``'s own
-    ``drive_id``.
+    ``drive_id`` is required unless this connection already has a scope
+    with one set (reused from the first match): ``400 drive_id_required``
+    otherwise, a typed ``422`` when malformed (:func:`_validate_graph_id`).
+
+    With ``sharepoint_parent_scope_proposal`` on, ``parent_scope_proposals``
+    lists parents of these paths where most subfolders are now scopes.
 
     ``collection_id``/``collection`` (mutually exclusive — ``400
     both_collection_id_and_collection``) route every scope THIS call
@@ -2382,7 +2381,7 @@ async def bulk_add_scopes(
         result="success",
     )
 
-    return {"created": created, "skipped": skipped, "failed": failed}
+    return await propose_parent_scopes({"created": created, "skipped": skipped, "failed": failed}, token, scopes)
 
 
 @router.patch("/connections/{connection_id}/scopes/bulk")

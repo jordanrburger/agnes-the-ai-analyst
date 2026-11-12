@@ -384,7 +384,7 @@ function TryDialog({
               {example.prompt}
             </pre>
             <p className="tw:text-sm" style={{ color: T.textMuted, margin: 0 }}>
-              <AppLink href={example.docs} target="_blank" rel="noopener" style={{ color: T.link }}>
+              <AppLink href={example.docs} external style={{ color: T.link }}>
                 Guide: {example.docsLabel}
               </AppLink>
               {walkthrough && (
@@ -630,8 +630,8 @@ function NextArtifactExamplesButton({
                   }))}
                 />
                 <p className="make-guide__how">
-                  <AppLink href={picked.docs} target="_blank" rel="noopener">
-                    How it works: {picked.docsLabel} ↗
+                  <AppLink href={picked.docs} external>
+                    How it works: {picked.docsLabel}
                   </AppLink>
                 </p>
               </div>
@@ -978,7 +978,7 @@ function ClassicTryDialog({
               {example.prompt}
             </pre>
             <p className="tw:text-sm" style={{ color: T.textMuted, margin: 0 }}>
-              <AppLink href={example.docs} target="_blank" rel="noopener" style={{ color: T.link }}>
+              <AppLink href={example.docs} external style={{ color: T.link }}>
                 Guide: {example.docsLabel}
               </AppLink>
               {walkthrough && (
@@ -1126,7 +1126,7 @@ export function ClassicArtifactExamplesButton({
       </p>
       <div className="tw:mt-auto tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
         <p className="tw:text-sm" style={{ color: T.textMuted, margin: 0 }}>
-          <AppLink href={picked.docs} target="_blank" rel="noopener" style={{ color: T.link }}>
+          <AppLink href={picked.docs} external style={{ color: T.link }}>
             Guide: {picked.docsLabel}
           </AppLink>
           {walkthrough && (

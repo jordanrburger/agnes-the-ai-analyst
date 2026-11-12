@@ -83,7 +83,8 @@ function MyIssuesRoute() {
   const client = useMemo(() => issuesApi(api), [api])
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
-  const { report: openId, scope } = Route.useSearch()
+  const routed = Route.useSearch()
+  const { report: openId, scope } = useMemo(() => validateSearch(routed), [routed])
   const navigate = Route.useNavigate()
 
   const openReport = (id: string | null) => {
@@ -304,7 +305,7 @@ function MyIssuesRoute() {
         <IssueDetailSheetBody
           detail={detail.data}
           loading={detail.isPending}
-          error={detail.isError ? detail.error.message : null}
+          error={detail.isError ? humanError(detail.error) : null}
           composer={composer}
           viewer={detail.data?.triage ? 'admin' : 'reporter'}
           participantsPanel={participantsPanel}

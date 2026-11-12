@@ -35,6 +35,7 @@ const COLUMNS: Column<Draft>[] = [
           <AppLink
             href={`/skills?type=${draft.kind}`}
             className="tw:truncate tw:font-semibold tw:text-foreground tw:no-underline"
+            title={draft.name || `Untitled ${DRAFT_LABELS[draft.kind].toLowerCase()}`}
             data-card-title=""
           >
             {draft.name || `Untitled ${DRAFT_LABELS[draft.kind].toLowerCase()}`}

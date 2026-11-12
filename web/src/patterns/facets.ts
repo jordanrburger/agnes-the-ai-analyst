@@ -20,6 +20,7 @@ export interface Facet<T> {
   options?: readonly string[]
   counts?: Readonly<Record<string, number>>
   single?: boolean
+  toggle?: boolean
   match?: FacetMatch
   onMatchChange?: (match: FacetMatch) => void
   matchLabel?: string

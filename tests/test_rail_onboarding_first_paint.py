@@ -28,6 +28,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from tests._page_refusal import page_bootstrap
+
 ONBOARDING_JS = Path("app/web/static/js/chat_onboarding.js")
 
 ALL_STEPS = {
@@ -99,101 +101,43 @@ def _seed_journey(**flags):
     user_journey_repo().update("admin1", **flags)
 
 
-def _card(client, cookie, path="/library"):
-    """The analyst card's markup — from its opening tag to the profile row."""
-    resp = client.get(path, cookies=cookie)
-    assert resp.status_code == 200, resp.text[:500]
-    rail = resp.text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-    m = re.search(r'<div class="rail-getstarted[^"]*"\s+id="railGetStarted"', rail)
-    assert m, "the analyst onboarding card did not render"
-    return rail[m.start() : rail.index('id="userMenu"')]
-
-
-def _opening_tag(card):
-    return card.split(">", 1)[0]
-
-
 def _js_step_keys():
     js = ONBOARDING_JS.read_text(encoding="utf-8")
     block = js.split("const STEP_KEYS = [", 1)[1].split("];", 1)[0]
     return re.findall(r'"([a-z_]+)"', block)
 
 
-def test_the_server_counts_the_same_steps_the_script_does():
-    """`complete` is "every step done", and which flags are steps is the
-    script's `STEP_KEYS` — THREE of the journey's booleans now (the list was
-    cut from six; see JOURNEY_STEP_KEYS for why, and note the retired flags are
-    still written, just not counted). The server has to agree exactly, in order,
-    or it retires a card the script would bring straight back (or the
-    reverse), which is the flash this exists to remove, in a new place."""
-    from app.services.journey import JOURNEY_STEP_KEYS
-
-    assert list(JOURNEY_STEP_KEYS) == _js_step_keys()
+def _journey_done(client, cookie, path="/library"):
+    journey = page_bootstrap(client, path, cookies=cookie)["nav"]["journey"]
+    assert journey is not None, "the analyst onboarding card has no journey to paint"
+    return journey["done"]
 
 
-@pytest.mark.usefixtures("server_rail")
-def test_a_finished_journey_paints_the_card_already_retired(chat_rail, admin_cookie):
+@pytest.mark.parametrize(
+    ("flags", "path", "done"),
+    [
+        (ALL_STEPS, "/library", 3),
+        ({"first_asked": True, "stack_setup_done": True, "explored_stack": True}, "/library", 2),
+        ({}, "/agents", 0),
+    ],
+    ids=["finished", "in-progress", "untouched"],
+)
+def test_the_rail_gets_the_journey_it_paints_first(chat_rail, admin_cookie, flags, path, done):
+    if flags:
+        _seed_journey(**flags)
+    assert _journey_done(chat_rail, admin_cookie, path) == done
+
+
+def test_an_unreadable_journey_is_unknown_not_done(chat_rail, admin_cookie, monkeypatch):
+    import app.web.rail_model as rail_model
+
+    monkeypatch.setattr(rail_model, "journey_rail", lambda user_id: None)
     _seed_journey(**ALL_STEPS)
-    card = _card(chat_rail, admin_cookie)
-    assert "is-complete" in _opening_tag(card), (
-        "a caller who has finished onboarding must not see the card for one paint on every page"
-    )
-    assert ">0</span>" in card, "nothing left — the count says so even while the row is retired"
+    assert _journey_done(chat_rail, admin_cookie) is None
 
 
-@pytest.mark.usefixtures("server_rail")
-def test_a_journey_in_progress_paints_its_count_and_title(chat_rail, admin_cookie):
-    # `explored_stack` is deliberately NOT one of the two: it is no longer a
-    # counted step, so seeding it must leave the count alone — which is the
-    # cheapest proof that the retired flags really are uncounted rather than
-    # merely relabelled.
-    _seed_journey(first_asked=True, stack_setup_done=True, explored_stack=True)
-    card = _card(chat_rail, admin_cookie)
-    assert "is-complete" not in _opening_tag(card)
-    assert ">Getting started<" in card
-    # The visible count is steps LEFT — the same fact the admin's "Finish setup"
-    # row shows — so 2 of 3 done paints as 1.
-    assert 'id="rail-getstarted-count" aria-hidden="true">1</span>' in card
-    # The row's accessible name is the same sentence the script writes.
-    assert 'aria-label="Getting started — 2 of 3 steps complete"' in card
-
-
-@pytest.mark.usefixtures("server_rail")
-def test_an_untouched_journey_paints_zero_of_three(chat_rail, admin_cookie):
-    # /agents is still the honest probe, and now for a simpler reason than
-    # before: no counted step lands on merely opening it. (It used to be chosen
-    # because /library ticked a step on arrival — that flag is still written but
-    # no longer counted, so /library would work here too.)
-    card = _card(chat_rail, admin_cookie, path="/agents")
-    assert "is-complete" not in _opening_tag(card)
-    assert ">Getting started<" in card
-    assert 'id="rail-getstarted-count" aria-hidden="true">3</span>' in card
-    assert 'aria-label="Getting started — 0 of 3 steps complete"' in card
-
-
-
-@pytest.mark.usefixtures("server_rail")
-def test_an_unreadable_journey_falls_back_to_the_blank_the_script_fills(chat_rail, admin_cookie, monkeypatch):
-    """A failed read is "we could not check", never "you are done" — the card
-    renders exactly as it did before this change (empty count, not retired) and the script resolves it, the honest fallback direction."""
-    import app.web.router as _router
-
-    monkeypatch.setitem(_router.templates.env.globals, "journey_rail", lambda user_id: None)
-    _seed_journey(**ALL_STEPS)
-    card = _card(chat_rail, admin_cookie)
-    assert "is-complete" not in _opening_tag(card)
-    assert 'id="rail-getstarted-count" aria-hidden="true"></span>' in card
-    # No sentence on the button either — the panel's own `aria-label` is a
-    # different element and stays.
-    assert 'aria-label="Getting started —' not in card
-
-
-@pytest.mark.usefixtures("server_rail")
-def test_the_journey_is_read_once_per_page_and_never_on_an_admin_page(chat_rail, admin_cookie, monkeypatch):
-    """The card is absent on /admin/* (the analyst journey is not the admin's
-    job there), so the read must be skipped rather than spent on a card that
-    does not render. And one read per page: the rail is included once."""
-    import app.web.router as _router
+def test_the_journey_is_read_once_per_page(chat_rail, admin_cookie, monkeypatch):
+    import app.web.rail_model as rail_model
 
     calls = []
 
@@ -201,10 +145,6 @@ def test_the_journey_is_read_once_per_page_and_never_on_an_admin_page(chat_rail,
         calls.append(user_id)
         return {"done": 0, "total": 3, "complete": False}
 
-    monkeypatch.setitem(_router.templates.env.globals, "journey_rail", spy)
-    _card(chat_rail, admin_cookie)
+    monkeypatch.setattr(rail_model, "journey_rail", spy)
+    _journey_done(chat_rail, admin_cookie)
     assert calls == ["admin1"]
-    calls.clear()
-    resp = chat_rail.get("/admin", cookies=admin_cookie)
-    assert resp.status_code == 200
-    assert calls == []

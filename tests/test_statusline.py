@@ -235,19 +235,23 @@ def test_statusline_cli_phrase_deferred_not_active_next_session(tmp_path, monkey
 
 
 @pytest.mark.parametrize(
-    ("outcome", "phrase"),
-    [("failure", "CLI update failed"), ("deferred", "CLI 0.72.9 -> 0.73.0 (deferred, retrying next session)")],
+    ("outcome", "held", "phrase"),
+    [
+        ("failure", None, "CLI update failed"),
+        ("deferred", None, "CLI 0.72.9 -> 0.73.0 (deferred, retrying next session)"),
+        ("deferred", "held by 2 open sessions", "CLI 0.72.9 -> 0.73.0 (deferred: held by 2 open sessions)"),
+    ],
 )
-def test_statusline_cli_phrase_windows_staged_outcome(tmp_path, monkeypatch, outcome, phrase):
+def test_statusline_cli_phrase_windows_staged_outcome(tmp_path, monkeypatch, outcome, held, phrase):
     import cli.commands.statusline as sl
 
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
     monkeypatch.setattr(sl, "_running_version", lambda: "0.72.9")
-    (tmp_path / "upgrade_status.json").write_text(
-        json.dumps({"last_attempt_ts": 9999999999.0, "last_outcome": outcome, "consecutive_failures": 1}),
-        encoding="utf-8",
-    )
+    status = {"last_attempt_ts": 9999999999.0, "last_outcome": outcome, "consecutive_failures": 1}
+    if held:
+        status["deferred_reason"] = held
+    (tmp_path / "upgrade_status.json").write_text(json.dumps(status), encoding="utf-8")
     _write_update_log(
         tmp_path,
         _entry(
@@ -1102,3 +1106,32 @@ def test_statusline_same_second_reports_do_not_share_the_news_marker(tmp_path, m
     )
     assert _render("session-b") == "Agnes: workspace updated"
     assert _render("session-c") == ""
+
+
+def _service_account_jwt(days_left, slug="bot"):
+    from datetime import UTC, datetime, timedelta
+
+    import jwt as pyjwt
+
+    exp = datetime.now(UTC) + timedelta(days=days_left)
+    return pyjwt.encode({"email": f"{slug}@service.local", "exp": int(exp.timestamp())}, "s" * 32, algorithm="HS256")
+
+
+def test_auth_failure_line_for_service_account_names_admin_mint(monkeypatch):
+    import cli.commands.statusline as sl
+
+    monkeypatch.setattr("cli.config.get_token", lambda: _service_account_jwt(-4))
+    line = sl._auth_failure_line(_EXPIRED_RUN)
+    assert line == "Agnes: token expired — ask an admin for a new service account token"
+    assert len(line) <= sl._MAX_SUMMARY_LEN
+
+
+def test_session_start_for_service_account_names_admin_mint(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    _write_update_log(tmp_path, _entry(ts="20260925T060000Z", steps=_EXPIRED_RUN))
+
+    out = json.loads(_session_start(monkeypatch, token=_service_account_jwt(-4)))
+    ctx = out["hookSpecificOutput"]["additionalContext"]
+    assert "agnes admin service-account token bot" in ctx
+    assert "agnes auth login" not in ctx

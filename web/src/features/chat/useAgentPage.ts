@@ -12,6 +12,7 @@ import {
   PANEL_MESSAGE,
   PANEL_READY_MESSAGE,
   PANEL_STATE_MESSAGE,
+  RUN_DETAILS_MESSAGE,
   SAVE_TEMPLATE_MESSAGE,
   SESSION_MESSAGE,
   SHARE_MESSAGE,
@@ -20,6 +21,17 @@ import { AGENT_PANEL_BUTTON_ID } from './AgentPanelButton'
 
 const tellParent = (message: Record<string, unknown>) =>
   window.parent.postMessage(message, window.location.origin)
+
+export const openAgentRunDetails = (agentId: string | null, runId: string, inChat = false) => {
+  window.dispatchEvent(new CustomEvent(RUN_DETAILS_MESSAGE, { detail: { runId, inChat } }))
+  if (window.parent !== window) {
+    tellParent({ type: RUN_DETAILS_MESSAGE, runId, inChat })
+  } else if (agentId) {
+    window.location.assign(
+      `/agents?open=${encodeURIComponent(agentId)}&run=${encodeURIComponent(runId)}`,
+    )
+  }
+}
 
 export function agentPageMenu(
   agent: AgentIndexRow,

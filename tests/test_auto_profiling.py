@@ -1,7 +1,6 @@
 """Tests for auto-profiling: profile_changed_tables() function."""
 
 import json
-import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,9 +8,7 @@ import duckdb
 import pytest
 
 from src.profiler import (
-    TableInfo,
     profile_changed_tables,
-    PROFILES_OUTPUT_PATH,
 )
 
 

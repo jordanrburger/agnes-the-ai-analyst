@@ -133,7 +133,11 @@ export function mergeRows(
     ]
   }
   const time = (row: ArtifactRowData) =>
-    Date.parse((sort === 'created' ? row.created_at : row.updated_at) ?? '') || 0
+    Date.parse(
+      (sort === 'created'
+        ? (row.effective_created_at ?? row.created_at)
+        : (row.effective_updated_at ?? row.updated_at)) ?? '',
+    ) || 0
   const by =
     sort === 'title'
       ? (a: ArtifactRowData, b: ArtifactRowData) => (a.title ?? '').localeCompare(b.title ?? '')

@@ -30,6 +30,7 @@ import type {
 import { ApiError } from '../../api/errors'
 import { pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const QUERY_KEY = ['marketplaces'] as const
 const pluginsQueryKey = (id: string) => ['marketplaces', id, 'plugins'] as const
@@ -60,7 +61,7 @@ function MarketplacesRoute() {
   const client = useMemo(() => marketplacesApi(api), [api])
   const queryClient = useQueryClient()
 
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<Marketplace | null>(null)
   const [detailsFor, setDetailsFor] = useState<Marketplace | null>(null)

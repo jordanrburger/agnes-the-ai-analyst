@@ -19,6 +19,8 @@ import {
   type OverviewTab,
   type PendingAction,
 } from '../../../features/semantic-model-overview/types'
+import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
+import { useKnowledgeBack } from '../../../features/knowledge/tabs'
 import { humanError } from '../../../api/errorMessages'
 
 function validateSearch(raw: Record<string, unknown>): OverviewSearch {
@@ -40,6 +42,7 @@ export const Route = createFileRoute('/semantic-layer/$slug/')({
 })
 
 function SemanticModelOverviewRoute() {
+  const definitionsBack = useKnowledgeBack('models', '/semantic-layer', 'Definitions')
   const { slug } = Route.useParams()
   const search = validateSearch(Route.useSearch())
   const navigate = Route.useNavigate()
@@ -107,10 +110,11 @@ function SemanticModelOverviewRoute() {
         href: `/chat?session=${encodeURIComponent(search.from_chat)}`,
         label: 'Conversation',
       }
-    : { href: '/semantic-layer', label: 'Definitions' }
+    : definitionsBack
 
   return (
     <IndexPage
+      nav={knowledgeNav(api, bootstrap)}
       header={{
         title: data?.model_name ?? slug,
         subtitle: data?.description ?? undefined,

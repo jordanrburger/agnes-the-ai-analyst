@@ -16,9 +16,15 @@ export const Route = createFileRoute('/dashboard')({
 function DashboardRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const features = bootstrap.home ?? ALL_FEATURES
+  const guidedAdd = !!bootstrap.home?.guided_add
   const client = useMemo(
-    () => homeDashboardApi(api, { artifacts: features.artifacts, agents: features.agents }),
-    [api, features.artifacts, features.agents],
+    () =>
+      homeDashboardApi(api, {
+        artifacts: features.artifacts,
+        agents: features.agents,
+        guidedAdd,
+      }),
+    [api, features.artifacts, features.agents, guidedAdd],
   )
   const home = useHomeSummary(api, client, !!bootstrap.user.is_admin)
   const remote = useMemo(

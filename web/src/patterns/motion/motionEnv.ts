@@ -47,11 +47,14 @@ function start() {
     attributeFilter: ['data-look', 'data-theme'],
   })
   const query = reducedQuery()
-  query?.addEventListener('change', refresh)
+  if (typeof query?.addEventListener === 'function') query.addEventListener('change', refresh)
+  else query?.addListener?.(refresh)
   document.addEventListener('visibilitychange', refresh)
   return () => {
     observer.disconnect()
-    query?.removeEventListener('change', refresh)
+    if (typeof query?.addEventListener === 'function')
+      query.removeEventListener?.('change', refresh)
+    else query?.removeListener?.(refresh)
     document.removeEventListener('visibilitychange', refresh)
   }
 }

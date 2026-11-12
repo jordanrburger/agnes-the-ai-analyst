@@ -1,6 +1,7 @@
 import { Extension, type Editor } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
+import { MATH_NODES, leafTextOf } from '../mathNodes'
 import { topLevelStarts } from '../transaction'
 
 export const MAX_CONTEXT_CHARS = 2000
@@ -93,11 +94,12 @@ const WEB_ADDRESS = /\b(?:(?:https?|ftp):\/\/|www\.|mailto:)\S*/gi
 
 function proseLines(node: PmNode): string[] {
   if (SKIPPED.has(node.type.name)) return []
+  if (MATH_NODES.has(node.type.name)) return [leafTextOf(node)]
   if (node.isTextblock) {
     let text = ''
     node.forEach((child) => {
       if (child.type.name === 'hardBreak') text += '\n'
-      else if (!child.isText) text += ' '
+      else if (!child.isText) text += leafTextOf(child)
       else if (child.marks.some((mark) => mark.type.name === 'code')) text += ' '
       else text += child.text ?? ''
     })

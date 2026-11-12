@@ -30,6 +30,8 @@ export const ThreadPane = ({
   viewerEmail,
   deepLink,
   onRailChange,
+  label,
+  composerNote,
 }: {
   client: ChannelViewClient
   channel: Channel
@@ -40,6 +42,8 @@ export const ThreadPane = ({
   viewerEmail: string | undefined
   deepLink: boolean
   onRailChange: (() => void) | undefined
+  label?: string
+  composerNote?: string | null
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const actions = useThreadActions({ client, channelId: channel.id, thread })
@@ -101,10 +105,11 @@ export const ThreadPane = ({
       className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-3"
     >
       <ThreadHead
-        title={thread.title}
+        title={label ?? thread.title}
         closed={closed}
         archived={archived}
         busy={actions.updating}
+        fixed={label !== undefined}
         onRename={actions.rename}
         onSetClosed={actions.setClosed}
       />
@@ -139,15 +144,19 @@ export const ThreadPane = ({
         />
       )}
       {actions.error && <Note tone="danger">{actions.error}</Note>}
-      <ChannelComposer
-        channel={channel}
-        members={members}
-        ask={ask}
-        closed={closed}
-        sending={actions.sending}
-        onSend={actions.send}
-        onRefused={actions.reportError}
-      />
+      {composerNote ? (
+        <Note tone="neutral">{composerNote}</Note>
+      ) : (
+        <ChannelComposer
+          channel={channel}
+          members={members}
+          ask={ask}
+          closed={closed}
+          sending={actions.sending}
+          onSend={actions.send}
+          onRefused={actions.reportError}
+        />
+      )}
     </section>
   )
 }

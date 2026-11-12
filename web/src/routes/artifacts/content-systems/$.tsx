@@ -20,6 +20,7 @@ import {
   Showcase,
   WorkedExample,
 } from '../../../features/content-system-detail/parts'
+import { stateAction } from '../../../patterns/IndexBody'
 import { ProseBlock } from '../../../patterns/ProseView'
 
 export const Route = createFileRoute('/artifacts/content-systems/$')({
@@ -77,7 +78,14 @@ function ContentSystemRoute() {
       )}
       sections={(page) => (page.example ? [] : guideSections(page))}
       loading="Loading content system…"
-      notFound={<StateView state="empty" message="Content system not found." />}
+      notFound={<StateView state="not_found" message="Content system not found." />}
+      failed={
+        <StateView
+          state="failed"
+          message="Failed to load the content system."
+          action={stateAction('failed', undefined, undefined, () => void query.refetch())}
+        />
+      }
     >
       {query.data?.example && (
         <UrlTabs

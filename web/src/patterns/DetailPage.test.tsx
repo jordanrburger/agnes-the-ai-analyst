@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { DetailPage, type DetailSection } from './DetailPage'
 import type { QueryLike } from './IndexPage'
@@ -74,22 +75,81 @@ describe('DetailPage — width', () => {
 describe('DetailPage — expand and collapse all', () => {
   it('opens and closes every collapsible section at once', async () => {
     const user = userEvent.setup()
-    render(
-      <DetailPage
-        {...baseProps({ isPending: false, isError: false, data: ENTITY })}
-        sectionsBar
-        sections={() => [
-          { id: 'a', title: 'Alpha', collapsible: 'closed', body: <p>Alpha body</p> },
-          { id: 'b', title: 'Beta', collapsible: 'closed', body: <p>Beta body</p> },
-        ]}
-      />,
-    )
+    function ControlledDetail() {
+      const [open, setOpen] = useState(false)
+      return (
+        <DetailPage
+          {...baseProps({ isPending: false, isError: false, data: ENTITY })}
+          sectionsBar
+          sections={() => [
+            { id: 'a', title: 'Alpha', collapsible: 'closed', body: <p>Alpha body</p> },
+            {
+              id: 'b',
+              title: 'Beta',
+              collapsible: 'closed',
+              open,
+              onOpenChange: setOpen,
+              body: <p>Beta body</p>,
+            },
+          ]}
+        />
+      )
+    }
+    render(<ControlledDetail />)
     expect(screen.getByText('Alpha body')).not.toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Expand all' }))
     expect(screen.getByText('Alpha body')).toBeVisible()
     expect(screen.getByText('Beta body')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Collapse all' }))
     expect(screen.getByText('Beta body')).not.toBeVisible()
+  })
+})
+
+describe('DetailPage — retained sections', () => {
+  it('keeps a draft across views and excludes hidden sections from expand all', async () => {
+    const user = userEvent.setup()
+    function RetainedDetail() {
+      const [show, setShow] = useState(true)
+      return (
+        <DetailPage
+          {...baseProps({ isPending: false, isError: false, data: ENTITY })}
+          notes={() => <button onClick={() => setShow((current) => !current)}>Switch view</button>}
+          sectionsBar
+          sections={() => [
+            {
+              id: 'draft',
+              title: 'Draft',
+              hidden: !show,
+              collapsible: 'open',
+              body: <input aria-label="Draft title" defaultValue="Original" />,
+            },
+            {
+              id: 'visible-one',
+              title: 'Visible one',
+              hidden: show,
+              collapsible: 'closed',
+              body: <p>First visible section</p>,
+            },
+            {
+              id: 'visible-two',
+              title: 'Visible two',
+              hidden: show,
+              collapsible: 'closed',
+              body: <p>Second visible section</p>,
+            },
+          ]}
+        />
+      )
+    }
+    render(<RetainedDetail />)
+    await user.type(screen.getByRole('textbox', { name: 'Draft title' }), ' changed')
+    await user.click(screen.getByRole('button', { name: 'Switch view' }))
+    expect(screen.queryByRole('textbox', { name: 'Draft title' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Collapse all' }))
+    await user.click(screen.getByRole('button', { name: 'Expand all' }))
+    expect(screen.getByText('First visible section')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Switch view' }))
+    expect(screen.getByRole('textbox', { name: 'Draft title' })).toHaveValue('Original changed')
   })
 })
 

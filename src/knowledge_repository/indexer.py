@@ -13,6 +13,7 @@ from src.knowledge_repository.reader import RepositoryReader
 logger = logging.getLogger(__name__)
 
 JOB_KIND = "knowledge-repository-index"
+RELABEL_SWEEP_LIMIT = 100
 MAX_INDEXED_BYTES = 2 * 1024 * 1024
 _MAX_PASSES = 5
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
@@ -150,7 +151,7 @@ def _is_markdown(path: str) -> bool:
 
 
 def _label_json(label: privacy.Label) -> dict[str, Any]:
-    return label.to_json()
+    return {**label.to_json(), "classifier_version": privacy.CLASSIFIER_VERSION}
 
 
 def _index_file(
@@ -172,7 +173,7 @@ def _index_file(
             "type": _scalar(fm.get("type")),
             "title": _title(path, fm, sections),
             "visibility": label.visibility,
-            "federation_scope": label.federation_scope,
+            "federation_scope": privacy.scope_text(label.federation_scope),
             "label": _label_json(label),
             "frontmatter": _safe_frontmatter(fm),
             "size_bytes": size,
@@ -218,7 +219,8 @@ def index_once(user_id: str) -> dict[str, Any]:
         index.clear(user_id)
         repositories.set_indexed_sha(user_id, None)
         return {"status": "empty"}
-    if head == state["indexed_sha"]:
+    stale = index.has_stale_labels(reader=reader, classifier_version=privacy.CLASSIFIER_VERSION)
+    if head == state["indexed_sha"] and not stale:
         return {"status": "current", "head_sha": head}
     blobs = storage.tree_blobs(user_id, head)
     policy, policy_sha = _policy(user_id, blobs)
@@ -247,7 +249,7 @@ def index_once(user_id: str) -> dict[str, Any]:
     for path in changed:
         sha, size = wanted[path]
         _index_file(index, user_id, path, sha, head, size, policy)
-    if policy_sha != _policy_sha(user_id, state["indexed_sha"]) or moved:
+    if policy_sha != _policy_sha(user_id, state["indexed_sha"]) or moved or stale:
         untouched = [p for p in wanted if p not in changed]
         relabels: dict[str, dict[str, Any]] = {}
         for path in untouched:
@@ -292,6 +294,22 @@ def run(payload: dict) -> dict:
 
         capture.after_index(user_id, str(result["head_sha"]), base)
     return result
+
+
+def run_relabel_sweep(_payload: dict) -> dict:
+    from src.knowledge_repository import settings
+
+    if not settings.feature_enabled():
+        return {"status": "disabled", "queued": 0}
+    _, index = _repos()
+    owners = index.owners_with_stale_labels(
+        reader=RepositoryReader.relabel_sweep(),
+        classifier_version=privacy.CLASSIFIER_VERSION,
+        limit=RELABEL_SWEEP_LIMIT,
+    )
+    for owner_id in owners:
+        enqueue(owner_id)
+    return {"status": "ok", "queued": len(owners)}
 
 
 def ensure_current(user_id: str, row: dict[str, Any] | None) -> bool:

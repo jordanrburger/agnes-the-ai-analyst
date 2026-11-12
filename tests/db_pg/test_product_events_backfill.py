@@ -27,6 +27,7 @@ _EXPECTED_BY_EVENT = {
     "chat.answer_rated": 1,
     "artifact.created": 1,
     "artifact.edited": 1,
+    "agent.created": 2,
     "agent.run_ended": 1,
     "session.ended": 1,
     "tool.called": 2,
@@ -96,7 +97,38 @@ def _seed(engine) -> None:
                 key=f"k{number}",
                 at=at,
             )
-        run("INSERT INTO agents (id, owner_user_id, name, slug) VALUES ('ag1', 'u1', 'Helper', 'helper')")
+        run(
+            "INSERT INTO agents (id, owner_user_id, name, slug, created_at) "
+            "VALUES ('ag1', 'u1', 'Helper', 'helper', :at)",
+            at=ago(days=5),
+        )
+        run(
+            "INSERT INTO agents (id, owner_user_id, name, slug, created_at) "
+            "VALUES ('ag2', 'sys', 'Moved', 'moved-now', :at)",
+            at=ago(days=5),
+        )
+        run(
+            "INSERT INTO audit_log (id, timestamp, user_id, action, resource, params) "
+            "VALUES ('ac2', :at, 'u1', 'agent.create', 'agent:ag2', CAST(:params AS jsonb))",
+            at=ago(days=5),
+            params=json.dumps({"slug": "moved", "created_via": "builder"}),
+        )
+        run(
+            "INSERT INTO agents (id, owner_user_id, name, slug, status, created_at) "
+            "VALUES ('ag3', 'u1', 'Preview', 'template-preview', 'scratch', :at)",
+            at=ago(days=5),
+        )
+        run(
+            "INSERT INTO agents (id, owner_user_id, name, slug, created_at) "
+            "VALUES ('ag4', 'u1', 'Chief of staff', 'chief-of-staff', :at)",
+            at=ago(days=5),
+        )
+        run("INSERT INTO personal_agents (user_id, agent_id) VALUES ('u1', 'ag4')")
+        run(
+            "INSERT INTO agents (id, owner_user_id, name, slug, is_default, created_at) "
+            "VALUES ('ag0', 'u1', 'Default', 'default', TRUE, :at)",
+            at=ago(days=5),
+        )
         run(
             "INSERT INTO agent_runs (id, agent_id, owner_user_id, trigger_kind, triggered_by_user_id, prompt, status, "
             "started_at, finished_at, duration_ms, tokens_input, tokens_output, cost_usd) "
@@ -169,6 +201,13 @@ def test_backfill_builds_the_rows_once(seeded):
 
     (created,) = by_event["user.created"]
     assert created["object_id"] == person_id_for(HUMAN) and "u1" not in json.dumps(created, default=str)
+
+    created_agents = {r["object_id"]: r for r in by_event["agent.created"]}
+    assert set(created_agents) == {"ag1", "ag2"}
+    assert created_agents["ag1"]["agent_slug"] == "helper" and created_agents["ag1"]["attrs"].get("origin") is None
+    moved = created_agents["ag2"]
+    assert moved["agent_slug"] == "moved" and moved["attrs"]["origin"] == "builder"
+    assert moved["actor_kind"] == "person" and moved["person_id"] == person_id_for(HUMAN)
 
     (run_row,) = by_event["agent.run_ended"]
     assert run_row["agent_slug"] == "helper" and run_row["trigger"] == "manual" and run_row["duration_ms"] == 30000

@@ -15,7 +15,7 @@ import {
   resolvedDataRequestColumns,
 } from '../../../features/improvement/data-request-columns'
 import { DataRequestResolveDialog } from '../../../features/improvement/DataRequestResolveDialog'
-import { listSearch, openHref, type ListSearch } from '../../../features/improvement/listState'
+import { listSearch, openHref, type ListSearch } from '../../../patterns/listState'
 import {
   DATA_REQUESTS_PATH,
   improvementTabs,

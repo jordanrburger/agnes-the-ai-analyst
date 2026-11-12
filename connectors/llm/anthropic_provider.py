@@ -164,6 +164,7 @@ class AnthropicExtractor:
         timeout_s: float | None = None,
         max_attempts: int | None = None,
         before_attempt: Callable[[], None] | None = None,
+        disable_thinking: bool = False,
     ) -> dict:
         """Extract structured JSON using the Anthropic API.
 
@@ -178,6 +179,8 @@ class AnthropicExtractor:
                 a system prompt here, the prompt-injection threat model
                 relies on the SDK's separate ``system=`` parameter so a
                 crafted user payload can't override the rules.
+            disable_thinking: Send ``thinking`` disabled, so a thinking-capable
+                model spends the whole ``max_tokens`` on the JSON answer.
             timeout_s: Optional whole-call wall-clock budget in seconds,
                 spent across every attempt AND retry/backoff below — never
                 just the first. ``None`` (the default) leaves the timeout and
@@ -234,6 +237,7 @@ class AnthropicExtractor:
                     attempt,
                     system=system,
                     deadline_at=deadline,
+                    disable_thinking=disable_thinking,
                 )
             except LLMAuthError:
                 raise
@@ -315,6 +319,7 @@ class AnthropicExtractor:
         system: str | None = None,
         *,
         deadline_at: float | None = None,
+        disable_thinking: bool = False,
     ) -> dict:
         """Single extraction attempt against the Anthropic API.
 
@@ -357,6 +362,8 @@ class AnthropicExtractor:
                 }
                 if system:
                     create_kwargs["system"] = system
+                if disable_thinking:
+                    create_kwargs["thinking"] = {"type": "disabled"}
                 client = self._client
                 if deadline_at is not None:
                     # Measured NOW, after request preparation, so the wait

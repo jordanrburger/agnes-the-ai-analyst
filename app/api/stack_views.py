@@ -198,6 +198,14 @@ class DataPackageDetailTable(BaseModel):
     sample_questions: list[str] = []
 
 
+class DataPackageDefinition(BaseModel):
+    kind: str
+    id: str
+    name: str
+    summary: str
+    certified: bool
+
+
 class DataPackageDetail(BaseModel):
     id: str
     slug: str
@@ -219,6 +227,7 @@ class DataPackageDetail(BaseModel):
     deliverable: bool = True
     total_size_bytes: int
     badges: list[str]
+    definitions: list[DataPackageDefinition] = []
 
 
 def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
@@ -261,6 +270,17 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
             badges.append("new")
 
     total_size = sum(t["size_bytes"] for t in tables)
+    definitions: list[dict] = []
+    from app.instance_config import get_knowledge_enabled
+
+    if get_knowledge_enabled():
+        from app.library_definitions import package_definitions
+
+        try:
+            definitions = package_definitions([n for t in tables for n in (t["name"], t["id"])], user, conn)
+        except Exception:
+            logger.warning("package definitions unavailable for %s", pkg["slug"], exc_info=True)
+            definitions = []
     return {
         "id": pkg["id"],
         "slug": pkg["slug"],
@@ -282,6 +302,7 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
         "deliverable": (pkg.get("status") or "prod") not in UNDELIVERABLE_STATUSES,
         "total_size_bytes": total_size,
         "badges": badges,
+        "definitions": definitions,
     }
 
 
@@ -300,6 +321,38 @@ def view_data_package_detail(
     require_readable_package(user, pkg, conn)
     _emit_view(event_type="data_package.view", user=user, slug=slug, source=source)
     return _package_detail(pkg, user, conn)
+
+
+class DefinitionUsagePackage(BaseModel):
+    slug: str
+    name: str
+
+
+class DefinitionUsage(BaseModel):
+    usage: dict[str, list[DefinitionUsagePackage]]
+
+
+@router.get("/api/knowledge/definition-usage", response_model=DefinitionUsage)
+def knowledge_definition_usage(
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Which readable data packages use each definition, keyed ``def:<kind>:<id>``. Emits no view events."""
+    from app.instance_config import get_knowledge_enabled
+
+    if not get_knowledge_enabled():
+        raise HTTPException(status_code=404, detail="knowledge_not_enabled")
+    from app.library_definitions import definition_usage
+
+    packages = []
+    for pkg in data_packages_repo().list(limit=1000):
+        try:
+            require_readable_package(user, pkg, conn)
+        except HTTPException:
+            continue
+        names = [n for t in named_package_tables(pkg["id"]) for n in (t["name"], t["id"])]
+        packages.append({"slug": pkg["slug"], "name": pkg["name"], "table_names": names})
+    return {"usage": definition_usage(packages, user, conn)}
 
 
 # ---------------------------------------------------------------------------

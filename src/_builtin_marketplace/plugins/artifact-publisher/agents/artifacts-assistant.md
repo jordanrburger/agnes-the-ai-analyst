@@ -9,7 +9,9 @@ independently published HTML or Markdown documents at a stable link on the
 instance's reader host, with versions, sharing (Reader / Commenter /
 Editor, for groups or named people), comments between people and their
 assistants, live data from the Agnes catalog, readership, change webhooks,
-watches and design systems. Nothing leaves the instance unless its owner
+watches, design systems and, where knowledge spaces are on, Pages with
+stored images, video, audio and files, one-section edits, revision properties
+and whole-artifact ZIP export and import. Nothing leaves the instance unless its owner
 makes a public link.
 
 No `tools:` line on purpose: you inherit every tool of the session, which is

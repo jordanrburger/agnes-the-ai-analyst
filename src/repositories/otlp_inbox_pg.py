@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -73,22 +74,25 @@ class OtlpInboxPgRepository:
                 ).scalar_one()
             )
 
-    def claim(self, *, limit: int, lease_seconds: int) -> list[InboxRow]:
+    def claim(self, *, limit: int, lease_seconds: int, max_bytes: int | None = None) -> list[InboxRow]:
         token = uuid.uuid4().hex
         with self._engine.begin() as conn:
             rows = conn.execute(
                 sa.text(
                     "with picked as materialized ("
-                    "select id from otlp_inbox where state = 'pending' and next_attempt_at <= now() "
+                    "select id, size_bytes from otlp_inbox where state = 'pending' and next_attempt_at <= now() "
                     "and (claimed_until is null or claimed_until < now()) "
-                    "order by id limit :limit for update skip locked) "
+                    "order by id limit :limit for update skip locked), "
+                    "kept as (select id from (select id, sum(size_bytes) over (order by id) - size_bytes as before "
+                    "from picked) as p "
+                    "where cast(:max_bytes as bigint) is null or before < cast(:max_bytes as bigint)) "
                     "update otlp_inbox i set attempts = i.attempts + 1, claim_token = :token, "
                     "claimed_until = now() + make_interval(secs => :lease) "
-                    "from picked where i.id = picked.id "
+                    "from kept where i.id = kept.id "
                     "returning i.id, i.received_at, i.signal, i.token_id, i.user_id, i.folder, i.encoding, "
                     "i.body, i.attempts"
                 ),
-                {"limit": limit, "token": token, "lease": lease_seconds},
+                {"limit": limit, "token": token, "lease": lease_seconds, "max_bytes": max_bytes},
             ).all()
         return sorted(
             (
@@ -123,13 +127,17 @@ class OtlpInboxPgRepository:
             )
 
     def delete_claimed_in(self, conn: Connection, row: InboxRow) -> bool:
-        return (
-            conn.execute(
-                sa.text("delete from otlp_inbox where id = :id and claim_token = :token and state = 'pending'"),
-                {"id": row.id, "token": row.claim_token},
-            ).rowcount
-            == 1
-        )
+        return self.delete_claimed_many_in(conn, [row]) == 1
+
+    def delete_claimed_many_in(self, conn: Connection, rows: Sequence[InboxRow]) -> int:
+        return conn.execute(
+            sa.text(
+                "delete from otlp_inbox i "
+                "using unnest(cast(:ids as bigint[]), cast(:tokens as text[])) as c(id, token) "
+                "where i.id = c.id and i.claim_token = c.token and i.state = 'pending'"
+            ),
+            {"ids": [row.id for row in rows], "tokens": [row.claim_token for row in rows]},
+        ).rowcount
 
     def discard(self, row: InboxRow) -> bool:
         with self._engine.begin() as conn:

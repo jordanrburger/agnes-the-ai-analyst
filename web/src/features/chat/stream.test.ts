@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
+import { ApiError } from '../../api/errors'
 import type { TurnCancel, TurnStatus } from './api'
-import { QUIESCE_COPY, RECONNECT_FAILED_COPY, SESSION_READ_ONLY_COPY } from './errorCopy'
+import { QUIESCE_COPY, readOnlyCopy, RECONNECT_FAILED_COPY } from './errorCopy'
 import { STOP_COPY } from './turnStatus'
 import {
   CLOSE,
   createChatStream,
+  QUIESCE_DEADLINE_MS,
+  READY_TIMEOUT_MS,
   STOP_FALLBACK_MS,
   type OpenSocket,
   type SocketHandlers,
   type StreamDeps,
   type StreamStatus,
+  type Ticket,
 } from './stream'
 
 interface FakeSocket {
@@ -42,7 +46,7 @@ const setup = (overrides: Partial<StreamDeps> = {}) => {
   const frames: ServerFrame[] = []
   const deps = {
     openSocket,
-    mintTicket: vi.fn(async () => {
+    mintTicket: vi.fn(async (): Promise<Ticket> => {
       minted += 1
       return { wsUrl: `/api/chat/sessions/c1/stream?ticket=t${minted}`, turnInFlight: false }
     }),
@@ -63,6 +67,7 @@ const setup = (overrides: Partial<StreamDeps> = {}) => {
     onFullRefresh: vi.fn(),
     onStatus: (status: StreamStatus) => statuses.push(status),
     onUndelivered: vi.fn(),
+    onAdmitting: vi.fn(),
     onTurn: vi.fn(),
     onConnected: vi.fn(),
     onReadOnly: vi.fn(),
@@ -76,10 +81,10 @@ const setup = (overrides: Partial<StreamDeps> = {}) => {
   }
   const serve = (frame: ServerFrame, socket = last()) =>
     socket.handlers.onMessage(JSON.stringify(frame))
-  const accept = (socket = last()) => {
+  const accept = (socket = last(), frame: ServerFrame = { type: 'ready' }) => {
     socket.open = true
     socket.handlers.onOpen()
-    serve({ type: 'ready', heartbeat: true }, socket)
+    serve(frame, socket)
   }
   const drop = (code: number, reason = '', socket = last()) => {
     socket.closed = true
@@ -107,6 +112,501 @@ afterEach(() => {
 })
 
 describe('chat stream: connect and send', () => {
+  it.each(['reconnect', 'pong'] as const)(
+    'retires a completed admission from %s status after its terminal frame is lost',
+    async (source) => {
+      const t = await connected()
+      t.serve({ type: 'admission_ready', protocol: 1 })
+      await t.stream.send('question', 'Run this once')
+      t.serve({
+        type: 'user_message_ack',
+        client_msg_id: 'question',
+        turn_id: 'turn',
+        state: 'queued',
+      })
+      const turnStatus: TurnStatus = {
+        state: 'idle',
+        turns: [
+          { turn_id: 'turn', state: 'completed', exec_state: 'ended', evidence: 'done', seq: 2 },
+        ],
+      }
+      vi.mocked(t.deps.mintTicket).mockResolvedValueOnce({
+        wsUrl: '/stream?ticket=next',
+        turnInFlight: false,
+        turnStatus,
+      })
+      if (source === 'reconnect') {
+        t.drop(1006)
+        await vi.advanceTimersByTimeAsync(1000)
+        t.accept()
+      } else {
+        t.deps.isTurnInFlight = () => true
+        vi.mocked(t.deps.turnStatus).mockResolvedValueOnce(turnStatus)
+        t.serve({ type: 'pong', turn_in_flight: false })
+        t.serve({ type: 'pong', turn_in_flight: false })
+        await flush()
+      }
+      expect(t.frames).toContainEqual(
+        expect.objectContaining({ type: 'turn_state', turn_id: 'turn', outcome: 'completed' }),
+      )
+      t.serve({
+        type: 'user_message_ack',
+        client_msg_id: 'question',
+        turn_id: 'turn',
+        state: 'queued',
+      })
+      t.stream.stop()
+      expect(t.last().sent.at(-1)).toEqual({ type: 'cancel' })
+      expect(t.deps.cancelTurns).not.toHaveBeenCalled()
+      expect(
+        t.sockets
+          .flatMap((socket) => socket.sent)
+          .filter((frame) => (frame as { type: string }).type === 'user_msg'),
+      ).toHaveLength(1)
+      t.stream.close()
+    },
+  )
+
+  it.each([false, true])(
+    'stops every queued and running turn in bounded batches and follows every decision, failed last batch: %s',
+    async (failedLastBatch) => {
+      const targets = ['running', ...Array.from({ length: 8 }, (_, i) => `queued-${i}`)]
+      const t = await connected({
+        trackedTurnIds: () => targets,
+        cancelTurns: vi.fn(async (_id: string, ids: string[]): Promise<TurnCancel> => {
+          if (failedLastBatch && ids.includes('queued-7')) throw new Error('Unavailable')
+          return {
+            durable: true,
+            poll_url: '',
+            turns: ids.map((turn_id) => ({ turn_id, state: 'requested' })),
+          }
+        }),
+        turnStatus: vi.fn(async (_id: string, ids: string[]): Promise<TurnStatus> => ({
+          state: 'idle',
+          turns: ids.map((turn_id) => ({
+            turn_id,
+            state: 'stopped',
+            exec_state: 'ended',
+            evidence: 'runner_ended',
+            seq: 1,
+            stop: 'confirmed',
+          })),
+        })),
+      })
+      t.serve({ type: 'admission_ready', protocol: 1 })
+      await t.stream.send('follow-up', 'Wait for the runner')
+      t.serve({
+        type: 'user_message_ack',
+        client_msg_id: 'follow-up',
+        turn_id: 'queued-7',
+        state: 'queued',
+      })
+      t.stream.stop()
+      await flush()
+      expect(vi.mocked(t.deps.cancelTurns).mock.calls.map((call) => call[1])).toEqual([
+        targets.slice(0, 8),
+        targets.slice(8),
+      ])
+      expect(t.deps.onStopCopy).toHaveBeenLastCalledWith(
+        failedLastBatch ? STOP_COPY.failed : STOP_COPY.requested,
+        failedLastBatch ? 'error' : 'info',
+      )
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(vi.mocked(t.deps.turnStatus).mock.calls.flatMap((call) => call[1])).toEqual(
+        failedLastBatch ? targets.slice(0, 8) : targets,
+      )
+      expect(t.deps.onStopCopy).toHaveBeenLastCalledWith(
+        failedLastBatch ? STOP_COPY.unconfirmed : STOP_COPY.confirmed,
+        'info',
+      )
+      t.stream.close()
+    },
+  )
+
+  it('keeps healthy idle pongs while an admitted question waits for execution', async () => {
+    const t = await connected({ isTurnInFlight: () => true })
+    t.serve({ type: 'admission_ready', protocol: 1 })
+    await t.stream.send('question', 'Wait for the runner')
+    t.serve({
+      type: 'user_message_ack',
+      client_msg_id: 'question',
+      turn_id: 'queued',
+      state: 'queued',
+    })
+    for (let i = 0; i < 3; i += 1) {
+      await vi.advanceTimersByTimeAsync(20_000)
+      t.serve({ type: 'pong', turn_in_flight: false })
+    }
+    expect(t.last().closed).toBe(false)
+    expect(t.sockets).toHaveLength(1)
+    t.serve({ type: 'turn_state', turn_id: 'queued', exec_state: 'delivered' })
+    t.serve({ type: 'pong', turn_in_flight: false })
+    t.serve({ type: 'pong', turn_in_flight: false })
+    expect(t.last().closed).toBe(true)
+    t.stream.close()
+  })
+
+  it('stops the reopened running turn together with its newly admitted follow-up', async () => {
+    const t = await connected({ trackedTurnIds: () => ['running-a'] })
+    t.serve({ type: 'admission_ready', protocol: 1 })
+    expect(await t.stream.send('follow-up', 'Continue with this too')).toBe(true)
+    t.serve({
+      type: 'user_message_ack',
+      client_msg_id: 'follow-up',
+      message_id: 'saved-b',
+      turn_id: 'queued-b',
+      state: 'queued',
+    })
+    t.stream.stop()
+    await flush()
+    expect(t.deps.cancelTurns).toHaveBeenCalledWith('c1', ['running-a', 'queued-b'])
+    expect(t.last().sent).not.toContainEqual({ type: 'cancel' })
+    t.stream.close()
+  })
+
+  it.each([true, false])(
+    'adopts the hidden first socket with readiness already received: %s',
+    async (ready) => {
+      const t = setup()
+      const prepared = t.stream.preconnect('c1', '/stream?ticket=initial')
+      t.last().open = true
+      t.last().handlers.onOpen()
+      if (ready) {
+        t.serve({ type: 'admission_ready', protocol: 1 })
+        t.serve({ type: 'ready', steering_supported: true, turn_in_flight: false })
+      }
+      expect(t.statuses).toEqual([])
+      expect(t.frames).toEqual([])
+      expect(t.deps.onConnected).not.toHaveBeenCalled()
+      expect(t.deps.onTicket).not.toHaveBeenCalled()
+      expect(
+        t.stream.sendFrame({ type: 'approval_decision', request_id: 'r', decision: 'allow' }),
+      ).toBe(false)
+      t.stream.stop()
+      expect(t.last().sent).toEqual([{ type: 'ping' }])
+      expect(t.deps.cancelTurns).not.toHaveBeenCalled()
+      expect(prepared.adopt()).toBe(true)
+      const sent = t.stream.send('first', 'Actual question')
+      if (!ready) t.serve({ type: 'admission_ready', protocol: 1 })
+      expect(await sent).toBe(true)
+      expect(t.sockets).toHaveLength(1)
+      expect(t.deps.mintTicket).not.toHaveBeenCalled()
+      expect(t.last().sent.filter((f) => (f as { type: string }).type === 'user_msg')).toHaveLength(
+        1,
+      )
+      prepared.close()
+      expect(t.last().closed).toBe(false)
+      await t.stream.open('c1')
+      expect(t.sockets).toHaveLength(2)
+      expect(t.sockets[0]!.closed).toBe(true)
+      expect(t.deps.mintTicket).toHaveBeenCalledTimes(1)
+      t.stream.close()
+    },
+  )
+
+  it.each(['rejected', 'timeout', 'unexpected frame'] as const)(
+    'requires a fresh ticket after an unclaimed handshake is %s',
+    async (failure) => {
+      const t = setup()
+      const prepared = t.stream.preconnect('c1', '/stream?ticket=initial')
+      const old = t.last()
+      if (failure === 'rejected') t.drop(CLOSE.ticketRejected)
+      else if (failure === 'timeout') await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS)
+      else t.serve({ type: 'full_refresh' })
+      expect(t.statuses).toEqual([])
+      expect(t.frames).toEqual([])
+      expect(t.deps.mintTicket).not.toHaveBeenCalled()
+      expect(prepared.adopt()).toBe(false)
+      await t.stream.open('c1')
+      t.accept()
+      t.serve({ type: 'ready' }, old)
+      prepared.close()
+      expect(t.sockets).toHaveLength(2)
+      expect(t.last().url).toContain('ticket=t1')
+      expect(t.last().closed).toBe(false)
+      expect(t.frames).toHaveLength(1)
+      t.stream.close()
+    },
+  )
+
+  it('fences an abandoned handle and its late frames from the replacement and claimed socket', async () => {
+    const t = setup()
+    const abandoned = t.stream.preconnect('c1', '/stream?ticket=old')
+    const old = t.last()
+    const replacement = t.stream.preconnect('c2', '/stream?ticket=new')
+    abandoned.close()
+    expect(abandoned.adopt()).toBe(false)
+    t.serve({ type: 'ready' }, old)
+    old.handlers.onClose(CLOSE.ticketRejected, '')
+    expect(t.frames).toEqual([])
+    expect(t.last().closed).toBe(false)
+    t.last().open = true
+    t.serve({ type: 'admission_ready', protocol: 1 })
+    expect(replacement.adopt()).toBe(true)
+    await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS)
+    abandoned.close()
+    replacement.close()
+    expect(t.last().closed).toBe(false)
+    expect(await t.stream.send('first', 'Keep this connection')).toBe(true)
+    expect(t.sockets).toHaveLength(2)
+    t.stream.close()
+  })
+
+  it.each([
+    { type: 'ready' },
+    { type: 'ready', heartbeat: true },
+    { type: 'ready', steering_supported: true },
+  ] as const)(
+    'does not promote hidden readiness metadata to a running executor: %j',
+    async (metadata) => {
+      const t = setup({ requiresRuntimeReady: () => true })
+      const prepared = t.stream.preconnect('c1', '/stream?ticket=initial')
+      t.last().open = true
+      t.serve({ type: 'admission_ready', protocol: 1 })
+      t.serve(metadata)
+      expect(prepared.adopt()).toBe(true)
+      expect(t.phase()).toBe('starting')
+      expect(t.frames).toContainEqual(metadata)
+      expect(await t.stream.send('early', 'Save this question')).toBe(true)
+      expect(t.last().sent).toContainEqual(
+        expect.objectContaining({
+          type: 'user_msg',
+          client_msg_id: 'early',
+          admission_protocol: 1,
+        }),
+      )
+      t.serve({ type: 'runner_ready' })
+      expect(t.phase()).toBe('open')
+      t.stream.close()
+    },
+  )
+
+  it('saves through admission readiness while engine startup and recovery stay separate', async () => {
+    const t = setup({ requiresRuntimeReady: () => true })
+    await t.stream.open('c1')
+    t.last().open = true
+    t.last().handlers.onOpen()
+    const sent = t.stream.send('early', 'Save this question')
+    await flush()
+    expect(t.last().sent).not.toContainEqual(expect.objectContaining({ type: 'user_msg' }))
+    t.serve({ type: 'admission_ready', protocol: 1 })
+    await flush()
+    expect(t.last().sent).toContainEqual({
+      type: 'user_msg',
+      client_msg_id: 'early',
+      text: 'Save this question',
+      admission_protocol: 1,
+    })
+    expect(await sent).toBe(true)
+    expect(t.phase()).toBe('starting')
+    t.serve({ type: 'ready', steering_supported: true })
+    expect(t.phase()).toBe('starting')
+    expect(t.frames).toContainEqual({ type: 'ready', steering_supported: true })
+    t.serve({ type: 'pong', turn_in_flight: false })
+    expect(t.phase()).toBe('starting')
+    t.serve({
+      type: 'user_message_ack',
+      client_msg_id: 'early',
+      message_id: 'saved',
+      turn_id: 'queued-turn',
+      state: 'queued',
+    })
+    t.serve({ type: 'turn_state', turn_id: 'queued-turn', exec_state: 'reserved' })
+    t.stream.stop()
+    await flush()
+    expect(t.deps.cancelTurns).toHaveBeenCalledWith('c1', ['queued-turn'])
+    expect(t.last().sent).not.toContainEqual({ type: 'cancel' })
+    t.serve({ type: 'error', kind: 'subprocess_crashed', auto_respawn: true })
+    expect(t.phase()).toBe('reconnecting')
+    t.serve({ type: 'admission_ready', protocol: 1 })
+    t.serve({ type: 'ready', heartbeat: true })
+    expect(t.phase()).toBe('reconnecting')
+    t.serve({ type: 'runner_ready' })
+    expect(t.phase()).toBe('open')
+    t.drop(CLOSE.tryAgainLater, 'server_upgrading')
+    await vi.advanceTimersByTimeAsync(2_000)
+    t.accept()
+    expect(
+      t.sockets.flatMap((s) => s.sent).filter((f) => (f as { type: string }).type === 'user_msg'),
+    ).toEqual([
+      {
+        type: 'user_msg',
+        client_msg_id: 'early',
+        text: 'Save this question',
+        admission_protocol: 1,
+      },
+    ])
+    expect(t.deps.onUndelivered).not.toHaveBeenCalled()
+    t.stream.close()
+  })
+
+  it('keeps a reconnected legacy executor usable without Copilot admission or a second boot frame', async () => {
+    const t = setup()
+    await t.stream.open('c1')
+    t.last().open = true
+    t.last().handlers.onOpen()
+    t.serve({ type: 'ready', heartbeat: true, turn_in_flight: false })
+    t.serve({ type: 'ready', steering_supported: false })
+    expect(t.phase()).toBe('open')
+    expect(await t.stream.send('follow-up', 'Continue this conversation')).toBe(true)
+    expect(t.last().sent).toContainEqual({
+      type: 'user_msg',
+      client_msg_id: 'follow-up',
+      text: 'Continue this conversation',
+    })
+    t.stream.close()
+  })
+
+  it.each([
+    { hidden: false, admission: true },
+    { hidden: true, admission: true },
+    { hidden: false, admission: false },
+  ])(
+    'invalidates native readiness when its executor is replaced: %j',
+    async ({ hidden, admission }) => {
+      const t = setup({ requiresRuntimeReady: () => true })
+      const prepared = hidden ? t.stream.preconnect('c1', '/stream?ticket=initial') : null
+      if (!hidden) await t.stream.open('c1')
+      t.last().open = true
+      if (admission) t.serve({ type: 'admission_ready', protocol: 1 })
+      t.serve({ type: 'runner_ready' })
+      expect(t.stream.isRuntimeReady('c1')).toBe(true)
+      t.serve({ type: 'ready' })
+      t.serve({ type: 'ready', heartbeat: true })
+      t.serve({ type: 'ready', steering_supported: true })
+      if (prepared) expect(prepared.adopt()).toBe(true)
+      expect(t.stream.isRuntimeReady('c1')).toBe(false)
+      expect(t.phase()).toBe('starting')
+      const sent = t.stream.send('replacement', 'Continue with the replacement')
+      await flush()
+      if (admission) {
+        expect(await sent).toBe(true)
+        expect(t.last().sent).toContainEqual(expect.objectContaining({ admission_protocol: 1 }))
+      } else {
+        expect(t.last().sent).not.toContainEqual(expect.objectContaining({ type: 'user_msg' }))
+      }
+      t.serve({ type: 'runner_ready' })
+      expect(t.stream.isRuntimeReady('c1')).toBe(true)
+      expect(t.phase()).toBe('open')
+      expect(await sent).toBe(true)
+      t.stream.close()
+    },
+  )
+
+  it('waits for the pending admission identity before stopping and reconciles a lost ACK', async () => {
+    const t = setup()
+    await t.stream.open('c1')
+    t.last().open = true
+    t.last().handlers.onOpen()
+    t.serve({ type: 'admission_ready', protocol: 1 })
+    const sent = t.stream.send('early', 'Save this question')
+    await flush()
+    expect(t.last().sent).toContainEqual({
+      type: 'user_msg',
+      client_msg_id: 'early',
+      text: 'Save this question',
+      admission_protocol: 1,
+    })
+    expect(await sent).toBe(true)
+    t.stream.stop()
+    expect(t.last().sent).not.toContainEqual({ type: 'cancel' })
+    expect(t.deps.cancelTurns).not.toHaveBeenCalled()
+    t.stream.noteAccepted('c1', [{ clientMsgId: 'early', turnId: 'saved-turn' }])
+    await flush()
+    expect(t.stream.pendingCount()).toBe(0)
+    expect(t.deps.cancelTurns).toHaveBeenCalledWith('c1', ['saved-turn'])
+    t.drop(CLOSE.shuttingDown)
+    expect(t.deps.onUndelivered).not.toHaveBeenCalled()
+    expect(t.phase()).toBe('closed')
+    t.stream.close()
+  })
+
+  it('keeps unknown admission protocols behind actual engine readiness', async () => {
+    const t = setup()
+    await t.stream.open('c1')
+    t.last().open = true
+    t.last().handlers.onOpen()
+    const sent = t.stream.send('legacy', 'Wait for the runner')
+    t.last().handlers.onMessage(JSON.stringify({ type: 'admission_ready', protocol: 2 }))
+    await flush()
+    expect(t.last().sent).not.toContainEqual(expect.objectContaining({ type: 'user_msg' }))
+    t.serve({ type: 'runner_ready' })
+    expect(await sent).toBe(true)
+    expect(t.last().sent.filter((f) => (f as { type: string }).type === 'user_msg')).toHaveLength(1)
+    t.stream.close()
+  })
+
+  it('does not admit a new message during runner recovery until actual readiness', async () => {
+    const t = await connected()
+    t.serve({ type: 'error', kind: 'subprocess_crashed', auto_respawn: true })
+    const sent = t.stream.send('new-question', 'Continue here')
+    await flush()
+    expect(t.last().sent).not.toContainEqual(expect.objectContaining({ type: 'user_msg' }))
+    t.serve({ type: 'ready', heartbeat: true })
+    await flush()
+    expect(t.last().sent).not.toContainEqual(expect.objectContaining({ type: 'user_msg' }))
+    t.serve({ type: 'runner_ready' })
+    expect(await sent).toBe(true)
+    expect(t.last().sent.filter((row) => (row as { type: string }).type === 'user_msg')).toEqual([
+      { type: 'user_msg', client_msg_id: 'new-question', text: 'Continue here' },
+    ])
+    t.stream.close()
+  })
+
+  it('keeps idle runner recovery visible across transport readiness until the runner is ready', async () => {
+    let active = false
+    const t = await connected({ isTurnInFlight: () => active })
+    t.serve({ type: 'error', kind: 'subprocess_crashed', auto_respawn: true })
+    expect(t.phase()).toBe('reconnecting')
+    t.serve({ type: 'pong', turn_in_flight: false })
+    expect(t.phase()).toBe('reconnecting')
+    t.serve({ type: 'error', kind: 'engine_error', message: 'A separate engine fault' })
+    expect(t.phase()).toBe('reconnecting')
+    t.drop(1006)
+    await vi.advanceTimersByTimeAsync(1000)
+    t.accept(t.last(), { type: 'ready', heartbeat: true })
+    expect(t.phase()).toBe('reconnecting')
+    t.serve({ type: 'ready', turn_in_flight: false })
+    expect(t.phase()).toBe('open')
+    for (const error of [
+      { type: 'error', kind: 'subprocess_crashed', auto_respawn: false },
+      { type: 'error', kind: 'engine_error', auto_respawn: true },
+    ] as const) {
+      t.serve(error)
+      expect(t.phase()).toBe('open')
+    }
+    active = true
+    t.serve({
+      type: 'error',
+      kind: 'subprocess_crashed',
+      auto_respawn: true,
+      turn_id: 'older-turn',
+    })
+    expect(t.phase()).toBe('open')
+    expect(
+      t.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((value) => (value as { type: string }).type === 'user_msg'),
+    ).toEqual([])
+    t.stream.close()
+  })
+
+  it('bounds idle runner recovery despite healthy heartbeats and clears it for a real runner ready', async () => {
+    const t = await connected()
+    t.serve({ type: 'error', kind: 'subprocess_crashed', auto_respawn: true })
+    for (let elapsed = 0; elapsed < QUIESCE_DEADLINE_MS; elapsed += 20_000) {
+      await vi.advanceTimersByTimeAsync(20_000)
+      t.serve({ type: 'pong', turn_in_flight: false })
+    }
+    expect(t.phase()).toBe('failed')
+    expect(t.deps.mintTicket).toHaveBeenCalledTimes(1)
+    expect(await t.stream.send('after-expiry', 'Do not admit this')).toBe(false)
+    expect(t.last().sent).not.toContainEqual(expect.objectContaining({ type: 'user_msg' }))
+    t.serve({ type: 'runner_ready' })
+    expect(t.phase()).toBe('open')
+    t.stream.close()
+  })
+
   it('opens with a minted ticket, pings, and sends a user_msg with its client_msg_id once ready', async () => {
     const t = setup()
     await t.stream.open('c1')
@@ -201,17 +701,115 @@ describe('chat stream: replay by seq', () => {
 })
 
 describe('chat stream: background reconnect', () => {
+  it.each([['ready'], ['pong']])(
+    'resets the retry budget on %s without another answer',
+    async (kind) => {
+      const t = await connected()
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        t.drop(1006)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(t.sockets).toHaveLength(attempt + 2)
+        t.last().open = true
+        if (kind === 'ready') t.serve({ type: 'ready', heartbeat: true })
+        else t.serve({ type: 'pong', turn_in_flight: false })
+      }
+      expect(t.statuses.some((status) => status.phase === 'failed')).toBe(false)
+    },
+  )
+
+  it.each([
+    [CLOSE.tryAgainLater, 'takeover_deferred'],
+    [1006, ''],
+  ])(
+    'recovers automatically after %i and temporary upgrade tickets without replaying an admitted message',
+    async (code, reason) => {
+      const t = await connected()
+      await t.stream.send('m1', 'calculate total')
+      t.serve({ type: 'user_message_ack', client_msg_id: 'm1', message_id: 'db1' })
+      t.serve({ type: 'assistant_message', content: '400 USD', turn_id: 'turn1' })
+      t.serve({ type: 'done', turn_id: 'turn1' })
+      const restartAt = Date.now()
+      vi.mocked(t.deps.mintTicket).mockImplementation(async () => {
+        if (Date.now() - restartAt < 15_000)
+          throw new ApiError('503 Service Unavailable', 503, [], { error: 'server_upgrading' })
+        return { wsUrl: '/api/chat/sessions/c1/stream?ticket=recovered', turnInFlight: false }
+      })
+      t.drop(code, reason)
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(t.statuses.some((status) => status.phase === 'failed')).toBe(false)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(t.sockets).toHaveLength(2)
+      t.accept()
+      expect(t.phase()).toBe('open')
+      expect(
+        t.sockets
+          .flatMap((socket) => socket.sent)
+          .filter(
+            (frame) =>
+              typeof frame === 'object' &&
+              frame !== null &&
+              'type' in frame &&
+              frame.type === 'user_msg',
+          ),
+      ).toEqual([{ type: 'user_msg', text: 'calculate total', client_msg_id: 'm1' }])
+      expect(t.deps.onUndelivered).not.toHaveBeenCalled()
+      expect(t.deps.onSendFailure).not.toHaveBeenCalled()
+    },
+  )
+
+  it('waits through transient initial tickets before admitting a draft exactly once', async () => {
+    const t = setup()
+    vi.mocked(t.deps.mintTicket).mockRejectedValueOnce(new ApiError('503 Service Unavailable', 503))
+    await t.stream.open('c1')
+    const sent = t.stream.send('m1', 'kept draft')
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(t.sockets).toHaveLength(1)
+    t.accept()
+    expect(await sent).toBe(true)
+    expect(t.last().sent).toEqual([
+      { type: 'ping' },
+      { type: 'user_msg', text: 'kept draft', client_msg_id: 'm1' },
+    ])
+    expect(t.deps.mintTicket).toHaveBeenCalledTimes(2)
+    expect(t.deps.onOpenFailure).not.toHaveBeenCalled()
+    expect(t.deps.onUndelivered).not.toHaveBeenCalled()
+  })
+
+  it('stops retrying temporary ticket failures at the recovery deadline', async () => {
+    const t = await connected()
+    vi.mocked(t.deps.mintTicket).mockRejectedValue(new ApiError('503 Service Unavailable', 503))
+    t.drop(1006)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(t.statuses.some((status) => status.phase === 'failed')).toBe(false)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(t.phase()).toBe('failed')
+    const attempts = vi.mocked(t.deps.mintTicket).mock.calls.length
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(t.deps.mintTicket).toHaveBeenCalledTimes(attempts)
+  })
+
+  it.each([401, 403, 404])('does not retry a fatal initial ticket refusal (%i)', async (status) => {
+    const t = setup()
+    const error = new ApiError('refused', status)
+    vi.mocked(t.deps.mintTicket).mockRejectedValue(error)
+    await t.stream.open('c1')
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(t.phase()).toBe('closed')
+    expect(t.deps.mintTicket).toHaveBeenCalledTimes(1)
+    expect(t.deps.onOpenFailure).toHaveBeenCalledWith(error)
+  })
+
   it('retries three times with backoff, then says so and gives the submit back', async () => {
     const t = await connected()
     await t.stream.send('m1', 'pending')
-    t.drop(1006)
+    t.drop(CLOSE.ticketRejected)
     expect(t.phase()).toBe('reconnecting')
     for (const delay of [1000, 2000, 4000]) {
       await vi.advanceTimersByTimeAsync(delay - 1)
       const before = t.sockets.length
       await vi.advanceTimersByTimeAsync(1)
       expect(t.sockets.length).toBe(before + 1)
-      t.drop(1006)
+      t.drop(CLOSE.ticketRejected)
     }
     expect(t.statuses.at(-1)).toEqual({ phase: 'failed', message: RECONNECT_FAILED_COPY })
     expect(t.deps.onUndelivered).toHaveBeenCalledWith(
@@ -220,6 +818,24 @@ describe('chat stream: background reconnect', () => {
     )
     await vi.advanceTimersByTimeAsync(60_000)
     expect(t.sockets).toHaveLength(4)
+  })
+
+  it('keeps recovering through repeated abnormal socket failures within a bounded window', async () => {
+    const t = await connected()
+    t.drop(1006)
+    for (let elapsed = 0; elapsed < 20_000; elapsed += 1_000) {
+      await vi.advanceTimersByTimeAsync(1_000)
+      if (!t.last().closed) t.drop(1006)
+    }
+    expect(t.phase()).not.toBe('failed')
+    for (let elapsed = 0; elapsed < 120_000; elapsed += 1_000) {
+      await vi.advanceTimersByTimeAsync(1_000)
+      if (!t.last().closed) t.drop(1006)
+    }
+    expect(t.phase()).toBe('failed')
+    const sockets = t.sockets.length
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(t.sockets).toHaveLength(sockets)
   })
 
   it('resets the budget once an answer arrives', async () => {
@@ -318,23 +934,26 @@ describe('chat stream: close codes', () => {
     expect(t.sockets).toHaveLength(2)
   })
 
-  it('becomes read-only after session_plugins_changed and 4409, with no reconnect', async () => {
-    const t = await connected()
-    await t.stream.send('m1', 'refused')
-    t.serve({
-      type: 'error',
-      kind: 'session_plugins_changed',
-      message: 'Plugins changed.',
-      persisted: false,
-      seq: 1,
-    })
-    t.drop(CLOSE.refused, 'session_plugins_changed')
-    expect(t.phase()).toBe('readOnly')
-    expect(t.deps.onReadOnly).toHaveBeenCalledWith(SESSION_READ_ONLY_COPY)
-    expect(await t.stream.send('m2', 'more')).toBe(false)
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(t.sockets).toHaveLength(1)
-  })
+  it.each(['session_plugins_changed', 'session_awaiting_import'])(
+    'becomes read-only after %s and 4409, with no reconnect',
+    async (kind) => {
+      const t = await connected()
+      await t.stream.send('m1', 'refused')
+      t.serve({
+        type: 'error',
+        kind,
+        message: 'Cannot continue.',
+        persisted: false,
+        seq: 1,
+      })
+      t.drop(CLOSE.refused, kind)
+      expect(t.phase()).toBe('readOnly')
+      expect(t.deps.onReadOnly).toHaveBeenCalledWith(readOnlyCopy(kind))
+      expect(await t.stream.send('m2', 'more')).toBe(false)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(t.sockets).toHaveLength(1)
+    },
+  )
 
   it('stays closed after a normal close (1000)', async () => {
     const t = await connected()

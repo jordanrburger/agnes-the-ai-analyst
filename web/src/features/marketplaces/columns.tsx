@@ -102,7 +102,7 @@ function UrlCell({ m }: { m: Marketplace }) {
   return (
     <>
       {href ? (
-        <AppLink href={href} target="_blank" rel="noopener noreferrer" className="tw:block">
+        <AppLink href={href} external className="tw:block">
           {label}
         </AppLink>
       ) : (

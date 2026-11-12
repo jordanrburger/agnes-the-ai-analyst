@@ -13,19 +13,12 @@ has vertical room for every destination already.
 ``#nav-chats`` and ``#nav-agents`` are the SAME elements the rail already
 renders in ``.rail-nav-top`` / ``.rail-nav-bottom`` — rail.css only hides
 them from the topbar's main row and floats them near the trigger; there is
-no second ``<a>`` anywhere, which this file also pins directly (one
-``href="/chats"``, one ``href="/agents"`` in the whole template).
+no second ``<a>`` anywhere. Which rows light the trigger is
+``web/src/chrome/railActive.test.ts``.
 """
 
 import re
 from pathlib import Path
-from types import SimpleNamespace
-
-import pytest
-
-from app.auth import access
-
-pytestmark = pytest.mark.usefixtures("server_rail")
 
 ROOT = Path(__file__).resolve().parents[1]
 RAIL_CSS = ROOT / "app/web/static/css/rail.css"
@@ -85,29 +78,6 @@ class TestTriggerPresentOnlyInTopbarMode:
             f"expected exactly one `.rail-overflow` occurrence outside the min-width block "
             f"(the default `display: none`), found {outside}"
         )
-
-
-class TestActiveStateSurvivesHiding:
-    @pytest.mark.parametrize(
-        ("path", "active"),
-        [
-            pytest.param("/chats", True, id="chats"),
-            pytest.param("/agents", True, id="agents"),
-            pytest.param("/agents/schedules", True, id="agents_subpaths"),
-            pytest.param("/library", False, id="not_active_elsewhere"),
-        ],
-    )
-    def test_trigger_is_on_for_the_tucked_destinations(self, seeded_app, monkeypatch, path, active):
-        monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
-        seeded_app["client"].app.state.chat_config = SimpleNamespace(enabled=True)
-
-        resp = seeded_app["client"].get(path, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
-
-        assert resp.status_code == 200, resp.text
-        tag = re.search(r'<button\b[^>]*id="rail-overflow-toggle"[^>]*>', resp.text)
-        assert tag, "the overflow trigger did not render"
-        classes = re.search(r'class="([^"]*)"', tag.group(0)).group(1).split()
-        assert ("on" in classes) is active
 
 
 class TestOverflowIsOnePanel:

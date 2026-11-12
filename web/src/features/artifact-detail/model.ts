@@ -273,3 +273,9 @@ export const comparePair = (a: number, b: number): [number, number] => (a < b ? 
 
 export const topicHref = (keyword: string) =>
   `/artifacts?topic=${encodeURIComponent(JSON.stringify(keyword.replace(/\\/g, '\\\\').replace(/,/g, '\\,')))}`
+
+export const retainedSectionOpen = (
+  chosen: Readonly<Record<string, boolean>>,
+  sectionId: string,
+  hash: string,
+): boolean | undefined => chosen[sectionId] ?? (sectionId === hash ? true : undefined)

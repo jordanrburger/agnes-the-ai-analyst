@@ -328,7 +328,11 @@ export function SingleList<T>({
   const hideToolbar =
     bare ||
     (Boolean(viewsModel) &&
-      (editing || (single.chrome === undefined && state === 'empty' && !model.narrowed)))
+      (editing ||
+        (single.chrome === undefined &&
+          state === 'empty' &&
+          !model.narrowed &&
+          !viewsModel?.tabs.some((tab) => (tab.count ?? 0) > 0))))
   const displayNode = (compact: boolean): ReactNode =>
     display ? (
       <DisplayMenu {...displayMenuProps(display)} compact={compact} />

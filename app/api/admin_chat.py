@@ -19,6 +19,7 @@ from app.chat.readiness import (
     secret_status,
     test_anthropic_key,
     test_docker_sandbox,
+    test_gateway_credentials,
     test_vertex_credentials,
     test_wif_credentials,
 )
@@ -289,8 +290,9 @@ async def test_chat_secrets(request: Request, _admin: dict = Depends(require_adm
     The ``anthropic_api_key`` slot probes whatever the LLM provider/auth mode
     actually uses: the static key in ``api_key`` mode, the workload-identity
     federation (mint a token + confirm the API accepts it) in
-    ``workload_identity`` mode, or Google ADC + a Vertex completion when
-    ``chat.llm.provider`` is ``vertex`` — so the admin "test connection"
+    ``workload_identity`` mode, Google ADC + a Vertex completion when
+    ``chat.llm.provider`` is ``vertex``, or a completion through the chat LLM
+    gateway with its vault key when it is ``gateway`` — so the admin "test connection"
     surface works in every mode. The slot name stays ``anthropic_api_key``
     for UI compatibility; the detail string identifies which probe ran.
 
@@ -308,6 +310,8 @@ async def test_chat_secrets(request: Request, _admin: dict = Depends(require_adm
             getattr(chat_config, "vertex_project_id", ""),
             getattr(chat_config, "vertex_region", ""),
         )
+    elif llm_provider == "gateway":
+        anthropic_probe = await test_gateway_credentials()
     elif llm_auth == "workload_identity":
         anthropic_probe = await test_wif_credentials()
     else:

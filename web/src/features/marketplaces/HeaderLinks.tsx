@@ -6,8 +6,7 @@ export function FormatGuideLink() {
     <Button asChild variant="secondary">
       <AppLink
         href="/marketplace/format-guide"
-        target="_blank"
-        rel="noopener"
+        external
         title="Open the marketplace-metadata.json format guide in a new tab"
         aria-label="Format guide (opens in a new tab)"
       >

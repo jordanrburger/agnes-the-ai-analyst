@@ -135,11 +135,16 @@ class SandboxRunnerClient:
     async def resume(self, name: str) -> dict:
         return await self._request("POST", f"/sandboxes/{name}/resume")
 
-    async def rm(self, name: str, *, grace_sec: float = 0.0) -> dict:
+    async def rm(self, name: str, *, grace_sec: float = 0.0, expected_container_id: str | None = None) -> dict:
         """Remove the sandbox. ``grace_sec > 0`` asks the daemon for a
         SIGTERM-then-SIGKILL stop first (session teardown); the paused-TTL
         reaper passes 0 and force-removes immediately."""
-        return await self._request("POST", f"/sandboxes/{name}/rm", json={"grace_sec": grace_sec})
+        payload: dict[str, Any] = {"grace_sec": grace_sec}
+        if expected_container_id is not None:
+            payload["expected_container_id"] = expected_container_id
+            payload["expected_sandbox_name"] = name
+        address = expected_container_id if expected_container_id is not None else name
+        return await self._request("POST", f"/sandboxes/{address}/rm", json=payload)
 
     async def status(self, name: str) -> dict:
         return await self._request("GET", f"/sandboxes/{name}/status")

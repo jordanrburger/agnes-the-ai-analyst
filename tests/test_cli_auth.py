@@ -4,6 +4,7 @@ import json
 from datetime import UTC
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 from cli.lib.loopback import CapturedLogin
@@ -515,6 +516,37 @@ class TestAuthImportToken:
         assert result.exit_code == 1
         assert not (tmp_path / "config" / "config.yaml").exists()
 
+    @pytest.mark.parametrize("verify", ["rejected", "unreachable", "unreadable_config"])
+    def test_import_token_failed_verification_leaves_the_profile_untouched(self, tmp_path, monkeypatch, verify):
+        monkeypatch.delenv("AGNES_SERVER", raising=False)
+        config_file = tmp_path / "config" / "config.yaml"
+        token_file = tmp_path / "config" / "token.json"
+        config_file.write_text("server: http://good.example.test\n")
+        token_file.write_text(
+            json.dumps({"access_token": "keep", "email": "old@example.com", "server": "http://good.example.test"})
+        )
+
+        def snapshot():
+            return (config_file.is_dir() or config_file.read_text(), token_file.read_text())
+
+        if verify == "rejected":
+            patcher = self._mock_verify(401, {"detail": "Token revoked"})
+        elif verify == "unreachable":
+            patcher = self._mock_verify_raises(httpx.ConnectError("refused"))
+        else:
+            patcher = self._mock_verify(200)
+            config_file.unlink()
+            config_file.mkdir()
+        before = snapshot()
+        with patcher:
+            result = runner.invoke(
+                app,
+                ["auth", "import-token", "--token", self._make_jwt(), "--server", "http://other.example.test"],
+            )
+
+        assert result.exit_code == 1
+        assert snapshot() == before
+
     def test_import_token_asks_for_the_token_without_echo_when_omitted(self, tmp_path, monkeypatch):
         monkeypatch.setenv("AGNES_SERVER", "http://example.test")
         token = self._make_jwt(email="bob@example.com")
@@ -554,11 +586,14 @@ class TestAuthImportToken:
         # Existing file must be intact.
         assert json.loads(token_file.read_text()) == existing
 
-    def test_import_token_with_server_flag_persists_server_to_config_yaml(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("existing_config", [None, "server: [\n"])
+    def test_import_token_with_server_flag_persists_server_to_config_yaml(self, tmp_path, monkeypatch, existing_config):
         """Passing --server should write `server: URL` to ~/.config/agnes/config.yaml
         so the user never has to configure the server in a separate step."""
         # No AGNES_SERVER env var — rely entirely on the --server flag for persistence.
         monkeypatch.delenv("AGNES_SERVER", raising=False)
+        if existing_config is not None:
+            (tmp_path / "config" / "config.yaml").write_text(existing_config)
         token = self._make_jwt(email="dave@example.com")
 
         with self._mock_verify(200):

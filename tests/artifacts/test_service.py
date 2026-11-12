@@ -17,6 +17,7 @@ import pytest
 import sqlalchemy as sa
 
 from src.artifacts.errors import ArtifactError, DesignSystemInvalid, TooLarge
+from src.artifacts.mcp_fetch_admission import admit_all as real_admit_all
 from src.artifacts.secrets import hash_secret
 from src.artifacts.service import RefChange
 from tests.artifacts.fakes import FakeObjectStore
@@ -307,20 +308,39 @@ def test_a_passage_comment_accepts_text_a_script_renders(svc):
     assert exc.value.code == "anchor_not_found"
 
 
-def test_final_freezes_versions(svc):
+@pytest.mark.parametrize("redesign_enabled", [False, True])
+def test_final_version_editing_follows_rollout_without_changing_status(svc, monkeypatch, redesign_enabled):
+    from app import switches
+
+    original = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name, **kwargs: redesign_enabled if name == "artifact_settings_redesign" else original(name, **kwargs),
+    )
     pub = _create(svc)
     svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
-    with pytest.raises(ArtifactError) as exc:
-        svc.submit_version(
-            actor=U1,
-            artifact_id=pub["id"],
-            content={"html": "<p>b</p>"},
-            note=None,
-            base_version=1,
-            title=None,
-            design_system_ref=None,
-        )
-    assert exc.value.code == "finalized"
+    publish = {
+        "actor": U1,
+        "artifact_id": pub["id"],
+        "content": {"html": "<p>b</p>"},
+        "note": None,
+        "base_version": 1,
+        "title": None,
+        "design_system_ref": None,
+    }
+    if redesign_enabled:
+        svc.submit_version(**publish)
+        assert svc.repo.get(pub["id"])["head_version"] == 2
+        assert svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)["head_version"] == 1
+        assert svc.set_head(actor=U1, artifact_id=pub["id"], mode="latest")["head_version"] == 2
+        svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=1)
+        assert [row["number"] for row in svc.repo.list_versions(pub["id"], states=("live",))] == [2]
+    else:
+        with pytest.raises(ArtifactError) as exc:
+            svc.submit_version(**publish)
+        assert exc.value.code == "finalized"
+    assert svc.repo.get(pub["id"])["status"] == "final"
 
 
 def test_a_final_artifact_still_takes_comments_and_replies(svc):
@@ -490,6 +510,20 @@ def test_the_daily_version_counter_rejects_and_stays_at_the_cap(make_svc):
         with pytest.raises(ArtifactError) as exc:
             _submit(svc, pub)
         assert exc.value.code == "quota_exceeded" and exc.value.status == 429
+
+
+def test_a_cap_lowered_below_the_count_keeps_versions_and_refuses_the_next_publish(make_svc):
+    svc = make_svc(limits=_limits(max_live_versions=5))
+    pub = _create(svc)
+    _submit(svc, pub)
+    _submit(svc, pub, base_version=2)
+    svc.limits["max_live_versions"] = 1
+    for number in (1, 2, 3):
+        assert svc.repo.get_version(pub["id"], number)["state"] == "live"
+        assert svc.read_html_text(pub["id"], number)
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, base_version=3)
+    assert exc.value.code == "retention_full" and exc.value.status == 409
 
 
 def test_the_version_counter_is_charged_per_actor(make_svc):
@@ -2274,6 +2308,136 @@ def test_the_viewer_mode_and_the_cadence_floor(svc, catalog, monkeypatch):
     assert svc.data_settings(pub["id"])["refresh_min_interval_s"] == 120
 
 
+_REMOTE_QUERIES = [{"name": "sessions", "sql": "SELECT * FROM web_sessions"}]
+_VIEWER_ON = {"data_mode": "viewer", "remote_allowed": True}
+
+
+def _agent_actor():
+    from app.auth.session_principal import AgentPrincipal
+
+    principal = AgentPrincipal(
+        session_id="s1",
+        agent_id="a1",
+        owner_user_id="u2",
+        owner_email="b@example.com",
+        intersection={},
+        caller_user_id="u1",
+        caller_email="a@example.com",
+    )
+    return {"id": "u1", "agent_id": "a1", "principal": principal}
+
+
+def test_create_allows_remote_tables_and_live_data_in_one_call(svc, store, catalog, monkeypatch):
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
+    reviews = []
+    monkeypatch.setattr(svc, "_request_code_review", lambda artifact_id, **kw: reviews.append(artifact_id))
+    pub = _create(svc, queries=_REMOTE_QUERIES, data_settings=_VIEWER_ON)
+    assert pub["head_version"] == 1
+    settings = svc.data_settings(pub["id"])
+    assert settings["data_mode"] == "viewer" and settings["remote_allowed"] is True
+    assert svc.repo.get_version(pub["id"], 1)["queries_key"] in store.objects
+    assert reviews == [pub["id"]]
+
+
+@pytest.mark.parametrize("data_settings", [None, {}, {"data_mode": None, "remote_allowed": None}])
+def test_create_without_effective_data_settings_still_refuses_a_remote_table(svc, catalog, data_settings):
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, queries=_REMOTE_QUERIES, data_settings=data_settings)
+    assert exc.value.code == "invalid_queries"
+    assert svc.repo.list_all() == []
+
+
+def test_create_with_viewer_data_by_an_unapproved_author_leaves_nothing_behind(svc, store, catalog, monkeypatch):
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: False)
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, queries=_REMOTE_QUERIES, data_settings=_VIEWER_ON)
+    assert exc.value.code == "viewer_data_author_not_approved"
+    assert svc.repo.list_all() == []
+    assert store.objects == {}
+
+
+def test_create_shared_data_whose_audience_does_not_cover_a_public_artifact_is_refused(
+    svc, store, catalog, monkeypatch, owner_in_sales_and_finance
+):
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers({"svc_sales": ["Sales"]}), raising=False)
+    with pytest.raises(ArtifactError) as exc:
+        _create(
+            svc,
+            queries=_QUERIES,
+            visibility="public",
+            data_settings={"data_mode": "shared", "data_identity_user_id": "svc_sales"},
+        )
+    assert exc.value.code == "audience_exceeded"
+    assert svc.repo.list_all() == []
+    assert store.objects == {}
+
+
+def test_create_shared_data_whose_account_cannot_read_the_tables_is_refused(
+    make_svc, store, catalog, monkeypatch, owner_in_sales_and_finance
+):
+    svc = make_svc(unreadable=["orders"])
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers({"svc_sales": ["Sales"]}), raising=False)
+    with pytest.raises(ArtifactError) as exc:
+        _create(
+            svc,
+            queries=_QUERIES,
+            visibility="instance",
+            instance_audience="shared",
+            data_settings={"data_mode": "shared", "data_identity_user_id": "svc_sales"},
+        )
+    assert exc.value.code == "identity_cannot_read"
+    assert svc.repo.list_all() == []
+    assert store.objects == {}
+
+
+def test_create_shared_data_with_a_covering_account_stores_the_backing_account(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance
+):
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers({"svc_sales": ["Sales"]}), raising=False)
+    pub = _create(
+        svc,
+        queries=_QUERIES,
+        visibility="instance",
+        instance_audience="shared",
+        data_settings={"data_mode": "shared", "data_identity_user_id": "svc_sales", "refresh_min_interval_s": 600},
+    )
+    settings = svc.data_settings(pub["id"])
+    assert settings["data_mode"] == "shared" and settings["data_identity_user_id"] == "svc_sales"
+    assert settings["refresh_min_interval_s"] == 600
+
+
+def test_an_agent_creating_viewer_data_is_judged_as_the_human_the_version_is_authored_by(svc, catalog, monkeypatch):
+    asked: list[str | None] = []
+
+    def approved(uid):
+        asked.append(uid)
+        return uid == "u1"
+
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", approved)
+    monkeypatch.setattr(svc, "_request_code_review", lambda artifact_id, **kw: None)
+    pub = _create(svc, actor=_agent_actor(), queries=_REMOTE_QUERIES, data_settings=_VIEWER_ON)
+    assert svc.data_settings(pub["id"])["data_mode"] == "viewer"
+    assert set(asked) == {"u1"}
+
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: False)
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, actor=_agent_actor(), queries=_REMOTE_QUERIES, data_settings=_VIEWER_ON)
+    assert exc.value.code == "viewer_data_author_not_approved"
+    assert len(svc.repo.list_all()) == 1
+
+
+def test_data_settings_changes_do_not_need_the_head_queries_when_no_identity_check_runs(svc, store, catalog, monkeypatch):
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
+    monkeypatch.setattr(svc, "_request_code_review", lambda artifact_id, **kw: None)
+    pub = _create(svc, queries=_REMOTE_QUERIES, data_settings=_VIEWER_ON)
+    del store.objects[svc.repo.get_version(pub["id"], 1)["queries_key"]]
+    svc.set_data_settings(actor=U1, artifact_id=pub["id"], refresh_min_interval_s=600)
+    svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="none", remote_allowed=False)
+    settings = svc.data_settings(pub["id"])
+    assert settings["refresh_min_interval_s"] == 600
+    assert settings["data_mode"] == "none" and settings["remote_allowed"] is False
+
+
 def test_data_settings_default_to_off(svc):
     pub = _create(svc)
     assert svc.data_settings(pub["id"]) == {
@@ -2284,6 +2448,269 @@ def test_data_settings_default_to_off(svc):
         "public_snapshot_allowed": False,
         "share_generation": 0,
     }
+
+
+_FETCH_BUNDLE = {
+    "schema": 1,
+    "fetches": [
+        {
+            "name": "issues",
+            "source": "github",
+            "tool": "search_issues",
+            "arguments": {"q": "is:open"},
+            "rows_path": "items",
+            "columns": [{"name": "id", "path": "id", "type": "BIGINT"}],
+        }
+    ],
+    "queries": [{"name": "open_issues", "sql": "SELECT count(*) AS n FROM issues", "over": "fetches"}],
+}
+
+
+@pytest.fixture
+def fetches_admitted(monkeypatch):
+    from src.artifacts import mcp_fetch_admission
+
+    monkeypatch.setattr(mcp_fetch_admission, "enabled", lambda: True)
+    monkeypatch.setattr(
+        mcp_fetch_admission,
+        "admit_all",
+        lambda fetches, **_kw: [mcp_fetch_admission.Admission(fetch.name) for fetch in fetches],
+    )
+
+
+def _a_backend_waits_on_a_lock(engine, deadline_s: float = 10.0) -> bool:
+    import time
+
+    waiting = sa.text(
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+        "AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'"
+    )
+    deadline = time.monotonic() + deadline_s
+    while time.monotonic() < deadline:
+        with engine.connect() as conn:
+            if conn.execute(waiting).scalar():
+                return True
+    return False
+
+
+def _shared_backing(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "src.repositories.users_repo", lambda: _FakeUsers({"svc_all": ["Sales", "Finance"]}), raising=False
+    )
+
+
+def test_a_bundle_with_fetches_is_refused_while_the_switch_is_off(svc, catalog, monkeypatch):
+    monkeypatch.setattr("src.artifacts.mcp_fetch_admission.enabled", lambda: False)
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, queries=_FETCH_BUNDLE)
+    assert exc.value.code == "fetches_disabled"
+
+
+def test_fetches_cannot_be_published_while_the_data_mode_is_shared(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance, fetches_admitted
+):
+    pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
+    _shared_backing(monkeypatch)
+    svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all")
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, queries=_FETCH_BUNDLE)
+    assert (exc.value.code, exc.value.status) == ("fetch_needs_viewer_mode", 409)
+    assert [v["number"] for v in svc.repo.list_versions(pub["id"], states=("live",))] == [1]
+
+
+def test_switching_to_shared_is_refused_while_the_head_declares_fetches(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance, fetches_admitted
+):
+    pub = _create(svc, queries=_FETCH_BUNDLE, visibility="instance", instance_audience="shared")
+    _shared_backing(monkeypatch)
+    with pytest.raises(ArtifactError) as exc:
+        svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all")
+    assert (exc.value.code, exc.value.status) == ("fetch_needs_viewer_mode", 409)
+    assert svc.data_settings(pub["id"])["data_mode"] == "none"
+
+
+def test_a_fetch_argument_change_moves_the_code_review_binding(svc, catalog, fetches_admitted):
+    import copy
+
+    from src.artifacts.code_review import binding_for
+
+    pub = _create(svc, queries=_FETCH_BUNDLE)
+    changed = copy.deepcopy(_FETCH_BUNDLE)
+    changed["fetches"][0]["arguments"]["q"] = "is:closed"
+    second = _submit(svc, pub, queries=changed)
+    first = svc.repo.get_version(pub["id"], 1)
+    assert first["queries_hash"] != second["queries_hash"]
+    assert binding_for({**first, "html_sha256": "same"}) != binding_for({**second, "html_sha256": "same"})
+
+
+def test_an_html_only_update_reruns_the_publish_rules_on_inherited_fetches(svc, catalog, monkeypatch, fetches_admitted):
+    from src.artifacts import mcp_fetch_admission
+
+    pub = _create(svc, queries=_FETCH_BUNDLE)
+    monkeypatch.setattr(mcp_fetch_admission, "enabled", lambda: False)
+    with pytest.raises(ArtifactError) as off:
+        _submit(svc, pub)
+    assert off.value.code == "fetches_disabled"
+
+    monkeypatch.setattr(mcp_fetch_admission, "enabled", lambda: True)
+    monkeypatch.setattr(mcp_fetch_admission, "admit_all", real_admit_all)
+    monkeypatch.setattr(mcp_fetch_admission, "allowed_tools", lambda: frozenset())
+    monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: None, raising=False)
+    monkeypatch.setattr("src.repositories.tool_registry_repo", lambda: None, raising=False)
+    with pytest.raises(ArtifactError) as unlisted:
+        _submit(svc, pub)
+    assert unlisted.value.code == "fetch_tool_not_allowed"
+    assert [v["number"] for v in svc.repo.list_versions(pub["id"])] == [1]
+
+
+def test_an_html_only_update_rechecks_inherited_fetches_against_the_current_limits(
+    svc, catalog, monkeypatch, fetches_admitted
+):
+    import copy
+
+    from app import instance_config
+
+    paged = copy.deepcopy(_FETCH_BUNDLE)
+    paged["fetches"][0]["arguments"]["perPage"] = 50
+    paged["fetches"][0]["paging"] = {"page_arg": "page", "per_page_arg": "perPage"}
+    paged["fetches"][0]["max_pages"] = 5
+    pub = _create(svc, queries=paged)
+    real_limits = instance_config.artifacts_limits
+    monkeypatch.setattr(instance_config, "artifacts_limits", lambda: {**real_limits(), "max_fetch_pages": 2})
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "invalid_queries" and "at most 2" in exc.value.message
+
+
+def test_a_publish_racing_a_switch_to_shared_is_refused_and_leaves_nothing_behind(
+    svc, store, catalog, monkeypatch, owner_in_sales_and_finance, fetches_admitted
+):
+    import threading
+
+    pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
+    _shared_backing(monkeypatch)
+    inside, release = threading.Event(), threading.Event()
+    outcomes: dict[str, str] = {}
+    real_set = svc.repo.set_data_settings
+
+    def held_set(artifact_id, *, guard=None, **fields):
+        def held(conn):
+            guard(conn)
+            inside.set()
+            release.wait(10)
+
+        return real_set(artifact_id, guard=held, **fields)
+
+    monkeypatch.setattr(svc.repo, "set_data_settings", held_set)
+
+    def to_shared() -> None:
+        svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all")
+        outcomes["data_settings"] = "ok"
+
+    def publish() -> None:
+        try:
+            _submit(svc, pub, queries=_FETCH_BUNDLE)
+            outcomes["publish"] = "ok"
+        except ArtifactError as exc:
+            outcomes["publish"] = exc.code
+
+    settings = threading.Thread(target=to_shared)
+    settings.start()
+    assert inside.wait(10)
+    publisher = threading.Thread(target=publish)
+    publisher.start()
+    assert _a_backend_waits_on_a_lock(svc.repo.engine)
+    assert publisher.is_alive()
+    release.set()
+    settings.join(10)
+    publisher.join(10)
+    assert outcomes == {"data_settings": "ok", "publish": "fetch_needs_viewer_mode"}
+    assert [v["number"] for v in svc.repo.list_versions(pub["id"], states=("live", "reserved"))] == [1]
+    assert not [key for key in store.objects if f"/{pub['id']}/v2/" in key]
+
+
+def test_the_shared_switch_reads_the_head_on_its_own_write_connection(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance, fetches_admitted
+):
+    pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
+    _shared_backing(monkeypatch)
+    state: dict[str, object] = {"guard_conn": None, "head_reads": []}
+    real_set, real_get_version, real_get_version_in = (
+        svc.repo.set_data_settings,
+        svc.repo.get_version,
+        svc.repo.get_version_in,
+    )
+
+    def watched_set(artifact_id, *, guard=None, **fields):
+        def watched(conn):
+            state["guard_conn"] = conn
+            try:
+                guard(conn)
+            finally:
+                state["guard_conn"] = None
+
+        return real_set(artifact_id, guard=watched, **fields)
+
+    def no_new_connection(*args, **kwargs):
+        assert state["guard_conn"] is None, "the guard opened a new connection for the head"
+        return real_get_version(*args, **kwargs)
+
+    def on_conn(conn, *args, **kwargs):
+        if state["guard_conn"] is not None:
+            state["head_reads"].append(conn is state["guard_conn"])
+        return real_get_version_in(conn, *args, **kwargs)
+
+    monkeypatch.setattr(svc.repo, "set_data_settings", watched_set)
+    monkeypatch.setattr(svc.repo, "get_version", no_new_connection)
+    monkeypatch.setattr(svc.repo, "get_version_in", on_conn)
+    svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all")
+    assert state["head_reads"] == [True]
+    assert svc.data_settings(pub["id"])["data_mode"] == "shared"
+
+
+def test_creating_an_artifact_with_fetches_in_shared_mode_is_refused(svc, catalog, fetches_admitted):
+    before = {row["id"] for row in svc.repo.list_all()}
+    with pytest.raises(ArtifactError) as exc:
+        _create(
+            svc,
+            queries=_FETCH_BUNDLE,
+            visibility="instance",
+            instance_audience="shared",
+            data_settings={"data_mode": "shared", "data_identity_user_id": "svc_all"},
+        )
+    assert (exc.value.code, exc.value.status) == ("fetch_needs_viewer_mode", 409)
+    assert {row["id"] for row in svc.repo.list_all()} == before
+
+
+def test_a_switch_to_shared_racing_a_publish_with_fetches_sees_the_new_head(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance, fetches_admitted
+):
+    import threading
+
+    pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
+    _shared_backing(monkeypatch)
+    outcomes: dict[str, str] = {}
+
+    def to_shared() -> None:
+        try:
+            svc.set_data_settings(
+                actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all"
+            )
+            outcomes["data_settings"] = "ok"
+        except ArtifactError as exc:
+            outcomes["data_settings"] = exc.code
+
+    settings = threading.Thread(target=to_shared)
+
+    def during_commit(conn, artifact_id, number) -> None:
+        settings.start()
+        assert _a_backend_waits_on_a_lock(svc.repo.engine)
+        assert settings.is_alive()
+
+    _submit(svc, pub, queries=_FETCH_BUNDLE, in_version_txn=during_commit)
+    settings.join(10)
+    assert outcomes == {"data_settings": "fetch_needs_viewer_mode"}
+    assert svc.data_settings(pub["id"])["data_mode"] == "none"
 
 
 # -- ninth review: every change in a subscribed domain notifies ----------------

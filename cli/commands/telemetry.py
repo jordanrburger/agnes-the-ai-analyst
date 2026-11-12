@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import socket
 from datetime import UTC, datetime
+from pathlib import Path
 
 import typer
 
@@ -361,6 +362,64 @@ def _reception() -> dict | None:
     return body if isinstance(body, dict) else None
 
 
+def _export_policy() -> dict | None:
+    from cli.config import get_workspace_root
+    from cli.lib.content_export import describe, governing_workspace, read_policy, withholds_content
+    from cli.lib.hooks import workspace_has_content_policy_hook
+    from cli.lib.server_features import TELEMETRY_HONOURS_CONTENT_EXPORT, cached_server_features
+    from cli.lib.telemetry_private import pending_private
+
+    if TELEMETRY_HONOURS_CONTENT_EXPORT not in cached_server_features():
+        return None
+    workspace = governing_workspace(Path.cwd())
+    if workspace is None:
+        return {"workspace": None, "covers": "this-workspace-only", "marks_sessions_private": False}
+    policy = read_policy(workspace)
+    anchor = get_workspace_root()
+    return {
+        "workspace": str(workspace),
+        "covers": "this-workspace-only",
+        "enabled": policy.enabled,
+        "source": policy.source,
+        "description": describe(policy),
+        "marks_sessions_private": withholds_content(policy),
+        "hook_installed": workspace_has_content_policy_hook(workspace),
+        "unconfirmed_private": len(pending_private(Path(anchor) if anchor else workspace)),
+    }
+
+
+def _export_policy_lines(policy: dict) -> list[str]:
+    if policy["workspace"] is None:
+        return [
+            "session content export: no workspace here, so no export policy applies and sessions started in this "
+            "folder send their content. A policy covers only the workspace it is in."
+        ]
+    lines = [policy["description"]]
+    if policy["marks_sessions_private"]:
+        lines.append(
+            "  Sessions started in this workspace are marked private as they start: the server keeps their usage "
+            "without their content. Content sent in the seconds before the mark is erased by it, not prevented."
+        )
+        lines.append(
+            "  Claude Code applies this only to a session started in the workspace folder itself, not in a subfolder. "
+            "Codex applies it once you have trusted the Agnes hooks."
+        )
+        if not policy["hook_installed"]:
+            lines.append(
+                "  warning: the Claude Code hook that applies this is not installed yet, so Claude Code sessions here "
+                "still keep their content: run `agnes update`, then start a new session."
+            )
+    lines.append(
+        f"  This policy covers only this workspace ({policy['workspace']}). Sessions in other folders are unaffected."
+    )
+    if policy["unconfirmed_private"]:
+        lines.append(
+            f"  warning: the server has not confirmed {policy['unconfirmed_private']} private session(s) yet, so their "
+            "content stays there until `agnes push` or `agnes update` gets through."
+        )
+    return lines
+
+
 @telemetry_app.command("status")
 def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSON report.")):
     """Show what is wired up for session telemetry (never the token)."""
@@ -386,6 +445,9 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
         "token_server": record.get("server") if record else None,
         "content_flags": {k: v for k, v in CLAUDE_ENV.items() if k.startswith("OTEL_LOG_")},
     }
+    export_policy = _export_policy()
+    if export_policy is not None:
+        info["content_export"] = export_policy
     reception = _reception()
     if reception is not None:
         info["last_received_at"] = reception.get("last_received_at")
@@ -409,9 +471,16 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
                 "then `agnes telemetry enable`, and restart Claude Code and Codex."
             )
     if info["enabled"]:
-        typer.echo("content sent: prompts, answers and tool content")
+        erased = export_policy is not None and export_policy["marks_sessions_private"]
+        typer.echo(
+            "content sent: prompts, answers and tool content"
+            + (", which the server erases for sessions marked private in this workspace" if erased else "")
+        )
     else:
         typer.echo("telemetry is off")
+    if export_policy is not None:
+        for line in _export_policy_lines(export_policy):
+            typer.echo(line)
     _emit(rows, as_json=False)
 
 

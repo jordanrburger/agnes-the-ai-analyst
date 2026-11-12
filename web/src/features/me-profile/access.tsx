@@ -116,6 +116,7 @@ const KIND_LABEL: Record<string, string> = {
   recipe: 'Recipe',
   semantic_model: 'Semantic model',
   slack_channel: 'Slack channel',
+  teams_channel: 'Teams channel',
   store_entity: 'Skill or plugin',
   table: 'Table',
 }
@@ -141,6 +142,7 @@ const KIND_GROUP: Record<string, string> = {
   recipe: 'Recipes',
   semantic_model: 'Semantic models',
   slack_channel: 'Slack channels',
+  teams_channel: 'Teams channels',
   store_entity: 'Skills and plugins',
   table: 'Tables',
 }

@@ -90,7 +90,7 @@ def _parse(result: Any, blocks: list[dict]) -> tuple[str, list[int]]:
     reply = result.get("reply")
     if not isinstance(reply, str):
         raise ProposalRejected("the model did not answer in the expected shape")
-    reply = reply.strip()[: core.MAX_REPLY_CHARS]
+    reply = core.clip_reply(reply)
     breaks = validate_breaks(result.get("breaks"), blocks)
     if not breaks and not reply:
         raise ProposalRejected("the model returned no answer")

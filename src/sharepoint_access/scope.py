@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Any
+from typing import Any, ClassVar
 
 import sqlalchemy as sa
 
@@ -20,7 +20,9 @@ from src.sharepoint_access.predicate import (
     collection_has_bound_file_sql,
 )
 from src.source_anchors import (
+    CORE_EDGE_TYPES,
     NO_ANCHORS,
+    SOURCE_NODE_KEY_PATTERN,
     AnchorReads,
     SourceAnchorGate,
     is_anchor_collection,
@@ -38,6 +40,11 @@ _RAISE_WORK_MEM = sa.text(
 
 
 _UNKNOWN = object()
+_CORE_EDGE_TYPE_NAMES = frozenset(edge_type for _, edge_type, _ in CORE_EDGE_TYPES)
+_LACKS_EDGE_COLLECTION = sa.text(
+    "SELECT NOT EXISTS (SELECT 1 FROM graph_collection_stats) OR EXISTS (SELECT 1 FROM graph_collection_stats"
+    f" WHERE edges_count > 0 AND NOT (corpus_id = ANY(:rs_readable)) AND {not_anchor_sql('corpus_id')})"
+)
 
 
 @dataclass(frozen=True)
@@ -57,6 +64,155 @@ def merge_params(*parts: Sql) -> dict[str, Any]:
     for part in parts:
         merged.update(part.params)
     return merged
+
+
+_WITHHELD_FACT_IDS = (
+    "SELECT co.subject_id FROM corrections co WHERE co.subject_kind = 'fact'"
+    " AND co.verdict IN ('wrong', 'restricted') AND NOT EXISTS (SELECT 1 FROM corrections cr"
+    " WHERE cr.subject_kind = 'fact' AND cr.subject_id = co.subject_id AND cr.verdict = 'revealed')"
+)
+
+
+def edges_at_nodes(
+    edge_type: str,
+    src_ids: list[str] | None,
+    dst_ids: list[str] | None,
+    anchor_ids: list[str] | None,
+) -> Sql | None:
+    clauses = []
+    params: dict[str, Any] = {"edge_type": edge_type}
+    if src_ids:
+        clauses.append("e.src = ANY(:src_ids)")
+        params["src_ids"] = list(src_ids)
+    if dst_ids:
+        clauses.append("e.dst = ANY(:dst_ids)")
+        params["dst_ids"] = list(dst_ids)
+    if anchor_ids:
+        clauses.append("(e.src = ANY(:anchor_ids) OR e.dst = ANY(:anchor_ids))")
+        params["anchor_ids"] = list(anchor_ids)
+    if not clauses:
+        return None
+    return Sql(f"SELECT e.id FROM edges e WHERE e.type = :edge_type AND {' AND '.join(clauses)}", params)
+
+
+def edges_of_type(edge_type: str, src_id: str | None = None, dst_id: str | None = None) -> Sql:
+    clauses = ["e.type = :edge_type"]
+    params: dict[str, Any] = {"edge_type": edge_type}
+    if src_id:
+        clauses.append("e.src = :pin_src_id")
+        params["pin_src_id"] = src_id
+    if dst_id:
+        clauses.append("e.dst = :pin_dst_id")
+        params["pin_dst_id"] = dst_id
+    return Sql(f"SELECT e.id FROM edges e WHERE {' AND '.join(clauses)}", params)
+
+
+def gated_edges_select(src_type: str | None, dst_type: str | None) -> Sql:
+    joins: list[str] = []
+    clauses: list[str] = []
+    params: dict[str, Any] = {}
+    if src_type:
+        joins.append("JOIN nodes fs ON fs.id = e.src")
+        clauses.append("fs.type = :src_type")
+        params["src_type"] = src_type
+    if dst_type:
+        joins.append("JOIN nodes fd ON fd.id = e.dst")
+        clauses.append("fd.type = :dst_type")
+        params["dst_type"] = dst_type
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return Sql(
+        f"SELECT e.id, e.src, e.dst FROM edge_visible v JOIN edges e ON e.id = v.subject_id {' '.join(joins)} {where}",
+        params,
+    )
+
+
+def edge_page(
+    scope: ReadScope,
+    edge_type: str,
+    node_pin: Sql | None,
+    gate: Callable[[Sql | None], Sql],
+    endpoint_visible: Callable[[str], Sql],
+    src_type: str | None,
+    dst_type: str | None,
+    conn: Any,
+) -> Sql:
+    if node_pin is None and _type_first_plan(scope, conn, edge_type, src_type, dst_type):
+        page = _type_first_edge_page(scope, edge_type, gate, endpoint_visible, src_type, dst_type)
+        return Sql(page.text, {**page.params, "edge_type": edge_type})
+    visible = gate(node_pin)
+    src_ok, dst_ok = endpoint_visible("e.src"), endpoint_visible("e.dst")
+    clauses = ["e.type = :edge_type"]
+    params: dict[str, Any] = {"edge_type": edge_type}
+    if src_type:
+        clauses.append("fs.type = :src_type")
+        params["src_type"] = src_type
+    if dst_type:
+        clauses.append("fd.type = :dst_type")
+        params["dst_type"] = dst_type
+    return Sql(
+        f"WITH {visible} "
+        "SELECT e.id, e.src, e.dst, e.type, fs.type AS src_type, fd.type AS dst_type, "
+        "(e.id IN (SELECT subject_id FROM edge_revealed_ids)) AS revealed "
+        "FROM edge_visible v JOIN edges e ON e.id = v.subject_id "
+        "JOIN nodes fs ON fs.id = e.src JOIN nodes fd ON fd.id = e.dst "
+        f"WHERE {' AND '.join(clauses)} AND {src_ok} AND {dst_ok} "
+        "ORDER BY e.id LIMIT :limit_plus_one",
+        {**merge_params(visible, src_ok, dst_ok), **params},
+    )
+
+
+def _type_first_plan(scope: ReadScope, conn: Any, edge_type: str, src_type: str | None, dst_type: str | None) -> bool:
+    if scope.sp_active:
+        return _type_first_edges()
+    if not (src_type or dst_type):
+        return False
+    return edge_type in _CORE_EDGE_TYPE_NAMES or _lacks_edge_collection(scope, conn)
+
+
+def _lacks_edge_collection(scope: ReadScope, conn: Any) -> bool:
+    readable = scope.accessible_collection_ids
+    if readable is None:
+        return False
+    return bool(conn.execute(_LACKS_EDGE_COLLECTION, {"rs_readable": sorted(readable)}).scalar())
+
+
+def _type_first_edges() -> bool:
+    from app.switches import switch_value
+    from src.source_anchors import anchors_enabled
+
+    return bool(switch_value("graph_type_first_edges")) or anchors_enabled()
+
+
+def _type_first_edge_page(
+    scope: ReadScope,
+    edge_type: str,
+    gate: Callable[[Sql | None], Sql],
+    endpoint_visible: Callable[[str], Sql],
+    src_type: str | None,
+    dst_type: str | None,
+) -> Sql:
+    visible = gate(scope.edges_of_type_candidates(edge_type, None, None))
+    late = not scope.sp_active
+    selected = gated_edges_select(None, None) if late else gated_edges_select(src_type, dst_type)
+    src_ok, dst_ok = endpoint_visible("g.src"), endpoint_visible("g.dst")
+    clauses = ["e.type = :edge_type"]
+    params: dict[str, Any] = {}
+    if late and src_type:
+        clauses.append("fs.type = :src_type")
+        params["src_type"] = src_type
+    if late and dst_type:
+        clauses.append("fd.type = :dst_type")
+        params["dst_type"] = dst_type
+    return Sql(
+        f"WITH {visible}, gated AS MATERIALIZED ({selected}) "
+        "SELECT e.id, e.src, e.dst, e.type, fs.type AS src_type, fd.type AS dst_type, "
+        "(e.id IN (SELECT subject_id FROM edge_revealed_ids)) AS revealed "
+        "FROM (SELECT * FROM gated ORDER BY id OFFSET 0) g "
+        "JOIN edges e ON e.id = g.id JOIN nodes fs ON fs.id = e.src JOIN nodes fd ON fd.id = e.dst "
+        f"WHERE {' AND '.join(clauses)} AND {src_ok} AND {dst_ok} "
+        "ORDER BY g.id LIMIT :limit_plus_one",
+        {**merge_params(visible, selected, src_ok, dst_ok), **params},
+    )
 
 
 class LazyFlag:
@@ -94,6 +250,14 @@ class AnyEvidenceSql:
     test: str
     cte: str = ""
     join: str = ""
+
+
+@dataclass(frozen=True)
+class EvidenceSplit:
+    checked: str
+    cte: str = ""
+    open_arm: str = ""
+    params: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, eq=False)
@@ -250,8 +414,112 @@ class ReadScope:
         return not self.sp_active and self.accessible_collection_ids is None
 
     @property
+    def document_evidence_open(self) -> bool:
+        return self.reads_all_collections and (self._anchor_reads.every_kind_all or not self.all_evidence)
+
+    @property
     def unrestricted(self) -> bool:
         return self.reads_all_collections and self._anchor_reads.every_kind_all
+
+    @property
+    def partly_open(self) -> bool:
+        return self.document_evidence_open and not self.unrestricted
+
+    def rollups_answer_for(self, corpus_id: str) -> bool:
+        if self.unrestricted:
+            return True
+        if not self.document_evidence_open:
+            return False
+        return not is_anchor_collection(corpus_id) or corpus_id in self._anchor_reads.all_collections
+
+    def _open_evidence(self, column: str) -> Sql:
+        open_kinds = self._anchor_reads.all_collections
+        if not open_kinds:
+            return Sql(not_anchor_sql(column))
+        return Sql(
+            f"({not_anchor_sql(column)} OR {column} = ANY(:rs_anchor_all))",
+            {"rs_anchor_all": sorted(open_kinds)},
+        )
+
+    def _evidence_split(
+        self,
+        *,
+        prefix: str,
+        membership: str,
+        id_col: str,
+        subject_kind: str,
+        membership_where: str,
+        claim_where: str,
+        one_collection: bool,
+        arm_columns: str,
+    ) -> EvidenceSplit:
+        opened = self._open_evidence("corpus_id")
+        opened_claim = self._open_evidence("c.corpus_id")
+
+        def ids(rule: str, claim_rule: str) -> str:
+            return (
+                f"SELECT {id_col} AS subject_id FROM {membership} WHERE {membership_where} AND {rule}"
+                " AND EXISTS (SELECT 1 FROM graph_collection_stats)"
+                f" UNION SELECT DISTINCT c.{id_col} AS subject_id FROM claims c WHERE {claim_where} AND {claim_rule}"
+                " AND NOT EXISTS (SELECT 1 FROM graph_collection_stats)"
+            )
+
+        kept = (
+            "NOT EXISTS (SELECT 1 FROM corrections co"
+            f" WHERE co.subject_kind = '{subject_kind}' AND co.subject_id = i.subject_id"
+            " AND co.verdict IN ('wrong', 'restricted'))"
+        )
+        has_open_evidence = (
+            f"EXISTS (SELECT 1 FROM {membership} o WHERE o.{id_col} = i.subject_id"
+            f" AND {self._open_evidence('o.corpus_id').text})"
+            f" OR EXISTS (SELECT 1 FROM claims oc WHERE oc.{id_col} = i.subject_id"
+            f" AND {self._open_evidence('oc.corpus_id').text} AND NOT EXISTS (SELECT 1 FROM graph_collection_stats))"
+        )
+        not_open = "" if one_collection else f" AND NOT ({has_open_evidence})"
+        cte = (
+            f", {prefix}open_candidates AS (SELECT i.subject_id FROM ({ids(opened.text, opened_claim.text)}) i"
+            f" WHERE {kept})"
+            f", {prefix}checked_candidates AS (SELECT i.subject_id FROM"
+            f" ({ids(f'NOT {opened.text}', f'NOT {opened_claim.text}')}) i WHERE {kept}{not_open})"
+        )
+        return EvidenceSplit(
+            checked=f"{prefix}checked_candidates",
+            cte=cte,
+            open_arm=f"SELECT {arm_columns} FROM {prefix}open_candidates o UNION ALL",
+            params=opened.params,
+        )
+
+    def node_evidence_split(
+        self, membership_where: str, claim_where: str, file_scoped: bool, one_collection: bool
+    ) -> EvidenceSplit:
+        if file_scoped or not self.partly_open:
+            return EvidenceSplit(checked="candidates")
+        return self._evidence_split(
+            prefix="",
+            membership="node_collection_membership",
+            id_col="fact_id",
+            subject_kind="fact",
+            membership_where=membership_where,
+            claim_where=claim_where,
+            one_collection=one_collection,
+            arm_columns="o.subject_id, (o.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed",
+        )
+
+    def edge_evidence_split(
+        self, membership_where: str, claim_where: str, *, paged: bool, one_collection: bool
+    ) -> EvidenceSplit:
+        if paged or not self.partly_open:
+            return EvidenceSplit(checked="edge_candidates")
+        return self._evidence_split(
+            prefix="edge_",
+            membership="edge_collection_membership",
+            id_col="edge_id",
+            subject_kind="edge",
+            membership_where=membership_where,
+            claim_where=claim_where,
+            one_collection=one_collection,
+            arm_columns="o.subject_id",
+        )
 
     def admin_fast_path(self, caller_is_admin: bool) -> bool:
         return caller_is_admin and self.unrestricted
@@ -573,10 +841,60 @@ class ReadScope:
             f" AND NOT EXISTS (SELECT 1 FROM node_alias_sources s WHERE {match} AND {not_anchor_sql('s.corpus_id')})"
         )
 
+    def readable_natural_keys(self, conn: Any, corrections: list[dict[str, Any]]) -> list[Any]:
+        edges = [c["subject_id"] for c in corrections if c["subject_kind"] == "edge"]
+        ends: dict[str, tuple[str, str]] = {}
+        if edges:
+            rows = conn.execute(sa.text("SELECT id, src, dst FROM edges WHERE id = ANY(:rs_ids)"), {"rs_ids": edges})
+            ends = {row[0]: (row[1], row[2]) for row in rows}
+        wanted: set[tuple[str, str]] = set()
+        for c in corrections:
+            keys = c.get("natural_keys")
+            if c["subject_kind"] == "fact" and isinstance(keys, dict):
+                wanted.update((c["subject_id"], name) for name in keys.get("aliases") or [] if isinstance(name, str))
+            elif isinstance(keys, list) and len(keys) == 3 and c["subject_id"] in ends:
+                src, dst = ends[c["subject_id"]]
+                wanted.update(pair for pair in ((src, keys[0]), (dst, keys[2])) if isinstance(pair[1], str))
+        readable: set[tuple[str, str]] = set()
+        if wanted:
+            rule = self.alias_visible("na", "FALSE")
+            query = sa.text(
+                "SELECT na.fact_id, na.natural_key FROM node_aliases na"
+                " WHERE na.fact_id = ANY(:rs_fact_ids) AND na.natural_key = ANY(:rs_names)"
+                f" AND {rule.text}"
+            )
+            params = {
+                **rule.params,
+                "rs_fact_ids": sorted({fact for fact, _ in wanted}),
+                "rs_names": sorted({name for _, name in wanted}),
+            }
+            readable = {(row[0], row[1]) for row in conn.execute(query, params)}
+        out: list[Any] = []
+        for c in corrections:
+            keys = c.get("natural_keys")
+            if c["subject_kind"] == "fact" and isinstance(keys, dict):
+                names = [n for n in keys.get("aliases") or [] if (c["subject_id"], n) in readable]
+                out.append({**keys, "aliases": names})
+            elif isinstance(keys, list) and len(keys) == 3:
+                src, dst = ends.get(c["subject_id"], ("", ""))
+                out.append(
+                    [
+                        keys[0] if (src, keys[0]) in readable else None,
+                        keys[1],
+                        keys[2] if (dst, keys[2]) in readable else None,
+                    ]
+                )
+            else:
+                out.append(None)
+        return out
+
     def single_alias_fallback_filter(self, alias: str) -> str:
         if not self._anchor_reads.exist:
             return ""
-        return f" AND NOT bool_or({self._alias_anchor_only(alias)})"
+        return (
+            f" AND NOT bool_or({self._alias_anchor_only(alias)})"
+            f" AND NOT bool_or({alias}.natural_key ~ '{SOURCE_NODE_KEY_PATTERN}')"
+        )
 
     def _alias_revealed(self, alias: str, revealed_expr: str) -> str:
         if not self._anchor_reads.exist:
@@ -607,17 +925,22 @@ class ReadScope:
             )
         collection = self._collection_clause("sf.corpus_id")
         file_rule = self.file_visible("sf")
+        anchored = f" OR {arm.text}" if arm else ""
         return Sql(
             "(EXISTS (SELECT 1 FROM node_alias_file_sources s JOIN corpus_files sf ON sf.id = s.corpus_file_id "
             f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key"
-            f" AND {_and(collection.text, file_rule.text)})"
+            f" AND {_and(collection.text, file_rule.text)}){anchored}"
             " OR EXISTS (SELECT 1 FROM node_alias_sources s "
             f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key"
             " AND s.corpus_id = ANY(:rs_alias_collections)"
             f" AND (EXISTS (SELECT 1 FROM claims sc WHERE sc.fact_id = {alias}.fact_id AND sc.corpus_id = s.corpus_id)"
             " OR EXISTS (SELECT 1 FROM claims sc JOIN edges se ON se.id = sc.edge_id"
             f" WHERE (se.src = {alias}.fact_id OR se.dst = {alias}.fact_id) AND sc.corpus_id = s.corpus_id))))",
-            {**merge_params(collection, file_rule), "rs_alias_collections": self._legacy_alias_collections},
+            {
+                **merge_params(collection, file_rule),
+                **(arm.params if arm else {}),
+                "rs_alias_collections": self._legacy_alias_collections,
+            },
         )
 
     def any_evidence_sql(self, vis_ec: Sql) -> AnyEvidenceSql:
@@ -665,11 +988,145 @@ class ReadScope:
             )
         membership = self.acl_membership_visible(f"{alias}_m")
         audience = self.audience_claims_visible(alias)
+        anchored = self.anchored_claims_visible(f"{alias}_a")
+        anchored_or = (
+            ""
+            if anchored.text == "FALSE"
+            else f" OR EXISTS (SELECT 1 FROM claims {alias}_a WHERE {alias}_a.fact_id = {fact_expr} AND {anchored.text})"
+        )
         return Sql(
             f"(EXISTS (SELECT 1 FROM node_collection_acl_membership {alias}_m"
             f" WHERE {alias}_m.fact_id = {fact_expr} AND {membership.text})"
-            f" OR EXISTS (SELECT 1 FROM claims {alias} WHERE {alias}.fact_id = {fact_expr} AND {audience.text}))",
-            merge_params(membership, audience),
+            f" OR EXISTS (SELECT 1 FROM claims {alias} WHERE {alias}.fact_id = {fact_expr} AND {audience.text}){anchored_or})",
+            merge_params(membership, audience, anchored),
+        )
+
+    def anchored_claims_visible(self, alias: str) -> Sql:
+        arm = self._anchor_arm(f"{alias}.corpus_file_id", f"{alias}.corpus_id")
+        if arm is None:
+            return Sql("FALSE")
+        rule = self.revealed_claim_visible(alias)
+        return Sql(_and(f"({arm.text})", rule.text), merge_params(arm, rule))
+
+    def node_visible(self, expr: str) -> Sql:
+        vis = self.claim_visible("rc")
+        relevant = (
+            f"(SELECT rc0.corpus_id, rc0.audience, rc0.corpus_file_id FROM claims rc0 WHERE rc0.fact_id = {expr} "
+            "UNION ALL "
+            "SELECT rc1.corpus_id, rc1.audience, rc1.corpus_file_id FROM claims rc1 JOIN edges e1 ON e1.id = rc1.edge_id "
+            f"WHERE (e1.src = {expr} OR e1.dst = {expr}) AND NOT EXISTS ("
+            "SELECT 1 FROM corrections co1 WHERE co1.subject_kind = 'edge' AND co1.subject_id = e1.id "
+            "AND co1.verdict IN ('wrong', 'restricted')))"
+        )
+        if self.all_evidence:
+            has_vis = (
+                f"(EXISTS (SELECT 1 FROM {relevant} rc) AND NOT EXISTS (SELECT 1 FROM {relevant} rc WHERE NOT ({vis})))"
+            )
+        else:
+            has_vis = f"EXISTS (SELECT 1 FROM {relevant} rc WHERE {vis})"
+        revealed = self.revealed_with_evidence(
+            "EXISTS (SELECT 1 FROM corrections cr WHERE cr.subject_kind = 'fact' "
+            f"AND cr.subject_id = {expr} AND cr.verdict = 'revealed')",
+            f"rv.fact_id = {expr}",
+        )
+        return Sql(
+            "(NOT EXISTS (SELECT 1 FROM corrections cw WHERE cw.subject_kind = 'fact' "
+            f"AND cw.subject_id = {expr} AND cw.verdict IN ('wrong', 'restricted')) "
+            f"AND ({revealed} OR {has_vis}))",
+            dict(vis.params),
+        )
+
+    def node_candidates(self) -> Sql | None:
+        readable = self.accessible_collection_ids
+        if readable is None:
+            return None
+        reads = self._anchor_reads
+        rule = self.claim_visible("nc")
+        params: dict[str, Any] = {
+            **rule.params,
+            "rs_readable": sorted(readable),
+            "rs_anchor_all": sorted(reads.all_collections),
+        }
+        parts = [
+            "SELECT fact_id AS id FROM node_collection_membership"
+            " WHERE (corpus_id = ANY(:rs_readable) OR corpus_id = ANY(:rs_anchor_all))"
+            " AND EXISTS (SELECT 1 FROM graph_collection_stats)",
+            "SELECT unnest(ARRAY[e.src, e.dst]) FROM edge_collection_membership em JOIN edges e ON e.id = em.edge_id"
+            " WHERE (em.corpus_id = ANY(:rs_readable) OR em.corpus_id = ANY(:rs_anchor_all))"
+            " AND EXISTS (SELECT 1 FROM graph_collection_stats)",
+            "SELECT unnest(ARRAY[nc.fact_id, e.src, e.dst]) FROM claims nc LEFT JOIN edges e ON e.id = nc.edge_id"
+            f" WHERE {rule} AND NOT EXISTS (SELECT 1 FROM graph_collection_stats)",
+            "SELECT subject_id FROM corrections WHERE subject_kind = 'fact' AND verdict = 'revealed'",
+        ]
+        if reads.file_ids:
+            params["rs_anchor_files"] = sorted(reads.file_ids)
+            parts.append(
+                "SELECT unnest(ARRAY[nc.fact_id, e.src, e.dst]) FROM claims nc LEFT JOIN edges e ON e.id = nc.edge_id"
+                " WHERE nc.corpus_file_id = ANY(:rs_anchor_files)"
+            )
+        return Sql(f"SELECT id FROM ({' UNION '.join(parts)}) nc_ids WHERE id IS NOT NULL", params)
+
+    def edges_of_type_candidates(self, edge_type: str, src_id: str | None, dst_id: str | None) -> Sql:
+        pin = edges_of_type(edge_type, src_id, dst_id)
+        readable = self.accessible_collection_ids
+        if readable is None:
+            return pin
+        reads = self._anchor_reads
+        rule = self.claim_visible("nc")
+        params: dict[str, Any] = {
+            **merge_params(pin, rule),
+            "rs_readable": sorted(readable),
+            "rs_anchor_all": sorted(reads.all_collections),
+        }
+        parts = [
+            "SELECT edge_id FROM edge_collection_membership"
+            " WHERE (corpus_id = ANY(:rs_readable) OR corpus_id = ANY(:rs_anchor_all))"
+            " AND EXISTS (SELECT 1 FROM graph_collection_stats)",
+            f"SELECT nc.edge_id FROM claims nc WHERE nc.edge_id IS NOT NULL AND {rule}"
+            " AND NOT EXISTS (SELECT 1 FROM graph_collection_stats)",
+            "SELECT subject_id FROM corrections WHERE subject_kind = 'edge' AND verdict = 'revealed'",
+        ]
+        if reads.file_ids:
+            params["rs_anchor_files"] = sorted(reads.file_ids)
+            parts.append(
+                "SELECT nc.edge_id FROM claims nc WHERE nc.edge_id IS NOT NULL AND nc.corpus_file_id = ANY(:rs_anchor_files)"
+            )
+        return Sql(f"{pin} AND e.id IN ({' UNION '.join(parts)})", params)
+
+    def nodes_of_type_candidates(self, node_type_bind: str) -> Sql:
+        candidates = self.node_candidates()
+        if candidates is None:
+            return Sql(f"SELECT f.id FROM nodes f WHERE f.type = :{node_type_bind}")
+        return Sql(
+            f"SELECT f.id FROM nodes f JOIN ({candidates}) cand ON cand.id = f.id WHERE f.type = :{node_type_bind}",
+            candidates.params,
+        )
+
+    def attribute_claims(self, *, kind: str, subjects: str, attr_bind: str, period_clause: str) -> Sql:
+        column = "fact_id" if kind == "fact" else "edge_id"
+        vis = self.claim_visible("c")
+        best_variant = self.best_variant("c")
+        revealed_or = self.revealed_or(
+            f"c.{column} IN (SELECT subject_id FROM corrections WHERE subject_kind = '{kind}' AND verdict = 'revealed')",
+            "c",
+        )
+        return Sql(
+            f"SELECT c.{column} AS subject_id, c.attrs -> :{attr_bind} AS val"
+            f" FROM claims c JOIN ({subjects}) s ON s.subject_id = c.{column}"
+            f" WHERE jsonb_typeof(c.attrs -> :{attr_bind}) <> 'null'{period_clause}"
+            f" AND ({revealed_or} OR (({vis}) AND {best_variant}))",
+            merge_params(vis, best_variant),
+        )
+
+    def readable_alias_names(self, expr: str) -> Sql:
+        readable = self.alias_visible(
+            "fa",
+            "fa.fact_id IN (SELECT subject_id FROM corrections WHERE subject_kind = 'fact' AND verdict = 'revealed')",
+        )
+        return Sql(
+            f"(SELECT jsonb_agg(fa.natural_key ORDER BY fa.natural_key) FROM node_aliases fa"
+            f" WHERE fa.fact_id = {expr} AND {readable})",
+            readable.params,
         )
 
     def edge_endpoint_evidence(self, alias: str, *, all_evidence: bool, candidates: str | None = None) -> Sql:
@@ -692,6 +1149,96 @@ class ReadScope:
             " AND co.subject_id = e.id AND co.verdict IN ('wrong', 'restricted'))"
             f" GROUP BY ends.subject_id) AS {alias}",
             dict(rule.params),
+        )
+
+    edge_endpoints_kept: ClassVar[str] = f"e.src NOT IN ({_WITHHELD_FACT_IDS}) AND e.dst NOT IN ({_WITHHELD_FACT_IDS})"
+
+    @property
+    def counts_set_based(self) -> bool:
+        return self.sp_active and not self.unrestricted and not self.all_evidence
+
+    def _readable_edges(self) -> Sql:
+        rule = self.claim_visible("c")
+        return Sql(
+            "withheld_edges AS (SELECT subject_id FROM corrections WHERE subject_kind = 'edge'"
+            " AND verdict IN ('wrong', 'restricted')),"
+            " readable_edges AS MATERIALIZED (SELECT DISTINCT c.edge_id FROM claims c"
+            f" WHERE c.edge_id IS NOT NULL AND {rule.text}"
+            " AND c.edge_id NOT IN (SELECT subject_id FROM withheld_edges))",
+            dict(rule.params),
+        )
+
+    def visible_edges_cte(self) -> Sql:
+        readable = self._readable_edges()
+        revealed = self.revealed_with_evidence("TRUE", "rv.edge_id = r.subject_id")
+        return Sql(
+            f"{readable.text},"
+            " edge_revealed_ids AS (SELECT subject_id FROM corrections WHERE subject_kind = 'edge' AND verdict = 'revealed'),"
+            " edge_visible AS MATERIALIZED (SELECT edge_id AS subject_id FROM readable_edges"
+            " UNION SELECT r.subject_id FROM edge_revealed_ids r"
+            " WHERE r.subject_id NOT IN (SELECT subject_id FROM withheld_edges)"
+            f" AND EXISTS (SELECT 1 FROM claims rc WHERE rc.edge_id = r.subject_id) AND {revealed})",
+            dict(readable.params),
+        )
+
+    def visible_nodes_cte(self, types_bind: str | None = None) -> Sql:
+        readable = self._readable_edges()
+        membership = self.acl_membership_visible("m")
+        audience = self.audience_claims_visible("ac")
+        anchored = self.anchored_claims_visible("an")
+        revealed = self.revealed_with_evidence("TRUE", "rv.fact_id = r.subject_id")
+        typed = "" if types_bind is None else " AND {} IN (SELECT id FROM typed_nodes)"
+        anchored_union = (
+            ""
+            if anchored.text == "FALSE"
+            else f" UNION SELECT an.fact_id FROM claims an WHERE an.fact_id IS NOT NULL AND {anchored.text}"
+            + typed.format("an.fact_id")
+        )
+        typed_cte = (
+            ""
+            if types_bind is None
+            else f" typed_nodes AS MATERIALIZED (SELECT id FROM nodes WHERE type = ANY({types_bind})),"
+        )
+        return Sql(
+            f"{readable.text},{typed_cte}"
+            " withheld_nodes AS (SELECT subject_id FROM corrections WHERE subject_kind = 'fact'"
+            " AND verdict IN ('wrong', 'restricted')),"
+            " revealed_ids AS (SELECT subject_id FROM corrections WHERE subject_kind = 'fact' AND verdict = 'revealed'),"
+            " evidenced AS ("
+            "SELECT x.subject_id FROM readable_edges r JOIN edges e ON e.id = r.edge_id"
+            f" CROSS JOIN LATERAL (VALUES (e.src), (e.dst)) AS x(subject_id) WHERE TRUE{typed.format('x.subject_id')}"
+            f" UNION SELECT m.fact_id FROM node_collection_acl_membership m WHERE {membership.text}{typed.format('m.fact_id')}"
+            f" UNION SELECT ac.fact_id FROM claims ac WHERE ac.fact_id IS NOT NULL AND {audience.text}{typed.format('ac.fact_id')}"
+            f"{anchored_union}"
+            f" UNION SELECT r.subject_id FROM revealed_ids r WHERE {revealed}{typed.format('r.subject_id')}),"
+            " visible AS MATERIALIZED (SELECT ev.subject_id,"
+            " (ev.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed FROM evidenced ev"
+            " WHERE ev.subject_id NOT IN (SELECT subject_id FROM withheld_nodes) AND ("
+            "(EXISTS (SELECT 1 FROM node_collection_membership n WHERE n.fact_id = ev.subject_id)"
+            " AND EXISTS (SELECT 1 FROM graph_collection_stats))"
+            " OR (EXISTS (SELECT 1 FROM claims nc WHERE nc.fact_id = ev.subject_id)"
+            " AND NOT EXISTS (SELECT 1 FROM graph_collection_stats))))",
+            merge_params(readable, membership, audience, anchored),
+        )
+
+    def ranked_facets(self, visible: Sql) -> Sql:
+        claims = self.claim_visible("c")
+        alias = self.alias_visible("fa", "fa.fact_id IN (SELECT subject_id FROM revealed_ids)")
+        return Sql(
+            f"WITH {visible},"
+            " readable_claims AS (SELECT c.fact_id, c.corpus_file_id FROM claims c"
+            f" JOIN visible v ON v.subject_id = c.fact_id WHERE {claims.text}),"
+            " counted AS (SELECT f.type AS type, v.subject_id AS subject_id, COUNT(DISTINCT rc.corpus_file_id) AS n"
+            " FROM visible v JOIN nodes f ON f.id = v.subject_id LEFT JOIN readable_claims rc ON rc.fact_id = v.subject_id"
+            " WHERE f.type = ANY(:types) GROUP BY f.type, v.subject_id),"
+            " top AS MATERIALIZED (SELECT type, subject_id, n FROM (SELECT counted.*,"
+            " row_number() OVER (PARTITION BY type ORDER BY n DESC, subject_id) AS rk FROM counted) ranked"
+            " WHERE rk <= :limit_per_type),"
+            " labels AS (SELECT fa.fact_id, MIN(fa.natural_key) AS label FROM node_aliases fa"
+            f" WHERE fa.fact_id IN (SELECT subject_id FROM top) AND {alias.text} GROUP BY fa.fact_id)"
+            " SELECT t.type, t.subject_id, l.label, t.n FROM top t LEFT JOIN labels l ON l.fact_id = t.subject_id"
+            " ORDER BY t.type, t.n DESC, t.subject_id",
+            merge_params(visible, claims, alias),
         )
 
     def audience_claims_visible(self, alias: str) -> Sql:

@@ -740,6 +740,8 @@ class FakeStack:
         self.store: dict[str, str] = {}
         self.puts: list[dict] = []
         self.type_map: dict | None = None
+        self.stop_at_ask: int | None = None
+        self.answer_cost = 0.0
 
     def answer(self, slug: str, question: str) -> str:
         active = any(i["status"] == "active" for i in self.items.values())
@@ -810,6 +812,9 @@ class FakeStack:
         if path.startswith("/api/v1/agents/") and path.endswith("/responses"):
             slug = self.agents[path.split("/")[4]]["slug"]
             slug = "eval-candidate" if slug.startswith("eval-candidate-") else slug
+            if self.stop_at_ask is not None and self.sessions >= self.stop_at_ask:
+                self.stop_at_ask = None
+                raise SystemExit(143)
             self.asks[slug] = self.asks.get(slug, 0) + 1
             self.sessions += 1
             question = json.loads(request.content)["input"]
@@ -854,7 +859,13 @@ class FakeStack:
             return httpx.Response(200, json={"items": []})
         if path.startswith("/api/chat/sessions/"):
             return httpx.Response(200, json={"messages": [], "next_cursor": None})
+        if path == "/api/admin/telemetry/llm-cost":
+            spent = self.sessions * self.answer_cost
+            return httpx.Response(200, json={"totals": {"cost_usd": spent, "calls": self.sessions}})
         if path == "/api/admin/telemetry/llm-calls":
+            if self.answer_cost and request.url.params.get("session_id"):
+                row = {"cost_usd": self.answer_cost, "workload": "chat", "model_response": "claude-sonnet-5-5", "status": "ok"}
+                return httpx.Response(200, json={"rows": [row]})
             cost = self.improve_cost if request.url.params.get("job_id") else 0.0
             return httpx.Response(200, json={"rows": [{"cost_usd": cost}] if cost else []})
         return httpx.Response(404, json={"detail": f"unrouted {method} {path}"})
@@ -876,18 +887,20 @@ def _instance(tmp_path: Path) -> Path:
 def _check(tmp_path: Path, stack: FakeStack, prompt: Path | None, **overrides):
     from scripts.eval.checks import CheckRequest, run_check
 
+    judge = overrides.pop("judge", None)
     request = CheckRequest(
         kind=overrides.pop("kind", "prompt"),
         candidate=prompt,
         targets=None,
         lock=MINI / "protocol.lock",
-        max_usd=0.0,
-        provider="scripted",
+        max_usd=overrides.pop("max_usd", 0.0),
+        provider=overrides.pop("provider", "scripted"),
         instance_dir=_instance(tmp_path) if not (tmp_path / "instance").exists() else tmp_path / "instance",
         cache_dir=tmp_path / "cache",
         **overrides,
     )
-    return run_check(request, transport=httpx.MockTransport(stack.handler), sleep=lambda _s: None, log=lambda _m: None)
+    transport = httpx.MockTransport(stack.handler)
+    return run_check(request, transport=transport, judge=judge, sleep=lambda _s: None, log=lambda _m: None)
 
 
 def _case(**expect):
@@ -966,6 +979,272 @@ def test_check_second_proposal_reuses_the_cached_baseline(tmp_path):
     assert second.baseline_asked == 0 and second.baseline_cached == baseline_asks
     assert second.estimate_usd < 1.50
     assert not [a for a in stack.agents.values() if a["slug"].startswith("eval-candidate")]
+
+
+def test_check_killed_mid_arm_resumes_without_asking_a_finished_answer_again(tmp_path):
+    from scripts.eval.checks import CHECKPOINT_FILE, CheckRefused
+
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("Answer from the supplier and store documents.")
+    stack, out = FakeStack(), tmp_path / "out"
+    stack.stop_at_ask = 20
+
+    with pytest.raises(SystemExit):
+        _check(tmp_path, stack, prompt, out=out)
+    assert stack.asks == {"eval-agent": 14, "eval-candidate": 6}
+    assert not (out / "result.json").exists()
+    assert not [a for a in stack.agents.values() if a["slug"].startswith("eval-candidate")]
+    with (out / CHECKPOINT_FILE).open("a") as handle:
+        handle.write('{"type": "answer", "fields"')
+
+    prompt_elsewhere = tmp_path / "other.md"
+    prompt_elsewhere.write_text("Something else.")
+    with pytest.raises(CheckRefused, match="candidate"):
+        _check(tmp_path, stack, prompt_elsewhere, out=out)
+
+    stack.agents["a-eval"]["updated_at"] = "changed since the run began"
+    result = _check(tmp_path, stack, prompt, out=out)
+
+    assert result.status == "verified"
+    assert stack.asks == {"eval-agent": 14, "eval-candidate": 14}
+    assert any("changed between the stop and this resume" in note for note in result.notes)
+    answers = [json.loads(line) for line in (out / "answers.jsonl").read_text().splitlines()]
+    assert len(answers) == 28 and all(a["graded"] for a in answers)
+    assert all(a["elapsed_s"] is not None for a in answers)
+
+
+@pytest.mark.parametrize("kill_at_row", [8, 20], ids=["answer_settled", "judge_charged"])
+def test_kill_between_a_charge_and_its_row_charges_it_once_on_resume(tmp_path, monkeypatch, kill_at_row):
+    from scripts.eval.checks import Checkpoint, judge_estimate, settings_from
+
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("Answer from the supplier and store documents.")
+    stack, out = FakeStack(), tmp_path / "out"
+    stack.answer_cost = 0.5
+    paid = {"provider": "anthropic", "max_usd": 100.0, "judge": lambda **_: True, "out": out}
+    record = Checkpoint.record
+    rows = {"settled": 0}
+
+    def kill_before_the_row(self, answer, *, settled=True):
+        if settled and self.charges:
+            rows["settled"] += 1
+            if rows["settled"] == kill_at_row:
+                raise SystemExit(143)
+        record(self, answer, settled=settled)
+
+    monkeypatch.setattr(Checkpoint, "record", kill_before_the_row)
+    with pytest.raises(SystemExit):
+        _check(tmp_path, stack, prompt, **paid)
+    monkeypatch.setattr(Checkpoint, "record", record)
+    asked_before_resume = dict(stack.asks)
+
+    result = _check(tmp_path, stack, prompt, **paid)
+
+    assert sum(asked_before_resume.values()) <= 28 and sum(stack.asks.values()) == 28
+    judge = judge_estimate(settings_from(load_lock(MINI / "protocol.lock")))
+    assert result.cost_usd == pytest.approx(28 * 0.5 + 28 * judge, abs=0.001)
+    answers = [json.loads(line) for line in (out / "answers.jsonl").read_text().splitlines()]
+    assert sum(a["cost_usd"] for a in answers) == pytest.approx(14.0)
+
+
+@pytest.mark.parametrize("torn_type", ["answer", "update"])
+def test_kill_during_a_checkpoint_write_drops_the_torn_row_and_counts_what_was_paid(tmp_path, monkeypatch, torn_type):
+    from scripts.eval.checks import Checkpoint, judge_estimate, settings_from
+
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("Answer from the supplier and store documents.")
+    stack, out = FakeStack(), tmp_path / "out"
+    stack.answer_cost = 0.5
+    paid = {"provider": "anthropic", "max_usd": 100.0, "judge": lambda **_: True, "out": out}
+    append = Checkpoint._append
+    seen = {"rows": 0}
+
+    def tear_the_write(self, row):
+        if row.get("type") == torn_type:
+            seen["rows"] += 1
+            if seen["rows"] == 5:
+                whole = json.dumps(row, sort_keys=True, default=str)
+                with self.path.open("a", encoding="utf-8") as fh:
+                    fh.write(whole[: len(whole) // 2])
+                raise SystemExit(143)
+        append(self, row)
+
+    monkeypatch.setattr(Checkpoint, "_append", tear_the_write)
+    with pytest.raises(SystemExit):
+        _check(tmp_path, stack, prompt, **paid)
+    monkeypatch.setattr(Checkpoint, "_append", append)
+    assert not (out / "checkpoint.jsonl").read_text().endswith("\n")
+
+    result = _check(tmp_path, stack, prompt, **paid)
+
+    assert sum(stack.asks.values()) == (29 if torn_type == "answer" else 28)
+    judge = judge_estimate(settings_from(load_lock(MINI / "protocol.lock")))
+    assert result.cost_usd == pytest.approx(sum(stack.asks.values()) * 0.5 + 28 * judge, abs=0.001)
+    answers = [json.loads(line) for line in (out / "answers.jsonl").read_text().splitlines()]
+    assert len(answers) == 28
+
+
+def test_a_paid_answer_whose_transcript_read_fails_is_kept_and_not_asked_again(tmp_path):
+    from scripts.eval import checks
+
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("Answer from the supplier and store documents.")
+    stack, out = FakeStack(), tmp_path / "out"
+    calls = {"failed": 0}
+    handler = stack.handler
+
+    def fail_one_transcript(request):
+        if request.url.path.startswith("/api/chat/sessions/") and not calls["failed"]:
+            calls["failed"] = 1
+            return httpx.Response(503, json={"detail": "busy"})
+        return handler(request)
+
+    transport = httpx.MockTransport(fail_one_transcript)
+    request = checks.CheckRequest(
+        kind="prompt",
+        candidate=prompt,
+        targets=None,
+        lock=MINI / "protocol.lock",
+        max_usd=0.0,
+        provider="scripted",
+        instance_dir=_instance(tmp_path),
+        cache_dir=tmp_path / "cache",
+        out=out,
+    )
+    checks.run_check(request, transport=transport, sleep=lambda _s: None, log=lambda _m: None)
+    answers = [json.loads(line) for line in (out / "answers.jsonl").read_text().splitlines()]
+    failed = [a for a in answers if a["error_kind"] == checks.ERROR_CAPTURE_FAILED]
+    assert len(failed) == 1 and failed[0]["answer"] and failed[0]["session_id"]
+    asked = dict(stack.asks)
+
+    checks.run_check(request, transport=transport, sleep=lambda _s: None, log=lambda _m: None)
+
+    assert stack.asks == asked
+
+
+class FlushLagStack:
+    def __init__(self, costs, *, answer_s=31.0, orphan=False):
+        self.costs, self.answer_s, self.orphan = iter(costs), answer_s, orphan
+        self.now, self.rows, self.asked = 0.0, {}, 0
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def visible(self):
+        return [(sid, cost) for sid, (cost, at) in self.rows.items() if at + 35.0 <= self.now]
+
+    def session_rows(self, session_id):
+        cost = dict(self.visible()).get(session_id)
+        return [] if cost is None else [{"cost_usd": cost, "workload": "chat", "model": "claude-sonnet-5-5"}]
+
+    def request(self, method, path, **_):
+        assert path == "/api/admin/telemetry/llm-cost"
+        seen = self.visible()
+        totals = {"cost_usd": sum(c for _, c in seen), "calls": len(seen)}
+        return SimpleNamespace(json=lambda: {"totals": totals})
+
+    def ask(self, driver, tokens, case, *, arm, agent_id, run_index, transport, timeout_s):
+        from scripts.eval.checks import Answer
+
+        self.asked += 1
+        self.now += self.answer_s
+        session = f"s{self.asked}"
+        self.rows[session] = (next(self.costs), self.now)
+        return Answer(case.id, arm, run_index, "x", session_id=None if self.orphan else session)
+
+
+def _spend_limit_run(monkeypatch, stack, cap, count=273):
+    from scripts.eval import checks
+    from scripts.eval.spend import StackMeter
+
+    monkeypatch.setattr(checks, "ask", stack.ask)
+    monkeypatch.setattr(checks, "agent_by_slug", lambda driver, slug: {"id": "agent"})
+    lock = load_lock(MINI.parent / "protocol.lock")
+    settings = checks.settings_from(lock)
+    cases = checks.load_cases(lock.file("graph"))
+    budget = checks.FixedBudget(
+        max_usd=cap, ledger=checks.GenerationLedger(), estimates={"relay": checks.answer_estimate(settings)}
+    )
+    run = checks.ArmRun(
+        SimpleNamespace(admin=stack),
+        {},
+        budget,
+        settings,
+        False,
+        sleep=stack.sleep,
+        log=lambda _m: None,
+        clock=lambda: stack.now,
+        meter=StackMeter(stack, budget.observe_stack, 0.0, 0),
+    )
+    with pytest.raises(checks.BudgetExceeded):
+        run.run([(cases[i % len(cases)], i) for i in range(count)], arm="baseline", slug="eval-graph-off")
+    return budget, sum(cost for cost, _ in stack.rows.values())
+
+
+def test_spend_limit_stops_near_the_cap_on_real_spend_read_during_the_arm(monkeypatch):
+    budget, real = _spend_limit_run(monkeypatch, FlushLagStack([0.5] * 273), cap=60.0)
+    assert 59.0 <= real <= 60.5
+    assert budget.spent() == pytest.approx(real)
+
+
+def test_spend_limit_counts_spend_no_session_can_be_tied_to(monkeypatch):
+    _, real = _spend_limit_run(monkeypatch, FlushLagStack([0.5] * 273, orphan=True), cap=60.0)
+    assert real <= 61.0
+
+
+def test_answer_limit_is_a_lock_setting_and_spans_the_wait_and_the_poll():
+    from scripts.eval import checks
+
+    lock = load_lock(MINI / "protocol.lock")
+    assert checks.settings_from(lock).answer_time_limit_s == 300.0
+    longer = replace(lock, raw={**lock.raw, "answer_time_limit_s": 900})
+    assert checks.settings_from(longer).answer_time_limit_s == 900.0
+
+    status = {"value": "running"}
+
+    def handler(request):
+        if request.url.path.endswith("/responses"):
+            return httpx.Response(202, json={"job_id": "job-1"})
+        return httpx.Response(200, json={"status": status["value"], "error": "boom"})
+
+    case = checks.load_cases(MINI / "targets.yaml")[0]
+    driver = SimpleNamespace(admin=SimpleNamespace(base_url="https://agnes.example.com"))
+    transport = httpx.MockTransport(handler)
+    common = {"arm": "baseline", "agent_id": "a", "run_index": 1, "transport": transport, "timeout_s": 0}
+
+    limited = checks.ask(driver, {case.asker: "t"}, case, **common)
+    assert limited.error_kind == checks.ERROR_TIME_LIMIT
+    assert limited.elapsed_s is not None
+    assert "0s answer limit" in limited.error
+    status["value"] = "failed"
+    assert checks.ask(driver, {case.asker: "t"}, case, **common).error_kind == checks.ERROR_ASK_FAILED
+
+
+@pytest.mark.parametrize("sync", [True, False])
+def test_an_answer_arriving_after_the_limit_is_stopped_and_keeps_its_session(sync):
+    from scripts.eval import checks
+
+    body = {"answer": "late", "session_id": "s9"}
+
+    def handler(request):
+        if request.url.path.endswith("/responses"):
+            return httpx.Response(200, json=body) if sync else httpx.Response(202, json={"job_id": "job-1"})
+        return httpx.Response(200, json={"status": "completed", "result": body})
+
+    case = checks.load_cases(MINI / "targets.yaml")[0]
+    driver = SimpleNamespace(admin=SimpleNamespace(base_url="https://agnes.example.com"))
+    late = checks.ask(
+        driver,
+        {case.asker: "t"},
+        case,
+        arm="baseline",
+        agent_id="a",
+        run_index=1,
+        transport=httpx.MockTransport(handler),
+        timeout_s=0,
+    )
+    assert late.error_kind == checks.ERROR_TIME_LIMIT
+    assert (late.answer, late.session_id) == ("late", "s9")
 
 
 def test_check_apply_failure_still_reverts_and_never_verifies(tmp_path):

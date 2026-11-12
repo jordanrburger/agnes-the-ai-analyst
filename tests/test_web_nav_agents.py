@@ -19,28 +19,20 @@ contract, mirroring the AI Connector / My connections entries:
 
 from __future__ import annotations
 
-import pytest
+from tests._page_refusal import page_bootstrap
 
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-@pytest.mark.usefixtures("server_rail")
 def test_agents_link_in_chrome_for_non_admin(seeded_app):
     c = seeded_app["client"]
-    resp = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-
-    assert 'href="/agents"' in body
-    # A rail destination row, not a dropdown item.
-    assert ">Agents<" in body
+    nav = page_bootstrap(c, "/library", headers=_auth(seeded_app["analyst_token"]))["nav"]
+    assert nav["user"]["admin"] is False
+    assert nav["can"]["can_agent_profiles"] is True
 
 
-
-
-@pytest.mark.usefixtures("server_rail")
 def test_news_link_in_user_dropdown_for_non_admin(seeded_app, monkeypatch):
     """`/news`'s other two entry points are both conditional: /home's "What's
     new" strip needs a published version AND `home_route == '/home'`, and the
@@ -55,17 +47,9 @@ def test_news_link_in_user_dropdown_for_non_admin(seeded_app, monkeypatch):
     `tests/test_retired_admin_surfaces.py` owns the hidden direction."""
     monkeypatch.setenv("AGNES_NEWS_ENABLED", "1")
     c = seeded_app["client"]
-    body = c.get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
-    # In the `?` menu's product-help group, not the account dropdown. A
-    # changelog is a fact about the PRODUCT, not about the caller — filing it
-    # beside Profile and Change password is part of what made that menu a shelf
-    # for four unrelated jobs. The property this test defends is unchanged:
-    # wherever the page exists, a NON-ADMIN can reach it.
-    assert 'href="/news">' in body and "<span>News</span>" in body
-    rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-    help_panel = rail[rail.index('id="railHelpPanel"') :]
-    assert 'href="/news"' in help_panel
-    assert 'href="/news"' not in rail[rail.index('id="userMenuPanel"') : rail.index('id="railHelpMenu"')]
+    nav = page_bootstrap(c, "/library", headers=_auth(seeded_app["analyst_token"]))["nav"]
+    assert nav["user"]["admin"] is False
+    assert nav["can"]["can_news"] is True
 
 
 def test_search_lists_these_pages_for_a_non_admin(seeded_app, monkeypatch):

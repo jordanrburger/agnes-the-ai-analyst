@@ -1,7 +1,6 @@
 # Playbook: web pages
 
-A new page is React. Jinja is only for changing a page that has no React head
-yet. Before planning either, read `web/src/patterns/README.md` (the pattern
+Every page is React (D66). Before planning one, read `web/src/patterns/README.md` (the pattern
 catalogue), then `.claude/rules/frontend-patterns.md` and
 `.claude/rules/frontend-decisions.md`: those rules load on their own only once a
 file under `web/` is edited, which is after the layout is decided. They win
@@ -53,98 +52,13 @@ work procedure).
   JSON. The React route owns everything inside `#agnes-spa`.
 - Full recipe: `docs/frontend-spa.md`.
 
-## Changing a page that is still Jinja
+## The SPA document
 
-No new Jinja page is added (decision D1). The recipe below is how the existing
-ones are built, for changes to them.
-
-### Which base
-
-- **Extend `base_page.html`** for a standard page (hero strip + toolbar + body).
-  It extends `base_ds.html` and gives you the three-section shell.
-- Extend `base_ds.html` directly only for bespoke full-width layout (override
-  `{% block layout %}`).
-- **Never `base.html`** — legacy. `ds.*` macros are auto-imported
-  (the `{% import '_components.html' as ds %}` line in `app/web/templates/base_ds.html`) — no `{% import %}` needed.
-
-### Files
-
-1. `app/web/templates/<page>.html`
-2. `app/web/router.py` — a route handler.
-
-### Template skeleton
-
-```html
-{% extends "base_page.html" %}
-{% block title %}My Page — {{ config.INSTANCE_NAME }}{% endblock %}
-{% set page_hero_eyebrow = "Section" %}
-{% set page_hero_title = "My Page" %}
-{% set page_hero_subtitle = "One line." %}
-{% block head_extra %}<style>/* page-local CSS, see rules */</style>{% endblock %}
-{% block toolbar %}{{ ds.button('+ Add', variant='primary') }}{% endblock %}
-{% block page %}<table class="data-table">…</table>{% endblock %}
-{% block scripts %}<script>/* page JS */</script>{% endblock %}
-```
-
-Wider shell: `{% block container_modifier %}container--wide{% endblock %}`.
-
-### Route (`app/web/router.py`)
-
-```python
-@router.get("/my-page", response_class=HTMLResponse)
-async def my_page(request: Request, user: dict = Depends(require_admin),
-                  conn: duckdb.DuckDBPyConnection = Depends(_get_db)):
-    ctx = _build_context(request, user=user, conn=conn, my_data=...)
-    return templates.TemplateResponse(request, "my_page.html", ctx)
-```
-
-Real pattern: `app/web/router.py` `admin_users_page`.
-
-### Visual standard
-
-Read `references/design-system.md` before styling anything — tokens
-(`--ds-*`), theme switch (`paper` default | `blue` still supported), the
-rail chrome (the only layout — topnav was retired in Wave 0, 2026-08),
-and the accent vocabularies (brand vs kind vs assistant vs status) are
-binding for all UI work.
-
-### CSS rules (enforced by `tests/test_design_system_contract.py`)
-
-Buttons follow decision D23: `ds.button` `variant='primary'` for the one
-main action, `'secondary'` for other visible actions, `'ghost'` for Cancel
-and quiet controls, `'danger'` for a button that deletes or revokes.
-
-Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
-`.empty-state`, …). **Banned:** `var(--primary)` → use `var(--ds-primary)`; raw
-`#RRGGBB` hex → use `var(--ds-*)`; `.container:has(.X-page)` opt-out → use the
-`container--wide`/`--narrow` modifier block; bare `:root{}` in a leaf template
-(only base/theme files may); deprecated aliases (`.modal-btn`, `.users-table`,
-`.btn-warning`). Page CSS goes in `{% block head_extra %}`, never inline in
-the body.
-
-### Steps
-
-1. Create the template (extend `base_page.html`) + the route.
-2. Open the page locally; the design-system contract test
-   (`tests/test_design_system_contract.py`) reads its template, and the route
-   parity sweep (`tests/db_pg/test_get_status_parity_sweep.py`) and the docker
-   smoke route sweep (`scripts/smoke_route_sweep.py`) refuse a raw 500 — no
-   page test of its own.
-3. **Wire an inbound link — a route is not a shipped page.** Pick one:
-   admin page → register it in `app/web/admin_nav.py`, the single inventory
-   for the `/admin` sidebar (`_admin_tabs.html` / `_admin_nav.html`) — the
-   rail itself carries just one plain `Admin` link to `/admin`
-   (`app/web/templates/_app_rail.html`), no flyout, no `<details>`, no
-   sub-rows; `tests/test_web_admin_nav.py` fails the build if a new
-   `require_admin`, template-rendering route has no entry there; per-user
-   page → the user dropdown in `_app_rail.html` (`.app-user-menu`); a
-   fallback/secondary surface → a contextual link from the page that owns
-   the job. Add a Cmd/Ctrl-K entry in `_app_scripts.html` too — three pages have shipped
-   URL-only so far, each found by audit rather than by a user.
-
-### Anchors
-
-- bases: `app/web/templates/base_ds.html` (the `ds` import), `app/web/templates/base_page.html`
-- real page: `app/web/templates/admin_users.html:1`
-- route: `app/web/router.py::admin_users_page`
-- contract: `tests/test_design_system_contract.py`
+There is no Jinja page to change or extend. `spa_document.html` (app and admin
+chrome) and `spa_document_bare.html` (sign-in pages) are the only page
+documents, rendered by the catch-all in `app/web/spa.py`; their partials under
+`app/web/templates/` carry no page copy. The only other template is
+`data_app_waking.html`, the data-app proxy's holding page. The `--ds-*` tokens in
+`app/web/static/css/design-tokens.css` stay because React reads them, and
+`tests/test_design_system_contract.py` still guards the stylesheets the
+document loads.

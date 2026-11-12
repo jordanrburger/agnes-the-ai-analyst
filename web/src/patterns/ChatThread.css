@@ -188,7 +188,7 @@
 }
 
 .chat-suggestion:hover:not(:disabled) {
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
 }
 
 .chat-suggestion:focus-visible {
@@ -209,7 +209,7 @@
 }
 
 .chat-suggestion:hover:not(:disabled) svg {
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
 }
 
 .chat-thread-header {
@@ -340,7 +340,7 @@ button.chat-agent-chip:focus-visible {
 }
 
 .chat-starter:hover:not(:disabled) {
-  border-color: var(--ds-primary);
+  border-color: var(--ds-accent);
   transform: translateY(-1px);
 }
 
@@ -358,7 +358,7 @@ button.chat-agent-chip:focus-visible {
   flex: none;
   width: 15px;
   height: 15px;
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
 }
 
 .chat-starter__label {
@@ -425,7 +425,7 @@ button.chat-agent-chip:focus-visible {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
   font: inherit;
   font-weight: var(--fw-600, 600);
   cursor: pointer;
@@ -653,15 +653,6 @@ button.chat-agent-chip:focus-visible {
 .chat-source__kind {
   color: var(--ds-text-muted);
   font-size: var(--fs-12, 12px);
-}
-
-.chat-foot-toggle--static {
-  cursor: default;
-}
-
-.chat-foot-toggle--static:hover {
-  background: transparent;
-  color: var(--ds-text-secondary);
 }
 
 .chat-foot-toggle__after::before {

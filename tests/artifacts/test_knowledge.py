@@ -54,7 +54,7 @@ def test_the_whole_bundle_stays_within_max_chars_even_with_oversized_metadata(mo
         def reader_urls(self, pub):
             return {"url": "https://reader.example/p/abc"}
 
-        def list_comments(self, actor, artifact_id):
+        def list_comments(self, actor, artifact_id, all_pages=False):
             rows = [
                 {"id": f"c{i}", "status": "open" if i % 2 else "addressed", "body": "b" * 900, "created_at": str(i)}
                 for i in range(60)
@@ -120,7 +120,7 @@ def test_a_retry_pass_does_not_charge_already_kept_items_twice(monkeypatch):
         def reader_urls(self, pub):
             return {"url": None}
 
-        def list_comments(self, actor, artifact_id):
+        def list_comments(self, actor, artifact_id, all_pages=False):
             return {"scope": "all", "counts": {}, "data": []}
 
     headings = [{"level": 1, "text": "A", "offset": i} for i in range(6_000)]

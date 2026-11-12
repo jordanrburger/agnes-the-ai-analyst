@@ -21,6 +21,7 @@ import re
 import time
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -37,8 +38,14 @@ from services.session_pipeline.lib import (
     parse_jsonl,
     thread_id_of,
 )
-from services.session_processors.telemetry_merge import store_owns_file
-from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
+from services.session_processors.telemetry_merge import held_by_another_owner, marked_private, store_owns_file
+from src.corporate_memory.capture import (
+    CaptureStatus,
+    analyst_mark_held,
+    capture_memory_signals,
+    pending_captures,
+    retry_capture,
+)
 from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
 from src.session_analysis.extract import FacetExtractionError, extract_facets, provider_refusal
 from src.session_analysis.llm_model import extractor_model
@@ -47,8 +54,10 @@ from src.session_analysis.record import (
     PROMPT_VERSION,
     ConversationRecord,
     Message,
+    ToolResult,
     already_extracted,
     facets_prompt_version,
+    tool_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -181,6 +190,14 @@ def _queued_message(attachment: Any) -> Message | None:
     return None
 
 
+def _tool_result(carrier: dict, tool_use_id: str, names: dict[str, str], inputs: dict[str, str]) -> ToolResult:
+    return ToolResult(
+        tool_name=names.get(tool_use_id, "unknown"),
+        output=_content_text(carrier.get("content")),
+        input=inputs.get(tool_use_id, ""),
+    )
+
+
 def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = None) -> ConversationRecord:
     """Map parsed session JSONL onto the shared input contract."""
     from datetime import datetime
@@ -189,6 +206,8 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
     tool_names: list[str] = []
     tool_errors = 0
     tool_names_by_id: dict[str, str] = {}
+    tool_inputs_by_id: dict[str, str] = {}
+    tool_results: list[ToolResult] = []
     errors_by_name: Counter[str] = Counter()
     user_turns = 0
     timestamps: list[datetime] = []
@@ -232,9 +251,10 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
         # sessions) and its `is_error` flag was never counted.
         if str(turn.get("type") or "") == _LEGACY_TOOL_RESULT_TYPE:
             messages.append(Message(role="tool", content=""))
+            tool_use_id = str(turn.get("tool_use_id") or turn.get("toolUseId") or "")
+            tool_results.append(_tool_result(turn, tool_use_id, tool_names_by_id, tool_inputs_by_id))
             if turn.get("is_error"):
                 tool_errors += 1
-                tool_use_id = str(turn.get("tool_use_id") or turn.get("toolUseId") or "")
                 errors_by_name[tool_names_by_id.get(tool_use_id, "unknown")] += 1
             continue
 
@@ -280,6 +300,10 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
                 tool_names.append(str(block.get("name") or "unknown"))
                 if block.get("id"):
                     tool_names_by_id[str(block["id"])] = tool_names[-1]
+                    tool_inputs_by_id[str(block["id"])] = tool_text(block.get("input"))
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                tool_use_id = str(block.get("tool_use_id") or "")
+                tool_results.append(_tool_result(block, tool_use_id, tool_names_by_id, tool_inputs_by_id))
             if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error"):
                 tool_errors += 1
                 errors_by_name[tool_names_by_id.get(str(block.get("tool_use_id") or ""), "unknown")] += 1
@@ -300,6 +324,7 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
         tool_names=tuple(tool_names),
         tool_error_count=tool_errors,
         tool_error_count_by_name=dict(errors_by_name),
+        tool_results=tuple(tool_results),
         # The JSONL carries no run-status field; absence of evidence is not
         # an error, so this stays clean and the LLM verdict decides.
         last_run_status=None,
@@ -358,6 +383,14 @@ class FacetsProcessor:
         #: protective ceiling still applies.
         self.max_sessions_per_run = max_sessions_per_run
 
+    @property
+    def knowledge_signals(self) -> bool:
+        return self._knowledge_signals
+
+    @property
+    def model(self) -> str:
+        return extractor_model(self._extractor) or self._model
+
     def process_session(
         self,
         session_path: Path,
@@ -410,15 +443,26 @@ class FacetsProcessor:
             return ProcessorResult(items_count=0, free=True)
 
         raw_user_id = kwargs.get("user_id")
-        record = record_from_turns(turns, thread_id=thread_id, user_id=str(raw_user_id) if raw_user_id else None)
+        user_id = str(raw_user_id) if raw_user_id else None
+        if held_by_another_owner(thread_id, user_id):
+            thread_id = session_key
+        record = record_from_turns(turns, thread_id=thread_id, user_id=user_id)
         return self.analyse(record, arrived_at=arrived_at)
 
     def analyse(
-        self, record: ConversationRecord, *, force: bool = False, arrived_at: datetime | None = None
+        self,
+        record: ConversationRecord,
+        *,
+        force: bool = False,
+        arrived_at: datetime | None = None,
+        capture_memory: bool = True,
     ) -> ProcessorResult:
         thread_id = record.thread_id
         if not record.has_conversation:
             logger.debug("facets: %s holds no conversation, skipping", thread_id)
+            return ProcessorResult(items_count=0, free=True)
+        if marked_private(record.user_id, [thread_id]):
+            logger.info("facets: analyst/%s is private, skipping", thread_id)
             return ProcessorResult(items_count=0, free=True)
 
         repo = self._repo_factory()
@@ -427,7 +471,11 @@ class FacetsProcessor:
         # bump re-offers every file and then skips every one of them.
         cached = repo.get_cache_key("analyst", thread_id)
         if not force and already_extracted(cached, record.conversation_end, self.version):
-            refs = _pending_refs(thread_id, record.conversation_end) if self._knowledge_signals else None
+            refs = (
+                _pending_refs(thread_id, record.conversation_end)
+                if self._knowledge_signals and capture_memory
+                else None
+            )
             if refs is not None:
                 _settle_capture(
                     thread_id,
@@ -461,7 +509,13 @@ class FacetsProcessor:
             if refusal is None:
                 raise
             raise refusal from refusal.cause
-        stored = repo.upsert(facets.to_row())
+        if not capture_memory:
+            facets = replace(facets, knowledge_signals=())
+        with analyst_mark_held(record) as private:
+            stored = not private and repo.upsert(facets.to_row())
+        if private:
+            logger.info("facets: analyst/%s was marked private during extraction, storing nothing", thread_id)
+            return ProcessorResult(items_count=0)
         if not stored:
             # See SessionFacetsRepositoryPg.upsert: a concurrent pass already
             # stored a newer extraction of this conversation. The stored row
@@ -470,7 +524,7 @@ class FacetsProcessor:
                 "session-facets: kept a newer stored row for analyst/%s, discarding this one",
                 record.thread_id,
             )
-        else:
+        elif capture_memory:
             _settle_capture(
                 record.thread_id,
                 _guarded_capture(

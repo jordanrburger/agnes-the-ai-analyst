@@ -9,7 +9,7 @@ from src.corporate_memory.improvement_decision import PER_CALL_LLM_ERRORS
 from src.observability import llm_context
 
 JUDGE_TIMEOUT_S = 30.0
-MAX_JUDGE_TOKENS = 400
+MAX_JUDGE_TOKENS = 800
 MAX_ANSWER_CHARS = 60000
 JUDGE_TRIES = 2
 JUDGE_ERRORS = (*PER_CALL_LLM_ERRORS, LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError)

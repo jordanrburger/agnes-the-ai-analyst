@@ -1,0 +1,15 @@
+{
+  "path": "/knowledge/topics/{topic}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Topic",
+    "chrome": "app",
+    "full_width": true,
+    "guard": "knowledge",
+    "admin": false,
+    "entity": "topic"
+  }
+}

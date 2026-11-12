@@ -413,24 +413,6 @@ class TestActivityLeaderboardSwitch:
         assert sw.switch_value("activity_leaderboard") is True
 
 
-class TestClientNavigationDefaultOn:
-    @pytest.mark.parametrize("config", [{}, {"instance": {}}, {"instance": {"client_navigation": None}}])
-    def test_unset_resolves_on(self, monkeypatch, config):
-        import app.switches as sw
-
-        monkeypatch.setattr("app.instance_config.load_instance_config", lambda: config)
-        assert sw.switch_value("spa_client_navigation") is True
-
-    @pytest.mark.parametrize("raw", [False, "false", "off"])
-    def test_explicit_off_stays_off(self, monkeypatch, raw):
-        import app.switches as sw
-
-        monkeypatch.setattr(
-            "app.instance_config.load_instance_config", lambda: {"instance": {"client_navigation": raw}}
-        )
-        assert sw.switch_value("spa_client_navigation") is False
-
-
 class TestGetSwitch:
     def test_returns_the_entry(self):
         assert get_switch("chat").name == "chat"
@@ -681,7 +663,11 @@ class TestRemoteFlagSweepCoverage:
         from tests.remote.test_admin_config import EXCLUDED_FROM_SWEEP, SWEEP
 
         keys = {s.name: s.config_keys for s in SWITCHES}
-        parents = {parent for flag in SWEEP.values() for parent in (*flag.inert_while_off, *flag.surface_needs_on)}
+        parents = {
+            parent
+            for flag in SWEEP.values()
+            for parent in (*flag.inert_while_off, *flag.surface_needs_on, *flag.surface_needs_off)
+        }
         unknown = sorted(name for name in {*SWEEP, *EXCLUDED_FROM_SWEEP, *parents} if name not in keys)
         assert not unknown, f"sweep entries for switches the registry does not have: {unknown}"
         drifted = {name: (flag.path, keys[name]) for name, flag in SWEEP.items() if flag.path != keys[name]}

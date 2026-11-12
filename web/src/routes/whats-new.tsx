@@ -20,7 +20,7 @@ type WhatsNewSearch = { page?: number }
 
 function validateSearch(raw: Record<string, unknown>): WhatsNewSearch {
   const page = Number(raw.page)
-  return Number.isInteger(page) && page > 1 ? { page } : {}
+  return { page: Number.isInteger(page) && page > 1 ? page : undefined }
 }
 
 export const Route = createFileRoute('/whats-new')({

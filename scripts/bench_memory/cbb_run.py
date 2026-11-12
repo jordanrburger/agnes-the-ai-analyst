@@ -13,6 +13,7 @@ from typing import Any
 
 from app.instance_config import MEMORY_CHECK_RUNS_BOUNDS
 from scripts.bench_memory.cbb_corpus import POLICIES, Epoch, Tier, Upload, load_tier
+from scripts.bench_memory.env import default_base_url
 from scripts.bench_memory.run import _reap_until
 
 AUTO_SETTINGS = {
@@ -97,7 +98,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--policy", default=None, help=f"one of {', '.join(POLICIES)}; default: the tier's first")
     parser.add_argument("--run-dir", type=Path, default=None, help="default: .bench-runs/cbb/<tier>-<policy>")
     parser.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
-    parser.add_argument("--base-url", default="http://127.0.0.1:8765")
+    parser.add_argument("--base-url", default=default_base_url())
     parser.add_argument("--judge-model", default=DEFAULT_JUDGE)
     parser.add_argument("--max-usd", type=float, default=40.0, help="stop before a step whose estimate passes this")
     parser.add_argument(

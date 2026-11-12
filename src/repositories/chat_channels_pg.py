@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from src.agents_managed import assert_unmanaged
 import json
 import secrets
 from collections.abc import Callable, Iterable
@@ -8,6 +7,9 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
+
+from src.agents_managed import assert_unmanaged
+from src.chat_channels.context_cache import invalidates_context
 
 CHANNEL_SEAT_EMAIL_PREFIX = "channel:"
 ROLE_OWNER = "owner"
@@ -203,13 +205,25 @@ class ChatChannelsPgRepository:
         agent_id: str,
         created_by_user_id: str,
         scope_items: Iterable[dict],
+        context_mode: str = "floor",
+        kind: str | None = None,
+        source_conversation_id: str | None = None,
+        artifact_id: str | None = None,
     ) -> dict:
         channel_id = _new_id("ch")
+        extra = {
+            "context_mode": context_mode if context_mode != "floor" else None,
+            "kind": kind,
+            "source_conversation_id": source_conversation_id,
+            "artifact_id": artifact_id,
+        }
+        columns = "".join(f", {key}" for key, value in extra.items() if value is not None)
+        values = "".join(f", :{key}" for key, value in extra.items() if value is not None)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "INSERT INTO chat_channels (id, name, description, agent_id, created_by_user_id) "
-                    "VALUES (:id, :name, :description, :agent_id, :creator)"
+                    f"INSERT INTO chat_channels (id, name, description, agent_id, created_by_user_id{columns}) "
+                    f"VALUES (:id, :name, :description, :agent_id, :creator{values})"
                 ),
                 {
                     "id": channel_id,
@@ -217,6 +231,7 @@ class ChatChannelsPgRepository:
                     "description": description,
                     "agent_id": agent_id,
                     "creator": created_by_user_id,
+                    **{key: value for key, value in extra.items() if value is not None},
                 },
             )
             conn.execute(
@@ -245,6 +260,20 @@ class ChatChannelsPgRepository:
         channel = self.get_channel(channel_id)
         assert channel is not None
         return channel
+
+    def set_artifact(self, channel_id: str, artifact_id: str) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text("UPDATE chat_channels SET artifact_id = :a WHERE id = :c AND artifact_id IS NULL RETURNING id"),
+                {"a": artifact_id, "c": channel_id},
+            ).first()
+        return row is not None
+
+    def set_main_thread(self, channel_id: str, thread_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE chat_channels SET main_thread_id = :t WHERE id = :c"), {"t": thread_id, "c": channel_id}
+            )
 
     def get_channel(self, channel_id: str) -> dict | None:
         with self._engine.connect() as conn:
@@ -302,6 +331,7 @@ class ChatChannelsPgRepository:
         assert channel is not None
         return channel
 
+    @invalidates_context
     def archive_channel(self, channel_id: str) -> tuple[dict, list[dict]]:
         with self._engine.begin() as conn:
             self._lock_channel(conn, channel_id)
@@ -317,6 +347,7 @@ class ChatChannelsPgRepository:
         assert channel is not None
         return channel, cancelled
 
+    @invalidates_context
     def delete_channel(self, channel_id: str) -> list[str]:
         with self._engine.begin() as conn:
             self._lock_channel(conn, channel_id)
@@ -346,6 +377,7 @@ class ChatChannelsPgRepository:
             conn.execute(sa.text("DELETE FROM chat_channels WHERE id = :id"), {"id": channel_id})
         return seat_ids
 
+    @invalidates_context
     def set_state(
         self, channel_id: str, *, sealed_reason: str | None, agent_gap: str | None
     ) -> tuple[dict, list[dict]]:
@@ -368,6 +400,7 @@ class ChatChannelsPgRepository:
         assert channel is not None
         return channel, cancelled
 
+    @invalidates_context
     def bump_epoch(self, channel_id: str) -> int:
         with self._engine.begin() as conn:
             self._lock_channel(conn, channel_id)
@@ -407,6 +440,7 @@ class ChatChannelsPgRepository:
             )
         return dict(row) if row else None
 
+    @invalidates_context
     def add_member(
         self,
         channel_id: str,
@@ -461,6 +495,7 @@ class ChatChannelsPgRepository:
         assert member is not None
         return member
 
+    @invalidates_context
     def set_member_role(self, channel_id: str, user_id: str, role: str) -> dict:
         with self._engine.begin() as conn:
             self._lock_channel(conn, channel_id)
@@ -479,6 +514,7 @@ class ChatChannelsPgRepository:
         assert member is not None
         return member
 
+    @invalidates_context
     def remove_member(self, channel_id: str, user_id: str) -> list[dict]:
         with self._engine.begin() as conn:
             self._lock_channel(conn, channel_id)
@@ -591,8 +627,17 @@ class ChatChannelsPgRepository:
             )
         return bool(result.rowcount)
 
-    def create_thread(self, channel_id: str, *, title: str, started_by_user_id: str, max_open: int) -> dict:
+    def create_thread(
+        self,
+        channel_id: str,
+        *,
+        title: str,
+        started_by_user_id: str,
+        max_open: int,
+        member_session_user_id: str | None = None,
+    ) -> dict:
         thread_id = _new_id("th")
+        member_column, member_value = (", member_session_user_id", ", :member") if member_session_user_id else ("", "")
         with self._engine.begin() as conn:
             channel = self._lock_channel(conn, channel_id)
             if channel["archived_at"] is not None:
@@ -605,8 +650,8 @@ class ChatChannelsPgRepository:
                 raise ThreadLimitReached(max_open)
             conn.execute(
                 sa.text(
-                    "INSERT INTO chat_channel_threads (id, channel_id, title, started_by_user_id, seat_epoch) "
-                    "VALUES (:id, :c, :title, :u, :epoch)"
+                    "INSERT INTO chat_channel_threads (id, channel_id, title, started_by_user_id, seat_epoch"
+                    f"{member_column}) VALUES (:id, :c, :title, :u, :epoch{member_value})"
                 ),
                 {
                     "id": thread_id,
@@ -614,6 +659,7 @@ class ChatChannelsPgRepository:
                     "title": title,
                     "u": started_by_user_id,
                     "epoch": channel["context_epoch"],
+                    "member": member_session_user_id,
                 },
             )
         thread = self.get_thread(thread_id)
@@ -696,10 +742,26 @@ class ChatChannelsPgRepository:
         shared_from_private: bool = False,
         mentioned_user_ids: list[str] | None = None,
         agent_id: str | None = None,
+        imported_from_conversation_id: str | None = None,
+        from_thread_id: str | None = None,
+        on_behalf_of_user_id: str | None = None,
+        reply_to_message_id: str | None = None,
     ) -> dict:
         seq = int(thread["message_seq"]) + 1
         message_id = _new_id("msg")
         agent_column, agent_value = (", agent_id", ", :agent") if agent_id else ("", "")
+        if imported_from_conversation_id:
+            agent_column += ", imported_from_conversation_id"
+            agent_value += ", :imported"
+        if from_thread_id:
+            agent_column += ", from_thread_id"
+            agent_value += ", :from_thread"
+        if on_behalf_of_user_id:
+            agent_column += ", on_behalf_of_user_id"
+            agent_value += ", :on_behalf_of"
+        if reply_to_message_id:
+            agent_column += ", reply_to_message_id"
+            agent_value += ", :reply_to"
         row = (
             conn.execute(
                 sa.text(
@@ -710,6 +772,10 @@ class ChatChannelsPgRepository:
                 ),
                 {
                     "agent": agent_id,
+                    "imported": imported_from_conversation_id,
+                    "from_thread": from_thread_id,
+                    "on_behalf_of": on_behalf_of_user_id,
+                    "reply_to": reply_to_message_id,
                     "id": message_id,
                     "c": thread["channel_id"],
                     "t": thread["id"],
@@ -764,6 +830,26 @@ class ChatChannelsPgRepository:
             self._advance_mark(conn, thread_id, author_user_id, int(message["seq"]))
             return message
 
+    def import_messages(self, thread_id: str, rows: list[dict], *, conversation_id: str) -> int:
+        with self._engine.begin() as conn:
+            thread, _channel = self._lock_pair(conn, thread_id)
+            for row in rows:
+                self._insert_message(
+                    conn,
+                    thread,
+                    author_kind=row["author_kind"],
+                    author_user_id=row.get("author_user_id"),
+                    body=row["body"],
+                    agent_id=row.get("agent_id"),
+                    imported_from_conversation_id=conversation_id,
+                )
+        return len(rows)
+
+    def post_system_message(self, thread_id: str, *, body: str) -> dict:
+        with self._engine.begin() as conn:
+            thread, _channel = self._lock_pair(conn, thread_id)
+            return self._insert_message(conn, thread, author_kind=AUTHOR_SYSTEM, author_user_id=None, body=body)
+
     def post_agent_message(self, thread_id: str, *, agent_id: str, body: str) -> dict:
         with self._engine.begin() as conn:
             thread, channel = self._lock_pair(conn, thread_id)
@@ -773,6 +859,34 @@ class ChatChannelsPgRepository:
                 raise ThreadClosed(thread_id)
             return self._insert_message(
                 conn, thread, author_kind=AUTHOR_AGENT, author_user_id=None, body=body, agent_id=agent_id
+            )
+
+    def post_cross_session_message(
+        self,
+        thread_id: str,
+        *,
+        agent_id: str,
+        body: str,
+        from_thread_id: str,
+        on_behalf_of_user_id: str | None,
+        reply_to_message_id: str | None = None,
+    ) -> dict:
+        with self._engine.begin() as conn:
+            thread, channel = self._lock_pair(conn, thread_id)
+            if channel["archived_at"] is not None:
+                raise ChannelArchived(channel["id"])
+            if thread["closed_at"] is not None:
+                raise ThreadClosed(thread_id)
+            return self._insert_message(
+                conn,
+                thread,
+                author_kind=AUTHOR_AGENT,
+                author_user_id=None,
+                body=body,
+                agent_id=agent_id,
+                from_thread_id=from_thread_id,
+                on_behalf_of_user_id=on_behalf_of_user_id,
+                reply_to_message_id=reply_to_message_id,
             )
 
     @staticmethod
@@ -850,7 +964,8 @@ class ChatChannelsPgRepository:
             "FROM chat_channel_threads t "
             "JOIN chat_channel_members m ON m.channel_id = t.channel_id AND m.user_id = :u AND m.left_at IS NULL "
             "LEFT JOIN chat_channel_read_marks r ON r.thread_id = t.id AND r.user_id = :u "
-            "WHERE " + " OR ".join(clauses)
+            "WHERE (" + " OR ".join(clauses) + ") "
+            "AND (t.member_session_user_id IS NULL OR t.member_session_user_id = :u)"
         )
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
@@ -876,6 +991,7 @@ class ChatChannelsPgRepository:
             "JOIN chat_channel_members m ON m.channel_id = t.channel_id AND m.user_id = :u AND m.left_at IS NULL "
             "LEFT JOIN chat_channel_read_marks r ON r.thread_id = t.id AND r.user_id = :u "
             "WHERE t.channel_id = ANY(:channels) "
+            "AND (t.member_session_user_id IS NULL OR t.member_session_user_id = :u) "
             "AND msg.mentioned_user_ids @> CAST(:me AS jsonb) "
             "AND msg.seq > GREATEST(COALESCE((m.joined_seq_by_thread ->> t.id)::bigint, 0), "
             "COALESCE(r.last_read_seq, 0)) "
@@ -905,7 +1021,7 @@ class ChatChannelsPgRepository:
                         "LEFT JOIN chat_channel_read_marks r ON r.thread_id = t.id AND r.user_id = :u "
                         "LEFT JOIN LATERAL (SELECT id, kind, status, actor_user_id FROM chat_channel_turns "
                         "WHERE thread_id = t.id AND status = 'running' LIMIT 1) u ON TRUE "
-                        "WHERE t.id = :t"
+                        "WHERE t.id = :t AND (t.member_session_user_id IS NULL OR t.member_session_user_id = :u)"
                     ),
                     {"t": thread_id, "u": user_id},
                 )
@@ -1250,6 +1366,7 @@ class ChatChannelsPgRepository:
                 author_user_id=None,
                 body=body,
                 turn_id=turn_id,
+                agent_id=channel["agent_id"],
             )
             conn.execute(
                 sa.text("UPDATE chat_channel_turns SET status = 'done', ended_at = now() WHERE id = :id"),
@@ -1447,3 +1564,48 @@ class ChatChannelsPgRepository:
                 sa.text("SELECT id, message_seq FROM chat_channel_threads WHERE id = ANY(:ids)"), {"ids": thread_ids}
             ).all()
         return {r[0]: int(r[1]) for r in rows}
+
+    def read_marks(self, user_id: str, thread_ids: list[str]) -> dict[str, int]:
+        if not thread_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT thread_id, last_read_seq FROM chat_channel_read_marks "
+                    "WHERE user_id = :u AND thread_id = ANY(:ids)"
+                ),
+                {"u": user_id, "ids": list(thread_ids)},
+            ).all()
+        return {str(r[0]): int(r[1]) for r in rows}
+
+    def messages_since_for_threads(
+        self, thread_ids: list[str], after_by_thread: dict[str, int], limit: int
+    ) -> dict[str, list[dict]]:
+        out: dict[str, list[dict]] = {tid: [] for tid in thread_ids}
+        if not thread_ids:
+            return out
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM (SELECT msg.*, row_number() OVER "
+                        "(PARTITION BY msg.thread_id ORDER BY msg.seq DESC) AS newest_rank "
+                        "FROM chat_channel_messages msg "
+                        "JOIN unnest(CAST(:ids AS text[]), CAST(:afters AS bigint[])) AS f(thread_id, after_seq) "
+                        "ON f.thread_id = msg.thread_id AND msg.seq > f.after_seq) ranked "
+                        "WHERE newest_rank <= :limit ORDER BY thread_id, seq"
+                    ),
+                    {
+                        "ids": list(thread_ids),
+                        "afters": [int(after_by_thread.get(tid, 0)) for tid in thread_ids],
+                        "limit": int(limit),
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        for r in rows:
+            row = dict(r)
+            row.pop("newest_rank", None)
+            out.setdefault(row["thread_id"], []).append(row)
+        return out

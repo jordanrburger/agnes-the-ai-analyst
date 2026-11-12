@@ -9,6 +9,7 @@ import { WEBHOOK_EVENTS, emptyWebhookForm, webhookBody, type WebhookForm as Form
 export interface WebhookFormProps {
   busy: boolean
   error: string | null
+  finalEventsEnabled?: boolean
   onTestUrl: (
     url: string,
     header: { name: string; value: string } | null,
@@ -16,7 +17,13 @@ export interface WebhookFormProps {
   onAdd: (body: WebhookCreate, reset: () => void) => void
 }
 
-export function WebhookForm({ busy, error, onTestUrl, onAdd }: WebhookFormProps) {
+export function WebhookForm({
+  busy,
+  error,
+  finalEventsEnabled = false,
+  onTestUrl,
+  onAdd,
+}: WebhookFormProps) {
   const ids = { url: useId(), name: useId(), value: useId(), events: useId() }
   const [form, setForm] = useState<Form>(emptyWebhookForm)
   const [problem, setProblem] = useState<string | null>(null)
@@ -44,7 +51,7 @@ export function WebhookForm({ busy, error, onTestUrl, onAdd }: WebhookFormProps)
   const add = () => {
     setProblem(null)
     try {
-      onAdd(webhookBody(form), () => {
+      onAdd(webhookBody(form, finalEventsEnabled), () => {
         setForm(emptyWebhookForm())
         setResult(null)
       })
@@ -106,7 +113,7 @@ export function WebhookForm({ busy, error, onTestUrl, onAdd }: WebhookFormProps)
         <p id={ids.events} className="tw:m-0 tw:font-semibold">
           When
         </p>
-        {WEBHOOK_EVENTS.map((e) => (
+        {WEBHOOK_EVENTS.filter((e) => e.value !== 'final' || finalEventsEnabled).map((e) => (
           <Checkbox
             key={e.value}
             variant="boxed"

@@ -61,6 +61,7 @@ from app.api.data_apps import (
     _PREVIEW_COOKIE_NAME,
     REACHABLE_STATES,
     OwnerNotFoundError,
+    ServiceAccountUnavailableError,
     _can_view,
     _feature_gate,
     credential_due,
@@ -83,6 +84,7 @@ from app.auth.session_binding import request_chat_session_id
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
+from src.data_apps import alerts as app_alerts
 from src.data_apps import files, files_service, files_store, usage
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
 from src.repositories import data_apps_repo
@@ -182,20 +184,53 @@ _HOP_BY_HOP = {
 _CREDENTIAL_HEADERS = {"authorization", "cookie"}
 
 _AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
+_AGNES_MAIN_HOST_COOKIE_NAMES = _AGNES_COOKIE_NAMES | {"session"}
 _AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview", "__host-adp_preview")
+_MAX_COOKIE_ATTRIBUTE_BYTES = 1024
+_MAIN_HOST_DROPPED_RESPONSE_HEADERS = frozenset(
+    {
+        "service-worker-allowed",
+        "strict-transport-security",
+        "nel",
+        "report-to",
+        "reporting-endpoints",
+        "set-login",
+        "alt-svc",
+        "accept-ch",
+        "critical-ch",
+        "origin-agent-cluster",
+        "sec-session-registration",
+        "secure-session-registration",
+    }
+)
 
 
-def _cookie_leaves_app_host(set_cookie: str, host: str) -> bool:
+def _is_agnes_cookie(name: str, *, main_host: bool) -> bool:
+    name = name.strip().lower()
+    names = _AGNES_MAIN_HOST_COOKIE_NAMES if main_host else _AGNES_COOKIE_NAMES
+    return name in names or name.startswith(_AGNES_COOKIE_PREFIXES)
+
+
+def _cookie_leaves_app_host(
+    set_cookie: str, host: str, app_path: str | None = None, default_path_in_app: bool = True
+) -> bool:
     pair, *attributes = set_cookie.split(";")
-    name = pair.strip().lstrip("=").strip().split("=", 1)[0].strip().lower()
-    if name in _AGNES_COOKIE_NAMES or name.startswith(_AGNES_COOKIE_PREFIXES):
+    name = pair.strip().lstrip("=").strip().split("=", 1)[0]
+    if _is_agnes_cookie(name, main_host=app_path is not None):
         return True
+    explicit_path = False
     for attribute in attributes:
         key, _, value = attribute.partition("=")
+        key = key.strip(" \t").lower()
         domain = value.strip().lstrip(".").lower()
-        if key.strip().lower() == "domain" and domain and domain != host:
+        if key == "domain" and domain and (app_path is not None or domain != host):
             return True
-    return False
+        path = value.strip(" \t")
+        if app_path is not None and key == "path":
+            if path.startswith("/") and path != app_path and not path.startswith(f"{app_path}/"):
+                return True
+            explicit_path = path.startswith("/") and len(path.encode()) <= _MAX_COOKIE_ATTRIBUTE_BYTES
+    return app_path is not None and not explicit_path and not default_path_in_app
 
 
 # Every inbound header in the `x-agnes-viewer*` family is stripped too, by
@@ -366,14 +401,21 @@ async def _run_wake_fn(fn, row: dict, slug: str, holder: str) -> None:
 
     try:
         await run_in_threadpool(_call)
+    except ServiceAccountUnavailableError:
+        await run_in_threadpool(
+            lambda: app_alerts.mark_error(repo, row["id"], "service_account_unavailable", reported_by_deploy=True)
+        )
     except OwnerNotFoundError:
-        repo.set_state(row["id"], "error", "owner_not_found")
+        await run_in_threadpool(
+            lambda: app_alerts.mark_error(repo, row["id"], "owner_not_found", reported_by_deploy=True)
+        )
     except (RunnerUnavailable, RunnerError) as exc:
         detail = getattr(exc, "detail", None) or str(exc)
-        repo.set_state(row["id"], "error", detail)
+        await run_in_threadpool(lambda: app_alerts.mark_error(repo, row["id"], detail, reported_by_deploy=True))
     except Exception as exc:
         logger.exception("wake redeploy failed for data app %s", row.get("slug"))
-        repo.set_state(row["id"], "error", str(exc))
+        failure = str(exc)
+        await run_in_threadpool(lambda: app_alerts.mark_error(repo, row["id"], failure, reported_by_deploy=True))
 
 
 async def _spawn_wake(fn, row: dict, slug: str, holder: str) -> None:
@@ -465,7 +507,7 @@ async def _trigger_wake(app_row: dict) -> None:
                     _runner().resume(slug)
                 except (RunnerUnavailable, RunnerError) as exc:
                     detail = getattr(exc, "detail", None) or str(exc)
-                    repo.set_state(app_row["id"], "error", detail)
+                    app_alerts.mark_error(repo, app_row["id"], detail, reason_code="resume_failed")
                     return
                 repo.set_state(app_row["id"], "running")
             finally:
@@ -784,19 +826,19 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[st
         await resp.aclose()
         await client.aclose()
 
+    app_path = None if request.scope.get("agnes_data_app_subdomain") else f"/apps/{slug}"
+    dropped = {"set-cookie", "clear-site-data"} | (_MAIN_HOST_DROPPED_RESPONSE_HEADERS if app_path else set())
     response = StreamingResponse(
         resp.aiter_raw(),
         status_code=resp.status_code,
-        headers={
-            k: v
-            for k, v in resp.headers.items()
-            if k.lower() not in _HOP_BY_HOP and k.lower() not in ("set-cookie", "clear-site-data")
-        },
+        headers={k: v for k, v in resp.headers.items() if k.lower() not in _HOP_BY_HOP and k.lower() not in dropped},
         background=BackgroundTask(_close),
     )
     host = (request.url.hostname or "").lower()
+    raw_path = request.scope.get("raw_path") or request.scope["path"].encode()
+    default_path_in_app = app_path is None or raw_path.startswith(f"{app_path}/".encode())
     for set_cookie in resp.headers.get_list("set-cookie"):
-        if not _cookie_leaves_app_host(set_cookie, host):
+        if not _cookie_leaves_app_host(set_cookie, host, app_path, default_path_in_app):
             response.headers.append("set-cookie", set_cookie)
     return response
 
@@ -838,7 +880,9 @@ async def _serve_app_file(request: Request, row: dict, file_path: str) -> Respon
     return StreamingResponse(_stream_object(stream), headers=headers)
 
 
-def _record_open_if_tracked(request: Request, row: dict, user: dict, via_preview: bool, response: Response) -> None:
+def _record_open_if_tracked(
+    request: Request, row: dict, user: dict, via_preview: bool, response: Response, path: str
+) -> None:
     if via_preview or row.get("is_draft") or response.status_code >= 400:
         return
     if not usage.is_document_navigation(request.method, request.headers):
@@ -850,7 +894,10 @@ def _record_open_if_tracked(request: Request, row: dict, user: dict, via_preview
     named = usage.tracking_enabled(row)
     if not named and not usage.counts_every_open():
         return
-    asyncio.get_running_loop().run_in_executor(None, usage.record_open, row, user["id"], named)
+    loop = asyncio.get_running_loop()
+    loop.run_in_executor(None, usage.record_open, row, user["id"], named)
+    if usage.path_usage_enabled():
+        loop.run_in_executor(None, usage.record_path_open, row, user["id"], path, named)
 
 
 async def _audit_access(slug: str, user: dict) -> None:
@@ -989,7 +1036,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
         )
         try:
             response = await _proxy(request, slug, path, viewer_headers)
-            _record_open_if_tracked(request, row, user, via_preview, response)
+            _record_open_if_tracked(request, row, user, via_preview, response, path)
             return response
         except (httpx.ConnectError, httpx.ConnectTimeout):
             # A refused connection is not proof the app is broken, and this
@@ -1037,7 +1084,11 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
                 return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
             if container is not None:
                 detail = "container not listening" if container == "running" else f"container {container}"
-                data_apps_repo().set_state(row["id"], "error", detail)
+                await run_in_threadpool(
+                    lambda: app_alerts.mark_error(
+                        data_apps_repo(), row["id"], detail, reason_code="container_unreachable"
+                    )
+                )
             raise HTTPException(status_code=502, detail="container_unreachable")
 
     if state == "sleeping":

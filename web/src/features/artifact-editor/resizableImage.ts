@@ -1,8 +1,9 @@
 import { mergeAttributes } from '@tiptap/core'
-import { Image } from '@tiptap/extension-image'
+import { Image, type ImageOptions } from '@tiptap/extension-image'
 import type { JSONContent } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import type { NodeView } from '@tiptap/pm/view'
+import { assetHash, isAssetMarker, previewUrl } from './assets'
 
 export const IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|gif|webp);base64,/i
 export const MIN_IMAGE_WIDTH = 10
@@ -33,11 +34,18 @@ export function validWidth(value: unknown): number | null {
     : null
 }
 
-function inertImage(node: PmNode): HTMLElement {
+export function shownSrc(src: unknown, artifactId: string | null): string | null {
+  const text = String(src ?? '')
+  if (IMAGE_DATA_URL.test(text)) return text
+  const hash = assetHash(text)
+  return hash && artifactId ? previewUrl(artifactId, hash) : null
+}
+
+function inertImage(node: PmNode, missing = false): HTMLElement {
   const alt = String(node.attrs.alt ?? '').trim()
   const span = document.createElement('span')
   span.setAttribute('style', INERT_IMAGE_STYLE)
-  span.textContent = `Image from another site, not shown${alt ? `: ${alt}` : ''}`
+  span.textContent = `${missing ? 'Image not available' : 'Image from another site, not shown'}${alt ? `: ${alt}` : ''}`
   return span
 }
 
@@ -47,15 +55,17 @@ class ResizableImageView implements NodeView {
   private handle: HTMLButtonElement | null = null
   private node: PmNode
   private dragging = false
+  private broken = false
 
   constructor(
     node: PmNode,
     private readonly getPos: () => number | undefined,
     private readonly isEditable: () => boolean,
     private readonly commit: (pos: number, width: number | null) => void,
+    private readonly artifactId: () => string | null,
   ) {
     this.node = node
-    if (!IMAGE_DATA_URL.test(String(node.attrs.src ?? ''))) {
+    if (shownSrc(node.attrs.src, artifactId()) === null) {
       this.dom = inertImage(node)
       return
     }
@@ -70,14 +80,24 @@ class ResizableImageView implements NodeView {
     wrapper.append(img)
     this.img = img
     this.dom = wrapper
+    if (isAssetMarker(node.attrs.src)) {
+      img.addEventListener('error', () => {
+        this.broken = true
+        img.remove()
+        this.handle?.remove()
+        this.handle = null
+        wrapper.append(inertImage(this.node, true))
+      })
+    }
     this.buildHandle(wrapper)
     this.sync()
   }
 
   private sync() {
     if (!this.img) return
-    const { src, alt, title } = this.node.attrs
-    if (this.img.getAttribute('src') !== src) this.img.setAttribute('src', String(src))
+    const { alt, title } = this.node.attrs
+    const src = shownSrc(this.node.attrs.src, this.artifactId())
+    if (src !== null && this.img.getAttribute('src') !== src) this.img.setAttribute('src', src)
     this.img.setAttribute('alt', String(alt ?? ''))
     if (title) this.img.setAttribute('title', String(title))
     else this.img.removeAttribute('title')
@@ -163,7 +183,8 @@ class ResizableImageView implements NodeView {
 
   update(node: PmNode): boolean {
     if (node.type !== this.node.type) return false
-    if (IMAGE_DATA_URL.test(String(node.attrs.src ?? '')) !== (this.img !== null)) return false
+    if (this.broken && node.attrs.src !== this.node.attrs.src) return false
+    if ((shownSrc(node.attrs.src, this.artifactId()) !== null) !== (this.img !== null)) return false
     this.node = node
     this.sync()
     return true
@@ -189,7 +210,11 @@ class ResizableImageView implements NodeView {
   }
 }
 
-export const ResizableImage = Image.extend({
+export const ResizableImage = Image.extend<ImageOptions & { artifactId: () => string | null }>({
+  addOptions() {
+    return { ...(this.parent?.() as ImageOptions), artifactId: () => null }
+  },
+
   addAttributes() {
     return {
       src: { default: null },
@@ -208,7 +233,7 @@ export const ResizableImage = Image.extend({
 
   renderHTML({ node, HTMLAttributes }) {
     const src = String(node.attrs.src ?? '')
-    if (IMAGE_DATA_URL.test(src)) {
+    if (isAssetMarker(src) || IMAGE_DATA_URL.test(src)) {
       const width = validWidth(node.attrs.width)
       const style = width ? `${IMAGE_STYLE};width:${width}%` : IMAGE_STYLE
       return ['img', mergeAttributes(HTMLAttributes, { style })]
@@ -234,6 +259,7 @@ export const ResizableImage = Image.extend({
             editor.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, width }),
           )
         },
+        () => this.options.artifactId(),
       )
   },
 

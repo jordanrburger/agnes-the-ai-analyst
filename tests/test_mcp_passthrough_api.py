@@ -1131,6 +1131,26 @@ def test_every_foundation_tool_of_a_feature_with_a_switch_is_in_the_gate_table()
     )
 
 
+@pytest.mark.parametrize(
+    ("repository_on", "sharing_on", "listed"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_the_shared_tools_need_the_repository_switch_and_the_sharing_switch(
+    monkeypatch, repository_on, sharing_on, listed
+):
+    from app import instance_config
+    from app.api.mcp.foundation_tools import SHARED_KNOWLEDGE_TOOL_NAMES, feature_hidden_tool_names
+
+    def switch(section, key, **_kwargs):
+        if section == "knowledge_repository":
+            return repository_on
+        return sharing_on if key == "knowledge_repository_sharing" else False
+
+    monkeypatch.setattr(instance_config, "feature_enabled_with_legacy", switch)
+    hidden = feature_hidden_tool_names()
+    assert SHARED_KNOWLEDGE_TOOL_NAMES.isdisjoint(hidden) if listed else SHARED_KNOWLEDGE_TOOL_NAMES <= hidden
+
+
 def test_switch_independent_tools_are_registered_and_ungated():
     from app.api.mcp.foundation_tools import _FEATURE_GATED_TOOL_GROUPS, FOUNDATION_TOOL_NAMES
 
@@ -1352,3 +1372,99 @@ def test_invoke_credential_unreadable_at_forward_time_is_a_403_not_a_502(seeded_
         )
     assert r.status_code == 403, r.text
     assert r.json()["detail"] == credential_read_refusal({"id": "src_test", "name": "test-upstream"})
+
+
+@pytest.mark.parametrize("switched_on", [True, False])
+def test_the_exact_answer_tool_follows_its_own_switch(monkeypatch, switched_on):
+    from app import instance_config
+    from app.api.mcp.foundation_tools import feature_hidden_tool_names
+
+    real_get_value = instance_config.get_value
+
+    def configured(*keys, default=None):
+        return switched_on if keys == ("graph", "exact_answers") else real_get_value(*keys, default=default)
+
+    monkeypatch.setattr(instance_config, "feature_enabled_with_legacy", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(instance_config, "get_value", configured)
+    assert ("graph_aggregate" in feature_hidden_tool_names()) is not switched_on
+
+
+def test_invoke_409_when_the_source_is_disabled(seeded_app):
+    _seed_two_tools_two_groups()
+    conn = get_system_db()
+    MCPSourceRepository(conn).upsert(
+        id="src_test", name="test-upstream", transport="stdio", command="/bin/true", args=[], enabled=False
+    )
+    conn.close()
+    with _patch_upstream_call(text="LEAK") as mock:
+        r = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/test-upstream.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            json={"arguments": {}},
+        )
+    assert r.status_code == 409, r.text
+    assert "disabled or was removed" in r.json()["detail"]
+    mock.assert_not_called()
+
+
+def test_invoke_missing_reader_credential_at_forward_time_is_a_403(seeded_app):
+    from connectors.mcp.client import ReaderCredentialRequired
+
+    _seed_two_tools_two_groups()
+    with _patch_upstream_call(raise_exc=ReaderCredentialRequired("src_test")):
+        r = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/test-upstream.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            json={"arguments": {}},
+        )
+    assert r.status_code == 403, r.text
+    assert "not connected to 'test-upstream'" in r.json()["detail"]
+
+
+def test_invoke_tool_error_stays_a_200_with_is_error(seeded_app):
+    _seed_two_tools_two_groups()
+    with _patch_upstream_call(text="upstream said no", is_error=True):
+        r = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/test-upstream.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            json={"arguments": {}, "for_model": True},
+        )
+    assert r.status_code == 200, r.text
+    assert r.json() == {"is_error": True, "text": "upstream said no", "data": None}
+
+
+def test_invoke_429_names_the_wait_in_whole_seconds(seeded_app):
+    from app.api.mcp_policy import reset_rate_buckets_for_tests
+
+    reset_rate_buckets_for_tests()
+    _seed_rate_limited_tool(cap=1)
+    with _patch_upstream_call(text="ok"):
+        for expected in (200, 429):
+            r = seeded_app["client"].post(
+                "/api/mcp/passthrough/tools/rl-up.search/call",
+                headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+                json={"arguments": {}},
+            )
+            assert r.status_code == expected, r.text
+    assert 1 <= int(r.headers["Retry-After"]) <= 61
+    assert "rate limit exceeded" in r.json()["detail"]
+    reset_rate_buckets_for_tests()
+
+
+def test_invoke_tool_error_on_a_pii_tool_masks_personal_fields(seeded_app):
+    from connectors.mcp.client import ToolCallResult
+
+    _seed_pii_tool()
+    document = '{"error": "denied", "email": "a@x.example"}'
+    result = ToolCallResult(text=document, data=None, is_error=True, error_text=document, error_document=document)
+    with patch("app.api.mcp_passthrough.call_tool_async", new=AsyncMock(return_value=result)) as upstream:
+        r = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/pii-up.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+            json={"arguments": {}},
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["is_error"] is True
+    assert "a@x.example" not in r.text
+    assert "denied" in r.json()["text"]
+    assert "max_text_bytes" not in upstream.await_args.kwargs

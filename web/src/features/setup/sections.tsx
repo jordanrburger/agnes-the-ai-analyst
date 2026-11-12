@@ -179,11 +179,7 @@ function manualInstallSection(setup: SetupInstall): DetailSection {
             <p>
               On macOS (Homebrew) or recent Debian/Ubuntu, <code>pip install --user</code> is
               blocked by{' '}
-              <AppLink
-                href="https://peps.python.org/pep-0668/"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
+              <AppLink href="https://peps.python.org/pep-0668/" external>
                 PEP 668
               </AppLink>{' '}
               — prefer <code>uv tool install</code> above. The <code>pip</code> command is for users

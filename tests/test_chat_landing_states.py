@@ -591,6 +591,23 @@ MRR = {
 }
 
 
+class TestAMetricWithNoDisplayNameNeverShowsItsRawId:
+    @pytest.mark.parametrize(
+        ("metric", "shown"),
+        [
+            ({"name": "active_headcount", "display_name": "active_headcount"}, "Active Headcount"),
+            ({"id": "revenue/MRR"}, "Revenue MRR"),
+            ({"name": "TOTAL_REVENUE"}, "Total Revenue"),
+            ({"name": "MRR"}, "MRR"),
+            ({"name": "eNPS", "display_name": "eNPS"}, "eNPS"),
+            ({"name": "arr", "display_name": "ARR"}, "ARR"),
+            ({"name": "Gross Margin %"}, "Gross Margin %"),
+        ],
+    )
+    def test_the_starter_names_the_metric_for_a_reader(self, metric, shown):
+        assert chrome_state.chat_metric_questions({**metric, "tables": ["hc"]}) == [f"What is {shown} right now?"]
+
+
 @pytest.fixture
 def plain(monkeypatch):
     """Drive `_chat_default_starters` — the block the landing shows when no

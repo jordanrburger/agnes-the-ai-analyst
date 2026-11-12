@@ -16,6 +16,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly fieldErrors: readonly FieldError[] = [],
     readonly detail?: unknown,
+    readonly body?: unknown,
     readonly code?: string,
   ) {
     super(message)
@@ -70,6 +71,7 @@ export async function unwrap<T>(
       response.status,
       fieldErrors(error),
       rawDetail(error),
+      error,
       errorCode(error),
     )
   }

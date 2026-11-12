@@ -39,6 +39,8 @@ def _base(artifact_id: str) -> str:
 def _line(row: dict) -> str:
     flags = " [superseded]" if row.get("superseded") else ""
     version = f" v{row['version_number']}" if row.get("version_number") else ""
+    if row.get("page_id") and row["page_id"] != "home":
+        version = f" page {row['page_id']}{version}"
     who = row.get("decided_by_name") or row.get("recorded_by_name") or "unknown"
     when = str(row.get("decided_at") or "")[:10]
     return f"[{row.get('id')}] {row.get('outcome')}{flags} — {row.get('title')} ({who}, {when}{version})"
@@ -91,6 +93,9 @@ def decision_add(
     decided_by_user: str | None = typer.Option(None, "--decided-by-user", help="The deciding account's user id"),
     decided_at: str | None = typer.Option(None, "--decided-at", help="ISO 8601 date or timestamp (default: now)"),
     version: int | None = typer.Option(None, "--version", help="The version it belongs to"),
+    page: str | None = typer.Option(
+        None, "--page", help="The page it is about: home or a page id (the home page when --version is given alone)"
+    ),
     source_thread: list[str] = typer.Option([], "--source-thread", help="A comment thread it came from (repeatable)"),
     supersedes: str | None = typer.Option(None, "--supersedes", help="The accepted decision this one replaces"),
     as_json: bool = typer.Option(False, "--json"),
@@ -105,6 +110,7 @@ def decision_add(
         decided_by_user_id=decided_by_user,
         decided_at=decided_at,
         version_number=version,
+        page_id=page,
         source_thread_ids=list(source_thread),
         supersedes_id=supersedes,
     )
@@ -126,6 +132,9 @@ def decision_update(
     decided_by_user: str | None = typer.Option(None, "--decided-by-user"),
     decided_at: str | None = typer.Option(None, "--decided-at"),
     version: int | None = typer.Option(None, "--version"),
+    page: str | None = typer.Option(None, "--page", help="The page it is about: home or a page id"),
+    clear_page: bool = typer.Option(False, "--clear-page", help="Make it about the whole artifact again"),
+    clear_version: bool = typer.Option(False, "--clear-version", help="Remove the revision, keep the page"),
     source_thread: list[str] = typer.Option([], "--source-thread", help="Replaces the source threads (repeatable)"),
     supersedes: str | None = typer.Option(None, "--supersedes", help="Make this decision replace an accepted one"),
     as_json: bool = typer.Option(False, "--json"),
@@ -140,9 +149,14 @@ def decision_update(
         decided_by_user_id=decided_by_user,
         decided_at=decided_at,
         version_number=version,
+        page_id=page,
         source_thread_ids=list(source_thread),
         supersedes_id=supersedes,
     )
+    if clear_page:
+        payload["page_id"] = None
+    if clear_version:
+        payload["version_number"] = None
     if not payload:
         typer.echo("Nothing to change: pass at least one option.", err=True)
         raise typer.Exit(2)

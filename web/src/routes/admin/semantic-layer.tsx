@@ -115,7 +115,8 @@ function AdminSemanticLayerRoute() {
   const client = useMemo(() => semanticLayerApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const lens: Lens = search.tab ?? 'coverage'
   const filterText = search.q ?? ''
   const feedbackStatus = search.status === 'all' ? '' : (search.status ?? 'open')

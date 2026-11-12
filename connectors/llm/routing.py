@@ -66,6 +66,7 @@ UNROUTED_CALL_SITES: frozenset[str] = frozenset(
         "chat/completion",
         "agent_api/completion",
         "corporate_memory/memory_check_run",
+        "session_analysis/shadow_compare",
     }
 )
 RESOLVER_PURPOSES: dict[str, str | None] = {

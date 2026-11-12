@@ -22,7 +22,7 @@ export const ChannelMessage = ({
   targets: ReadonlyMap<string, MentionKind>
 }) => {
   if (message.author_kind === 'system') {
-    return <ChatNotice tone="info">{systemText(message.body)}</ChatNotice>
+    return <ChatNotice tone="info">{systemText(message.body, message.subject_name)}</ChatNotice>
   }
   if (message.author_kind === 'agent') {
     return (
