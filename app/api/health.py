@@ -17,6 +17,9 @@ Per-check `status` values, in order of escalation:
 Add an `info`-tier check by returning `{"status": "info", ...}` from the
 check function. The aggregator at the bottom of `health_check_detailed`
 treats `info` as non-promoting.
+
+The `disk` check reports its own status but never changes the overall status
+(`STATUS_NEUTRAL_CHECKS`): a full disk must not fail a smoke or upgrade check.
 """
 
 import asyncio
@@ -35,6 +38,7 @@ from app.instance_config import local_md_max_bytes
 from app.secrets_vault import vault_key_configured
 from src import disk_guard
 from src.db import SCHEMA_VERSION, _get_data_dir, get_system_db
+from src.health_literals import STATUS_NEUTRAL_CHECKS
 from src.repositories import (
     sync_state_repo,
     users_repo,
@@ -213,16 +217,8 @@ def _check_artifacts_store() -> dict | None:
     return {"status": "ok" if probe["ok"] else "warning", **probe}
 
 
-def _human_gib(value: int) -> str:
-    return f"{value / disk_guard.GIB:.1f} GiB"
-
-
-def _check_disk() -> dict:
-    waiting = 0
-    try:
-        waiting = disk_guard.waiting_count(sync_state_repo().get_all_states())
-    except Exception:
-        logger.exception("disk check could not read sync_state")
+def _check_disk(all_states: list[dict] | None) -> dict:
+    waiting = disk_guard.waiting_count(all_states or [])
     try:
         reading = disk_guard.reading(_get_data_dir())
     except Exception:
@@ -239,8 +235,8 @@ def _check_disk() -> dict:
         }
     status = reading.status
     detail = (
-        f"{_human_gib(reading.free_bytes)} free of {_human_gib(reading.total_bytes)}, "
-        f"floor {_human_gib(reading.floor_bytes)}"
+        f"{disk_guard.gib_str(reading.free_bytes)} free of {disk_guard.gib_str(reading.total_bytes)}, "
+        f"floor {disk_guard.gib_str(reading.floor_bytes)}"
     )
     if waiting:
         detail += f"; {waiting} table(s) waiting for disk"
@@ -334,6 +330,7 @@ async def health_check_detailed(
         checks["db_schema"] = dict(await asyncio.to_thread(_cached_db_schema))
 
     # Sync state summary
+    all_states = None
     try:
         repo = sync_state_repo()
         all_states = repo.get_all_states()
@@ -377,7 +374,8 @@ async def health_check_detailed(
     if artifacts_check is not None:
         checks["artifacts_store"] = artifacts_check
 
-    checks["disk"] = await asyncio.to_thread(_check_disk)
+    if disk_guard.enabled():
+        checks["disk"] = await asyncio.to_thread(_check_disk, all_states)
 
     # Per-check audience tagging (issue #345 B): which checks does an
     # analyst care about vs. which are operator-only? An analyst seeing
@@ -412,7 +410,7 @@ async def health_check_detailed(
             return "unhealthy"
         return status
 
-    overall = _apply_schema_escalation(_aggregate(c for name, c in checks.items() if name != "disk"))
+    overall = _apply_schema_escalation(_aggregate(c for name, c in checks.items() if name not in STATUS_NEUTRAL_CHECKS))
     overall_analyst = _aggregate(c for c in checks.values() if c.get("audience") == "analyst")
     # db_schema is audience=operator, so it never escalates the analyst
     # headline — that's the intent.

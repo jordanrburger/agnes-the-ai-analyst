@@ -46,7 +46,11 @@ class LowDisk:
 
     @property
     def reason(self) -> str:
-        return f"{WAIT_REASON_PREFIX}: {self.free_bytes / GIB:.1f} GiB free, floor {self.floor_bytes / GIB:.1f} GiB"
+        return f"{WAIT_REASON_PREFIX}: {gib_str(self.free_bytes)} free, floor {gib_str(self.floor_bytes)}"
+
+
+def gib_str(value: int) -> str:
+    return f"{value / GIB:.1f} GiB"
 
 
 def enabled() -> bool:
@@ -109,17 +113,14 @@ def _watched_paths(data_dir: str | os.PathLike[str], temp_root: str | None) -> l
 def begin_pass(data_dir: str | os.PathLike[str], temp_root: str | None = None) -> LowDisk | None:
     if not enabled():
         return None
-    floor_gib = disk_guard_config.floor_gib()
-    floor_pct = disk_guard_config.floor_pct()
     for path in _watched_paths(data_dir, temp_root):
-        snap = snapshot(path)
-        if snap is None:
+        current = reading(path)
+        if current is None:
             continue
-        floor = floor_bytes(snap.total_bytes, floor_gib, floor_pct)
-        if not decide(snap.free_bytes, floor):
+        if not decide(current.free_bytes, current.floor_bytes):
             return LowDisk(
-                free_bytes=snap.free_bytes,
-                floor_bytes=floor,
+                free_bytes=current.free_bytes,
+                floor_bytes=current.floor_bytes,
                 backoff_minutes=tuple(disk_guard_config.transient_backoff_minutes()),
                 max_wait_minutes=disk_guard_config.max_wait_minutes(),
             )

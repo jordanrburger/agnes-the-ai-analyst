@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
@@ -62,16 +63,17 @@ def test_health_disk_grades_free_space_against_the_floor_and_waiting_tables(
     assert response.json()["status"] == "healthy"
 
 
-def test_health_disk_waiting_tables_are_zero_with_the_switch_off(seeded_app, monkeypatch):
-    _disk(monkeypatch, 50 * GIB)
-    _wait_rows(2)
+def test_switch_off_leaves_health_and_support_bundle_as_before(seeded_app, monkeypatch):
+    from app.services.support_bundle import _collect_disk
+
+    _disk(monkeypatch, 5 * GIB)
     monkeypatch.setattr(disk_guard, "enabled", lambda: False)
-    disk = (
-        seeded_app["client"]
-        .get("/api/health/detailed", headers=_auth(seeded_app["admin_token"]))
-        .json()["services"]["disk"]
-    )
-    assert (disk["status"], disk["waiting_tables"]) == ("ok", 0)
+    response = seeded_app["client"].get("/api/health/detailed", headers=_auth(seeded_app["admin_token"]))
+    assert "disk" not in response.json()["services"]
+    monkeypatch.setattr("shutil.disk_usage", lambda _p: shutil._ntuple_diskusage(TOTAL, TOTAL - 4 * GIB, 4 * GIB))
+    section = _collect_disk()
+    assert section["status"] == "warning"
+    assert "floor_bytes" not in section
 
 
 def test_health_disk_unreadable_reports_unknown_without_failing(seeded_app, monkeypatch):
@@ -198,6 +200,8 @@ def test_diagnose_renders_the_disk_line_and_suggests_freeing_space(command, disk
     with patch("cli.commands.diagnose.api_get", return_value=_resp(health)):
         result = runner.invoke(app, command)
     assert result.exit_code == 0, result.output
+    assert "Overall: unhealthy" not in result.output
+    assert "Overall: degraded" not in result.output
     assert "disk" in result.output
     assert "15.0 GiB free" in result.output
     assert (DISK_LOW_ACTION in result.output) is (disk_status != "ok")

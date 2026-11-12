@@ -29,6 +29,7 @@ import logging
 import os
 import platform
 import re
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Optional
@@ -250,7 +251,7 @@ def _collect_sync() -> dict:
     return {"status": worst, "sources": sources}
 
 
-def _collect_disk() -> dict:
+def _collect_disk_graded() -> dict:
     from src import disk_guard
     from src.db import _get_data_dir, _get_state_dir
 
@@ -272,6 +273,36 @@ def _collect_disk() -> dict:
         "used_bytes": reading.used_bytes,
         "free_bytes": reading.free_bytes,
         "floor_bytes": reading.floor_bytes,
+        "system_db_bytes": _size(_get_state_dir() / "system.duckdb"),
+        "analytics_db_bytes": _size(data_dir / "analytics" / "server.duckdb"),
+    }
+
+
+def _collect_disk() -> dict:
+    from src import disk_guard
+    from src.db import _get_data_dir, _get_state_dir
+
+    if disk_guard.enabled():
+        return _collect_disk_graded()
+    data_dir = _get_data_dir()
+    usage = shutil.disk_usage(data_dir)
+
+    def _size(p: Path) -> int | None:
+        try:
+            return p.stat().st_size
+        except OSError:
+            return None
+
+    free_ratio = usage.free / usage.total if usage.total else 0
+    return {
+        # <5% free disk is the incident precursor worth flagging loudly.
+        "status": "ok" if free_ratio >= 0.05 else "warning",
+        "data_dir": str(data_dir),
+        "total_bytes": usage.total,
+        "used_bytes": usage.used,
+        "free_bytes": usage.free,
+        # The system DB honors a STATE_DIR override (see src.db._get_state_dir),
+        # so resolve it the same way src.db resolves the system DB path.
         "system_db_bytes": _size(_get_state_dir() / "system.duckdb"),
         "analytics_db_bytes": _size(data_dir / "analytics" / "server.duckdb"),
     }

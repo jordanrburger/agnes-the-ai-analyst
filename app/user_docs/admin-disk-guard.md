@@ -40,8 +40,9 @@ table that was waiting syncs again.
 
 - The health check lists the data disk: free space, total size, the floor and
   how many tables are waiting. It reads **warning** below twice the floor or
-  while a table waits, and **error** below the floor. It shows the disk whether
-  or not the switch is on. `agnes diagnose` and `agnes diagnose system` print
+  while a table waits, and **error** below the floor. It shows the disk only
+  while the switch is on, and reports its own status without changing the
+  overall status of the health check. `agnes diagnose` and `agnes diagnose system` print
   that line and suggest freeing space or raising the disk, and `agnes doctor`
   reports the same free space and floor.
 - `agnes admin list-tables` shows a waiting table as skipped with the reason

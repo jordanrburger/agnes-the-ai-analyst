@@ -12,6 +12,7 @@ from cli.lib.local_tables import local_table_names
 from cli.lib.session_health import session_upload_health
 from cli.lib.windows_install import install_problem
 from cli.lib.workspace_resolve import resolve_data_workspace
+from src.health_literals import STATUS_NEUTRAL_CHECKS
 
 diagnose_app = typer.Typer(help="System diagnostics")
 
@@ -348,6 +349,7 @@ def diagnose(
     role_aware = caller_role is not None
     operator_mode = (not role_aware) or include_operator_checks or caller_role != "analyst"
     relevant = checks if operator_mode else [c for c in checks if c.get("audience") == "analyst"]
+    relevant = [c for c in relevant if c["name"] not in STATUS_NEUTRAL_CHECKS]
     overall = "healthy"
     for c in relevant:
         if c["status"] == "error":
