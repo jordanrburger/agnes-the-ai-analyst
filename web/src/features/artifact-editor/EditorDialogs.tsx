@@ -100,7 +100,7 @@ export function LinkDialog({
       </FormGroup>
       {embeddable && (
         <FormGroup>
-          <Label id="editor-link-embed">Display</Label>
+          <Label id="editor-link-embed">Show link as</Label>
           <Segmented
             type="single"
             size="small"

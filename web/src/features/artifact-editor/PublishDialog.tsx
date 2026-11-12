@@ -241,9 +241,11 @@ export function PublishDialog({
         }
       >
         {problems}
-        {notices.length > 0 && (
-          <Note tone="neutral">{notices.map((notice) => notice.message).join(' ')}</Note>
-        )}
+        {notices.map((notice) => (
+          <Note key={notice.code} tone="warn">
+            {notice.message}
+          </Note>
+        ))}
         {failedPages.length > 0 && (
           <Note
             heading="Pages that need attention"

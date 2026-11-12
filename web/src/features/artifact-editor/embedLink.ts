@@ -3,20 +3,24 @@ import { Link } from '@tiptap/extension-link'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { Lexer } from 'marked'
+import { EMBED_CHIP_STYLE } from './editorStyle'
 import { ESCAPE_MARK } from './resizableImage'
 
 export const EMBED_SUFFIX = '{embed}'
-const SUFFIX_AFTER_LINK = /[)\]]\{embed\}/
-const MAX_LINK_CHARS = 8192
-const CHIP_STYLE =
-  'display:inline-block;margin-left:.25rem;padding:0 .375rem;border-radius:var(--ds-radius-pill);background:var(--ds-surface-sunken);color:var(--ds-text-muted);font-size:.6875rem;font-weight:600;line-height:1.4;vertical-align:middle;user-select:none'
+const LINK_RULES = [
+  Lexer.rules.inline.gfm.link,
+  Lexer.rules.inline.gfm.reflink,
+  Lexer.rules.inline.gfm.nolink,
+]
+let checking = false
 
 function chip(): HTMLElement {
   const el = document.createElement('span')
   el.contentEditable = 'false'
   el.textContent = 'embed'
   el.title = 'Shown as an embed'
-  el.style.cssText = CHIP_STYLE
+  el.style.cssText = EMBED_CHIP_STYLE
   return el
 }
 
@@ -54,14 +58,23 @@ export const EmbedLink = Link.extend({
     level: 'inline',
     start: (src: string) => src.indexOf('['),
     tokenize: (src, _tokens, helpers) => {
-      if (!src.startsWith('[')) return undefined
-      const found = SUFFIX_AFTER_LINK.exec(src)
-      if (!found || found.index >= MAX_LINK_CHARS) return undefined
-      const link = src.slice(0, found.index + 1)
-      const parsed = helpers.inlineTokens(link)
-      const only = parsed.length === 1 ? parsed[0] : undefined
-      if (!only || only.type !== 'link' || only.raw !== link) return undefined
-      return { ...only, type: 'link', raw: `${link}${EMBED_SUFFIX}`, embed: true }
+      if (checking || !src.startsWith('[')) return undefined
+      for (const rule of LINK_RULES) {
+        const length = rule.exec(src)?.[0].length ?? 0
+        if (!length || !src.startsWith(EMBED_SUFFIX, length)) continue
+        const link = src.slice(0, length)
+        checking = true
+        try {
+          const parsed = helpers.inlineTokens(link)
+          const only = parsed.length === 1 ? parsed[0] : undefined
+          if (only?.type === 'link' && only.raw === link) {
+            return { ...only, type: 'link', raw: `${link}${EMBED_SUFFIX}`, embed: true }
+          }
+        } finally {
+          checking = false
+        }
+      }
+      return undefined
     },
   },
 

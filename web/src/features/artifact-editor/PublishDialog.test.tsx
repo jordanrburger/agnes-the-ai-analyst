@@ -83,11 +83,15 @@ describe('the publish dialog', () => {
       version: 4,
       pinned: false,
       url: null,
-      notices: [{ code: 'embeds_google_hidden', message }],
+      notices: [
+        { code: 'embeds_google_hidden', message },
+        { code: 'other_notice', message: 'A second thing to know.' },
+      ],
     })
     await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
     await screen.findByText(/Version 4/)
     expect(screen.getByText(message)).toBeTruthy()
+    expect(screen.getByText('A second thing to know.')).toBeTruthy()
   })
 
   it('for the home page keeps the summary, keywords and open comments', async () => {

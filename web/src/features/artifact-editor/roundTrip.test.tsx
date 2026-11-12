@@ -99,6 +99,32 @@ describe('what the editor writes back', () => {
     editor.destroy()
   })
 
+  it.each([
+    ['a label holding ){embed}', '[a ){embed} b](https://youtu.be/dQw4w9WgXcQ){embed}\n'],
+    ['a title holding ){embed}', '[t](https://youtu.be/dQw4w9WgXcQ "x ){embed} y"){embed}\n'],
+    ['a code span holding ]{embed}', '[`x]{embed}` y](https://youtu.be/dQw4w9WgXcQ){embed}\n'],
+    [
+      'link text longer than 8192 characters',
+      `[${'word '.repeat(2000)}end](https://youtu.be/dQw4w9WgXcQ){embed}\n`,
+    ],
+  ])('reads the embed suffix after %s and writes it back unescaped', (_name, source) => {
+    const editor = new Editor({
+      extensions: editorExtensions(),
+      content: source,
+      contentType: 'markdown',
+    })
+    const embeds: unknown[] = []
+    editor.state.doc.descendants((node) => {
+      const mark = node.marks.find((m) => m.type.name === 'link')
+      if (node.isText && mark) embeds.push(mark.attrs.embed)
+      return true
+    })
+    editor.destroy()
+    expect(embeds.length).toBeGreaterThan(0)
+    expect(embeds.every((embed) => embed === true)).toBe(true)
+    expect(save(source)).toBe(source)
+  })
+
   it('escapes a typed {embed} right after an ordinary link so it stays text', () => {
     const written = save('[Site](https://example.com) x\n', (editor) => {
       editor.commands.insertContentAt(5, '{embed}')
