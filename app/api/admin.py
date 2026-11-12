@@ -2430,6 +2430,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "editor_assistant",
         "status_bars",
         "expiry_reminders",
+        "access_end_reminder_hours",
         "usage_telemetry",
         "chat",
         "download_mode",
@@ -2502,7 +2503,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             status_code=422,
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
-                "artifacts.editor_assistant.*, artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
+                "artifacts.editor_assistant.*, artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.access_end_reminder_hours, artifacts.usage_telemetry.* and "
                 "artifacts.chat.enabled, artifacts.chat.selection_images, the live-data and form artifacts.limits.*, "
                 "artifacts.external_access, artifacts.reports.*, artifacts.engagement.*, artifacts.live_cursors.*, "
                 "artifacts.mcp_fetch_tools "
@@ -2622,6 +2623,13 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.include_identity must be a boolean")
         if telemetry.get("events") is not None and not isinstance(telemetry["events"], bool):
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.events must be a boolean")
+    if "access_end_reminder_hours" in patch:
+        hours = patch["access_end_reminder_hours"]
+        if isinstance(hours, bool) or not isinstance(hours, int) or not (0 <= hours <= 8760):
+            raise HTTPException(
+                status_code=422,
+                detail="artifacts.access_end_reminder_hours must be an integer between 0 and 8760",
+            )
     if "download_mode" in patch and patch["download_mode"] not in ("redirect", "stream"):
         raise HTTPException(status_code=422, detail='artifacts.download_mode must be "redirect" or "stream"')
     if "external_access" in patch:
@@ -4725,6 +4733,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "only artifacts.code_review.model (the security check's model), "
         "artifacts.status_bars.* (the reader-host status bars), "
         "artifacts.expiry_reminders.* (the expiry-reminder default and enforcement) and "
+        "artifacts.access_end_reminder_hours (the access-end reminder lead time) and "
         "artifacts.usage_telemetry.* (workspace usage telemetry config; its auth "
         "headers are a separate vault secret) and artifacts.chat.enabled (the "
         "Ask Agnes instance switch) and artifacts.chat.selection_images (chart pictures "
@@ -4790,6 +4799,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("status_bars", "draft"),
         ("expiry_reminders", "default_days"),
         ("expiry_reminders", "enforce"),
+        ("access_end_reminder_hours",),
         ("usage_telemetry", "enabled"),
         ("usage_telemetry", "endpoint"),
         ("usage_telemetry", "scope"),
@@ -7565,6 +7575,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 'MCP tools an artifact fetch may call, as "<source name>/<tool name>". Only a read-only '
                 "passthrough tool of a source with per-person sign-in is ever admitted, and only while the "
                 "artifact_mcp_live_data switch is on. Empty admits none. Read per call."
+            ),
+        },
+        "access_end_reminder_hours": {
+            "kind": "int",
+            "default": 72,
+            "hint": (
+                "How many hours before an access end date on an artifact (public link, Everyone, "
+                "a group or a person) its owner is reminded, once per date. 0 turns the reminder "
+                "off. Read per run, so a save applies immediately."
             ),
         },
         "download_mode": {

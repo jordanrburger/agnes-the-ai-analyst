@@ -2673,6 +2673,12 @@ def _run_sharepoint_crawl_watch(payload: dict) -> dict:
     return run_sharepoint_crawl_watch(payload)
 
 
+def _run_artifacts_access_ends(payload: dict) -> dict:
+    from app.worker.kinds_artifact_access_ends import run_access_ends
+
+    return run_access_ends(payload)
+
+
 def _run_service_account_token_expiry(payload: dict) -> dict:
     from app.services.service_account_token_expiry import run_service_account_token_expiry
 
@@ -3325,6 +3331,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="computers-idle-sweep",
             handler=_run_computers_idle_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-access-ends",
+            handler=_run_artifacts_access_ends,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

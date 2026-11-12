@@ -621,6 +621,18 @@ def _computers_idle_sweep_schedule() -> "str | None":
     return "every 5m"
 
 
+def _artifacts_access_ends_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifacts-access-ends row")
+        return None
+    return "every 5m"
+
+
 def _artifact_visits_close_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1245,6 +1257,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "computers-idle-sweep": {
         "kind": "computers-idle-sweep",
         "idempotency_key": "computers-idle-sweep",
+    },
+    "artifacts-access-ends": {
+        "kind": "artifacts-access-ends",
+        "idempotency_key": "artifacts-access-ends",
     },
     "artifact-visits-close": {
         "kind": "artifact-visits-close",
@@ -1929,6 +1945,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["computers-idle-sweep"],
+            )
+        )
+
+    access_ends_sched = _artifacts_access_ends_schedule()
+    if access_ends_sched is not None:
+        jobs.append(
+            (
+                "artifacts-access-ends",
+                access_ends_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifacts-access-ends"],
             )
         )
 
