@@ -272,6 +272,7 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     *_moves("design_system_versions", "author_user_id"),
     *_moves("content_system_example_imports", "imported_by"),
     *_moves("data_apps", "owner_user_id"),
+    *_moves("data_apps", "trashed_by"),
     *_moves("data_app_alert_settings", "updated_by"),
     *_moves("data_app_alert_slack_channels", "created_by"),
     *_moves("data_app_alert_webhooks", "created_by"),
