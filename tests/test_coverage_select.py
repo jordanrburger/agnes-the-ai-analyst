@@ -407,13 +407,14 @@ def test_a_migration_whose_tables_cannot_all_be_read_runs_the_whole_postgres_tie
 def test_a_migration_on_a_table_named_by_many_tests_selects_every_test_naming_it_not_the_whole_postgres_tier(tmp_path):
     repo_dir, base = _pg_repo(tmp_path)
     crowd = {f"tests/test_crowd_{n}.py": "def test_c(): run('SELECT 1 FROM widgets')\n" for n in range(45)}
-    base = _commit(repo_dir, crowd)
+    base = _commit(repo_dir, {**crowd, "tests/db_pg/test_widgets_detach_api_pg.py": "def test_d(): repo().detach()\n"})
     migration = 'def upgrade():\n    op.add_column("widgets", sa.Column("size", sa.Integer()))\n'
     head = _commit(repo_dir, {"migrations/versions/0002_b.py": migration})
     selection = _select(repo_dir, base, head, None)
     assert "tests/db_pg/test_widgets_pg.py" in selection.files
     assert "tests/db_pg/test_gadgets_pg.py" not in selection.files
     assert set(crowd) <= selection.files
+    assert "tests/db_pg/test_widgets_detach_api_pg.py" in selection.files
 
 
 def test_test_data_selects_the_tests_naming_it_and_its_directory_only_when_none_does(repo):

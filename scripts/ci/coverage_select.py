@@ -476,6 +476,11 @@ class Selector:
                 if is_test_path(test) and in_test_tree(test)
             }
             self.sel.files.update(hits)
+            self.sel.files.update(
+                test
+                for test in self.repo.test_files_under(load_rules()["pg_tier"]["tests"])
+                if table in PurePosixPath(test).name
+            )
         self.add_python_references(
             path,
             [f"{quote}{table}{quote}" for table in sorted(tables) for quote in "\"'"],
