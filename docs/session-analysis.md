@@ -1442,7 +1442,7 @@ before it was turned on are analysed once more, at the normal run cadence.
 |---|---|---|
 | `normal` | Everyone who could before | nothing |
 | `restricted` | A super admin (super admin mode on) and the person who ran the session | kept |
-| `not_saved` | Same as `restricted` until it is erased | erased after `session_analysis.sensitivity.not_saved_hold_days` (default 7) through the private-session path: messages, tool results, facets, memory signals, proposal evidence and raw telemetry batches; trail `session_not_saved` of the daily retention sweep |
+| `not_saved` | Same as `restricted` until it is erased | erased after `session_analysis.sensitivity.not_saved_hold_days` (default 7) through the private-session path: messages and tool results in the uploaded transcript and raw telemetry batches, facets, memory signals and proposal evidence; usage counts stay, as for a private session; trail `session_not_saved` of the daily retention sweep. The sweep covers every row owned by someone, in pages, so a session that cannot be erased now is retried on the next sweep without holding up the others. It keeps running while scoring is switched off, so erasures already decided are finished. A not-saved override starts its own hold period |
 
 Restricted enforcement covers the admin session viewer and download
 (`/api/admin/sessions/...`), the per-user session downloads, session search, and the

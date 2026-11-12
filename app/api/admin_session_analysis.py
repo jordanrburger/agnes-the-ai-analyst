@@ -1165,7 +1165,7 @@ def prompt_disclosure(_user: dict = Depends(require_transcript_access)) -> dict:
     }
 
 
-def _facet_row(source: str, thread_id: str) -> dict | None:
+def _facet_row(source: str, thread_id: str, *, include_held: bool = False) -> dict | None:
     """The one stored row for ``(source, thread_id)``, or ``None``.
 
     Goes through the existing ``list_facets`` filter set (``thread_id`` is
@@ -1183,6 +1183,7 @@ def _facet_row(source: str, thread_id: str) -> dict | None:
         thread_id=thread_id,
         limit=1,
         offset=0,
+        include_held=include_held,
     )
     for row in rows:
         if row.get("thread_id") == thread_id:
@@ -1375,7 +1376,7 @@ def extraction(
     if source not in SOURCES:
         raise HTTPException(status_code=400, detail=f"source must be one of {sorted(SOURCES)}")
     _guard_restricted(user, source, thread_id)
-    row = _facet_row(source, thread_id)
+    row = _facet_row(source, thread_id, include_held=True)
     if row is None:
         raise HTTPException(status_code=404, detail="no facets stored for this conversation")
 
@@ -1512,7 +1513,7 @@ def reextract(
                 "such as the corporate memory prompt before memory was turned off; nothing was rewritten"
             ),
         )
-    fresh = _facet_row(source, thread_id)
+    fresh = _facet_row(source, thread_id, include_held=True)
     return {"row": _with_run_ends([fresh])[0] if fresh else None}
 
 

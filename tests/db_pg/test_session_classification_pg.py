@@ -111,29 +111,47 @@ def test_analysed_by_owner_lists_only_the_callers_analysed_sessions(pg_engine_at
     assert repo.analysed_by_owner("analyst", ["mine", "theirs", "never"], "owner") == {"mine"}
 
 
-def test_purge_skips_unowned_rows_and_marks_a_session_with_another_owner_done(pg_engine_at_head, monkeypatch):
+def _age_all(engine, days=30):
+    with engine.begin() as conn:
+        conn.execute(sa.text(f"update session_classification set classified_at = now() - interval '{days} days'"))
+
+
+def test_purge_skips_unowned_rows_and_reaches_rows_behind_failing_ones(pg_engine_at_head, monkeypatch):
     from datetime import UTC, datetime
 
     from src import session_sensitivity_purge as purge
 
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     _classify(repo, "unowned", "not_saved", user_id=None)
-    _classify(repo, "foreign", "not_saved", user_id="someone")
-    _classify(repo, "erasable", "not_saved", user_id="owner")
-    with pg_engine_at_head.begin() as conn:
-        conn.execute(sa.text("update session_classification set classified_at = now() - interval '30 days'"))
-    erased = []
+    for thread in ("a-fails", "b-fails", "c-erasable", "d-erasable"):
+        _classify(repo, thread, "not_saved", user_id="owner")
+    _age_all(pg_engine_at_head)
+    attempted = []
 
     def fake_purge_one(thread_id, user_id, failed):
-        if thread_id == "foreign":
-            return True
-        erased.append(thread_id)
+        attempted.append(thread_id)
+        if thread_id.endswith("fails"):
+            failed.append(thread_id)
+            return False
         return True
 
+    monkeypatch.setattr(purge, "PURGE_PAGE", 2)
     monkeypatch.setattr(purge, "_purge_one", fake_purge_one)
     monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
     result = purge.purge_not_saved(7, now=datetime.now(UTC))
-    assert erased == ["erasable"]
+    assert attempted == ["a-fails", "b-fails", "c-erasable", "d-erasable"]
     assert result["purged"] == 2
+    assert result["failed"] == ["a-fails", "b-fails"]
     assert repo.get("analyst", "unowned")["purged_at"] is None
-    assert repo.get("analyst", "erasable")["purged_at"] is not None
+    assert repo.get("analyst", "a-fails")["purged_at"] is None
+    assert repo.get("analyst", "c-erasable")["purged_at"] is not None
+
+
+def test_a_not_saved_override_starts_its_own_hold_period(pg_engine_at_head):
+    from datetime import UTC, datetime, timedelta
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _classify(repo, "old", "normal")
+    _age_all(pg_engine_at_head)
+    repo.set_override("analyst", "old", "not_saved", "admin")
+    assert repo.due_for_purge(datetime.now(UTC) - timedelta(days=7), 10) == []

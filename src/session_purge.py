@@ -270,6 +270,13 @@ def withdraw_held_signals(thread_ids: Sequence[str]) -> PurgeReport:
     return report
 
 
+def purge_transcript_files(session_files: Sequence[str]) -> PurgeReport:
+    report = PurgeReport()
+    for key in dict.fromkeys(key for key in session_files if key):
+        report.transcript_files += _attempt(report, "transcript_files", lambda key=key: _unlink_transcript(key))
+    return report
+
+
 def purge_released_session_analysis(client_session_ids: Sequence[str]) -> PurgeReport:
     report = PurgeReport()
     ids = [thread_id for thread_id in dict.fromkeys(client_session_ids) if thread_id]

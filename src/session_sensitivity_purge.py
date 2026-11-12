@@ -8,8 +8,21 @@ from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
 
-PURGE_PAGE = 1000
+PURGE_PAGE = 200
 ANALYST_SOURCE = "analyst"
+
+
+def retention_days() -> int:
+    from app.instance_config import get_session_sensitivity_config, get_session_sensitivity_hold_days
+    from src.repositories import session_classification_repo
+
+    days = get_session_sensitivity_hold_days()
+    if get_session_sensitivity_config() is not None:
+        return days
+    try:
+        return days if session_classification_repo().has_pending_not_saved() else 0
+    except RequiresPostgresBackend:
+        return 0
 
 
 def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str, Any]:
@@ -23,23 +36,27 @@ def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str,
     except RequiresPostgresBackend:
         return result
     cutoff = (now or datetime.now(UTC)) - timedelta(days=hold_days)
-    for row in repo.due_for_purge(cutoff, PURGE_PAGE):
-        thread_id = row["thread_id"]
-        if row["source"] != ANALYST_SOURCE:
-            continue
-        if _purge_one(thread_id, row["user_id"], result["failed"]):
-            repo.mark_purged(row["source"], thread_id)
-            result["purged"] += 1
-    return result
+    after = None
+    while True:
+        rows = repo.due_for_purge(cutoff, PURGE_PAGE, after)
+        for row in rows:
+            thread_id = row["thread_id"]
+            if row["source"] == ANALYST_SOURCE and _purge_one(thread_id, row["user_id"], result["failed"]):
+                repo.mark_purged(row["source"], thread_id)
+                result["purged"] += 1
+        if len(rows) < PURGE_PAGE:
+            return result
+        after = (rows[-1]["due_at"], rows[-1]["thread_id"])
 
 
 def _purge_one(thread_id: str, user_id: str, failed: list[str]) -> bool:
     from src.repositories import client_sessions_repo
-    from src.session_purge import purge_session_analysis, purge_session_files
+    from src.session_purge import purge_session_analysis, purge_transcript_files
 
     mark = client_sessions_repo().mark_private(thread_id, user_id)
     if mark is None:
-        return True
+        failed.append(thread_id)
+        return False
     if mark.batches_since is not None:
         from app.worker.kinds_private_batch_purge import enqueue_batch_purge
 
@@ -50,14 +67,14 @@ def _purge_one(thread_id: str, user_id: str, failed: list[str]) -> bool:
             failed.append(thread_id)
             return False
     analysis = purge_session_analysis([thread_id, *mark.legacy_keys])
-    files = purge_session_files(_uploaded_files(thread_id), keep_files_on_failure=True, thread_ids_from_content=False)
+    files = purge_transcript_files(_uploaded_files(thread_id, user_id))
     if analysis.failed or files.failed:
         failed.append(thread_id)
         return False
     return True
 
 
-def _uploaded_files(thread_id: str) -> list[str]:
+def _uploaded_files(thread_id: str, user_id: str) -> list[str]:
     from src.repositories import usage_repo
 
     rows = usage_repo().sessions_list(
@@ -67,4 +84,8 @@ def _uploaded_files(thread_id: str) -> list[str]:
         limit=20,
         offset=0,
     )
-    return [str(row["session_file"]) for row in rows if row.get("session_id") == thread_id and row.get("session_file")]
+    return [
+        str(row["session_file"])
+        for row in rows
+        if row.get("session_id") == thread_id and row.get("session_file") and row.get("user_id") == user_id
+    ]

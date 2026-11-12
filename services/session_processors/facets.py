@@ -519,7 +519,7 @@ class FacetsProcessor:
         with analyst_mark_held(record) as private:
             stored = not private and repo.upsert(facets.to_row())
             decision = NORMAL
-            if not private and self._sensitivity is not None:
+            if not private and stored and self._sensitivity is not None:
                 decision = self._store_classification(facets)
         if private:
             logger.info("facets: analyst/%s was marked private during extraction, storing nothing", thread_id)

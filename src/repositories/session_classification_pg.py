@@ -134,18 +134,36 @@ class SessionClassificationPgRepository:
                     held.update({thread: owners.get(thread) for thread in unclassified})
         return held
 
-    def due_for_purge(self, before: datetime, limit: int) -> list[dict[str, Any]]:
+    def has_pending_not_saved(self) -> bool:
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.select(
+                        sa.exists().where(
+                            _effective() == "not_saved", _TABLE.c.purged_at.is_(None), _TABLE.c.user_id.is_not(None)
+                        )
+                    )
+                ).scalar()
+            )
+
+    def due_for_purge(
+        self, before: datetime, limit: int, after: tuple[datetime, str] | None = None
+    ) -> list[dict[str, Any]]:
         effective = _effective()
+        due_at = sa.func.greatest(_TABLE.c.classified_at, sa.func.coalesce(_TABLE.c.override_at, _TABLE.c.classified_at))
+        conditions = [
+            effective == "not_saved",
+            _TABLE.c.purged_at.is_(None),
+            _TABLE.c.user_id.is_not(None),
+            due_at < before,
+        ]
+        if after is not None:
+            conditions.append(sa.tuple_(due_at, _TABLE.c.thread_id) > sa.tuple_(after[0], after[1]))
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.select(_TABLE.c.source, _TABLE.c.thread_id, _TABLE.c.user_id)
-                .where(
-                    effective == "not_saved",
-                    _TABLE.c.purged_at.is_(None),
-                    _TABLE.c.user_id.is_not(None),
-                    _TABLE.c.classified_at < before,
-                )
-                .order_by(_TABLE.c.classified_at)
+                sa.select(_TABLE.c.source, _TABLE.c.thread_id, _TABLE.c.user_id, due_at.label("due_at"))
+                .where(*conditions)
+                .order_by(due_at, _TABLE.c.thread_id)
                 .limit(limit)
             )
             return [dict(row) for row in rows.mappings()]

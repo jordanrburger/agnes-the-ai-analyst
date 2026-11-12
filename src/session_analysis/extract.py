@@ -245,7 +245,9 @@ def extract_facets(
     """
     deterministic = compute_deterministic(record)
     if is_probe(record):
-        return _probe_facets(record, deterministic, knowledge_signals=knowledge_signals)
+        return _probe_facets(
+            record, deterministic, knowledge_signals=knowledge_signals, sensitivity=sensitivity is not None
+        )
     prompt = build_prompt(record, deterministic, knowledge_signals=knowledge_signals, personal_signals=personal_signals)
 
     # Tag the ledger row this call will produce. `llm_context` is a
@@ -329,7 +331,9 @@ _PROBE_RECONCILED = Reconciled(
 )
 
 
-def _probe_facets(record: ConversationRecord, deterministic: DeterministicFacets, *, knowledge_signals: bool) -> Facets:
+def _probe_facets(
+    record: ConversationRecord, deterministic: DeterministicFacets, *, knowledge_signals: bool, sensitivity: bool
+) -> Facets:
     return Facets(
         record=record,
         deterministic=deterministic,
@@ -337,6 +341,6 @@ def _probe_facets(record: ConversationRecord, deterministic: DeterministicFacets
         reconciled=_PROBE_RECONCILED,
         model=PROBE_MODEL,
         extracted_at=datetime.now(UTC),
-        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals),
+        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals, sensitivity=sensitivity),
         is_probe=True,
     )

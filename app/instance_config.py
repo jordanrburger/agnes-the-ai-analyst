@@ -4425,8 +4425,6 @@ SENSITIVITY_NOT_SAVED_HOLD_DAYS_DEFAULT = 7
 
 
 def get_session_sensitivity_hold_days() -> int:
-    if get_session_sensitivity_config() is None:
-        return 0
     return clamped_int(
         get_value(
             "session_analysis", "sensitivity", "not_saved_hold_days", default=SENSITIVITY_NOT_SAVED_HOLD_DAYS_DEFAULT

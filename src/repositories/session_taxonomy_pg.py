@@ -71,10 +71,10 @@ def not_held_sql(alias: str) -> str:
 
 
 def not_private_sql(alias: str) -> str:
-    return not_held_sql(alias) + " AND " + _not_private_only_sql(alias)
+    return not_held_sql(alias) + " AND " + not_private_only_sql(alias)
 
 
-def _not_private_only_sql(alias: str) -> str:
+def not_private_only_sql(alias: str) -> str:
     return (
         f"NOT EXISTS (SELECT 1 FROM chat_sessions cs WHERE {alias}.source = 'chat' AND cs.id = {alias}.thread_id "
         "AND cs.private_since IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM private_client_sessions pc "

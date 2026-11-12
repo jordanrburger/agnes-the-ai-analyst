@@ -2077,6 +2077,10 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         rules[("session_analysis", key)] = (int, lo, hi)
     for key, (_default, lo, hi) in SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS.items():
         rules[("session_analysis", "failure_issues", key)] = (int, lo, hi)
+    rules[("session_analysis", "sensitivity", "thresholds_version")] = (int, 1, 1_000_000)
+    rules[("session_analysis", "sensitivity", "not_saved_hold_days")] = (int, 1, 3650)
+    for category in ("mnpi", "personal", "pii_high"):
+        rules[("session_analysis", "sensitivity", "categories", category, "threshold")] = (float, 0.0, 1.0)
     for key, (lo, hi) in SESSION_ANALYSIS_FINDINGS_INT_BOUNDS.items():
         rules[("session_analysis", "findings", key)] = (int, lo, hi)
     for key, (flo, fhi) in SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS.items():
@@ -8345,6 +8349,103 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "default": "",
                     "hint": "The model for this check. Use the cheapest one this instance can call.",
+                },
+            },
+        },
+        "sensitivity": {
+            "kind": "object",
+            "hint": (
+                "Scores each analysed session per category and restricts or erases the ones that look "
+                "confidential or personal. Nothing is scored until `enabled` is on. Categories beyond the "
+                "three shipped ones are set in instance.yaml."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "sensitivity", "enabled"), False),
+                    "hint": "Off by default. Sessions analysed with it on are analysed once more so they get scores.",
+                },
+                "thresholds_version": {
+                    "kind": "int",
+                    "default": 1,
+                    "hint": "Recorded with each decision. Raise it after changing a definition or threshold. Clamped 1-1000000.",
+                },
+                "not_saved_hold_days": {
+                    "kind": "int",
+                    "default": 7,
+                    "hint": "Days a session marked not saved is kept before its content is erased. Clamped 1-3650.",
+                },
+                "categories": {
+                    "kind": "object",
+                    "hint": "The shipped categories. A blank definition keeps the shipped wording.",
+                    "fields": {
+                        "mnpi": {
+                            "kind": "object",
+                            "hint": "Material non-public information about the organization.",
+                            "fields": {
+                                "definition": {
+                                    "kind": "string",
+                                    "default": "",
+                                    "hint": "What the model scores. Empty keeps the shipped definition.",
+                                },
+                                "action": {
+                                    "kind": "select",
+                                    "options": ["restricted", "not_saved"],
+                                    "default": "restricted",
+                                    "hint": "What a score at or above the threshold does to the session.",
+                                },
+                                "threshold": {
+                                    "kind": "float",
+                                    "default": 0.7,
+                                    "hint": "The probability, 0 to 1, at which the action applies.",
+                                },
+                            },
+                        },
+                        "personal": {
+                            "kind": "object",
+                            "hint": "Content that has nothing to do with the user's work.",
+                            "fields": {
+                                "definition": {
+                                    "kind": "string",
+                                    "default": "",
+                                    "hint": "What the model scores. Empty keeps the shipped definition.",
+                                },
+                                "action": {
+                                    "kind": "select",
+                                    "options": ["restricted", "not_saved"],
+                                    "default": "not_saved",
+                                    "hint": "What a score at or above the threshold does to the session.",
+                                },
+                                "threshold": {
+                                    "kind": "float",
+                                    "default": 0.8,
+                                    "hint": "The probability, 0 to 1, at which the action applies.",
+                                },
+                            },
+                        },
+                        "pii_high": {
+                            "kind": "object",
+                            "hint": "Personal data of customers or employees beyond a name and work email, or bulk personal data.",
+                            "fields": {
+                                "definition": {
+                                    "kind": "string",
+                                    "default": "",
+                                    "hint": "What the model scores. Empty keeps the shipped definition.",
+                                },
+                                "action": {
+                                    "kind": "select",
+                                    "options": ["restricted", "not_saved"],
+                                    "default": "restricted",
+                                    "hint": "What a score at or above the threshold does to the session.",
+                                },
+                                "threshold": {
+                                    "kind": "float",
+                                    "default": 0.7,
+                                    "hint": "The probability, 0 to 1, at which the action applies.",
+                                },
+                            },
+                        },
+                    },
                 },
             },
         },
@@ -24439,11 +24540,11 @@ async def run_retention_prune(
         get_chat_feedback_retention_days,
         get_llm_calls_retention_days,
         get_llm_usage_retention_days,
-        get_session_sensitivity_hold_days,
         get_session_transcripts_retention_days,
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
+    from src.session_sensitivity_purge import retention_days
     from src.audit_retention import (
         NOTIFICATION_RETENTION_DAYS,
         SESSION_ANALYSIS_ORPHAN_GRACE_DAYS,
@@ -24464,7 +24565,7 @@ async def run_retention_prune(
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,
         "otlp_inbox": TELEMETRY_BATCH_RETENTION_DAYS,
         "session_analysis_orphans": SESSION_ANALYSIS_ORPHAN_GRACE_DAYS,
-        "session_not_saved": get_session_sensitivity_hold_days(),
+        "session_not_saved": retention_days(),
         "notifications": NOTIFICATION_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)
