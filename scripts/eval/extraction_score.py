@@ -13,6 +13,7 @@ IDENTITY_ATTRS = frozenset({"id", "name", "title", "label"})
 VALUE_PREFIX = "value:"
 _NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(thousand|million|k|m)?(?![\w])")
 _SCALE = {"k": 1_000.0, "thousand": 1_000.0, "m": 1_000_000.0, "million": 1_000_000.0}
+_LABELLED_NUMBER = re.compile(r"[^\W\d_]+ (\d+)")
 
 
 @dataclass(frozen=True)
@@ -97,6 +98,17 @@ def numbers_in(text: str) -> list[float]:
     return found
 
 
+def _labelled_number(form: str) -> str | None:
+    match = _LABELLED_NUMBER.fullmatch(normalise_text(form))
+    return match.group(1) if match else None
+
+
+def _bare_number_matches(fact: Mapping[str, Any], attribute: str, value: str) -> bool:
+    if attribute.rsplit(".", 1)[-1] != str(fact["relation"]):
+        return False
+    return any(value == _labelled_number(str(form)) for form in fact.get("value_forms") or ())
+
+
 def _value_matches(fact: Mapping[str, Any], value: str) -> bool:
     canonical = fact.get("value")
     if isinstance(canonical, (int, float)) and not isinstance(canonical, bool):
@@ -128,7 +140,9 @@ def _matches(fact: Mapping[str, Any], item: Emitted) -> bool:
     subjects = _forms(fact, "subject")
     if str(fact["object"]).startswith(VALUE_PREFIX):
         if item.kind == "attr":
-            if item.value is None or not _value_matches(fact, item.value):
+            if item.value is None:
+                return False
+            if not _value_matches(fact, item.value) and not _bare_number_matches(fact, item.name, item.value):
                 return False
             return item.subject in subjects or _evidence_names_subject(fact, item)
         return _same_edge(item, relation, subjects, _value_names(fact))

@@ -647,6 +647,14 @@ _COHORT: dict[str, tuple[str, str]] = {
         "artifact access-requests approve",
         "artifact_access_request_decide",
     ),
+    "/api/artifacts/{artifact_id}/ownership-transfer": ("artifact transfer offer", "artifact_transfer_offer"),
+    "/api/artifact-ownership-transfers/{transfer_id}/accept": ("artifact transfer accept", "artifact_transfer_accept"),
+    "/api/artifact-ownership-transfers/{transfer_id}/decline": (
+        "artifact transfer decline",
+        "artifact_transfer_decline",
+    ),
+    "/api/artifact-ownership-transfers/{transfer_id}/cancel": ("artifact transfer cancel", "artifact_transfer_cancel"),
+    "/api/me/artifact-ownership-transfers": ("artifact transfer list", "artifact_transfers"),
     "/api/artifacts/{artifact_id}/actions": ("artifact actions", "artifact_actions"),
     "/api/artifacts/{artifact_id}/action-runs/{run_id}": ("artifact actions", "artifact_actions"),
     "/api/artifacts/{artifact_id}/decisions": ("artifact decision list", "artifact_decisions"),
@@ -667,6 +675,12 @@ _COHORT: dict[str, tuple[str, str]] = {
         "admin artifacts transfer",
         "admin_artifacts_transfer",
     ),
+    "/api/admin/artifacts/deactivated-owners": (
+        "admin artifacts deactivated-owners",
+        "admin_artifacts_deactivated_owners",
+    ),
+    "/api/admin/artifacts/owned-by/{user_id}": ("admin artifacts owned-by", "admin_artifacts_owned_by"),
+    "/api/admin/artifacts/reassign": ("admin artifacts reassign", "admin_artifacts_reassign"),
     "/api/design-systems/{ref}/versions": ("design-system version", "design_system_version_add"),
     "/api/design-systems/{ref}/fork": ("design-system fork", "design_system_fork"),
     "/api/design-systems/{ref}/versions/{number}": ("design-system delete", "design_system_delete"),
@@ -1528,6 +1542,11 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/artifact-ownership-transfers/{transfer_id}": (
+        "the single-offer read behind the inbox panel and the artifact page banner; `agnes artifact transfer list` "
+        "and `artifact_transfers` return the same fields for every pending offer, so one offer needs no separate "
+        "CLI or MCP path"
+    ),
     "/api/admin/data-apps/autoscaling/passes": (
         "the scheduler's trigger for the autoscaling pass, fired by the scheduler sidecar on the instance's own "
         "interval; an agent or person reads its outcome in the decisions and the admin notification, not by running it"
@@ -2556,6 +2575,11 @@ _EXEMPT: dict[str, str] = {
         "(TEAG-1344 W11c): the same bound apps `agnes admin service-account show` "
         "already lists, served without the service accounts v2 gate so the web "
         "warning works while only Service apps is on"
+    ),
+    "/api/sync/cancel": (
+        "admin operations action on the instance's own data sync (#6955), on REST and "
+        "`agnes admin sync-cancel` like its sibling /api/sync/trigger, which has no MCP "
+        "tool either: stopping a sync is not an agent task"
     ),
     "/api/sync/groups": (
         "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
@@ -4920,6 +4944,15 @@ _EXEMPT: dict[str, str] = {
         "web chat history-panel affordance — hoists one of the caller's own "
         "conversations into the Pinned group in the rendered list; no analyst "
         "CLI/MCP analogue"
+    ),
+    "/api/chat/sessions/{chat_id}/model": (
+        "web chat composer affordance — holds one of the caller's own "
+        "conversations to a model the admin allowed; `agnes chat sessions "
+        "model` reaches it, and it has no MCP analogue"
+    ),
+    "/api/chat/models": (
+        "the list behind the web chat composer's model choice; `agnes chat "
+        "sessions model <id>` prints it, and it has no MCP analogue"
     ),
     "/api/chat/sessions/{chat_id}/title": (
         "web chat history-panel affordance — renames one of the caller's own "

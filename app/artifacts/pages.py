@@ -1224,6 +1224,7 @@ def status_bar_script_tag(
     support_url: str | None,
     expiry_warning_days: int = 14,
     draft_mode: str = "badge",
+    connect_base: str | None = None,
 ) -> str:
     """The status-bar tag (design spec §2), appended like the reader menu.
 
@@ -1263,6 +1264,8 @@ def status_bar_script_tag(
         attrs.append(("data-hold-message", hold_message))
     if support_url:
         attrs.append(("data-support-url", support_url))
+    if connect_base:
+        attrs.append(("data-connect-base", connect_base))
     rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
     return f'<script src="/_static/status-bar.js"{rendered}></script>'
 
@@ -1384,6 +1387,52 @@ def engagement_script_tag(
         f"{_html_attr('data-report-seconds', str(int(report_seconds)))}"
         f"{_html_attr('data-idle-seconds', str(int(idle_seconds)))}"
         f"{_html_attr('data-utm', labels)}"
+        "></script>"
+    )
+
+
+def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: bool = False) -> str:
+    state = {
+        "visible": "Others reading the same page see your cursor and name.",
+        "hidden": "Others reading the same page do not see your cursor.",
+    }.get(current, "You have not chosen yet, so nobody sees your cursor.")
+    if done:
+        title = "Your cursor is shown" if current == "visible" else "Your cursor is hidden"
+        body = "<p>You can close this tab.</p>"
+    else:
+        title = "Show your cursor to others?"
+        action = html.escape("/p/" + quote(share_id, safe="") + "/presence/choice", quote=True)
+        field = f'<input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">'
+        body = f"""<p>This applies to every artifact you open.</p>
+<p>{html.escape(state)}</p>
+<form method="post" action="{action}">
+{field}
+<input type="hidden" name="visibility" value="visible">
+<button type="submit" class="btn btn-primary btn-wide">Show my cursor</button>
+</form>
+<form method="post" action="{action}">
+{field}
+<input type="hidden" name="visibility" value="hidden">
+<button type="submit" class="btn btn-wide">Hide my cursor</button>
+</form>"""
+    return _page(
+        title,
+        _CONTROLS_CSS + _UNLOCK_CSS,
+        f"""<div class="gate">
+<div class="rule">reader host</div>
+<div class="card">
+<h1>{html.escape(title)}</h1>
+{body}
+</div>
+</div>""",
+    )
+
+
+def presence_script_tag(share_id: str, *, token: str) -> str:
+    return (
+        '<script src="/_static/presence.js"'
+        f"{_html_attr('data-share', share_id)}"
+        f"{_html_attr('data-token', token)}"
         "></script>"
     )
 
@@ -2139,7 +2188,9 @@ def visual_diff_page(
 # ---------------------------------------------------------------------------
 
 
-def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
+def design_systems_page(
+    rows: list[dict], *, base_url: str = "", next_url: str | None = None, is_continuation: bool = False
+) -> str:
     """The host's public design-system gallery (``GET /ds``).
 
     ``rows`` is exactly what ``GET /ds?format=json`` answers with: swatches
@@ -2190,6 +2241,8 @@ def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
         else '<p class="note">No design system is registered on this instance yet. '
         "An owner registers one with <code>POST /api/design-systems</code>.</p>"
     )
+    if not cards and is_continuation:
+        listing = '<p class="note">No more design systems. <a href="/ds">Back to the gallery</a>.</p>'
     why = "".join(
         [
             _card(
@@ -2225,7 +2278,8 @@ def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
         f'<div class="grid">{why}</div>'
         '<h2 class="label">the gallery</h2>'
         f"{listing}"
-        '<footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>'
+        + (f'<p><a rel="next" href="{html.escape(next_url, quote=True)}">Next page</a></p>' if next_url else "")
+        + '<footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>'
         f'<a href="{html.escape(base_url.rstrip("/"), quote=True)}/llms.txt">for agents</a></footer>'
         "</main>",
     )

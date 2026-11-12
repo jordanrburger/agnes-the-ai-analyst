@@ -9,17 +9,15 @@ from pathlib import Path
 import duckdb
 import pytest
 from sqlalchemy.exc import DBAPIError, IntegrityError
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.agents import AgentsRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return AgentsRepository(conn), conn
 
 
@@ -48,15 +46,12 @@ def repo(request, tmp_path, monkeypatch):
 
 
 def _make_duckdb_stack(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.agents import AgentsRepository
     from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.user_groups import UserGroupsRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return (
         AgentsRepository(conn),
         UserGroupsRepository(conn),

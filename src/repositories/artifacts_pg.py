@@ -34,21 +34,24 @@ from sqlalchemy.engine import Connection, Engine
 from src.artifacts import ids, original_dates
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
+from src.repositories import artifact_access_ends_pg as _ends
 from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
 from src.artifacts.properties import as_map
 from src.artifacts.snippet_text import plain_markdown
 from src.artifacts.topics import normalize_topic
 
-_PUB_COLS = (
+_PUB_COLS_BASE = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
     "comments_visible, reader_menu, form_responses, reader_menu_hidden, design_system_ref, content_system_ref, writing_style_ref, data_mode, data_identity_user_id, "
     "refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
-    "chat_enabled, chat_agent_id, chat_suggested_questions, cover_key, cover_sha256, cover_updated_at, "
+    "chat_enabled, chat_agent_id, chat_suggested_questions, live_cursors, cover_key, cover_sha256, cover_updated_at, "
     "original_created_at, original_updated_at, last_edited_at, origin, imported_from, created_at, updated_at"
 )
+
+_PUB_COLS = f"{_PUB_COLS_BASE}, {_ends.ended_columns('id')}"
 
 _REFERENCED_KEYS_SQL = (
     "SELECT cover_key AS k FROM artifact_versions WHERE cover_key IS NOT NULL "
@@ -131,12 +134,13 @@ _SETTINGS_WHITELIST = frozenset(
         # Suggested questions (migration 0176): a JSON list the service has
         # already normalised (bounded, trimmed, deduped) or ``None`` to clear.
         "chat_suggested_questions",
+        "live_cursors",
     }
 )
 
 #: The artifact columns, qualified for the list query's joins (``users``
 #: also has ``id``/``created_at``, so the bare list would be ambiguous there).
-_PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS.split(","))
+_PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS_BASE.split(",")) + f", {_ends.ended_columns('p.id')}"
 
 #: Sort keys of :meth:`ArtifactsPgRepository.list_view`. ``opens`` sorts on
 #: the VISIBLE count, so an artifact whose readership the caller may not see
@@ -162,9 +166,10 @@ def _list_sort(sort: str) -> str:
 _EDITS = (
     "(:is_admin OR p.owner_user_id = :uid OR EXISTS ("
     "SELECT 1 FROM artifact_grants mg WHERE mg.artifact_id = p.id "
-    "AND mg.group_id = ANY(:groups) AND mg.level = 'manage') OR EXISTS ("
+    "AND mg.group_id = ANY(:groups) AND mg.level = 'manage' "
+    f"AND {_ends.group_live('mg.artifact_id', 'mg.group_id')}) OR EXISTS ("
     "SELECT 1 FROM artifact_user_grants mug WHERE mug.artifact_id = p.id "
-    "AND mug.user_id = :uid AND mug.level = 'manage'))"
+    f"AND mug.user_id = :uid AND mug.level = 'manage' AND {_ends.user_live('mug.artifact_id', 'mug.user_id')}))"
 )
 _OPENS_VISIBLE = f"(:opens_for_all OR (p.readership_enabled AND {_EDITS}))"
 
@@ -199,9 +204,10 @@ _USER_LEVEL_RANK = {"read": 1, "contribute": 2, "manage": 3}
 
 def _resource_grant_reach(alias: str, include_everyone: bool) -> str:
     prefix = f"{alias}." if alias else ""
+    live = _ends.resource_grant_live(alias)
     if include_everyone:
-        return f"({prefix}group_id = ANY(:groups) OR {prefix}scope = 'everyone')"
-    return f"({prefix}group_id = ANY(:groups) AND {prefix}scope IS DISTINCT FROM 'everyone')"
+        return f"(({prefix}group_id = ANY(:groups) OR {prefix}scope = 'everyone') AND {live})"
+    return f"({prefix}group_id = ANY(:groups) AND {prefix}scope IS DISTINCT FROM 'everyone' AND {live})"
 
 
 #: Settings columns stored as jsonb: written through ``CAST(... AS jsonb)``
@@ -268,16 +274,16 @@ def _search_tsquery(param: str) -> str:
 
 _SEARCH_JOIN = "LEFT JOIN artifact_search_index si ON si.artifact_id = p.id AND si.version_number = p.head_version"
 
-_ACCESS_LABEL_SIGNED_IN_BRANCHES = """WHEN p.visibility = 'instance' AND p.instance_audience = 'everyone' THEN 'everyone'
-  WHEN EXISTS (SELECT 1 FROM resource_grants eg WHERE eg.resource_type = 'artifact' AND eg.resource_id = p.id AND eg.scope = 'everyone') THEN 'everyone'
-  WHEN NOT EXISTS (SELECT 1 FROM resource_grants lg WHERE lg.resource_type = 'artifact' AND lg.resource_id = p.id)
-   AND NOT EXISTS (SELECT 1 FROM artifact_grants lag WHERE lag.artifact_id = p.id)
-   AND NOT EXISTS (SELECT 1 FROM artifact_user_grants lug WHERE lug.artifact_id = p.id)
+_ACCESS_LABEL_SIGNED_IN_BRANCHES = f"""WHEN p.visibility = 'instance' AND p.instance_audience = 'everyone' AND {_ends.everyone_live("p.id")} THEN 'everyone'
+  WHEN EXISTS (SELECT 1 FROM resource_grants eg WHERE eg.resource_type = 'artifact' AND eg.resource_id = p.id AND eg.scope = 'everyone' AND {_ends.resource_grant_live("eg")}) THEN 'everyone'
+  WHEN NOT EXISTS (SELECT 1 FROM resource_grants lg WHERE lg.resource_type = 'artifact' AND lg.resource_id = p.id AND {_ends.resource_grant_live("lg")})
+   AND NOT EXISTS (SELECT 1 FROM artifact_grants lag WHERE lag.artifact_id = p.id AND {_ends.group_live("lag.artifact_id", "lag.group_id")})
+   AND NOT EXISTS (SELECT 1 FROM artifact_user_grants lug WHERE lug.artifact_id = p.id AND {_ends.user_live("lug.artifact_id", "lug.user_id")})
   THEN 'only_owner'
   ELSE 'selected'"""
 
 _ACCESS_LABEL = f"""CASE
-  WHEN p.visibility = 'public' THEN 'public'
+  WHEN p.visibility = 'public' AND {_ends.public_link_live("p.id")} THEN 'public'
   {_ACCESS_LABEL_SIGNED_IN_BRANCHES}
 END"""
 
@@ -591,8 +597,8 @@ class ArtifactsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT a.*, h.state AS index_head_state, h.summary AS index_summary, "
-                    "h.cover_key AS index_head_cover_key FROM artifacts a "
+                    f"SELECT a.*, {_ends.ended_columns('a.id')}, h.state AS index_head_state, "
+                    "h.summary AS index_summary, h.cover_key AS index_head_cover_key FROM artifacts a "
                     "LEFT JOIN artifact_versions h ON h.artifact_id = a.id AND h.number = a.head_version "
                     "WHERE a.id = ANY(:ids) AND a.import_state IS NULL"
                 ),
@@ -621,8 +627,10 @@ class ArtifactsPgRepository:
                     f"AND {audience} "
                     "UNION ALL SELECT artifact_id, level FROM artifact_grants "
                     "WHERE artifact_id = ANY(:ids) AND group_id = ANY(:groups) "
+                    f"AND {_ends.group_live('artifact_grants.artifact_id', 'artifact_grants.group_id')} "
                     "UNION ALL SELECT artifact_id, level FROM artifact_user_grants "
-                    "WHERE artifact_id = ANY(:ids) AND user_id = :uid"
+                    "WHERE artifact_id = ANY(:ids) AND user_id = :uid "
+                    f"AND {_ends.user_live('artifact_user_grants.artifact_id', 'artifact_user_grants.user_id')}"
                 ),
                 {"ids": artifact_ids, "groups": group_ids, "uid": user_id},
             ).mappings()
@@ -1236,7 +1244,8 @@ class ArtifactsPgRepository:
             )
         via_group_grant = _resource_grant_reach("g", include_everyone)
         via_everyone_instance = (
-            "SELECT 'everyone' WHERE p.visibility = 'instance' AND p.instance_audience = 'everyone'"
+            "SELECT 'everyone' WHERE p.visibility = 'instance' AND p.instance_audience = 'everyone' "
+            f"AND {_ends.everyone_live('p.id')}"
             if include_everyone
             else "SELECT NULL::text WHERE FALSE"
         )
@@ -1252,6 +1261,7 @@ class ArtifactsPgRepository:
                        UNION
                        SELECT pg.group_id FROM artifact_grants pg
                         WHERE pg.artifact_id = p.id AND pg.group_id = ANY(:groups)
+                          AND {_ends.group_live("pg.artifact_id", "pg.group_id")}
                        UNION
                        {via_everyone_instance}
                      ) via ORDER BY x
@@ -1259,16 +1269,20 @@ class ArtifactsPgRepository:
                    EXISTS (
                      SELECT 1 FROM artifact_user_grants ug
                       WHERE ug.artifact_id = p.id AND ug.user_id = :uid
+                        AND {_ends.user_live("ug.artifact_id", "ug.user_id")}
                    ) AS shared_directly,
                    EXISTS (
                      SELECT 1 FROM artifact_user_grants ug
                       WHERE ug.artifact_id = p.id AND ug.user_id = :uid AND ug.seen_at IS NULL
+                        AND {_ends.user_live("ug.artifact_id", "ug.user_id")}
                    ) AS new_for_me,
                    EXISTS (
                      SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id
+                        AND {_ends.user_live("ug.artifact_id", "ug.user_id")}
                    ) AS has_user_grants,
                    ARRAY(
                      SELECT ag.group_id FROM artifact_grants ag WHERE ag.artifact_id = p.id
+                        AND {_ends.group_live("ag.artifact_id", "ag.group_id")}
                    ) AS role_group_ids,
                    (SELECT COUNT(*) FROM artifact_comment_threads t
                      WHERE t.artifact_id = p.id AND t.status = 'open'
@@ -1693,15 +1707,19 @@ class ArtifactsPgRepository:
     @staticmethod
     def _reachable_sql(include_everyone: bool) -> str:
         grant = _resource_grant_reach("g", include_everyone)
-        instance = "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone') " if include_everyone else ""
+        instance = (
+            f"OR (p.visibility = 'instance' AND p.instance_audience = 'everyone' AND {_ends.everyone_live('p.id')}) "
+            if include_everyone
+            else ""
+        )
         return (
             "(EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'artifact' "
             f"AND g.resource_id = p.id AND {grant}) "
             "OR EXISTS (SELECT 1 FROM artifact_grants pg WHERE pg.artifact_id = p.id "
-            "AND pg.group_id = ANY(:groups)) "
+            f"AND pg.group_id = ANY(:groups) AND {_ends.group_live('pg.artifact_id', 'pg.group_id')}) "
             f"{instance}"
             "OR EXISTS (SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id "
-            "AND ug.user_id = :uid))"
+            f"AND ug.user_id = :uid AND {_ends.user_live('ug.artifact_id', 'ug.user_id')}))"
         )
 
     @staticmethod
@@ -1954,7 +1972,9 @@ class ArtifactsPgRepository:
             )
         return share_id
 
-    def set_data_settings(self, artifact_id: str, **fields: Any) -> dict[str, Any]:
+    def set_data_settings(
+        self, artifact_id: str, *, guard: Callable[[Connection], None] | None = None, **fields: Any
+    ) -> dict[str, Any]:
         """Apply a whitelisted live-data/readership settings patch.
 
         An unknown key is a ``ValueError``, not a silent drop — same contract
@@ -1981,6 +2001,8 @@ class ArtifactsPgRepository:
         changed = " OR ".join(f"{key[len('__was_') :]} IS DISTINCT FROM :{key}" for key in compared)
         data_bump = f", data_generation = data_generation + CASE WHEN {changed} THEN 1 ELSE 0 END" if changed else ""
         with self._engine.begin() as conn:
+            if guard is not None:
+                guard(conn)
             conn.execute(
                 sa.text(
                     f"UPDATE artifacts SET {assignments}, share_generation = share_generation + 1{data_bump}, "
@@ -2575,14 +2597,17 @@ class ArtifactsPgRepository:
 
     def get_version(self, artifact_id: str, number: int) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text("SELECT * FROM artifact_versions WHERE artifact_id = :pid AND number = :n"),
-                    {"pid": artifact_id, "n": number},
-                )
-                .mappings()
-                .first()
+            return self.get_version_in(conn, artifact_id, number)
+
+    def get_version_in(self, conn: Connection, artifact_id: str, number: int) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text("SELECT * FROM artifact_versions WHERE artifact_id = :pid AND number = :n"),
+                {"pid": artifact_id, "n": number},
             )
+            .mappings()
+            .first()
+        )
         return dict(row) if row else None
 
     def find_version_by_publish_token(self, publish_token: str) -> dict[str, Any] | None:
@@ -3001,6 +3026,17 @@ class ArtifactsPgRepository:
             ).first()
         return row is not None
 
+    def granted_ids_for_groups(self, group_ids: list[str], include_everyone: bool) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT resource_id FROM resource_grants WHERE resource_type = 'artifact' "
+                    f"AND {_resource_grant_reach('', include_everyone)}"
+                ),
+                {"groups": list(group_ids)},
+            )
+            return [r[0] for r in rows]
+
     def level_for_groups(self, artifact_id: str, group_ids: list[str]) -> str | None:
         """The STRONGEST level these groups give, or ``None``.
 
@@ -3012,7 +3048,10 @@ class ArtifactsPgRepository:
             return None
         with self._engine.connect() as conn:
             levels = conn.execute(
-                sa.text("SELECT level FROM artifact_grants WHERE artifact_id = :pid AND group_id = ANY(:groups)"),
+                sa.text(
+                    "SELECT level FROM artifact_grants WHERE artifact_id = :pid AND group_id = ANY(:groups) "
+                    f"AND {_ends.group_live('artifact_grants.artifact_id', 'artifact_grants.group_id')}"
+                ),
                 {"pid": artifact_id, "groups": list(group_ids)},
             ).scalars()
             best = max((lv for lv in levels), key=lambda lv: _LEVEL_RANK.get(lv, 0), default=None)
@@ -3026,8 +3065,11 @@ class ArtifactsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT g.user_id, u.email, u.name, g.level, g.assigned_by, g.assigned_at, g.seen_at "
+                        "SELECT g.user_id, u.email, u.name, g.level, g.assigned_by, g.assigned_at, g.seen_at, "
+                        "e.ends_at, COALESCE(e.ends_at <= clock_timestamp(), FALSE) AS ended "
                         "FROM artifact_user_grants g JOIN users u ON u.id = g.user_id "
+                        "LEFT JOIN artifact_access_ends e ON e.artifact_id = g.artifact_id "
+                        "AND e.target_kind = 'user' AND e.target_id = g.user_id "
                         "WHERE g.artifact_id = :pid ORDER BY g.assigned_at"
                     ),
                     {"pid": artifact_id},
@@ -3040,7 +3082,10 @@ class ArtifactsPgRepository:
     def user_level(self, artifact_id: str, user_id: str) -> str | None:
         with self._engine.connect() as conn:
             return conn.execute(
-                sa.text("SELECT level FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid"),
+                sa.text(
+                    "SELECT level FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid "
+                    f"AND {_ends.user_live('artifact_user_grants.artifact_id', 'artifact_user_grants.user_id')}"
+                ),
                 {"pid": artifact_id, "uid": user_id},
             ).scalar()
 
@@ -3091,6 +3136,106 @@ class ArtifactsPgRepository:
                     {"owner": owner_user_id},
                 ).scalar_one()
             )
+
+    _HANDOVER_SELECT = (
+        "SELECT a.id, a.title, a.status, a.data_mode, a.data_identity_user_id, a.expiry_reminder_agent_id, "
+        "a.created_by_context, a.owner_user_id, h.author_user_id AS head_author_user_id, "
+        "EXISTS (SELECT 1 FROM workflows w WHERE w.artifact_id = a.id) AS is_workflow, "
+        "EXISTS (SELECT 1 FROM artifact_agent_content_grants g WHERE g.artifact_id = a.id "
+        "AND g.granted_by = a.owner_user_id) AS has_agent_content_grants "
+        "FROM artifacts a LEFT JOIN artifact_versions h ON h.artifact_id = a.id AND h.number = a.head_version "
+    )
+
+    @staticmethod
+    def _handover_row(mapping: Any) -> dict[str, Any]:
+        row = dict(mapping)
+        ctx = row.get("created_by_context")
+        if isinstance(ctx, str):
+            row["created_by_context"] = json.loads(ctx)
+        return row
+
+    def owned_artifact_rows(self, owner_user_id: str, *, after: str | None, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        self._HANDOVER_SELECT
+                        + "WHERE a.owner_user_id = :owner AND a.status <> 'trashed' AND a.import_state IS NULL "
+                        "AND (CAST(:after AS varchar) IS NULL OR a.id > :after) ORDER BY a.id LIMIT :limit"
+                    ),
+                    {"owner": owner_user_id, "after": after, "limit": max(1, min(int(limit), 1000))},
+                )
+                .mappings()
+                .all()
+            )
+        return [self._handover_row(r) for r in rows]
+
+    def handover_rows(self, artifact_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not artifact_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(self._HANDOVER_SELECT + "WHERE a.id = ANY(:ids) AND a.import_state IS NULL"),
+                    {"ids": list(artifact_ids)},
+                )
+                .mappings()
+                .all()
+            )
+        return {r["id"]: self._handover_row(r) for r in rows}
+
+    def count_owned_live(self, owner_user_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) FROM artifacts WHERE owner_user_id = :owner AND status <> 'trashed' "
+                        "AND import_state IS NULL"
+                    ),
+                    {"owner": owner_user_id},
+                ).scalar_one()
+            )
+
+    def inactive_owner_summary(self, *, after: tuple[datetime | None, str] | None, limit: int) -> list[dict[str, Any]]:
+        key = "COALESCE(u.deactivated_at, TIMESTAMPTZ 'epoch')"
+        cursor = ""
+        params: dict[str, Any] = {"limit": max(1, min(int(limit), 1000))}
+        if after is not None:
+            when, owner_id = after
+            cursor = f"WHERE ({key} < :after_ts OR ({key} = :after_ts AND u.id > :after_id))"
+            params["after_ts"] = when or datetime(1970, 1, 1, tzinfo=UTC)
+            params["after_id"] = owner_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT u.id, u.email, u.name, u.deactivated_at, c.artifact_count FROM users u JOIN ("
+                        "SELECT owner_user_id, COUNT(*) AS artifact_count FROM artifacts "
+                        "WHERE status <> 'trashed' AND import_state IS NULL GROUP BY owner_user_id"
+                        ") c ON c.owner_user_id = u.id AND u.active = false "
+                        f"{cursor} ORDER BY {key} DESC, u.id LIMIT :limit"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def inactive_owner_totals(self) -> dict[str, int]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(DISTINCT a.owner_user_id) AS owners, COUNT(*) AS artifacts FROM artifacts a "
+                        "JOIN users u ON u.id = a.owner_user_id AND u.active = false "
+                        "WHERE a.status <> 'trashed' AND a.import_state IS NULL"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+        return {"owners": int(row["owners"]), "artifacts": int(row["artifacts"])}
 
     def count_chat_pins(self, owner_user_id: str) -> int:
         with self._engine.connect() as conn:
@@ -3429,10 +3574,10 @@ class ArtifactsPgRepository:
         or through a group. Active users only, each once, owner first."""
         editors = (
             "UNION SELECT g.user_id, 1 FROM artifact_user_grants g "
-            "WHERE g.artifact_id = :pid AND g.level = 'manage' "
+            f"WHERE g.artifact_id = :pid AND g.level = 'manage' AND {_ends.user_live('g.artifact_id', 'g.user_id')} "
             "UNION SELECT m.user_id, 1 FROM artifact_grants ag "
             "JOIN user_group_members m ON m.group_id = ag.group_id "
-            "WHERE ag.artifact_id = :pid AND ag.level = 'manage' "
+            f"WHERE ag.artifact_id = :pid AND ag.level = 'manage' AND {_ends.group_live('ag.artifact_id', 'ag.group_id')} "
             if include_editors
             else ""
         )

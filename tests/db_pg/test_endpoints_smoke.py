@@ -1093,6 +1093,32 @@ class TestArtifactsStoreProbeSmoke:
         assert c.post("/api/admin/artifacts/store-probe", headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 
+class TestArtifactsHandoverSmoke:
+    _BASE = "/api/admin/artifacts"
+
+    def test_reads_and_reassign_answer_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        pg = seeded_app_both["backend"] != "duckdb"
+        listed = c.get(f"{self._BASE}/deactivated-owners", headers=h)
+        owned = c.get(f"{self._BASE}/owned-by/analyst1", headers=h)
+        body = {"from_user_id": "analyst1", "new_owner_user_id": "admin1"}
+        moved = c.post(f"{self._BASE}/reassign", json=body, headers=h)
+        if pg:
+            assert (listed.status_code, owned.status_code, moved.status_code) == (200, 200, 200)
+            assert set(listed.json()) >= {"data", "has_more", "next_cursor", "total_artifacts"}
+            assert set(owned.json()) >= {"data", "has_more", "next_cursor", "owner", "warning_counts", "hidden_count"}
+            assert set(moved.json()) >= {"results", "moved", "remaining_owned", "next_after"}
+        else:
+            assert {listed.status_code, owned.status_code, moved.status_code} == {501}
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get(f"{self._BASE}/deactivated-owners", headers=h).status_code == 403
+        assert c.get(f"{self._BASE}/owned-by/analyst1", headers=h).status_code == 403
+        body = {"from_user_id": "analyst1", "new_owner_user_id": "admin1"}
+        assert c.post(f"{self._BASE}/reassign", json=body, headers=h).status_code == 403
+
+
 class TestArtifactAccessRequestsSmoke:
     _BASE = "/api/artifacts/access-requests"
 
@@ -1124,6 +1150,47 @@ class TestArtifactAccessRequestsSmoke:
             assert r.status_code == 404
         assert c.get(f"{self._BASE}/mine?share_id=abc", headers=owner).status_code == 404
         assert c.post(self._BASE, json={"share_id": "abc"}, headers=owner).status_code == 404
+
+
+class TestArtifactOwnershipTransferSmoke:
+    @pytest.fixture(autouse=True)
+    def _artifacts_on(self, monkeypatch):
+        from tests.artifacts.fakes import FakeObjectStore
+
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: FakeObjectStore())
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+
+    def test_duckdb_answers_typed_501_and_pg_round_trips(self, seeded_app_both):
+        c, owner = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        calls = (
+            ("post", "/api/artifacts/x/ownership-transfer", {"json": {"to_email": "a@test.com"}}),
+            ("get", "/api/artifacts/x/ownership-transfer", {}),
+            ("get", "/api/artifact-ownership-transfers/x", {}),
+            ("post", "/api/artifact-ownership-transfers/x/accept", {}),
+            ("post", "/api/artifact-ownership-transfers/x/decline", {}),
+            ("post", "/api/artifact-ownership-transfers/x/cancel", {}),
+            ("get", "/api/me/artifact-ownership-transfers", {}),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            for method, path, kwargs in calls:
+                r = getattr(c, method)(path, headers=owner, **kwargs)
+                assert r.status_code == 501, (path, r.text)
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert c.get("/api/me/artifact-ownership-transfers", headers=owner).json() == {
+            "data": [],
+            "has_more": False,
+            "next_cursor": None,
+        }
+        assert c.get("/api/artifacts/x/ownership-transfer", headers=owner).json() is None
+        assert (
+            c.post("/api/artifacts/x/ownership-transfer", json={"to_email": "a@test.com"}, headers=owner).status_code
+            == 404
+        )
+        for path in ("", "/accept", "/decline", "/cancel"):
+            method = c.get if path == "" else c.post
+            assert method(f"/api/artifact-ownership-transfers/x{path}", headers=owner).status_code == 404, path
 
 
 class TestArtifactPageContextSmoke:
@@ -1874,6 +1941,26 @@ class TestSyncSmoke:
         r = seeded_app_both["client"].post("/api/sync/trigger", headers=_admin_headers(seeded_app_both))
         assert r.status_code in (200, 202)
         assert r.json().get("job_id")
+
+    def test_sync_cancel(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c = seeded_app_both["client"]
+        assert c.post("/api/sync/cancel", headers=_admin_headers(seeded_app_both)).status_code == 404
+        original = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "data_sync_cancel" else original(name)
+        )
+        triggered = c.post("/api/sync/trigger", headers=_admin_headers(seeded_app_both))
+        job_id = triggered.json().get("job_id") or triggered.json()["detail"]["job_id"]
+        refused = c.post("/api/sync/cancel", json={"job_id": job_id}, headers=_analyst_headers(seeded_app_both))
+        assert refused.status_code == 403
+        r = c.post("/api/sync/cancel", json={"job_id": job_id}, headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json()["cancelled"] == [{"job_id": job_id, "was": "queued"}]
+        again = c.post("/api/sync/cancel", json={"job_id": job_id}, headers=_admin_headers(seeded_app_both))
+        assert again.status_code == 409
+        assert again.json()["detail"]["error"] == "sync_not_active"
 
     def test_sync_settings(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/sync/settings", headers=_admin_headers(seeded_app_both))

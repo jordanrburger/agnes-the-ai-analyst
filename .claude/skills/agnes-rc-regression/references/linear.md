@@ -26,7 +26,7 @@ read the newest one before filing, and match it where it has moved on.
   parent with that title already exists, a second run of the same day files
   into it rather than creating another, and adds its own section to the
   description (below); labels `Bug` and `QA` (the `QA` label is how the next run finds it);
-  priority Urgent; the current cycle; project `Agnes Development`; assigned to
+  no priority (the children carry it); the current cycle; project `Agnes Development`; assigned to
   the operator; state In Progress.
 - The description has one section per run: the stage (pre-RC trial or RC),
   the candidate (version or build, commit, image) and the baseline (version, commit), the release issue, a class table (count and
@@ -38,6 +38,17 @@ read the newest one before filing, and match it where it has moved on.
   title, the candidate build and commit (`git log <commit>..origin/main`), and
   what Urgent means for this release. A second run of the same day adds its
   build and commit to that Prompt instead of replacing them.
+  Its *When to stop and ask* sets a child that waits on a decision to the
+  `Needs decision` state, never `In Review` or `Needs human`, and it requests
+  no Copilot review (Devin is the automated reviewer); fix a copied Prompt
+  that says otherwise.
+
+## A child waiting on a decision
+
+A child that needs a decision from a person (a product or UX choice, a
+security posture or API contract change, a rollout-switch call, prod data or
+infrastructure) is set to the `Needs decision` state with the question in a
+comment, and goes back to `In Progress` once the answer is in its comments.
 
 ## Priority
 
@@ -145,7 +156,8 @@ result, surface and route, persona, charter); steps, expected and actual; the
 suspected `file:line` at the RC commit, the classification and a suggested
 fix; related issues; the evidence zip in Resources; and a pointer to the
 parent's Prompt. Labels: `Bug`, `Fix` and `Web app` for UI findings or
-`Platform` for the rest.
+`Platform` for the rest. Children are filed unassigned; whoever takes one
+assigns it to themselves.
 
 Afterwards rewrite this run's section of the parent's description with the
 final class table, the clusters and the duplicates, update the total line, and put the parent's link next to the report

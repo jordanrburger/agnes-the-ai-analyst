@@ -143,7 +143,7 @@ Read the linked file before changing the area.
 | The analyst prompt (`config/claude_md_template.txt`, `app/initial_workspace_default/CLAUDE.md`, `cli/skills/**`) | [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map) (the template rows); analyst query rails live in `cli/skills/agnes-data-querying.md` |
 | `infra/**`, the VM startup script, release channels | [`docs/ecosystem-map.md`](docs/ecosystem-map.md) |
 | Setting up an instance for a person | [`docs/QUICKSTART.md`](docs/QUICKSTART.md#what-to-decide-first), [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/ONBOARDING.md`](docs/ONBOARDING.md) |
-| How the whole system fits together; a new component, relationship, process, datastore or outside system (update the C4 model in the same PR, then `python3 scripts/c4.py generate`) | [`docs/c4/MODEL.md`](docs/c4/MODEL.md), [`docs/c4/README.md`](docs/c4/README.md), [`docs/architecture.md`](docs/architecture.md) |
+| How the whole system fits together; a new component, relationship, process, datastore or outside system (update the C4 model in the same PR, then `python3 scripts/c4.py generate`) | [`docs/c4/MODEL.md`](docs/c4/MODEL.md), [`docs/c4/README.md`](docs/c4/README.md), [`docs/architecture.md`](docs/architecture.md); before cross-process fan-out, [one process, no Redis](docs/architecture.md#runtime-shape) |
 | A release, tag or release-cut PR | [`docs/RELEASING.md`](docs/RELEASING.md), [`agnes-release-process`](.claude/skills/agnes-release-process/SKILL.md) |
 
 ## Tools for working here
@@ -176,12 +176,12 @@ names: [`docs/codex-development.md`](docs/codex-development.md#what-you-get).
 ## Commands
 
 ```bash
-uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis && source .venv/bin/activate   # keep it activated: tests spawn python3
-uv lock                                               # after changing pyproject.toml; commit uv.lock
-python3 scripts/verify_syncmap.py                     # seconds; the sync-map checks no test covers
-.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q        # the local gate, one to two minutes
-.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q   # optional: what your diff touches
-pnpm --dir web install && pnpm --dir web check        # only when web/ changed
+uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis && source .venv/bin/activate  # keep it activated: tests spawn python3
+uv lock  # after changing pyproject.toml; commit uv.lock
+python3 scripts/verify_syncmap.py  # seconds; the sync-map checks no test covers
+.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q  # the local gate, one to two minutes
+.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q  # optional: what your diff touches
+pnpm --dir web install && pnpm --dir web check  # only when web/ changed
 ```
 
 A documentation-only diff needs no lane. CI runs the smoke set and the

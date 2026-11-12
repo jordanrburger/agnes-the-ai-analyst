@@ -215,6 +215,10 @@ def _scratch_owner_gone(scratch_dir: str) -> bool | None:
     return True
 
 
+def scratch_max_age_seconds() -> float:
+    return float(os.environ.get("AGNES_SCRATCH_MAX_AGE_SEC", "3600"))
+
+
 def sweep_orphaned_scratch(
     root: Optional[str] = None,
     max_age_seconds: Optional[float] = None,
@@ -245,7 +249,7 @@ def sweep_orphaned_scratch(
     if not root:
         return 0
     if max_age_seconds is None:
-        max_age_seconds = float(os.environ.get("AGNES_SCRATCH_MAX_AGE_SEC", "3600"))
+        max_age_seconds = scratch_max_age_seconds()
     try:
         entries = list(os.scandir(root))
     except OSError:
