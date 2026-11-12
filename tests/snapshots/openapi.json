@@ -10338,6 +10338,115 @@
         "title": "AiKeyStatus",
         "type": "object"
       },
+      "AiProviderRow": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "enum": [
+              "stored",
+              "missing",
+              "not_needed",
+              "unknown"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "kind_label": {
+            "title": "Kind Label",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "role": {
+            "enum": [
+              "main",
+              "named",
+              "chat"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "uses": {
+            "items": {
+              "$ref": "#/components/schemas/AiProviderUse"
+            },
+            "title": "Uses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "kind",
+          "kind_label",
+          "models",
+          "key",
+          "uses"
+        ],
+        "title": "AiProviderRow",
+        "type": "object"
+      },
+      "AiProviderUse": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "own_calls",
+              "tier",
+              "route",
+              "cascade",
+              "fallback",
+              "chat",
+              "chat_model"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "setting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setting"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "title": "AiProviderUse",
+        "type": "object"
+      },
       "AliasProvenanceRebuildRequest": {
         "additionalProperties": false,
         "properties": {
@@ -115325,6 +115434,20 @@
       },
       "ServerConfigOverviewResponse": {
         "properties": {
+          "ai_providers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AiProviderRow"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Providers"
+          },
           "areas": {
             "additionalProperties": {
               "$ref": "#/components/schemas/AreaStatus"

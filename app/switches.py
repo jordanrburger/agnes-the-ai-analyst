@@ -5972,6 +5972,29 @@ SWITCHES: tuple[Switch, ...] = (
             "Register panel already send. Off: as before. Read when each credential group of a sync starts extracting, and on every registration."
         ),
     ),
+    Switch(
+        name="ai_settings_redesign",
+        purpose="rollout",
+        issue=7316,
+        introduced="2026-11-12",
+        config_keys=("features", "ai_settings_redesign"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "AI providers in one list: the AI area of `/admin/server-config` shows every AI provider of the instance "
+            "as one list (the main provider from `ai.provider`, each named provider in `ai.providers`, and chat's "
+            "provider from `chat.llm.provider` while chat is on), each with its kind, models, whether its key is "
+            "stored and what uses it, and adds and edits providers through forms instead of the raw `ai.provider`, "
+            "`ai.base_url`, `ai.vertex.project_id`, `ai.vertex.region` and `ai.providers` fields. "
+            "`GET /api/admin/server-config/overview` adds `ai_providers`. The forms save through the same "
+            "`POST /api/admin/server-config` and key routes as before; config keys and how calls are routed do not "
+            "change. Off: the AI area as before and `ai_providers` is null. Read on every request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

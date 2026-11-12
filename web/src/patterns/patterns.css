@@ -3779,11 +3779,16 @@ html[data-ui-layout='rail'] .container .sidenav-page {
   flex: 1 1 auto;
   min-width: 0;
 }
-.connection__test {
+.connection__test,
+.connection__actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+}
+.connection__head > .connection__actions {
+  flex: 0 0 auto;
+  justify-content: flex-end;
 }
 .connection__result {
   margin: 0;

@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.api.server_config_ai_providers import AiProviderRow, ai_provider_rows, read_signals
 from app.api.server_config_layout import AREAS, FIELDS
 from app.switches import switch_value
 from src.sharepoint_access import read_model
@@ -119,6 +120,7 @@ class ServerConfigOverviewResponse(BaseModel):
     setup: list[SetupStep]
     restart: RestartState
     chat_model: ChatModel | None = None
+    ai_providers: list[AiProviderRow] | None = None
 
 
 class HistoryChange(BaseModel):
@@ -357,6 +359,14 @@ def _chat_key_set(cfg: SimpleNamespace) -> bool:
     if cfg.llm_provider == "gateway":
         return all(secrets[name]["set"] for name in _GATEWAY_READINESS)
     return bool(secrets["anthropic_api_key"]["set"])
+
+
+def _chat_key_stored(cfg: SimpleNamespace) -> bool:
+    from app.chat.readiness import secret_status
+
+    secrets = secret_status(cfg)["secrets"]
+    name = "chat_gateway_api_key" if cfg.llm_provider == "gateway" else "anthropic_api_key"
+    return bool(secrets[name]["set"])
 
 
 def _slack_connected() -> bool:
@@ -614,6 +624,17 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             )
         )
     attention.extend(check("AI providers", lambda: _provider_attention(merged), []))
+    ai_providers = None
+    if switch_value("ai_settings_redesign"):
+        ai_providers = check(
+            "the list of AI providers",
+            lambda: ai_provider_rows(
+                merged,
+                read_signals(merged, main_key=_ai_key_saved(), chat_key=_chat_key_stored(chat_cfg), chat_on=chat_on),
+            ),
+            None,
+        )
+
     if not email_ready:
         attention.append(
             AttentionItem(
@@ -833,6 +854,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         setup=setup,
         restart=restart,
         chat_model=chat_model,
+        ai_providers=ai_providers,
     )
 
 

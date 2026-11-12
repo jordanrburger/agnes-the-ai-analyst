@@ -785,6 +785,19 @@ ai:
   still asks for the acknowledgement: turning the switch on later starts
   routing to the stored providers without another question, so the question
   is asked when a provider is saved.
+- **Editing them without JSON.** Behind the `ai_settings_redesign` rollout
+  switch, the AI page of `/admin/server-config` lists every provider (the
+  `ai:` one as the main provider, each named provider, and chat's
+  `chat.llm.provider` while chat is on) with what uses it, and adds, edits and
+  removes named providers in a form: name, kind, the fields that kind takes
+  (`base_url`; `vertex.project_id` and `vertex.region`), the `models` list,
+  `reasoning_effort` and the key. The form writes the same `ai.providers`
+  block through `POST /api/admin/server-config` and the key through
+  `PUT /api/admin/ai/providers/{name}/key`, so every check above still applies
+  and the export is unchanged. `structured_output` and `verify_ssl` keep the
+  values already saved. What uses each provider is computed on the server and
+  returned as `ai_providers` by `GET /api/admin/server-config/overview`
+  (`app/api/server_config_ai_providers.py`).
 
 ### Call sites with special rules
 
