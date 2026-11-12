@@ -1,5 +1,6 @@
 import { Select } from '@keboola/design'
 import { useState } from 'react'
+import { PanelField } from '../../patterns/PanelField'
 import { APPROVAL_LEVEL_OPTIONS, approvalLevelOf } from '../me-profile/approvalLevelOptions'
 import type { AsksBefore } from './api'
 
@@ -14,10 +15,7 @@ export function AsksBeforeField({
 }) {
   const [saving, setSaving] = useState(false)
   return (
-    <div className="agent-panel-field">
-      <label className="agent-panel-field__label" htmlFor="agent-panel-asks-before">
-        Asks before
-      </label>
+    <PanelField label="Asks before" htmlFor="agent-panel-asks-before" hint="Applies to you only.">
       <Select
         id="agent-panel-asks-before"
         items={[
@@ -35,7 +33,6 @@ export function AsksBeforeField({
             .finally(() => setSaving(false))
         }}
       />
-      <span className="agent-panel-field__hint">Applies to you only.</span>
-    </div>
+    </PanelField>
   )
 }

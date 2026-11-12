@@ -1,6 +1,32 @@
 import { Textarea } from '@keboola/design'
 import { Pencil } from '@keboola/design/icons'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+
+export function PanelField({
+  label,
+  htmlFor,
+  hint,
+  children,
+}: {
+  label: string
+  htmlFor?: string
+  hint?: string
+  children: ReactNode
+}) {
+  return (
+    <div className="agent-panel-field">
+      {htmlFor ? (
+        <label className="agent-panel-field__label" htmlFor={htmlFor}>
+          {label}
+        </label>
+      ) : (
+        <span className="agent-panel-field__label">{label}</span>
+      )}
+      {children}
+      {hint ? <span className="agent-panel-field__hint">{hint}</span> : null}
+    </div>
+  )
+}
 
 export function EditableText({
   id,

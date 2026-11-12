@@ -8,7 +8,7 @@ import { AsksBeforeField } from './AsksBeforeField'
 import { BoundInstructions } from './BoundInstructions'
 import { CardFailed } from './CardFailed'
 import { PanelCard } from './PanelCard'
-import { EditableText } from './EditableText'
+import { EditableText, PanelField } from '../../patterns/PanelField'
 import { settingsKey, useSettingsSave } from './useSettingsSave'
 
 export function AboutCard({
@@ -78,22 +78,20 @@ export function AboutCard({
         ) : (
           <>
             {current.role ? (
-              <div className="agent-panel-field">
-                <span className="agent-panel-field__label">What I do</span>
+              <PanelField label="What I do">
                 <p className="agent-panel-field__text" data-tone="lead">
                   {current.role}
                 </p>
-              </div>
+              </PanelField>
             ) : null}
             {current.instructions ? (
-              <div className="agent-panel-field">
-                <span className="agent-panel-field__label">Instructions</span>
+              <PanelField label="Instructions">
                 <ReadMore lines={6}>
                   <p className="agent-panel-field__text" data-tone="body">
                     {current.instructions}
                   </p>
                 </ReadMore>
-              </div>
+              </PanelField>
             ) : null}
           </>
         )}
