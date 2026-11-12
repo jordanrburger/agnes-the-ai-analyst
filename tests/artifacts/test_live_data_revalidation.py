@@ -415,7 +415,7 @@ def test_an_entry_without_stored_dependencies_is_not_served(world):
     assert _rows(live) == []
 
 
-def test_no_lookup_needing_a_database_connection_runs_while_the_viewer_cache_lock_is_held(world, registry):
+def test_no_lookup_needing_a_database_connection_runs_while_the_viewer_cache_lock_is_held(world, registry, monkeypatch):
     data_repo = LockTrackingDataRepo()
     under_lock: list[str] = []
 
@@ -430,6 +430,7 @@ def test_no_lookup_needing_a_database_connection_runs_while_the_viewer_cache_loc
     world["access"].can_read = tracked("table_access", world["access"].can_read)
     world["policies"].fingerprint = tracked("policy_fingerprint", world["policies"].fingerprint)
     registry.list_all = tracked("catalog", registry.list_all)
+    monkeypatch.setattr(FakeRepo, "get_version", tracked("artifact_version", FakeRepo.get_version))
     live = world["build"](data_repo=data_repo)
 
     assert live.refresh_viewer(ARTIFACT, viewer=VIEWER)["refreshed"] is True

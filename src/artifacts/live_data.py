@@ -738,6 +738,7 @@ class LiveDataService:
         # run that loses the fence below has written only keys nothing will
         # ever reference; the reconcile pass sweeps them
         # (:func:`src.artifacts.gc.data_key_sweepable`).
+        identity_active = self._identity_still_active(artifact)
         with self.data_repo.engine.begin() as conn:
             # The lock makes the fence below a real one: without it two runs
             # that claimed the same generation both read the old maximum
@@ -758,7 +759,7 @@ class LiveDataService:
                 # deactivation during the run moves neither the head nor the
                 # settings, so re-read it here. Results computed under an
                 # authority that has since been revoked must not publish.
-                or not self._identity_still_active(current)
+                or not identity_active
             )
             head_moved = current is not None and current.get("head_version") != head
             if superseded:
@@ -923,7 +924,7 @@ class LiveDataService:
         # by a timer, so a stalled holder cannot lose it mid-write.
         with self.data_repo.engine.begin() as conn:
             self.data_repo.lock_viewer_cache(conn, key)
-            catalog_newer = self._viewer_catalog_refreshed_at(artifact, viewer) > attempt
+            catalog_newer = str((self._viewer_entry_at(key) or {}).get("refreshed_at") or "") > attempt
             # Cached, never stored: a viewer-mode result belongs to one
             # reader, and an object in the bucket is one bug away from
             # belonging to all of them. Kept for two cadences, not one: the
@@ -2061,13 +2062,8 @@ class LiveDataService:
             "results": {**(base.get("results") or {}), **fetched["results"]},
         }
 
-    def _viewer_catalog_refreshed_at(self, artifact: dict, viewer: dict) -> str:
-        return str((self._viewer_catalog_entry(artifact, viewer) or {}).get("refreshed_at") or "")
-
-    def _viewer_catalog_entry(self, artifact: dict, viewer: dict | None) -> dict | None:
-        if not viewer:
-            return None
-        raw = self.cache.kv_get(self._viewer_cache_key(artifact, viewer))
+    def _viewer_entry_at(self, key: str) -> dict | None:
+        raw = self.cache.kv_get(key)
         if not raw:
             return None
         try:
@@ -2077,7 +2073,9 @@ class LiveDataService:
         return cached if isinstance(cached, dict) else None
 
     def _viewer_cached_catalog(self, artifact: dict, viewer: dict | None) -> dict | None:
-        cached = self._viewer_catalog_entry(artifact, viewer)
+        if not viewer:
+            return None
+        cached = self._viewer_entry_at(self._viewer_cache_key(artifact, viewer))
         if cached is None:
             return None
         if cached.get("enforcement_mode") != "passthrough":
