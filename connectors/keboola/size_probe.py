@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from connectors.keboola.storage_api import KeboolaStorageClient
+from connectors.keboola.storage_api import KeboolaStorageClient, normalize_source_table
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +15,7 @@ def full_table_id(row: dict[str, Any]) -> str | None:
         bucket, source_table = row["id"].rsplit(".", 1)
     if not bucket or not source_table:
         return None
-    return f"{bucket}.{source_table}"
+    return f"{bucket}.{normalize_source_table(bucket, source_table)}"
 
 
 def table_sizes(url: str, token: str) -> dict[str, int]:
@@ -33,6 +33,6 @@ def table_sizes(url: str, token: str) -> dict[str, int]:
             size = int(size)
         except (TypeError, ValueError):
             continue
-        if size > 0 and table.get("id"):
+        if size >= 0 and table.get("id"):
             sizes[table["id"]] = size
     return sizes

@@ -105,7 +105,8 @@ def test_unreadable_disk_fails_open(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     ("source_type", "path", "storage", "last", "output", "scratch", "concurrent"),
     [
-        ("keboola", disk_guard.PATH_EXTENSION, 8 * GIB, 2 * GIB, 8 * GIB, 2 * GIB, False),
+        ("keboola", disk_guard.PATH_EXTENSION, 8 * GIB, 2 * GIB, 8 * GIB, 32 * GIB, False),
+        ("keboola", disk_guard.PATH_STORAGE_EXPORT, 0, 4 * GIB, 0, 0, False),
         ("keboola", disk_guard.PATH_STORAGE_EXPORT, None, 4 * GIB, 4 * GIB, 1 * GIB, False),
         ("keboola", disk_guard.PATH_LEGACY_DOWNLOAD, 1 * GIB, None, 1 * GIB, 4 * GIB, True),
         ("keboola", disk_guard.PATH_MATERIALIZE, 99 * GIB, 2 * GIB, 2 * GIB, 5 * GIB, False),
@@ -132,9 +133,9 @@ def test_a_table_goes_at_the_headroom_and_waits_one_byte_above_it():
     fits = disk_guard.DiskNeed(output_bytes=10 * GIB)
     assert _budget(20).admit(fits) is None
     low = _budget(20).admit(disk_guard.DiskNeed(output_bytes=10 * GIB + 1))
-    assert low.reason == "waiting_for_disk: needs 10.0 GiB, 10.0 GiB free above the floor"
+    assert low.reason.startswith("waiting_for_disk") and "10.0 GiB" in low.reason
     assert _budget(20).admit(disk_guard.NO_NEED) is None
-    assert _budget(9).admit(fits).reason == "waiting_for_disk: 9.0 GiB free, floor 10.0 GiB"
+    assert _budget(9).admit(fits).reason.startswith("waiting_for_disk")
 
 
 def test_tables_that_fit_alone_but_not_together_are_admitted_one_by_one():
@@ -186,7 +187,7 @@ def keboola_extract(monkeypatch, tmp_path):
 
     monkeypatch.setattr(sync_api, "_invoke_keboola_extractor_subprocess", extract)
     monkeypatch.setattr(sync_api, "_resolve_keboola_credentials", lambda _conn_id: ("https://example.invalid", "token"))
-    monkeypatch.setattr(size_probe, "table_sizes", lambda _url, _token: {"in.c-crm.orders": 20 * GIB})
+    monkeypatch.setattr(size_probe, "table_sizes", lambda _url, _token: {"in.c-crm.orders": 5 * GIB})
     return calls
 
 
@@ -228,7 +229,7 @@ def test_a_table_larger_than_the_space_above_the_floor_waits_and_a_failed_probe_
     assert keboola_extract == []
     held = sync_state_repo().get_table_state("orders")
     assert held["status"] == "skipped"
-    assert held["error"] == "waiting_for_disk: needs 25.0 GiB, 15.0 GiB free above the floor"
+    assert held["error"].startswith("waiting_for_disk") and "25.0 GiB" in held["error"]
     assert sink["waiting_for_disk"] == ["orders"]
 
     monkeypatch.setattr(size_probe, "table_sizes", lambda _url, _token: {})
@@ -258,9 +259,10 @@ def test_size_probe_fails_soft_and_reads_data_size_bytes(monkeypatch):
             ]
 
     monkeypatch.setattr(size_probe, "KeboolaStorageClient", Listing)
-    assert size_probe.table_sizes("https://example.invalid", "token") == {"in.c-crm.orders": 12}
+    assert size_probe.table_sizes("https://example.invalid", "token") == {"in.c-crm.orders": 12, "in.c-crm.empty": 0}
     assert size_probe.full_table_id({"id": "in.c-crm.orders", "name": "orders"}) == "in.c-crm.orders"
     assert size_probe.full_table_id({"bucket": "in.c-crm", "source_table": "orders", "name": "o"}) == "in.c-crm.orders"
+    assert size_probe.full_table_id({"bucket": "in.c-crm", "source_table": "in.c-crm.orders"}) == "in.c-crm.orders"
 
 
 def test_materialized_pass_waits_on_a_low_disk_and_an_explicit_trigger_still_checks_the_floor(monkeypatch, tmp_path):

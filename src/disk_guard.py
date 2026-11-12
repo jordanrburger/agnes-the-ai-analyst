@@ -27,7 +27,7 @@ PATH_LEGACY_DOWNLOAD = "legacy_download"
 PATH_MATERIALIZE = "materialize"
 
 _LOCAL_PATH_FACTORS = {
-    PATH_EXTENSION: DOWNLOAD_HEADROOM_FACTOR,
+    PATH_EXTENSION: GUNZIP_HEADROOM_FACTOR,
     PATH_STORAGE_EXPORT: DOWNLOAD_HEADROOM_FACTOR,
     PATH_LEGACY_DOWNLOAD: GUNZIP_HEADROOM_FACTOR,
 }
@@ -191,7 +191,7 @@ def estimate_need_bytes(
         basis = last_size_bytes
     elif path in _LOCAL_PATH_FACTORS:
         factor = _LOCAL_PATH_FACTORS[path]
-        basis = storage_size_bytes or last_size_bytes
+        basis = storage_size_bytes if storage_size_bytes is not None else last_size_bytes
     else:
         return NO_NEED
     if not basis or basis <= 0:
