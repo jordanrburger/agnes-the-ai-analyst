@@ -1553,6 +1553,10 @@
       "kind": "not-a-page",
       "reason": "Filters the read-only uncovered-folders table inside the Completeness side panel; the term ends when the panel closes, and the page behind it keeps its own URL."
     },
+    "features/admin-server-config/aiProviders/ProviderDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "Filters the model list inside the provider dialog; the term ends when the dialog closes."
+    },
     "features/admin-tables/GroupByBucketDialog.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
