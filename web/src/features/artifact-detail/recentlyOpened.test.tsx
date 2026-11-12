@@ -27,9 +27,12 @@ describe('useRecordOpen', () => {
 
   it('waits for the page to load and for the switch', () => {
     const record = vi.fn().mockResolvedValue(undefined)
-    const view = renderHook(({ loaded }) => useRecordOpen('art-wait', 'entry-w', loaded, record, on), {
-      initialProps: { loaded: false },
-    })
+    const view = renderHook(
+      ({ loaded }) => useRecordOpen('art-wait', 'entry-w', loaded, record, on),
+      {
+        initialProps: { loaded: false },
+      },
+    )
     expect(record).not.toHaveBeenCalled()
     view.rerender({ loaded: true })
     expect(record).toHaveBeenCalledTimes(1)
