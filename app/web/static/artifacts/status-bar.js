@@ -638,7 +638,7 @@ html.agnes-presenting .pubstatus-badge {
 
   function progressText(progress) {
     if (!progress || progress.state !== "running") { return null; }
-    if (progress.phase === "computing") { return "Computing numbers..."; }
+    if (progress.phase === "computing") { return "Computing numbers…"; }
     var fetches = Array.isArray(progress.fetches) ? progress.fetches : [];
     if (!fetches.length) { return null; }
     var names = [];
@@ -659,7 +659,7 @@ html.agnes-presenting .pubstatus-badge {
       if (!pending[names[j]]) { finished += 1; }
     }
     var pages = allKnown
-      ? received + " of " + expected + " pages"
+      ? received + " of " + expected + (expected === 1 ? " page" : " pages")
       : received + (received === 1 ? " page received" : " pages received");
     return "Fetching numbers from " + joinNames(names) + ": " + finished + " of " + names.length +
       (names.length === 1 ? " source done, " : " sources done, ") + pages;
@@ -674,13 +674,14 @@ html.agnes-presenting .pubstatus-badge {
     }
     if (!progressBar) {
       progressBar = el("div", "pubstatus-bar pubstatus-bar--valid");
+      progressBar.setAttribute("role", "status");
       stack.insertBefore(progressBar, collapsibleGroup);
     }
     progressBar.textContent = text;
     var phase = progress.phase === "computing" ? "computing" : "fetching";
     if (phase !== progressPhase) {
       progressPhase = phase;
-      announce(phase === "computing" ? "Computing numbers..." : "Fetching numbers");
+      announce(phase === "computing" ? "Computing numbers…" : "Fetching numbers");
     }
     resize();
   }
