@@ -534,7 +534,10 @@ own name (`list_issues`), not the prefixed name you call it by in chat
   sets `cursor_arg` itself on each next page; leave it out of `arguments`.
 - **Page paging** — `"paging": {"page_arg": "page", "per_page_arg":
   "perPage", "start": 1}` with `perPage` set in `arguments`; paging stops
-  on a short or empty page. Leave `page` out of `arguments`.
+  on a short or empty page. Leave `page` out of `arguments`. When the
+  answer carries the total row count (GitHub search: `total_count`), add
+  `"total_path": "total_count"` and Agnes asks for the later pages in
+  parallel; the numbers come back faster and stay the same.
 - `max_pages` is required with paging (instance default cap 10). Hitting it
   keeps the rows but marks the numbers incomplete, so size the page and the
   filter to fit: prefer a narrower query (open issues, one repository, last
@@ -575,7 +578,7 @@ A bundle with fetches is the object form of `queries.json`, sent whole as
    "rows_path": "items",
    "columns": [{"name": "number", "path": "number", "type": "BIGINT", "required": true},
                {"name": "author", "path": "user.login", "type": "VARCHAR"}],
-   "paging": {"page_arg": "page", "per_page_arg": "perPage", "start": 1},
+   "paging": {"page_arg": "page", "per_page_arg": "perPage", "start": 1, "total_path": "total_count"},
    "max_pages": 10, "incomplete_path": "incomplete_results", "missing_rows_are_empty": true,
    "dedupe_on": "number"}],
  "queries": [

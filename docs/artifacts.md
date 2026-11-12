@@ -1899,7 +1899,7 @@ the GitHub pull requests merged in the same period:
    "columns": [{"name": "number", "path": "number", "type": "BIGINT", "required": true},
                {"name": "author", "path": "user.login", "type": "VARCHAR"},
                {"name": "created_at", "path": "created_at", "type": "TIMESTAMP"}],
-   "paging": {"page_arg": "page", "per_page_arg": "perPage", "start": 1},
+   "paging": {"page_arg": "page", "per_page_arg": "perPage", "start": 1, "total_path": "total_count"},
    "max_pages": 10,
    "incomplete_path": "incomplete_results",
    "missing_rows_are_empty": true,
@@ -1914,7 +1914,8 @@ the GitHub pull requests merged in the same period:
 Linear answers `{"issues": [...], "hasNextPage": true, "cursor": "…"}`;
 GitHub answers `{"total_count": …, "incomplete_results": false, "items":
 [...]}` and leaves `items` out when nothing matches, hence
-`missing_rows_are_empty`. `source` is the MCP source's name in Agnes and `tool` the upstream
+`missing_rows_are_empty`; `total_count` lets Agnes ask for pages 2 to 7 of a
+673-row search at once instead of one after another. `source` is the MCP source's name in Agnes and `tool` the upstream
 tool's own name (not the `<source>_<tool>` name a chat sees).
 
 **The fetch contract.** Unknown keys are refused at every level.
@@ -1927,7 +1928,7 @@ tool's own name (not the `<source>_<tool>` name a chat sees).
 | `rows_path` | Required. Dotted path to the list of rows in the parsed answer (`issues`, `items`, `data.nodes`). `[]` is a valid empty result; a non-list fails `fetch_not_tabular`. |
 | `missing_rows_are_empty` | Optional, `true` or `false` (default `false`). When `true`, an answer whose last key of `rows_path` is absent or null is zero rows with the declared columns, for tools that drop the list when nothing matches. On such an empty answer an absent `incomplete_path` flag means complete and an absent `has_more_path` ends paging, keeping earlier pages; a flag that is present still applies. A missing parent object or a value that is not a list still fails `fetch_not_tabular`, but a renamed last key is read as zero rows: that is the trade-off of opting in. |
 | `columns` | Required, 1 to 64 `{name, path, type, required?}`. `type` is `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` or `JSON`. A missing path or an explicit null is NULL; a missing path on a `required` column fails `fetch_shape_changed`; a value that does not convert fails `fetch_type_error`. Only declared names become SQL identifiers; the table exists with these columns even with zero rows. |
-| `paging` | Optional. Cursor paging `{cursor_arg, next_cursor_path, has_more_path?}`: continue while `has_more_path` is true (or, without it, while the next cursor is non-empty); more announced without a cursor, or a repeated cursor, fails `fetch_paging_loop`. Page paging `{page_arg, per_page_arg, start?}`: `per_page_arg` names a positive integer in `arguments`, `start` defaults to 1, and paging stops on a page shorter than that size or empty. The paging argument itself is set by Agnes and must not be in `arguments`. |
+| `paging` | Optional. Cursor paging `{cursor_arg, next_cursor_path, has_more_path?}`: continue while `has_more_path` is true (or, without it, while the next cursor is non-empty); more announced without a cursor, or a repeated cursor, fails `fetch_paging_loop`. Page paging `{page_arg, per_page_arg, start?, total_path?}`: `per_page_arg` names a positive integer in `arguments`, `start` defaults to 1, and paging stops on a page shorter than that size or empty. The paging argument itself is set by Agnes and must not be in `arguments`. `total_path` is the dotted path to the total row count in the answer (GitHub search: `total_count`); when the first page is full, Agnes asks for the pages that count implies in parallel, at most `max_fetch_page_concurrency` at a time, and still keeps their rows in page order. It is only a hint: the first short or empty page in order ends the fetch and later pages are dropped, and when the implied pages are all full Agnes carries on page by page, so a stale count never cuts rows. A count that is present but not a non-negative whole number fails `fetch_shape_changed`; an absent one means page by page. It joins the manifest hash only when declared. |
 | `max_pages` | 1 to `max_fetch_pages`; required with paging, 1 without. Reaching it while more pages exist keeps the rows and marks the fetch incomplete (`page_cap`). |
 | `incomplete_path` | Optional dotted path to a true/false value the upstream sets when its answer is incomplete; true on any page marks the fetch incomplete (`upstream_incomplete`). |
 | `dedupe_on` | Optional declared column; keeps the first row per value of it (rows where it is NULL are all kept), applied before SQL. |
@@ -1942,12 +1943,24 @@ tool's own name (not the `<source>_<tool>` name a chat sees).
 | `max_fetch_bytes` | 5 MiB | per fetch, all its pages together |
 | `max_fetch_run_bytes` | 20 MiB | all fetches of one reader's run together |
 | `max_fetch_calls_per_day` | 20000 | per artifact, every page counted, all readers together, UTC day |
+| `max_fetch_page_concurrency` | 4 (1 to 10) | MCP tool calls one reader's run makes at once, across all its fetches and pages |
 
 Each page may be at most the smallest of `max_fetch_bytes`, what is left of
 it for this fetch, and what is left of `max_fetch_run_bytes` for this run; a
-larger page fails `response_too_large`. Because fetches run concurrently,
-pages already in flight can together pass the run remainder, and that fails
-`run_too_large`.
+larger page fails `response_too_large`. Because fetches and `total_path` pages
+run concurrently, pages already in flight can together pass what is left:
+over the fetch's share that fails `response_too_large`, over the run's
+`run_too_large`. Both totals are checked as each answer arrives, before its
+rows are kept.
+
+Within one run, calls to the same HTTP or SSE source for the same reader and
+the same credential share one connection instead of opening a new one per
+page: each call still has the connection to itself, and passes every check a
+single call does (grants, sign-in, argument policy, budget, size cap, PII
+masking, audit). When the reader's credential changes mid-run (a token
+refresh), the next call opens a new connection; a connection that fails
+fails that call, as before, and is not used again. Every connection closes
+when the run ends.
 
 The existing `query_timeout_s` is one deadline for the whole run (all pages,
 the SQL and the result); `viewer_query_concurrency_per_reader` bounds how
