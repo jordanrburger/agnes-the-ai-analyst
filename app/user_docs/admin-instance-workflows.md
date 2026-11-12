@@ -25,6 +25,14 @@ it runs as the Agnes identity, and admins operate it.
 - **When it stops.** It keeps running when the admin who activated it leaves.
   Revoking its job grant, unbinding the app from its service account, or
   deactivating the service account stops new runs.
+- **How a run waits for the job.** The step starts the job and waits until
+  the job run ends; the job's result is the step's result. A run needs a time
+  limit (`budget.minutes`): when it runs out, the job is stopped. Each run
+  starts the job at most once, also when the server restarts in the middle:
+  after a restart the run finds the job it started and keeps waiting for it.
+  If it cannot match the step to its job run any more, the step fails and the
+  workflow is paused, and admins are told.
+- **Test runs** never start the job.
 
 ## Set one up (technical)
 
@@ -39,6 +47,7 @@ it runs as the Agnes identity, and admins operate it.
      schedule: every 15m
    budget:
      usd: 1
+     minutes: 9
    do:
      - sync:
          call: app.run_job
