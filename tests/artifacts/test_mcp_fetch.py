@@ -267,6 +267,50 @@ def test_an_empty_list_is_zero_rows_with_the_declared_schema():
     assert result.columns == (("id", "BIGINT"), ("login", "VARCHAR"))
 
 
+@pytest.mark.parametrize(
+    ("answer", "missing_rows_are_empty", "outcome"),
+    [
+        ({"total_count": 0, "incomplete_results": False}, True, "ok"),
+        ({"total_count": 0, "items": None}, True, "ok"),
+        ({"total_count": 0, "incomplete_results": False}, False, "fetch_not_tabular"),
+        ({"total_count": 0, "items": None}, False, "fetch_not_tabular"),
+        ({"items": {"id": 1}}, True, "fetch_not_tabular"),
+        ({"items": "none"}, True, "fetch_not_tabular"),
+        ({"items": {"id": 1}}, False, "fetch_not_tabular"),
+    ],
+)
+def test_missing_rows_are_zero_rows_only_when_the_fetch_says_so(answer, missing_rows_are_empty, outcome):
+    fetch = _fetch(missing_rows_are_empty=missing_rows_are_empty)
+    result = _run([fetch], Upstream(_ok(answer))).fetches["issues"]
+    if outcome == "ok":
+        assert (result.kind, result.rows, result.complete) == ("ok", (), True)
+        assert result.columns == (("id", "BIGINT"), ("login", "VARCHAR"))
+    else:
+        assert (result.kind, result.reason) == ("invalid", outcome)
+
+
+def test_missing_rows_under_a_missing_parent_still_fail_when_the_fetch_allows_empty():
+    fetch = _fetch(rows_path="data.items", missing_rows_are_empty=True)
+    result = _run([fetch], Upstream(_ok({"result": {"items": []}}))).fetches["issues"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_not_tabular")
+    nested = _run([fetch], Upstream(_ok({"data": {"total": 0}}))).fetches["issues"]
+    assert (nested.kind, nested.rows) == ("ok", ())
+
+
+def test_an_empty_search_page_ends_page_paging_and_keeps_the_upstream_incomplete_flag():
+    fetch = _fetch(
+        arguments={"q": "repo:x", "perPage": 2},
+        paging={"page_arg": "page", "per_page_arg": "perPage", "start": 1},
+        max_pages=5,
+        incomplete_path="incomplete_results",
+        missing_rows_are_empty=True,
+    )
+    upstream = Upstream(_ok({"total_count": 0, "incomplete_results": True}))
+    result = _run([fetch], upstream).fetches["issues"]
+    assert (result.kind, result.rows, result.complete, result.reason) == ("ok", (), False, "upstream_incomplete")
+    assert len(upstream.calls) == 1
+
+
 def test_a_non_list_at_rows_path_is_not_tabular():
     result = _run([_fetch()], Upstream(_ok({"items": {"id": 1}}))).fetches["issues"]
     assert (result.kind, result.reason) == ("invalid", "fetch_not_tabular")
@@ -412,6 +456,8 @@ def test_the_digest_covers_the_resolved_arguments_and_the_extraction():
         _fetch(arguments={"since": "2026-02-26"}, rows_path="x"), RUN_DATE
     )
     assert fetch_digest(base, RUN_DATE) != fetch_digest({**base, "columns": COLUMNS[:1]}, RUN_DATE)
+    assert fetch_digest(base, RUN_DATE) == fetch_digest({**base, "missing_rows_are_empty": False}, RUN_DATE)
+    assert fetch_digest(base, RUN_DATE) != fetch_digest({**base, "missing_rows_are_empty": True}, RUN_DATE)
 
 
 def test_the_daily_budget_counter_is_atomic_and_per_artifact(pg_engine):

@@ -1877,6 +1877,7 @@ the GitHub pull requests merged in the same period:
    "paging": {"page_arg": "page", "per_page_arg": "perPage", "start": 1},
    "max_pages": 10,
    "incomplete_path": "incomplete_results",
+   "missing_rows_are_empty": true,
    "dedupe_on": "number"}],
  "queries": [
   {"name": "issues_by_status", "over": "fetches",
@@ -1887,7 +1888,8 @@ the GitHub pull requests merged in the same period:
 
 Linear answers `{"issues": [...], "hasNextPage": true, "cursor": "…"}`;
 GitHub answers `{"total_count": …, "incomplete_results": false, "items":
-[...]}`. `source` is the MCP source's name in Agnes and `tool` the upstream
+[...]}` and leaves `items` out when nothing matches, hence
+`missing_rows_are_empty`. `source` is the MCP source's name in Agnes and `tool` the upstream
 tool's own name (not the `<source>_<tool>` name a chat sees).
 
 **The fetch contract.** Unknown keys are refused at every level.
@@ -1898,6 +1900,7 @@ tool's own name (not the `<source>_<tool>` name a chat sees).
 | `source`, `tool` | The MCP source name and the upstream tool name; together the `"<source>/<tool>"` an admin lists. |
 | `arguments` | A JSON object (at most 16 KiB, 16 levels). A value may be `{"$relative_date": "today"}`, `{"$relative_date": {"days_ago": N}}` (N 0 to 36500; `"format": "datetime"` gives `YYYY-MM-DDT00:00:00Z`, the default `YYYY-MM-DD`), or `{"$concat": [<string or $relative_date>, …]}` (1 to 16 parts, at most 2000 characters). Dates are UTC and resolved once per run. Any other `$` key is refused; the literal string `"today"` stays a string. |
 | `rows_path` | Required. Dotted path to the list of rows in the parsed answer (`issues`, `items`, `data.nodes`). `[]` is a valid empty result; a non-list fails `fetch_not_tabular`. |
+| `missing_rows_are_empty` | Optional, `true` or `false` (default `false`). When `true`, an answer whose last key of `rows_path` is absent or null is zero rows with the declared columns, for tools that drop the list when nothing matches. A missing parent object or a value that is not a list still fails `fetch_not_tabular`, so a renamed key is not read as zero. |
 | `columns` | Required, 1 to 64 `{name, path, type, required?}`. `type` is `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` or `JSON`. A missing path or an explicit null is NULL; a missing path on a `required` column fails `fetch_shape_changed`; a value that does not convert fails `fetch_type_error`. Only declared names become SQL identifiers; the table exists with these columns even with zero rows. |
 | `paging` | Optional. Cursor paging `{cursor_arg, next_cursor_path, has_more_path?}`: continue while `has_more_path` is true (or, without it, while the next cursor is non-empty); more announced without a cursor, or a repeated cursor, fails `fetch_paging_loop`. Page paging `{page_arg, per_page_arg, start?}`: `per_page_arg` names a positive integer in `arguments`, `start` defaults to 1, and paging stops on a page shorter than that size or empty. The paging argument itself is set by Agnes and must not be in `arguments`. |
 | `max_pages` | 1 to `max_fetch_pages`; required with paging, 1 without. Reaching it while more pages exist keeps the rows and marks the fetch incomplete (`page_cap`). |
@@ -2005,7 +2008,7 @@ Failures during a run surface as the result's `last_error` and
 (`sql_timeout`, `sql_resource_limit`, `sql_output_too_large`,
 `sql_isolation_unavailable`). The `artifact_data` answer lists the
 manifest's `fetches` (name, source, tool, rows_path, columns, paging,
-max_pages) while the switch is on; the Data panel shows the same list.
+max_pages, and `missing_rows_are_empty` when set) while the switch is on; the Data panel shows the same list.
 
 ### Ownership: handing over a deactivated person's artifacts
 

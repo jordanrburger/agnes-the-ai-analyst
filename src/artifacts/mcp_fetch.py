@@ -222,6 +222,8 @@ def fetch_digest(fetch: dict[str, Any], run_date: date, limits: FetchLimits | No
         effective_max_pages(fetch, limits or FetchLimits()),
         fetch.get("dedupe_on"),
     ]
+    if fetch.get("missing_rows_are_empty") is True:
+        material.append(["missing_rows_are_empty", True])
     return hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
 
 
@@ -243,6 +245,17 @@ def _at(value: Any, path: str) -> Any:
             return _MISSING
         current = current[part]
     return current
+
+
+def _page_rows(spec: _Spec, data: Any) -> Any:
+    rows = _at(data, spec.rows_path)
+    if not spec.missing_rows_are_empty or isinstance(rows, list):
+        return rows
+    head, _, leaf = spec.rows_path.rpartition(".")
+    parent = _at(data, head) if head else data
+    if isinstance(parent, dict) and parent.get(leaf) is None:
+        return []
+    return rows
 
 
 def _has_binary(value: Any) -> bool:
@@ -345,6 +358,7 @@ class _Spec:
     incomplete_path: str | None
     max_pages: int
     dedupe_index: int | None
+    missing_rows_are_empty: bool = False
 
 
 def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
@@ -410,6 +424,7 @@ def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
         incomplete_path=incomplete_path if isinstance(incomplete_path, str) and incomplete_path else None,
         max_pages=1 if paging is None else min(max_pages, limits.max_pages),
         dedupe_index=dedupe_index,
+        missing_rows_are_empty=fetch.get("missing_rows_are_empty") is True,
     )
 
 
@@ -742,7 +757,7 @@ async def _fetch_one(
                 )
                 pages += 1
                 fetch_bytes += size
-                page_rows = _at(data, spec.rows_path)
+                page_rows = _page_rows(spec, data)
                 if not isinstance(page_rows, list):
                     raise FetchSpecError(
                         "fetch_not_tabular", f"fetch {spec.name}: {spec.rows_path!r} is not a list in the answer"

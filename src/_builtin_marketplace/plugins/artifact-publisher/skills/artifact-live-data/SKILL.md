@@ -509,6 +509,10 @@ that answer pick:
   `{"issues": [...], "hasNextPage": true, "cursor": "…"}`, `items` in
   GitHub's `{"total_count": …, "incomplete_results": false, "items":
   [...]}`). Required; it must point at a list.
+- `missing_rows_are_empty: true` — only when the tool leaves the list out
+  (or sends null) on an empty answer, as GitHub search does with `items`;
+  then no match is zero rows instead of `fetch_not_tabular`. Leave it out
+  for tools that always send the list, so a renamed key still fails.
 - `columns` — only what the page shows: `{name, path, type, required?}`
   where `path` is a dotted path inside one row (`user.login`) and `type` is
   `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` or `JSON`.
@@ -571,7 +575,8 @@ A bundle with fetches is the object form of `queries.json`, sent whole as
    "columns": [{"name": "number", "path": "number", "type": "BIGINT", "required": true},
                {"name": "author", "path": "user.login", "type": "VARCHAR"}],
    "paging": {"page_arg": "page", "per_page_arg": "perPage", "start": 1},
-   "max_pages": 10, "incomplete_path": "incomplete_results", "dedupe_on": "number"}],
+   "max_pages": 10, "incomplete_path": "incomplete_results", "missing_rows_are_empty": true,
+   "dedupe_on": "number"}],
  "queries": [
   {"name": "issues_by_status", "over": "fetches",
    "sql": "SELECT status_type, count(*) AS issues FROM issues GROUP BY status_type ORDER BY issues DESC"},
@@ -654,7 +659,7 @@ document.addEventListener("DOMContentLoaded", () => {
 ### 5. Verify
 
 `artifact_data(id)` lists the `fetches` Agnes stored (name, source, tool,
-rows_path, columns, paging, max_pages); the Data panel shows the same.
+rows_path, columns, paging, max_pages, missing_rows_are_empty); the Data panel shows the same.
 Then open the report yourself as a signed-in reader: you need your own
 connection to each source. Check the panels, the note under each, and
 `Agnes.freshness().refusals` in the console. If a fetch fails, its query's

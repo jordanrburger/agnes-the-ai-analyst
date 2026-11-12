@@ -709,6 +709,7 @@ class ArtifactDataFetch(_Out):
     columns: list[dict[str, Any]]
     paging: dict[str, Any] | None = None
     max_pages: int
+    missing_rows_are_empty: bool = False
 
 
 class ArtifactVerification(_Out):
