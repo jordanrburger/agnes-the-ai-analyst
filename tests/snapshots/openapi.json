@@ -4188,6 +4188,29 @@
             "title": "Tables",
             "type": "integer"
           },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          },
+          "trashed_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed By Email"
+          },
           "usage_tracking": {
             "default": false,
             "title": "Usage Tracking",
@@ -15478,6 +15501,47 @@
         "title": "ArtifactErrorConnection",
         "type": "object"
       },
+      "ArtifactErrorDetail": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ],
+        "title": "ArtifactErrorDetail",
+        "type": "object"
+      },
+      "ArtifactErrorResponse": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/ArtifactErrorDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "ArtifactErrorResponse",
+        "type": "object"
+      },
       "ArtifactFacetAgent": {
         "properties": {
           "agent_id": {
@@ -26441,6 +26505,72 @@
           "cancelled"
         ],
         "title": "CancelResponse",
+        "type": "object"
+      },
+      "CancelSyncRequest": {
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "title": "CancelSyncRequest",
+        "type": "object"
+      },
+      "CancelSyncResponse": {
+        "properties": {
+          "cancelled": {
+            "items": {
+              "$ref": "#/components/schemas/CancelledSyncJob"
+            },
+            "title": "Cancelled",
+            "type": "array"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "const": "cancelled",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "cancelled",
+          "message"
+        ],
+        "title": "CancelSyncResponse",
+        "type": "object"
+      },
+      "CancelledSyncJob": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "was": {
+            "enum": [
+              "queued",
+              "running"
+            ],
+            "title": "Was",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "was"
+        ],
+        "title": "CancelledSyncJob",
         "type": "object"
       },
       "CantAnswerReportBody": {
@@ -40671,12 +40801,14 @@
           "refresh_min_interval_s": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
                 "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "Minimum seconds between refreshes. Must be at least the instance floor `artifacts.limits.min_refresh_interval_s` (60 by default); a lower value answers 400 `invalid_content`.",
             "title": "Refresh Min Interval S"
           },
           "remote_allowed": {
@@ -41869,7 +42001,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -43848,6 +43980,18 @@
             "title": "State Label",
             "type": "string"
           },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -45155,6 +45299,18 @@
             "title": "State Label",
             "type": "string"
           },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -45617,6 +45773,18 @@
           "state_label": {
             "title": "State Label",
             "type": "string"
+          },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
           },
           "updated_at": {
             "anyOf": [
@@ -46113,6 +46281,70 @@
           "status"
         ],
         "title": "DataAppTestResultOut",
+        "type": "object"
+      },
+      "DataAppTrashCleanupOut": {
+        "description": "Body of `POST /api/data-apps/purge-trash`.",
+        "properties": {
+          "deleted": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Deleted",
+            "type": "array"
+          },
+          "failed": {
+            "default": [],
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "skipped",
+          "retention_days"
+        ],
+        "title": "DataAppTrashCleanupOut",
+        "type": "object"
+      },
+      "DataAppTrashOut": {
+        "description": "Body of `POST /api/data-apps/{slug}/trash` and `POST /api/data-apps/{slug}/restore`.",
+        "properties": {
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "title": "DataAppTrashOut",
         "type": "object"
       },
       "DataAppUsageDay": {
@@ -47295,12 +47527,14 @@
           "refresh_min_interval_s": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
                 "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "Minimum seconds between refreshes. Must be at least the instance floor `artifacts.limits.min_refresh_interval_s` (60 by default); a lower value answers 400 `invalid_content`.",
             "title": "Refresh Min Interval S"
           },
           "remote_allowed": {
@@ -61596,6 +61830,24 @@
               }
             ],
             "title": "Slugs"
+          },
+          "trash": {
+            "default": false,
+            "title": "Trash",
+            "type": "boolean"
+          },
+          "trash_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trash Days"
           }
         },
         "title": "GcRequest",
@@ -73019,6 +73271,11 @@
           "skipped": {
             "default": 0,
             "title": "Skipped",
+            "type": "integer"
+          },
+          "slug_conflicts": {
+            "default": 0,
+            "title": "Slug Conflicts",
             "type": "integer"
           },
           "updated": {
@@ -101140,7 +101397,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -101153,7 +101410,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -101165,8 +101422,8 @@
           "max_history_days": {
             "anyOf": [
               {
-                "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "maximum": 36500.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -126608,6 +126865,11 @@
       "SyncStatusResponse": {
         "description": "Whether a sync is currently in flight on this app process.",
         "properties": {
+          "cancel_enabled": {
+            "default": false,
+            "title": "Cancel Enabled",
+            "type": "boolean"
+          },
           "locked": {
             "title": "Locked",
             "type": "boolean"
@@ -135787,7 +136049,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -135800,7 +136062,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -135812,8 +136074,8 @@
           "max_history_days": {
             "anyOf": [
               {
-                "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "maximum": 36500.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -136156,7 +136418,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -145065,7 +145327,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "2026.45.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -193752,6 +194014,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactErrorResponse"
+                }
+              }
+            },
+            "description": "`invalid_content`: a setting is out of range, for example `refresh_min_interval_s` below the instance floor `artifacts.limits.min_refresh_interval_s`."
+          },
           "401": {
             "description": "Not authenticated"
           },
@@ -206689,6 +206961,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "trashed",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Trashed",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -206914,6 +207196,61 @@
         ]
       }
     },
+    "/api/data-apps/purge-trash": {
+      "post": {
+        "operationId": "purge_trashed_data_apps_api_data_apps_purge_trash_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppTrashCleanupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Purge Trashed Data Apps",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/reap-idle": {
       "post": {
         "description": "Admin-only idle sweep (called by the scheduler, whose synthetic user\nis Admin). `idle_timeout_s` is per-app, so each `running` row is\ncompared, in Python, against its *own* configured threshold rather than\none shared value \u2014 a single `repo.list(state=\"running\", ...)` scan\n(`list_idle` stays on the repo for callers that want SQL-side filtering\nagainst one shared threshold \u2014 e.g. any future admin/ops tooling \u2014 and\nremains contract-tested, but reap-idle itself no longer calls it per row).\n\nA runner failure on one app is recorded (state -> \"error\",\nstate_detail carries the runner's message) and does not abort the rest\nof the sweep \u2014 one dead container must not wedge every other reap.\n\nAlso checks `deploying` rows stuck longer than `_DEPLOY_STALE_TIMEOUT_S`\n(a wake or operator-deploy that never finished \u2014 e.g. the ingress\nproxy's backgrounded `_spawn_wake` task died without anything left to\nobserve it, or a `POST .../deploy` request process crashed mid-flight)\nagainst the runner before declaring the app dead: if the runner reports\nthe container is actually up and ready, the row is recovered to\n`running` (reported as `recovered`) rather than errored out from under\na deploy that in fact succeeded; only when the runner says otherwise\n(or can't be reached) is the row flipped to `error` (reported as\n`timed_out`).",
@@ -207089,7 +207426,7 @@
     },
     "/api/data-apps/{slug}": {
       "delete": {
-        "description": "Runner stop + service-token revoke + git repo, sharing and registry row delete for a hosted app.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the\n``(data_app, <slug>)`` grants are removed, so an app created later under\nthe same slug starts with an empty repository and is shared with nobody.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene.\n\nA linked app (``repo_mode='linked'``) only loses its registry row and its\ncollaborators: Agnes hosts nothing for it, and its ``(data_app, <slug>)``\ngrants (the groups that can open it) are kept, so a lister sync that\nlists it again under the same slug shares it with the same groups; a\nlinked app created again under the slug through ``POST /api/data-apps``\ndrops them and starts shared with nobody.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.\n\n``delete_tables=false`` keeps the app-owned tables: their data and\ndeclarations stay in the catalog as orphans an admin can still read and\npurge, so deleting the app does not delete what it collected.",
+        "description": "Runner stop + service-token revoke + git repo, sharing and registry row delete for a hosted app.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the\n``(data_app, <slug>)`` grants are removed, so an app created later under\nthe same slug starts with an empty repository and is shared with nobody.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene.\n\nA linked app (``repo_mode='linked'``) only loses its registry row and its\ncollaborators: Agnes hosts nothing for it, and its ``(data_app, <slug>)``\ngrants (the groups that can open it) are kept, so a lister sync that\nlists it again under the same slug shares it with the same groups; a\nlinked app created again under the slug through ``POST /api/data-apps``\ndrops them and starts shared with nobody.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.\n\nWithout ``delete_tables`` the app-owned tables are kept while the\n``data_app_trash`` switch is on (their data and declarations stay in the\ncatalog as orphans an admin can still read and purge) and deleted with the\napp while it is off. ``delete_tables=true`` or ``false`` decides either way.",
         "operationId": "delete_data_app_api_data_apps__slug__delete",
         "parameters": [
           {
@@ -207106,9 +207443,15 @@
             "name": "delete_tables",
             "required": false,
             "schema": {
-              "default": true,
-              "title": "Delete Tables",
-              "type": "boolean"
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Delete Tables"
             }
           },
           {
@@ -209637,6 +209980,70 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/restore": {
+      "post": {
+        "operationId": "restore_data_app_api_data_apps__slug__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppTrashOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Data App",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/secrets": {
       "get": {
         "description": "Names of the secrets stored for an app, never their values \u2014 owner, Admin or collaborator.",
@@ -210344,6 +210751,70 @@
           }
         },
         "summary": "Append Data App Table Rows",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/trash": {
+      "post": {
+        "operationId": "trash_data_app_api_data_apps__slug__trash_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppTrashOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trash Data App",
         "tags": [
           "data-apps"
         ]
@@ -239214,6 +239685,78 @@
         "summary": "Receive Support Changes",
         "tags": [
           "support"
+        ]
+      }
+    },
+    "/api/sync/cancel": {
+      "post": {
+        "operationId": "cancel_sync_api_sync_cancel_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CancelSyncRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelSyncResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Sync",
+        "tags": [
+          "sync"
         ]
       }
     },
