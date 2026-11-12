@@ -895,6 +895,9 @@ def filter_due_tables(
         if wait_gate and disk_guard.wait_pending(fetched_state, now):
             logger.info("Table %s skipped: waiting for disk, retry not due yet", table_id)
             continue
+        if wait_gate and disk_guard.is_waiting(fetched_state):
+            out.append(tc)
+            continue
         schedule = tc.get("sync_schedule")
         if not schedule:
             out.append(tc)

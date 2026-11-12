@@ -220,3 +220,26 @@ def test_wait_timer_holds_a_table_back_only_while_the_switch_is_on(monkeypatch):
     rows["orders"]["status"] = "skipped"
     monkeypatch.setattr(disk_guard, "enabled", lambda: False)
     assert filter_due_tables([table], State(), now=NOW) == [table]
+
+
+def test_a_waiting_table_past_its_deadline_is_due_whatever_its_schedule_says(monkeypatch):
+    table = {"id": "orders", "name": "orders", "sync_schedule": "daily 03:00"}
+    rows = {
+        "orders": {
+            "table_id": "orders",
+            "status": "skipped",
+            "error": "waiting_for_disk: 1.0 GiB free, floor 2.0 GiB",
+            "last_sync": NOW - timedelta(hours=1),
+            "wait_until": NOW - timedelta(minutes=1),
+        }
+    }
+
+    class State:
+        def get_table_state(self, table_id):
+            return rows.get(table_id)
+
+    monkeypatch.setattr(disk_guard, "enabled", lambda: True)
+    assert filter_due_tables([table], State(), now=NOW) == [table]
+
+    rows["orders"]["status"] = "ok"
+    assert filter_due_tables([table], State(), now=NOW) == []

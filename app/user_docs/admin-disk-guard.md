@@ -17,8 +17,7 @@ Before a Keboola table sync or a materialized sync starts, {{ brand }} compares
 the free space on the data disk with the floor (and does the same for the
 scratch disk when it is a separate one). When there is less free space than the
 floor, the tables of that run wait: they keep the data they have, other sources
-still sync, and the table shows as waiting for disk with the time of its next
-try. Each further try that still finds too little space waits longer, following
+still sync, and the table shows as skipped with the reason waiting for disk. Each further try that still finds too little space waits longer, following
 the waits below, and never longer than the longest wait. Starting a sync of a
 table by hand skips the waiting time but not the check. If the disk cannot be
 read, the sync runs as it did before. The check compares free space with the

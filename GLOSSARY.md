@@ -2061,7 +2061,7 @@ The least free space the data disk must keep, as a size and as a share of the di
 _Avoid_: Disk quota (a quota limits what one user or table may use), low-disk threshold, watermark
 
 **Waiting for disk**:
-The state of a table whose sync was held back because the data disk is below the Disk floor. It is not a failure: the table keeps its last good data, retries on its own and shows when it will next try, and no single wait is longer than an admin allows.
+The state of a table whose sync was held back because the data disk is below the Disk floor. It is not a failure: the table keeps its last good data, retries on its own, and no single wait is longer than an admin allows.
 _Avoid_: Disk full (the disk need not be full), disk error, blocked, paused
 
 ## Agnes Features

@@ -649,7 +649,8 @@ def _run_materialized_pass(
         # useful — e.g. before its `query_mode`/`source_query` were fixed)
         # would silently skip every re-sync attempt within the schedule
         # window, no matter how many times an operator retriggered it.
-        if not explicitly_targeted and not is_table_due(schedule, last_iso):
+        waiting_row = disk_guard_on and disk_guard.is_waiting(state_row)
+        if not explicitly_targeted and not waiting_row and not is_table_due(schedule, last_iso):
             summary["skipped"].append({"table": ref_name, "reason": "due_check"})
             continue
 
@@ -712,7 +713,7 @@ def _run_materialized_pass(
                 # purpose — THIS is where "did it change" is decided for a
                 # materialized row. A targeted trigger bypasses it, as it
                 # bypasses `_drop_unchanged_keboola_rows`.
-                if not explicitly_targeted:
+                if not explicitly_targeted and not waiting_row:
                     unchanged = kb_change_check.unchanged(row, state_row, keboola_access, keboola_urls.get(conn_id))
                     if unchanged is not None:
                         summary["skipped"].append({"table": ref_name, "reason": "unchanged_upstream"})
@@ -1439,9 +1440,11 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
             return []
 
         failed_names: set[str] = set()
+        disk_guard_on = disk_guard.enabled()
         for tc in candidates:
             state = fetch_sync_state_row_for_registry_row(tc, state_repo.get_table_state)
-            if state and state.get("status") == "error" and tc.get("name"):
+            held_for_disk = disk_guard_on and disk_guard.is_waiting(state)
+            if state and (state.get("status") == "error" or held_for_disk) and tc.get("name"):
                 failed_names.add(tc["name"])
 
         skipped: list[dict] = []
