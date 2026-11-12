@@ -41,6 +41,11 @@
       ]
     },
     {
+      "name": "migration chain",
+      "paths": ["migrations/**"],
+      "tests": ["tests/db_pg/test_alembic_roundtrip.py"]
+    },
+    {
       "name": "postgres test tree",
       "paths": ["tests/db_pg/**"],
       "tests": [
@@ -236,9 +241,7 @@
     "tests": "tests/db_pg/",
     "magnets": [
       "src/db.py",
-      "src/db_pg.py",
-      "src/repositories/__init__.py",
-      "app/main.py"
+      "src/db_pg.py"
     ]
   },
   "pure_calls": [
@@ -260,6 +263,7 @@
       "op\\.execute\\((?!\\s*(?:sa\\.text\\(\\s*)?[rbuf]*[\"'])",
       "op\\.bulk_insert\\("
     ],
+    "wide_table_files": 40,
     "ignore": ["alembic_version"],
     "skip_sources": ["src/repositories/__init__.py"]
   },
