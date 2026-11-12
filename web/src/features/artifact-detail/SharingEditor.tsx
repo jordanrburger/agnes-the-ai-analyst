@@ -17,6 +17,7 @@ import type { UseArtifactSharing } from './useArtifactSharing'
 import { useChoiceOrientation } from './useChoiceOrientation'
 import { SharingSummary } from './SharingSummary'
 import { AccessEndField, endedAccess } from './AccessEndField'
+import { FOREIGN_END_REASON } from './sharing'
 
 const ROLES = [
   { value: 'read', label: 'Reader', hint: 'Opens and reads the artifact' },
@@ -274,7 +275,7 @@ export function SharingEditor({
                   ? 'Role will be removed after saving. The broader audience still gives access.'
                   : 'Role will be removed after saving. Access through another group may remain.'
                 : grant.foreign
-                  ? 'Shared by an administrator or a previous owner. You can lower this role or remove it.'
+                  ? 'Shared by an administrator or a previous owner. You can lower this role, end its access earlier or remove it.'
                   : grant.locked && grant.kind === 'person'
                     ? 'An access end date cannot be set: this account cannot be resolved.'
                     : undefined
@@ -301,6 +302,8 @@ export function SharingEditor({
                       disabled={disabled}
                       disabledReason={endDisabledReason}
                       problem={sharing.endProblems[grant.isEveryone ? 'everyone' : grant.key]}
+                      latest={sharing.endLimit(grant)}
+                      latestReason={FOREIGN_END_REASON}
                       onChange={(endsAt) =>
                         sharing.setEnds(grant.isEveryone ? 'everyone' : grant.key, endsAt)
                       }

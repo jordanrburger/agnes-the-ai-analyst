@@ -9,7 +9,7 @@ import {
   type ShareTarget,
 } from './api'
 import type { Reach } from './access'
-import { sameEnd } from './accessEnds'
+import { extendsEnd } from './accessEnds'
 import {
   SharingConflict,
   SharingSaveFailure,
@@ -20,7 +20,8 @@ import {
   sharingDirty,
   sharingDraft,
   sharingSummary,
-  endSummary,
+  foreignEndLimit,
+  grantChanges,
   type PasswordMode,
   type SharingDraft,
   type SharingRole,
@@ -174,14 +175,24 @@ export function useArtifactSharing({
       grants: value.grants.map((g) => (g.key === key ? { ...g, removed: false } : g)),
     }))
   const setEnds = (key: string, endsAt: string | null) =>
-    edit((value) => ({
-      ...value,
-      ...(key === 'public' ? { publicEndsAt: endsAt } : {}),
-      ...(key === 'everyone' ? { everyoneEndsAt: endsAt } : {}),
-      grants: value.grants.map((g) =>
-        g.key === key && !g.removed && !g.locked && !g.isEveryone ? { ...g, endsAt } : g,
-      ),
-    }))
+    edit((value) => {
+      const held = baseline ? sharingDraft(baseline) : saved
+      const grant =
+        key !== 'everyone'
+          ? value.grants.find((g) => g.key === key)
+          : value.audience === 'everyone'
+            ? undefined
+            : value.grants.find((g) => g.isEveryone && !g.removed)
+      if (grant && extendsEnd(foreignEndLimit(held, grant), endsAt)) return value
+      return {
+        ...value,
+        ...(key === 'public' ? { publicEndsAt: endsAt } : {}),
+        ...(key === 'everyone' ? { everyoneEndsAt: endsAt } : {}),
+        grants: value.grants.map((g) =>
+          g.key === key && !g.removed && !g.locked && !g.isEveryone ? { ...g, endsAt } : g,
+        ),
+      }
+    })
   const setAudience = (audience: Reach) =>
     edit((value) =>
       audience === 'public' && !context?.public_links ? value : { ...value, audience },
@@ -288,6 +299,8 @@ export function useArtifactSharing({
       )
     },
     setEnds,
+    endLimit: (grant: SharingDraft['grants'][number]): string | undefined =>
+      foreignEndLimit(baseline ? sharingDraft(baseline) : saved, grant),
     endProblems,
     setAudience,
     setPasswordMode,
@@ -300,25 +313,7 @@ export function useArtifactSharing({
       ? [
           audienceSummary(draft),
           ...(saved?.audience === draft.audience ? ['Audience unchanged'] : []),
-          ...draft.grants
-            .filter(
-              (g) =>
-                !g.removed &&
-                !saved?.grants.some(
-                  (held) =>
-                    held.key === g.key &&
-                    held.level === g.level &&
-                    (g.isEveryone
-                      ? sameEnd(saved?.everyoneEndsAt, draft.everyoneEndsAt)
-                      : sameEnd(held.endsAt, g.endsAt)),
-                ),
-            )
-            .map((g) => {
-              const role =
-                g.level === 'manage' ? 'Editor' : g.level === 'contribute' ? 'Commenter' : 'Reader'
-              const ends = g.isEveryone ? draft.everyoneEndsAt : g.endsAt
-              return `${g.name}: ${role}${ends ? ` · ${endSummary(ends)}` : ''}`
-            }),
+          ...grantChanges(saved, draft),
           ...(draft.audience === 'public' && draft.passwordMode !== 'keep'
             ? [
                 draft.passwordMode === 'remove'

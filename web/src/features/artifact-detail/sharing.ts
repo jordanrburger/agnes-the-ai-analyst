@@ -7,6 +7,7 @@ import {
   endErrorMessage,
   endText,
   endedText,
+  extendsEnd,
   sameEnd,
   type EndChange,
 } from './accessEnds'
@@ -115,6 +116,18 @@ export const grantsKey = (draft: SharingDraft): string =>
       ])
       .sort((a, b) => a[0].localeCompare(b[0])),
   )
+export const FOREIGN_END_REASON =
+  'Only a group you can share with can get a later end date or no end date.'
+export const grantEnd = (draft: SharingDraft, grant: SharingGrant): string | null | undefined =>
+  grant.isEveryone ? draft.everyoneEndsAt : grant.endsAt
+export function foreignEndLimit(
+  saved: SharingDraft | null | undefined,
+  grant: SharingGrant,
+): string | undefined {
+  if (!grant.foreign || !saved) return undefined
+  const held = saved.grants.find((g) => g.key === grant.key)
+  return (held && grantEnd(saved, held)) || undefined
+}
 export const hasEveryoneGrant = (draft: SharingDraft): boolean =>
   draft.grants.some((g) => g.isEveryone && !g.removed)
 const publicEndChange = (draft: SharingDraft, saved: SharingDraft): EndChange =>
@@ -132,6 +145,26 @@ export const sharingDirty = (draft: SharingDraft, saved: SharingDraft): boolean 
 export function endSummary(instant: string | null | undefined): string {
   if (!instant) return ''
   return Date.parse(instant) <= Date.now() ? endedText(instant) : `Access ends ${endText(instant)}`
+}
+const ROLE_WORD: Record<SharingRole, string> = {
+  read: 'Reader',
+  contribute: 'Commenter',
+  manage: 'Editor',
+}
+export function grantChanges(
+  saved: SharingDraft | null | undefined,
+  draft: SharingDraft,
+): string[] {
+  return draft.grants
+    .filter((g) => !g.removed)
+    .flatMap((g) => {
+      const held = saved?.grants.find((item) => item.key === g.key)
+      const was = held && saved ? grantEnd(saved, held) : undefined
+      const ends = grantEnd(draft, g)
+      if (held && held.level === g.level && sameEnd(was, ends)) return []
+      const end = ends ? ` · ${endSummary(ends)}` : was ? ' · No end date' : ''
+      return [`${g.name}: ${ROLE_WORD[g.level]}${end}`]
+    })
 }
 export function sharingSummary(draft: SharingDraft, brand = 'this instance'): string {
   const broad = draft.grants.some((g) => !g.removed && g.isEveryone)
@@ -242,6 +275,13 @@ export async function saveSharing(
       throw new Error('A locked grant must be preserved.')
     if (held.foreign && wanted && roleRank(wanted.level) > roleRank(held.level))
       throw new Error('Only an admin can raise this group’s role.')
+    if (
+      held.foreign &&
+      wanted &&
+      !(held.isEveryone && draft.audience === 'everyone') &&
+      extendsEnd(grantEnd(previous, held), grantEnd(draft, wanted))
+    )
+      throw new Error(FOREIGN_END_REASON)
   }
   const grantsChanged = grantsKey(previous) !== grantsKey(draft)
   const personEnds = new Map<string, EndChange>()

@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { dayOfEnd, endChange, endFromDay, isLocalMidnight } from './accessEnds'
+import { formatExact } from '../../patterns/timeFormat'
+import {
+  dayOfEnd,
+  endChange,
+  endFromDay,
+  endedText,
+  extendsEnd,
+  isLocalMidnight,
+  lastDayBefore,
+} from './accessEnds'
 
 let saved: string | undefined
 beforeEach(() => {
@@ -54,5 +63,38 @@ describe('what a save sends for an end', () => {
       '2027-02-01T00:00:00+01:00',
     )
     expect(endChange('2027-01-01T00:00:00+01:00', null)).toBeNull()
+  })
+})
+
+describe('how an ended access reads', () => {
+  it('names the time to the minute and the zone, also for an end at midnight', () => {
+    const midnight = endFromDay(new Date(2020, 0, 14))
+    const text = endedText(midnight)
+    expect(text).toBe(`Ended on ${formatExact(new Date(Date.parse(midnight) - 60_000))}`)
+    expect(text).toMatch(/\d:\d{2}/)
+    expect(endedText('2020-01-14T10:30:00Z')).toBe(
+      `Ended on ${formatExact('2020-01-14T10:30:00Z')}`,
+    )
+  })
+})
+
+describe('a foreign group end', () => {
+  it('counts a later or removed end as extending and an earlier one as not', () => {
+    const held = '2099-06-01T00:00:00+02:00'
+    expect(extendsEnd(held, '2099-07-01T00:00:00+02:00')).toBe(true)
+    expect(extendsEnd(held, null)).toBe(true)
+    expect(extendsEnd(held, '2099-05-01T00:00:00+02:00')).toBe(false)
+    expect(extendsEnd(held, held)).toBe(false)
+    expect(extendsEnd(null, '2099-07-01T00:00:00+02:00')).toBe(false)
+  })
+
+  it('offers only days whose end is not after the stored one', () => {
+    process.env.TZ = 'Europe/Prague'
+    const midnight = endFromDay(new Date(2099, 5, 1))
+    expect(lastDayBefore(midnight)).toEqual(new Date(2099, 5, 1))
+    expect(Date.parse(endFromDay(lastDayBefore(midnight)!))).toBe(Date.parse(midnight))
+    const afternoon = '2099-06-01T15:00:00+02:00'
+    expect(lastDayBefore(afternoon)).toEqual(new Date(2099, 4, 31))
+    expect(Date.parse(endFromDay(lastDayBefore(afternoon)!))).toBeLessThan(Date.parse(afternoon))
   })
 })

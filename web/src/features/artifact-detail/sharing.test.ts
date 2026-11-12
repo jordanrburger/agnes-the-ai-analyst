@@ -2,7 +2,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { artifactDetailApi, type PageContext } from './api'
 import {
+  FOREIGN_END_REASON,
   SharingSaveFailure,
+  foreignEndLimit,
+  grantChanges,
   readSharing,
   reconcileSharing,
   saveSharing,
@@ -23,6 +26,7 @@ function server(visibility = 'instance', failGrants = false) {
     users: [],
   }
   const writes: { path: string; body: unknown }[] = []
+  const groups: { id: string; name: string; is_everyone: boolean }[] = []
   const context = {
     level: 'owner',
     is_owner: true,
@@ -48,7 +52,7 @@ function server(visibility = 'instance', failGrants = false) {
       path.endsWith('page-context')
         ? context
         : path === '/api/sharing/groups'
-          ? []
+          ? groups
           : path === '/api/sharing/artifact/a'
             ? state
             : artifact,
@@ -60,6 +64,7 @@ function server(visibility = 'instance', failGrants = false) {
     state,
     writes,
     context,
+    groups,
     recover: () => {
       failGrants = false
     },
@@ -237,7 +242,8 @@ it('sends only the ends the person changed and null for a cleared one', async ()
 })
 
 it('sends a changed group end by group id', async () => {
-  const { client, state, writes } = server()
+  const { client, state, writes, groups } = server()
+  groups.push({ id: 'finance', name: 'Finance', is_everyone: false })
   Object.assign(state, { group_ends: { finance: { ends_at: FUTURE, ended: false } } })
   const baseline = await readSharing(client, 'a')
   const draft = sharingDraft(baseline)
@@ -362,4 +368,87 @@ it('adopts an end another editor set while a save failed, and flags a divergent 
   expect(merged.everyoneEndsAt).toBe(FUTURE)
   const edited = { ...wanted, publicEndsAt: '2099-05-01T00:00:00+01:00' }
   expect(() => reconcileSharing(before, edited, current)).toThrow('access end date changed')
+})
+
+it.each(['shared', 'everyone'])(
+  'turns the public link off when Everyone replaces the Everyone grant (stored audience %s)',
+  async (stored) => {
+    const { client, artifact, writes } = server('public')
+    Object.assign(artifact, { instance_audience: stored })
+    const baseline = await readSharing(client, 'a')
+    const draft = sharingDraft(baseline)
+    expect(draft.audience).toBe('public')
+    draft.audience = 'everyone'
+    draft.grants = draft.grants.map((g) => (g.id === 'everyone' ? { ...g, removed: true } : g))
+    await saveSharing(client, baseline, draft)
+    expect(artifact.visibility).toBe('instance')
+    expect(artifact.instance_audience).toBe('everyone')
+    const restricted = writes.findIndex((w) => w.path === '/api/artifacts/a/visibility')
+    const removed = writes.findIndex((w) => w.path === '/api/sharing/artifact/a')
+    expect(restricted).toBeGreaterThanOrEqual(0)
+    expect(restricted).toBeLessThan(removed)
+    expect(sharingSummary(sharingDraft(await readSharing(client, 'a')))).toBe(
+      'Everyone signed in to this instance',
+    )
+  },
+)
+
+function foreignServer(end: string | null) {
+  const setup = server()
+  Object.assign(setup.state, {
+    group_ids: ['everyone', 'finance', 'board'],
+    levels: { finance: 'manage', board: 'read' },
+    group_ends: end ? { board: { ends_at: end, ended: false } } : {},
+  })
+  return setup
+}
+
+it.each([
+  ['a later end', '2099-07-01T00:00:00+02:00'],
+  ['no end', null],
+])('refuses %s on a group the owner cannot share with', async (_, wanted) => {
+  const { client, writes } = foreignServer('2099-06-01T00:00:00+02:00')
+  const baseline = await readSharing(client, 'a')
+  const draft = sharingDraft(baseline)
+  const board = draft.grants.find((g) => g.id === 'board')!
+  expect(board.foreign).toBe(true)
+  expect(foreignEndLimit(sharingDraft(baseline), board)).toBe('2099-06-01T00:00:00+02:00')
+  draft.grants = draft.grants.map((g) => (g.id === 'board' ? { ...g, endsAt: wanted } : g))
+  await expect(saveSharing(client, baseline, draft)).rejects.toThrow(FOREIGN_END_REASON)
+  expect(writes).toEqual([])
+})
+
+it('sends an earlier end for a group the owner cannot share with', async () => {
+  const { client, writes } = foreignServer('2099-06-01T00:00:00+02:00')
+  const baseline = await readSharing(client, 'a')
+  const draft = sharingDraft(baseline)
+  draft.grants = draft.grants.map((g) =>
+    g.id === 'board' ? { ...g, endsAt: '2099-05-01T00:00:00+02:00' } : g,
+  )
+  await saveSharing(client, baseline, draft)
+  expect((writes[0]?.body as { group_ends_at: unknown }).group_ends_at).toEqual({
+    board: '2099-05-01T00:00:00+02:00',
+  })
+})
+
+it('puts no limit on a foreign group without an end or on a group the owner can share with', async () => {
+  const { client } = foreignServer(null)
+  const saved = sharingDraft(await readSharing(client, 'a'))
+  for (const grant of saved.grants) expect(foreignEndLimit(saved, grant)).toBeUndefined()
+})
+
+it('says in the preview that a cleared end leaves the access without an end date', async () => {
+  const { client, state } = server()
+  Object.assign(state, {
+    users: [
+      { user_id: 'u1', email: 'u1@example.test', name: 'U One', level: 'read', ends_at: FUTURE },
+    ],
+  })
+  const saved = sharingDraft(await readSharing(client, 'a'))
+  const draft = {
+    ...saved,
+    grants: saved.grants.map((g) => (g.id === 'u1' ? { ...g, endsAt: null } : g)),
+  }
+  expect(grantChanges(saved, draft)).toEqual(['U One: Reader · No end date'])
+  expect(grantChanges(saved, saved)).toEqual([])
 })

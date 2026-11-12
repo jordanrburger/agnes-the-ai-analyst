@@ -1,5 +1,5 @@
 import { ApiError } from '../../api/errors'
-import { formatAbsolute, formatExact } from '../../patterns/timeFormat'
+import { formatExact } from '../../patterns/timeFormat'
 
 const pad = (value: number, width = 2) => String(value).padStart(width, '0')
 
@@ -48,12 +48,21 @@ export function endText(instant: string): string {
     : formatExact(instant)
 }
 
-export function endedText(instant: string): string {
-  return `Ended on ${
-    isLocalMidnight(instant)
-      ? formatAbsolute(new Date(Date.parse(instant) - 60_000), { dateOnly: true })
-      : formatAbsolute(instant)
-  }`
+export const endedText = (instant: string): string => `Ended on ${endText(instant)}`
+
+export function extendsEnd(
+  held: string | null | undefined,
+  wanted: string | null | undefined,
+): boolean {
+  if (!held) return false
+  if (!wanted) return true
+  return Date.parse(wanted) > Date.parse(held)
+}
+
+export function lastDayBefore(instant: string): Date | null {
+  const moment = new Date(instant)
+  if (Number.isNaN(moment.getTime())) return null
+  return new Date(moment.getFullYear(), moment.getMonth(), moment.getDate() - 1)
 }
 
 export type EndChange = string | null | undefined
