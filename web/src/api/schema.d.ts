@@ -44213,6 +44213,11 @@ export interface components {
             }[];
             /** Max Pages */
             max_pages: number;
+            /**
+             * Missing Rows Are Empty
+             * @default false
+             */
+            missing_rows_are_empty: boolean;
             /** Name */
             name: string;
             /** Paging */

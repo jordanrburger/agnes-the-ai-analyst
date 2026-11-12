@@ -124,6 +124,7 @@ def test_every_fetch_bundle_example_validates_and_resolves(path):
         if github is not None:
             resolved = first_page_arguments(github, date(2026, 11, 11))
             assert resolved["query"].endswith("merged:>=2026-10-12") and resolved["page"] == 1
+            assert github.missing_rows_are_empty is True
 
 
 def json_text(value) -> str:
