@@ -8,6 +8,7 @@ _MARKER = "_action_executors_installed"
 
 
 def install(registry: Any) -> None:
+    from src.workflows.actions.app_job import executors as app_job_executors
     from src.workflows.actions.artifact import ArtifactUpdate
     from src.workflows.actions.connected import executors
     from src.workflows.actions.data_reads import executors as data_executors
@@ -29,6 +30,8 @@ def install(registry: Any) -> None:
     for name, executor in email_executors().items():
         registry.register_action(name, executor)
     for name, executor in phone_executors().items():
+        registry.register_action(name, executor)
+    for name, executor in app_job_executors().items():
         registry.register_action(name, executor)
     if isinstance(registry.gate, FailClosedGate):
         registry.set_gate(WorkflowApprovalGate())

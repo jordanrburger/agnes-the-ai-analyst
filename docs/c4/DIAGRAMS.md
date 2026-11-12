@@ -1706,6 +1706,7 @@ flowchart LR
   e_apiStackApi["Stack and library API<br/>[Component in role: api: FastAPI]"]
   e_apiMarketplaceApi["Marketplace and Store API<br/>[Component in role: api: FastAPI]"]
   e_apiStore["Store guardrails<br/>[Component in role: api: Python]"]
+  e_apiDataApps["Hosted data apps<br/>[Component in role: api: FastAPI]"]
   e_apiProductEvents["Product events<br/>[Component in role: api: Python]"]
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
   e_apiVoice["Voice calls<br/>[Component in role: api: Python]"]
@@ -1767,6 +1768,7 @@ flowchart LR
   e_apiWorkflows -->|"Runs a workflow's fixed agnes.query statement as the workflow owner through…"| e_apiQuery
   e_apiWorkflows -->|"Places an approved phone.call through the voice service and observes, cancels…"| e_apiVoice
   e_apiWorkflows -->|"Reads the pages of a workflow's web.fetch step from its bound domains, over…"| e_publicWeb
+  e_apiWorkflows -->|"Starts the one granted service app job of an app.run_job step with its step…"| e_apiDataApps
   e_apiWorkflows -->|"Searches one pinned collection as the workflow owner for…"| e_apiKnowledgeSearch
   e_apiArtifacts -->|"Queues an admin-triggered GC [job queue]"| e_wkArtifactsJobs
   e_apiArtifacts -->|"Usage telemetry test send [HTTPS]"| e_otlpCollector
@@ -1856,7 +1858,7 @@ flowchart LR
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiRepositories,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwContributedChannels,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
+  class e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiRepositories,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiDataApps,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwContributedChannels,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
   class e_fetchSqlRunner ephemeral
   class e_gcp,e_jira,e_searchModels,e_objectStore,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_otlpCollector,e_clientApp external
@@ -1993,6 +1995,7 @@ flowchart LR
   e_apiConfig["Runtime configuration, switches and secrets<br/>[Component in role: api: Python]"]
   e_apiMiddleware["HTTP middleware<br/>[Component in role: api: Python, Starlette]"]
   e_apiBroker["Secret broker<br/>[Component in role: api: FastAPI]"]
+  e_apiWorkflows["Workflows API<br/>[Component in role: api: FastAPI]"]
   e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
   e_wkOrchestrator["SyncOrchestrator<br/>[Component in role: worker: Python, DuckDB]"]
   e_wkExtractContract["Extract contract and remote-attach gate<br/>[Component in role: worker: Python, DuckDB]"]
@@ -2015,6 +2018,7 @@ flowchart LR
   e_appsRunner -->|"Reports data-app container lifecycle events for the audit log [HTTP]"| e_apiDataApps
   e_apiMiddleware -->|"Rewrites #lt;slug#gt;.#lt;subdomain#gt; to /apps/#lt;slug#gt; [in-process]"| e_apiDataApps
   e_apiBroker -->|"Data-app control-plane replay [in-process]"| e_apiDataApps
+  e_apiWorkflows -->|"Starts the one granted service app job of an app.run_job step with its step…"| e_apiDataApps
   e_apiDataApps -->|"Up, stop, resume, status and logs; starts an App job run by hand [HTTP]"| e_appsRunner
   e_apiDataApps -->|"Proxies /apps/#lt;slug#gt; and bridges WebSockets [HTTP / WebSocket]"| e_dataApp
   e_apiDataApps -->|"App secrets [in-process]"| e_apiConfig
@@ -2035,7 +2039,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiBroker,e_apiDataApps,e_apiDataAppTables,e_wkRuntime,e_wkOrchestrator,e_wkExtractContract,e_cliMcp,e_cliPublish component
+  class e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiBroker,e_apiWorkflows,e_apiDataApps,e_apiDataAppTables,e_wkRuntime,e_wkOrchestrator,e_wkExtractContract,e_cliMcp,e_cliPublish component
   class e_appState,e_extracts,e_stateDisk datastore
   class e_dataApp ephemeral
   class e_appsRunner,e_coordination infra

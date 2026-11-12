@@ -595,7 +595,7 @@ class WorkflowEnginePgRepository:
             return _rows(
                 conn.execute(
                     sa.text(
-                        "SELECT a.id, a.state, a.invocation_id, a.worker, i.invocation_key, i.effect, i.retry "
+                        "SELECT a.id, a.state, a.invocation_id, a.worker, i.invocation_key, i.effect, i.retry, i.contract_name "
                         "FROM workflow_attempts a JOIN workflow_invocations i ON i.id = a.invocation_id "
                         "WHERE i.root_run_id = :root AND a.state IN ('claimed', 'sent') ORDER BY a.claimed_at"
                     ),

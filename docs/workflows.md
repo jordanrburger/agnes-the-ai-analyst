@@ -176,6 +176,7 @@ releases refuse to activate or dispatch it.
 | `slack.post_message` | write | once | `channel` |
 | `jira.create_issue` (switch `workflow_jira_actions`) | write | once | `project`, a `jira_project` binding only |
 | `phone.call` (switch `workflow_phone_calls`, also needs `voice_calls`) | write | once | `to`, a `phone` binding only; asynchronous: the step finishes when the call's result is published |
+| `app.run_job` (switch `data_app_jobs`; instance workflows only) | write | once | none: `app` and `job` name the one granted job; asynchronous: the step finishes when the job run ends |
 | `artifact.update` | write | keyed | `artifact` |
 | `agent.start` | write | once | `agent`; written as an `agent` step |
 | `agnes.query` | read | safe | none: the tables it reads are pinned at activation; needs `workflow_data_reads` |
@@ -702,6 +703,41 @@ their behavior.
 
 Schema: `workflow_approvals` gained `decision_reason`, `decision_code` (`escalated`, `approver_unavailable`, `escalated_without_person`) and
 `escalated_from`, and the state `escalated`. The TLA+ model is `formal/workflows/WorkflowsRework.tla`.
+
+## Running a service app job (`app.run_job`)
+
+Built for instance workflows (TEAG-1344 W12; workflows PRD requests T3 and T4), behind `agent_workflows_engine` and
+`data_app_jobs`. Contract `app.run_job`: write, retry `once`, `owner_service`, asynchronous. Input: `app` (the app slug)
+and `job` (a job name from the app's `agnes-config/jobs.json`). Output: `job_run_id`, `status` (`succeeded`, `failed`,
+`timed_out`, `lost`), `exit_code`, `summary`, `started_at`, `finished_at`. A workflow with this step needs
+`budget.minutes` (`time_limit_required`).
+
+- **Before the start.** The job grant and the service account's current rights are checked on every plan and again
+  right before the start (`check_job_start`): `not_instance_workflow`, `job_not_granted`, `service_account_changed`,
+  `service_account_inactive`; the app must be deployed and running (`app_not_runnable`) and declare the job
+  (`job_not_found`). A refused start fails the step with the code; it never blocks the run.
+- **Start-or-get by step key.** `workflow_job_links` keys a job run by `(root_run_id, invocation_key)`, so a new run
+  gets a new key. The link row and the job run row are inserted in one transaction that also checks the workflow
+  fence, the link first: a second start for the same step meets the link and returns the job run it already started.
+  The container starts only after the commit. A different `app` or `job` for the same step is a payload conflict of
+  the invocation (`job_params_changed`). The job's timeout is the smaller of its own and the time left in the run, so
+  the reaper stops it at the run's deadline even while the engine is paused or off.
+- **Observing.** The step polls the job run every 15 seconds. `succeeded` finishes the step; `failed`, `timed_out`
+  and `lost` fail it with `job_failed`, `job_timed_out` or `job_lost`. The link is marked settled then; until then
+  the keep-50 cleanup of job runs skips the linked run.
+- **After a crash.** Only this action recovers an orphaned attempt instead of recording `outcome_unknown`
+  (`RecoverableExecutor` in `src/workflows/engine/recovery.py`): a link and its job run found → the attempt is
+  accepted and the step keeps observing that job run; no link → nothing was started (both rows commit together), the
+  attempt is rejected and the step fails; a link whose job run is gone → the step fails with
+  `job_link_irreconcilable`. A failed lookup is raised and retried on the next tick, never read as "no job". The run's
+  deadline is unchanged. `send` never ends unknown: after the commit it answers accepted, before it rejected.
+- **An unclear runner answer.** A runner that does not answer while starting the container leaves the job run
+  `running`; the reaper settles it (present → keeps running, absent after the start grace → `lost`). Before W12 the
+  run was marked failed at once, while the container could be up.
+- **Stopping.** Cancel and the run's time limit stop the job (`stop_run`). A stop the runner does not confirm keeps
+  `stop_unconfirmed` on the step with code `job_stop_unconfirmed`. Until the watcher acts, the unique index of
+  running job runs refuses a second start of the same job.
+- **Test runs and replays** simulate the step and start nothing.
 
 ## Phone calls (`workflow_phone_calls`)
 
