@@ -1544,6 +1544,11 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/workflows/{artifact_id}/job-grant": (
+        "an admin's one-time setup of an instance workflow; the CLI has `agnes workflow grant-job` / `revoke-job`, "
+        "and MCP is left out on purpose because instance workflows are operated by admins, not agents (TEAG-1344 "
+        "decision Q114)"
+    ),
     "/api/artifact-ownership-transfers/{transfer_id}": (
         "the single-offer read behind the inbox panel and the artifact page banner; `agnes artifact transfer list` "
         "and `artifact_transfers` return the same fields for every pending offer, so one offer needs no separate "
@@ -1967,6 +1972,10 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/artifacts/access-requests/mine": (
         "requester's own browser-flow state for the access-request page; no CLI/MCP by design"
+    ),
+    "/api/artifacts/access-requests/{request_id}": (
+        "the page an owner's request email links to; CLI and MCP read the same request through "
+        "`agnes artifact access-requests list` / `artifact_access_requests` and answer it with approve|decline"
     ),
     "/api/artifacts/{artifact_id}/context": (
         "graph view model for the detail page; the same authorized relations are returned by "

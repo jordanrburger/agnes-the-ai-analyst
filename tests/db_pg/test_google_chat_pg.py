@@ -307,7 +307,7 @@ def test_migration_skips_existing_outbox_rows_and_defaults_new_ones_to_pending(p
         conn.execute(sa.text("INSERT INTO user_preferences (user_id, language) VALUES ('u1', 'en')"))
         _outbox(conn, 1)
 
-    command.upgrade(cfg, "0533_google_chat")
+    command.upgrade(cfg, "0534_google_chat")
     with pg_engine.begin() as conn:
         _outbox(conn, 2)
         states = dict(conn.execute(sa.text("SELECT id, google_chat_state FROM personal_agent_outbox")).all())

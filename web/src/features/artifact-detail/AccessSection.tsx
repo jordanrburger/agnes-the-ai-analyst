@@ -34,6 +34,7 @@ export interface AccessSectionProps {
   canEditRules: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  onShare?: () => void
 }
 
 const membersText = (members: number | null | undefined) =>
@@ -53,6 +54,7 @@ export function AccessSection({
   canEditRules,
   open: controlledOpen,
   onOpenChange,
+  onShare,
 }: AccessSectionProps) {
   const queryClient = useQueryClient()
   const [localOpen, setLocalOpen] = useState(false)
@@ -201,7 +203,11 @@ export function AccessSection({
       )}
       {canShare && (
         <div>
-          <Button variant="secondary" size="small" onClick={() => setOpen(true)}>
+          <Button
+            variant="secondary"
+            size="small"
+            onClick={() => (onShare ? onShare() : setOpen(true))}
+          >
             Share
           </Button>
         </div>

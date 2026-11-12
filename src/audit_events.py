@@ -4520,6 +4520,12 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A person opened a workflow's form or listed their submissions of it; the answers are never recorded.",
     ),
+    "workflow.run.finish": AuditEvent(
+        "workflow.run.finish",
+        "mutation",
+        "A workflow run ended: the run, its workflow version, who it ran as, who activated it, the result and the "
+        "references of what it sent (for example the job run it started). Kept after the run's detail is pruned.",
+    ),
     "workflow.run.cancel": AuditEvent(
         "workflow.run.cancel",
         "mutation",
@@ -4657,6 +4663,17 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A workflow's owner handed it to another person: it was paused, the authority epoch moved, pending "
         "approvals were voided and consents that do not allow succession lapsed.",
+    ),
+    "workflow.job_grant": AuditEvent(
+        "workflow.job_grant",
+        "mutation",
+        "An admin granted an instance workflow the one service app job it may start, bound to the app's "
+        "service account at that moment.",
+    ),
+    "workflow.job_revoke": AuditEvent(
+        "workflow.job_revoke",
+        "mutation",
+        "An admin revoked an instance workflow's job grant; new runs can no longer start the job.",
     ),
     "artifact.action.prepare": AuditEvent(
         "artifact.action.prepare",

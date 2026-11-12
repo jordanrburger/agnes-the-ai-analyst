@@ -50,6 +50,7 @@ class SampleRequest:
     vertex_region: str | None = None
     command: str = ""
     plan_only: bool = False
+    table_relationships: bool = False
 
 
 class RecordingExtractor:
@@ -221,6 +222,7 @@ def sample_extraction(
     from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology
     from connectors.sharepoint.facts_prompt import (
         DEFAULT_EXTRACTION_PROMPT,
+        TABLE_ROW_RELATIONSHIPS_RULE,
         prompt_fingerprint,
         resolve_extraction_prompt,
     )
@@ -246,13 +248,17 @@ def sample_extraction(
             f"the pinned build split tables at {build.manifest.get('extraction_table_parts')}, the lock says {parts}"
         )
     longest = max(len(documents[doc_id].text) for doc_id in ids)
-    per_document = document_estimate(len(DEFAULT_EXTRACTION_PROMPT) * 2, longest, extraction_model, estimate)
+    rules_chars = len(DEFAULT_EXTRACTION_PROMPT) + (
+        len(TABLE_ROW_RELATIONSHIPS_RULE) if request.table_relationships else 0
+    )
+    per_document = document_estimate(rules_chars * 2, longest, extraction_model, estimate)
     total = round(per_document * document_calls([documents[doc_id] for doc_id in ids], limits), 2)
     key = f"${request.api_key_env}" if request.provider == "anthropic" else request.provider
     kinds = Counter(document_kind(doc_id) for doc_id in ids)
     log(
         f"sample-extraction: command=`{request.command}` documents={len(ids)} {dict(sorted(kinds.items()))} "
         f"provider={request.provider} key={key} model={extraction_model} est=${total:.2f} cap=${request.max_usd:.2f}"
+        f" table_relationships={'on' if request.table_relationships else 'off'}"
     )
     scripted = request.provider == PROVIDER_SCRIPTED
     if request.plan_only:
@@ -265,12 +271,14 @@ def sample_extraction(
         raise BuildRefused(f"the extraction prompt in force is the {origin} one; a sample uses the product default")
     driver, _ = connect(request.base_url, request.instance_dir)
     models = import_ontology(driver, build.ontology_text)
-    system = build_system_prompt(prompt_text, render_ontology(models))
-    if prompt_fingerprint(system) != build.manifest.get("extraction_prompt_fingerprint"):
+    ontology_text = render_ontology(models)
+    built = build_system_prompt(prompt_text, ontology_text)
+    if prompt_fingerprint(built) != build.manifest.get("extraction_prompt_fingerprint"):
         raise BuildRefused(
-            f"this stack's extraction prompt has fingerprint {prompt_fingerprint(system)}, the pinned build's is "
+            f"this stack's extraction prompt has fingerprint {prompt_fingerprint(built)}, the pinned build's is "
             f"{build.manifest.get('extraction_prompt_fingerprint')}; the sample would not repeat the build"
         )
+    system = build_system_prompt(prompt_text, ontology_text, table_relationships=request.table_relationships)
     if client is None:
         build_request = BuildRequest(
             lock=request.lock,
@@ -295,13 +303,15 @@ def sample_extraction(
         for doc in fact.get("docs") or [fact["doc"]]:
             facts_by_doc.setdefault(str(doc), []).append(fact)
     request.out.mkdir(parents=True, exist_ok=True)
-    identity = {
+    identity: dict[str, Any] = {
         "lock_sha256": lock.sha256,
         "provider": request.provider,
         "model": extraction_model,
         "prompt_fingerprint": prompt_fingerprint(system),
         "table_parts": parts,
     }
+    if request.table_relationships:
+        identity["table_relationships"] = True
     run_file = request.out / RUN_FILE
     if run_file.exists() and json.loads(run_file.read_text(encoding="utf-8")) != identity:
         raise BuildRefused(f"{request.out} holds a sample of another lock, provider, model or prompt; use a new --out")

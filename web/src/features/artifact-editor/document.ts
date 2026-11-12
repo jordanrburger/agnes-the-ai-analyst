@@ -10,6 +10,7 @@ import {
   formulaPrefixes,
   prepareMath,
 } from './mathSerialize'
+import { protectEmbedLookalikes } from './embedLink'
 import { protectSizeLookalikes, restoreSizeLookalikes } from './resizableImage'
 
 export interface Prepared {
@@ -149,7 +150,9 @@ export function serializeContent(editor: Editor, content: JSONContent, escapeStr
   if (!manager) throw new Error('The Markdown extension is not loaded')
   const prepared = prepareMath(withoutEmptyParagraphs(withoutPending(content)), escapeStray)
   const markdown = prepared.restore(
-    restoreSizeLookalikes(manager.serialize(protectSizeLookalikes(prepared.content))),
+    restoreSizeLookalikes(
+      manager.serialize(protectSizeLookalikes(protectEmbedLookalikes(prepared.content))),
+    ),
   )
   const trimmed = tidyProse(collapseBlankRuns(markdown.replace(/^\n+/, '').replace(/\s+$/, '')))
   return trimmed ? `${trimmed}\n` : ''

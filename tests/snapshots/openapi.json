@@ -1343,12 +1343,103 @@
             ],
             "title": "Decision",
             "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The role an approval grants: \"reader\", \"commenter\" or \"editor\" (or \"read\", \"contribute\", \"manage\"). Omitted: Reader. A role other than Reader needs the rollout switch `artifact_quick_share`.",
+            "title": "Level"
           }
         },
         "required": [
           "decision"
         ],
         "title": "AccessRequestDecision",
+        "type": "object"
+      },
+      "AccessRequestDetail": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Title"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "granted_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted Level"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "requester": {
+            "$ref": "#/components/schemas/AccessRequester"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "declined",
+              "resolved",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "requester",
+          "message",
+          "status",
+          "created_at"
+        ],
+        "title": "AccessRequestDetail",
         "type": "object"
       },
       "AccessRequestItem": {
@@ -19884,6 +19975,12 @@
             "title": "Public Links",
             "type": "boolean"
           },
+          "quick_share_enabled": {
+            "default": false,
+            "description": "Share opens the share dialog and access requests are answered with a role (rollout switch `artifact_quick_share`).",
+            "title": "Quick Share Enabled",
+            "type": "boolean"
+          },
           "reach": {
             "$ref": "#/components/schemas/ArtifactReach"
           },
@@ -32281,6 +32378,93 @@
           "cache_seconds"
         ],
         "title": "ChatModelChoices",
+        "type": "object"
+      },
+      "ChatModelOption": {
+        "properties": {
+          "blocked": {
+            "anyOf": [
+              {
+                "enum": [
+                  "providers_off",
+                  "runtime_off",
+                  "listed_twice",
+                  "provider_kind"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked"
+          },
+          "claude": {
+            "title": "Claude",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "provider_label": {
+            "title": "Provider Label",
+            "type": "string"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable"
+          }
+        },
+        "required": [
+          "id",
+          "claude",
+          "provider",
+          "provider_label"
+        ],
+        "title": "ChatModelOption",
+        "type": "object"
+      },
+      "ChatModels": {
+        "properties": {
+          "engine": {
+            "enum": [
+              "kai-agent",
+              "claude-code",
+              "copilot"
+            ],
+            "title": "Engine",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/ChatModelOption"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "sets_models": {
+            "title": "Sets Models",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "engine",
+          "sets_models",
+          "options"
+        ],
+        "title": "ChatModels",
         "type": "object"
       },
       "ChatOut": {
@@ -50188,6 +50372,12 @@
             ],
             "description": "The workflow as a JSON object. Send this or yaml.",
             "title": "Definition"
+          },
+          "instance": {
+            "default": false,
+            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "title": "Instance",
+            "type": "boolean"
           },
           "yaml": {
             "anyOf": [
@@ -113910,6 +114100,16 @@
       },
       "ServerConfigOverviewResponse": {
         "properties": {
+          "ai_chat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatModels"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ai_providers": {
             "anyOf": [
               {
@@ -138565,6 +138765,12 @@
             "description": "The workflow as a JSON object. Send this or yaml.",
             "title": "Definition"
           },
+          "instance": {
+            "default": false,
+            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "title": "Instance",
+            "type": "boolean"
+          },
           "note": {
             "anyOf": [
               {
@@ -142660,6 +142866,12 @@
             "description": "The workflow as a JSON object. Send this or yaml.",
             "title": "Definition"
           },
+          "instance": {
+            "default": false,
+            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "title": "Instance",
+            "type": "boolean"
+          },
           "title": {
             "anyOf": [
               {
@@ -142924,6 +143136,74 @@
           "paused_reason"
         ],
         "title": "WorkflowHandoverOut",
+        "type": "object"
+      },
+      "WorkflowJobGrantBody": {
+        "properties": {
+          "app": {
+            "description": "The service app's slug.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "App",
+            "type": "string"
+          },
+          "job": {
+            "description": "The job's name in the app's jobs.json.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Job",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "job"
+        ],
+        "title": "WorkflowJobGrantBody",
+        "type": "object"
+      },
+      "WorkflowJobGrantOut": {
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "app_slug": {
+            "title": "App Slug",
+            "type": "string"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "title": "Granted At",
+            "type": "string"
+          },
+          "granted_by": {
+            "title": "Granted By",
+            "type": "string"
+          },
+          "job_name": {
+            "title": "Job Name",
+            "type": "string"
+          },
+          "service_account_id": {
+            "title": "Service Account Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "app_id",
+          "app_slug",
+          "job_name",
+          "service_account_id",
+          "granted_by",
+          "granted_at"
+        ],
+        "title": "WorkflowJobGrantOut",
         "type": "object"
       },
       "WorkflowListItem": {
@@ -143338,6 +143618,25 @@
             "default": false,
             "title": "Deputy View",
             "type": "boolean"
+          },
+          "instance": {
+            "default": false,
+            "description": "An instance workflow: owned by Agnes, operated by admins.",
+            "title": "Instance",
+            "type": "boolean"
+          },
+          "job_grant": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The one service app job an instance workflow may start; null when none.",
+            "title": "Job Grant"
           },
           "needs_reactivation": {
             "default": false,
@@ -144375,6 +144674,17 @@
                 "type": "null"
               }
             ]
+          },
+          "notices": {
+            "description": "Things the author should know about this publish, such as an embedded Google file readers only see as a link (embeds_google_hidden).",
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Notices",
+            "type": "array"
           },
           "page_id": {
             "anyOf": [
@@ -190353,9 +190663,74 @@
         ]
       }
     },
+    "/api/artifacts/access-requests/{request_id}": {
+      "get": {
+        "description": "One access request, for its artifact's owner or an Admin: the page an\nowner's request email links to. Any status, so a request answered\nelsewhere says so. `404 not_found` for anyone else and while the rollout\nswitch `artifact_quick_share` is off.",
+        "operationId": "get_access_request_api_artifacts_access_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequestDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Access Request",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/access-requests/{request_id}/decision": {
       "post": {
-        "description": "Approve or decline the request (owner or Admin).\n\n`approve` grants the requester Reader access: it adds one grant and keeps\nevery other. `decline` tells the requester once, neutrally, with no\nreviewer identity. `404 not_found` for anyone who may not decide, `409\nrequest_closed` when the request was already answered or is no longer\nopen, `409 audience_exceeded` when the artifact's audience rule forbids\nthe grant.",
+        "description": "Approve or decline the request (owner or Admin).\n\n`approve` grants the requester the role in `level` (Reader when omitted):\nit adds one grant and keeps every other. `422 invalid_level` for an\nunknown role, `422 level_not_available` for a role other than Reader\nwhile `artifact_quick_share` is off. `decline` tells the requester once, neutrally, with no\nreviewer identity. `404 not_found` for anyone who may not decide, `409\nrequest_closed` when the request was already answered or is no longer\nopen, `409 audience_exceeded` when the artifact's audience rule forbids\nthe grant.",
         "operationId": "decide_access_request_api_artifacts_access_requests__request_id__decision_post",
         "parameters": [
           {
@@ -268302,6 +268677,18 @@
         "operationId": "get_dsl_api_workflows_dsl_get",
         "parameters": [
           {
+            "description": "Read it for an instance workflow (admins only).",
+            "in": "query",
+            "name": "instance",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Read it for an instance workflow (admins only).",
+              "title": "Instance",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -269681,6 +270068,137 @@
           }
         },
         "summary": "Handover",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/job-grant": {
+      "delete": {
+        "description": "Revoke the instance workflow's job grant (admins). New runs can no longer start the job.",
+        "operationId": "revoke_job_api_workflows__artifact_id__job_grant_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Job",
+        "tags": [
+          "workflows"
+        ]
+      },
+      "put": {
+        "description": "Grant an instance workflow the one service app job it may start (admins). Replaces an earlier grant.",
+        "operationId": "grant_job_api_workflows__artifact_id__job_grant_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowJobGrantBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowJobGrantOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Grant Job",
         "tags": [
           "workflows"
         ]
