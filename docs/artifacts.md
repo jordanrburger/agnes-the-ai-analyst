@@ -1610,6 +1610,10 @@ pass, both re-checked on **every** data call:
 
 **The check** (`src/artifacts/code_review.py`, worker kind
 `artifacts-code-review`) runs asynchronously; publishing never waits for it.
+It is queued at priority 20 (`JOB_PRIORITY`), above every background kind on
+the light lane (session telemetry projection at 0, SharePoint permission
+refreshes at 10), so the next free light-lane slot takes it and a new
+version's data is usually released seconds after the publish.
 It is requested when a version of a `viewer` artifact is published, when the
 head moves, when an artifact switches to `viewer`, and lazily by the first
 data call for a version never checked (so a pinned-back head or an old
@@ -1731,7 +1735,11 @@ decides per version with a required reason: **Approve anyway** (also the
 only way to release data when no model is configured or the check is off)
 or **Revoke approval** (back to `needs_admin`). The reason is stored on the
 version; the audit row (`artifact.code_review.override`) carries its length,
-never its text. An Admin decision does not override rule 1.
+never its text. A re-run (an Admin's, or an Editor's once the check is stuck)
+of a `pending` version whose check is still queued at priority 20 keeps that
+job rather than starting a new one at the back of the queue, and spends none
+of the Editor's budget; a check queued at a lower priority before an upgrade
+is replaced by a new one at 20. An Admin decision does not override rule 1.
 
 **Surfaces.** `GET /api/artifacts/{id}/code-review[?version=N]` and `POST
 …/code-review/rerun` (Editors, admins), `POST
