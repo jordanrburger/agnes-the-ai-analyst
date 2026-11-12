@@ -97,35 +97,46 @@ def test_label_requests_split_long_tables_and_never_submit_over_the_cap(tmp_path
     assert [r["custom_id"] for r in created[0]] == ["part-00000", "part-00001", "part-00002"]
 
 
-def test_collect_merges_parts_and_drops_a_document_cut_off_at_max_tokens(tmp_path: Path):
+def test_collect_merges_parts_and_drops_documents_cut_off_or_with_an_unlabelled_table_part(tmp_path: Path):
     docs = [
         *label_parts(LabelDoc("long", "long.md", _table(300), 300, 300)),
+        *label_parts(LabelDoc("gap", "gap.md", _table(300), 300, 300)),
         LabelDoc("short", "short.md", "Short note.", 1, 1),
     ]
-    write_requests(tmp_path, build_requests(docs, "{}", "claude-opus-5-5", 0), {"model": "claude-opus-5-5"})
+    requests = build_requests(docs, "{}", "claude-opus-5-5", 0)
+    write_requests(tmp_path, requests, {"model": "claude-opus-5-5"})
     (tmp_path / "batch.json").write_text(json.dumps({"batch_id": "b1"}))
-    fact = {"subject_type": "product", "subject": "Item 1", "relation": "list_price", "value": "1.00", "quote": "x"}
 
-    def result(custom_id: str, stop: str, facts: list[dict]) -> SimpleNamespace:
-        text = json.dumps({"entities": [{"type": "product", "name": "Item 1"}], "facts": facts})
+    def facts_for(content: str) -> list[dict]:
+        cells = [line.split("|")[1].strip() for line in content.splitlines() if line.startswith("| Item ")]
+        return [
+            {"subject_type": "product", "subject": cell, "relation": "list_price", "value": "1.00", "quote": cell}
+            for cell in ["Item 1", *cells]
+        ]
+
+    def result(row: dict, stop: str, header_only: bool) -> SimpleNamespace:
+        content = row["request"]["params"]["messages"][0]["content"]
+        text = json.dumps({"entities": [], "facts": [] if header_only else facts_for(content)})
         usage = SimpleNamespace(input_tokens=100, output_tokens=50)
         message = SimpleNamespace(content=[SimpleNamespace(type="text", text=text)], usage=usage, stop_reason=stop)
-        return SimpleNamespace(custom_id=custom_id, result=SimpleNamespace(type="succeeded", message=message))
+        return SimpleNamespace(
+            custom_id=row["request"]["custom_id"], result=SimpleNamespace(type="succeeded", message=message)
+        )
 
     results = [
-        result("part-00000", "end_turn", [fact]),
-        result("part-00001", "end_turn", [fact]),
-        result("part-00002", "end_turn", []),
-        result("part-00003", "max_tokens", [fact]),
+        result(
+            row, "max_tokens" if row["doc_id"] == "short" else "end_turn", row["doc_id"] == "gap" and row["part"] == 1
+        )
+        for row in requests
     ]
     batches = SimpleNamespace(
         retrieve=lambda _: SimpleNamespace(processing_status="ended"), results=lambda _: iter(results)
     )
     summary = collect_batch(SimpleNamespace(messages=SimpleNamespace(batches=batches)), tmp_path, "claude-opus-5-5")
-    assert summary["unusable_documents"] == ["short"]
+    assert summary["unusable_documents"] == ["gap", "short"]
     labels = read_labels(tmp_path)
     assert list(labels) == ["long"]
-    assert len(labels["long"]["facts"]) == 1
+    assert len(labels["long"]["facts"]) == 300
 
 
 def test_label_entities_named_two_ways_become_one_entity_so_their_mentions_stay_countable():

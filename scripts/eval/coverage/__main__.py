@@ -6,6 +6,7 @@ import shlex
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,7 @@ from scripts.eval.coverage.label import (
     DEFAULT_EFFORT,
     DEFAULT_THINKING_TOKENS,
     EFFORTS,
+    LABEL_PART_ROWS,
     LabelDoc,
     LabelRefused,
     build_requests,
@@ -45,6 +47,7 @@ from scripts.eval.coverage.label import (
     label_cost,
     read_labels,
     score_labeller,
+    unusable_documents,
     submit_batch,
     write_requests,
 )
@@ -155,7 +158,7 @@ def cmd_estimate(args: argparse.Namespace) -> int:
             )
         stated = label_facts(labels)
         units = {r.name: build_units(stated, build.extracted, docs, r.readable(audience_of)) for r in readers}
-        body: dict[str, Any] = {"source": str(args.labels), "estimates": _estimates(units, design, truth)}
+        body: dict[str, Any] = {"source": [str(p) for p in args.labels], "estimates": _estimates(units, design, truth)}
         if args.second_labels:
             body["two_phase"] = _two_phase(design, labels, read_labels(args.second_labels), build, args.seed)
     else:
@@ -206,7 +209,13 @@ def cmd_label(args: argparse.Namespace) -> int:
     design = _design(args, lock)
     if args.model == build.manifest.get("extraction_model"):
         raise LabelRefused(f"the labeller must differ from the extractor; the build was extracted by {args.model}")
-    docs = [part for doc in _label_docs(fixture, design) for part in label_parts(doc)]
+    wanted = _label_docs(fixture, design)
+    if args.retry_unusable:
+        retry = set(unusable_documents(args.retry_unusable))
+        if not retry:
+            raise LabelRefused(f"{args.retry_unusable} has no unusable document to retry")
+        wanted = [replace(doc, min_max_tokens=args.min_max_tokens) for doc in wanted if doc.doc_id in retry]
+    docs = [part for doc in wanted for part in label_parts(doc, args.part_rows)]
     effort = None if args.effort == "none" else args.effort
     requests = build_requests(docs, build.ontology_text, args.model, args.thinking_tokens, effort)
     cost = label_cost(docs, build.ontology_text, args.model, args.thinking_tokens, batch=args.batch)
@@ -468,8 +477,8 @@ def _parser() -> argparse.ArgumentParser:
 
     estimate = with_lock(sub.add_parser("estimate", help="Estimate every rate from a design and its labels. Free."))
     estimate.add_argument("--design", type=Path, required=True)
-    estimate.add_argument("--labels", type=Path, default=None)
-    estimate.add_argument("--second-labels", type=Path, default=None)
+    estimate.add_argument("--labels", type=Path, action="append", default=None)
+    estimate.add_argument("--second-labels", type=Path, action="append", default=None)
     estimate.add_argument("--readers", type=_readers, default=None)
     estimate.add_argument("--seed", type=int, default=7)
     estimate.set_defaults(run=cmd_estimate)
@@ -480,6 +489,9 @@ def _parser() -> argparse.ArgumentParser:
     label.add_argument("--design", type=Path, required=True)
     label.add_argument("--model", default="claude-opus-5-5")
     label.add_argument("--thinking-tokens", type=int, default=DEFAULT_THINKING_TOKENS)
+    label.add_argument("--retry-unusable", type=Path, action="append", default=None)
+    label.add_argument("--min-max-tokens", type=int, default=16000)
+    label.add_argument("--part-rows", type=int, default=LABEL_PART_ROWS)
     label.add_argument("--effort", choices=[*EFFORTS, "none"], default=DEFAULT_EFFORT)
     label.add_argument("--batch", action="store_true")
     label.add_argument("--max-usd", type=float, default=None)
@@ -494,7 +506,7 @@ def _parser() -> argparse.ArgumentParser:
     collect.set_defaults(run=cmd_label_collect)
 
     score = with_lock(sub.add_parser("label-score", help="Score labels against truth. Free."))
-    score.add_argument("--labels", type=Path, required=True)
+    score.add_argument("--labels", type=Path, action="append", required=True)
     score.set_defaults(run=cmd_label_score)
 
     checks = with_lock(sub.add_parser("merge-checks", help="Draw mention pairs from graph nodes to judge. Free."))
