@@ -2008,7 +2008,7 @@ Failures during a run surface as the result's `last_error` and
 (`sql_timeout`, `sql_resource_limit`, `sql_output_too_large`,
 `sql_isolation_unavailable`). The `artifact_data` answer lists the
 manifest's `fetches` (name, source, tool, rows_path, columns, paging,
-max_pages, and `missing_rows_are_empty` when set) while the switch is on; the Data panel shows the same list.
+max_pages, and `missing_rows_are_empty` when set) while the switch is on; the Data panel lists each fetch with its source, tool, columns, `rows_path` and paging.
 
 ### Ownership: handing over a deactivated person's artifacts
 
