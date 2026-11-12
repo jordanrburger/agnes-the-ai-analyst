@@ -125,6 +125,27 @@ describe('what the editor writes back', () => {
     expect(save(source)).toBe(source)
   })
 
+  it.each([
+    ['text in brackets', '[a](https://youtu.be/dQw4w9WgXcQ){embed}(text)\n'],
+    ['another link', '[a](https://youtu.be/dQw4w9WgXcQ){embed}[b](https://example.com)\n'],
+  ])('reads the embed suffix when %s follows it straight away', (_name, source) => {
+    const editor = new Editor({
+      extensions: editorExtensions(),
+      content: source,
+      contentType: 'markdown',
+    })
+    const links: Array<{ href: string; embed: boolean }> = []
+    editor.state.doc.descendants((node) => {
+      const mark = node.marks.find((m) => m.type.name === 'link')
+      if (node.isText && mark) links.push({ href: mark.attrs.href, embed: mark.attrs.embed })
+      return true
+    })
+    editor.destroy()
+    expect(links[0]).toEqual({ href: 'https://youtu.be/dQw4w9WgXcQ', embed: true })
+    expect(links.slice(1).every((link) => link.embed === false)).toBe(true)
+    expect(save(source)).toBe(source)
+  })
+
   it('escapes a typed {embed} right after an ordinary link so it stays text', () => {
     const written = save('[Site](https://example.com) x\n', (editor) => {
       editor.commands.insertContentAt(5, '{embed}')

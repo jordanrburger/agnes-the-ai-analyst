@@ -60,15 +60,13 @@ export const EmbedLink = Link.extend({
     tokenize: (src, _tokens, helpers) => {
       if (checking || !src.startsWith('[')) return undefined
       for (const rule of LINK_RULES) {
-        const length = rule.exec(src)?.[0].length ?? 0
-        if (!length || !src.startsWith(EMBED_SUFFIX, length)) continue
-        const link = src.slice(0, length)
+        const candidate = rule.exec(src)?.[0]
+        if (!candidate) continue
         checking = true
         try {
-          const parsed = helpers.inlineTokens(link)
-          const only = parsed.length === 1 ? parsed[0] : undefined
-          if (only?.type === 'link' && only.raw === link) {
-            return { ...only, type: 'link', raw: `${link}${EMBED_SUFFIX}`, embed: true }
+          const first = helpers.inlineTokens(candidate)[0]
+          if (first?.type === 'link' && src.startsWith(EMBED_SUFFIX, first.raw.length)) {
+            return { ...first, type: 'link', raw: `${first.raw}${EMBED_SUFFIX}`, embed: true }
           }
         } finally {
           checking = false
