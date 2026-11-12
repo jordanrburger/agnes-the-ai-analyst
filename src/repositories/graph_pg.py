@@ -50,7 +50,7 @@ import re
 import secrets
 import threading
 import time
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import date, datetime
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
@@ -5331,8 +5331,6 @@ class GraphPgRepository:
         # site below for why a file_id key silently drops the date on a
         # TCRD-241 duplicate-copy override.
         doc_dates: Dict[str, date] = {}
-        source_statuses = graph_document_status.source_statuses(documents)
-        node_statuses = graph_document_status.node_statuses(documents, nodes)
         # O7 follow-up: a `source_url` the validator dropped — itemized so a
         # non-zero count on the run report tells the operator "your producer
         # is sending urls Agnes won't store" instead of a citation silently
@@ -5643,17 +5641,7 @@ class GraphPgRepository:
                 chunk_cache[file_id] = [c["text"] for c in chunks_repo.list_for_file(file_id) if c.get("text")]
             return chunk_cache[file_id]
 
-        file_statuses: Dict[str, Optional[Tuple[str, str]]] = {}
-
-        def _document_status(doc_id: Optional[str], file_id: str, frow: dict) -> Optional[str]:
-            if file_id not in file_statuses:
-                file_statuses[file_id] = graph_document_status.decide(
-                    source_statuses.get((frow["corpus_id"], doc_id or "")),
-                    node_statuses.get(doc_id or ""),
-                    lambda: ("\n".join(_chunk_texts(file_id)[:1]), frow.get("filename")),
-                )
-            found = file_statuses[file_id]
-            return found[0] if found else None
+        statuses = graph_document_status.FileStatuses(documents, nodes, doc_declared_pairs)
 
         joined_cache: Dict[str, str] = {}
 
@@ -5868,7 +5856,9 @@ class GraphPgRepository:
                     # have been refused with a 422; this stores
                     # whatever survived that gate, verbatim.
                     audience=ev.get("audience"),
-                    document_status=_document_status(doc_id, file_id, frow),
+                    document_status=statuses.status(
+                        doc_id, file_id, frow["corpus_id"], texts[:1], frow.get("filename")
+                    ),
                     conn=conn,
                 )
                 for alias_type, alias_natural_key in alias_targets or []:
@@ -6164,7 +6154,7 @@ class GraphPgRepository:
                     }
                 )
 
-        settled = [{"file_id": f, "status": found[0]} for f, found in file_statuses.items() if found]
+        settled = statuses.settled()
         if settled:
             with self._engine.begin() as conn:
                 conn.execute(
@@ -6214,7 +6204,7 @@ class GraphPgRepository:
             # not the fact, and an identity-grounded quote grounds even
             # less).
             "claims_accepted_via_identity": claims_accepted_via_identity,
-            "document_status_routes": dict(Counter(found[1] for found in file_statuses.values() if found)),
+            "document_status_routes": statuses.route_counts(),
             "claims_rejected": claims_rejected,
             "source_urls_rejected": source_urls_rejected,
             "deferred": deferred,

@@ -3334,3 +3334,11 @@ def test_each_claim_keeps_its_documents_status_and_the_report_counts_the_route(p
     with pg_env.connect() as conn:
         resent = conn.execute(sa.text("SELECT document_status FROM claims WHERE corpus_file_id = 'cf_a3'")).scalar()
     assert resent == "Final"
+
+    repo.ingest_batch(
+        documents=[{"doc_id": sourced, "corpus_id": CORPUS_A}],
+        nodes=[_node("product:pack", sourced, "The pack costs 120.", {"price": 120})],
+    )
+    with pg_env.connect() as conn:
+        cleared = conn.execute(sa.text("SELECT document_status FROM claims WHERE corpus_file_id = 'cf_a3'")).scalar()
+    assert cleared is None

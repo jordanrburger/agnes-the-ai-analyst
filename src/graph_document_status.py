@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
@@ -161,3 +162,39 @@ def claim_fields(status: str | None) -> dict[str, Any]:
     if not status or not enabled():
         return {}
     return {"document_status": status, "provisional": is_provisional(status)}
+
+
+class FileStatuses:
+    def __init__(
+        self,
+        documents: Iterable[Mapping[str, Any]],
+        nodes: Iterable[Mapping[str, Any]],
+        declared: set[tuple[str, str]],
+    ) -> None:
+        doc_list = list(documents)
+        self.sources = source_statuses(doc_list)
+        self.nodes = node_statuses(doc_list, nodes)
+        self.declared = declared
+        self.found: dict[str, Found | None] = {}
+        self.declared_files: set[str] = set()
+
+    def status(
+        self, doc_id: str | None, file_id: str, corpus_id: str, chunks: list[str], filename: str | None
+    ) -> str | None:
+        if (corpus_id, doc_id) in self.declared:
+            self.declared_files.add(file_id)
+        if file_id not in self.found:
+            source, node = self.sources.get((corpus_id, doc_id or "")), self.nodes.get(doc_id or "")
+            self.found[file_id] = decide(source, node, lambda: ("\n".join(chunks), filename))
+        found = self.found[file_id]
+        return found[0] if found else None
+
+    def route_counts(self) -> dict[str, int]:
+        return dict(Counter(found[1] for found in self.found.values() if found))
+
+    def settled(self) -> list[dict[str, Any]]:
+        return [
+            {"file_id": file_id, "status": found[0] if found else None}
+            for file_id, found in self.found.items()
+            if found or file_id in self.declared_files
+        ]

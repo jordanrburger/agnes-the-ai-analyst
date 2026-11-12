@@ -76,7 +76,9 @@ def seed(repo, pg_engine_at_head):
             document_status=document_status,
         )
 
-    def edge(src: str, dst: str, edge_type: str = "uses", corpus: str = COL_A, **attrs) -> str:
+    def edge(
+        src: str, dst: str, edge_type: str = "uses", corpus: str = COL_A, document_status: str | None = None, **attrs
+    ) -> str:
         edge_id = repo.create_edge(src=src, type=edge_type, dst=dst)
         repo.add_claim(
             edge_id=edge_id,
@@ -85,6 +87,7 @@ def seed(repo, pg_engine_at_head):
             file_sha256=f"sha-{corpus}",
             quote=f"q{next(quotes)}",
             attrs=attrs or None,
+            document_status=document_status,
         )
         return edge_id
 
@@ -385,3 +388,8 @@ def test_a_final_value_wins_and_a_draft_only_value_is_left_out_unless_asked(repo
     assert [row["id"] for row in included["rows"] if row.get("provisional")] == [draft_only]
     counted = repo.aggregate(_scope(COL_A), AggregateSpec(metric="count", node_type="product"))
     assert (counted["value"], counted["provisional"]) == (2, 1)
+    client = seed.node("client", name="Acme")
+    seed.edge(client, seed.node("tool", name="A"))
+    seed.edge(client, seed.node("tool", name="B"), document_status="draft")
+    sources = repo.aggregate(_scope(COL_A), AggregateSpec(metric="count", edge_type="uses", of="src"))
+    assert (sources["value"], sources["provisional"]) == (1, 0)

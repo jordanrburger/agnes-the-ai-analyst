@@ -416,13 +416,15 @@ class _Builder:
             f"""facts AS MATERIALIZED (
                 SELECT unit, grp, MIN(status) AS status, MIN(value) FILTER (WHERE status = {_COUNTED}) AS value,
                        MIN(edge_id) AS edge_id, MIN(src) AS src, MIN(dst) AS dst,
-                       COALESCE(bool_or(prov) FILTER (WHERE status IN ({_COUNTED}, {_PROVISIONAL})), FALSE) AS prov
+                       COALESCE(bool_and(prov) FILTER (WHERE status IN ({_COUNTED}, {_PROVISIONAL})), FALSE) AS prov
                 FROM classified GROUP BY unit, grp
             )"""
         )
         self.ctes.append(
-            """units AS MATERIALIZED (
-                SELECT unit, MIN(status) AS status, MIN(value) AS value, bool_or(prov) AS prov FROM facts GROUP BY unit
+            f"""units AS MATERIALIZED (
+                SELECT unit, MIN(status) AS status, MIN(value) AS value,
+                       COALESCE(bool_and(prov) FILTER (WHERE status IN ({_COUNTED}, {_PROVISIONAL})), FALSE) AS prov
+                FROM facts GROUP BY unit
             )"""
         )
         provisional_count = f"(status = {_PROVISIONAL} OR (status = {_COUNTED} AND prov))"
