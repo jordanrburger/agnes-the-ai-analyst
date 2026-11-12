@@ -201,6 +201,133 @@ def test_page_paging_stops_on_a_short_page():
     assert [call[1]["page"] for call in upstream.calls] == [1, 2]
 
 
+def _hinted_fetch(per_page: int, start: int = 1, max_pages: int = 10):
+    return _fetch(
+        arguments={"q": "x", "perPage": per_page},
+        paging={"page_arg": "page", "per_page_arg": "perPage", "start": start, "total_path": "total"},
+        max_pages=max_pages,
+    )
+
+
+def test_total_path_fetches_later_pages_in_parallel_and_keeps_page_order():
+    active = {"now": 0, "peak": 0}
+    pages = []
+
+    async def upstream(tool_id, arguments, ctx, before_dispatch=None):
+        page = arguments["page"]
+        pages.append(page)
+        active["now"] += 1
+        active["peak"] = max(active["peak"], active["now"])
+        await asyncio.sleep(0.05 * (5 - page))
+        active["now"] -= 1
+        size = 2 if page < 4 else 1
+        return _ok({"total": 7, "items": [{"id": page * 10 + n} for n in range(size)]})
+
+    result = _run([_hinted_fetch(2)], upstream, limits=FetchLimits(page_concurrency=3)).fetches["issues"]
+    assert result.ok and result.complete and result.pages == 4
+    assert [row[0] for row in result.rows] == [10, 11, 20, 21, 30, 31, 40]
+    assert sorted(pages) == [1, 2, 3, 4] and active["peak"] == 3
+
+
+def test_the_first_short_page_in_order_ends_the_fetch_and_later_pages_are_ignored():
+    async def upstream(tool_id, arguments, ctx, before_dispatch=None):
+        page = arguments["page"]
+        if page == 1:
+            return _ok({"total": 10, "items": [{"id": 1}, {"id": 2}]})
+        if page == 2:
+            await asyncio.sleep(0.2)
+            return _ok({"total": 10, "items": [{"id": 3}]})
+        return PassthroughOutcome("upstream_error", "upstream_failed", "boom")
+
+    result = _run([_hinted_fetch(2)], upstream, limits=FetchLimits(page_concurrency=4)).fetches["issues"]
+    assert result.ok and result.complete
+    assert [row[0] for row in result.rows] == [1, 2, 3] and result.pages == 2
+
+
+def test_a_stale_low_total_continues_page_by_page_instead_of_truncating():
+    seen = []
+
+    async def upstream(tool_id, arguments, ctx, before_dispatch=None):
+        page = arguments["page"]
+        seen.append(page)
+        size = 2 if page < 2 else 1
+        return _ok({"total": 2, "items": [{"id": page * 10 + n} for n in range(size)]})
+
+    result = _run([_hinted_fetch(2, start=0)], upstream).fetches["issues"]
+    assert result.ok and result.complete and result.row_count == 5
+    assert seen == [0, 1, 2]
+
+
+@pytest.mark.parametrize("total", ["7", True, -1, None, 2.5])
+def test_a_total_that_is_not_a_non_negative_whole_number_fails_the_fetch(total):
+    upstream = Upstream(_ok({"total": total, "items": [{"id": 1}, {"id": 2}]}))
+    result = _run([_hinted_fetch(2)], upstream).fetches["issues"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_shape_changed")
+    assert len(upstream.calls) == 1
+
+
+def test_parallel_pages_cannot_together_pass_the_fetch_byte_cap():
+    caps = []
+    both_in_flight = asyncio.Event()
+
+    async def upstream(tool_id, arguments, ctx, before_dispatch=None):
+        if arguments["page"] == 1:
+            return _ok({"total": 3, "items": [{"id": 1}]}, "x" * 300)
+        caps.append(ctx.max_response_bytes)
+        if len(caps) == 2:
+            both_in_flight.set()
+        await asyncio.wait_for(both_in_flight.wait(), timeout=10)
+        return _ok({"total": 3, "items": [{"id": arguments["page"]}]}, "x" * 400)
+
+    limits = FetchLimits(max_fetch_bytes=1000, max_run_bytes=10_000, page_concurrency=4)
+    result = _run([_hinted_fetch(1)], upstream, limits=limits).fetches["issues"]
+    assert caps == [700, 700]
+    assert (result.kind, result.reason) == ("too_large", "response_too_large")
+    assert result.rows == ()
+
+
+def test_the_page_concurrency_limit_spans_every_fetch_of_the_run():
+    active = {"now": 0, "peak": 0}
+
+    async def upstream(tool_id, arguments, ctx, before_dispatch=None):
+        active["now"] += 1
+        active["peak"] = max(active["peak"], active["now"])
+        await asyncio.sleep(0.02)
+        active["now"] -= 1
+        page = arguments["page"]
+        return _ok({"total": 6, "items": [{"id": page}] if page <= 6 else []})
+
+    fetches = [{**_hinted_fetch(1), "name": name} for name in ("a", "b")]
+    run = _run(fetches, upstream, limits=FetchLimits(concurrency=4, page_concurrency=2))
+    assert run.ok and all(result.row_count == 6 for result in run.fetches.values())
+    assert active["peak"] == 2
+
+
+def test_the_deadline_cancels_parallel_pages_before_the_run_closes_its_sessions():
+    events = []
+
+    class Sessions:
+        async def aclose(self):
+            events.append("closed")
+
+    sessions = Sessions()
+
+    async def upstream(tool_id, arguments, ctx, before_dispatch=None):
+        assert ctx.sessions is sessions
+        page = arguments["page"]
+        if page == 1:
+            return _ok({"total": 3, "items": [{"id": 1}]})
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            events.append(f"cancelled {page}")
+            raise
+
+    run = _run([_hinted_fetch(1)], upstream, deadline_s=0.5, sessions=sessions)
+    assert run.fetches["issues"].kind == "deadline" and run.deadline_hit
+    assert sorted(events[:-1]) == ["cancelled 2", "cancelled 3"] and events[-1] == "closed"
+
+
 def test_relative_dates_resolve_once_from_the_frozen_run_date():
     seen = []
 
