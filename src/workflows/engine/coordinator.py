@@ -14,6 +14,7 @@ from src.repositories.workflow_engine_pg import CancelPending, settle_pending_in
 from src.workflows import contracts as contract_registry
 from src.workflows.dsl import BINDING_KINDS
 from src.workflows.engine import status as S
+from src.workflows.run_record import record_finished_run
 from src.workflows.engine.evaluate import EvaluationError, Scope, output_problems, resolve
 from src.workflows.engine.executors import (
     ExecutorRegistry,
@@ -484,6 +485,8 @@ class Coordinator:
             self.stop_open_work(root_run_id, result.kind)
             self.reconcile_agent_costs(root_run_id)
         applied = self.apply(root_run_id, root_run_id, result)
+        if applied and (result.kind in ("failed", "rejected") or result.finished):
+            record_finished_run(root_run_id)
         fresh = self.engine.get_run(root_run_id) or run
         if fresh["cancel_requested_at"] is not None and fresh["state"] not in TERMINAL_STATES:
             self.finalize_cancel(root_run_id)
@@ -635,7 +638,8 @@ class Coordinator:
     def finalize_cancel(self, root_run_id: str) -> None:
         self.resolve_orphans(root_run_id)
         self.cleanup(root_run_id)
-        self.engine.finalize_cancel(root_run_id, fence=self.fence)
+        if root_run_id in self.engine.finalize_cancel(root_run_id, fence=self.fence):
+            record_finished_run(root_run_id)
 
     def cancel_open_step(self, step: dict[str, Any]) -> bool:
         try:

@@ -244,6 +244,8 @@ The owner finds a **Start** form on the workflow page instead of **Run now**. Ev
 
 A run that {{ brand }} itself cannot process also ends as failed: its error starts with "the engine could not process this run" and an administrator finds the details in the server log.
 
+Finished runs are not kept forever on every instance: an administrator can set how many days their steps, sends and results stay (`retention.workflow_runs_days`). The newest 50 runs of each workflow, open runs and runs something still depends on always stay, and the audit log keeps a short record of every run: when it ran, which version, as whom, and how it ended.
+
 After several failed runs in a row a workflow pauses itself. Three is the default; set your own with `watch: {max_failures: 5}` in the definition. A successful run starts the count again. The owner or an active deputy can resume a workflow paused this way.
 
 ## Start from a BPMN diagram

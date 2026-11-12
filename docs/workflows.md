@@ -427,6 +427,29 @@ Runs end `succeeded`, `failed`, `rejected` (an approval was refused or expired),
 
 The summary is one SQL statement with a 5 s statement timeout (a timeout is `503 summary_timeout`, never partial totals). Roots are selected once; steps executed and cost are aggregated independently against them, so many steps and many reservations never multiply. Steps run (`steps_executed` in the API) counts `workflow_step_runs` of the root and its nested runs in state running, waiting_for_approval, blocked, failed or succeeded, excluding rows replayed from a saved run (`decision.seeded`), the engine's bookkeeping steps (`__input`, `:iter`), pending and skipped steps; a retry is the same row, a loop or branch iteration is its own row. Cost uses the budget formula of the run view: settled (actual, else reserved) plus reserved and unknown reservations, over all root runs including test runs and cancelled runs; it is the lifetime cost of runs created in the window, so the figure can change after the period ends. The average is the total over the number of root runs, six decimals; null with no runs.
 
+## Run history and pruning
+
+TEAG-1344 W12, workflows PRD request T7. The daily `retention-prune` job (`POST /api/admin/run-retention-prune`) also
+deletes the detail of finished root runs (`src/workflows/retention.py`, `workflow_retention_pg.py`): the run and, by
+cascade, its nested runs, steps, invocations, attempts, receipts, approvals, tasks, reservations, watch items, outbox
+rows and inputs. The window is `retention.workflow_runs_days`, read on every sweep: unset keeps runs of instance
+workflows (owned by `agnes@system.local`) 30 days and people's workflows forever; a number applies to every workflow;
+`0` keeps everything. A run is pruned only when all of this holds:
+
+- it is a root run in a terminal state, finished before the window;
+- it is not among the 50 newest root runs of its workflow, so the watcher's failure streak never loses its newest
+  success;
+- no open run is nested in it, seeds from it or replays it;
+- it holds no budget reservation that is still `reserved` or `unknown`;
+- no step of it keeps `stop_unconfirmed`.
+
+Every root run that ends writes the audit event `workflow.run.finish` (`src/workflows/run_record.py`), at the one
+place it becomes terminal (`Coordinator.conclude` or `finalize_cancel`): the run, mode, trigger, workflow version,
+the identity it ran as (`execution_user_id`), the admin or owner who activated it (`activated_by`), who started it,
+the result and error, the start and end, and the provider references of what it sent (for `app.run_job`, the job
+run id). It lives in the audit log under the audit log's own retention. A replay of a pruned run is refused as
+`run_not_found`.
+
 ## Agent steps
 
 An `agent` step is run by the agent executor (`src/workflows/agent_steps.py`). Each attempt of a step is one governed agent run.

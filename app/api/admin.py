@@ -7362,6 +7362,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "retention": {
+        "workflow_runs_days": {
+            "kind": "int",
+            "default": None,
+            "hint": (
+                "How many days to keep the detail of finished workflow runs before the daily "
+                "retention-prune sweep deletes them. Empty: runs of instance workflows are kept "
+                "30 days and people's workflows forever. A number applies to every workflow; "
+                "0 = keep forever. Open runs and each workflow's newest 50 runs stay, and every "
+                "run keeps its workflow.run.finish audit record. Read fresh by the sweep."
+            ),
+        },
         "artifact_visits_days": {
             "kind": "int",
             "default": 365,
@@ -24449,6 +24460,9 @@ async def run_retention_prune(
         "notifications": NOTIFICATION_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)
+    from src.workflows.retention import prune_workflow_runs
+
+    result["workflow_runs"] = await run_in_threadpool(prune_workflow_runs)
 
     audit_repo().log(
         user_id=user.get("id"),

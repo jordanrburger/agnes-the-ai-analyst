@@ -849,6 +849,16 @@ FIELDS: dict[str, _Field] = {
         "help": "How long each database read of a telemetry export may take before it "
         "fails with a timeout. 0 removes the limit.",
     },
+    "retention.workflow_runs_days": {
+        "label": "Keep finished workflow runs for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long to keep the steps, sends and results of finished workflow runs. Empty keeps "
+        "instance workflow runs 30 days and people's workflow runs forever; a number applies to all, "
+        "0 keeps them forever. A short record of every run stays in the audit log.",
+    },
     "retention.artifact_visits_days": {
         "label": "Keep artifact visits for",
         "area": "privacy",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -668,6 +669,51 @@ def test_a_delay_schedule_counts_from_the_end_of_the_previous_run_and_runs_one_a
     assert jobs.start_due_schedules(ended + timedelta(minutes=5)) == 1
     with pytest.raises(OpenRunExists):
         _root(activation)
+
+
+def test_pruning_keeps_open_newest_and_unresolved_runs_and_every_run_keeps_its_audit_record(
+    svc, pg_engine, monkeypatch
+):
+    import app.instance_config as instance_config
+    from src.repositories import audit_repo, workflow_runs_repo, workflow_retention_pg
+    from src.workflows.retention import prune_workflow_runs
+
+    _, activation = _save(svc, BASIC)
+    old, unresolved, newest = (_root(activation) for _ in range(3))
+    for root in (old, unresolved, newest):
+        assert _drive(root, _scripted()).state == "succeeded"
+    open_run = _root(activation)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE workflow_runs SET finished_at = now() - interval '40 days' "
+                "WHERE root_run_id = ANY(CAST(:ids AS VARCHAR[]))"
+            ),
+            {"ids": [old, unresolved]},
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE workflow_step_runs SET decision = COALESCE(decision, '{}'::jsonb) || "
+                "'{\"stop_unconfirmed\": true}'::jsonb WHERE run_id = :id"
+            ),
+            {"id": unresolved},
+        )
+    monkeypatch.setattr(workflow_retention_pg, "KEEP_NEWEST_PER_WORKFLOW", 1)
+    monkeypatch.setattr(instance_config, "get_workflow_runs_retention_days", lambda: None)
+    assert prune_workflow_runs()["pruned"] == 0
+    monkeypatch.setattr(instance_config, "get_workflow_runs_retention_days", lambda: 30)
+    assert prune_workflow_runs()["pruned"] == 1
+    runs = workflow_runs_repo()
+    assert runs.get(old) is None
+    assert all(runs.get(r) is not None for r in (unresolved, newest, open_run))
+    rows, _ = audit_repo().query(action="workflow.run.finish", limit=20)
+    assert {
+        json.loads(r["params"])["run_id"] if isinstance(r["params"], str) else r["params"]["run_id"] for r in rows
+    } >= {
+        old,
+        unresolved,
+        newest,
+    }
 
 
 def test_the_job_handler_hands_the_wake_time_back_to_the_queue(svc):
