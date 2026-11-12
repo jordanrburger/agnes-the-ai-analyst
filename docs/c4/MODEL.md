@@ -1180,6 +1180,7 @@ Registration, introspection and grants of upstream MCP servers, member access, p
 - Used by:
   - ← `apiAgentAuthority` Agent authority and runs — MCP passthrough and tool policy for agent sessions [in-process]
   - ← `apiWorkflows` Workflows API — Reads whether a connection is enabled, granted and connected, and probes it before activation [in-process]
+  - ← `apiArtifactsLiveData` Artifacts live data — Runs viewer-mode MCP tool fetches as the reader through the reader-only passthrough service [in-process]
   - ← `cliMcp` Stdio MCP server — Passthrough tools and the caller's own source credentials [HTTPS]
   - ← `cliAdminData` Admin commands for data, access and the instance — MCP sources and tool grants [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — MCP sources and tool grants [HTTPS]
@@ -1353,7 +1354,7 @@ Direct-grant diffs, the audience rule that keeps a service-account-backed artifa
 
 *Component · Python, DuckDB*
 
-Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. An authorization failure drops the previous rows.
+Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. An authorization failure drops the previous rows.
 
 - Uses:
   - → `apiQuery` Query API — run_catalog_query with RBAC, policies and engine caps [in-process]
@@ -1361,7 +1362,8 @@ Runs an artifact version's queries.json through the same catalog query path as P
   - → `apiArtifactsBlobStore` Artifacts blob store — One JSON object per query for shared snapshots [in-process]
   - → `fetchSqlRunner` Artifact fetch SQL runner — Starts it per run over MCP fetches; typed rows and queries in on stdin, results out on stdout [subprocess, stdio]
   - → `wkRuntime` Job runtime — Queues artifacts-refresh [job queue]
-  - → `coordination` Coordination backend — Viewer-mode per-reader cache [in-process or Redis]
+  - → `apiMcpSources` MCP sources — Runs viewer-mode MCP tool fetches as the reader through the reader-only passthrough service [in-process]
+  - → `coordination` Coordination backend — Viewer-mode per-reader cache and the single-flight lease of a fetch run [in-process or Redis]
   - → `appState` App state — artifact_data snapshot rows [SQL]
   - → `apiSourceAccess` BigQuery enforcement modes — Refuses passthrough BigQuery in shared mode and view-as; withholds rows the enforcement snapshot gates [in-process]
   - → `apiGrants` Grant resolution — Re-checks the viewer's table access on every serve [in-process]
@@ -3272,7 +3274,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract. A default i
   - ← `apiBroker` Secret broker — Per-turn usage counters and the monthly budget cache [in-process or Redis]
   - ← `apiArtifacts` Artifacts API — One-time reader embed and editor preview codes and per-user rate windows [in-process or Redis]
   - ← `apiArtifactsReader` Artifacts reader host — Reader-session end markers, view-as epochs and the spending of embed, preview and live-cursor ticket codes [in-process or Redis]
-  - ← `apiArtifactsLiveData` Artifacts live data — Viewer-mode per-reader cache [in-process or Redis]
+  - ← `apiArtifactsLiveData` Artifacts live data — Viewer-mode per-reader cache and the single-flight lease of a fetch run [in-process or Redis]
   - ← `apiStore` Store guardrails — Review-in-flight marker [in-process or Redis]
   - ← `apiDataApps` Hosted data apps — Wake lease and last-request touch [in-process or Redis]
   - ← `apiVaultSecrets` Vault secret endpoints — Publishes slack-secrets-changed [in-process or Redis]

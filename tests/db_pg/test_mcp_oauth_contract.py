@@ -265,6 +265,17 @@ def test_user_token_upsert_replaces_existing_row(user_tokens_repo, monkeypatch):
     assert row["refresh_token"] == "refresh-2"
 
 
+def test_user_token_created_at_moves_only_on_a_reconnect(user_tokens_repo, monkeypatch):
+    monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
+    user_tokens_repo.upsert("src-1", "user-1", "access-tok-1")
+    first = user_tokens_repo.get("src-1", "user-1")["created_at"]
+    user_tokens_repo.upsert("src-1", "user-1", "access-tok-2", refresh_token="refresh-2")
+    assert user_tokens_repo.get("src-1", "user-1")["created_at"] == first
+    user_tokens_repo.upsert("src-1", "user-1", "access-tok-3", reconnected=True)
+    row = user_tokens_repo.get("src-1", "user-1")
+    assert row["access_token"] == "access-tok-3" and row["created_at"] > first
+
+
 def test_user_token_scoped_per_source_and_user(user_tokens_repo, monkeypatch):
     """Rotated refresh tokens / access tokens are scoped to the exact
     (source_id, user_id) pair — no cross-user or cross-source leakage."""

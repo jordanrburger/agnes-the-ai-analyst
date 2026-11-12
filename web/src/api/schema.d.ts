@@ -44012,10 +44012,15 @@ export interface components {
             properties?: {
                 [key: string]: unknown;
             } | null;
-            /** Queries */
+            /**
+             * Queries
+             * @description Live-data bundle for this first version: a list of queries, or the object {"schema": 1, "fetches": [...], "queries": [...]} when it declares MCP tool fetches.
+             */
             queries?: {
                 [key: string]: unknown;
-            }[] | null;
+            }[] | {
+                [key: string]: unknown;
+            } | null;
             /** Reader Menu */
             reader_menu?: boolean | null;
             /** Reader Menu Hidden */
@@ -44200,6 +44205,27 @@ export interface components {
             /** Writing Style Ref */
             writing_style_ref?: string | null;
         };
+        /** ArtifactDataFetch */
+        ArtifactDataFetch: {
+            /** Columns */
+            columns: {
+                [key: string]: unknown;
+            }[];
+            /** Max Pages */
+            max_pages: number;
+            /** Name */
+            name: string;
+            /** Paging */
+            paging?: {
+                [key: string]: unknown;
+            } | null;
+            /** Rows Path */
+            rows_path: string;
+            /** Source */
+            source: string;
+            /** Tool */
+            tool: string;
+        };
         /** ArtifactDataPanel */
         ArtifactDataPanel: {
             /** Backing Accounts */
@@ -44221,6 +44247,18 @@ export interface components {
         };
         /** ArtifactDataQuery */
         ArtifactDataQuery: {
+            /**
+             * Complete
+             * @description False when the fetched data behind this query may be incomplete.
+             */
+            complete?: boolean | null;
+            /**
+             * Completeness
+             * @description Your own last run: {complete, reason, fetches: {name: {complete, pages, rows, reason}}}.
+             */
+            completeness?: {
+                [key: string]: unknown;
+            } | null;
             /** Description */
             description?: string | null;
             /** Last Attempt At */
@@ -44232,6 +44270,11 @@ export interface components {
             /** Name */
             name: string;
             /**
+             * Over
+             * @description "fetches" for a query over the artifact's MCP tool fetches.
+             */
+            over?: string | null;
+            /**
              * Parameters
              * @description Reader parameters a sql entry declares (name, type, default, min, max, allowed), with relative dates resolved for today; run the entry with your own values through `POST .../data/{name}/runs` `params`.
              */
@@ -44240,13 +44283,30 @@ export interface components {
             }[] | null;
             /** Refreshed At */
             refreshed_at?: string | null;
+            /**
+             * Refusal
+             * @description Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | budget_exhausted, source, connect_url?}.
+             */
+            refusal?: {
+                [key: string]: unknown;
+            } | null;
             /** Row Count */
             row_count?: number | null;
+            /**
+             * Run Date
+             * @description The UTC date the fetch arguments were resolved for.
+             */
+            run_date?: string | null;
             /**
              * Sql
              * @description Editors only.
              */
             sql?: string | null;
+            /**
+             * Stale
+             * @description True when an earlier result is shown after a failed run.
+             */
+            stale?: boolean | null;
             /** Stale Seconds */
             stale_seconds?: number | null;
             /** Truncated */
@@ -44256,6 +44316,11 @@ export interface components {
         ArtifactDataResponse: {
             /** Can Refresh */
             can_refresh: boolean;
+            /**
+             * Fetches
+             * @description The MCP tool fetches the queries over fetches read (viewer data mode only).
+             */
+            fetches?: components["schemas"]["ArtifactDataFetch"][] | null;
             /** Generation */
             generation: number;
             /** Mode */
@@ -45736,6 +45801,18 @@ export interface components {
             artifact_id?: string | null;
             /** Columns */
             columns: unknown[];
+            /**
+             * Complete
+             * @description Queries over MCP tool fetches: false when the fetched data may be incomplete.
+             */
+            complete?: boolean | null;
+            /**
+             * Completeness
+             * @description Queries over fetches: {complete, reason, fetches: {name: {complete, pages, rows}}}.
+             */
+            completeness?: {
+                [key: string]: unknown;
+            } | null;
             /** Description */
             description?: string | null;
             /** Error */
@@ -45748,12 +45825,29 @@ export interface components {
             name: string;
             /** Refreshed At */
             refreshed_at?: string | null;
+            /**
+             * Refusal
+             * @description Queries over fetches: why no numbers are shown (kind, source).
+             */
+            refusal?: {
+                [key: string]: unknown;
+            } | null;
             /** Row Count */
             row_count: number;
             /** Rows */
             rows: unknown[];
+            /**
+             * Run Date
+             * @description Queries over fetches: the UTC date the run resolved.
+             */
+            run_date?: string | null;
             /** Share Id */
             share_id?: string | null;
+            /**
+             * Stale
+             * @description Queries over fetches: an earlier result after a failed run.
+             */
+            stale?: boolean | null;
             /** Stale Seconds */
             stale_seconds?: number | null;
             /**
@@ -86029,11 +86123,13 @@ export interface components {
             } | null;
             /**
              * Queries
-             * @description Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list replaces it.
+             * @description Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list, or the object {"schema": 1, "fetches": [...], "queries": [...]}, replaces it.
              */
             queries?: {
                 [key: string]: unknown;
-            }[] | null;
+            }[] | {
+                [key: string]: unknown;
+            } | null;
             /**
              * Require Head
              * @description Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest live version, so a publish that landed meanwhile is never overwritten. On by default; send false to publish on purpose from an older base.

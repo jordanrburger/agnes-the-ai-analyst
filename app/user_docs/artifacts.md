@@ -1335,6 +1335,52 @@ that shows one row — or call `Agnes.bind(element, name, key)` from the
 document's script. A Chart.js or ECharts chart names the clicked bar by
 itself; a hand-drawn SVG needs the key on each bar's group.
 
+### Numbers from your connected tools
+
+When your admin has turned this on, a report can also take its numbers from
+a tool you are signed in to, such as Linear or GitHub: open issues by
+status, pull requests merged this month. The report asks the tool as you,
+with your own sign-in, so you see only what that tool lets you see, and
+nobody else sees your numbers. This works only in a report that shows each
+reader their own data, and only with tools your admin has approved as
+read-only. Anyone opening the report through a public link sees no numbers.
+
+The report's status bar tells you when something stands in the way, whether
+or not the report shows its document menu:
+
+- **Connect** *tool* **to see these numbers.** (with the tool's name, such
+  as github). You have not connected that tool yet, or your connection
+  expired. The **Connect** link next to it opens
+  [Connections](/settings/connections) for that tool in a new tab; connect,
+  come back and reload the report.
+- **No access to** *tool* **for these numbers.** The tool, your access to
+  it, or the report's permission to use it was turned off. Connecting again
+  does not help; ask the report's author or your admin.
+- **Numbers may be incomplete.** The tool returned more results than the
+  report reads, or said itself that its answer was incomplete. The numbers
+  shown are real but may undercount.
+- **Daily limit reached for these numbers.** The report has used up its
+  calls to the tool for today (the day is counted in UTC). It keeps showing
+  the numbers from its last refresh, with their date, until they expire,
+  which is at most two refresh periods after that refresh.
+
+When the last refresh failed for a passing reason, such as the tool being
+slow or busy, the report keeps showing the last numbers it had, with their
+date; the document menu says they are from an earlier refresh.
+
+When your admin changes something on the {{ brand }} side (turns the feature
+or the tool off, removes your access, or you disconnect the tool), the report
+stops showing those numbers the next time it is opened. Signing in to the
+tool again also computes your numbers afresh; the automatic renewal of your
+sign-in does not. A change made inside the tool itself, such as being
+removed from a Linear team, shows up only when the report next asks the
+tool, which is at most two refresh periods later.
+
+Asking a tool page by page is not an exact snapshot: an item that changes
+while the report reads can be repeated or missed. Use these reports
+for an up-to-date view, not as a record you need to reconcile to the last
+item.
+
 ### Actions in a report
 
 When your administrator has turned report actions on, an author can publish

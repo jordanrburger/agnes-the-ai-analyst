@@ -221,11 +221,7 @@ def _print_cover_result(body: dict, *, as_json: bool) -> None:
         typer.echo(body["cover_url"])
 
 
-def _queries_body(queries: Path | None) -> list[dict] | None:
-    """Read ``--queries FILE.json`` — ``{"schema": 1, "queries": [...]}`` per
-    spec §2.2 — and return the list the REST body's ``queries`` field wants.
-    Server-side validation (``src/artifacts/queries.py``) is the source of
-    truth; this only parses the file and extracts the array."""
+def _queries_body(queries: Path | None) -> list[dict] | dict | None:
     if queries is None:
         return None
     try:
@@ -233,11 +229,15 @@ def _queries_body(queries: Path | None) -> list[dict] | None:
     except (OSError, json.JSONDecodeError) as exc:
         typer.echo(f"Could not read --queries {queries}: {exc}", err=True)
         raise typer.Exit(2) from exc
+    if isinstance(data, dict) and "fetches" in data:
+        return data
     if isinstance(data, dict) and "queries" in data:
         return data["queries"]
     if isinstance(data, list):
         return data
-    typer.echo('--queries file must be {"schema": 1, "queries": [...]} or a bare array.', err=True)
+    typer.echo(
+        '--queries file must be {"schema": 1, "queries": [...]}, the same with "fetches", or a bare array.', err=True
+    )
     raise typer.Exit(2)
 
 

@@ -95,6 +95,7 @@ _FETCH_KEYS = frozenset(
     }
 )
 _COLUMN_KEYS = frozenset({"name", "path", "type", "required"})
+_DOCUMENT_KEYS = frozenset({"schema", "queries", "fetches"})
 _CURSOR_KEYS = frozenset({"cursor_arg", "next_cursor_path", "has_more_path"})
 _PAGE_KEYS = frozenset({"page_arg", "per_page_arg", "start"})
 _ABSENT = object()
@@ -509,7 +510,14 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
             raise InvalidQueries(
                 [], message=f"queries.json schema {schema!r} is not supported (expected {SCHEMA_VERSION})"
             )
-        items = raw.get("queries") or []
+        unknown = sorted(str(key) for key in raw if key not in _DOCUMENT_KEYS)
+        if unknown and not trusted:
+            raise InvalidQueries(
+                [], message=f"{unknown[0]} is not a queries.json field; a document has schema, queries and fetches"
+            )
+        if "queries" not in raw:
+            raise InvalidQueries([], message="a queries.json document needs queries: a list, [] for none")
+        items = raw["queries"]
         raw_fetches = raw["fetches"] if "fetches" in raw else _ABSENT
     else:
         raise InvalidQueries([], message="queries must be a list of queries or a queries.json document")

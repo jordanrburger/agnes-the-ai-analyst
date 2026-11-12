@@ -13030,9 +13030,14 @@
                 "type": "array"
               },
               {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
                 "type": "null"
               }
             ],
+            "description": "Live-data bundle for this first version: a list of queries, or the object {\"schema\": 1, \"fetches\": [...], \"queries\": [...]} when it declares MCP tool fetches.",
             "title": "Queries"
           },
           "reader_menu": {
@@ -13912,6 +13917,60 @@
         "title": "ArtifactCreated",
         "type": "object"
       },
+      "ArtifactDataFetch": {
+        "properties": {
+          "columns": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "max_pages": {
+            "title": "Max Pages",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "paging": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paging"
+          },
+          "rows_path": {
+            "title": "Rows Path",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "tool",
+          "rows_path",
+          "columns",
+          "max_pages"
+        ],
+        "title": "ArtifactDataFetch",
+        "type": "object"
+      },
       "ArtifactDataPanel": {
         "properties": {
           "backing_accounts": {
@@ -13960,6 +14019,31 @@
       },
       "ArtifactDataQuery": {
         "properties": {
+          "complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "False when the fetched data behind this query may be incomplete.",
+            "title": "Complete"
+          },
+          "completeness": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your own last run: {complete, reason, fetches: {name: {complete, pages, rows, reason}}}.",
+            "title": "Completeness"
+          },
           "description": {
             "anyOf": [
               {
@@ -14008,6 +14092,18 @@
             "title": "Name",
             "type": "string"
           },
+          "over": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "\"fetches\" for a query over the artifact's MCP tool fetches.",
+            "title": "Over"
+          },
           "parameters": {
             "anyOf": [
               {
@@ -14035,6 +14131,19 @@
             ],
             "title": "Refreshed At"
           },
+          "refusal": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | budget_exhausted, source, connect_url?}.",
+            "title": "Refusal"
+          },
           "row_count": {
             "anyOf": [
               {
@@ -14045,6 +14154,18 @@
               }
             ],
             "title": "Row Count"
+          },
+          "run_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The UTC date the fetch arguments were resolved for.",
+            "title": "Run Date"
           },
           "sql": {
             "anyOf": [
@@ -14057,6 +14178,18 @@
             ],
             "description": "Editors only.",
             "title": "Sql"
+          },
+          "stale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when an earlier result is shown after a failed run.",
+            "title": "Stale"
           },
           "stale_seconds": {
             "anyOf": [
@@ -14092,6 +14225,21 @@
           "can_refresh": {
             "title": "Can Refresh",
             "type": "boolean"
+          },
+          "fetches": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactDataFetch"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The MCP tool fetches the queries over fetches read (viewer data mode only).",
+            "title": "Fetches"
           },
           "generation": {
             "title": "Generation",
@@ -19676,6 +19824,31 @@
             "title": "Columns",
             "type": "array"
           },
+          "complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over MCP tool fetches: false when the fetched data may be incomplete.",
+            "title": "Complete"
+          },
+          "completeness": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over fetches: {complete, reason, fetches: {name: {complete, pages, rows}}}.",
+            "title": "Completeness"
+          },
           "description": {
             "anyOf": [
               {
@@ -19728,6 +19901,19 @@
             ],
             "title": "Refreshed At"
           },
+          "refusal": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over fetches: why no numbers are shown (kind, source).",
+            "title": "Refusal"
+          },
           "row_count": {
             "title": "Row Count",
             "type": "integer"
@@ -19736,6 +19922,18 @@
             "items": {},
             "title": "Rows",
             "type": "array"
+          },
+          "run_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over fetches: the UTC date the run resolved.",
+            "title": "Run Date"
           },
           "share_id": {
             "anyOf": [
@@ -19747,6 +19945,18 @@
               }
             ],
             "title": "Share Id"
+          },
+          "stale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over fetches: an earlier result after a failed run.",
+            "title": "Stale"
           },
           "stale_seconds": {
             "anyOf": [
@@ -137643,10 +137853,14 @@
                 "type": "array"
               },
               {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
                 "type": "null"
               }
             ],
-            "description": "Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list replaces it.",
+            "description": "Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list, or the object {\"schema\": 1, \"fetches\": [...], \"queries\": [...]}, replaces it.",
             "title": "Queries"
           },
           "require_head": {
@@ -144820,7 +145034,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.46.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
