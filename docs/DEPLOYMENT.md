@@ -62,7 +62,7 @@ matches a bigger or smaller `machine_type`. Re-derived on EVERY boot
 | Postgres `random_page_cost` | fixed `1.1` (every data disk is `pd-ssd`) |
 | Postgres `max_parallel_workers_per_gather` | `min(4, vCPU / 8)` |
 | Postgres `jit` | fixed `off` (measured slower on this app's visibility CTEs) |
-| Postgres `shm_size` (Docker's `/dev/shm`) | `2% of RAM`, floored at `256 MiB` |
+| Postgres `shm_size` (Docker's `/dev/shm`) | `maintenance_work_mem + 2% of RAM`, floored at `256 MiB`: room for one parallel index build (HNSW included) on top of the earlier 2% allowance for parallel queries |
 | Postgres `max_connections` | `max(100, 15 + 15 + extraction_worker_replicas × 16 + 40)` — see *Sizing an extraction instance* below |
 
 Set an explicit value (e.g. `app_mem_limit = "8g"`) to override `"auto"`
@@ -496,7 +496,7 @@ AGNES_PG_EFFECTIVE_CACHE_SIZE=19660MB
 AGNES_PG_WORK_MEM=64MB
 AGNES_PG_MAINTENANCE_WORK_MEM=2048MB
 AGNES_PG_MAX_PARALLEL_WORKERS_PER_GATHER=1
-AGNES_PG_SHM_SIZE=655m
+AGNES_PG_SHM_SIZE=2703m
 AGNES_PG_MAX_CONNECTIONS=100
 EOF
 ```
