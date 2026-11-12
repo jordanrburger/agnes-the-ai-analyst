@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from types import SimpleNamespace
 
+import httpx
 import typer
 
 from cli.commands.my_stack import my_stack_app
@@ -118,6 +119,27 @@ def test_publish_md_posts_json(monkeypatch, tmp_path):
     assert captured["payload"]["name"] == "my-skill"
     assert "My skill" in captured["payload"]["skill_md"]
     assert "Held for automated review" in _clean(r.output)
+
+
+def test_edit_md_survives_a_transport_error_on_the_review_check(monkeypatch, tmp_path):
+    md = tmp_path / "SKILL.md"
+    md.write_text("# My skill\n\nLong enough body for the CLI test.")
+    import cli.commands.store as store_mod
+
+    def _get_json(path):
+        if path.endswith("/markdown"):
+            return {"name": "my-skill"}
+        raise httpx.ConnectTimeout("timed out")
+
+    monkeypatch.setattr(store_mod, "api_get_json", _get_json)
+    monkeypatch.setattr(
+        store_mod,
+        "api_put_json",
+        lambda path, payload: {"id": "e1", "name": "my-skill", "version": "abc", "visibility_status": "approved"},
+    )
+
+    r = runner.invoke(store_app, ["edit-md", "e1", str(md)])
+    assert r.exit_code == 0, r.output
 
 
 def test_publish_md_accepts_agent_type(monkeypatch, tmp_path):
@@ -356,7 +378,7 @@ def test_admin_store_info_summarizes(monkeypatch):
     r = runner.invoke(admin_app, ["store", "info"])
     assert r.exit_code == 0, r.output
     out = _clean(r.output)
-    assert "3 entit" in out
+    assert out.splitlines()[0].startswith("3 ")
     assert "skill" in out and "2" in out
     assert "agent" in out and "1" in out
 
@@ -386,14 +408,6 @@ def test_admin_store_info_json(monkeypatch):
 # ---------------------------------------------------------------------------
 # `agnes admin store push`
 # ---------------------------------------------------------------------------
-
-
-def test_admin_store_push_help():
-    from cli.commands.admin_store import admin_store_app
-
-    r = runner.invoke(admin_store_app, ["--help"])
-    assert r.exit_code == 0
-    assert "push" in _clean(r.output)
 
 
 def test_admin_store_push_invalid_mode_exit_2(tmp_path):
@@ -513,6 +527,96 @@ def test_store_status_review_error_nonzero_exit(monkeypatch):
     assert result.exit_code == 1
     assert "review_error" in _clean(result.output)
     assert "timeout_or_crash" in _clean(result.output)
+
+
+def _blocked_body() -> dict:
+    body = _status_body("blocked_llm")
+    body["submission"]["summary"] = "Risky shell usage."
+    body["submission"]["findings"] = [
+        {
+            "severity": "high",
+            "category": "destructive_fs",
+            "file": "run.sh",
+            "message": "Deletes the home directory.",
+            "fix_hint": "Remove the rm -rf call.",
+        }
+    ]
+    body["submission"]["content_quality"] = {
+        "verdict": "fail",
+        "issues": [
+            {
+                "file": "SKILL.md",
+                "field": "frontmatter.description",
+                "issue": "Restates the name.",
+                "hint": "Say when to use it.",
+            }
+        ],
+    }
+    return body
+
+
+def test_store_status_blocked_renders_findings_and_quality_issues(monkeypatch):
+    import cli.commands.store as store_mod
+
+    monkeypatch.setattr(store_mod, "api_get_json", lambda path: _blocked_body())
+    result = runner.invoke(store_app, ["status", "e1"])
+    assert result.exit_code == 1
+    out = _clean(result.output)
+    assert "[high]" in out and "run.sh" in out and "Deletes the home directory." in out
+    assert "Remove the rm -rf call." in out
+    assert "content quality: fail" in out
+    assert "SKILL.md" in out and "Restates the name." in out and "Say when to use it." in out
+
+
+def test_store_status_unknown_quality_verdict_is_shown(monkeypatch):
+    import cli.commands.store as store_mod
+
+    body = _status_body("blocked_llm")
+    body["submission"]["content_quality"] = {"verdict": "unknown", "issues": []}
+    monkeypatch.setattr(store_mod, "api_get_json", lambda path: body)
+    result = runner.invoke(store_app, ["status", "e1"])
+    assert "content quality: unknown" in _clean(result.output)
+
+
+def test_store_status_without_findings_keys_still_renders(monkeypatch):
+    import cli.commands.store as store_mod
+
+    monkeypatch.setattr(store_mod, "api_get_json", lambda path: _status_body("blocked_llm"))
+    result = runner.invoke(store_app, ["status", "e1"])
+    assert result.exit_code == 1
+    assert "blocked_llm" in _clean(result.output)
+
+
+def test_store_status_json_includes_findings(monkeypatch):
+    import json
+
+    import cli.commands.store as store_mod
+
+    monkeypatch.setattr(store_mod, "api_get_json", lambda path: _blocked_body())
+    result = runner.invoke(store_app, ["status", "e1", "--json"])
+    assert json.loads(result.output)["submission"]["findings"][0]["file"] == "run.sh"
+
+
+def test_name_conflict_error_renders_entity_and_guidance():
+    from cli.v2_client import V2ClientError
+
+    err = V2ClientError(
+        status_code=409,
+        body={
+            "detail": {
+                "code": "conflict_owner_name",
+                "message": "You already have an item named 'dup-thing'.",
+                "entity_id": "abc123",
+                "name": "dup-thing",
+                "status": "pending",
+                "hint": "Pick another name, or work on the existing item abc123.",
+            }
+        },
+    )
+    text = str(err)
+    assert "conflict_owner_name" in text
+    assert "abc123" in text and "dup-thing" in text and "pending" in text
+    assert "Pick another name" in text
 
 
 def test_store_status_wait_polls_until_terminal(monkeypatch):

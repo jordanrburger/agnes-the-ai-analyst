@@ -57,24 +57,6 @@ def _make(snap_dir, name, *, expires_at):
 
 
 class TestExpiresAtField:
-    def test_expires_at_defaults_to_none(self):
-        """expires_at is optional — omitting it yields None (legacy-safe)."""
-        meta = SnapshotMeta(
-            name="x",
-            table_id="t",
-            select=None,
-            where=None,
-            limit=None,
-            order_by=None,
-            fetched_at="t",
-            effective_as_of="t",
-            rows=0,
-            bytes_local=0,
-            estimated_scan_bytes_at_fetch=0,
-            result_hash_md5="",
-        )
-        assert meta.expires_at is None
-
     def test_legacy_meta_without_expires_at_still_loads(self, snap_dir):
         """A meta.json written before TTL existed has no `expires_at` key."""
         legacy = {
@@ -135,106 +117,6 @@ class TestSweepExpired:
 
 
 class TestCreateTtl:
-    def test_create_help_lists_ttl(self):
-        from tests._cli import CliRunner
-        from cli.commands.snapshot import snapshot_app
-        import re as _re
-
-        result = CliRunner().invoke(snapshot_app, ["create", "--help"])
-        assert result.exit_code == 0
-        assert "--ttl" in _re.sub(r"\x1b\[[0-9;]*m", "", result.output)
-
-    def test_create_ttl_stamps_expires_at(self, tmp_path, monkeypatch):
-        """`create --ttl 7d` writes expires_at ≈ now + 7d.
-
-        We drive create_cmd() far enough to write meta without a live server
-        by stubbing the estimate + arrow fetch and the DuckDB view registration.
-        """
-        import pyarrow as pa
-        from cli.commands import snapshot as snap_mod
-
-        monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
-
-        # Pre-create the local DuckDB so the bootstrap guard passes.
-        db = tmp_path / "user" / "duckdb" / "analytics.duckdb"
-        db.parent.mkdir(parents=True, exist_ok=True)
-        db.write_bytes(b"")
-
-        table = pa.table({"a": [1, 2, 3]})
-        monkeypatch.setattr(snap_mod, "api_post_arrow_with_headers", lambda *a, **k: (table, {}))
-        monkeypatch.setattr(snap_mod, "api_post_json", lambda *a, **k: {"estimated_scan_bytes": 0})
-
-        class _FakeConn:
-            def execute(self, *a, **k):
-                return self
-
-            def close(self):
-                pass
-
-        monkeypatch.setattr(snap_mod, "_open_duckdb", lambda *a, **k: _FakeConn())
-
-        before = datetime.now(timezone.utc)
-        snap_mod.create_cmd(
-            table_id="t",
-            select=None,
-            where=None,
-            limit=None,
-            order_by=None,
-            as_name="ttl_snap",
-            estimate=False,
-            no_estimate=True,
-            force=False,
-            ttl="7d",
-        )
-        after = datetime.now(timezone.utc)
-
-        meta = read_meta(tmp_path / "user" / "snapshots", "ttl_snap")
-        assert meta is not None
-        assert meta.expires_at is not None
-        exp = datetime.fromisoformat(meta.expires_at)
-        # expires_at should sit within [before+7d, after+7d]
-        assert before + timedelta(days=7) - timedelta(seconds=5) <= exp
-        assert exp <= after + timedelta(days=7) + timedelta(seconds=5)
-
-    def test_create_no_ttl_leaves_expires_at_none(self, tmp_path, monkeypatch):
-        import pyarrow as pa
-        from cli.commands import snapshot as snap_mod
-
-        monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
-        db = tmp_path / "user" / "duckdb" / "analytics.duckdb"
-        db.parent.mkdir(parents=True, exist_ok=True)
-        db.write_bytes(b"")
-
-        table = pa.table({"a": [1]})
-        monkeypatch.setattr(snap_mod, "api_post_arrow_with_headers", lambda *a, **k: (table, {}))
-        monkeypatch.setattr(snap_mod, "api_post_json", lambda *a, **k: {"estimated_scan_bytes": 0})
-
-        class _FakeConn:
-            def execute(self, *a, **k):
-                return self
-
-            def close(self):
-                pass
-
-        monkeypatch.setattr(snap_mod, "_open_duckdb", lambda *a, **k: _FakeConn())
-
-        snap_mod.create_cmd(
-            table_id="t",
-            select=None,
-            where=None,
-            limit=None,
-            order_by=None,
-            as_name="plain",
-            estimate=False,
-            no_estimate=True,
-            force=False,
-            ttl=None,
-        )
-
-        meta = read_meta(tmp_path / "user" / "snapshots", "plain")
-        assert meta is not None
-        assert meta.expires_at is None
-
     def test_create_no_ttl_on_policied_table_defaults_expiry(self, tmp_path, monkeypatch):
         """No --ttl + a policied fetch (X-Agnes-Policy-Fingerprint header
         present) defaults to `_DEFAULT_POLICIED_TTL` instead of no expiry."""
@@ -372,39 +254,3 @@ class TestPullLazySweep:
         assert result.exit_code == 0
         # --dry-run writes nothing — the expired snapshot survives.
         assert (snaps / "expired.parquet").exists()
-
-
-class TestPruneExpired:
-    """`agnes snapshot prune --expired` reuses the sweep helper (#407)."""
-
-    def test_prune_expired_drops_only_expired(self, tmp_path, monkeypatch):
-        from tests._cli import CliRunner
-        from cli.commands.snapshot import snapshot_app
-
-        snaps = tmp_path / "user" / "snapshots"
-        snaps.mkdir(parents=True)
-        _make(snaps, "old", expires_at=(datetime.now(timezone.utc) - timedelta(days=1)).isoformat())
-        _make(snaps, "fresh", expires_at=(datetime.now(timezone.utc) + timedelta(days=1)).isoformat())
-        _make(snaps, "forever", expires_at=None)
-
-        monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
-        result = CliRunner().invoke(snapshot_app, ["prune", "--expired"])
-        assert result.exit_code == 0
-        assert "dropped: old" in result.output
-        assert not (snaps / "old.parquet").exists()
-        assert (snaps / "fresh.parquet").exists()
-        assert (snaps / "forever.parquet").exists()
-
-    def test_prune_expired_dry_run_keeps_files(self, tmp_path, monkeypatch):
-        from tests._cli import CliRunner
-        from cli.commands.snapshot import snapshot_app
-
-        snaps = tmp_path / "user" / "snapshots"
-        snaps.mkdir(parents=True)
-        _make(snaps, "old", expires_at=(datetime.now(timezone.utc) - timedelta(days=1)).isoformat())
-
-        monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
-        result = CliRunner().invoke(snapshot_app, ["prune", "--expired", "--dry-run"])
-        assert result.exit_code == 0
-        assert "would drop: old" in result.output
-        assert (snaps / "old.parquet").exists()

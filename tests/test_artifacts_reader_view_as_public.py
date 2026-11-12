@@ -180,7 +180,7 @@ def test_an_admin_arriving_cross_site_is_bounced_once_through_the_main_origin(
     silently get a session as themselves. An admin's cross-site arrival is
     bounced once through a same-origin page, which a browser follows WITH
     the Strict cookie."""
-    reader_state["artifact"].update(visibility="instance", instance_audience="shared", owner_user_id=ANALYST)
+    reader_state["artifact"].update(visibility="instance", instance_audience="shared", owner_user_id="admin1")
     admin = TestClient(shared_app, base_url=MAIN_URL, cookies={"access_token": seeded_app["admin_token"]})
     cross = {"Sec-Fetch-Site": "cross-site"}
     first = admin.get(f"/artifacts/handoff?share={SHARE}&n=abc", headers=cross, follow_redirects=False)

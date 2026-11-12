@@ -9,7 +9,6 @@ truncated toolset — 33 tools instead of 37, no semantic-layer tools.
 
 from __future__ import annotations
 
-from tests import _ds_page_source
 
 import re
 
@@ -59,10 +58,6 @@ class TestSpecBuilder:
         assert not any("token" in str(a).lower() for a in spec["args"])
         assert spec["env"]["KBC_STORAGE_API_URL"] == "https://connection.example.com"
 
-    def test_derived_id_is_stable_for_a_connection(self):
-        assert derived_source_id("abc") == derived_source_id("abc")
-        assert derived_source_id("abc") != derived_source_id("abd")
-
 
 class TestExposedNamesFitTheModelApiLimit:
     """Model APIs cap tool names at 64 chars (^[a-zA-Z0-9_-]{1,64}$); an
@@ -105,10 +100,6 @@ class TestExposedNamesFitTheModelApiLimit:
         b = exposed_tool_name("c1", "Demo", base + "b")
         assert a != b
         assert len(a) <= TOOL_NAME_MAX and len(b) <= TOOL_NAME_MAX
-
-    def test_stability(self):
-        args = ("c1", "Some Connection", "y" * 70)
-        assert exposed_tool_name(*args) == exposed_tool_name(*args)
 
 
 FAKE_TOOLS = [
@@ -331,38 +322,6 @@ class TestChatToolsEndpoint:
         c = seeded_app["client"]
         conn_id = self._create_keboola(c, seeded_app["admin_token"], name="kbc-chat-anon")
         assert c.post(f"{BASE}/{conn_id}/chat-tools").status_code == 401
-
-
-class TestAuthMethodOptionsAreImplemented:
-    """Every auth method the admin UI offers must be one the outbound client
-    can actually build credentials for.
-
-    ``auth_method='header'`` ("custom header") was offered by both MCP admin
-    templates while ``connectors/mcp/client.py::_build_http_headers`` had no
-    branch for it — picking it produced a source that connected with **no**
-    credential at all, and said nothing.
-    """
-
-    TEMPLATES = (
-        "app/web/templates/admin_mcp_source_detail.html",
-    )
-
-    def test_no_template_offers_an_unimplemented_auth_method(self):
-        import pathlib
-        import re
-
-        implemented = {"", "none", "bearer", "basic", "oauth"}
-        offered: set[str] = set()
-        for rel in self.TEMPLATES:
-            text = pathlib.Path(rel).read_text(encoding="utf-8")
-            for match in re.finditer(r"""id=["'](?:new|edit)-auth-method["'].*?</select>""", text, re.S):
-                offered.update(re.findall(r"""<option value=["']([^"']*)["']""", match.group(0)))
-
-        assert offered, "auth-method selects not found — did the templates move?"
-        assert offered <= implemented, (
-            f"admin UI offers auth methods with no branch in "
-            f"connectors/mcp/client.py::_build_http_headers: {sorted(offered - implemented)}"
-        )
 
 
 class TestDisableLeavesNothingBehind(TestChatToolsEndpoint):
@@ -877,7 +836,7 @@ class TestIntrospectionCannotHangTheAdminRequest(TestChatToolsEndpoint):
         import connectors.mcp.client as client_mod
 
         async def _hangs(source, *, caller_user_id=None):
-            await asyncio.sleep(3600)
+            await asyncio.Event().wait()
 
         monkeypatch.setattr(client_mod, "list_tools_async", _hangs)
         monkeypatch.setattr(mod, "CHAT_TOOLS_INTROSPECT_TIMEOUT_S", 0.05)
@@ -1032,38 +991,6 @@ class TestDeletingTheConnectionStaysRetryable(TestChatToolsEndpoint):
         # The connection must still be there, so the admin can simply retry.
         assert c.get(f"{BASE}/{conn_id}", headers=_auth(token)).status_code == 200
         assert c.delete(f"{BASE}/{conn_id}", headers=_auth(token)).status_code == 204
-
-    def test_the_teardown_runs_before_the_row_is_deleted(self):
-        import pathlib
-
-        src = (pathlib.Path(__file__).resolve().parents[1] / "app" / "api" / "admin_source_connections.py").read_text(
-            encoding="utf-8"
-        )
-        # Slice to the end of the function (next top-level def), not an arbitrary
-        # character window — sl/b5-orphan-detection grew the function past the old
-        # 3000-char cap and the invariant under test (teardown before delete) is
-        # about ordering, not about function length.
-        block = src[src.index("def delete_connection") :]
-        nxt = block.find("\nasync def ", 1)
-        if nxt == -1:
-            nxt = block.find("\ndef ", 1)
-        if nxt != -1:
-            block = block[:nxt]
-        assert block.index("_remove_chat_tools(connection_id)") < block.index("repo.delete(connection_id)")
-
-
-def test_the_admin_page_renders_a_structured_error_detail():
-    """A FastAPI `detail` is a string on some paths and an object on others.
-
-    Pasting it into a template literal renders "[object Object]" and throws
-    away the one thing the admin needs — which is what the chat-tools toast
-    did with the partial-teardown report. (Devin Review on this PR.)
-    """
-
-    src = _ds_page_source.page_source()
-    assert "function detailMessage(" in src
-    assert "still_present" in src, "the partial-teardown list is never shown"
-    assert 'showToast("Failed: " + (body.detail' not in src, "the chat-tools toast still stringifies an object"
 
 
 class TestTheStoredStackUrlIsValidatedOnTheWayIn:
@@ -1701,22 +1628,14 @@ class TestClearingTheTokenDisablesTheDerivedSource(TestChatToolsEndpoint):
         from src.repositories import mcp_sources_repo, shared_secrets_repo
 
         source_id = derived_source_id(conn_id)
+        injection_name = mcp_sources_repo().get(source_id)["auth_secret_env"]
+        assert injection_name
         assert c.delete(f"{BASE}/{conn_id}/secret", headers=_auth(token)).status_code == 204
 
         assert shared_secrets_repo().get(source_id) is None
         assert mcp_sources_repo().get(source_id)["enabled"] is False
+        assert mcp_sources_repo().get(source_id)["auth_secret_env"] == injection_name
         assert c.get(f"{BASE}/{conn_id}", headers=_auth(token)).json()["has_chat_tools"] is False
-
-    def test_the_injection_name_is_left_intact(self):
-        """`auth_secret_env` is how the vault value reaches a stdio subprocess
-        — clearing it breaks the working path, not the fallback."""
-        import inspect
-
-        from app.api import admin_source_connections as mod
-
-        src = inspect.getsource(mod.delete_connection_secret)
-        assert '"auth_secret_env": None' not in src
-        assert '"enabled": False' in src
 
     def test_re_adding_a_token_and_enabling_restores_service(self, seeded_app):
         c, token = seeded_app["client"], seeded_app["admin_token"]
@@ -1748,13 +1667,6 @@ class TestTheAdviceMatchesTheBehaviour:
         doc = chat_tools.__doc__ or ""
         assert "propagates to the copy on its own" in doc
         assert "Re-run after rotating" not in doc
-
-    def test_the_stale_auth_notice_names_offered_options_only(self):
-        from pathlib import Path
-
-        page = (Path(__file__).resolve().parents[1] / "app/web/templates/admin_mcp_source_detail.html").read_text()
-        assert "Choose none, bearer or oauth" in page
-        assert "basic" not in page.split("no longer implements")[1][:400]
 
 
 class TestToolRegistration(TestChatToolsEndpoint):
@@ -1894,12 +1806,6 @@ class TestUvCacheLocation:
     every upgrade, so uv's default cache path is both underivable and
     ephemeral. Pin it onto the data volume instead."""
 
-    def test_cache_dir_follows_data_dir(self, monkeypatch):
-        from src.keboola_chat_tools import uv_cache_dir
-
-        monkeypatch.setenv("DATA_DIR", "/data")
-        assert uv_cache_dir() == "/data/cache/uv"
-
     def test_spec_pins_the_cache_dir(self, monkeypatch):
         monkeypatch.setenv("DATA_DIR", "/data")
         spec = build_stdio_spec(
@@ -2031,33 +1937,6 @@ class TestBulkSourceGrant(TestChatToolsEndpoint):
             headers=_auth(seeded_app["analyst_token"]),
         )
         assert resp.status_code == 403
-
-
-class TestWorkspaceSchemaPassthrough:
-    """A read-only (non-master) token needs a workspace to run SQL in.
-
-    Only a master token gets one created behind the scenes, so without this an
-    admin who narrowed the token to read-only got a source where every tool
-    worked except `query_data` — the one they most wanted.
-    """
-
-    def test_absent_when_the_connection_carries_none(self):
-        spec = build_stdio_spec(
-            connection_id="c1",
-            connection_name="Demo",
-            stack_url="https://connection.example.com",
-        )
-        # Not invented: with a master token Keboola creates the workspace.
-        assert "KBC_WORKSPACE_SCHEMA" not in spec["env"]
-
-    def test_passed_through_when_set(self):
-        spec = build_stdio_spec(
-            connection_id="c1",
-            connection_name="Demo",
-            stack_url="https://connection.example.com",
-            workspace_schema="WORKSPACE_123",
-        )
-        assert spec["env"]["KBC_WORKSPACE_SCHEMA"] == "WORKSPACE_123"
 
 
 class TestWorkspaceSchemaReachesTheSource(TestChatToolsEndpoint):

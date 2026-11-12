@@ -5,6 +5,8 @@ Mirrors ``src/repositories/resource_grants.py``.
 
 from __future__ import annotations
 
+from src.agents_managed import assert_unmanaged
+
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
@@ -12,8 +14,11 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.grant_access_levels import validate as validate_access_level
+from src.source_anchors import refuse_anchor_grant
 from src.grant_scopes import EVERYONE as SCOPE_EVERYONE
 from src.grant_scopes import normalize as normalize_scope
+from src.service_accounts import refuse_service_account_right
 
 
 # Maps resource_type string to the per-type FK column name (migration 0013).
@@ -27,6 +32,18 @@ _PER_TYPE_COLUMN: Dict[str, str] = {
     "recipe": "resource_id_recipe",
 }
 
+_PER_TYPE_TARGET_TABLE: Dict[str, str] = {
+    "table": "table_registry",
+    "data_package": "data_packages",
+    "memory_domain": "memory_domains",
+    "memory_domain_curation": "memory_domains",
+    "decision_domain": "memory_domains",
+    "memory_item": "memory_items",
+    "recipe": "recipes",
+    "semantic_model": "semantic_models",
+    "design_system": "design_systems",
+}
+
 
 class ResourceGrantsPgRepository:
     # `source` rides every read so the Access page can say WHERE a grant came
@@ -38,7 +55,7 @@ class ResourceGrantsPgRepository:
     # not read it cannot tell an everyone-grant from a grant on the carrier
     # group, and would answer "who can see this" with the carrier's member
     # list. PG-only too (migration 0097_resource_grants_scope).
-    _SELECT_COLS = "id, group_id, resource_type, resource_id, assigned_at, assigned_by, requirement, source, scope"
+    _SELECT_COLS = "id, group_id, resource_type, resource_id, assigned_at, assigned_by, requirement, source, scope, access_level"
 
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -126,7 +143,7 @@ class ResourceGrantsPgRepository:
         sql = f"""SELECT g.id, g.group_id, ug.name AS group_name,
                        g.resource_type, g.resource_id,
                        g.assigned_at, g.assigned_by, g.requirement, g.source,
-                       g.scope
+                       g.scope, g.access_level
                 FROM resource_grants g
                 JOIN user_groups ug ON ug.id = g.group_id
                 {where_sql}
@@ -230,6 +247,7 @@ class ResourceGrantsPgRepository:
         resource_type: str,
         resource_id: str,
         include_everyone: bool = True,
+        access_level: Optional[str] = None,
     ) -> bool:
         """Whether this audience reaches ``(resource_type, resource_id)``.
 
@@ -239,10 +257,15 @@ class ResourceGrantsPgRepository:
         """
         params: Dict[str, Any] = {"rtype": resource_type, "rid": resource_id}
         audience = self._audience_clause(group_ids, params, include_everyone=include_everyone)
+        level_clause = ""
+        if access_level is not None:
+            level_clause = "AND access_level = :level"
+            params["level"] = access_level
         sql = f"""SELECT 1 FROM resource_grants
                 WHERE {audience}
                   AND resource_type = :rtype
                   AND resource_id = :rid
+                  {level_clause}
                 LIMIT 1"""
         with self._engine.connect() as conn:
             row = conn.execute(sa.text(sql), params).first()
@@ -257,7 +280,13 @@ class ResourceGrantsPgRepository:
         requirement: Optional[str] = None,
         source: Optional[str] = None,
         scope: Optional[str] = None,
+        access_level: Optional[str] = None,
+        *,
+        conn: Optional[Connection] = None,
     ) -> str:
+        refuse_anchor_grant(resource_type, resource_id)
+        if resource_type == "agent":
+            assert_unmanaged(resource_id)
         """Insert a new grant. Returns the assigned id.
 
         ``requirement`` defaults to the column default (``'available'``) when
@@ -283,8 +312,10 @@ class ResourceGrantsPgRepository:
         """
         if requirement is not None and requirement not in ("available", "required"):
             raise ValueError(f"requirement must be 'available' or 'required', got {requirement!r}")
+        access_level = validate_access_level(resource_type, access_level)
         scope = normalize_scope(scope)
         group_id = self._carrier_or(group_id, scope)
+        refuse_service_account_right(group_id, resource_type=resource_type, scope=scope, conn=conn)
         grant_id = str(uuid4())
         per_type_col = _PER_TYPE_COLUMN.get(resource_type)
 
@@ -314,10 +345,17 @@ class ResourceGrantsPgRepository:
             cols.append("scope")
             vals.append(":scope")
             params["scope"] = scope
+        if access_level is not None:
+            cols.append("access_level")
+            vals.append(":level")
+            params["level"] = access_level
 
         sql = sa.text(f"INSERT INTO resource_grants ({', '.join(cols)}) VALUES ({', '.join(vals)})")
-        with self._engine.begin() as conn:
+        if conn is not None:
             conn.execute(sql, params)
+            return grant_id
+        with self._engine.begin() as own:
+            own.execute(sql, params)
         return grant_id
 
     def update_requirement(self, grant_id: str, requirement: str) -> Optional[str]:
@@ -340,6 +378,21 @@ class ResourceGrantsPgRepository:
             )
         return before[0]
 
+    def update_access_level(self, grant_id: str, access_level: str) -> Optional[str]:
+        with self._engine.begin() as conn:
+            before = conn.execute(
+                sa.text("SELECT resource_type, access_level FROM resource_grants WHERE id = :id"),
+                {"id": grant_id},
+            ).first()
+            if before is None:
+                return None
+            validate_access_level(before[0], access_level)
+            conn.execute(
+                sa.text("UPDATE resource_grants SET access_level = :level WHERE id = :id"),
+                {"level": access_level, "id": grant_id},
+            )
+        return before[1]
+
     def ensure_grant(
         self,
         group_id: str,
@@ -351,6 +404,9 @@ class ResourceGrantsPgRepository:
         *,
         conn: Optional[Connection] = None,
     ) -> bool:
+        refuse_anchor_grant(resource_type, resource_id)
+        if resource_type == "agent":
+            assert_unmanaged(resource_id)
         """Create a grant if it does not already exist, and widen a
         membership-only row on the same key to ``scope`` when one is given.
         Returns True iff the grant row exists after the call (whether newly
@@ -377,6 +433,7 @@ class ResourceGrantsPgRepository:
         """
         scope = normalize_scope(scope)
         group_id = self._carrier_or(group_id, scope)
+        refuse_service_account_right(group_id, resource_type=resource_type, scope=scope, conn=conn)
         grant_id = str(uuid4())
         per_type_col = _PER_TYPE_COLUMN.get(resource_type)
         params: Dict[str, Any] = {
@@ -475,6 +532,16 @@ class ResourceGrantsPgRepository:
             )
         return int(res.rowcount or 0)
 
+    def lock_for_resource(self, resource_type: str, resource_id: str, *, conn: Connection) -> int:
+        """Lock every grant on one resource in the caller's transaction and
+        return how many there are, so a writer can refuse a change that
+        leaves none while concurrent writers wait for it."""
+        rows = conn.execute(
+            sa.text("SELECT id FROM resource_grants WHERE resource_type = :rt AND resource_id = :ri FOR UPDATE"),
+            {"rt": resource_type, "ri": resource_id},
+        ).all()
+        return len(rows)
+
     def delete(self, grant_id: str, *, conn: Optional[Connection] = None) -> bool:
         """Remove a grant by id. ``conn`` runs it in the caller's transaction
         (see :meth:`ensure_grant`)."""
@@ -484,6 +551,18 @@ class ResourceGrantsPgRepository:
         with self._engine.begin() as own:
             row = own.execute(statement, {"id": grant_id}).first()
         return row is not None
+
+    def missing_resource_ids(self, resource_type: str, resource_ids: List[str]) -> set[str]:
+        target = _PER_TYPE_TARGET_TABLE.get(resource_type)
+        wanted = set(resource_ids)
+        if target is None or not wanted:
+            return set()
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(f"SELECT id FROM {target} WHERE id = ANY(:ids)"),
+                {"ids": sorted(wanted)},
+            ).scalars()
+            return wanted - set(found)
 
     def delete_by_resource(
         self,

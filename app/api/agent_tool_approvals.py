@@ -77,7 +77,7 @@ class ToolApprovalsResponse(BaseModel):
     available: list[ToolApprovalAvailable]
 
 
-def _reachable_passthrough_tools(agent: dict[str, Any]) -> list[dict[str, Any]]:
+def _reachable_passthrough_tools(agent: dict[str, Any], *, ignore_action_policy: bool = False) -> list[dict[str, Any]]:
     """Passthrough tool rows the agent can reach, through the same listing
     the passthrough surface itself uses — so what the owner may approve is
     exactly what the agent would be offered.
@@ -102,13 +102,15 @@ def _reachable_passthrough_tools(agent: dict[str, Any]) -> list[dict[str, Any]]:
             intersection={},
             caller_user_id=owner_id,
         )
-    return _visible_passthrough_tools(caller)
+    return _visible_passthrough_tools(caller, ignore_agent_policy=ignore_action_policy)
 
 
-def _instance_uses_engine(request: Request) -> bool:
-    """Whether this instance's chat runs on the kai engine — which decides
-    which Agnes MCP surface an agent's tool calls go through."""
+def _instance_uses_engine(request: Request, agent: dict[str, Any]) -> bool:
     from app.api.chat import _chat_config_for_delivery
+    from app.chat.tool_runtime import runs_in_process
+
+    if runs_in_process(agent):
+        return True
 
     try:
         return _chat_config_for_delivery(request).provider == "kai-agent"
@@ -122,17 +124,43 @@ def _approvable_foundation_names(engine: bool) -> list[str]:
     runtime (see ``tool_approvals.approvable_agnes_tool_names``), not
     admin-only (an agent never holds the admin short-circuit), not hidden on
     this instance."""
-    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, feature_hidden_tool_names
+    from app.api.mcp.foundation_tools import (
+        ADMIN_TOOL_NAMES,
+        INTERACTIVE_SESSION_ONLY_TOOL_NAMES,
+        PERSON_AGENT_TOOL_NAMES,
+        feature_hidden_tool_names,
+    )
 
-    hidden = feature_hidden_tool_names()
-    return sorted(n for n in ta.approvable_agnes_tool_names(engine) if n not in ADMIN_TOOL_NAMES and n not in hidden)
+    hidden = feature_hidden_tool_names() | INTERACTIVE_SESSION_ONLY_TOOL_NAMES | PERSON_AGENT_TOOL_NAMES
+    names = ta.approvable_agnes_tool_names(engine)
+    if not engine and ta.native_foundation_approvals_available():
+        names = names | ta.approvable_native_foundation_tool_names()
+    return sorted(
+        n for n in names if n not in ADMIN_TOOL_NAMES and n not in hidden and n not in ta.AUTO_ALLOWED_TOOL_NAMES
+    )
+
+
+def _read_only_foundation_names() -> frozenset[str] | None:
+    try:
+        from app.api import mcp_http
+
+        return frozenset(
+            t.name
+            for t in mcp_http.mcp._tool_manager.list_tools()
+            if t.annotations is not None and t.annotations.read_only_hint is True
+        )
+    except Exception:
+        logger.warning("tool approvals: could not read the foundation read-only hints", exc_info=True)
+        return None
 
 
 def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:
+    from src.mcp_catalog import own_display_name
     from src.wallet.access_classify import without_purchased
 
     source_names = {
-        s["id"]: s.get("name") or s["id"] for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))
+        s["id"]: own_display_name(s) or s.get("name") or s["id"]
+        for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))
     }
     out: list[dict[str, Any]] = []
     for tool in _reachable_passthrough_tools(agent):
@@ -149,11 +177,17 @@ def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:
             }
         )
     out.sort(key=lambda item: (item["source"], item["label"]))
+    read_only = _read_only_foundation_names() or frozenset()
     for name in _approvable_foundation_names(engine):
-        # Not read-only by the runner's own classification, so it can change
-        # state. `check_mutating` does not apply to foundation tools — the
-        # `kind` field lets a client tell the two caveats apart.
-        out.append({"key": f"agnes:{name}", "label": name, "source": "agnes", "mutating": True, "kind": "agnes"})
+        out.append(
+            {
+                "key": f"agnes:{name}",
+                "label": name,
+                "source": "agnes",
+                "mutating": name not in read_only,
+                "kind": "agnes",
+            }
+        )
     return out
 
 
@@ -165,7 +199,6 @@ def _validate_new_key(key: str, agent: dict[str, Any], reachable_ids: set[str] |
     kind, ref = parsed
     if kind == "tool":
         from src.repositories.tool_registry import PASSTHROUGH
-
         from src.wallet.access_classify import is_purchased_source
 
         tool = tool_registry_repo().get(ref)
@@ -208,7 +241,7 @@ async def get_tool_approvals(
     repo = agent_tool_approvals_repo()
     agent = _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
     keys = repo.list_keys(agent_id)
-    return _payload(agent, keys, _instance_uses_engine(request))
+    return _payload(agent, keys, _instance_uses_engine(request, agent))
 
 
 @router.put("/{agent_id}/tool-approvals", response_model=ToolApprovalsResponse)
@@ -237,7 +270,7 @@ async def put_tool_approvals(
     reachable_ids: set[str] | None = None
     if any(k.startswith("tool:") for k in added):
         reachable_ids = {t["tool_id"] for t in _reachable_passthrough_tools(agent)}
-    engine = _instance_uses_engine(request)
+    engine = _instance_uses_engine(request, agent)
     for key in added:
         reason = _validate_new_key(key, agent, reachable_ids, engine)
         if reason is not None:

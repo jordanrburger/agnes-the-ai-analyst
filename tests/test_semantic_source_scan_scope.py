@@ -127,15 +127,6 @@ class TestTheGitTransport:
 
         assert scope == "https://example.com/acme/semantics.git @ main matching 'models/*.yaml'"
 
-    def test_the_default_glob_is_stated_too_because_it_is_the_one_that_surprises(self):
-        """A repository of `*.yml` documents against the default `**/*.yaml`
-        clones fine, matches nothing and syncs `ok` with zero models — the
-        git-shaped A17. Hiding the pattern exactly when nobody chose it would
-        hide the likeliest cause."""
-        scope = scan_scope(_row("git", config={"repo_url": "https://example.com/acme/semantics.git"}))
-
-        assert "matching '**/*.yaml'" in scope
-
     def test_the_default_it_states_is_the_one_the_fetch_uses(self):
         """Sourced from the transport, not restated — the two cannot drift
         into advertising different defaults."""

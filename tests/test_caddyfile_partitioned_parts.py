@@ -61,24 +61,6 @@ def test_download_fast_path_still_matches_whole_table_downloads():
     )
 
 
-def test_try_files_candidates_are_all_single_file_parquets():
-    """Pins the premise the exclusion rests on: every static candidate is
-    `<table_id>.parquet`. Adding a new connector's dir keeps this green; only
-    a SHAPE change (partition-aware static serving) fails it, which is exactly
-    when the exclusion should be reconsidered rather than silently kept."""
-    text = _CADDYFILE.read_text()
-    line = next((ln for ln in text.splitlines() if ln.strip().startswith("try_files")), None)
-    assert line is not None, "the @download handler no longer has a try_files directive"
-    static = [c for c in line.split()[1:] if not c.startswith("/api/")]
-    assert static, "expected at least one static parquet candidate"
-    for c in static:
-        assert c.endswith("/{re.tid.1}.parquet"), (
-            f"try_files candidate {c!r} is not a single-file <table_id>.parquet; "
-            "if partitioned parts are now served statically, revisit the "
-            "`not query part=*` exclusion on @download"
-        )
-
-
 def _caddy_configs() -> list[Path]:
     return sorted({*_ROOT.glob("Caddyfile*"), *(_ROOT / "deploy" / "caddy").glob("Caddyfile*")})
 

@@ -57,9 +57,10 @@ def test_the_relay_origin_the_data_apps_skill_uses_is_actually_set():
 
     skill = (
         pathlib.Path(__file__).resolve().parents[1]
-        / "app"
-        / "initial_workspace_default"
-        / ".claude"
+        / "src"
+        / "_builtin_marketplace"
+        / "plugins"
+        / "data-app-builder"
         / "skills"
         / "agnes-data-apps-extras"
         / "SKILL.md"
@@ -79,9 +80,10 @@ def test_the_skill_re_points_the_remote_before_pushing():
 
     skill = (
         pathlib.Path(__file__).resolve().parents[1]
-        / "app"
-        / "initial_workspace_default"
-        / ".claude"
+        / "src"
+        / "_builtin_marketplace"
+        / "plugins"
+        / "data-app-builder"
         / "skills"
         / "agnes-data-apps-extras"
         / "SKILL.md"

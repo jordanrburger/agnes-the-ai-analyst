@@ -239,22 +239,6 @@ def run_processor(
     items_extracted, errors_detail. Caller (admin endpoint) puts this in the
     audit row and HTTP response body.
 
-    ``max_sessions_per_run``, when set, caps how many candidates get an
-    actual processing attempt (a ``processor.process_session()`` call) in
-    this call — the rest are left for the next scheduler tick. Bounds the
-    worst-case wall-clock/CPU cost of a single invocation (each attempt can
-    trigger multiple synchronous, blocking LLM calls); a burst of session
-    closures landing in the same tick no longer processes unboundedly in
-    one request. The cap is enforced on attempts, not on the raw candidate
-    count: ``scan_unprocessed_for`` uses a cheap mtime-based prefilter that
-    can surface candidates the hash-aware ``is_processed`` check below then
-    skips for free (e.g. a file whose mtime bumped but content didn't
-    change) — counting those against the budget would let skip-only
-    candidates consume the cap and starve genuinely unprocessed sessions
-    behind them. ``scanned`` always reflects the true total found;
-    ``capped`` reports how many were left un-visited when the budget ran
-    out, so operators can see a forming backlog before it becomes one.
-
     A *failed* attempt still counts against the budget (unlike a free
     ``is_processed`` skip) — deliberately: a session that raises can still
     have burned real wall-clock/LLM cost before failing, so exempting
@@ -276,11 +260,8 @@ def run_processor(
     is hashed, skip-checked, or processed) and the remaining candidates are
     left for the next scheduler tick, same as an attempt-count cap. This
     does NOT raise: a partial tick that already processed some sessions
-    successfully is a normal, successful outcome, not an error — contrast
-    with ``VerificationProcessor``'s per-session ``TimeBudgetExceeded``
-    (services/session_processors/verification.py), which raises so a
-    partially-worked *session* is retried whole. Reuses the ``capped``
-    counter — from the caller's perspective a time-budget stop and an
+    successfully is a normal, successful outcome, not an error. Reuses the
+    ``capped`` counter — from the caller's perspective a time-budget stop and an
     attempt-count stop have the same effect (some candidates deferred to
     next tick).
     """
@@ -306,6 +287,12 @@ def run_processor(
         "errors_detail": [],
     }
 
+    is_enabled = getattr(processor, "is_enabled", None)
+    if callable(is_enabled) and not is_enabled():
+        logger.info("Processor %s is disabled; no session is scanned or marked processed", processor.name)
+        stats["disabled"] = True
+        return stats
+
     repo = session_processor_state_repo()
     # A processor may declare a ``version`` (e.g. USAGE_PROCESSOR_VERSION):
     # bumping it makes every state row written at an older version dirty, so
@@ -323,6 +310,10 @@ def run_processor(
     if not candidates:
         logger.info("No sessions to process for processor=%s", processor.name)
         return stats
+
+    begin_run = getattr(processor, "begin_run", None)
+    if callable(begin_run):
+        begin_run()
 
     # Pre-resolve (user_id, email) per directory name so each processor
     # can store the stable identity. Cache avoids repeated DB lookups
@@ -491,8 +482,13 @@ def run_processor(
             read_at=read_at,
             version=processor_version,
         )
+        if result.free:
+            attempts -= 1
         if not jsonl_path.exists():
             _purge_vanished(session_key)
+            continue
+        if result.free:
+            stats["skipped"] += 1
             continue
         stats["processed"] += 1
         stats["items_extracted"] += result.items_count

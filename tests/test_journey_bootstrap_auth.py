@@ -19,15 +19,16 @@ class TestBootstrapAuth:
         t = seeded_app["admin_token"]
 
         resp = c.get("/dashboard", headers=_auth(t), follow_redirects=False)
-        assert resp.status_code in (200, 302)
+        assert resp.status_code == 302
+        assert resp.headers["location"] == "/library"
 
     def test_dashboard_blocked_without_auth(self, seeded_app):
         """Unauthenticated request to dashboard is rejected (401 or 302 to login)."""
         c = seeded_app["client"]
 
         resp = c.get("/dashboard", follow_redirects=False)
-        # Either 401 from API middleware or redirect to /login
-        assert resp.status_code in (401, 302)
+        assert resp.status_code == 302
+        assert resp.headers["location"].startswith("/login")
 
     def test_admin_can_list_registry(self, seeded_app, admin_user):
         """Admin JWT gives access to /api/admin/registry."""
@@ -61,12 +62,3 @@ class TestBootstrapAuth:
             headers=analyst_headers,
         )
         assert resp.status_code == 403
-
-    def test_health_endpoint_requires_no_auth(self, seeded_app):
-        """Minimal health check is always accessible without any token."""
-        c = seeded_app["client"]
-
-        resp = c.get("/api/health")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["status"] == "ok"

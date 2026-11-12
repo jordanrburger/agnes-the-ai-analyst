@@ -19,10 +19,8 @@ Each audit-failure test monkeypatches AuditRepository.log to raise and asserts
 the endpoint still returns the normal success status (audit failure is invisible
 to caller).
 """
-import importlib
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 import pytest
-import pyarrow as pa
 
 from src.db import get_system_db
 
@@ -98,16 +96,19 @@ class TestCatalogListAudit:
         resp = c.get("/api/v2/catalog", headers=analyst_user)
         assert resp.status_code == 200
 
-    def test_catalog_list_error_path_has_audit(self):
-        """Source-level verification: catalog.list error path has audit logging."""
-        import inspect
-        from app.api.v2_catalog import catalog
-        src = inspect.getsource(catalog)
-        # Verify outer except clause for error path audit
-        assert "except Exception as exc:" in src
-        assert "error" in src.lower()
-        # Verify error audit is logged with error message
-        assert 'str(exc)[:200]' in src or "str(exc)" in src
+    def test_catalog_list_error_path_has_audit(self, seeded_app, analyst_user, monkeypatch):
+        def _boom(*a, **kw):
+            raise RuntimeError("catalog source down")
+
+        monkeypatch.setattr("app.api.v2_catalog.build_catalog", _boom)
+        c = seeded_app["client"]
+        before = _count_audit_rows("catalog.list")
+        with pytest.raises(RuntimeError):
+            c.get("/api/v2/catalog", headers=analyst_user)
+        assert _count_audit_rows("catalog.list") == before + 1
+        row = _last_audit_row("catalog.list")
+        assert row[0] == "analyst1"
+        assert row[3] == "error.RuntimeError"
 
 
 # ---------------------------------------------------------------------------
@@ -276,22 +277,13 @@ class TestDataAccessCheckAudit:
 # ---------------------------------------------------------------------------
 
 class TestQueryLocalAudit:
-    def _setup_local_table(self, seeded_app, mock_extract_factory, table_id="qlocal_tbl"):
-        c = seeded_app["client"]
-        admin_hdrs = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-        _register_table(c, admin_hdrs, table_id)
-        mock_extract_factory("keboola", [{"name": table_id, "data": [{"n": "1"}, {"n": "2"}]}])
-        # Rebuild analytics DB so master view is visible
-        resp = c.post("/api/sync/trigger", headers=admin_hdrs)
-        # sync may fail if orchestrator is not available, ignore
-        return table_id
-
     def test_query_local_writes_audit_log(self, seeded_app, admin_user, mock_extract_factory, monkeypatch):
         """POST /api/query on a local table must write query.local audit row."""
         # Monkeypatch get_analytics_db_readonly to return a fresh in-memory DuckDB
         # with the table so we don't need a full orchestrator rebuild.
         import duckdb as _duckdb
         from app.api import query as query_mod
+        from src.db import snapshot_local_views
 
         table_id = "qlocal_audit_tbl"
         mock_extract_factory("keboola", [{"name": table_id, "data": [{"n": "1"}]}])
@@ -300,7 +292,8 @@ class TestQueryLocalAudit:
         mem_conn.execute(f"CREATE TABLE {table_id} (n VARCHAR)")
         mem_conn.execute(f"INSERT INTO {table_id} VALUES ('1')")
 
-        monkeypatch.setattr(query_mod, "get_analytics_db_readonly", lambda: mem_conn)
+        snapshot_local_views(mem_conn)
+        monkeypatch.setattr(query_mod, "get_analytics_db_readonly", lambda *a, **k: mem_conn)
         # No BQ path — ensure _bq_guardrail_inputs returns empty sets
         monkeypatch.setattr(query_mod, "_bq_guardrail_inputs",
                             lambda *a, **kw: ([], [], None))
@@ -325,12 +318,14 @@ class TestQueryLocalAudit:
         """Audit write failure must not 5xx POST /api/query."""
         import duckdb as _duckdb
         from app.api import query as query_mod
+        from src.db import snapshot_local_views
         from src.repositories.audit import AuditRepository
 
         table_id = "qlocal_audit_fail_tbl"
         mem_conn = _duckdb.connect(":memory:")
         mem_conn.execute(f"CREATE TABLE {table_id} (n VARCHAR)")
-        monkeypatch.setattr(query_mod, "get_analytics_db_readonly", lambda: mem_conn)
+        snapshot_local_views(mem_conn)
+        monkeypatch.setattr(query_mod, "get_analytics_db_readonly", lambda *a, **k: mem_conn)
         monkeypatch.setattr(query_mod, "_bq_guardrail_inputs",
                             lambda *a, **kw: ([], [], None))
         monkeypatch.setattr(AuditRepository, "log", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("gone")))
@@ -352,7 +347,6 @@ class TestQueryLocalAudit:
 class TestQueryHybridAudit:
     def test_query_hybrid_writes_audit_log(self, seeded_app, admin_user, monkeypatch):
         """POST /api/query/hybrid must write query.hybrid audit row on success."""
-        from src.remote_query import RemoteQueryEngine
         mock_engine = MagicMock()
         mock_engine.execute.return_value = {"columns": ["a"], "rows": [["1"]]}
 
@@ -396,7 +390,7 @@ class TestQueryHybridAudit:
         monkeypatch.setattr("app.api.query_hybrid.load_config", lambda: {})
         import duckdb as _duckdb
         mem_conn = _duckdb.connect(":memory:")
-        monkeypatch.setattr("app.api.query_hybrid.get_analytics_db_readonly", lambda: mem_conn)
+        monkeypatch.setattr("app.api.query_hybrid.get_analytics_db_readonly", lambda *a, **k: mem_conn)
         monkeypatch.setattr(AuditRepository, "log", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("gone")))
 
         c = seeded_app["client"]
@@ -418,8 +412,7 @@ class TestSnapshotEstimateAudit:
         self, seeded_app, admin_user, mock_extract_factory, monkeypatch
     ):
         """POST /api/v2/scan/estimate on a local table must write snapshot.estimate audit row."""
-        import importlib
-        from app.api import v2_scan, v2_schema
+        from app.api import v2_scan
 
         c = seeded_app["client"]
         admin_hdrs = {"Authorization": f"Bearer {seeded_app['admin_token']}"}

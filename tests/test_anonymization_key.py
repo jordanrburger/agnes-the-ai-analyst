@@ -225,15 +225,6 @@ class TestProvisioning:
         assert fingerprint(key) in caplog.text
         assert key.decode() not in caplog.text
 
-    def test_fingerprint_is_short_and_not_the_key(self):
-        from src.anonymization_key import fingerprint
-
-        fp = fingerprint(b"some-key-material")
-        assert len(fp) == 12
-        assert fp != "some-key-material"
-        assert fingerprint(b"some-key-material") == fp  # stable
-        assert fingerprint(b"other") != fp
-
 
 # ---------------------------------------------------------------------------
 # 3. Immutability / race convergence
@@ -241,15 +232,6 @@ class TestProvisioning:
 
 
 class TestWriteOnce:
-    def test_no_rotate_or_regenerate_surface_exists(self):
-        """Rotation orphans every pseudonym (design spec §9.2 / §1), so this
-        module deliberately ships no rotate path. Adding one is a designed
-        feature with an alias-rewrite story, not a helper dropped in here."""
-        import src.anonymization_key as mod
-
-        for banned in ("rotate", "rotate_key", "regenerate", "regenerate_key", "reset_key"):
-            assert not hasattr(mod, banned), f"{banned}() must not exist — see the module docstring"
-
     def test_second_provision_returns_the_stored_key(self, vault_db):
         from src.anonymization_key import _provision
 

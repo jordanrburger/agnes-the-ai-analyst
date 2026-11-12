@@ -131,14 +131,16 @@ def _ossie_field_descriptions(table_id: str, user: dict, conn: duckdb.DuckDBPyCo
     """
     from app.api.semantic_models import _can_read_model
     from src.repositories import semantic_model_repo
+    from src.semantic.effective import effective_rows
     from src.semantic_context import dataset_field_descriptions
 
     descriptions: dict[str, str] = {}
-    for row in semantic_model_repo().list_all():
-        if row.get("status") != "valid" or not row.get("document_json"):
-            continue
-        if not _can_read_model(user, row, conn):
-            continue
+    readable = [
+        row
+        for row in semantic_model_repo().list_all()
+        if row.get("status") == "valid" and row.get("document_json") and _can_read_model(user, row, conn)
+    ]
+    for row in effective_rows(readable):
         for model in row["document_json"].get("semantic_model") or []:
             if not isinstance(model, dict):
                 continue
@@ -532,19 +534,16 @@ def schema(
         if isinstance(exc, NotFound):
             raise HTTPException(status_code=404, detail=f"table {table_id!r} not found")
         if isinstance(exc, PermissionError):
-            from src.rbac import table_not_in_stack_message
+            from src.rbac import deny_table
 
-            raise HTTPException(
-                status_code=403,
-                detail=table_not_in_stack_message(table_id),
-            )
+            raise deny_table(user, table_id, surface="catalog.schema")
         if isinstance(exc, ValueError):
             raise HTTPException(
                 status_code=400,
                 detail={"error": "unsafe_identifier", "message": str(exc), "details": {}},
             )
         if isinstance(exc, PolicyIdentityUnresolvable):
-            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            raise HTTPException(status_code=403, detail=exc.detail())
         if isinstance(exc, PolicyError):
             raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
         raise HTTPException(

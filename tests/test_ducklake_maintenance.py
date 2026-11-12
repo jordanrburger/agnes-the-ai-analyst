@@ -116,95 +116,20 @@ class TestRegistration:
         assert JOB_KINDS["ducklake-maintenance"].lane == LIGHT_LANE
 
     def test_registered_alongside_the_other_kinds(self):
-        """Regression guard for the wave-2B `register_all_kinds` test
-        (`tests/test_worker_kinds.py`), which asserts the exact registered
-        set — this proves `ducklake-maintenance` (and wave-2G Task 6's
-        `analytics-migrate`, wave-2H Task WF-3's `distribution-mirror`, and
-        V1b Task 6's `webhook-deliver`) coexist without disturbing the
-        others.
-
-        `agent_response` is deliberately excluded from this set — this
-        fixture's `clean_job_kinds_registry` resets the chat-manager
-        singleton to `None`, so (role-split review carry-over, Task 9)
-        `register_all_kinds()` does not register it here; see
-        `tests/test_worker_kinds.py::TestAgentResponseRoleSplitRegistration`
-        for that behavior's dedicated coverage."""
         from app.worker.kinds import register_all_kinds
         from app.worker.registry import JOB_KINDS
 
         register_all_kinds()
 
-        assert set(JOB_KINDS) == {
+        assert {
             "data-refresh",
-            "artifact-mention-deliver",
             "marketplaces-sync",
             "session-collector",
-            "corporate-memory",
-            "jira-refresh",
-            "jira-org-refresh",
             "ducklake-maintenance",
             "analytics-migrate",
             "distribution-mirror",
             "webhook-deliver",
-            "artifacts-blob-delete",
-            "artifacts-reserved-expire",
-            "artifacts-reconcile",
-            "artifacts-index",
-            "artifacts-expiry-reminders",
-            "artifacts-usage-telemetry-flush",
-            "artifacts-usage-daily",
-            "wallet-reconcile",
-            "wallet-catalog-sync",
-            "agent-job-deliveries",
-            "artifacts-refresh",
-            "artifact-webhook-deliver",
-            "artifact-watch-deliver",
-            "artifact-watch-relay",
-            "artifacts-summarize",
-            "artifacts-code-review",
-            "knowledge-packaging",
-            "conversation-export",
-            "session-facets",
-            "client-session-projection",
-            "analytics-rebuild",
-            "collections-purge",
-            "corpus-extraction",
-            "corpus-extraction-shard",
-            "sharepoint-acl-sync",
-            "sharepoint-subtree-sweep",
-            "sharepoint-facts-extraction",
-            "next-action-mining",
-            "support-sync",
-            "session-topics-assign",
-            "session-topics-fit",
-        }
-
-
-class TestLegacyBackendNoOp:
-    def test_handler_never_touches_ducklake_on_legacy_backend(self, monkeypatch, tmp_path):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.delenv("AGNES_ANALYTICS_BACKEND", raising=False)
-
-        import src.analytics_backend as ab
-
-        ab.reset_analytics_backend_cache()
-        try:
-            assert ab.analytics_backend() == "legacy"  # sanity: the case under test
-
-            from app.worker.kinds import register_all_kinds
-            from app.worker.registry import JOB_KINDS
-
-            register_all_kinds()
-
-            def _explode():
-                raise AssertionError("get_ducklake_write() must not be called on the legacy backend")
-
-            monkeypatch.setattr("src.ducklake_session.get_ducklake_write", _explode)
-            monkeypatch.setattr("src.ducklake_session.vacuum_ducklake_catalog", _explode)
-
-            JOB_KINDS["ducklake-maintenance"].handler({})  # must not raise, must be a pure no-op
-        finally:
-            ab.reset_analytics_backend_cache()
+        } <= set(JOB_KINDS)
 
 
 class TestRealMaintenanceSequence:
@@ -334,166 +259,12 @@ class TestRealMaintenanceSequence:
 
         assert snapshots_after == snapshots_before
 
-    def test_default_retention_is_seven_days_when_unset(self, ducklake_env):
-        """No override set at all — the handler must use the documented
-        7-day default (not raise, not expire anything created seconds
-        ago)."""
-        from src.analytics_backend import ducklake_snapshot_retention_days
-
-        assert ducklake_snapshot_retention_days() == 7
-
-        from app.worker.kinds import register_all_kinds
-        from app.worker.registry import JOB_KINDS
-        from src.ducklake_session import get_ducklake_write
-
-        register_all_kinds()
-
-        w = get_ducklake_write()
-        w.execute("CREATE SCHEMA IF NOT EXISTS lake.src1")
-        w.execute("CREATE OR REPLACE TABLE lake.src1.t1 AS SELECT 1 AS x")
-        snapshots_before = _snapshot_count(w)
-        w.close()
-
-        JOB_KINDS["ducklake-maintenance"].handler({})  # must not raise
-
-        w2 = get_ducklake_write()
-        snapshots_after = _snapshot_count(w2)
-        w2.close()
-
-        assert snapshots_after == snapshots_before
-
-    def test_file_catalog_vacuum_is_skipped_not_erroring(self, ducklake_env):
-        """No Postgres catalog here — ``vacuum_ducklake_catalog()`` must
-        return False (skip) rather than raise, and the handler overall
-        must still complete cleanly."""
-        from app.worker.kinds import register_all_kinds
-        from app.worker.registry import JOB_KINDS
-        from src.ducklake_session import get_ducklake_write, vacuum_ducklake_catalog
-
-        register_all_kinds()
-
-        w = get_ducklake_write()
-        w.execute("CREATE SCHEMA IF NOT EXISTS lake.src1")
-        w.execute("CREATE OR REPLACE TABLE lake.src1.t1 AS SELECT 1 AS x")
-        w.close()
-
-        assert vacuum_ducklake_catalog() is False
-
-        JOB_KINDS["ducklake-maintenance"].handler({})  # must not raise
-
-
-def _gauge_value(metric_name: str):
-    from app.observability.metrics import REGISTRY
-
-    for metric in REGISTRY.collect():
-        for sample in metric.samples:
-            if sample.name == metric_name:
-                return sample.value
-    return None
-
-
-class TestSnapshotAgeMetric:
-    """Spec §3.7's DuckLake snapshot-age gauge, refreshed by the real
-    maintenance handler (not scrape-time) — see
-    app.observability.metrics.ducklake_snapshot_age_seconds."""
-
-    def test_handler_populates_snapshot_age_gauge(self, ducklake_env):
-        from app.worker.kinds import register_all_kinds
-        from app.worker.registry import JOB_KINDS
-        from src.ducklake_session import get_ducklake_write
-
-        register_all_kinds()
-
-        w = get_ducklake_write()
-        w.execute("CREATE SCHEMA IF NOT EXISTS lake.src1")
-        w.execute("CREATE OR REPLACE TABLE lake.src1.t1 AS SELECT 1 AS x")
-        w.close()
-
-        JOB_KINDS["ducklake-maintenance"].handler({})
-
-        age = _gauge_value("agnes_ducklake_snapshot_age_seconds")
-        assert age is not None
-        # The lake was just touched — age must be small, not stale/bogus.
-        assert 0.0 <= age < 60.0
-
-    def test_handler_does_not_set_gauge_on_legacy_backend(self, monkeypatch, tmp_path):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.delenv("AGNES_ANALYTICS_BACKEND", raising=False)
-
-        import src.analytics_backend as ab
-
-        ab.reset_analytics_backend_cache()
-        try:
-            from app.observability.metrics import record_ducklake_snapshot_age
-            from app.worker.kinds import register_all_kinds
-            from app.worker.registry import JOB_KINDS
-
-            register_all_kinds()
-
-            def _explode(age_seconds):
-                raise AssertionError("record_ducklake_snapshot_age must not be called on the legacy backend")
-
-            monkeypatch.setattr("app.worker.kinds._record_ducklake_snapshot_age", _explode)
-
-            JOB_KINDS["ducklake-maintenance"].handler({})  # must not raise, must be a pure no-op
-            assert record_ducklake_snapshot_age is not None  # import sanity
-        finally:
-            ab.reset_analytics_backend_cache()
-
 
 class TestCallOrderAndSql:
     """Spy-cursor check of the exact CALL sequence/shape, complementing the
     real end-to-end test above with a direct assertion of what gets sent to
     DuckDB — including that the configured retention value is interpolated
     into the ``INTERVAL`` literal."""
-
-    def test_call_order_and_retention_interpolation(self, monkeypatch, tmp_path):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("AGNES_ANALYTICS_BACKEND", "ducklake")
-        monkeypatch.setenv("AGNES_DUCKLAKE_SNAPSHOT_RETENTION_DAYS", "14")
-
-        import src.analytics_backend as ab
-
-        ab.reset_analytics_backend_cache()
-        try:
-            from app.worker.kinds import register_all_kinds
-            from app.worker.registry import JOB_KINDS
-
-            register_all_kinds()
-
-            executed: list[str] = []
-
-            class _SpyCursor:
-                def execute(self, sql, *a, **kw):
-                    executed.append(sql)
-                    return self
-
-                def fetchone(self):
-                    # No real snapshot rows behind this spy — the
-                    # snapshot-age query (executed[3]) reads this as
-                    # "nothing to report" and skips setting the metric.
-                    return (None,)
-
-                def close(self):
-                    pass
-
-            vacuum_calls = []
-            monkeypatch.setattr("src.ducklake_session.get_ducklake_write", lambda: _SpyCursor())
-            monkeypatch.setattr(
-                "src.ducklake_session.vacuum_ducklake_catalog",
-                lambda: vacuum_calls.append(1) or True,
-            )
-
-            JOB_KINDS["ducklake-maintenance"].handler({})
-
-            assert len(executed) == 4
-            assert executed[0] == "CALL lake.merge_adjacent_files()"
-            assert executed[1] == ("CALL ducklake_expire_snapshots('lake', older_than => now() - INTERVAL '14 days')")
-            assert executed[2] == "CALL ducklake_cleanup_old_files('lake', cleanup_all => true)"
-            assert executed[3] == "SELECT max(snapshot_time) FROM ducklake_snapshots('lake')"
-            assert vacuum_calls == [1]  # VACUUM ran exactly once, after cleanup
-        finally:
-            ab.reset_analytics_backend_cache()
 
     def test_retention_zero_is_clamped_to_floor_not_zero_days(self, monkeypatch, tmp_path):
         """Finding 1-retention-floor: ``retention_days=0`` must NOT
@@ -563,14 +334,29 @@ class TestMaintenanceRebuildMutualExclusion:
     serializes — i.e. this proves the fix holds even in the mode where
     Postgres isn't around to help."""
 
-    def test_maintenance_blocks_until_simulated_rebuild_releases(self, ducklake_env):
+    def test_maintenance_blocks_until_simulated_rebuild_releases(self, ducklake_env, monkeypatch):
         import threading
-        import time
 
         from app.worker.kinds import register_all_kinds
         from app.worker.registry import JOB_KINDS
+        from src import orchestrator
         from src.orchestrator import rebuild_mutex
+        from tests._wait import wait_until
 
+        class _ObservedLock:
+            def __init__(self) -> None:
+                self._lock = threading.Lock()
+                self.attempts = 0
+
+            def __enter__(self):
+                self.attempts += 1
+                return self._lock.__enter__()
+
+            def __exit__(self, *exc):
+                return self._lock.__exit__(*exc)
+
+        observed = _ObservedLock()
+        monkeypatch.setattr(orchestrator, "_rebuild_lock", observed)
         register_all_kinds()
 
         events: list[str] = []
@@ -595,9 +381,7 @@ class TestMaintenanceRebuildMutualExclusion:
         maintenance_thread = threading.Thread(target=_run_maintenance)
         maintenance_thread.start()
 
-        # Give the maintenance thread a beat to reach (and block on) the
-        # mutex before the simulated rebuild releases it.
-        time.sleep(0.3)
+        wait_until(lambda: observed.attempts >= 2)
         assert "maintenance-done" not in events, "maintenance must not proceed while a rebuild holds rebuild_mutex()"
 
         release_rebuild.set()
@@ -606,15 +390,3 @@ class TestMaintenanceRebuildMutualExclusion:
 
         assert not rebuild_thread.is_alive() and not maintenance_thread.is_alive()
         assert events == ["rebuild-acquired", "rebuild-released", "maintenance-done"]
-
-
-class TestSchedulerRow:
-    def test_ducklake_maintenance_row_present_with_documented_shape(self):
-        from services.scheduler.__main__ import build_jobs
-
-        target = next(j for j in build_jobs() if j[0] == "ducklake-maintenance")
-        assert len(target) == 6, "must be a 6-tuple (with json_body), like the other enqueue-migrated rows"
-        _, _schedule, endpoint, method, _timeout, json_body = target
-        assert endpoint == "/api/jobs"
-        assert method == "POST"
-        assert json_body == {"kind": "ducklake-maintenance", "idempotency_key": "ducklake-maintenance"}

@@ -328,7 +328,7 @@ identity BigQuery sees for that table:
 - **`service`** (default): every read runs as the service account above, and
   Agnes's groups, grants and table access policies decide who sees what.
 - **`passthrough`**: every read runs as the person asking, under the Google
-  account they connected on [My connections](/me/connections) (`agnes sources
+  account they connected on [My connections](/settings/connections) (`agnes sources
   connect bigquery`). BigQuery's own IAM, policy tags, masking and row access
   policies apply per person, and Agnes can only narrow them. Passthrough keeps
   no shared or materialized copy: `materialized` BigQuery rows, snapshots and
@@ -533,7 +533,10 @@ raises `remote_scan_too_large`; the result is never returned short, because a
 plausible number that is quietly missing rows is the worst possible answer.
 Warehouse compute is bounded by `remote_query_timeout_seconds` (default 120).
 `bytes_scanned` in the query response therefore means *returned* bytes for
-Databricks rows and *scanned* bytes for BigQuery ones.
+Databricks rows and *scanned* bytes for BigQuery ones. A `dry_run` request
+(`agnes query --dry-run`) checks a Databricks statement and shows the
+warehouse-native SQL, but reports `estimated_bytes: null`: there is nothing to
+estimate with.
 
 **What a remote row cannot do.** The statement runs entirely on the
 warehouse, so it cannot see anything that only exists on this server:
@@ -613,11 +616,15 @@ Two details worth knowing:
   Spark permits duplicate column names, so the returned column list is checked
   and the rows are refused rather than handed over.
 
-`/api/v2/scan` is the one surface that still refuses a policied Databricks
-table (`policy_unsupported_on_scan_engine`). It has no caller-authored
-statement to substitute a policy into — it builds one from `table_id` +
-`select` + `where` — so it points you at `agnes query --remote`, which does
-enforce, or at a materialized row whose scan reads a local parquet.
+`/api/v2/scan` refuses a policied Databricks table
+(`policy_unsupported_on_scan_engine`) unless the `access_policy_remote_surfaces`
+switch is on and the Unity Catalog attach below is enabled. It has no
+caller-authored statement to substitute a policy into — it builds one from
+`table_id` + `select` + `where` — so with the switch off it points you at
+`agnes query --remote`, which does enforce, or at a materialized row whose scan
+reads a local parquet; with it on, the built statement runs through the same
+policied warehouse execution `--from-query` uses, and the estimate counts the
+policied rows the same way.
 
 ### Unity Catalog ATTACH (experimental, off by default)
 

@@ -371,7 +371,7 @@ def create(c, title: str, content: dict, **extra) -> dict:
 
 
 def push_version(c, art: dict, content: dict, note: str | None = None) -> dict:
-    body = {"base_version": art["head_version"], **content}
+    body = {"base_version": art["head_version"], "require_head": False, **content}
     if note:
         body["note"] = note
     dc.expect(c.post(f"/api/artifacts/{art['id']}/versions", json=body), 200, 201)
@@ -571,6 +571,7 @@ v = service().submit_version(
     title=None,
     design_system_ref=None,
     queries=args["queries"],
+    require_head=False,
 )
 print(json.dumps({"number": v["number"]}))
 """
@@ -1153,7 +1154,6 @@ def main() -> None:
         print(f"{'':3} {'':44} {'':18} reader: {r['reader']}")
     print(
         f"\nTest 04 password: {PASSWORD}"
-        "\nReader links use https://hub.localhost (Caddy, self-signed: accept the certificate once)."
         "\nView as another person: Admin -> Access -> By person -> View a page as them."
     )
 

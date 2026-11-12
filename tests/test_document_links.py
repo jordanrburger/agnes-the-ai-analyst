@@ -11,6 +11,8 @@ not silently dropped.
 
 from __future__ import annotations
 
+import pytest
+
 from app.chat.document_links import attach_document_urls, resolve_document_matches, resolve_document_url
 
 
@@ -38,32 +40,19 @@ def _add_file(corpus_id: str, filename: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def test_resolves_the_one_accessible_file_matching_the_ref(e2e_env):
+@pytest.mark.parametrize(
+    "ref",
+    [
+        pytest.param("Q3_Board_Review.pdf", id="plain"),
+        pytest.param("Q3_Board_Review.pdf — the quarterly deck", id="description_tail"),
+        pytest.param("collections/board-docs/Q3_Board_Review.pdf", id="directory_prefix"),
+    ],
+)
+def test_a_ref_spelling_resolves_to_the_one_accessible_file(e2e_env, ref):
     cid = _make_collection(owner="u1", slug="board-docs")
     fid = _add_file(cid, "Q3_Board_Review.pdf")
 
-    url = resolve_document_url("Q3_Board_Review.pdf", {"id": "u1"})
-
-    assert url == f"/library/board-docs/f/{fid}"
-
-
-def test_a_models_description_tail_still_resolves(e2e_env):
-    """Mirrors `_document_needles`'s own peeling: `document: name — gloss`
-    carries the model's own description after an em-dash, which is not part
-    of the filename."""
-    cid = _make_collection(owner="u1", slug="board-docs")
-    fid = _add_file(cid, "Q3_Board_Review.pdf")
-
-    url = resolve_document_url("Q3_Board_Review.pdf — the quarterly deck", {"id": "u1"})
-
-    assert url == f"/library/board-docs/f/{fid}"
-
-
-def test_a_directory_prefixed_ref_still_resolves(e2e_env):
-    cid = _make_collection(owner="u1", slug="board-docs")
-    fid = _add_file(cid, "Q3_Board_Review.pdf")
-
-    url = resolve_document_url("collections/board-docs/Q3_Board_Review.pdf", {"id": "u1"})
+    url = resolve_document_url(ref, {"id": "u1"})
 
     assert url == f"/library/board-docs/f/{fid}"
 

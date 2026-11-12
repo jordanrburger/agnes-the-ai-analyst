@@ -1,33 +1,3 @@
-"""``POST /api/admin/semantic-auto-draft-sweep`` (semantic-phase5, wave 2) —
-PG-backend behavior.
-
-A3 PG-first ratchet: the sweep's dedup flag
-(``table_registry.mark_semantic_draft_pending`` / ``clear_semantic_draft_
-pending``) is a Postgres-only column, so ``app/api/semantic_models.py``
-gates the whole endpoint PG-only (``if not use_pg(): raise
-RequiresPostgresBackend(...)``) — every behavior this file pins (dedup,
-batch limiting, concurrency-cap degradation, applied/no_apply_call
-detection, system-identity/surface wiring) can therefore only be exercised
-against the Postgres backend. The DuckDB-side clean-501 behavior is covered
-by ``tests/test_semantic_autodraft_sweep.py``.
-
-Uses ``state_backend`` + ``seeded_app_both`` (the dual-backend endpoint
-harness) and skips the DuckDB param per the fixture's own documented
-pattern for PG-only assertions — matches
-``tests/db_pg/test_semantic_autodraft_pg.py``.
-
-Two mocking strategies, by design (unchanged from the pre-A3 file):
-
-- Most tests here mock ``app.chat.headless.run_one_shot`` itself (the same
-  seam ``tests/test_agent_responses_api.py`` uses) — they exercise the
-  sweep's OWN logic: dedup, batch limiting, concurrency-cap degradation,
-  applied/no_apply_call detection.
-- ``TestSystemIdentityAndSurface`` instead installs a minimal fake
-  ``ChatManager`` and lets the REAL ``run_one_shot`` run against it, so the
-  user_email/surface/profile wiring is exercised through production code
-  rather than re-asserted against a mock's captured kwargs.
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -35,6 +5,8 @@ import pytest
 from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL
 from app.chat.manager import ConcurrencyCapHit, set_current_chat_manager
 from app.chat.types import Surface
+
+pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 
 
 def _auth(token: str) -> dict:
@@ -75,6 +47,15 @@ def _backdate_stamp(table_id: str, seconds: float) -> None:
                 "id": table_id,
             },
         )
+
+
+@pytest.fixture(autouse=True)
+def drafter_reads_every_table(monkeypatch):
+    from src import rbac
+
+    unreadable: set[str] = set()
+    monkeypatch.setattr(rbac, "can_access_table", lambda user, table_id, conn=None: table_id not in unreadable)
+    return unreadable
 
 
 @pytest.fixture
@@ -162,6 +143,7 @@ class TestNoChatManager:
             "skipped_cap": 0,
             "errored": 0,
             "remaining": 1,
+            "unreadable": 0,
         }
 
         from src.repositories import table_registry_repo
@@ -264,6 +246,50 @@ class TestBatchLimit:
         assert body["triggered"] == sm._SWEEP_BATCH_SIZE
         assert body["remaining"] == 2
         assert len(calls) == sm._SWEEP_BATCH_SIZE
+
+
+class TestDrafterAccess:
+    def test_table_the_drafter_cannot_read_is_never_drafted(
+        self, state_backend, seeded_app_both, fake_chat_manager, monkeypatch, drafter_reads_every_table
+    ):
+        _skip_unless_pg(state_backend)
+        _register_uncovered("readable")
+        _register_uncovered("ungranted")
+        drafter_reads_every_table.add("ungranted")
+        calls = _patch_run_one_shot(monkeypatch)
+
+        c = seeded_app_both["client"]
+        r = c.post("/api/admin/semantic-auto-draft-sweep", headers=_auth(seeded_app_both["admin_token"]))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["triggered"] == 1
+        assert body["unreadable"] == 1
+        assert body["remaining"] == 0
+        assert ["ungranted" in call["prompt"] for call in calls] == [False]
+
+        from src.repositories import table_registry_repo
+
+        assert table_registry_repo().get("ungranted")["semantic_draft_pending_at"] is None
+
+    def test_a_table_with_an_access_policy_is_never_drafted(
+        self, state_backend, seeded_app_both, fake_chat_manager, monkeypatch
+    ):
+        _skip_unless_pg(state_backend)
+        from src.repositories import table_registry_repo
+
+        _register_uncovered("open")
+        _register_uncovered("ruled")
+        table_registry_repo().set_access_policy(
+            "ruled", "SELECT * FROM ruled WHERE owner = $user_email", None, "admin@example.com"
+        )
+        calls = _patch_run_one_shot(monkeypatch)
+
+        c = seeded_app_both["client"]
+        r = c.post("/api/admin/semantic-auto-draft-sweep", headers=_auth(seeded_app_both["admin_token"]))
+        assert r.status_code == 200, r.text
+        assert r.json()["triggered"] == 1
+        assert ["ruled" in call["prompt"] for call in calls] == [False]
+        assert table_registry_repo().get("ruled")["semantic_draft_pending_at"] is None
 
 
 class TestConcurrencyCapDegradation:
@@ -415,7 +441,7 @@ class _FakeManager:
     async def attach(self, chat_id, sink, is_primary=True):
         self._sinks[chat_id] = sink
 
-    async def send_user_message(self, chat_id, prompt, sender_email=None):
+    async def send_user_message(self, chat_id, prompt, sender_email=None, turn_id=None):
         sink = self._sinks[chat_id]
         await sink.send_json({"type": "assistant_message", "content": "drafted"})
         await sink.send_json({"type": "done"})

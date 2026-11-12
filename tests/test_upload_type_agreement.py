@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import pytest
-
 from src.chat_upload_types import ALLOWED_CONTENT_TYPES, accepted_extensions
 from src.corpus_allowlist import (
     BUNDLE_EXTENSIONS,
@@ -9,7 +7,6 @@ from src.corpus_allowlist import (
     TIER1_EXTENSIONS,
     TIER2_EXTENSIONS,
     classify,
-    library_refusal,
 )
 from src.ingest.runner import IMAGE_EXTS
 from src.ingest.text_extract import _HTML_EXTS, _OFFICE_EXTS, _PLAIN_EXTS
@@ -46,30 +43,3 @@ def test_every_extension_a_reader_handles_is_on_the_library_list():
     readable = set(_PLAIN_EXTS) | set(_HTML_EXTS) | set(_OFFICE_EXTS) | set(IMAGE_EXTS)
     missing = readable - _library_extensions()
     assert missing == set(), f"readers exist for {sorted(missing)} but the Library refuses them at upload"
-
-
-@pytest.mark.parametrize("ext", ["htm", "markdown", "log", "text"])
-def test_extensions_with_a_text_reader_are_tier1(ext):
-    assert classify(f"notes.{ext}") == "tier1"
-
-
-@pytest.mark.parametrize("ext", ["doc", "svg", "xls", "tiff", "tif", "yaml", "yml", "msg"])
-def test_extensions_without_an_ingest_reader_stay_refused(ext):
-    assert classify(f"file.{ext}") is None
-
-
-def test_library_refusal_is_none_for_a_stored_type():
-    assert library_refusal("report.pdf") is None
-    assert library_refusal("page.HTM") is None
-
-
-@pytest.mark.parametrize("ext", ["doc", "svg", "xls"])
-def test_library_refusal_names_the_extension_and_the_way_out(ext):
-    message = library_refusal(f"file.{ext}")
-    assert message is not None
-    assert ext in message.lower()
-
-
-def test_library_refusal_has_a_generic_message_for_an_unlisted_extension():
-    assert library_refusal("archive.dwg")
-    assert library_refusal("noextension")

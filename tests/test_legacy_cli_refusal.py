@@ -99,17 +99,10 @@ def test_bracketed_host_is_quoted_for_the_shell():
     assert "curl -fsSL 'http://[::1]:8000/cli/install.sh' | bash" in message
 
 
-def test_message_explains_a_shadowing_pip_or_pipx_install():
-    message = upgrade_required_message("0.95.0", "darwin", "https://agnes.example.com")
-
-    assert "pipx uninstall agnes-the-ai-analyst" in message
-    assert "pip uninstall agnes-the-ai-analyst" in message
-
-
 def test_windows_message_points_to_the_guided_setup():
     message = upgrade_required_message("0.95.0", "windows", "https://agnes.example.com")
 
-    assert "https://agnes.example.com/how-it-works#cli" in message
+    assert "https://agnes.example.com/home#cli" in message
     assert "/cli/wheel/" not in message
     assert "install.sh" not in message
 

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from app.marketplace_server import git_backend
+from tests._wait import wait_until
 
 DAY = 24 * 3600
 MB = 1024 * 1024
@@ -155,9 +156,7 @@ def test_request_sweep_is_throttled_by_marker(root, monkeypatch):
     os.utime(root / ".last-evict", (stale, stale))
     assert git_backend.request_sweep(root) is True
 
-    deadline = time.time() + 5
-    while len(started) < 2 and time.time() < deadline:
-        time.sleep(0.01)
+    wait_until(lambda: len(started) == 2)
     assert started == [root, root]
 
 

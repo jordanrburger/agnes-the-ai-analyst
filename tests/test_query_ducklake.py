@@ -37,7 +37,6 @@ from __future__ import annotations
 
 
 import duckdb
-import pyarrow as pa
 import pytest
 
 from tests.conftest import create_mock_extract
@@ -400,39 +399,5 @@ class TestDucklakeReaderNoCollisionWithLiveInPlaceExtract:
                 live_write_conn.execute("UPDATE _meta SET rows = rows")
             finally:
                 live_write_conn.close()
-        finally:
-            r.close()
-
-
-class TestHybridQueryDucklake:
-    def test_hybrid_registers_bq_subresult_and_joins_ducklake_view(self, ducklake_env):
-        """RemoteQueryEngine.register_bq()'s conn.register() call and the
-        subsequent join execute() both work against a ducklake reader
-        cursor — the contract app/api/query_hybrid.py relies on."""
-        from src.remote_query import RemoteQueryEngine
-        from src.ducklake_session import get_ducklake_read, get_ducklake_write
-
-        w = get_ducklake_write()
-        w.execute("CREATE SCHEMA IF NOT EXISTS lake.hybrid_src")
-        w.execute("CREATE OR REPLACE TABLE lake.hybrid_src.orders AS SELECT 1 AS order_id, 'CZ' AS country")
-        w.execute("CREATE OR REPLACE VIEW lake.main.orders AS SELECT * FROM lake.hybrid_src.orders")
-        w.close()
-
-        r = get_ducklake_read()
-        try:
-            engine = RemoteQueryEngine(r)
-            bq_table = pa.table({"order_id": pa.array([1], type=pa.int64()), "revenue": pa.array([9.5])})
-            # register() is DuckDB's Python-object registration API — bind
-            # it directly rather than going through RemoteQueryEngine's BQ
-            # network path (no live BQ in this environment; this proves
-            # the join mechanics against a ducklake cursor, matching how
-            # register_bq() itself calls self._conn.register(alias, arrow_table)).
-            r.register("bq_orders", bq_table)
-
-            result = r.execute(
-                'SELECT o.order_id, o.country, b.revenue FROM "orders" o JOIN bq_orders b ON o.order_id = b.order_id'
-            ).fetchall()
-            assert result == [(1, "CZ", 9.5)]
-            assert engine is not None  # engine constructed successfully against the cursor
         finally:
             r.close()

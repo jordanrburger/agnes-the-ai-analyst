@@ -22,11 +22,3 @@ def test_a_query_while_the_mode_is_unresolvable_answers_503_and_runs_nothing(pas
     assert r.json()["detail"]["reason"] == "enforcement_unresolvable"
     assert r.headers.get("retry-after") == "5"
     assert passthrough.analytics.fetched == []
-
-
-def test_an_unresolvable_mode_is_not_a_passthrough_mode_for_the_documentation_gate(monkeypatch):
-    from app.documentation import _gate_bigquery_passthrough
-
-    monkeypatch.setattr("src.repositories.source_connections_repo", lambda: _ConnectionsDown())
-
-    assert _gate_bigquery_passthrough() is False

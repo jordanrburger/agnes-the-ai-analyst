@@ -1,0 +1,87 @@
+name: agnes-rc
+
+services:
+  postgres:
+    image: "${AGNES_RC_POSTGRES_IMAGE:?set AGNES_RC_POSTGRES_IMAGE to the agnes-releases postgres reference}"
+    environment:
+      POSTGRES_USER: agnes
+      POSTGRES_PASSWORD: "${AGNES_RC_PG_PASSWORD:?run stack.sh up}"
+      POSTGRES_DB: agnes
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agnes -d agnes"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    image: "${AGNES_RC_IMAGE:?set AGNES_RC_IMAGE to the app image reference}"
+    command: ["python", "-m", "app.db_migrate"]
+    environment:
+      DATABASE_URL: "postgresql+psycopg://agnes:${AGNES_RC_PG_PASSWORD:?run stack.sh up}@postgres:5432/agnes"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  agnes:
+    image: "${AGNES_RC_IMAGE:?set AGNES_RC_IMAGE to the app image reference}"
+    environment:
+      JWT_SECRET_KEY: "${AGNES_RC_JWT_SECRET:?run stack.sh up}"
+      DATABASE_URL: "postgresql+psycopg://agnes:${AGNES_RC_PG_PASSWORD:?run stack.sh up}@postgres:5432/agnes"
+      AGNES_VAULT_KEY: "${AGNES_RC_VAULT_KEY:?run stack.sh up}"
+      AGNES_RUNNER_FAKE_AGENT: "1"
+      ANTHROPIC_API_KEY: "fake-agent-never-calls-the-model"
+      AGNES_INTERNAL_URL: "http://agnes:8000"
+      APPS_RUNNER_URL: "http://apps-runner:8600"
+      APPS_RUNNER_TOKEN: "${AGNES_RC_RUNNER_TOKEN:?run stack.sh up}"
+      SEED_ADMIN_EMAIL: "${AGNES_RC_ADMIN_EMAIL:?run stack.sh up}"
+      SEED_ADMIN_PASSWORD: "${AGNES_RC_ADMIN_PASSWORD:?run stack.sh up}"
+      DATA_DIR: "/data"
+    ports:
+      - "127.0.0.1:${AGNES_RC_PORT:-8000}:8000"
+    volumes:
+      - agnes_data:/data
+      - ./instance.yaml:/app/config/instance.yaml:ro
+    networks:
+      - default
+      - sandbox-internal
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      apps-runner:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
+      interval: 3s
+      timeout: 2s
+      retries: 60
+
+  apps-runner:
+    image: "${AGNES_RC_IMAGE:?set AGNES_RC_IMAGE to the app image reference}"
+    command: ["python", "-m", "services.apps_runner"]
+    environment:
+      APPS_RUNNER_TOKEN: "${AGNES_RC_RUNNER_TOKEN:?run stack.sh up}"
+      CHAT_SANDBOX_IMAGE_PREFIX: "agnes-chat-sandbox"
+    volumes:
+      - agnes_data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "${DOCKER_GID:?run stack.sh up}"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import docker; docker.from_env(timeout=3).ping()"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+volumes:
+  pg_data:
+  agnes_data:
+
+networks:
+  default:
+    name: agnes-rc
+  sandbox-internal:
+    name: agnes-rc-internal
+    internal: true

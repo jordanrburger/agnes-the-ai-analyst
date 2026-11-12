@@ -35,14 +35,11 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
-from app.worker.registry import job_max_attempts
+from src.artifacts import auth_header
 from src.artifacts import watches as w
 
 logger = logging.getLogger(__name__)
 
-#: The job kind an agent run rides — the same one schedules and
-#: ``POST /agents/{slug}/responses`` enqueue.
-AGENT_JOB_KIND = "agent_response"
 #: The ``metadata.trigger`` an agent run carries so the worker's completion
 #: seam knows to relay its answer.
 TRIGGER = "artifact_watch"
@@ -124,62 +121,46 @@ def dispatch_agent_run(
         if prior:
             first = min(prior, key=lambda j: str(j.get("created_at") or ""))
             return {"job_id": first["id"], "run_id": None}
-    job = jobs.enqueue(
-        AGENT_JOB_KIND,
-        {
-            "mode": "fresh",
-            # The WATCHING user's identity — never the artifact owner's.
-            "owner_user_id": user["id"],
-            "owner_email": user["email"],
-            "agent_id": agent["id"],
-            "prompt": prompt,
-            "metadata": {"trigger": TRIGGER, "channel_id": channel["id"], **metadata},
-            "response_format": None,
-            "origin": "artifact_watch",
-        },
-        idempotency_key=idempotency_key,
-        max_attempts=job_max_attempts(AGENT_JOB_KIND, {"mode": "fresh"}),
-    )
-    if job.get("deduped"):
-        return {"job_id": job["id"], "run_id": None}  # its run row was opened with it
-    run_id = _open_run(agent, user, channel, prompt, job["id"])
-    return {"job_id": job["id"], "run_id": run_id}
+    payload = {
+        "mode": "fresh",
+        "owner_user_id": user["id"],
+        "owner_email": user["email"],
+        "agent_id": agent["id"],
+        "prompt": prompt,
+        "metadata": {"trigger": TRIGGER, "channel_id": channel["id"], **metadata},
+        "response_format": None,
+        "origin": "artifact_watch",
+    }
+    from app.chat import agent_jobs
 
-
-def _open_run(agent: dict, user: dict, channel: dict, prompt: str, job_id: str) -> str | None:
-    """Record the run, opened at dispatch — best-effort, exactly like
-    ``app.api.agent_schedules._open_run_for_schedule``: bookkeeping must
-    never stop a run that is already queued."""
-    run_id = f"run_{uuid.uuid4().hex[:16]}"
-    try:
-        from src.repositories import agent_runs_repo
-
-        agent_runs_repo().open_run(
-            id=run_id,
-            agent_id=agent["id"],
-            owner_user_id=agent["owner_user_id"],
-            trigger_kind="webhook",
-            prompt=prompt,
-            trigger_ref=channel["id"],
-            triggered_by_user_id=user["id"],
-            job_id=job_id,
-            started_at=datetime.now(UTC),
-        )
-    except Exception:
-        logger.warning("artifact-watch channel %s: could not open an agent_runs row", channel.get("id"), exc_info=True)
-        return None
-    try:
-        from app.chat.agent_run_close import reconcile_run_with_job
-
-        reconcile_run_with_job(job_id)
-    except Exception:
-        logger.warning("artifact-watch: run reconcile failed for job %s", job_id, exc_info=True)
-    return run_id
+    run = {
+        "id": f"run_{uuid.uuid4().hex[:16]}",
+        "agent_id": agent["id"],
+        "owner_user_id": agent["owner_user_id"],
+        "trigger_kind": "webhook",
+        "prompt": prompt,
+        "trigger_ref": channel["id"],
+        "triggered_by_user_id": user["id"],
+        "started_at": datetime.now(UTC),
+    }
+    if agent_jobs.durable_runs_enabled():
+        job = agent_jobs.create_job(payload, run=run, idempotency_key=idempotency_key)
+    else:
+        job = agent_jobs.create_legacy_job(payload, run=run, idempotency_key=idempotency_key)
+    return {"job_id": job["id"], "run_id": None if job.get("deduped") else job.get("run_id")}
 
 
 # ---------------------------------------------------------------------------
 # the digest
 # ---------------------------------------------------------------------------
+
+
+MANAGER_ONLY = "reads and expiry go only to the artifact's owner and Editors"
+MANAGER_EVENTS_OFF = "reads and expiry on watches are turned off on this instance"
+
+
+def _manager_events_skip() -> str:
+    return MANAGER_ONLY if w.manager_events_enabled() else MANAGER_EVENTS_OFF
 
 
 def _subscriber_level(user: dict, artifact: dict) -> str | None:
@@ -241,11 +222,13 @@ def collect(changes: list[dict], user: dict) -> list[dict]:
             if change.get("watch_id"):
                 repo.record_watch_status(change["watch_id"], "skipped", reason)
             continue
-        # Only the kinds a watch may carry — a change queued before 0130
-        # may still name a retired kind.
-        change["kinds"] = [k for k in change["kinds"] if k in w.WATCH_EVENTS]
-        if not change["kinds"]:
+        allowed = w.allowed_events(w.may_manage(level))
+        kept = [k for k in change["kinds"] if k in allowed]
+        if not kept:
+            if change.get("watch_id") and any(k in w.MANAGER_WATCH_EVENTS for k in change["kinds"]):
+                repo.record_watch_status(change["watch_id"], "skipped", _manager_events_skip())
             continue
+        change["kinds"] = kept
         head = change.get("head_version") or pub.get("head_version")
         diff, previous = _diff(svc, pid, head) if "version" in change["kinds"] else (None, None)
         entries.append(
@@ -284,6 +267,9 @@ def deliver_digest(payload: dict) -> None:
     # One delivery per channel at a time: under the lock, a batch still in
     # flight was left by an attempt that is gone, never one still running.
     with repo.delivery_lock(channel_id):
+        channel = repo.get_channel(channel_id)
+        if channel is None:
+            return
         batch = repo.claim_batch(channel_id)
         if batch is not None and batch["resumed"]:
             _deliver_batch(repo, channel, batch)
@@ -356,25 +342,66 @@ def _deliver_batch(repo: Any, channel: dict, batch: dict) -> None:
 def _post_digest(channel: dict, entries: list[dict], event_id: str) -> None:
     """One signed POST for the whole window. Metadata only — which artifacts
     changed and how — never their content; the receiver fetches what it needs."""
+    _post(
+        channel,
+        {
+            "event": "artifacts.changed",
+            "event_id": event_id,
+            "ts": datetime.now(UTC).isoformat(),
+            "channel_id": channel["id"],
+            "changes": [
+                {k: e.get(k) for k in ("artifact_id", "title", "url", "kinds", "head_version")} for e in entries
+            ],
+        },
+    )
+
+
+def _post(channel: dict, body: dict) -> None:
     from app.chat.webhook_delivery import _post_to_pinned_ip, validate_and_resolve
 
-    body = {
-        "event": "artifacts.changed",
-        "event_id": event_id,
-        "ts": datetime.now(UTC).isoformat(),
-        "channel_id": channel["id"],
-        "changes": [{k: e.get(k) for k in ("artifact_id", "title", "url", "kinds", "head_version")} for e in entries],
-    }
+    try:
+        headers = auth_header.headers_for_send(auth_header.PURPOSE_CHANNEL, channel)
+    except auth_header.AuthHeaderUnreadable:
+        raise w.WatchDeliveryError(auth_header.UNREADABLE_MESSAGE, retry=True) from None
     try:
         pinned_ip = validate_and_resolve(channel["url"])
     except ValueError as exc:
         raise w.WatchDeliveryError(f"url refused at send time: {exc}") from None
     try:
-        ok = _post_to_pinned_ip(channel["url"], channel["signing_key"], pinned_ip, body)
+        ok = _post_to_pinned_ip(channel["url"], channel["signing_key"], pinned_ip, body, headers)
     except Exception as exc:  # noqa: BLE001 — a transport error is a failed delivery
         raise w.WatchDeliveryError(f"delivery failed: {type(exc).__name__}", retry=True) from None
     if not ok:
         raise w.WatchDeliveryError("the receiver did not answer 2xx", retry=True)
+
+
+def deliver_expiry(payload: dict) -> None:
+    from app.worker.kinds_artifact_expiry import expiry_webhook_is_stale
+    from src.repositories import artifacts_repo, users_repo
+
+    repo = _repo()
+    watch = repo.get_watch(str(payload.get("watch_id") or ""))
+    channel = repo.get_channel(watch["channel_id"]) if watch else None
+    if watch is None or channel is None or not channel.get("active") or channel.get("target_kind") != "url":
+        return
+    if "expiry" not in (watch.get("events") or []) or expiry_webhook_is_stale(payload.get("expiry") or {}):
+        return
+    artifact = artifacts_repo().get(watch["artifact_id"])
+    user = users_repo().get_by_id(watch["user_id"])
+    if artifact is None or user is None or user.get("active") is False:
+        return
+    if "expiry" not in w.allowed_events(w.may_manage(_subscriber_level(user, artifact))):
+        repo.record_watch_status(watch["id"], "skipped", _manager_events_skip())
+        return
+    try:
+        _post(channel, payload.get("body") or {})
+    except w.WatchDeliveryError as exc:
+        _fail(channel["id"], str(exc))
+        if exc.retry:
+            raise RuntimeError(f"artifact-webhook-deliver: channel {channel['id']} failed: {exc}") from exc
+        return
+    repo.record_watch_status(watch["id"], "delivered")
+    repo.record_success(channel["id"], "delivered")
 
 
 # ---------------------------------------------------------------------------
@@ -399,6 +426,17 @@ def enqueue_relay(job: dict, status: str) -> None:
         )
     except Exception:
         logger.warning("artifact-watch: could not queue the relay for job %s", job.get("id"), exc_info=True)
+
+
+def relay_destination(job: dict, status: str) -> dict | None:
+    metadata = (job.get("payload_json") or {}).get("metadata") or {}
+    if metadata.get("trigger") != TRIGGER or not metadata.get("channel_id"):
+        return None
+    return {
+        "destination_type": "watch_relay",
+        "destination_id": metadata["channel_id"],
+        "payload": {"job_id": job["id"], "status": status},
+    }
 
 
 def _clip(text: str) -> str:
@@ -453,6 +491,29 @@ def relay_agent_result(payload: dict) -> None:
     relay_agent_result_outcome(payload)
 
 
+RELAY_SOURCES_READABLE = "readable"
+RELAY_SOURCES_UNKNOWN = "unknown"
+RELAY_SOURCES_DENIED = "denied"
+
+
+def _relay_sources(user_id: str, metadata: dict) -> str:
+    if metadata.get("test"):
+        return RELAY_SOURCES_READABLE
+    ids = metadata.get("artifact_ids")
+    if not isinstance(ids, list) or not ids:
+        return RELAY_SOURCES_UNKNOWN
+    from src.repositories import artifacts_repo, users_repo
+
+    user = users_repo().get_by_id(user_id)
+    if user is None or user.get("active") is False:
+        return RELAY_SOURCES_DENIED
+    keys = [str(i) for i in ids]
+    artifacts = artifacts_repo().get_many(keys)
+    if all(key in artifacts and _subscriber_level(user, artifacts[key]) is not None for key in keys):
+        return RELAY_SOURCES_READABLE
+    return RELAY_SOURCES_DENIED
+
+
 def relay_agent_result_outcome(payload: dict) -> str:
     from src.repositories import jobs_repo
 
@@ -460,9 +521,18 @@ def relay_agent_result_outcome(payload: dict) -> str:
     if channel is None:
         return RELAY_PERMANENT
     job = jobs_repo().get(payload.get("job_id") or "") or {}
-    result = (job.get("payload_json") or {}).get("result") or {}
     completed = payload.get("status") == "completed"
+    sources = (
+        _relay_sources(channel["user_id"], (job.get("payload_json") or {}).get("metadata") or {})
+        if completed
+        else RELAY_SOURCES_READABLE
+    )
+    if sources == RELAY_SOURCES_DENIED:
+        return RELAY_PERMANENT
+    result = (job.get("payload_json") or {}).get("result") or {}
     answer = str(result.get("answer") or "").strip() if completed else ""
+    if completed and sources == RELAY_SOURCES_UNKNOWN:
+        answer = "(your watch agent finished — open the session in Agnes to see the answer)"
     if completed and not answer:
         answer = "(your agent finished without an answer — open the session in Agnes)"
     if not completed:
@@ -482,7 +552,8 @@ def relay_agent_result_outcome(payload: dict) -> str:
                 "status": payload.get("status"),
                 "session_id": session_id,
                 "summary": _clip(answer)[:500],
-                "title": f"Watch “{name}”: " + ("your agent answered" if completed else "your agent could not finish"),
+                "title": name,
+                "body": "Watch agent answered" if completed else "Watch agent couldn't finish",
                 "url": f"/chat?session={quote(str(session_id), safe='')}" if session_id else None,
                 "event_key": f"watch:{channel['id']}:{payload.get('job_id') or ''}",
                 "target_type": "artifact_watch_channel",

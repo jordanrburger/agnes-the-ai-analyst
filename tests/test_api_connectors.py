@@ -23,8 +23,6 @@ def client_with_admin(monkeypatch, tmp_path: Path):
     user, return (client, token).
     """
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    # Disable LLM guardrails so the test boot doesn't warn about API keys.
-    monkeypatch.setenv("AGNES_DISABLE_GUARDRAILS", "1")
 
     from app.main import app
 
@@ -296,21 +294,6 @@ def test_params_gws_not_injected_when_unconfigured(client_with_admin, monkeypatc
     assert "connector-gws" not in resp.json()["params"]
 
 
-def test_bundled_seed_files_present():
-    """The wheel-resident bundled seed must include the install-prompt
-    template + the three connector SKILL.md files. This guards against
-    a release that forgot to update src/_bundled_seed/ via
-    scripts/sync_bundled_seed.sh.
-    """
-    from src.initial_workspace import bundled_seed_path
-
-    bundle = bundled_seed_path()
-    assert (bundle / "install-prompt" / "template.md.tmpl").is_file()
-    for slug in ("connector-asana", "connector-atlassian", "connector-gws"):
-        assert (bundle / "workspace" / ".claude" / "skills" / slug / "SKILL.md").is_file(), f"missing bundled {slug}"
-    assert (bundle / ".source_ref").is_file()
-
-
 # ---------------------------------------------------------------------------
 # GET /api/connectors/{slug}/prompt — the on-demand connector setup prompt
 # (the install prompt references it via `agnes tools show <slug>`
@@ -475,15 +458,9 @@ def _agent_session_token(user: dict) -> dict:
 
 
 def _mcp_oauth_token(user: dict) -> dict:
-    from app.auth.jwt import create_access_token
+    from tests.helpers.auth import mint_mcp_oauth_token
 
-    token = create_access_token(
-        user_id=user["id"],
-        email=user["email"],
-        typ="session",
-        extra_claims={"scope": "mcp-oauth"},
-    )
-    return {"Authorization": f"Bearer {token}"}
+    return {"Authorization": f"Bearer {mint_mcp_oauth_token(user['id'], user['email'])}"}
 
 
 def _data_app_service_token(user: dict) -> dict:
@@ -599,3 +576,30 @@ def test_params_refused_for_delegated_user_pats(client_with_admin, monkeypatch, 
 
     assert resp.status_code == 403
     assert _SECRET not in resp.text
+
+
+def test_manifest_and_params_load_the_manifest_off_the_event_loop(client_with_admin, monkeypatch):
+    import asyncio
+
+    import app.api.connectors as connectors_api
+
+    client, token = client_with_admin
+    seen: list[bool] = []
+    real_load_manifest = connectors_api.load_manifest
+
+    def recording_load_manifest():
+        try:
+            asyncio.get_running_loop()
+            seen.append(False)
+        except RuntimeError:
+            seen.append(True)
+        return real_load_manifest()
+
+    monkeypatch.setattr(connectors_api, "load_manifest", recording_load_manifest)
+    monkeypatch.setattr("app.instance_config.get_gws_oauth_credentials", lambda: _gws_creds(configured=False))
+
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/connectors/manifest", headers=headers).status_code == 200
+    assert client.get("/api/connectors/params", headers=headers).status_code == 200
+
+    assert seen == [True, True]

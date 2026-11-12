@@ -35,9 +35,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
 import httpx
 
@@ -50,7 +49,7 @@ from src.process_restart import (
     TARGET_SCHEDULER,
     supervisor_detected,
 )
-from src.scheduler import is_table_due
+from src.scheduler import INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT, is_table_due
 
 setup_logging(__name__)
 logger = logging.getLogger(__name__)
@@ -162,25 +161,8 @@ _DEFAULTS = {
     "SCHEDULER_HEALTH_CHECK_INTERVAL": 5 * 60,
     "SCHEDULER_SCRIPT_RUN_INTERVAL": 1 * 60,
     "SCHEDULER_TICK_SECONDS": 30,
-    # LLM pipeline cadences (#176, #179 review). Defaults preserve the
-    # 10m / 15m / 17m coprime offset so the three jobs don't fire on the
-    # same tick and stack their API + DB load. The verification-detector
-    # default (900s) is also the source of truth for the health-check
-    # staleness grace window in app/api/health.py — single env var drives
-    # both, so an operator changing the cadence moves both.
     "SCHEDULER_SESSION_COLLECTOR_INTERVAL": 10 * 60,
-    # Drives the verification session-processor cadence AND the
-    # health-check staleness grace window in app/api/health.py
-    # (single env var → both, so an operator changing the cadence moves
-    # both). Name retained post session-pipeline refactor for operator
-    # compatibility — existing docker-compose env files keep working.
-    # SCHEDULER_VERIFICATION_SCHEDULE (see _verification_schedule()) can
-    # override the interval-derived cadence with a fixed schedule string
-    # (e.g. "daily 04:15") — when set, bump this interval to match the real
-    # cadence too, so the health-check grace window stays calibrated.
-    "SCHEDULER_VERIFICATION_DETECTOR_INTERVAL": 15 * 60,
     "SCHEDULER_USAGE_PROCESSOR_INTERVAL": 10 * 60,
-    "SCHEDULER_CORPORATE_MEMORY_INTERVAL": 17 * 60,
     # Conversation facet extraction (design 2026-09-14), BOTH corpora: the
     # `session-processor:facets` row (analyst JSONL) and the `session-facets`
     # enqueue row (chat). Hourly, an order of magnitude slower than the
@@ -193,11 +175,6 @@ _DEFAULTS = {
     # Both rows are omitted entirely when session_analysis is off or the
     # corpus is excluded; see `_session_facets_schedule`.
     "SCHEDULER_SESSION_FACETS_INTERVAL": 60 * 60,
-    # next-action-mining (spec 2026-09-16 §3): daily. Deterministic and
-    # LLM-free, so cadence is about freshness, not cost; deliberately NOT in
-    # the smallest min() below, same judgement as SESSION_FACETS. Omitted on
-    # a DuckDB-backed instance; see `_next_action_mining_schedule`.
-    "SCHEDULER_NEXT_ACTION_MINING_INTERVAL": 24 * 60 * 60,
     # Conversation-topic clustering (design 2026-09-16), assign-tick cadence.
     # Only ONE scheduler row (`session-topics-assign`) — the fit is
     # job-chained off the assign tick, not cron'd (see
@@ -329,7 +306,7 @@ def _seconds_to_schedule(seconds: int) -> str:
     return f"every {minutes}m"
 
 
-_IW_SYNC_SCHEDULE_DEFAULT = "daily 03:30"
+_IW_SYNC_SCHEDULE_DEFAULT = INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT
 
 # Sentinel distinguishing "key absent / YAML null" (use the default) from an
 # explicit empty string (admin cleared → disable). get_value collapses both a
@@ -338,7 +315,7 @@ _IW_SYNC_SCHEDULE_DEFAULT = "daily 03:30"
 _IW_SCHEDULE_UNSET = object()
 
 
-def _iw_sync_schedule() -> Optional[str]:
+def _iw_sync_schedule() -> str | None:
     """Resolve the Initial Workspace Template nightly auto-sync cadence
     (#622 Slice 3 PR-B).
 
@@ -391,7 +368,7 @@ def _iw_sync_schedule() -> Optional[str]:
     return _IW_SYNC_SCHEDULE_DEFAULT
 
 
-def _extraction_schedule() -> Optional[str]:
+def _extraction_schedule() -> str | None:
     """Resolve the document-extraction sweep's cadence (TCRD-226): a single
     instance-wide schedule (``extraction.schedule`` in the ``extraction:``
     config block, or ``SCHEDULER_EXTRACTION_SCHEDULE`` env override) applied
@@ -434,9 +411,8 @@ def _acl_sync_schedule() -> str:
     Deliberately NOT folded into the smallest-tick ``min()`` in
     :func:`build_jobs` — hour-grain cadence needs no minute-tick constraint.
     """
-    from src.scheduler import is_valid_schedule
-
     from app.instance_config import get_value
+    from src.scheduler import is_valid_schedule
 
     raw = os.environ.get("AGNES_ACL_SYNC_INTERVAL_HOURS") or get_value("acl_sync", "interval_hours", default=4)
     try:
@@ -485,7 +461,7 @@ def _support_sync_schedule() -> "str | None":
         return None
 
 
-def _conversation_export_schedule() -> Optional[str]:
+def _conversation_export_schedule() -> str | None:
     """``every Nm``/``every Nh`` row for the ``conversation-export`` push-sink
     job (design 2026-09-08 §3.12, Task 11), or ``None`` when
     ``observability.conversation_export.endpoint`` is unset — the row is
@@ -578,24 +554,48 @@ def _session_facets_schedule(corpus: str) -> "str | None":
     return _seconds_to_schedule(int(cfg["interval_minutes"]) * 60)
 
 
-def _next_action_mining_schedule() -> "str | None":
-    """Daily enqueue row for ``next-action-mining`` — Postgres only, because
-    the job reads a Postgres-only signal and writes a Postgres-only table; on
-    DuckDB the row is OMITTED rather than enqueued-and-no-oped."""
+def _corporate_memory_improve_schedule() -> "str | None":
     try:
+        from app.instance_config import get_memory_config
         from src.repositories import use_pg
 
-        if not use_pg():
+        if not use_pg() or get_memory_config() is None:
             return None
     except Exception:
-        logger.exception("scheduler: could not tell the app-state backend; no next-action-mining row")
+        logger.exception("scheduler: could not read corporate memory config; no corporate-memory-improve row")
         return None
-    return _seconds_to_schedule(_read_positive_int("SCHEDULER_NEXT_ACTION_MINING_INTERVAL"))
+    return _seconds_to_schedule(3600)
+
+
+def _corporate_memory_check_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_memory_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_memory_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read corporate memory config; no corporate-memory-check row")
+        return None
+    return _seconds_to_schedule(600)
+
+
+def _corporate_memory_recheck_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_memory_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_memory_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read corporate memory config; no corporate-memory-recheck row")
+        return None
+    return _seconds_to_schedule(3600)
 
 
 def _artifacts_expiry_reminders_schedule() -> "str | None":
     """``every 15m`` for ``artifacts-expiry-reminders`` on Postgres, else
-    ``None`` (omitted, same discipline as :func:`_next_action_mining_schedule`).
+    ``None`` (omitted on DuckDB).
     A fixed cadence: it bounds how late a reminder may be, and is not an
     operator knob."""
     try:
@@ -607,6 +607,116 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no artifacts-expiry-reminders row")
         return None
     return "every 15m"
+
+
+def _artifacts_access_ends_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifacts-access-ends row")
+        return None
+    return "every 5m"
+
+
+def _artifact_visits_close_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-visits-close row")
+        return None
+    return "every 1m"
+
+
+def _artifact_event_sequence_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-event-sequence row")
+        return None
+    return "every 1m"
+
+
+def _personal_agent_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no personal-agent-sweep row")
+        return None
+    return "every 1m"
+
+
+def _agent_notify_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no agent-notify-sweep row")
+        return None
+    return "every 1m"
+
+
+def _agent_task_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no agent-task-sweep row")
+        return None
+    return "every 1m"
+
+
+def _workflow_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no workflow-sweep row")
+        return None
+    return "every 1m"
+
+
+def _artifact_follow_maintenance_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-follow-maintenance row")
+        return None
+    return "every 1h"
+
+
+def _certified_queries_check_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no certified-queries-check row")
+        return None
+    from src.semantic.certified_query_checks import check_schedule
+
+    return check_schedule()
 
 
 def _wallet_reconcile_schedule() -> "str | None":
@@ -621,6 +731,106 @@ def _wallet_reconcile_schedule() -> "str | None":
     return "every 1m"
 
 
+def _push_maintenance_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no push-maintenance row")
+        return None
+    return "every 5m"
+
+
+def _knowledge_repository_relabel_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no knowledge-repository-relabel-sweep row")
+        return None
+    return "every 15m"
+
+
+def _admin_queue_notifications_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no admin-queue-notifications row")
+        return None
+    return "every 5m"
+
+
+def _sharepoint_crawl_watch_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no sharepoint-crawl-watch row")
+        return None
+    return "every 1h"
+
+
+def _data_app_jobs_due_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the backend; no data-app-jobs-due row")
+        return None
+    return "every 1m"
+
+
+_SERVICE_ACCOUNT_TOKEN_EXPIRY_SCHEDULE = "daily 06:50"
+
+
+def _service_account_token_expiry_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no service-account-token-expiry row")
+        return None
+    return _SERVICE_ACCOUNT_TOKEN_EXPIRY_SCHEDULE
+
+
+def _sharepoint_origin_classify_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+        from src.sharepoint_access import read_model
+
+        if not use_pg() or read_model.current() != "document":
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the read model; no sharepoint-origin-classify row")
+        return None
+    return "every 10m"
+
+
+def _sharepoint_freshness_dispatch_schedule() -> "str | None":
+    try:
+        from src.repositories import sharepoint_drive_sync_repo, use_pg
+
+        if not use_pg() or not sharepoint_drive_sync_repo().any_managed_drive():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell whether a drive is managed; no sp-freshness-dispatch row")
+        return None
+    return "every 5m"
+
+
 def _agent_job_deliveries_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -629,6 +839,30 @@ def _agent_job_deliveries_schedule() -> "str | None":
             return None
     except Exception:
         logger.exception("scheduler: could not tell the app-state backend; no agent-job-deliveries row")
+        return None
+    return "every 1m"
+
+
+def _graph_record_reconcile_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no graph-record-reconcile row")
+        return None
+    return "every 1h"
+
+
+def _voice_call_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no voice-call-sweep row")
         return None
     return "every 1m"
 
@@ -643,7 +877,9 @@ def _wallet_catalog_sync_schedule() -> "str | None":
     except Exception:
         logger.exception("scheduler: could not read the wallet switch; no wallet-catalog-sync row")
         return None
-    return "every 1h"
+    from src.wallet import catalog
+
+    return f"every {int(catalog.CATALOG_SYNC_INTERVAL.total_seconds() // 3600)}h"
 
 
 def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":
@@ -663,6 +899,33 @@ def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":
         logger.exception("scheduler: could not tell the app-state backend; no artifacts usage-telemetry rows")
         return None
     return "every 1m", "daily 00:15"
+
+
+def _product_events_schedules() -> "tuple[str, str, str] | None":
+    try:
+        from src.product_events.sink import settings
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+        flush_interval_s = int(settings()["flush_interval_s"])
+    except Exception:
+        logger.exception("scheduler: could not read the product events settings; no product-events rows")
+        return None
+    return f"every {max(1, flush_interval_s // 60)}m", "daily 02:10", "every 10m"
+
+
+def _ops_export_schedule() -> "str | None":
+    try:
+        from src.repositories import ops_export_repo, use_pg
+
+        if not use_pg():
+            return None
+        provisioned = ops_export_repo().is_provisioned()
+    except Exception:
+        logger.exception("scheduler: could not read the ops export state; no ops-export row")
+        return None
+    return "every 1h" if provisioned else None
 
 
 def _session_topics_schedule() -> "str | None":
@@ -701,6 +964,57 @@ def _session_topics_schedule() -> "str | None":
     return _seconds_to_schedule(_read_positive_int("SCHEDULER_SESSION_TOPICS_INTERVAL"))
 
 
+def _session_failure_issues_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_analysis_failure_issues_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_analysis_failure_issues_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: failed to read session_analysis.failure_issues config")
+        return None
+    return "daily 06:30"
+
+
+def _issue_triage_sweep_schedule() -> "str | None":
+    try:
+        from app.switches import switch_value
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+        triage_on = bool(switch_value("issue_triage"))
+    except Exception:
+        logger.exception("scheduler: failed to read the issue_triage switch")
+        return None
+    return "every 10m" if triage_on else "every 1h"
+
+
+def _session_topic_findings_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_analysis_findings_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_analysis_findings_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: failed to read session_analysis.findings config")
+        return None
+    return "daily 07:00"
+
+
+def _corpus_chunks_embed_schedule() -> "str | None":
+    try:
+        from src.ingest.embeddings import embedding_extra_installed
+
+        installed = embedding_extra_installed()
+    except Exception:
+        logger.exception("scheduler: could not tell whether the embeddings extra is installed")
+        return None
+    return "every 15m" if installed else None
+
+
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
 #: sweep has a default cadence where the extraction sweep above has none.
 _SUBSCRIPTION_RENEWAL_SCHEDULE_DEFAULT = "daily 04:30"
@@ -725,7 +1039,7 @@ def _sharepoint_webhook_feature_enabled() -> bool:
         return False
 
 
-def _subscription_renewal_schedule() -> Optional[str]:
+def _subscription_renewal_schedule() -> str | None:
     """Resolve the SharePoint Graph subscription renewal sweep's cadence.
 
     Graph expires a drive change-notification subscription (30-day ceiling;
@@ -760,44 +1074,6 @@ def _subscription_renewal_schedule() -> Optional[str]:
             _SUBSCRIPTION_RENEWAL_SCHEDULE_DEFAULT,
         )
     return _SUBSCRIPTION_RENEWAL_SCHEDULE_DEFAULT
-
-
-def _verification_schedule(verify_seconds: int) -> str:
-    """Resolve the verification-detector processor's cadence.
-
-    Read order:
-      1. ``SCHEDULER_VERIFICATION_SCHEDULE`` env override (validated via
-         ``is_valid_schedule``) — e.g. ``"daily 04:15"`` to pin the LLM-heavy
-         verification pass to a fixed off-peak time instead of firing every
-         N minutes/hours. Useful on instances where daytime CPU contention
-         with request-serving matters more than near-real-time verification
-         freshness.
-      2. Interval-derived ``"every Nm"``/``"every Nh"`` from
-         ``SCHEDULER_VERIFICATION_DETECTOR_INTERVAL`` (existing default
-         behavior, unchanged for instances that don't set the override).
-
-    An invalid override falls back to the interval-derived schedule rather
-    than crashing the scheduler on a typo.
-
-    IMPORTANT: the health check's staleness grace window
-    (``app/api/health.py::_verification_detector_grace_seconds``) reads
-    ``SCHEDULER_VERIFICATION_DETECTOR_INTERVAL`` directly and independently
-    of this override — an operator who pins a daily schedule here should
-    also set ``SCHEDULER_VERIFICATION_DETECTOR_INTERVAL=86400`` so the grace
-    window (2x the cadence) stays calibrated to the real ~24h gap between
-    runs instead of false-positiving a "stuck pipeline" warning every day.
-    """
-    from src.scheduler import is_valid_schedule
-
-    raw = os.environ.get("SCHEDULER_VERIFICATION_SCHEDULE", "").strip()
-    if raw:
-        if is_valid_schedule(raw):
-            return raw
-        logger.warning(
-            "scheduler: invalid SCHEDULER_VERIFICATION_SCHEDULE %r — falling back to interval-derived schedule",
-            raw,
-        )
-    return _seconds_to_schedule(verify_seconds)
 
 
 def resolved_tick_seconds() -> int:
@@ -877,7 +1153,6 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "data-refresh": {"kind": "data-refresh", "idempotency_key": "sync"},
     "marketplaces": {"kind": "marketplaces-sync", "idempotency_key": "marketplaces-sync"},
     "session-collector": {"kind": "session-collector", "idempotency_key": "session-collector"},
-    "corporate-memory": {"kind": "corporate-memory", "idempotency_key": "corporate-memory"},
     # wave-2G Task 5: DuckLake merge/expire/cleanup/VACUUM maintenance pass.
     # The handler itself (app/worker/kinds.py::_run_ducklake_maintenance)
     # no-ops when analytics.backend != "ducklake", so this row is enqueued
@@ -894,14 +1169,6 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # that hasn't turned the feature on — same posture as
     # ducklake-maintenance/jira-org-refresh above.
     "sharepoint-acl": {"kind": "sharepoint-acl-sync", "idempotency_key": "sharepoint-acl-sync"},
-    # 2026-08-30 plan, Task 7: broken-inheritance subtree sweep. The handler
-    # (connectors/sharepoint/acl_sync.py::run_subtree_sweep) no-ops when
-    # the sharepoint switch is false, same harmless-unconditional-enqueue
-    # posture as sharepoint-acl above.
-    "sharepoint-subtree-sweep": {
-        "kind": "sharepoint-subtree-sweep",
-        "idempotency_key": "sharepoint-subtree-sweep",
-    },
     # design 2026-09-08 §3.12, Task 11: conversation-corpus export push
     # sink. The handler (app/worker/kinds_conversation_export.py) no-ops
     # when observability.conversation_export.endpoint is unset, when the
@@ -930,11 +1197,17 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "session-facets",
         "idempotency_key": "session-facets",
     },
-    # next-action-mining (spec 2026-09-16 §3): registered on Postgres only —
-    # the job reads a Postgres-only signal and writes a Postgres-only table.
-    "next-action-mining": {
-        "kind": "next-action-mining",
-        "idempotency_key": "next-action-mining",
+    "corporate-memory-improve": {
+        "kind": "corporate-memory-improve",
+        "idempotency_key": "corporate-memory-improve",
+    },
+    "corporate-memory-check": {
+        "kind": "corporate-memory-check",
+        "idempotency_key": "corporate-memory-check",
+    },
+    "corporate-memory-recheck": {
+        "kind": "corporate-memory-recheck",
+        "idempotency_key": "corporate-memory-recheck",
     },
     # design 2026-09-16: conversation-topic clustering, assign half. The
     # handler (app/worker/kinds_session_topics.py::run_assign) no-ops when
@@ -946,6 +1219,22 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "session-topics-assign",
         "idempotency_key": "session-topics-assign",
     },
+    "session-failure-issues": {
+        "kind": "session-failure-issues",
+        "idempotency_key": "session-failure-issues",
+    },
+    "issue-triage-sweep": {
+        "kind": "issue-triage-sweep",
+        "idempotency_key": "issue-triage-sweep",
+    },
+    "session-topic-findings": {
+        "kind": "session-topic-findings",
+        "idempotency_key": "session-topic-findings",
+    },
+    "corpus-chunks-embed": {
+        "kind": "corpus-chunks-embed",
+        "idempotency_key": "corpus-chunks-embed",
+    },
     # Artifact expiry reminders (spec 2026-09-26 §1). Postgres only — the
     # notice outbox is a Postgres-only table; the handler also no-ops while
     # `artifacts.enabled` is off, which it reads live on every tick.
@@ -953,9 +1242,81 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
     },
+    "artifacts-access-ends": {
+        "kind": "artifacts-access-ends",
+        "idempotency_key": "artifacts-access-ends",
+    },
+    "artifact-visits-close": {
+        "kind": "artifact-visits-close",
+        "idempotency_key": "artifact-visits-close",
+    },
+    "artifact-event-sequence": {
+        "kind": "artifact-event-sequence",
+        "idempotency_key": "artifact-event-sequence",
+    },
+    "artifact-follow-maintenance": {
+        "kind": "artifact-follow-maintenance",
+        "idempotency_key": "artifact-follow-maintenance",
+    },
+    "personal-agent-sweep": {
+        "kind": "personal-agent-sweep",
+        "idempotency_key": "personal-agent-sweep",
+    },
+    "agent-notify-sweep": {
+        "kind": "agent-notify-sweep",
+        "idempotency_key": "agent-notify-sweep",
+    },
+    "agent-task-sweep": {
+        "kind": "agent-task-sweep",
+        "idempotency_key": "agent-task-sweep",
+    },
+    "workflow-sweep": {
+        "kind": "workflow-sweep",
+        "idempotency_key": "workflow-sweep",
+    },
+    "workflow-event-deliveries": {
+        "kind": "workflow-event-deliveries",
+        "idempotency_key": "workflow-event-deliveries",
+    },
+    "certified-queries-check": {
+        "kind": "certified-queries-check",
+        "idempotency_key": "certified-queries-check",
+    },
     "wallet-reconcile": {
         "kind": "wallet-reconcile",
         "idempotency_key": "wallet-reconcile",
+    },
+    "knowledge-repository-relabel-sweep": {
+        "kind": "knowledge-repository-relabel-sweep",
+        "idempotency_key": "knowledge-repository-relabel-sweep",
+    },
+    "push-maintenance": {
+        "kind": "push-maintenance",
+        "idempotency_key": "push-maintenance",
+    },
+    "admin-queue-notifications": {
+        "kind": "admin-queue-notifications",
+        "idempotency_key": "admin-queue-notifications",
+    },
+    "sharepoint-origin-classify": {
+        "kind": "sharepoint-origin-classify",
+        "idempotency_key": "sharepoint-origin-classify",
+    },
+    "sp-freshness-dispatch": {
+        "kind": "sp-freshness-dispatch",
+        "idempotency_key": "sp-freshness-dispatch",
+    },
+    "sharepoint-crawl-watch": {
+        "kind": "sharepoint-crawl-watch",
+        "idempotency_key": "sharepoint-crawl-watch",
+    },
+    "service-account-token-expiry": {
+        "kind": "service-account-token-expiry",
+        "idempotency_key": "service-account-token-expiry",
+    },
+    "data-app-jobs-due": {
+        "kind": "data-app-jobs-due",
+        "idempotency_key": "data-app-jobs-due",
     },
     "wallet-catalog-sync": {
         "kind": "wallet-catalog-sync",
@@ -964,6 +1325,18 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "agent-job-deliveries": {
         "kind": "agent-job-deliveries",
         "idempotency_key": "agent-job-deliveries",
+    },
+    "agent-job-sweep": {
+        "kind": "agent-job-sweep",
+        "idempotency_key": "agent-job-sweep",
+    },
+    "graph-record-reconcile": {
+        "kind": "graph-record-reconcile",
+        "idempotency_key": "graph-record-reconcile",
+    },
+    "voice-call-sweep": {
+        "kind": "voice-call-sweep",
+        "idempotency_key": "voice-call-sweep",
     },
     # Workspace usage telemetry (spec 2026-09-26 §2). Postgres only — the
     # outbox is a Postgres-only table; both handlers no-op while
@@ -975,6 +1348,22 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifacts-usage-daily": {
         "kind": "artifacts-usage-daily",
         "idempotency_key": "artifacts-usage-daily",
+    },
+    "product-events-flush": {
+        "kind": "product-events-flush",
+        "idempotency_key": "product-events-flush",
+    },
+    "product-events-prune": {
+        "kind": "product-events-prune",
+        "idempotency_key": "product-events-prune",
+    },
+    "product-events-unfinished-turns": {
+        "kind": "product-events-unfinished-turns",
+        "idempotency_key": "product-events-unfinished-turns",
+    },
+    "ops-export": {
+        "kind": "ops-export",
+        "idempotency_key": "ops-export",
     },
 }
 
@@ -1001,9 +1390,7 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     health = _read_positive_int("SCHEDULER_HEALTH_CHECK_INTERVAL")
     scripts = _read_positive_int("SCHEDULER_SCRIPT_RUN_INTERVAL")
     sess = _read_positive_int("SCHEDULER_SESSION_COLLECTOR_INTERVAL")
-    verify = _read_positive_int("SCHEDULER_VERIFICATION_DETECTOR_INTERVAL")
     usage = _read_positive_int("SCHEDULER_USAGE_PROCESSOR_INTERVAL")
-    corpmem = _read_positive_int("SCHEDULER_CORPORATE_MEMORY_INTERVAL")
     bqmeta = _read_positive_int("SCHEDULER_BQ_METADATA_REFRESH_INTERVAL")
     semsrc = _read_positive_int("SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL")
     usageprune = _read_positive_int("SCHEDULER_USAGE_PRUNE_INTERVAL")
@@ -1018,9 +1405,7 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         health,
         scripts,
         sess,
-        verify,
         usage,
-        corpmem,
         bqmeta,
         semsrc,
         usageprune,
@@ -1073,13 +1458,6 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             _ENQUEUE_TIMEOUT_SEC,
             _ENQUEUE_BODIES["jira-org-refresh"],
         ),
-        # LLM pipeline (#176, #179 review). Cadences are deliberately offset
-        # (10m / 15m / 17m by default — all coprime modulo the 30s tick) so
-        # the three LLM-driven jobs don't fire on the same tick and stack
-        # their API + DB load. Driven by env so an operator can throttle
-        # without a code change; the verification-detector cadence is the
-        # single source of truth for the health-check staleness grace
-        # window in app/api/health.py (which uses 2x the cadence).
         (
             "session-collector",
             _seconds_to_schedule(sess),
@@ -1093,26 +1471,11 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         # Adding a third processor in the future is one line here + one entry
         # in services/session_processors/__init__.py registry.
         (
-            "session-processor:verification",
-            _verification_schedule(verify),
-            "/api/admin/run-session-processor?processor=verification",
-            "POST",
-            900,
-        ),
-        (
             "session-processor:usage",
             _seconds_to_schedule(usage),
             "/api/admin/run-session-processor?processor=usage",
             "POST",
             300,
-        ),
-        (
-            "corporate-memory",
-            _seconds_to_schedule(corpmem),
-            "/api/jobs",
-            "POST",
-            _ENQUEUE_TIMEOUT_SEC,
-            _ENQUEUE_BODIES["corporate-memory"],
         ),
         # v30: TTL purge of blocked-bundle bytes. Cheap (just rmtree
         # + UPDATE), runs once daily at 04:00 UTC so the spike is
@@ -1169,30 +1532,6 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             "POST",
             _ENQUEUE_TIMEOUT_SEC,
             _ENQUEUE_BODIES["sharepoint-acl"],
-        ),
-        # 2026-08-31 plan, Task 2: broken-inheritance subtree sweep
-        # (connectors/sharepoint/acl_sync.py::run_subtree_sweep), moved from
-        # weekly to DAILY — the detection window this bounds (a newly
-        # broken-inheritance subtree going unnoticed) is now hours-scale
-        # policy (MUST NOT posture), so a week-long blind spot was too wide.
-        # 07:00 UTC is offset from every other daily row (marketplaces 03:00,
-        # store-blocked-purge 04:00, ducklake-maintenance 04:30, jira-org-
-        # refresh/store-lint-audit 05:00, audit-prune 05:30, retention-prune
-        # 05:45) so none of them fire on the same tick. The handler no-ops
-        # when the sharepoint switch is false (same posture as sharepoint-acl
-        # above); each connection additionally self-guards against a
-        # restart-refire via its own acl_sweep_last_full/
-        # acl_sync.sweep_interval_days check (connectors/sharepoint/
-        # acl_sync.py::_sweep_due, default 1 day) — the row firing daily
-        # no longer relies on that self-guard alone to bound the drift
-        # window, but it still prevents a redundant re-sweep within the day.
-        (
-            "sharepoint-subtree-sweep",
-            "daily 07:00",
-            "/api/jobs",
-            "POST",
-            _ENQUEUE_TIMEOUT_SEC,
-            _ENQUEUE_BODIES["sharepoint-subtree-sweep"],
         ),
         # Stuck-review reaper (#7). A submission stays at
         # status='pending_llm' until the BackgroundTasks worker writes
@@ -1302,6 +1641,8 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         # Fixed daily slot, not an interval env var — 06:15 is free (offset
         # from audit-prune 05:30 / retention-prune 05:45 above).
         ("data-app-tables-compact", "daily 06:15", "/api/data-apps/compact-tables", "POST", 600),
+        ("data-app-credential-rotate", "daily 06:30", "/api/data-apps/rotate-credentials", "POST", 600),
+        ("data-app-trash-cleanup", "daily 06:45", "/api/data-apps/purge-trash", "POST", 600),
         # Artifacts GC (Task 8, spec §6, §18): drains the two-phase
         # blob-deletion outbox, expires reserved versions whose upload
         # never landed, and reconciles the bucket against the metadata
@@ -1336,6 +1677,10 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     # the minute, never more often than configured.
     if _agent_schedules_enabled():
         jobs.append(("agents:run-due", "every 1m", "/api/v1/agents/run-due", "POST", 600))
+
+    autoscaling_sched = _autoscaling_schedule()
+    if autoscaling_sched is not None:
+        jobs.append(("data-app-autoscaling", autoscaling_sched, "/api/admin/data-apps/autoscaling/passes", "POST", 600))
 
     # Document extraction sweep (TCRD-226): fires `corpus-extraction` for
     # every SharePoint connection whose cadence says it's due (see
@@ -1450,18 +1795,43 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 _ENQUEUE_BODIES["session-facets"],
             )
         )
-    # next-action-mining (spec 2026-09-16 §3) — daily; Postgres only, see
-    # `_next_action_mining_schedule`.
-    mining_sched = _next_action_mining_schedule()
-    if mining_sched is not None:
+
+    improve_sched = _corporate_memory_improve_schedule()
+    if improve_sched is not None:
         jobs.append(
             (
-                "next-action-mining",
-                mining_sched,
+                "corporate-memory-improve",
+                improve_sched,
                 "/api/jobs",
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
-                _ENQUEUE_BODIES["next-action-mining"],
+                _ENQUEUE_BODIES["corporate-memory-improve"],
+            )
+        )
+
+    check_sched = _corporate_memory_check_schedule()
+    if check_sched is not None:
+        jobs.append(
+            (
+                "corporate-memory-check",
+                check_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["corporate-memory-check"],
+            )
+        )
+
+    recheck_sched = _corporate_memory_recheck_schedule()
+    if recheck_sched is not None:
+        jobs.append(
+            (
+                "corporate-memory-recheck",
+                recheck_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["corporate-memory-recheck"],
             )
         )
 
@@ -1470,6 +1840,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     # _session_topics_schedule) — omitted entirely when
     # session_analysis.clustering is off, same registration discipline as
     # the two facets rows above.
+    corpus_embed_sched = _corpus_chunks_embed_schedule()
+    if corpus_embed_sched is not None:
+        jobs.append(
+            (
+                "corpus-chunks-embed",
+                corpus_embed_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["corpus-chunks-embed"],
+            )
+        )
+
     topics_assign_sched = _session_topics_schedule()
     if topics_assign_sched is not None:
         jobs.append(
@@ -1480,6 +1863,45 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["session-topics-assign"],
+            )
+        )
+
+    failure_issues_sched = _session_failure_issues_schedule()
+    if failure_issues_sched is not None:
+        jobs.append(
+            (
+                "session-failure-issues",
+                failure_issues_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-failure-issues"],
+            )
+        )
+
+    triage_sweep_sched = _issue_triage_sweep_schedule()
+    if triage_sweep_sched is not None:
+        jobs.append(
+            (
+                "issue-triage-sweep",
+                triage_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["issue-triage-sweep"],
+            )
+        )
+
+    topic_findings_sched = _session_topic_findings_schedule()
+    if topic_findings_sched is not None:
+        jobs.append(
+            (
+                "session-topic-findings",
+                topic_findings_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-topic-findings"],
             )
         )
 
@@ -1498,6 +1920,133 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    access_ends_sched = _artifacts_access_ends_schedule()
+    if access_ends_sched is not None:
+        jobs.append(
+            (
+                "artifacts-access-ends",
+                access_ends_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifacts-access-ends"],
+            )
+        )
+
+    visits_close_sched = _artifact_visits_close_schedule()
+    if visits_close_sched is not None:
+        jobs.append(
+            (
+                "artifact-visits-close",
+                visits_close_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-visits-close"],
+            )
+        )
+
+    event_sequence_sched = _artifact_event_sequence_schedule()
+    if event_sequence_sched is not None:
+        jobs.append(
+            (
+                "artifact-event-sequence",
+                event_sequence_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-event-sequence"],
+            )
+        )
+
+    follow_maintenance_sched = _artifact_follow_maintenance_schedule()
+    if follow_maintenance_sched is not None:
+        jobs.append(
+            (
+                "artifact-follow-maintenance",
+                follow_maintenance_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-follow-maintenance"],
+            )
+        )
+
+    personal_agent_sweep_sched = _personal_agent_sweep_schedule()
+    if personal_agent_sweep_sched is not None:
+        jobs.append(
+            (
+                "personal-agent-sweep",
+                personal_agent_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["personal-agent-sweep"],
+            )
+        )
+
+    agent_notify_sweep_sched = _agent_notify_sweep_schedule()
+    if agent_notify_sweep_sched is not None:
+        jobs.append(
+            (
+                "agent-notify-sweep",
+                agent_notify_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["agent-notify-sweep"],
+            )
+        )
+
+    agent_task_sweep_sched = _agent_task_sweep_schedule()
+    if agent_task_sweep_sched is not None:
+        jobs.append(
+            (
+                "agent-task-sweep",
+                agent_task_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["agent-task-sweep"],
+            )
+        )
+
+    workflow_sweep_sched = _workflow_sweep_schedule()
+    if workflow_sweep_sched is not None:
+        jobs.append(
+            (
+                "workflow-sweep",
+                workflow_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["workflow-sweep"],
+            )
+        )
+        jobs.append(
+            (
+                "workflow-event-deliveries",
+                workflow_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["workflow-event-deliveries"],
+            )
+        )
+
+    certified_checks_sched = _certified_queries_check_schedule()
+    if certified_checks_sched is not None:
+        jobs.append(
+            (
+                "certified-queries-check",
+                certified_checks_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["certified-queries-check"],
+            )
+        )
+
     wallet_sched = _wallet_reconcile_schedule()
     if wallet_sched is not None:
         jobs.append(
@@ -1511,6 +2060,110 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    relabel_sweep_sched = _knowledge_repository_relabel_sweep_schedule()
+    if relabel_sweep_sched is not None:
+        jobs.append(
+            (
+                "knowledge-repository-relabel-sweep",
+                relabel_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["knowledge-repository-relabel-sweep"],
+            )
+        )
+
+    push_maintenance_sched = _push_maintenance_schedule()
+    if push_maintenance_sched is not None:
+        jobs.append(
+            (
+                "push-maintenance",
+                push_maintenance_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["push-maintenance"],
+            )
+        )
+
+    admin_queue_sched = _admin_queue_notifications_schedule()
+    if admin_queue_sched is not None:
+        jobs.append(
+            (
+                "admin-queue-notifications",
+                admin_queue_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["admin-queue-notifications"],
+            )
+        )
+
+    crawl_watch_sched = _sharepoint_crawl_watch_schedule()
+    if crawl_watch_sched is not None:
+        jobs.append(
+            (
+                "sharepoint-crawl-watch",
+                crawl_watch_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["sharepoint-crawl-watch"],
+            )
+        )
+
+    token_expiry_sched = _service_account_token_expiry_schedule()
+    if token_expiry_sched is not None:
+        jobs.append(
+            (
+                "service-account-token-expiry",
+                token_expiry_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["service-account-token-expiry"],
+            )
+        )
+
+    jobs_due_sched = _data_app_jobs_due_schedule()
+    if jobs_due_sched is not None:
+        jobs.append(
+            (
+                "data-app-jobs-due",
+                jobs_due_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["data-app-jobs-due"],
+            )
+        )
+
+    origin_classify_sched = _sharepoint_origin_classify_schedule()
+    if origin_classify_sched is not None:
+        jobs.append(
+            (
+                "sharepoint-origin-classify",
+                origin_classify_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["sharepoint-origin-classify"],
+            )
+        )
+
+    freshness_sched = _sharepoint_freshness_dispatch_schedule()
+    if freshness_sched is not None:
+        jobs.append(
+            (
+                "sp-freshness-dispatch",
+                freshness_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["sp-freshness-dispatch"],
+            )
+        )
+
     deliveries_sched = _agent_job_deliveries_schedule()
     if deliveries_sched is not None:
         jobs.append(
@@ -1521,6 +2174,44 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["agent-job-deliveries"],
+            )
+        )
+
+    if deliveries_sched is not None:
+        jobs.append(
+            (
+                "agent-job-sweep",
+                deliveries_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["agent-job-sweep"],
+            )
+        )
+
+    graph_record_sched = _graph_record_reconcile_schedule()
+    if graph_record_sched is not None:
+        jobs.append(
+            (
+                "graph-record-reconcile",
+                graph_record_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["graph-record-reconcile"],
+            )
+        )
+
+    voice_sweep_sched = _voice_call_sweep_schedule()
+    if voice_sweep_sched is not None:
+        jobs.append(
+            (
+                "voice-call-sweep",
+                voice_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["voice-call-sweep"],
             )
         )
 
@@ -1543,6 +2234,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     if telemetry_scheds is not None:
         for name, sched in zip(("artifacts-usage-telemetry-flush", "artifacts-usage-daily"), telemetry_scheds):
             jobs.append((name, sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
+
+    product_events_scheds = _product_events_schedules()
+    if product_events_scheds is not None:
+        for name, sched in zip(
+            ("product-events-flush", "product-events-prune", "product-events-unfinished-turns"), product_events_scheds
+        ):
+            jobs.append((name, sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
+
+    ops_export_sched = _ops_export_schedule()
+    if ops_export_sched is not None:
+        jobs.append(
+            ("ops-export", ops_export_sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES["ops-export"])
+        )
 
     return jobs
 
@@ -1691,7 +2395,7 @@ def _call_api(
     endpoint: str,
     method: str,
     timeout_sec: int,
-    json_body: Optional[dict] = None,
+    json_body: dict | None = None,
 ) -> bool:
     """Call the main app API. Returns True on success.
 
@@ -1850,7 +2554,7 @@ def _requested_since_start(pending: dict) -> bool:
     except ValueError:
         return False
     if requested.tzinfo is None:
-        requested = requested.replace(tzinfo=timezone.utc)
+        requested = requested.replace(tzinfo=UTC)
     return (requested - _process_started_at).total_seconds() >= -_RESTART_CLOCK_SKEW_SECONDS
 
 
@@ -1899,7 +2603,7 @@ def _exit_for_restart() -> None:
 
 def run():
     global _running, _restart_requested, _process_started_at
-    _process_started_at = datetime.now(timezone.utc)
+    _process_started_at = datetime.now(UTC)
     signal.signal(signal.SIGTERM, _signal_handler)
     signal.signal(signal.SIGINT, _signal_handler)
 
@@ -1955,7 +2659,7 @@ def run():
     if bqmeta_offset > 0 and last_run.get("bq-metadata-refresh") is None:
         from datetime import timedelta as _td
 
-        offset_ago = (datetime.now(timezone.utc) - _td(seconds=bqmeta_offset)).isoformat()
+        offset_ago = (datetime.now(UTC) - _td(seconds=bqmeta_offset)).isoformat()
         last_run["bq-metadata-refresh"] = offset_ago
 
     # Per-tick concurrency: one thread per job slot, so a 900s verification
@@ -1974,7 +2678,7 @@ def run():
 
     next_reconcile = time.monotonic() + RECONCILE_INTERVAL_SECONDS
     while _running:
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = datetime.now(UTC).isoformat()
         for job in list(jobs):
             # Most rows are a 5-tuple; the four enqueue-migrated jobs
             # (see _ENQUEUE_BODIES) carry a 6th json_body element.
@@ -2034,6 +2738,14 @@ def run():
     logger.info("Scheduler stopped.")
 
 
+def _autoscaling_schedule() -> str | None:
+    from src.data_apps import autoscaling_run
+
+    if not autoscaling_run.enabled():
+        return None
+    return _seconds_to_schedule(autoscaling_run.interval_minutes() * 60)
+
+
 def _run_job(
     name: str,
     endpoint: str,
@@ -2043,7 +2755,7 @@ def _run_job(
     last_run: dict[str, "str | None"],
     in_flight: set[str],
     in_flight_lock: threading.Lock,
-    json_body: Optional[dict] = None,
+    json_body: dict | None = None,
 ) -> None:
     """Execute one scheduled job + bookkeeping. Lifted out of run() so it's
     unit-testable.

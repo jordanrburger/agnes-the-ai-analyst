@@ -1,15 +1,81 @@
 {
   "native_elements": {
-    "src/features/knowledge-digests/EditDigestModal.tsx": 6,
-    "src/features/knowledge-digests/columns.tsx": 2,
-    "src/features/mcp-sources/columns.tsx": 2,
-    "src/features/store-lint/Toolbar.tsx": 2,
-    "src/features/store-lint/columns.tsx": 1,
-    "src/features/store-submissions/FilterBar.tsx": 3,
-    "src/features/store-submissions/Pagination.tsx": 2,
-    "src/features/store-submissions/columns.tsx": 1,
-    "src/features/studio-suggestions/columns.tsx": 2,
-    "src/features/tokens/columns.tsx": 1
+    "src/features/admin-news/DraftPanel.tsx": {
+      "details": 1,
+      "hr": 1
+    },
+    "src/features/admin-server-config/BrandPreview.tsx": {
+      "details": 1
+    },
+    "src/features/admin-server-config/connections/operations.tsx": {
+      "label": 1
+    },
+    "src/features/artifacts-filters/columns.tsx": {
+      "a": 1
+    },
+    "src/features/certified-queries/CertifyForm.tsx": {
+      "label": 1
+    },
+    "src/features/issues/attachmentPlaceholders.tsx": {
+      "a": 1
+    },
+    "src/features/knowledge-digests/columns.tsx": {
+      "button": 2
+    },
+    "src/features/mcp-sources/columns.tsx": {
+      "button": 2
+    },
+    "src/features/metrics/ApprovalEditor.tsx": {
+      "label": 1
+    },
+    "src/features/notifications/panels/MentionPanel.tsx": {
+      "label": 1
+    },
+    "src/features/share-dialog/ShareDialog.tsx": {
+      "label": 1
+    },
+    "src/features/store-lint/columns.tsx": {
+      "button": 1
+    },
+    "src/features/store-lint/Toolbar.tsx": {
+      "button": 2
+    },
+    "src/features/store-submissions/columns.tsx": {
+      "button": 1
+    },
+    "src/features/store-submissions/Pagination.tsx": {
+      "button": 2
+    },
+    "src/features/studio-suggestions/columns.tsx": {
+      "button": 2
+    },
+    "src/features/tokens/columns.tsx": {
+      "button": 1
+    },
+    "src/features/wallet/allowances/AllowanceForm.tsx": {
+      "label": 1
+    },
+    "src/features/wallet/notices/columns.tsx": {
+      "details": 1
+    },
+    "src/features/wallet/notices/NoticeWorkflow.tsx": {
+      "label": 1
+    },
+    "src/features/wallet/overview/AttentionQueue.tsx": {
+      "label": 1
+    },
+    "src/features/wallet/overview/OverviewPanel.tsx": {
+      "details": 1
+    },
+    "src/features/wallet/overview/SpendChart.tsx": {
+      "details": 1
+    },
+    "src/features/wallet/purchase-detail/sections.tsx": {
+      "details": 1
+    },
+    "src/features/wallet/ui/ReasonField.tsx": {
+      "label": 1
+    }
   },
   "stylesheets": {
     "/admin/knowledge-digests": ["css/icon_btn.css", "css/knowledge_digests.css"],
@@ -20,11 +86,9 @@
       "css/admin_data_packages.css"
     ],
     "/admin/mcp-sources": ["css/icon_btn.css", "css/admin_mcp_sources.css"],
-    "/admin/studio/suggestions": ["css/icon_btn.css", "css/admin_studio_suggestions.css"],
-    "/admin/issues": ["css/filter_toolbar.css", "css/issue_pages.css"],
+    "/admin/studio/suggestions": ["css/icon_btn.css"],
+    "/admin/issues": ["css/filter_toolbar.css"],
     "/admin/store/lint": ["css/admin_store_lint.css"],
-    "/admin/store/submissions": ["css/admin_store_submissions.css"],
-    "/admin/tokens": ["css/admin_tokens.css"],
-    "/me/memory-mining": ["css/section_card.css"]
+    "/admin/store/submissions": ["css/admin_store_submissions.css"]
   }
 }

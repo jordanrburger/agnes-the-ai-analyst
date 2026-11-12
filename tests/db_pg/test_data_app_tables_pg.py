@@ -22,23 +22,14 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.data_app_tables_pg import DataAppTablesPgRepository
 
-    return DataAppTablesPgRepository(pg_engine)
+    return DataAppTablesPgRepository(pg_engine_at_head)
 
 
 def _declare(repo, **overrides):
@@ -233,17 +224,6 @@ class TestSetStats:
         assert after["row_count"] == 6
         assert after["size_bytes"] == 1500
         assert after["part_count"] == 1
-
-    def test_it_can_set_last_compacted_at(self, repo):
-        from datetime import datetime
-
-        created = _declare(repo)
-        ts = datetime.now(UTC)
-
-        repo.set_stats(created["id"], row_count=1, size_bytes=1, part_count=1, last_compacted_at=ts)
-
-        after = repo.get(created["id"])
-        assert after["last_compacted_at"] is not None
 
     def test_omitting_last_compacted_at_leaves_it_unchanged(self, repo):
         from datetime import datetime

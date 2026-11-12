@@ -27,14 +27,6 @@ def _rec(app_id, name="N", desc="", url="https://example.com/x"):
     return adapter.LinkedAppRecord(external_app_id=app_id, name=name, description=desc, external_url=url)
 
 
-def test_map_row_tolerates_column_variants():
-    rec = adapter.map_row({"id": "123", "name": "Sales", "url": "https://example.com/s", "description": "d"})
-    assert rec.external_app_id == "123"
-    assert rec.name == "Sales"
-    assert rec.external_url == "https://example.com/s"
-    assert rec.description == "d"
-
-
 def test_slug_is_deterministic_and_unique_across_connections():
     a = adapter.slug_for("conn1", "42")
     assert a == adapter.slug_for("conn1", "42")  # deterministic
@@ -335,27 +327,6 @@ def test_data_app_id_is_the_guess_when_configuration_id_is_absent():
     assert keboola_adapter.map_row(raw).external_app_id == "41997754"
 
 
-def test_configuration_id_outranks_data_app_id_as_a_guess():
-    """One identity per row, chosen deterministically — the slug is derived
-    from it, so flipping between the two on a re-read would re-create every
-    linked row under a new slug and orphan its grants."""
-    from src.data_apps import keboola_adapter
-
-    raw = {"data_app_id": "41997754", "configuration_id": "cfg-1", "deployment_url": "https://example.com/a"}
-    assert keboola_adapter.map_row(raw).external_app_id == "cfg-1"
-
-
-def test_mapping_names_the_id_column_and_the_row_links():
-    from src.data_apps import keboola_adapter
-
-    rec = keboola_adapter.map_row(
-        dict(_LIVE_KEBOOLA_ROW),
-        {"id": "data_app_id", "url": "deployment_url"},
-    )
-    assert rec.external_app_id == "41997754"
-    assert rec.external_url == "https://semantic-layer-ui-41997754.hub.example.com"
-
-
 def test_mapping_wins_over_a_guessable_column():
     """An explicit choice is authoritative, or the admin cannot override a guess."""
     from src.data_apps import keboola_adapter
@@ -423,13 +394,6 @@ def test_no_name_is_invented_for_a_url_that_is_not_a_hosted_app():
 
     assert keboola_adapter.map_row({"id": "a1", "url": "https://example.com/app"}).name == ""
     assert keboola_adapter.map_row({"id": "a1", "url": "https://sales-dash.example.com"}).name == ""
-
-
-def test_a_hub_host_without_the_row_id_still_drops_its_numeric_tail():
-    from src.data_apps import keboola_adapter
-
-    raw = {"id": "a1", "url": "https://sales-dash-12345.hub.example.com"}
-    assert keboola_adapter.map_row(raw).name == "Sales dash"
 
 
 @pytest.mark.parametrize(

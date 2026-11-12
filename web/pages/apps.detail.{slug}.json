@@ -1,0 +1,19 @@
+{
+  "path": "/apps/detail/{slug}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "App",
+    "chrome": "app",
+    "admin": false,
+    "entity": "data_app",
+    "detail_back": "data_app",
+    "guard": "data_apps"
+  },
+  "gate": {
+    "seed": "data-app",
+    "settleMs": 1500
+  }
+}

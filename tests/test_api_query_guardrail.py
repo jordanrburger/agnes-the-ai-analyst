@@ -860,28 +860,6 @@ class TestHintForBqBadRequest:
             assert "\\`" not in hint, f"hint for {msg!r} contains literal backslash-backtick: {hint!r}"
             assert "\\\\" not in hint, f"hint for {msg!r} contains literal double-backslash: {hint!r}"
 
-    def test_unrecognized_name_hint_points_at_agnes_schema(self):
-        from app.api.query import _hint_for_bq_bad_request
-
-        hint = _hint_for_bq_bad_request("Unrecognized name: authorize_date at [1:88]")
-        assert "agnes schema" in hint.lower()
-        assert "doesn't exist" in hint.lower() or "column" in hint.lower()
-
-    def test_table_not_found_hint_points_at_agnes_catalog(self):
-        from app.api.query import _hint_for_bq_bad_request
-
-        hint = _hint_for_bq_bad_request("Table not found: my-project.dataset.tbl")
-        assert "agnes catalog" in hint.lower()
-
-    def test_unknown_error_falls_back_to_generic_hint(self):
-        from app.api.query import _hint_for_bq_bad_request
-
-        hint = _hint_for_bq_bad_request("Some unfamiliar BigQuery diagnostic we don't classify yet")
-        # Generic hint mentions all three common causes so the analyst
-        # has somewhere to start
-        assert "schema" in hint.lower()
-        assert "underlying" in hint.lower()
-
     def test_mixed_rollup_hint_names_the_dialect_divergence(self):
         # DuckDB accepts `GROUP BY a, ROLLUP(b)`; BigQuery requires
         # ROLLUP to be the only grouping element. The query is well-formed
@@ -1091,15 +1069,68 @@ class TestRejectedSqlPreviewShowsTheRejectedClause:
         body = windowed.replace("[truncated] ...", "").replace("... [truncated]", "")
         assert len(body) <= _SQL_LOG_PREVIEW_CHARS
 
-    def test_no_offset_keeps_the_previous_behaviour(self):
-        from app.api.query import _sql_log_preview
 
-        sql = self._long_sql()
-        assert _sql_log_preview(sql, around=None) == _sql_log_preview(sql)
+@pytest.fixture
+def executing_bq_is_a_failure(monkeypatch):
+    def _executed(*_args, **_kwargs):
+        raise AssertionError("a dry run must not execute the statement on BigQuery")
 
-    def test_short_sql_is_never_truncated_either_way(self):
-        from app.api.query import _sql_log_preview
+    monkeypatch.setattr("app.api.query.run_bq_query_to_arrow", _executed, raising=False)
 
-        sql = "SELECT 1"
-        assert _sql_log_preview(sql) == sql
-        assert _sql_log_preview(sql, around=3) == sql
+
+def test_dry_run_reports_engine_estimate_and_rewritten_sql_without_executing(
+    seeded_app, mock_dry_run, executing_bq_is_a_failure
+):
+    _register_bq_remote_row("ue", "finance", "ue")
+    mock_dry_run["bytes"] = 1024 * 1024
+
+    r = seeded_app["client"].post(
+        "/api/query",
+        json={"sql": "SELECT order_id FROM ue WHERE country = 'CZ'", "dry_run": True},
+        headers=_auth(seeded_app["admin_token"]),
+    )
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["dry_run"] is True
+    assert body["engine"] == "bigquery"
+    assert body["estimated_bytes"] == 1024 * 1024
+    assert body["would_exceed_scan_cap"] is False
+    assert "`test-data-prj.finance.ue`" in body["rewritten_sql"]
+    assert "country = 'CZ'" in body["rewritten_sql"]
+    assert body["rewritten_sql_withheld"] is None
+    assert "rows" not in body
+
+
+def test_dry_run_over_the_scan_cap_reports_the_verdict_instead_of_refusing(
+    seeded_app, mock_dry_run, executing_bq_is_a_failure
+):
+    _register_bq_remote_row("ue", "finance", "ue")
+    mock_dry_run["bytes"] = 10 * 1024**3
+    headers = _auth(seeded_app["admin_token"])
+    client = seeded_app["client"]
+
+    real = client.post("/api/query", json={"sql": "SELECT * FROM ue"}, headers=headers)
+    dry = client.post("/api/query", json={"sql": "SELECT * FROM ue", "dry_run": True}, headers=headers)
+
+    assert real.status_code == 400
+    assert real.json()["detail"]["reason"] == "remote_scan_too_large"
+    assert dry.status_code == 200, dry.text
+    assert dry.json()["would_exceed_scan_cap"] is True
+    assert dry.json()["estimated_bytes"] == 10 * 1024**3
+    assert dry.json()["scan_cap_bytes"] == real.json()["detail"]["limit_bytes"]
+
+
+def test_dry_run_of_a_table_outside_the_callers_access_is_refused_like_a_real_run(
+    seeded_app, mock_dry_run, executing_bq_is_a_failure
+):
+    _register_bq_remote_row("ue", "finance", "ue")
+    headers = _auth(seeded_app["analyst_token"])
+    client = seeded_app["client"]
+
+    real = client.post("/api/query", json={"sql": "SELECT * FROM ue"}, headers=headers)
+    dry = client.post("/api/query", json={"sql": "SELECT * FROM ue", "dry_run": True}, headers=headers)
+
+    assert real.status_code in (400, 403), real.text
+    assert dry.status_code == real.status_code
+    assert dry.json() == real.json()

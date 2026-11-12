@@ -16,27 +16,18 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     # `chat_message_feedback.session_id` is a real FK since migration 0130
     # (ON DELETE CASCADE — a rating must not outlive its conversation), so
     # the session these rows hang off has to exist. It did not before, which
     # only worked because nothing enforced the reference.
     import sqlalchemy as sa
 
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO chat_sessions (id, user_email, surface, started_at, message_count, archived) "
@@ -46,7 +37,7 @@ def repo(pg_engine):
 
     from src.repositories.chat_message_feedback_pg import ChatMessageFeedbackPgRepository
 
-    return ChatMessageFeedbackPgRepository(pg_engine)
+    return ChatMessageFeedbackPgRepository(pg_engine_at_head)
 
 
 def test_upsert_is_one_row_per_turn_and_user(repo):
@@ -148,10 +139,10 @@ def test_an_unknown_source_is_refused(repo):
         repo.upsert(session_id="s1", turn_id="t1", user_id="u1", verdict="up", source="robot")
 
 
-def test_the_database_itself_refuses_an_unknown_source(repo, pg_engine):
+def test_the_database_itself_refuses_an_unknown_source(repo, pg_engine_at_head):
     import sqlalchemy as sa
 
-    with pytest.raises(sa.exc.IntegrityError), pg_engine.begin() as conn:
+    with pytest.raises(sa.exc.IntegrityError), pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO chat_message_feedback (id, session_id, turn_id, user_id, verdict, source) "

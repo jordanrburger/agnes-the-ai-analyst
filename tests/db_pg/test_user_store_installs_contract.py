@@ -18,8 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,14 +32,11 @@ OTHER = "other-1"
 
 
 def _make_duckdb(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.store_entities import StoreEntitiesRepository
     from src.repositories.store_submissions import StoreSubmissionsRepository
     from src.repositories.user_store_installs import UserStoreInstallsRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
 
     def seed_group(group_id, user_ids):
         conn.execute(
@@ -62,15 +58,8 @@ def _make_duckdb(tmp_path):
     )
 
 
-def _make_pg(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -106,7 +95,7 @@ def _make_pg(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repos(request, tmp_path, pg_engine, monkeypatch):
+def repos(request, tmp_path, monkeypatch):
     """Yields ``(installs, entities, submissions)`` bound to one backend."""
     if request.param == "duckdb":
         installs, entities, submissions, conn, _seed = _make_duckdb(tmp_path)
@@ -114,12 +103,13 @@ def repos(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        installs, entities, submissions, _, _seed = _make_pg(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        installs, entities, submissions, _, _seed = _make_pg(pg_engine_at_head, monkeypatch)
         yield installs, entities, submissions
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repos_with_groups(request, tmp_path, pg_engine, monkeypatch):
+def repos_with_groups(request, tmp_path, monkeypatch):
     """``(installs, entities, seed_group)`` — the Required-tier fan-out needs
     ``user_group_members`` rows, which the plain ``repos`` fixture does not seed."""
     if request.param == "duckdb":
@@ -128,7 +118,8 @@ def repos_with_groups(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        installs, entities, _subs, _, seed = _make_pg(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        installs, entities, _subs, _, seed = _make_pg(pg_engine_at_head, monkeypatch)
         yield installs, entities, seed
 
 
@@ -149,8 +140,8 @@ def _entity(entities, *, name: str, visibility_status: str, owner: str = OWNER) 
     return eid
 
 
-def _reject(submissions, entity_id: str, *, status: str = "blocked_llm") -> None:
-    submissions.create(
+def _reject(submissions, entity_id: str, *, status: str = "blocked_llm") -> str:
+    return submissions.create(
         submitter_id=OWNER,
         submitter_email="owner@x.com",
         type="skill",
@@ -231,6 +222,53 @@ def test_rejected_hidden_never_serves_even_to_its_author(repos):
     eid = _entity(entities, name="rejected", visibility_status="hidden")
     _reject(subs, eid)
     installs.install(OWNER, eid)
+    assert installs.list_for_user(OWNER) == []
+
+
+_CHAIN = ["unpublished"] + ["approved"] * 7 + ["blocked_llm", "approved", "approved"]
+
+
+def _version_chain(entities, subs, eid: str, statuses: list[str], *, live: int) -> None:
+    for n, status in enumerate(statuses, start=1):
+        sid = _reject(subs, eid, status=status)
+        if n == 1:
+            entities.update_history_submission_id(eid, 1, sid)
+        else:
+            entities.append_version_history(
+                eid, version_hash=f"h{n}", sha256=None, size=100, submission_id=sid, created_by=OWNER
+            )
+    assert entities.promote_version(eid, live)
+
+
+@pytest.mark.parametrize("live", [8, 11])
+def test_a_blocked_version_that_never_went_live_does_not_quarantine(repos, live):
+    installs, entities, subs = repos
+    eid = _entity(entities, name="healed", visibility_status="hidden")
+    _version_chain(entities, subs, eid, _CHAIN, live=live)
+    installs.install(OWNER, eid)
+    installs.install(OTHER, eid)
+    assert [(r["id"], r["version"]) for r in installs.list_for_user(OWNER)] == [(eid, f"h{live}")]
+    assert [r["id"] for r in installs.list_for_user(OTHER, [eid])] == [eid]
+
+
+def test_a_blocked_live_version_stays_quarantined(repos):
+    installs, entities, subs = repos
+    eid = _entity(entities, name="badlive", visibility_status="hidden")
+    _version_chain(entities, subs, eid, _CHAIN, live=9)
+    installs.install(OWNER, eid)
+    installs.install(OTHER, eid)
+    assert installs.list_for_user(OWNER) == []
+    assert installs.list_for_user(OTHER, [eid]) == []
+
+
+def test_a_block_on_no_version_counts_only_when_newer_than_the_live_one(repos):
+    installs, entities, subs = repos
+    eid = _entity(entities, name="accesschange", visibility_status="hidden")
+    _reject(subs, eid)
+    _version_chain(entities, subs, eid, ["approved", "approved"], live=2)
+    installs.install(OWNER, eid)
+    assert [r["id"] for r in installs.list_for_user(OWNER)] == [eid]
+    _reject(subs, eid)
     assert installs.list_for_user(OWNER) == []
 
 

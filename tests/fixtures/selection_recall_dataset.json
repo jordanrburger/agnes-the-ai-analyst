@@ -1,0 +1,1287 @@
+{
+ "version": 1,
+ "changes": [
+  {
+   "change": "PR#2672",
+   "kind": "escape",
+   "base": "7b4946be32cdbc422535f4dcc103e3ccec32e931",
+   "head": "ded8b5745ae692bb1316008164dba694dfb90f1e",
+   "failing_files": [
+    "tests/db_pg/test_support_sync_worker_pg.py"
+   ],
+   "failing_nodes": [
+    "tests/db_pg/test_support_sync_worker_pg.py::test_comments_still_run_when_reports_use_their_whole_slice[pg]"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#2821",
+   "kind": "escape",
+   "base": "f5da9dd503069a630a3c59d2b63e0e8ad13b2133",
+   "head": "6752bd83cb5838b1334e18a65e9345d5e42af164",
+   "failing_files": [
+    "tests/test_api_response_typing_ratchet.py"
+   ],
+   "failing_nodes": [
+    "tests/test_api_response_typing_ratchet.py::test_snapshot_matches_openapi_snapshot"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#2853",
+   "kind": "escape",
+   "base": "62606d1a073d995f9ea465b3ad7ff8c0d42802fb",
+   "head": "b3c37cf2860229dc0d4e464277c81ec79564b07b",
+   "failing_files": [
+    "tests/test_web_pages_manifest.py"
+   ],
+   "failing_nodes": [
+    "tests/test_web_pages_manifest.py::test_manifest_matches_router"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#2752",
+   "kind": "escape",
+   "base": "51a5eda0d6c6cdec937bb7d92f8b4a2b793fee45",
+   "head": "a8b2c75157fcd29b0c0a8d648d77c4b491be6c59",
+   "failing_files": [
+    "tests/db_pg/test_facts_fragmentation_report_pg.py",
+    "tests/db_pg/test_schema_replay.py"
+   ],
+   "failing_nodes": [
+    "tests/db_pg/test_facts_fragmentation_report_pg.py::test_a_merged_alias_keeps_its_per_corpus_provenance",
+    "tests/db_pg/test_facts_fragmentation_report_pg.py::test_audit_reports_clusters_the_current_ingest_rules_would_miss",
+    "tests/db_pg/test_facts_fragmentation_report_pg.py::test_missed_by_current_rules_ignores_a_match_between_two_aliases_of_one_fact",
+    "tests/db_pg/test_facts_fragmentation_report_pg.py::test_re_ingesting_after_a_merge_converges_instead_of_resurrecting_the_duplicate",
+    "tests/db_pg/test_schema_replay.py::test_setup_migrates_through_migrate_to_head"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#2961",
+   "kind": "escape",
+   "base": "86dd029d0420cb39595de44d6f53b32f001fd165",
+   "head": "a45eeab8840674808ab295aedfaf0af9cf2e1de2",
+   "failing_files": [
+    "tests/db_pg/test_schema_replay.py"
+   ],
+   "failing_nodes": [
+    "tests/db_pg/test_schema_replay.py::test_setup_migrates_through_migrate_to_head"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#3218",
+   "kind": "escape",
+   "base": "8220ce78b986763d03dbf8daf5689382d9a319b1",
+   "head": "caed2c82131cfedd7f5e60c8c8460c2d73e71a7f",
+   "failing_files": [
+    "tests/db_pg/test_artifact_mention_delivery_stateful_pg.py"
+   ],
+   "failing_nodes": [
+    "tests/db_pg/test_artifact_mention_delivery_stateful_pg.py::test_mention_delivery_holds_its_invariants[pg]"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#3294",
+   "kind": "escape",
+   "base": "0b96d8e4f9504cbbca59ae9fe6783e23f223badf",
+   "head": "21986afaf080caecc0a992f887a25570c22ce827",
+   "failing_files": [
+    "tests/test_rc_corpus_agnes.py"
+   ],
+   "failing_nodes": [
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/conversion/campaign_click_through_rate.yml]",
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/conversion/cost_per_click.yml]",
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/conversion/lead_conversion_rate.yml]",
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/conversion/session_bounce_rate.yml]",
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/retention/active_customer_share.yml]",
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/retention/orders_per_customer.yml]",
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/retention/repeat_purchase_rate.yml]",
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/revenue/average_order_value.yml]",
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/revenue/discount_rate.yml]",
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/revenue/gross_merchandise_value.yml]",
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/revenue/net_revenue.yml]",
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/revenue/refunded_amount.yml]",
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/support/csat_score.yml]",
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/support/median_first_response_hours.yml]",
+    "tests/test_rc_corpus_agnes.py::test_metric_imports_through_server_parser[agnes/metrics/support/ticket_resolution_rate.yml]"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#3164",
+   "kind": "escape",
+   "base": "13ffffe7e3d7d353868c095467fc7b7908c2311c",
+   "head": "ccb859f7ab3d60df0e6f435b31068ea38017e7be",
+   "failing_files": [
+    "tests/test_frontend_mirrors.py"
+   ],
+   "failing_nodes": [
+    "tests/test_frontend_mirrors.py::test_every_registered_path_exists_and_every_shared_file_says_why",
+    "tests/test_frontend_mirrors.py::test_every_unflipped_route_with_a_react_head_is_staged"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#3641",
+   "kind": "escape",
+   "base": "37aa1bbc694b62951d64d7de05fb5ee1d93e216b",
+   "head": "23b5d1b3c7070da4473f92ea67c0a7862bccd895",
+   "failing_files": [
+    "tests/test_user_docs.py"
+   ],
+   "failing_nodes": [
+    "tests/test_user_docs.py::test_no_directions_by_screen_position[chats]"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#3915",
+   "kind": "escape",
+   "base": "e514e0e9e82e4e35e6284a77502f9b112da1f0d4",
+   "head": "e465e7e6be55beb87e0569bf9935d222ebce3011",
+   "failing_files": [
+    "tests/test_chat_manager.py"
+   ],
+   "failing_nodes": [
+    "tests/test_chat_manager.py::test_shutdown_pauses_active_sessions"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#3935",
+   "kind": "escape",
+   "base": "fcc9293deec148a50f9631801c16e4bbf82e94f6",
+   "head": "b7f443c429f971277feb09fd8ebecd20acdea103",
+   "failing_files": [
+    "tests/test_test_value_ratchet.py"
+   ],
+   "failing_nodes": [
+    "tests/test_test_value_ratchet.py::test_no_new_test_repeats_a_frozen_antipattern"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#3735",
+   "kind": "escape",
+   "base": "6f8092ebb24dcb7c8baaa3987ae4c914c9775c6d",
+   "head": "5a9a5faf13a1481ac661cf2dbb357fd960029fbe",
+   "failing_files": [
+    "tests/test_server_config_layout.py"
+   ],
+   "failing_nodes": [
+    "tests/test_server_config_layout.py::test_every_registry_leaf_has_a_layout_entry",
+    "tests/test_server_config_layout.py::test_settings_returns_every_shown_layout_entry_and_registry_leaf"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#4004",
+   "kind": "escape",
+   "base": "6138a2fe691625268efd2f73270c19de3338e52a",
+   "head": "bd9f847117b1f993c003151197ca254548a2dec2",
+   "failing_files": [
+    "tests/test_frontend_mirrors.py"
+   ],
+   "failing_nodes": [
+    "tests/test_frontend_mirrors.py::test_every_page_script_the_jinja_head_loads_is_registered",
+    "tests/test_frontend_mirrors.py::test_every_stylesheet_the_jinja_head_links_is_registered"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#3978",
+   "kind": "escape",
+   "base": "56b74932689542b0ad01e08351c3b2d59bf17649",
+   "head": "7c179e98ad113a40c76c773d2825457cfb9deab6",
+   "failing_files": [
+    "tests/test_security_audit_20260805.py"
+   ],
+   "failing_nodes": [
+    "tests/test_security_audit_20260805.py::test_f4_no_bare_quoted_identifier_interpolation"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#3828",
+   "kind": "escape",
+   "base": "7c179e98ad113a40c76c773d2825457cfb9deab6",
+   "head": "50a04cecedf3a51fb94eb6d8b238dd1a8b3fd31c",
+   "failing_files": [
+    "tests/test_codex_kit.py",
+    "tests/test_security_audit_20260805.py"
+   ],
+   "failing_nodes": [
+    "tests/test_codex_kit.py::test_codex_layer_is_in_sync",
+    "tests/test_security_audit_20260805.py::test_f4_no_bare_quoted_identifier_interpolation"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#4078",
+   "kind": "escape",
+   "base": "28ae823b2b87d31734bad14e018096af932524ee",
+   "head": "676a10bd6ef8eda0a3f19357b6b0a638575ac659",
+   "failing_files": [
+    "tests/db_pg/test_agent_delegation_pg.py"
+   ],
+   "failing_nodes": [
+    "tests/db_pg/test_agent_delegation_pg.py::test_caller_sees_only_their_own_row_through_the_delegated_agent_pg"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "PR#4084",
+   "kind": "escape",
+   "base": "8e2b3899e34d61c25935045d7b43bc2f333644df",
+   "head": "b6b54eebe4f4a86f745ec76a0b9bd375fc049a7a",
+   "failing_files": [
+    "tests/test_admin_nav_label_matches_page.py",
+    "tests/test_web_guide_skill_sync.py"
+   ],
+   "failing_nodes": [
+    "tests/test_admin_nav_label_matches_page.py::test_sidebar_row_and_its_page_agree_on_the_name[/admin/improvement]",
+    "tests/test_web_guide_skill_sync.py::test_every_admin_nav_destination_is_in_the_guide"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "ek/chat-home-redesign",
+   "kind": "unbiased",
+   "base": "040d0e0c4701f69ae05d372b42bc8a3d44ba541c",
+   "head": "ebedb8da98ea6d499a26ab85ea57f39febcbbdce",
+   "failing_files": [
+    "tests/test_chat_files_drawer_ui.py"
+   ],
+   "failing_nodes": [
+    "tests/test_chat_files_drawer_ui.py::test_open_session_is_the_one_place_that_announces_a_conversation_change"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "claude/instance-yaml-no-restart-6dad19",
+   "kind": "unbiased",
+   "base": "156d51b7c701dde5595be101ad11a104181dee11",
+   "head": "5da217cc50d9536b1ab7a139381c474ec49dc79b",
+   "failing_files": [
+    "tests/test_admin_datasource_credentials_page.py"
+   ],
+   "failing_nodes": [
+    "tests/test_admin_datasource_credentials_page.py::TestDatasourceCredentialsPageAuth::test_admin_can_load_page"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "VR/fai-297-query-meta",
+   "kind": "unbiased",
+   "base": "95e586934526b8ad349a0c1b6c2e398bbb0acea9",
+   "head": "789f087163afcae39878e3997c0e0cfa90793839",
+   "failing_files": [
+    "tests/test_access_policy_table_id_surfaces.py"
+   ],
+   "failing_nodes": [
+    "tests/test_access_policy_table_id_surfaces.py::TestPoliciedFromSql::test_the_non_with_case_is_still_byte_identical",
+    "tests/test_access_policy_table_id_surfaces.py::TestPoliciedFromSql::test_wraps_the_relation_body_in_a_cte_over_the_source"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "mf/data-apps-packages",
+   "kind": "unbiased",
+   "base": "d19157fe0a9473ac828c5b0cf48172b9055282d2",
+   "head": "84aeaba5f48bbc99a3e3b1fca7afaeb1e9524bd0",
+   "failing_files": [
+    "tests/test_openapi_snapshot.py"
+   ],
+   "failing_nodes": [
+    "tests/test_openapi_snapshot.py::test_snapshot_is_fresh"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "feat/issues-markdown",
+   "kind": "unbiased",
+   "base": "071e32c5f86053cd165778edf15ae7135a636f1a",
+   "head": "dbb2fa0a1642cf8ead35e133e9705900ceb332fd",
+   "failing_files": [
+    "tests/test_issue_markdown_rendering.py"
+   ],
+   "failing_nodes": [
+    "tests/test_issue_markdown_rendering.py::test_a_deeply_nested_list_does_not_blow_the_stack",
+    "tests/test_issue_markdown_rendering.py::test_no_scan_in_the_renderer_is_superlinear"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "fm/hero-css",
+   "kind": "unbiased",
+   "base": "86d12b44fb606a3acd684c8a6ccadaf79a6ee073",
+   "head": "45e3b7828d634202c23738ed5e73d1936f758869",
+   "failing_files": [
+    "tests/test_store_entity_versions.py"
+   ],
+   "failing_nodes": [
+    "tests/test_store_entity_versions.py::TestServerSideCoverHero::test_inner_skill_hero_carries_cover_img_server_side",
+    "tests/test_store_entity_versions.py::TestServerSideCoverHero::test_plugin_hero_carries_cover_img_server_side",
+    "tests/test_store_entity_versions.py::TestServerSideCoverHero::test_skill_hero_carries_cover_img_server_side"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "zs/teag-95-midchat-upload-ceiling-hint",
+   "kind": "unbiased",
+   "base": "7b174dd69a98e915534b6568261e498b039301d0",
+   "head": "aead1a868701d2ac82834e07bd80fd8f41eac350",
+   "failing_files": [
+    "tests/test_openapi_snapshot.py"
+   ],
+   "failing_nodes": [
+    "tests/test_openapi_snapshot.py::test_snapshot_is_fresh"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "dependabot/pip/filelock-gte-3.13-and-lt-5",
+   "kind": "unbiased",
+   "base": "88edd02e610ae8f63ea70adb1ddd1e9611a1fe18",
+   "head": "eb977deb878777d622b040bf170389f2fd0fa25b",
+   "failing_files": [
+    "tests/test_chat_answer_provenance_and_charts.py",
+    "tests/test_uv_lock_authoritative.py"
+   ],
+   "failing_nodes": [
+    "tests/test_chat_answer_provenance_and_charts.py::test_the_sandbox_image_keeps_every_upper_bound_pyproject_sets",
+    "tests/test_uv_lock_authoritative.py::TestTheLockCannotFallBehind::test_the_lock_is_in_sync_with_pyproject"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "claude/publications-integration",
+   "kind": "unbiased",
+   "base": "0414dea28f683d89020072a5bd6f3956d3fd5545",
+   "head": "5b2f03c438f72d937ed119ce955af07ee6170b1e",
+   "failing_files": [
+    "tests/db_pg/test_endpoints_smoke.py",
+    "tests/db_pg/test_mutation_status_parity_sweep.py"
+   ],
+   "failing_nodes": [
+    "tests/db_pg/test_endpoints_smoke.py::test_every_route_is_covered_or_excluded",
+    "tests/db_pg/test_mutation_status_parity_sweep.py::test_mutation_status_is_identical_across_backends"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "monika-teag-37-show-the-extraction-prompt-in-the-session-analysis-audit",
+   "kind": "unbiased",
+   "base": "81f2b2f5bf8dc289261ad1cc9dccceb644258114",
+   "head": "2a609f9393056b7ebd9963f1fcc032358c566919",
+   "failing_files": [
+    "tests/test_api_docs_coverage.py",
+    "tests/test_documentation_api_triple_surface.py"
+   ],
+   "failing_nodes": [
+    "tests/test_api_docs_coverage.py::test_every_public_api_path_documented",
+    "tests/test_documentation_api_triple_surface.py::test_new_endpoints_are_classified"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "claude/upbeat-wozniak-e90c3e",
+   "kind": "unbiased",
+   "base": "fdde68535d827cbe7775cfe32925ccd9bd1be654",
+   "head": "a949bb44f79c9554c4cb4d30946d777b604f6996",
+   "failing_files": [
+    "tests/db_pg/test_session_topics_api.py",
+    "tests/db_pg/test_session_topics_worker.py",
+    "tests/test_product_copy_locale.py"
+   ],
+   "failing_nodes": [
+    "tests/db_pg/test_session_topics_api.py::test_refit_enqueues_under_the_shared_fixed_key[duck]",
+    "tests/db_pg/test_session_topics_api.py::test_refit_enqueues_under_the_shared_fixed_key[pg]",
+    "tests/db_pg/test_session_topics_api.py::test_topics_response_never_carries_a_centroid[pg]",
+    "tests/db_pg/test_session_topics_worker.py::test_a_failed_fit_leaves_the_previous_active_run_intact",
+    "tests/db_pg/test_session_topics_worker.py::test_a_second_tick_after_degradation_reports_restart_not_missing_extra",
+    "tests/db_pg/test_session_topics_worker.py::test_an_encode_failure_records_a_distinguishable_degradation_signal",
+    "tests/db_pg/test_session_topics_worker.py::test_assign_embeds_only_new_or_changed_facets",
+    "tests/db_pg/test_session_topics_worker.py::test_assignment_continues_while_a_refit_is_merely_overdue",
+    "tests/db_pg/test_session_topics_worker.py::test_embedding_version_bump_re_embeds_unchanged_text",
+    "tests/db_pg/test_session_topics_worker.py::test_fit_produces_topics_with_medoid_provisional_names",
+    "tests/db_pg/test_session_topics_worker.py::test_fit_refuses_below_min_conversations",
+    "tests/db_pg/test_session_topics_worker.py::test_fit_still_runs_on_a_process_whose_embedder_degraded",
+    "tests/db_pg/test_session_topics_worker.py::test_run_assign_enqueues_a_fit_with_the_no_active_run_reason",
+    "tests/db_pg/test_session_topics_worker.py::test_run_assign_places_a_new_conversation_via_nearest_centroid",
+    "tests/test_product_copy_locale.py::test_web_ui_copy_is_american_english"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "claude/spa-package-detail",
+   "kind": "unbiased",
+   "base": "efbb3d7ec937bec940585358eba93860a2bbcda5",
+   "head": "ca8b10cf928ad4222704bb6d94cdd22e4ac836b4",
+   "failing_files": [
+    "tests/test_api_docs_coverage.py"
+   ],
+   "failing_nodes": [
+    "tests/test_api_docs_coverage.py::test_every_public_api_path_documented"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "dependabot/uv/python-minor-patch-953b0749bf",
+   "kind": "unbiased",
+   "base": "c589b2186147c78d713238b6338a30feca1f291e",
+   "head": "f92c635a616f40566bf86c9577da5420993278c7",
+   "failing_files": [
+    "tests/db_pg/test_ducklake_pg_catalog.py",
+    "tests/db_pg/test_graph_compat_views_pg.py",
+    "tests/db_pg/test_schema_replay.py",
+    "tests/db_pg/test_session_facets_end_to_end.py"
+   ],
+   "failing_nodes": [
+    "tests/db_pg/test_ducklake_pg_catalog.py::test_pg_catalog_close_releases_every_backend",
+    "tests/db_pg/test_ducklake_pg_catalog.py::test_pg_catalog_exactly_one_connection_per_attach",
+    "tests/db_pg/test_graph_compat_views_pg.py",
+    "tests/db_pg/test_schema_replay.py::test_a_replayed_schema_matches_a_migrated_one",
+    "tests/db_pg/test_session_facets_end_to_end.py"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "claude/ask-agnes-readable-approvals",
+   "kind": "unbiased",
+   "base": "109934e9e3fb757ec3850dbdf50e38206b0ccfaf",
+   "head": "e7972297c16b284d352a683d95b549128c7e3c05",
+   "failing_files": [
+    "tests/test_brand_prose_sweep.py",
+    "tests/test_chat_manager.py",
+    "tests/test_cli_artifact_comment_output.py"
+   ],
+   "failing_nodes": [
+    "tests/test_brand_prose_sweep.py::test_no_hardcoded_product_name_outside_brand_seam[app/web/static/js/chat.js]",
+    "tests/test_chat_manager.py::test_unattended_resolution_still_works_when_delivery_reports",
+    "tests/test_cli_artifact_comment_output.py::test_an_older_server_without_the_pointer_still_prints",
+    "tests/test_cli_artifact_comment_output.py::test_comment_prints_the_artifact_title_and_link",
+    "tests/test_cli_artifact_comment_output.py::test_reply_prints_the_artifact_title_and_link"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "claude/cuesta-task-2824-0d27d9",
+   "kind": "unbiased",
+   "base": "5a9ffc7ffe57eeb83c4c7f73e889a7dbd4d60f77",
+   "head": "34762e0d569e93d78624bbf7663504b4abd2389c",
+   "failing_files": [
+    "tests/test_openapi_snapshot.py",
+    "tests/test_ui_layout_theme.py"
+   ],
+   "failing_nodes": [
+    "tests/test_openapi_snapshot.py::test_snapshot_is_fresh",
+    "tests/test_ui_layout_theme.py::TestRailOptIn::test_agents_page_renders_builder"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "claude/cuesta-task-2727-19b06f",
+   "kind": "unbiased",
+   "base": "5a9ffc7ffe57eeb83c4c7f73e889a7dbd4d60f77",
+   "head": "2b83a07e73da8219b3f2407287b5bfc630efa3d8",
+   "failing_files": [
+    "tests/test_admin_tables_keboola_test_button_js.py"
+   ],
+   "failing_nodes": [
+    "tests/test_admin_tables_keboola_test_button_js.py::test_click_before_the_picker_loads_waits_for_it",
+    "tests/test_admin_tables_keboola_test_button_js.py::test_legacy_choice_uses_the_instance_probe",
+    "tests/test_admin_tables_keboola_test_button_js.py::test_selected_project_failure_shows_its_error",
+    "tests/test_admin_tables_keboola_test_button_js.py::test_selected_project_probes_its_own_connection"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "tomasfejfar/gh-2954-sharepoint-scope-root-from-graph",
+   "kind": "unbiased",
+   "base": "b4615dab280c3e52710c82761617086e2e8fa4f1",
+   "head": "78099d0502fe4a2e811a670cf50097b30476ecda",
+   "failing_files": [
+    "tests/db_pg/test_sharepoint_acl_phase_pg.py"
+   ],
+   "failing_nodes": [
+    "tests/db_pg/test_sharepoint_acl_phase_pg.py::test_stable_id_match_is_unaffected_by_an_anonymize_marked_scope",
+    "tests/db_pg/test_sharepoint_acl_phase_pg.py::test_stable_id_match_purges_file_outside_excluded_folder"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "claude/type-design-systems",
+   "kind": "unbiased",
+   "base": "5c4f50837cc7c0906b5ca85e8fa9733d2ce1dfb2",
+   "head": "bae923df1b5a0e9b2e192e49d3eb4ccc5b4934fc",
+   "failing_files": [
+    "tests/test_documentation_api_triple_surface.py"
+   ],
+   "failing_nodes": [
+    "tests/test_documentation_api_triple_surface.py::test_new_endpoints_are_classified"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "feat/artifact-knowledge-followups",
+   "kind": "unbiased",
+   "base": "a12113246972efda3fc8c158add65d7bccec3059",
+   "head": "e9c78cfe45650e5586017924335473db2d5f8016",
+   "failing_files": [
+    "tests/test_alembic_revision_ratchet.py",
+    "tests/test_web_me_activity_summary.py"
+   ],
+   "failing_nodes": [
+    "tests/test_alembic_revision_ratchet.py::test_every_chain_id_is_recorded_in_the_manifest",
+    "tests/test_alembic_revision_ratchet.py::test_ratchet_catches_a_chain_id_missing_from_the_manifest",
+    "tests/test_web_me_activity_summary.py::TestBuildActivityLeaderboard::test_caller_appears_even_when_outside_the_top_ten"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "feat/artifacts-onprem",
+   "kind": "unbiased",
+   "base": "8c9e9a2b322e8678cad48ee3003a9c1f507e9440",
+   "head": "4901f7e850a75072cc01c73aaba27a60de66700c",
+   "failing_files": [
+    "tests/db_pg/test_artifacts_api_pg.py",
+    "tests/test_openapi_snapshot.py",
+    "tests/test_tls_rotate_csr_sans.py"
+   ],
+   "failing_nodes": [
+    "tests/db_pg/test_artifacts_api_pg.py::test_admin_usage_and_transfer_ownership[pg]",
+    "tests/test_openapi_snapshot.py::test_snapshot_is_fresh",
+    "tests/test_tls_rotate_csr_sans.py::test_an_encrypted_key_is_a_mismatch_without_waiting_for_a_passphrase_on_a_terminal"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "claude/wallet-redesign",
+   "kind": "unbiased",
+   "base": "95c63ed817be111daa455276362f66599cc43132",
+   "head": "42f63d7917437d6a54f251ec353331b2a375ff8d",
+   "failing_files": [
+    "tests/db_pg/test_data_migration.py",
+    "tests/db_pg/test_db_state_e2e.py",
+    "tests/db_pg/test_db_state_migrator.py"
+   ],
+   "failing_nodes": [
+    "tests/db_pg/test_data_migration.py::test_jsonb_dict_round_trip_through_full_copy",
+    "tests/db_pg/test_data_migration.py::test_non_id_pk_tables_are_in_pk_columns_map",
+    "tests/db_pg/test_db_state_e2e.py::test_full_duckdb_to_side_car_migration",
+    "tests/db_pg/test_db_state_migrator.py::test_cancel_sentinel_during_data_copy_step",
+    "tests/db_pg/test_db_state_migrator.py::test_copy_pg_to_pg_idempotent_same_url",
+    "tests/db_pg/test_db_state_migrator.py::test_main_checkpoints_duckdb_before_backup",
+    "tests/db_pg/test_db_state_migrator.py::test_main_cloud_to_side_car_dr_rollback_smoke",
+    "tests/db_pg/test_db_state_migrator.py::test_main_duckdb_to_cloud_end_to_end",
+    "tests/db_pg/test_db_state_migrator.py::test_main_duckdb_to_side_car_end_to_end",
+    "tests/db_pg/test_db_state_migrator.py::test_main_side_car_backup_artifact_is_pii_scrubbed",
+    "tests/db_pg/test_db_state_migrator.py::test_verify_pg_row_counts_includes_content_drift_check"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "ci/update-test-durations-20261004-065040",
+   "kind": "unbiased",
+   "base": "5c34f39c48d8ddb1b7d42c97a1f619504df99002",
+   "head": "c64e1ef9a788d4937b88c8a9183608bc1c5c6de8",
+   "failing_files": [
+    "tests/test_test_lanes.py"
+   ],
+   "failing_nodes": [
+    "tests/test_test_lanes.py::TestFastLaneStaysFast::test_the_lane_fits_its_recorded_budget"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "dependabot/uv/python-minor-patch-c59cb1b0eb",
+   "kind": "unbiased",
+   "base": "9e13e5dd88622caf4138dcf8a8a770c3ac88e866",
+   "head": "c2e0e571c91bea6bf008aad58d340c0e4d56ebc1",
+   "failing_files": [
+    "tests/db_pg/test_ducklake_pg_catalog.py",
+    "tests/db_pg/test_schema_replay.py"
+   ],
+   "failing_nodes": [
+    "tests/db_pg/test_ducklake_pg_catalog.py::test_pg_catalog_close_releases_every_backend",
+    "tests/db_pg/test_ducklake_pg_catalog.py::test_pg_catalog_exactly_one_connection_per_attach",
+    "tests/db_pg/test_schema_replay.py::test_a_replayed_schema_matches_a_migrated_one"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "ek/sidebar-option-b",
+   "kind": "unbiased",
+   "base": "b8d94919591bbb9c732e4b74c26aa3a39c51e4b3",
+   "head": "052a38fce380d667b50394e1b1df3f3d80a15757",
+   "failing_files": [
+    "tests/test_corporate_memory_page.py",
+    "tests/test_mcp_grant_is_not_the_default.py",
+    "tests/test_product_copy_locale.py",
+    "tests/test_whats_new.py"
+   ],
+   "failing_nodes": [
+    "tests/test_corporate_memory_page.py::TestPendingBannerForAdmins::test_admin_no_banner_when_no_pending",
+    "tests/test_mcp_grant_is_not_the_default.py::test_the_listing_page_has_one_creation_path",
+    "tests/test_product_copy_locale.py::test_web_ui_copy_is_american_english",
+    "tests/test_whats_new.py::test_entry_points_link_the_page"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "zs/agent-connection-sign-in-modes",
+   "kind": "unbiased",
+   "base": "cca1ec96c18095730f1ac03f76515131930f6919",
+   "head": "07064152773e661f03724a14b32f139df22cbbcd",
+   "failing_files": [
+    "tests/test_agent_sign_in_mode_leaks.py",
+    "tests/test_mcp_policy_oauth_credential.py"
+   ],
+   "failing_nodes": [
+    "tests/test_agent_sign_in_mode_leaks.py::test_an_agents_own_token_is_used_for_everyone_whatever_the_mode",
+    "tests/test_mcp_policy_oauth_credential.py::test_missing_row_raises_the_same_remedy_string_as_secret_backed_sources"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "claude/agents-mcp-react-pages-8b2b1c",
+   "kind": "unbiased",
+   "base": "005771be77782ff69f1ae7df87056e4040d08121",
+   "head": "0ed7233b7680ee2f89a72d9a335a4198d4e22ad7",
+   "failing_files": [
+    "tests/test_frontend_mirrors.py"
+   ],
+   "failing_nodes": [
+    "tests/test_frontend_mirrors.py::test_every_staged_route_is_an_unflipped_spa_route_with_a_jinja_head",
+    "tests/test_frontend_mirrors.py::test_notice_fires_for_every_staged_path_and_says_the_react_head_is_not_live",
+    "tests/test_frontend_mirrors.py::test_staged_metadata_is_well_formed"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "ek/new-artifact-chat-settings",
+   "kind": "unbiased",
+   "base": "d85415c8e1073e122f9d4baa7d35b6d56a72b4c5",
+   "head": "d9113fa3f63b892d56d9a0cbc6383c8b6dd70222",
+   "failing_files": [
+    "tests/db_pg/test_endpoints_smoke.py"
+   ],
+   "failing_nodes": [
+    "tests/db_pg/test_endpoints_smoke.py::test_every_route_is_covered_or_excluded"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "teag-234-session-files",
+   "kind": "unbiased",
+   "base": "6f138bf89e08a87b3bd08ddae525baa22f0e5d16",
+   "head": "12a2f1eac2ea6d4c90f8e45a6bf3ec72a5ce4bb4",
+   "failing_files": [
+    "tests/test_agent_files_gaps.py"
+   ],
+   "failing_nodes": [
+    "tests/test_agent_files_gaps.py::test_g5b_internal_hosts_never_become_a_link[http://[::1]:8000]"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "ek/teag-367-phone-layout",
+   "kind": "unbiased",
+   "base": "612ec1aff5e35493df78d290f69bae9ebf46e54a",
+   "head": "1909edda7d17d042179657c972e27d3af8930f14",
+   "failing_files": [
+    "tests/test_chat_js_feedback.py"
+   ],
+   "failing_nodes": [
+    "tests/test_chat_js_feedback.py::test_render_message_stamps_turn_id_from_the_history_row"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "fix/x402-feedback-bundle",
+   "kind": "unbiased",
+   "base": "bbaf7dd9837f28ef084f81c6c014622b080d47e2",
+   "head": "a96659f7b913d99778b6982eb275728b50a4e04a",
+   "failing_files": [
+    "tests/test_security_audit_20260805.py"
+   ],
+   "failing_nodes": [
+    "tests/test_security_audit_20260805.py::test_f4_no_bare_quoted_identifier_interpolation"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "zs/sql-reference-gate-spec",
+   "kind": "unbiased",
+   "base": "13621e66fe7ef06bea5bdc885f4ba60895b8f9cc",
+   "head": "cf8f2abf05fd94c022ad2b28beca82e3182ce616",
+   "failing_files": [
+    "tests/source_access/test_materialized_bigquery_passthrough.py",
+    "tests/test_query_semantic_validation.py"
+   ],
+   "failing_nodes": [
+    "tests/source_access/test_materialized_bigquery_passthrough.py::test_query_over_a_materialized_bigquery_table_is_refused",
+    "tests/source_access/test_materialized_bigquery_passthrough.py::test_scan_of_a_materialized_bigquery_table_is_refused[/api/v2/scan/estimate]",
+    "tests/source_access/test_materialized_bigquery_passthrough.py::test_scan_of_a_materialized_bigquery_table_is_refused[/api/v2/scan]",
+    "tests/test_query_semantic_validation.py::TestEngineLabel::test_bigquery_parse_error_fallback_is_judged_on_duckdb",
+    "tests/test_query_semantic_validation.py::TestEngineLabel::test_bigquery_pushdown_is_judged_on_bigquery",
+    "tests/test_query_semantic_validation.py::TestEngineLabel::test_cross_source_join_bigquery_never_composed_is_judged_on_duckdb",
+    "tests/test_query_semantic_validation.py::TestQueryResponseField::test_omitted_for_a_user_who_cannot_read_any_model"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "monika-teag-280-chunked-large-document-delivery",
+   "kind": "unbiased",
+   "base": "bd2711a7206fdfd3c8ab2a1372d9f410995ac999",
+   "head": "5237fc091cf9e63c4c3497482965a4d74895c9a7",
+   "failing_files": [
+    "tests/test_user_visible_text_has_no_tracker_refs.py"
+   ],
+   "failing_nodes": [
+    "tests/test_user_visible_text_has_no_tracker_refs.py::test_operator_facing_text_cites_no_tracker_ids[server_config_hints]"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "ek/server-config-redesign",
+   "kind": "unbiased",
+   "base": "bd2711a7206fdfd3c8ab2a1372d9f410995ac999",
+   "head": "c3827ec95f232179c3d792af945f9a11d32d15c5",
+   "failing_files": [
+    "tests/test_a11y_accessible_names.py",
+    "tests/test_server_config_layout.py"
+   ],
+   "failing_nodes": [
+    "tests/test_a11y_accessible_names.py::TestFeatureFlagsRegionIsReachableByKeyboard::test_the_scrolling_flag_list_is_a_focusable_labelled_region",
+    "tests/test_server_config_layout.py::test_every_registry_leaf_has_a_layout_entry",
+    "tests/test_server_config_layout.py::test_settings_returns_every_shown_layout_entry_and_registry_leaf"
+   ],
+   "label": "real"
+  },
+  {
+   "change": "feat/metric-approval-ui",
+   "kind": "unbiased",
+   "base": "374d71ff949621f4c6113e0cfc224dad673f296c",
+   "head": "f70643efbf3d74a8f59bff427ed9b438fe8c55ce",
+   "failing_files": [
+    "tests/db_pg/test_metric_approvals_api.py",
+    "tests/test_access_policy_surface_ratchet.py",
+    "tests/test_api_response_typing_ratchet.py"
+   ],
+   "failing_nodes": [
+    "tests/db_pg/test_metric_approvals_api.py::test_catalog_summary_filters_and_attention_preset",
+    "tests/test_access_policy_surface_ratchet.py::test_every_data_read_surface_is_policy_covered_or_exempt",
+    "tests/test_api_response_typing_ratchet.py::test_snapshot_matches_openapi_snapshot"
+   ],
+   "label": "real"
+  }
+ ],
+ "typical": [
+  {
+   "change": "PR#2363",
+   "base": "0baa49c665db4bd51f0415246c30949cb9c49f19",
+   "head": "e8593e4e4b630071190aa6e20d2dc56c1e830cba"
+  },
+  {
+   "change": "PR#2510",
+   "base": "e380a72a5d682a69b00fc663b1117a0d19e80361",
+   "head": "37384b0813acdc46b1c740afe2468a9fa5eeff29"
+  },
+  {
+   "change": "PR#2565",
+   "base": "03f969acdcdf24904634c9f65c207c1ae2a067f0",
+   "head": "45965a3ce39adff574b4a8d8190939de37464eda"
+  },
+  {
+   "change": "PR#2503",
+   "base": "318e0c8a9f417eacb1fe34a5873161ed3db48e78",
+   "head": "e9ddb83f69737dd34b15bd4a6adc1a5d08a4eeea"
+  },
+  {
+   "change": "PR#2603",
+   "base": "5bbb0fe818377061fc7582ee6d2cf51f5d08504e",
+   "head": "d8aa512b577cdbfde46e2c465b9fac1265404342"
+  },
+  {
+   "change": "PR#2622",
+   "base": "fb3a6f55522eb9469c1276772a7d0b0faa324c7c",
+   "head": "04936ca79d51645e5beee3ec59860bc89e46470e"
+  },
+  {
+   "change": "PR#2633",
+   "base": "071e32c5f86053cd165778edf15ae7135a636f1a",
+   "head": "1a1d79df50f31fe61ce37b78433eff76d94af9a0"
+  },
+  {
+   "change": "PR#2489",
+   "base": "fdbb96741fb024ead5701ebda544ed1c8191a7da",
+   "head": "dd6704ead423868dd9c609b9993810e53d274bdc"
+  },
+  {
+   "change": "PR#2613",
+   "base": "7099bad1a187890cc66fa5cb54537f90de0fc588",
+   "head": "384e39ff8b3ddb73f28aa4b28d53113a294e7b0e"
+  },
+  {
+   "change": "PR#2683",
+   "base": "2fc0dbeb9ae77bb86742d1c400e6e1d6f138bb13",
+   "head": "88edd02e610ae8f63ea70adb1ddd1e9611a1fe18"
+  },
+  {
+   "change": "PR#2714",
+   "base": "22971202818fbe08b0da2fe13ebf20cdaab518a5",
+   "head": "727fd8f47c52aee453b6cc8f3c0503e64a076d7c"
+  },
+  {
+   "change": "PR#2629",
+   "base": "1191ff154b38816db6ee569266a178b0e2ec699a",
+   "head": "81f2b2f5bf8dc289261ad1cc9dccceb644258114"
+  },
+  {
+   "change": "PR#2748",
+   "base": "5db6549b451e67f9786fc083498a2ba084f1985e",
+   "head": "fdde68535d827cbe7775cfe32925ccd9bd1be654"
+  },
+  {
+   "change": "PR#2759",
+   "base": "0c308dbd8dc4e556c67b95215888dd855bf83412",
+   "head": "217fa8acc3993b854c71d4822ad2828de8105285"
+  },
+  {
+   "change": "PR#2778",
+   "base": "5919869bd85a5a78af7dea48e7c85eed5a236c02",
+   "head": "9edffa0d0758e7e319a58adf123c8862c998471a"
+  },
+  {
+   "change": "PR#2849",
+   "base": "f135f06b056206844a2c6bd2a174815e7aa3a8dc",
+   "head": "3e1d9d18033d4c77f94e9864a7f3179c5e58f1a6"
+  },
+  {
+   "change": "PR#2774",
+   "base": "f63045a44461ba1a4c747a870751ec07a9b8ca95",
+   "head": "82b4f19950a77b3af44a20ccbfcc830e9f9f863b"
+  },
+  {
+   "change": "PR#2884",
+   "base": "b32204ad479b321528201e6eb1d19e5614b94f4c",
+   "head": "6164315129ead9047599893d421367d48a580bbf"
+  },
+  {
+   "change": "PR#2894",
+   "base": "7a469b0cb9f7ce070166280b7151e24ca6859e6d",
+   "head": "295c50c6d470c73f81356ec455e23ec73be5e1f3"
+  },
+  {
+   "change": "PR#2895",
+   "base": "5c519cfcff6e8a66ab33c0affd123be32bffb43e",
+   "head": "9b568d0160f3544a2d999f758814c62486bf7386"
+  },
+  {
+   "change": "PR#2932",
+   "base": "f1d610530e6e70a92f29b68cacf09b5ceca9e505",
+   "head": "8840fc2e63bbadd77ed2bfa2bbd849bdf7a378c6"
+  },
+  {
+   "change": "PR#2960",
+   "base": "c16b471c15d96dbae6da2bad3385342297f1f54f",
+   "head": "dec8fd1d914bcd79e0f667c9dfd776cfbaa4ec4c"
+  },
+  {
+   "change": "PR#2949",
+   "base": "0d394697b5a7f657a705b8e4f0d5a11359ce8f5b",
+   "head": "e1636294289404e1c8427add31fa2119986147b2"
+  },
+  {
+   "change": "PR#2986",
+   "base": "d781f0bf1bdec863e165b88c110ab6eeb1e05839",
+   "head": "df9548e05be2fd9bb1e55c412fa2187d568acd0f"
+  },
+  {
+   "change": "PR#3001",
+   "base": "5f4e68ce038998940709946368ed95ac7eb65429",
+   "head": "319fbdbde295e00c1ef1d9c85f1d49a683643d34"
+  },
+  {
+   "change": "PR#3019",
+   "base": "a4e0c77bf8fdc3cfaacc08b0ccf8f235f96acb20",
+   "head": "fd2b8c3823cef64876703d84ec13b46d45affb87"
+  },
+  {
+   "change": "PR#3038",
+   "base": "433aff2cb6923279c7d1fe68ae275d643a42e03a",
+   "head": "c6bcbaabfe74362e41787254e1a9747b0773317a"
+  },
+  {
+   "change": "PR#3035",
+   "base": "1e0220a4da000e4382c9ba38aed6167fde176f62",
+   "head": "b8d5429ab4ad414a2e9f1851f1c2212b51b39fce"
+  },
+  {
+   "change": "PR#2890",
+   "base": "5ba2b1bc0627d8d02214f14691f0731aed7bb21d",
+   "head": "06da27a94269014f9735451abf46580726409ebb"
+  },
+  {
+   "change": "PR#2948",
+   "base": "131b3d67396db50a1745d92078df9f512ce1995c",
+   "head": "ce998132c6eb41e995615b2169ebed27cc32487a"
+  },
+  {
+   "change": "PR#3048",
+   "base": "3501ffb0dd73cbaa7bc36544b1bf151260e550a7",
+   "head": "6be50faa2bc27f91e7b01fecd45f5d0e82bb2d28"
+  },
+  {
+   "change": "PR#3106",
+   "base": "7d34675a83ada10f4026f920b43a6d44c09a02b4",
+   "head": "8d6ddeeb12916becbec8cb9afa31d024ff7a8842"
+  },
+  {
+   "change": "PR#3139",
+   "base": "95a365727773191b6220143fdb49e92b21e6233d",
+   "head": "6efcdc2dce1f2a6455fd2f946c80767bb1ff96fe"
+  },
+  {
+   "change": "PR#3135",
+   "base": "1ae7c5f14c626b82b1c02ca98054b98e4c54eeac",
+   "head": "0b845c77118bbf0d0b630677e8468cfa6ad2eb24"
+  },
+  {
+   "change": "PR#3217",
+   "base": "40b6c421eff016604d4b9c4e79474147c3343029",
+   "head": "168eec69ad718e87f4a6946190fcdb70e41ded6e"
+  },
+  {
+   "change": "PR#3259",
+   "base": "edd8523ec2feddafaa1f52ecc0179f2663b7b57a",
+   "head": "c081d80461af0524e5731682145b37542fcd810f"
+  },
+  {
+   "change": "PR#3138",
+   "base": "82b81737f6daacdabd0fe318dbf801ebd8f96f16",
+   "head": "8e05181609b96b5a989b362d34f6c52861f1243c"
+  },
+  {
+   "change": "PR#3281",
+   "base": "88b11975301f9a44d949948f73ddf50ffd1ce979",
+   "head": "8daae8e08b517f37ad730281f916e2b261dbc16a"
+  },
+  {
+   "change": "PR#3315",
+   "base": "f04ce2aca316db503d838356079f886a313e4e73",
+   "head": "083a463a3147e0d73015dbcd369452f25c2d78f3"
+  },
+  {
+   "change": "PR#3164",
+   "base": "27d60de7ca7a9508ce1794c960027ae82cda8ee1",
+   "head": "a968e631c53aa887948c23e1a3914991d7b011ec"
+  },
+  {
+   "change": "PR#3148",
+   "base": "f63beb7b992f4fdd8ccb42d5596be42225bb20da",
+   "head": "b1d2168c9b07e47535ed91bbf67033fddd73b9da"
+  },
+  {
+   "change": "PR#3272",
+   "base": "4f9359eb7be1a2fde8dcf5c85f3dbd82f73bf7f1",
+   "head": "3383783d8aa52873ed6a15e4a0c7d725a918ce4f"
+  },
+  {
+   "change": "PR#3320",
+   "base": "b8bdd81884deee6af276b0237add7d253b5a74a5",
+   "head": "7713066bb3197038671fed6aca7e11b782803917"
+  },
+  {
+   "change": "PR#3353",
+   "base": "f3c60396d09fbd0b0862e81892a7db952a501358",
+   "head": "f0070add9b00d26e1fde883cba017d163d8c9b0a"
+  },
+  {
+   "change": "PR#3368",
+   "base": "01d2beb5c8d6abe2cf54659bcd09de1b6e0ecef1",
+   "head": "d2b8862968171db2ee5dbee593fe8f27723462d4"
+  },
+  {
+   "change": "PR#3332",
+   "base": "f7ca363adfed0d006e82a7a8c9b5b98c0a01b309",
+   "head": "96decb4bd819819559ee8d864556cd7c34065e42"
+  },
+  {
+   "change": "PR#3118",
+   "base": "b6001f7a5a5ebf4836dcaf8f63ee43b6bad8ab9c",
+   "head": "a6163e4adc92026c72c5fa70aa7761c1b209b802"
+  },
+  {
+   "change": "PR#3127",
+   "base": "5c34f39c48d8ddb1b7d42c97a1f619504df99002",
+   "head": "b75885336d243f725154675691c4f9cf5f5e6b57"
+  },
+  {
+   "change": "PR#3418",
+   "base": "3f73a35e38dd4b89ae31330e0295f1f2dd006342",
+   "head": "2afcbb86ba0e948917b809b41eba5e0535f42444"
+  },
+  {
+   "change": "PR#3421",
+   "base": "cce5e4dfadccc1f4fabf2ec9c45ddea34a61408f",
+   "head": "09b864719c27271d7e385df6de87253386f8e965"
+  },
+  {
+   "change": "PR#3345",
+   "base": "fdba461458f071b0439574de3cc62fb69e2c2e46",
+   "head": "891c1d2392ff9d80b8cdede8b2d0bbd09d8c9765"
+  },
+  {
+   "change": "PR#3457",
+   "base": "65c8016de77d1708079e8c2bcfb9484bcbc37deb",
+   "head": "799316d952ca8e254a047a480abc5c5ff8b32e63"
+  },
+  {
+   "change": "PR#3466",
+   "base": "9cf81568760bd0c975f161c259bfe5d366f59994",
+   "head": "7e628fc65ef22abfc5d1df80b304152d0f0221b7"
+  },
+  {
+   "change": "PR#3484",
+   "base": "41d91c4e207aada93102d2a501c95d462b90d325",
+   "head": "1a8757b09b2712dff2e1e02b64ec9356f4f1564a"
+  },
+  {
+   "change": "PR#3494",
+   "base": "d058c908fbb03b4a338920d69fa64dae466e0aa3",
+   "head": "bdf357884f7025573c0426536faceb5cda80f4f4"
+  },
+  {
+   "change": "PR#3530",
+   "base": "42cc109783ebda552eadcca7406ebdf613679652",
+   "head": "aba19a9f500ff13dff89b966bff6a007aa11c60a"
+  },
+  {
+   "change": "PR#3521",
+   "base": "597e5c3cb437effd6e3144d745a9ddf6582672dc",
+   "head": "9aecd197cb0543975fc102774b4c986bd0bca8a5"
+  },
+  {
+   "change": "PR#3561",
+   "base": "6f138bf89e08a87b3bd08ddae525baa22f0e5d16",
+   "head": "6ad58fd6f4fb059daba0746a80d42c826c28b210"
+  },
+  {
+   "change": "PR#3302",
+   "base": "a81841e19969ae5a069120c29827017a66c10462",
+   "head": "e7d7fe473680e835020c77ab84538950de6d39d0"
+  },
+  {
+   "change": "PR#3609",
+   "base": "3ce559bc14e0a2730aa0f4f498ad9a94d6393e7f",
+   "head": "0d8569b7edbeadcee62edb285ee4c1499d94514d"
+  },
+  {
+   "change": "PR#3629",
+   "base": "7a7b35ecc00f24c4e50688e3dab8cf41041047e4",
+   "head": "58d2d47fb2220d86f8f382abe9226819c649fe52"
+  },
+  {
+   "change": "PR#3647",
+   "base": "4119609245eae27535adbd48c71fd43c1e1849d6",
+   "head": "f8f38b015662e36cdd28165055bede480c0375b4"
+  },
+  {
+   "change": "PR#3574",
+   "base": "641391138aa1d188921b51c3c290a27e28c9a606",
+   "head": "c44d32e2fa47f3c9dbc7073fa99610fa159b1708"
+  },
+  {
+   "change": "PR#3676",
+   "base": "46f2253fe6a7d9bd7b658a172937aef0a151f4dd",
+   "head": "99797e65d3537b9175e027b2cc1584ab0af1ecce"
+  },
+  {
+   "change": "PR#3878",
+   "base": "80bfb11028a3e5e38b72b320d8332406d9214123",
+   "head": "6727885e61dfed3dfbd268c929d3ebbedbf0ee06"
+  },
+  {
+   "change": "PR#3897",
+   "base": "7c2dcf39e2b062f64524a3da773e4c629d1fbe0b",
+   "head": "098e3858db826d105ffd94e0d7c693920b82ee26"
+  },
+  {
+   "change": "PR#3899",
+   "base": "067eaac40541404b7bcaec40cd53f4da41d1ebc1",
+   "head": "7ba12cb87dfa154ab3e2f53aaeb69c1ced3ea1a0"
+  },
+  {
+   "change": "PR#3922",
+   "base": "936925bd064c6dd83067b20770d822d0e465852c",
+   "head": "f83f3593bfd701cf6b0f75a790e1c59165784502"
+  },
+  {
+   "change": "PR#3933",
+   "base": "ff5b4a1b578c2588c4c5c5adcdea89d8f674060f",
+   "head": "1da2b43546ab841337a15d833d098b0eaa8f44c7"
+  },
+  {
+   "change": "PR#3880",
+   "base": "a9165bbd1585601df33e6015813a0f2eeb33b452",
+   "head": "1c368a0cb45d4a5bd026f106f77ae0e3d3ac476a"
+  },
+  {
+   "change": "PR#3963",
+   "base": "5b640e923cb1fa4d431975826fe10c3f81febc6d",
+   "head": "b5178b084f8ff35dbd95cef1b27807814b455dfd"
+  },
+  {
+   "change": "PR#3983",
+   "base": "9783de2aa80bba9880c294a9b4b3037c61c9892d",
+   "head": "ab75730ae8fef5c76cec59f9e0033773683ae77d"
+  },
+  {
+   "change": "PR#4008",
+   "base": "ce733d025141708e06fcb03b2857ead1f296431f",
+   "head": "bfe6cfd4c3a596a24d1e93195ddd879bb962cb32"
+  },
+  {
+   "change": "PR#4020",
+   "base": "298735771009695b87394e7dcdf62a2dcbf9f43f",
+   "head": "dc9fc526807970d656112cbd11faf2662e2fa961"
+  },
+  {
+   "change": "PR#4029",
+   "base": "c728897d9ce8607bec05ef4838c706abdb785c9d",
+   "head": "bd85a92f5bde62efeb96adf5874576e4b7112491"
+  },
+  {
+   "change": "PR#3978",
+   "base": "403bb7fc71bc11ed9a4d6c33ad9a629939bd1e49",
+   "head": "b118d8a14caa938391341badf8a2820d8b22a359"
+  },
+  {
+   "change": "PR#4070",
+   "base": "fc54777effa9fb397e701f066c5823dd93348958",
+   "head": "7cc5ea35b4ed14af5b12e195c52d83341880036f"
+  },
+  {
+   "change": "PR#4079",
+   "base": "555a834c03749ac02c70e5c0c44c0ed01c955cd9",
+   "head": "da767ce88d18020cb24510da078662f0c2dfd08e"
+  },
+  {
+   "change": "PR#4055",
+   "base": "17b1c16f1473bb76b45e21a903d3ca32725f5b90",
+   "head": "247e3bd885b5b2e3e25735f83937a91c6cfb1ba5"
+  },
+  {
+   "change": "PR#4101",
+   "base": "e96c79ba5a1deb03794c2a482a749d884fa71ec0",
+   "head": "f527161376e2656b0e43eb278a3cf7a9a7555407"
+  },
+  {
+   "change": "PR#4084",
+   "base": "798b2e0b24440c5ba2a4727e6ae04439bb4f6fc2",
+   "head": "085161fd649c75a887acd1fa010ef90095fb8398"
+  },
+  {
+   "change": "PR#4163",
+   "base": "92487aa6b3d3e34fd7020d841fd194dceb110918",
+   "head": "b815eb402a7ddbdd38c827b8307abf53c48f74fe"
+  },
+  {
+   "change": "PR#4200",
+   "base": "d4f45efb994c6dc490a30afcaea24124a2511c13",
+   "head": "f812328098b8f7a61c2ecf3e614d18701b5f977b"
+  },
+  {
+   "change": "PR#4208",
+   "base": "a27d799b0f0cae30275c265463e328af7c2d8c3d",
+   "head": "18306f247f64a0be6f614b74d7e3a4aedc4be110"
+  },
+  {
+   "change": "PR#4231",
+   "base": "dc8fd41d79987f20651069ed34c2b07f8256557c",
+   "head": "b00baf7e796b69bad329e10a6c49e71c6c71184e"
+  },
+  {
+   "change": "PR#4194",
+   "base": "dc211355101c529f7499b27df07d2e537da679be",
+   "head": "d9e08189924816e1c6340c77482dee3ff9ad66ee"
+  },
+  {
+   "change": "PR#4359",
+   "base": "2db5281946169051f5d374b60d0dd84e6bc85c39",
+   "head": "e7adb7157ab999d13c40cb6484e3f275e8ac100a"
+  },
+  {
+   "change": "PR#4390",
+   "base": "80b304bd3076b4e0fe6a9ccccefda05832cbcf43",
+   "head": "55ae3a81466a80a9ffdbe0ab378bd10d1095897c"
+  },
+  {
+   "change": "PR#4383",
+   "base": "c703fb89f74f7fb91b698b5198bd6baa3b628b73",
+   "head": "1f00911cc298ba29cc164834019aa1058861b22f"
+  },
+  {
+   "change": "PR#4365",
+   "base": "c20c5152eff24b92c4f04d2f72429e400e897e90",
+   "head": "c7abaaddd285456870ae092da411a89f14d3a80a"
+  },
+  {
+   "change": "PR#4430",
+   "base": "71b54492bf77c1fdad53eba61676919302c4029b",
+   "head": "341cd69149746390fa121ffedb33e094949483e9"
+  },
+  {
+   "change": "PR#4476",
+   "base": "cc6a8a676eccc5c31b2427c061416a398d277098",
+   "head": "3c5311a9e812f275cdb57a5e17bad49a396c36e6"
+  },
+  {
+   "change": "PR#4429",
+   "base": "fbc039eee31d74aee542e1900b5772d3ba2aaef5",
+   "head": "bbb35fcd5b53e258d2c3e17fb54a8a758aad82f9"
+  },
+  {
+   "change": "PR#4486",
+   "base": "517ca2f103f6a0383ffab467c72fc823bbcb9c0c",
+   "head": "79198b4a0e9de81cb0abadc0e22c79932a3287f7"
+  },
+  {
+   "change": "PR#4542",
+   "base": "3abc58ebdb3d47edb8267f3bbec8bada5231b88a",
+   "head": "690f7b8cbfb1b7ff64c0895c493e6d516854c1db"
+  },
+  {
+   "change": "PR#4417",
+   "base": "9112ac81c8b15a836bba4e11cd42b1fb7f4e1147",
+   "head": "66afa01971b42b3b6c9051ae00d17eb1cee48efb"
+  },
+  {
+   "change": "PR#4574",
+   "base": "25f58fdd995e7fba4635ee4c0fd1309c6701f675",
+   "head": "30a1aa85ed55ccc87f446a85a1f743b330657b14"
+  },
+  {
+   "change": "PR#4483",
+   "base": "68a7d4376e470c74f7661fc381ab7f3d7323a9d7",
+   "head": "dc855f2f3dde6f3ff19197283fa6b9e6d57e27d5"
+  },
+  {
+   "change": "PR#4600",
+   "base": "69fbab419ab948344787addf56c6bfbf73eaa3de",
+   "head": "2f149c0b52977b2898f27681bafc669145d94891"
+  },
+  {
+   "change": "PR#4647",
+   "base": "19b6c06f2fd935210834deeb38e4c16610472fe2",
+   "head": "ceb6d2d1f92fe8b2a2ba55994c7886575374aa60"
+  }
+ ]
+}

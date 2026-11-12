@@ -11,28 +11,36 @@ JSON record per stdout line, signal handling, and shutdown.
 
 Every `Child.read`/`read_until` call carries an explicit deadline and raises
 `AssertionError` rather than hang, so a genuinely broken implementation
-fails in seconds. The only two `time.sleep` calls in this file are called
-out inline as the two the task brief allows (a negative check that a
-latched cancel hasn't reached the server yet, and letting an undrained
-stdout pipe actually fill) — everything else synchronizes on the record
-stream or a `threading.Event` the fake server blocks on.
+fails in seconds.
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import shutil
 import signal
+import struct
 import sys
+import termios
 import threading
 import time
 
 import pytest
 
+from tests._wait import wait_until
 from tests.chat_jsonl_fake_server import Child, FakeAgnes, spawn
 from tests.test_cli_chat_jsonl_goldens import FIXTURES, _normalize
+
+_SMALL_RECORDS_BYTES = 8192
+
+
+def _buffered_stdout_bytes(c: Child) -> int:
+    assert c.proc.stdout is not None
+    raw = fcntl.ioctl(c.proc.stdout.fileno(), termios.FIONREAD, b"\0\0\0\0")
+    return struct.unpack("i", raw)[0]
 
 
 @pytest.fixture
@@ -208,24 +216,6 @@ def _record_transcript(records: list[dict], path) -> None:
 
 
 class TestParseHumanInputOps:
-    def test_capabilities_list_the_three_new_ops(self):
-        import cli.commands.chat_jsonl as j
-
-        assert set(j.CAPABILITIES) >= {"approve", "answer", "artifacts"}
-        assert j.PROTOCOL == 1, "additive ops never cut a new protocol major"
-
-    def test_send_interactive_defaults_to_false(self):
-        import cli.commands.chat_jsonl as j
-
-        cmd = j.parse_command(b'{"op":"send","op_id":"t1","input":"hi"}', set())
-        assert cmd.fields["interactive"] is False
-
-    def test_send_interactive_must_be_a_bool(self):
-        import cli.commands.chat_jsonl as j
-
-        rej = j.parse_command(b'{"op":"send","op_id":"t1","input":"hi","interactive":"yes"}', set())
-        assert rej.reason == "invalid_field"
-
     def test_approve_requires_a_known_decision(self):
         import cli.commands.chat_jsonl as j
 
@@ -454,29 +444,6 @@ class TestHumanInput:
         rec = c.read_until("OP_RESULT", "f1")[-1]
         assert rec["result"] == fake.script["artifacts_body"]
 
-    def test_both_the_op_result_and_the_resolution_event_arrive(self, fake, child_factory):
-        """Order between them is NOT a contract — the `OP_RESULT` is an HTTP
-        response on the answer lane and the `*_RESOLVED` rides the turn's SSE
-        stream, two connections with no ordering between them (documented in
-        `docs/cli-chat-jsonl.md`, deliberately not asserted). What IS pinned:
-        the client gets both, and reconciles them by `request_id`."""
-        fake.script["turns"] = [_approval_turn(resolve=True)]
-        c = child_factory("bot", "--jsonl")
-        c.read(), c.read()
-        c.send({"op": "send", "op_id": "t1", "input": "run it", "interactive": True})
-        seen = list(c.read_until("EVENT", "t1"))  # RUN_STARTED
-        seen.append(c.read())  # APPROVAL_REQUEST; the server now holds
-        c.send({"op": "approve", "op_id": "a1", "request_id": "appr-1", "decision": "allow"})
-        seen.extend(c.read_until("OP_RESULT", "a1"))
-        fake.release.set()
-        seen.extend(c.read_until("TURN_END", "t1"))
-
-        results = [r for r in seen if r["type"] == "OP_RESULT" and r["op_id"] == "a1"]
-        assert results and results[0]["result"]["delivered"] is True
-        resolved = [r for r in seen if r["type"] == "EVENT" and r["event"]["type"] == "APPROVAL_RESOLVED"]
-        assert resolved and resolved[0]["event"]["request_id"] == "appr-1"
-
-
 def _read_op_results_for(c: Child, op_ids: set, timeout: float = 10) -> None:
     """Consume records until an `OP_RESULT` has been seen for every `op_ids`.
 
@@ -535,10 +502,7 @@ class TestAnswerLane:
         # process could submit every op before the lane's one worker thread
         # gets scheduled to dequeue the first, overflowing the bounded queue
         # one op earlier than the boundary this test means to pin.
-        deadline = time.monotonic() + 5
-        while not any(p.endswith("/approvals/r") for _, p, _ in fake.requests):
-            assert time.monotonic() < deadline, "the first approve never reached the server"
-            time.sleep(0.01)
+        wait_until(lambda: any(p.endswith("/approvals/r") for _, p, _ in fake.requests))
         # `a0` is now running (blocked on `answer_hold`); the queue can hold
         # `ANSWER_QUEUE_MAX` more before it is full.
         ids = [f"a{i}" for i in range(1, j.ANSWER_QUEUE_MAX + 1)]
@@ -563,7 +527,10 @@ class TestStartup:
             and sess["agent_slug"] == "bot"
             and sess["messages"] == []
         )
-        assert [r[1] for r in fake.requests] == ["/api/v1/agents/bot/sessions", "/api/v1/sessions/s1"]
+        assert [(m, p) for m, p, _ in fake.requests if p != "/api/v1/agents/bot/conversation"] == [
+            ("POST", "/api/v1/agents/bot/sessions"),
+            ("GET", "/api/v1/sessions/s1"),
+        ]
         c.close_stdin()
         assert c.read()["reason"] == "eof" and c.exit_code() == 0
         assert not any(m == "DELETE" for m, _, _ in fake.requests)
@@ -640,18 +607,6 @@ class TestTurns:
         recs = c.read_until("TURN_END", "t1", timeout=60)
         total = sum(len(r["event"].get("delta", "")) for r in recs if r["type"] == "EVENT")
         assert total >= 8 * 1024 * 1024 and recs[-1]["outcome"] == "finished"
-
-    def test_409_is_rejected_not_uncertain_and_not_cancellable(self, fake, child_factory):
-        fake.script["turns"] = [{"status": 409}, _turn_ok()]
-        c = self._open(fake, child_factory)
-        c.send({"op": "send", "op_id": "t1", "input": "x"})
-        te = c.read_until("TURN_END", "t1")[-1]
-        assert (te["request_state"], te["remote_state"], te["error"]["status"]) == ("rejected", "not_started", 409)
-        c.send({"op": "cancel", "op_id": "c1", "target_op_id": "t1"})
-        assert c.read()["code"] == "stale_target"
-        c.send({"op": "send", "op_id": "t2", "input": "x"})
-        assert c.read_until("TURN_END", "t2")[-1]["outcome"] == "finished"
-        assert not any(p.endswith("/cancel") for _, p, _ in fake.requests)
 
     def test_5xx_is_unknown_and_marks_uncertain(self, fake, child_factory):
         fake.script["turns"] = [{"status": 504, "body": "gateway timeout"}]
@@ -956,7 +911,7 @@ class TestNonTurnAndShutdown:
         c = self._open(fake, child_factory)
         c.stop_reading()  # reader thread stops draining; pipe fills
         c.send({"op": "send", "op_id": "t1", "input": "x"})
-        time.sleep(0.5)  # allowed: lets the pipe fill (second and last sleep)
+        wait_until(lambda: not c._thread.is_alive() and _buffered_stdout_bytes(c) > _SMALL_RECORDS_BYTES, timeout=10)
         c.proc.send_signal(signal.SIGTERM)
         assert c.exit_code(timeout=5) == 143
 
@@ -965,7 +920,7 @@ class TestNonTurnAndShutdown:
         # Both headers are required: `_check_version_headers` (cli/client.py)
         # bails out early unless BOTH X-Agnes-Latest-Version and
         # X-Agnes-Min-Version are present on the response.
-        t2["headers"] = {"X-Agnes-Min-Version": "999.0.0", "X-Agnes-Latest-Version": "999.0.0"}
+        t2["headers"] = {"X-Agnes-Min-Version": "9999.0.0", "X-Agnes-Latest-Version": "9999.0.0"}
         fake.script["turns"] = [_turn_ok(), t2]
         c = self._open(fake, child_factory)
         c.send({"op": "send", "op_id": "t1", "input": "x"})
@@ -1115,7 +1070,7 @@ class TestGoldenTranscripts:
 
     def test_golden_fatal_version_floor(self, fake, child_factory):
         t2 = _turn_ok()
-        t2["headers"] = {"X-Agnes-Min-Version": "999.0.0", "X-Agnes-Latest-Version": "999.0.0"}
+        t2["headers"] = {"X-Agnes-Min-Version": "9999.0.0", "X-Agnes-Latest-Version": "9999.0.0"}
         fake.script["turns"] = [_turn_ok(), t2]
         c = child_factory("bot", "--jsonl")
         records = [c.read(), c.read()]

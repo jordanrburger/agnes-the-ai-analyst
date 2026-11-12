@@ -1,3 +1,0 @@
-{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Just to confirm — do we track forecasted churn monthly by summing projected cancellations across active subscriptions and dividing by active subscriptions at the period's start?"}]}}
-{"type": "user", "message": {"role": "user", "content": "Yep, that's how we forecast churn: we track it monthly by summing up projected cancellations across active subscriptions and dividing by active subscriptions at the period's start."}}
-{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Confirmed — that matches what I have."}]}}

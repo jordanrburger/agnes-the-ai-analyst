@@ -32,3 +32,7 @@ export const PipelineFlow: Story = {
 export const SingleTab: Story = {
   args: { items: [{ label: 'Overview', href: '#overview', active: true }] },
 }
+
+export const InPageViews: Story = {
+  args: { onSelect: () => undefined },
+}

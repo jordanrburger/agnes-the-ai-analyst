@@ -49,15 +49,19 @@ def test_wait_until_live_returns_true_once_session_registers():
     first); wait_until_live must block until then, not return early."""
     mgr = _make_manager()
 
-    async def _run():
-        async def _register_late():
-            await asyncio.sleep(0.25)
-            mgr._live["c1"] = _live_session("c1")
+    class _RegistersOnSecondLook(dict):
+        looks = 0
 
-        asyncio.create_task(_register_late())
-        return await mgr.wait_until_live("c1", timeout=5.0)
+        def get(self, key, default=None):
+            self.looks += 1
+            if self.looks == 2:
+                self[key] = _live_session(key)
+            return super().get(key, default)
 
-    assert asyncio.run(_run()) is True
+    mgr._live = _RegistersOnSecondLook()
+
+    assert asyncio.run(mgr.wait_until_live("c1", timeout=5.0)) is True
+    assert mgr._live.looks == 2
 
 
 def test_wait_until_live_returns_false_on_timeout():

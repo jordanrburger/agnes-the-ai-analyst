@@ -150,9 +150,9 @@ def test_replacing_key_retires_previous_wallet_but_keeps_it_scanned(api, pg_engi
     with pg_engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic, state)"
-                " VALUES ('p1', :w, :m, 'u1', 'a1', 'k', 'GET', 'https://m.example', 'x', 1, 'signed')"
+                " VALUES ('p1', :w, :m, 'u1', 'u1', 'a1', 'k', 'GET', 'https://m.example', 'x', 1, 'signed')"
             ),
             {"w": first["id"], "m": mandate["id"]},
         )
@@ -322,9 +322,9 @@ def _open_purchase(pg_engine, wallet_id, state):
     with pg_engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic, state)"
-                " VALUES (:id, :w, :m, 'u1', 'a1', :id, 'GET', 'https://m.example', 'x', 1, :s)"
+                " VALUES (:id, :w, :m, 'u1', 'u1', 'a1', :id, 'GET', 'https://m.example', 'x', 1, :s)"
             ),
             {"id": uuid.uuid4().hex, "w": wallet_id, "m": mandate["id"], "s": state},
         )

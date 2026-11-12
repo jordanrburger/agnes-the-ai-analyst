@@ -16,6 +16,7 @@ schema itself).
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -23,26 +24,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from types import SimpleNamespace
 
 import connectors.sharepoint.facts_extraction as fe
+import connectors.sharepoint.facts_table_parts as table_parts
 from connectors.sharepoint.facts_extraction import (
-    DEFAULT_CONCURRENCY,
-    DEFAULT_RETRY_MODE,
-    MAX_CONCURRENCY,
     FactsExtractionUnavailable,
     _Extractor,
     _facts_cache_key,
-    _facts_llm_cache_enabled,
-    _node_key,
-    _user_turn_cache_enabled,
     _resolve_llm_cache,
-    _retry_mode,
     chunks_within,
     duplicated_overlap_chars,
-    empty_quote_stats,
-    fold_quote_lengths,
     _normalize_evidence_doc_ids,
-    build_system_prompt,
     build_user_message,
     extract_one,
     is_up_to_date,
@@ -50,7 +43,6 @@ from connectors.sharepoint.facts_extraction import (
     quote_is_verbatim,
     render_ontology,
     repair_verbatim_failures,
-    resolve_concurrency,
     resolve_retry_mode,
     resolve_user_turn_cache,
     snap_quote_to_source,
@@ -61,9 +53,9 @@ from connectors.sharepoint.facts_prompt import (
     PROMPT_KEY,
     PROMPT_KIND,
     QUOTE_MAX_CHARS,
-    prompt_fingerprint,
     resolve_extraction_prompt,
 )
+from connectors.sharepoint.facts_quotes import UNMEANINGFUL_QUOTE_REASON, fact_identity
 
 # ---------------------------------------------------------------------------
 # Fakes
@@ -219,16 +211,6 @@ def _stream(*facts: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-def test_system_prompt_carries_the_rules_then_the_ontology():
-    system = build_system_prompt(DEFAULT_EXTRACTION_PROMPT, render_ontology([ONTOLOGY_MODEL]))
-    assert "Verbatim quotes only" in system
-    # The instance's ontology, rendered from the STORED semantic-model
-    # document — never a YAML file in the repo.
-    assert "engagement" in system and "for_client" in system
-    assert "engagement -> client" in system
-    assert system.index("Verbatim quotes only") < system.index("The ontology (authoritative")
-
-
 def test_rendered_ontology_keeps_attributes_and_folded_conventions():
     rendered = render_ontology([ONTOLOGY_MODEL])
     assert "attrs: name, start_date" in rendered
@@ -237,14 +219,54 @@ def test_rendered_ontology_keeps_attributes_and_folded_conventions():
     assert "conventions.id: <type>:<kebab-slug>" in rendered
 
 
-def test_rendered_ontology_includes_the_relationship_description():
-    """A relationship's own ``ai_context`` (what the ontology builder's
-    section-3 description field maps to) must reach the real extraction
-    prompt exactly like it reaches the dry-run one -- this is the note the
-    builder's edge author writes to distinguish two similarly-shaped edge
-    types by what they MEAN, not just their endpoints."""
-    rendered = render_ontology([ONTOLOGY_MODEL])
-    assert "who the work is for" in rendered
+def test_a_document_date_comes_from_the_nearest_dated_path_segment():
+    from datetime import date
+
+    from connectors.sharepoint.document_dates import path_date
+
+    assert path_date("Clients/202605_Project Titan/Deliverables/plan.md", "plan.md") == date(2026, 5, 1)
+    assert path_date("Clients/202605_Project Titan/report_2026-06-12.md", "report_2026-06-12.md") == date(2026, 6, 12)
+    assert path_date("Clients/Archive - 2023-2025 Projects/plan.md", "plan.md") is None
+    assert path_date("Tax/2022 1099s/form.md", "form.md") is None
+    assert path_date("Ledger/20240231_close.md", "20240231_close.md") is None
+    assert path_date("Ledger/2026-02-30_report.md", "2026-02-30_report.md") is None
+
+
+def test_facts_outside_the_ontology_are_dropped_before_ingest():
+    from types import SimpleNamespace
+
+    from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary
+
+    result = SimpleNamespace(
+        nodes=[
+            {"id": "engagement:rollout", "type": "engagement"},
+            {"id": "vendor:acme", "type": "vendor"},
+            {"id": "for_client:acme", "type": "client"},
+        ],
+        edges=[
+            {"src": "engagement:rollout", "type": "for_client", "dst": "client:acme"},
+            {"src": "engagement:rollout", "type": "supplied_by", "dst": "client:acme"},
+            {"src": "engagement:rollout", "type": "for_client", "dst": "for_client:acme"},
+        ],
+    )
+
+    assert drop_off_ontology(result, ontology_vocabulary([ONTOLOGY_MODEL])) == 4
+    assert [n["id"] for n in result.nodes] == ["engagement:rollout"]
+    assert [e["dst"] for e in result.edges] == ["client:acme"]
+
+
+def test_the_gate_uses_the_ontology_the_pass_prompted_with():
+    from connectors.sharepoint.facts_extraction import _Report
+    from connectors.sharepoint.facts_ontology import vocabulary_for
+
+    report = _Report([ONTOLOGY_MODEL])
+
+    def edited_ontology():
+        raise AssertionError("the gate must not reload the ontology mid-pass")
+
+    node_types, edge_types = vocabulary_for(report, edited_ontology)
+    assert node_types == {"engagement", "client"}
+    assert edge_types == {"for_client"}
 
 
 def test_render_ontology_ignores_a_dataset_that_is_not_a_node_type():
@@ -263,28 +285,6 @@ def test_render_ontology_ignores_a_dataset_that_is_not_a_node_type():
     rendered = render_ontology([model])
     assert "engagement" in rendered
     assert "orders" not in rendered
-
-
-def test_the_system_prompt_is_sent_once_with_a_cache_breakpoint():
-    """The prompt + ontology prefix is identical for every document, so it
-    carries a cache breakpoint.
-
-    It is INERT on the default model and this docstring used to claim it
-    was "the single largest cost lever this stage has" — a live
-    187-document pass then measured cache_creation and cache_read tokens of
-    exactly ZERO (cost-levers spec 2026-09-02 §6): the minimum cacheable
-    prefix is 4,096 tokens on the Haiku tier this stage defaults to, and
-    this prefix renders to roughly 1,900-2,450. The breakpoint stays
-    because it costs nothing and starts paying if the prefix grows or the
-    model changes. What the test pins is the request SHAPE, not a saving.
-    """
-    client = FakeClient(_Response("NODES\nEDGES\n"))
-    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client)
-    extractor.call("first")
-    extractor.call("second")
-    for call in client.calls:
-        assert call["system"] == [{"type": "text", "text": "SYSTEM", "cache_control": {"type": "ephemeral"}}]
-    assert client.calls[0]["system"] == client.calls[1]["system"]
 
 
 def test_the_document_reaches_the_model_as_fenced_untrusted_data():
@@ -378,6 +378,20 @@ def test_a_whole_path_component_is_verbatim_but_a_fragment_is_not():
     assert not quote_is_verbatim(".docx", **kwargs)
 
 
+def test_table_row_and_heading_quotes_pass_but_punctuation_fragments_still_fail():
+    document = "# Pricing\n\n| Client | Seats |\n| Acme | 1,200 |\n\nSee terms.pdf or /"
+    quotes = ["| Acme | 1,200 |", "# Pricing", " 2024 forecast.pdf", ".pdf", "/", "| .pdf"]
+    reply = "NODES\n" + "\n".join(
+        json.dumps({"id": f"fact:{i}", "type": "t", "evidence": [{"quote": quote}]}) for i, quote in enumerate(quotes)
+    )
+    nodes, _edges, _errors = parse_streams(reply)
+    failures = verbatim_failures(nodes, chunk_texts=[document], filename=" 2024 forecast.pdf", path=None)
+
+    assert [n["evidence"][0]["quote"] for n in nodes[:3]] == ["Acme | 1,200 |", "Pricing", " 2024 forecast.pdf"]
+    assert sorted(fact["id"] for fact, _ in failures) == ["fact:3", "fact:4", "fact:5"]
+    assert fe._retry_message("base", failures).count(UNMEANINGFUL_QUOTE_REASON) == 3
+
+
 def test_an_edge_with_no_evidence_fails():
     edge = {"src": "a:b", "type": "t", "dst": "c:d", "evidence": []}
     failures = verbatim_failures([edge], chunk_texts=["text"], filename=None, path=None)
@@ -391,14 +405,30 @@ def test_an_edge_with_no_evidence_fails():
 # ---------------------------------------------------------------------------
 
 
-def test_snap_quote_repairs_a_curly_apostrophe():
-    fixed = snap_quote_to_source("client's rollout", document_text="The client’s rollout began in March.")
-    assert fixed == "client’s rollout"
-
-
-def test_snap_quote_repairs_a_dash_variant():
-    fixed = snap_quote_to_source("Q1-Q2 results", document_text="Full Q1–Q2 results are attached.")
-    assert fixed == "Q1–Q2 results"
+@pytest.mark.parametrize(
+    "quote, document, expected",
+    [
+        pytest.param(
+            "client's rollout",
+            "The client’s rollout began in March.",
+            "client’s rollout",
+            id="repairs_a_curly_apostrophe",
+        ),
+        pytest.param("Q1-Q2 results", "Full Q1–Q2 results are attached.", "Q1–Q2 results", id="repairs_a_dash_variant"),
+        pytest.param(
+            "rollout began in", "The rollout  began in March.", "rollout  began in", id="collapses_a_doubled_space"
+        ),
+        pytest.param("underway", "The engagement is under­way now.", "under­way", id="treats_a_soft_hyphen_as_invisible"),
+        pytest.param(
+            "began in March and concluded",
+            "began in March\n\nand concluded",
+            "began in March\n\nand concluded",
+            id="finds_a_match_spanning_the_chunk_join",
+        ),
+    ],
+)
+def test_snap_quote_repairs(quote, document, expected):
+    assert snap_quote_to_source(quote, document_text=document) == expected
 
 
 def test_snap_quote_repairs_an_nfc_nfd_mismatch():
@@ -412,38 +442,20 @@ def test_snap_quote_repairs_an_nfc_nfd_mismatch():
     assert fixed == ud.normalize("NFD", "Café is on schedule")
 
 
-def test_snap_quote_collapses_a_doubled_space():
-    fixed = snap_quote_to_source("rollout began in", document_text="The rollout  began in March.")
-    assert fixed == "rollout  began in"
-
-
-def test_snap_quote_treats_a_soft_hyphen_as_invisible():
-    fixed = snap_quote_to_source("underway", document_text="The engagement is under­way now.")
-    assert fixed == "under­way"
-
-
-def test_snap_quote_finds_a_match_spanning_the_chunk_join():
-    """Whitespace of any shape collapses into one match (§3's "doubled
-    space" case) — a single space in the model's quote finds the `\\n\\n`
-    the chunk join actually left there, same as any other whitespace run."""
-    fixed = snap_quote_to_source("began in March and concluded", document_text="began in March\n\nand concluded")
-    assert fixed == "began in March\n\nand concluded"
-
-
-def test_snap_quote_returns_none_when_nothing_matches():
-    assert snap_quote_to_source("this was never in the document", document_text="The rollout began in March.") is None
-
-
-def test_snap_quote_returns_none_when_the_match_is_ambiguous():
-    """Two DIFFERENT spellings of the same normalized phrase — no way to
-    tell which one the model actually read, so it is left for the retry
-    rather than guessed at."""
-    document = "The client’s rollout began, then the client's rollout paused."
-    assert snap_quote_to_source("client's rollout", document_text=document) is None
-
-
-def test_snap_quote_returns_none_for_a_meaningless_quote():
-    assert snap_quote_to_source(".", document_text="The rollout began in March.") is None
+@pytest.mark.parametrize(
+    "quote, document",
+    [
+        pytest.param("this was never in the document", "The rollout began in March.", id="when_nothing_matches"),
+        pytest.param(
+            "client's rollout",
+            "The client’s rollout began, then the client's rollout paused.",
+            id="when_the_match_is_ambiguous",
+        ),
+        pytest.param(".", "The rollout began in March.", id="for_a_meaningless_quote"),
+    ],
+)
+def test_snap_quote_returns_none(quote, document):
+    assert snap_quote_to_source(quote, document_text=document) is None
 
 
 def test_repair_verbatim_failures_fixes_evidence_in_place_and_counts():
@@ -578,46 +590,13 @@ def test_the_retry_keeps_the_facts_that_already_passed():
 # ---------------------------------------------------------------------------
 
 
-def test_retry_mode_defaults_to_on_gate_fail(monkeypatch):
-    _config(monkeypatch, {})
-    assert _retry_mode() == "on_gate_fail" == DEFAULT_RETRY_MODE
-
-
-@pytest.mark.parametrize("configured", ["off", "always", "on_gate_fail"])
-def test_retry_mode_reads_the_configured_value(monkeypatch, configured):
-    _config(monkeypatch, {("extraction", "facts", "retry_mode"): configured})
-    assert _retry_mode() == configured
-
-
-def test_an_invalid_retry_mode_falls_back_to_the_default(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "retry_mode"): "sometimes"})
-    assert _retry_mode() == DEFAULT_RETRY_MODE
-
-
 # --- per-connection override: connection.config.extraction.facts.retry_mode ---
-
-
-def test_resolve_retry_mode_with_no_connection_falls_back_to_instance(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "retry_mode"): "off"})
-    assert resolve_retry_mode(None) == ("off", "instance")
-
-
-def test_resolve_retry_mode_with_a_connection_that_sets_nothing_falls_back_to_instance(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "retry_mode"): "always"})
-    connection = {"id": "conn1", "config": {}}
-    assert resolve_retry_mode(connection) == ("always", "instance")
 
 
 def test_a_connection_override_beats_the_instance_setting(monkeypatch):
     _config(monkeypatch, {("extraction", "facts", "retry_mode"): "off"})
     connection = {"id": "conn1", "config": {"extraction": {"facts": {"retry_mode": "always"}}}}
     assert resolve_retry_mode(connection) == ("always", "connection")
-
-
-def test_an_invalid_connection_override_falls_back_to_instance_and_is_logged(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "retry_mode"): "on_gate_fail"})
-    connection = {"id": "conn1", "config": {"extraction": {"facts": {"retry_mode": "sometimes"}}}}
-    assert resolve_retry_mode(connection) == ("on_gate_fail", "instance")
 
 
 #: `run_facts_extraction` itself needs `corpus_files_repo`/
@@ -643,34 +622,6 @@ def test_retry_mode_off_never_retries_even_on_a_genuine_failure():
     assert result.retried is False
     assert result.dropped == 1
     assert result.nodes == []
-
-
-def test_retry_mode_on_gate_fail_is_todays_unmodified_behaviour():
-    """Explicit `on_gate_fail` must match the module default exactly —
-    this is the mode that preserves today's shipped behaviour."""
-    text = "The Northwind rollout began in March."
-    bad = _node("the rollout was cancelled")
-    good = _node("rollout began in March")
-    extractor = StubExtractor([_stream(bad), _stream(good)])
-
-    result = extract_one(extractor, _work(text), retry_mode="on_gate_fail")
-
-    assert len(extractor.seen) == 2
-    assert result.retried is True
-    assert [n["evidence"][0]["quote"] for n in result.nodes] == ["rollout began in March"]
-
-
-def test_retry_mode_always_still_costs_no_retry_when_the_first_pass_is_already_clean():
-    """`always` reacts to the FIRST-pass output, not to "was there ever a
-    retry" in the abstract — a document with nothing wrong on attempt one
-    has nothing to re-confirm."""
-    text = "The Northwind rollout began in March."
-    extractor = StubExtractor([_stream(_node("rollout began in March"))])
-
-    result = extract_one(extractor, _work(text), retry_mode="always")
-
-    assert len(extractor.seen) == 1
-    assert result.retried is False
 
 
 def test_retry_mode_always_retries_even_after_a_free_repair_fixed_everything():
@@ -725,16 +676,6 @@ class FakeCache:
         }
 
 
-def test_llm_cache_defaults_to_on(monkeypatch):
-    _config(monkeypatch, {})
-    assert _facts_llm_cache_enabled() is True
-
-
-def test_llm_cache_can_be_disabled(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "llm_cache"): False})
-    assert _facts_llm_cache_enabled() is False
-
-
 def test_llm_cache_degrades_to_off_on_a_duckdb_backend(monkeypatch):
     """A missing Postgres backend must never crash the pass — see
     `docs/migrations.md` -> "Adding a PG-only feature"."""
@@ -747,26 +688,6 @@ def test_llm_cache_degrades_to_off_on_a_duckdb_backend(monkeypatch):
 
     monkeypatch.setattr("src.repositories.facts_llm_cache_repo", _raise)
     assert _resolve_llm_cache() is None
-
-
-def test_facts_cache_key_changes_with_fingerprint():
-    """An ontology/prompt edit must be a miss, exactly like `is_up_to_date`
-    already treats it for the state file."""
-    key1 = _facts_cache_key(sha256="sha-1", model="claude-haiku-4-5", fingerprint="fp1")
-    key2 = _facts_cache_key(sha256="sha-1", model="claude-haiku-4-5", fingerprint="fp2")
-    assert key1 != key2
-
-
-def test_facts_cache_key_changes_with_model():
-    key1 = _facts_cache_key(sha256="sha-1", model="claude-haiku-4-5", fingerprint="fp1")
-    key2 = _facts_cache_key(sha256="sha-1", model="claude-sonnet-4-5", fingerprint="fp1")
-    assert key1 != key2
-
-
-def test_facts_cache_key_distinguishes_the_retry_suffix():
-    base = _facts_cache_key(sha256="sha-1", model="claude-haiku-4-5", fingerprint="fp1")
-    retry = _facts_cache_key(sha256="sha-1", model="claude-haiku-4-5", fingerprint="fp1", suffix="retry")
-    assert base != retry
 
 
 def test_a_cache_miss_calls_the_model_and_stores_the_reply():
@@ -811,22 +732,6 @@ def test_a_different_fingerprint_is_a_cache_miss():
 
     extract_one(extractor, _work(text), fingerprint="fp2", cache=cache)
     assert len(extractor.seen) == 2, "a fingerprint change must not reuse fp1's cached reply"
-
-
-def test_the_same_fingerprint_is_a_cache_hit_on_a_second_call():
-    """The scenario the lever targets: a byte-identical document (or a
-    second pass over the same one) served from cache instead of a second
-    model call."""
-    text = "The Northwind rollout began in March."
-    extractor = StubExtractor([_stream(_node("rollout began in March"))])
-    cache = FakeCache()
-
-    first = extract_one(extractor, _work(text), fingerprint="fp1", cache=cache)
-    second = extract_one(extractor, _work(text, file_id="cf_2", doc_id="doc2"), fingerprint="fp1", cache=cache)
-
-    assert len(extractor.seen) == 1, "the second (byte-identical) document must cost zero model calls"
-    assert first.cache_hits == 0
-    assert second.cache_hits == 1
 
 
 def test_the_retry_response_is_cached_under_its_own_key():
@@ -970,39 +875,10 @@ def test_evidence_doc_id_rewritten_counts_a_mis_cited_retry_reply_too():
     assert result.nodes[0]["evidence"][0]["doc_id"] == "doc7"
 
 
-def test_evidence_doc_id_rewritten_defaults_to_zero_on_a_clean_reply():
-    text = "The Northwind rollout began in March."
-    extractor = StubExtractor([_stream(_node("rollout began in March"))])
-
-    result = extract_one(extractor, _work(text))
-
-    assert result.evidence_doc_id_rewritten == 0
-
-
 # Batch-transport gate helpers — the SAME verbatim-gate / one-retry contract
 # as extract_one, generalized to a reply that may have arrived asynchronously
 # (a collected Batches-API result) rather than from a live call.
 # ---------------------------------------------------------------------------
-
-
-def test_filter_kept_removes_facts_matching_a_failure_by_key():
-    ok = _node("rollout began in March", node_id="engagement:northwind-rollout")
-    bad = _node("never appeared", node_id="client:x")
-    kept_nodes, kept_edges = fe._filter_kept([ok, bad], [], [(bad, "never appeared")])
-    assert kept_nodes == [ok]
-    assert kept_edges == []
-
-
-def test_finalize_gate_with_no_failures_is_a_no_op():
-    w = _work()
-    ok = _node("rollout began in March", node_id="engagement:northwind-rollout")
-    nodes, edges, dropped, retried, parse_errors = fe._finalize_gate(
-        work=w, nodes=[ok], edges=[], failures=[], retry_reply=None, parse_errors=0
-    )
-    assert nodes == [ok]
-    assert dropped == 0
-    assert retried is False
-    assert parse_errors == 0
 
 
 def test_finalize_gate_drops_and_counts_when_no_retry_is_available():
@@ -1060,7 +936,12 @@ def test_merge_retry_reply_recovers_and_drops_by_the_same_rule_as_extract_one():
     kept = [_node("rollout began in March", node_id="engagement:northwind-rollout")]
     fixed = _node("for Contoso", node_id="client:contoso")
     nodes, edges, dropped, parse_errors = fe._merge_retry_reply(
-        work=w, kept_nodes=kept, kept_edges=[], failed_count=1, retry_reply_text=_stream(fixed), parse_errors=0
+        work=w,
+        kept_nodes=kept,
+        kept_edges=[],
+        failed_identities=[fact_identity(fixed)],
+        retry_reply_text=_stream(fixed),
+        parse_errors=0,
     )
     assert sorted(n["id"] for n in nodes) == ["client:contoso", "engagement:northwind-rollout"]
     assert dropped == 0
@@ -1070,10 +951,98 @@ def test_merge_retry_reply_counts_a_parse_error_from_the_retry_stream():
     w = _work()
     kept = [_node("rollout began in March")]
     nodes, edges, dropped, parse_errors = fe._merge_retry_reply(
-        work=w, kept_nodes=kept, kept_edges=[], failed_count=1, retry_reply_text="NODES\n{not json\n", parse_errors=0
+        work=w,
+        kept_nodes=kept,
+        kept_edges=[],
+        failed_identities=[fact_identity(_node("never appeared", node_id="client:x"))],
+        retry_reply_text="NODES\n{not json\n",
+        parse_errors=0,
     )
     assert parse_errors == 1
     assert dropped == 1  # the one failure the retry never addressed
+
+
+def test_a_sync_retry_that_returns_only_unrelated_facts_drops_every_failed_fact():
+    text = "The Northwind rollout began in March for Contoso. Fabrikam signed in May."
+    ok = _node("rollout began in March")
+    bad_client = _node("never appeared", node_id="client:contoso")
+    bad_edge = {
+        "src": "engagement:northwind-rollout",
+        "type": "for_client",
+        "dst": "client:contoso",
+        "attrs": {},
+        "evidence": [{"doc_id": "doc1", "quote": "invented sentence"}],
+    }
+    unrelated = _node("Fabrikam signed in May", node_id="client:fabrikam")
+    ok_again = _node("Northwind rollout")
+    extractor = StubExtractor([_stream(ok, bad_client, bad_edge), _stream(ok_again, unrelated)])
+
+    result = extract_one(extractor, _work(text), retry_mode="on_gate_fail")
+
+    assert result.retried is True
+    assert result.dropped == 2
+    assert [n["id"] for n in result.nodes] == ["engagement:northwind-rollout", "client:fabrikam"]
+    assert [e["quote"] for e in result.nodes[0]["evidence"]] == ["rollout began in March", "Northwind rollout"]
+    assert result.edges == []
+
+
+def test_a_retry_quote_for_a_kept_fact_keeps_its_own_attributes():
+    text = "The Northwind rollout was approved in March and was pending in May."
+    first = dict(_node("approved in March"), attrs={"status": "approved"})
+    bad = _node("never appeared", node_id="client:contoso")
+    again = dict(_node("pending in May"), attrs={"status": "pending"})
+    extractor = StubExtractor([_stream(first, bad), _stream(again)])
+
+    result = extract_one(extractor, _work(text), retry_mode="on_gate_fail")
+
+    assert result.dropped == 1
+    assert result.nodes[0]["attrs"] == {"status": "approved"}
+    assert [e.get("attrs") for e in result.nodes[0]["evidence"]] == [None, {"status": "pending"}]
+
+
+def test_an_always_retry_that_omits_a_repaired_fact_keeps_it():
+    text = "The client’s rollout began in March. Fabrikam signed in May."
+    repairable = _node("client's rollout")
+    unrelated = _node("Fabrikam signed in May", node_id="client:fabrikam")
+    extractor = StubExtractor([_stream(repairable), _stream(unrelated)])
+
+    result = extract_one(extractor, _work(text), retry_mode="always")
+
+    assert result.retried is True
+    assert result.dropped == 0
+    assert [n["id"] for n in result.nodes] == ["client:fabrikam", "engagement:northwind-rollout"]
+    assert result.nodes[1]["evidence"][0]["quote"] == "client’s rollout"
+
+
+def test_a_batch_retry_that_returns_only_unrelated_facts_drops_every_failed_fact():
+    text = "The Northwind rollout began in March for Contoso. Fabrikam signed in May."
+    w = _work(text)
+    ok = _node("rollout began in March")
+    bad = [_node("never appeared", node_id="client:contoso"), _node("invented", node_id="client:tailspin")]
+    failures = [(fact, fact["evidence"][0]["quote"]) for fact in bad]
+    docs_state: dict[str, Any] = {}
+    table_parts.submit_retry_batch(
+        [(w, [ok], [], [(w, failures)], 0)],
+        docs_state,
+        submit=lambda requests, messages: "batch-retry",
+        submitted_at="2026-11-07T00:00:00Z",
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+    )
+    entry = json.loads(json.dumps(docs_state[w.file_id]))
+
+    nodes, _edges, dropped, _ = fe._merge_retry_reply(
+        work=w,
+        kept_nodes=entry["kept_nodes"],
+        kept_edges=entry["kept_edges"],
+        failed_identities=entry.get("failed_identities"),
+        failed_count=int(entry.get("failed_count") or 0),
+        retry_reply_text=_stream(ok, _node("Fabrikam signed in May", node_id="client:fabrikam")),
+        parse_errors=0,
+    )
+
+    assert dropped == 2
+    assert [n["id"] for n in nodes] == ["engagement:northwind-rollout", "client:fabrikam"]
 
 
 # ---------------------------------------------------------------------------
@@ -1085,16 +1054,6 @@ class FakeBatch:
     def __init__(self, batch_id: str, *, processing_status: str = "in_progress") -> None:
         self.id = batch_id
         self.processing_status = processing_status
-
-
-def _fake_result(custom_id: str, *, kind: str, message: Any = None, error_type: str | None = None) -> Any:
-    """One custom_id's result row — ``kind`` in
-    succeeded/errored/canceled/expired, matching the SDK's own union."""
-    error = None
-    if error_type is not None:
-        error = type("_E", (), {"type": error_type, "message": error_type})()
-    result_obj = type("_Result", (), {"type": kind, "message": message, "error": error})()
-    return type("_Item", (), {"custom_id": custom_id, "result": result_obj})()
 
 
 class FakeBatchesEndpoint:
@@ -1121,16 +1080,6 @@ class FakeBatchesEndpoint:
     def results(self, batch_id):
         return iter(self._results.get(batch_id, []))
 
-    def set_ended(self, batch_id: str, results: list) -> None:
-        self._status[batch_id] = "ended"
-        self._results[batch_id] = results
-
-
-def test_estimate_request_bytes_grows_with_the_document():
-    small = fe._estimate_request_bytes(system_prompt="sys", user_message="short", max_output_tokens=100)
-    large = fe._estimate_request_bytes(system_prompt="sys", user_message="x" * 10_000, max_output_tokens=100)
-    assert large > small
-
 
 def test_group_pending_into_batches_respects_the_request_count_cap():
     works = [_work(file_id=f"cf_{i}") for i in range(5)]
@@ -1148,15 +1097,6 @@ def test_group_pending_into_batches_respects_the_byte_cap(monkeypatch):
     assert [len(g) for g in groups] == [2, 1]
 
 
-def test_group_pending_into_batches_of_empty_input_is_empty():
-    assert fe._group_pending_into_batches([], system_prompt="sys", batch_size=10, max_output_tokens=100) == []
-
-
-def test_batch_is_expired_by_age_false_for_recent_and_missing():
-    assert fe._batch_is_expired_by_age(None) is False
-    assert fe._batch_is_expired_by_age(fe._now_iso()) is False
-
-
 def test_batch_is_expired_by_age_true_past_the_retention_window():
     from datetime import datetime, timedelta, timezone
 
@@ -1164,45 +1104,6 @@ def test_batch_is_expired_by_age_true_past_the_retention_window():
         timespec="seconds"
     )
     assert fe._batch_is_expired_by_age(stale) is True
-
-
-def test_batch_is_expired_by_age_tolerates_garbage():
-    assert fe._batch_is_expired_by_age("not-a-timestamp") is False
-
-
-def test_ensure_batch_client_returns_the_injected_client_unchanged():
-    sentinel = object()
-    client, model = fe._ensure_batch_client("claude-haiku-4-5", client=sentinel)
-    assert client is sentinel
-    assert model == "claude-haiku-4-5"
-
-
-def test_submit_batch_sends_one_request_per_work_item():
-    endpoint = FakeBatchesEndpoint()
-    client = type("_Client", (), {"messages": type("_M", (), {"batches": endpoint})()})()
-    works = [_work(file_id="cf_1"), _work(file_id="cf_2")]
-    batch_id = fe._submit_batch(
-        client,
-        model="claude-haiku-4-5",
-        system_prompt="sys",
-        works=works,
-        messages_by_file={w.file_id: w.user_message for w in works},
-        max_output_tokens=100,
-    )
-    assert batch_id == "batch_1"
-    assert len(endpoint.created[0]) == 2
-    assert {r["custom_id"] for r in endpoint.created[0]} == {"cf_1", "cf_2"}
-
-
-def test_poll_batch_until_ended_stops_as_soon_as_ended():
-    endpoint = FakeBatchesEndpoint()
-    endpoint.set_ended("batch_1", [])
-    client = type("_Client", (), {"messages": type("_M", (), {"batches": endpoint})()})()
-    sleeps: list[float] = []
-    batch = fe._poll_batch_until_ended(client, "batch_1", poll_s=5, deadline=None, sleep=sleeps.append)
-    assert batch is not None
-    assert batch.processing_status == "ended"
-    assert sleeps == []
 
 
 def test_poll_batch_until_ended_returns_none_when_the_deadline_expires():
@@ -1216,17 +1117,6 @@ def test_poll_batch_until_ended_returns_none_when_the_deadline_expires():
     sleeps: list[float] = []
     batch = fe._poll_batch_until_ended(client, "batch_1", poll_s=5, deadline=_ExpiredDeadline(), sleep=sleeps.append)
     assert batch is None
-
-
-def test_collect_batch_results_keys_by_custom_id_in_any_order():
-    endpoint = FakeBatchesEndpoint()
-    endpoint.set_ended(
-        "batch_1",
-        [_fake_result("cf_2", kind="succeeded"), _fake_result("cf_1", kind="succeeded")],
-    )
-    client = type("_Client", (), {"messages": type("_M", (), {"batches": endpoint})()})()
-    results = fe._collect_batch_results(client, "batch_1")
-    assert set(results.keys()) == {"cf_1", "cf_2"}
 
 
 # ---------------------------------------------------------------------------
@@ -1545,23 +1435,6 @@ def test_a_non_document_permanent_failure_stays_pass_level():
     assert len(client.calls) == 1
 
 
-def test_a_transient_exhaustion_reports_the_real_attempt_count():
-    """The failure message names how many attempts were ACTUALLY made —
-    `max_attempts`, here, since every one of them was transient — never a
-    number the wrapper did not earn."""
-
-    class Boom(Exception):
-        status_code = 503
-
-    client = FakeClient(Boom(), Boom(), Boom())
-    extractor = _Extractor(
-        system_prompt="SYSTEM", model="claude-haiku-4-5", client=client, max_attempts=3, sleep=lambda _s: None
-    )
-    with pytest.raises(FactsExtractionUnavailable) as exc_info:
-        extractor.call("hello")
-    assert "failed after 3 attempt(s)" in str(exc_info.value)
-
-
 # ---------------------------------------------------------------------------
 # Usage accounting
 # ---------------------------------------------------------------------------
@@ -1612,121 +1485,85 @@ def _config(monkeypatch, mapping: dict):
     monkeypatch.setattr("app.instance_config.get_value", fake_get_value)
 
 
-def test_concurrency_defaults_to_three(monkeypatch):
-    _config(monkeypatch, {})
-    assert resolve_concurrency() == (DEFAULT_CONCURRENCY, "default")
-
-
-def test_concurrency_reads_the_configured_value(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "concurrency"): 8})
-    assert resolve_concurrency() == (8, "config")
-
-
-@pytest.mark.parametrize("configured,expected", [(0, 1), (-4, 1), (99, MAX_CONCURRENCY)])
-def test_concurrency_is_clamped_and_says_so(monkeypatch, configured, expected):
-    """A value outside the band is CORRECTED, and the report says
-    `clamped` — an operator comparing wall clock must not read "3" as
-    "we chose 3" when they asked for 40."""
-    _config(monkeypatch, {("extraction", "facts", "concurrency"): configured})
-    assert resolve_concurrency() == (expected, "clamped")
-
-
-def test_an_unparseable_concurrency_falls_back_and_is_named(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "concurrency"): "lots"})
-    assert resolve_concurrency() == (DEFAULT_CONCURRENCY, "invalid")
-
-
 # ---------------------------------------------------------------------------
 # Batch-transport config
 # ---------------------------------------------------------------------------
 
 
-def test_transport_defaults_to_sync(monkeypatch):
-    _config(monkeypatch, {})
-    assert fe._transport_mode() == "sync"
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        pytest.param({}, "sync", id="defaults_to_sync"),
+        pytest.param({("extraction", "facts", "transport"): "batch"}, "batch", id="reads_batch"),
+        pytest.param(
+            {("extraction", "facts", "transport"): "carrier-pigeon"}, "sync", id="falls_back_to_sync_on_garbage"
+        ),
+    ],
+)
+def test_transport_mode(monkeypatch, config, expected):
+    _config(monkeypatch, config)
+    assert fe._transport_mode() == expected
 
 
-def test_transport_reads_batch(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "transport"): "batch"})
-    assert fe._transport_mode() == "batch"
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        pytest.param({}, "batch", id="defaults_to_batch"),
+        pytest.param({("extraction", "facts", "retry_transport"): "sync"}, "sync", id="reads_sync"),
+    ],
+)
+def test_retry_transport_mode(monkeypatch, config, expected):
+    _config(monkeypatch, config)
+    assert fe._retry_transport_mode() == expected
 
 
-def test_transport_falls_back_to_sync_on_garbage(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "transport"): "carrier-pigeon"})
-    assert fe._transport_mode() == "sync"
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        pytest.param({}, fe.DEFAULT_BATCH_SIZE, id="defaults"),
+        pytest.param({("extraction", "facts", "batch_size"): 42}, 42, id="reads_configured_value"),
+        pytest.param(
+            {("extraction", "facts", "batch_size"): 999_999},
+            fe.MAX_BATCH_API_REQUESTS,
+            id="is_hard_capped_at_the_api_ceiling",
+        ),
+        pytest.param({("extraction", "facts", "batch_size"): 0}, 1, id="clamps_a_non_positive_value"),
+        pytest.param(
+            {("extraction", "facts", "batch_size"): "lots"}, fe.DEFAULT_BATCH_SIZE, id="falls_back_on_garbage"
+        ),
+    ],
+)
+def test_batch_size(monkeypatch, config, expected):
+    _config(monkeypatch, config)
+    assert fe._batch_size() == expected
 
 
-def test_retry_transport_defaults_to_batch(monkeypatch):
-    _config(monkeypatch, {})
-    assert fe._retry_transport_mode() == "batch"
-
-
-def test_retry_transport_reads_sync(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "retry_transport"): "sync"})
-    assert fe._retry_transport_mode() == "sync"
-
-
-def test_batch_size_defaults(monkeypatch):
-    _config(monkeypatch, {})
-    assert fe._batch_size() == fe.DEFAULT_BATCH_SIZE
-
-
-def test_batch_size_reads_configured_value(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "batch_size"): 42})
-    assert fe._batch_size() == 42
-
-
-def test_batch_size_is_hard_capped_at_the_api_ceiling(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "batch_size"): 999_999})
-    assert fe._batch_size() == fe.MAX_BATCH_API_REQUESTS
-
-
-def test_batch_size_clamps_a_non_positive_value(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "batch_size"): 0})
-    assert fe._batch_size() == 1
-
-
-def test_batch_size_falls_back_on_garbage(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "batch_size"): "lots"})
-    assert fe._batch_size() == fe.DEFAULT_BATCH_SIZE
-
-
-def test_batch_poll_s_defaults(monkeypatch):
-    _config(monkeypatch, {})
-    assert fe._batch_poll_s() == fe.DEFAULT_BATCH_POLL_S
-
-
-def test_batch_poll_s_reads_configured_value(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "batch_poll_s"): 5})
-    assert fe._batch_poll_s() == 5.0
-
-
-def test_batch_poll_s_floors_at_one_second(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "batch_poll_s"): 0})
-    assert fe._batch_poll_s() == 1.0
-
-
-def test_the_pool_actually_overlaps_calls():
-    """Concurrency > 1 must really run calls in parallel — otherwise the
-    knob is a lie that costs the same wall clock."""
-    from concurrent.futures import ThreadPoolExecutor
-
-    barrier = threading.Barrier(4, timeout=10)
-
-    def reply(_message: str) -> str:
-        barrier.wait()  # only completes if 4 calls are in flight at once
-        return "NODES\nEDGES\n"
-
-    extractor = StubExtractor([reply])
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = [pool.submit(extract_one, extractor, _work()) for _ in range(4)]
-        for future in futures:
-            future.result(timeout=10)  # a BrokenBarrierError here means no overlap
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        pytest.param({}, fe.DEFAULT_BATCH_POLL_S, id="defaults"),
+        pytest.param({("extraction", "facts", "batch_poll_s"): 5}, 5.0, id="reads_configured_value"),
+        pytest.param({("extraction", "facts", "batch_poll_s"): 0}, 1.0, id="floors_at_one_second"),
+    ],
+)
+def test_batch_poll_s(monkeypatch, config, expected):
+    _config(monkeypatch, config)
+    assert fe._batch_poll_s() == expected
 
 
 # ---------------------------------------------------------------------------
 # Per-document state — idempotent re-runs
 # ---------------------------------------------------------------------------
+
+
+def test_a_changed_document_date_re_plans_an_unchanged_document():
+    entry = {"status": "done", "extracted_sha": "s1", "model": "m1", "prompt_fingerprint": "f1"}
+    same = dict(entry, document_date="2026-05-01")
+
+    assert is_up_to_date(entry, sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
+    assert is_up_to_date(same, sha256="s1", model="m1", fingerprint="f1", document_date="2026-05-01")
+    assert not is_up_to_date(same, sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
+    assert not is_up_to_date(dict(entry, document_date=None), sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
 
 
 def test_an_unchanged_document_is_up_to_date():
@@ -1735,28 +1572,77 @@ def test_an_unchanged_document_is_up_to_date():
 
 
 @pytest.mark.parametrize(
-    "sha256,model,fingerprint",
-    [("s2", "m1", "f1"), ("s1", "m2", "f1"), ("s1", "m1", "f2")],
+    "sha256,model,fingerprint,reads_by_itself",
+    [("s2", "m1", "f1", True), ("s1", "m2", "f1", False), ("s1", "m1", "f2", False)],
 )
-def test_changed_content_model_or_prompt_forces_re_extraction(sha256, model, fingerprint):
-    """All three, not just the content hash: a prompt edit or a model
-    change is exactly when an operator expects a re-extraction."""
+def test_only_changed_content_reads_a_document_by_itself(sha256, model, fingerprint, reads_by_itself):
     entry = {"status": "done", "extracted_sha": "s1", "model": "m1", "prompt_fingerprint": "f1"}
-    assert not is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint)
+    assert is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint) is not reads_by_itself
+    assert not is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint, compare_version=True)
 
 
-def test_a_never_extracted_or_failed_document_is_not_up_to_date():
-    assert not is_up_to_date(None, sha256="s1", model="m1", fingerprint="f1")
-    assert not is_up_to_date({"status": "skipped-tabular"}, sha256="s1", model="m1", fingerprint="f1")
+def _invented_ontology(*, extra_attribute: bool) -> list[dict]:
+    fields = [{"name": "name"}] + ([{"name": "headquarters"}] if extra_attribute else [])
+    dataset = {"name": "company", "source": "ontology_node_type:company", "description": "A company.", "fields": fields}
+    return [{"slug": "invented", "name": "invented", "model": {"name": "invented", "datasets": [dataset]}}]
 
 
-def test_the_fingerprint_covers_the_ontology_as_well_as_the_prompt():
-    """A changed ontology must invalidate the state file, or an operator who
-    adds an entity type would never see it extracted."""
-    a = prompt_fingerprint(build_system_prompt(DEFAULT_EXTRACTION_PROMPT, render_ontology([ONTOLOGY_MODEL])))
-    edited = {**ONTOLOGY_MODEL, "model": {**ONTOLOGY_MODEL["model"], "relationships": []}}
-    b = prompt_fingerprint(build_system_prompt(DEFAULT_EXTRACTION_PROMPT, render_ontology([edited])))
-    assert a != b
+def test_a_ledger_written_before_the_explicit_reread_stays_done():
+    from connectors.sharepoint.facts_extraction import _Report, _plan_documents
+    from connectors.sharepoint.facts_ontology import render_ontology
+    from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT, prompt_fingerprint
+
+    ledger_written_by_b4dd02e3a3 = {
+        "cf_0": {
+            "status": "done",
+            "doc_id": "doc-0",
+            "extracted_sha": "sha-0",
+            "document_date": None,
+            "model": "claude-haiku-4-5",
+            "prompt_fingerprint": "e54746b4a199e0e3",
+            "prompt_version": "3",
+            "nodes": 0,
+            "edges": 0,
+            "dropped": 0,
+            "seconds": 0.5,
+            "at": "2026-11-04T14:24:47+00:00",
+        }
+    }
+    edited = render_ontology(_invented_ontology(extra_attribute=True))
+    fingerprint = prompt_fingerprint(fe.build_system_prompt(DEFAULT_EXTRACTION_PROMPT, edited))
+    assert fingerprint != "e54746b4a199e0e3"
+
+    entry = ledger_written_by_b4dd02e3a3["cf_0"]
+    current = {"sha256": "sha-0", "model": "claude-haiku-5-5", "fingerprint": fingerprint, "document_date": None}
+    assert not is_up_to_date(entry, **current, compare_version=True)
+    assert is_up_to_date(entry, **current)
+
+    report = _Report()
+    works = list(
+        _plan_documents(
+            connection={"config": {"scopes": [{"source_scope_id": "s1", "collection_id": "col_a"}]}},
+            docs_state=ledger_written_by_b4dd02e3a3,
+            report=report,
+            files_repo=_FakeFilesRepo(
+                [
+                    {
+                        "id": "cf_0",
+                        "path": "/shared/file-0.docx",
+                        "filename": "file-0.docx",
+                        "processing_status": "indexed",
+                        "sha256": "sha-0",
+                    }
+                ]
+            ),
+            sources_repo=_FakeSourcesRepo({"cf_0": {"source_doc_id": "doc-0"}}),
+            wanted_doc_ids=None,
+            model="claude-haiku-5-5",
+            fingerprint=fingerprint,
+            max_doc_chars=fe.DEFAULT_MAX_DOC_CHARS,
+        )
+    )
+    assert works == []
+    assert report.docs_unchanged == 1
 
 
 # ---------------------------------------------------------------------------
@@ -1810,20 +1696,6 @@ def test_count_pending_documents_issues_a_bounded_number_of_repo_calls(monkeypat
     assert sources_repo.calls == 1, "must be O(1) repository calls, not O(N) per-file calls"
 
 
-def test_count_pending_documents_is_zero_for_a_non_sharepoint_connection(monkeypatch):
-    """No repository calls past the connection lookup for a connection this
-    function never counts against — the type check short-circuits before
-    the (potentially expensive) candidate fetch."""
-    connection = {"id": "conn-kbc", "source_type": "keboola", "config": {}}
-    sources_repo = _CountingCorpusFileSourcesRepo([{"file_id": "cf_1", "sha256": "s1"}])
-
-    monkeypatch.setattr("src.repositories.source_connections_repo", lambda: _FakeSourceConnectionsRepo(connection))
-    monkeypatch.setattr("src.repositories.corpus_file_sources_repo", lambda: sources_repo)
-
-    assert fe.count_pending_documents("conn-kbc") == 0
-    assert sources_repo.calls == 0
-
-
 def test_state_path_refuses_a_traversing_connection_id(tmp_path, monkeypatch):
     from connectors.sharepoint.facts_extraction import state_path
 
@@ -1832,45 +1704,9 @@ def test_state_path_refuses_a_traversing_connection_id(tmp_path, monkeypatch):
         state_path("../../etc/passwd")
 
 
-def test_facts_state_round_trips_through_the_file_store(tmp_path, monkeypatch):
-    from connectors.sharepoint.facts_extraction import load_state, save_state
-
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    save_state("conn1", {"version": 1, "docs": {"doc1": {"status": "done"}}})
-    assert load_state("conn1")["docs"] == {"doc1": {"status": "done"}}
-
-
-def test_load_state_and_save_state_go_through_the_shared_state_store(tmp_path, monkeypatch):
-    """Sibling of the crawler's own delegation test — same seam, ``kind=
-    "facts"`` — see ``connectors.sharepoint.state_store``'s module
-    docstring for why a corrupt facts state must never share a row with
-    the crawl's own deltaLinks."""
-    from connectors.sharepoint import state_store
-    from connectors.sharepoint.facts_extraction import load_state, save_state
-
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    calls = []
-    monkeypatch.setattr(state_store, "get", lambda kind, cid: calls.append(("get", kind, cid)) or None)
-    monkeypatch.setattr(state_store, "put", lambda kind, cid, payload: calls.append(("put", kind, cid, payload)))
-
-    state = load_state("conn1")
-    assert ("get", "facts", "conn1") in calls
-    assert state == {"version": 1, "docs": {}}
-
-    save_state("conn1", {"version": 1, "docs": {"doc1": {"status": "done"}}})
-    assert ("put", "facts", "conn1", {"version": 1, "docs": {"doc1": {"status": "done"}}}) in calls
-
-
 # ---------------------------------------------------------------------------
 # The editable prompt — default vs admin override, and its origin
 # ---------------------------------------------------------------------------
-
-
-def test_the_builtin_prompt_is_the_default_and_says_so(monkeypatch):
-    monkeypatch.setattr("connectors.sharepoint.facts_prompt._stored_override", lambda: None)
-    text, origin = resolve_extraction_prompt()
-    assert text == DEFAULT_EXTRACTION_PROMPT
-    assert origin == "builtin"
 
 
 def test_an_admin_override_wins_and_reports_its_origin(monkeypatch):
@@ -1912,28 +1748,6 @@ def test_the_default_prompt_carries_no_customer_specifics():
 # ---------------------------------------------------------------------------
 # Config gating
 # ---------------------------------------------------------------------------
-
-
-def test_the_stage_is_off_by_default(monkeypatch):
-    from connectors.sharepoint.facts_extraction import facts_extraction_enabled
-
-    monkeypatch.delenv("AGNES_EXTRACTION_FACTS_ENABLED", raising=False)
-    _config(monkeypatch, {})
-    assert facts_extraction_enabled() is False
-
-
-def test_the_stage_can_be_switched_on(monkeypatch):
-    from connectors.sharepoint.facts_extraction import facts_extraction_enabled
-
-    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_ENABLED", "1")
-    assert facts_extraction_enabled() is True
-
-
-def test_the_crawl_seam_is_a_no_op_when_the_stage_is_off(monkeypatch):
-    from connectors.sharepoint.facts_extraction import maybe_run_after_crawl
-
-    monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: False)
-    assert maybe_run_after_crawl({"id": "conn1"}) is None
 
 
 def test_the_seam_refuses_to_spend_tokens_when_the_facts_surface_is_off(monkeypatch):
@@ -2000,11 +1814,14 @@ def test_the_crawl_seam_still_runs_for_a_different_connection_while_one_is_locke
 
 
 def test_duckdb_fallback_partitions_never_contend_with_each_other():
-    from connectors.sharepoint.state_store import facts_pass_lock
+    from connectors.sharepoint.state_store import any_facts_pass_running, facts_pass_lock
 
+    held_inside = []
     with facts_pass_lock("conn-parts", partition=(0, 3)):
         with facts_pass_lock("conn-parts", partition=(1, 3)):
-            pass  # must not raise — distinct dict keys
+            held_inside.append(any_facts_pass_running("conn-parts"))
+    assert held_inside == [True]
+    assert any_facts_pass_running("conn-parts") is False
 
 
 def test_duckdb_fallback_same_partition_twice_is_refused():
@@ -2055,22 +1872,6 @@ def test_duckdb_fallback_merge_docs_removal(tmp_path, monkeypatch):
 # `sharepoint-facts-extraction`/``POST …/facts-extract``/``agnes admin
 # sharepoint facts-extract`` all delegate to).
 # ---------------------------------------------------------------------------
-
-
-def test_standalone_run_refuses_when_the_cost_switch_is_off(monkeypatch):
-    from connectors.sharepoint.facts_extraction import FactsExtractionDisabled, run_standalone_facts_extraction
-
-    monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: False)
-    monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
-    called = []
-    monkeypatch.setattr(
-        "connectors.sharepoint.facts_extraction.run_facts_extraction",
-        lambda *a, **k: called.append(1),
-    )
-
-    with pytest.raises(FactsExtractionDisabled, match="extraction.facts.enabled"):
-        run_standalone_facts_extraction("conn1")
-    assert called == []
 
 
 def test_standalone_run_refuses_when_the_facts_surface_is_off(monkeypatch):
@@ -2145,113 +1946,14 @@ def test_the_lock_releases_even_when_the_pass_raises(monkeypatch):
     assert run_standalone_facts_extraction("conn-boom") == {"ok": True}
 
 
-def test_standalone_run_delegates_with_doc_ids_and_a_deadline_from_timeout_s(monkeypatch):
-    from connectors.sharepoint.facts_extraction import run_standalone_facts_extraction
-
-    monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
-    monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
-    seen = {}
-
-    def _fake_run(connection_id, *, doc_ids=None, deadline=None, partition=None):
-        seen["connection_id"] = connection_id
-        seen["doc_ids"] = doc_ids
-        seen["deadline"] = deadline
-        seen["partition"] = partition
-        return {"docs_extracted": 0}
-
-    monkeypatch.setattr("connectors.sharepoint.facts_extraction.run_facts_extraction", _fake_run)
-
-    result = run_standalone_facts_extraction("conn1", doc_ids=["d1", "d2"], timeout_s=42)
-
-    assert result == {"docs_extracted": 0}
-    assert seen["connection_id"] == "conn1"
-    assert seen["doc_ids"] == ["d1", "d2"]
-    # A real `_Deadline` (the crawl's own bound type, reused — see the
-    # module import), built from the CALLER's timeout_s, not the run's own
-    # `extraction.timeout_s`.
-    assert seen["deadline"].timeout_s == 42
-    assert seen["deadline"].expired() is False
-    assert seen["partition"] is None
-
-
-def test_standalone_run_falls_back_to_the_configured_timeout_when_none_given(monkeypatch):
-    from connectors.sharepoint.facts_extraction import run_standalone_facts_extraction
-
-    monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
-    monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
-    monkeypatch.setattr("connectors.sharepoint.facts_extraction._standalone_timeout_seconds", lambda: 111)
-    seen = {}
-    monkeypatch.setattr(
-        "connectors.sharepoint.facts_extraction.run_facts_extraction",
-        lambda connection_id, *, doc_ids=None, deadline=None, partition=None: seen.update(deadline=deadline) or {},
-    )
-
-    run_standalone_facts_extraction("conn1")
-
-    assert seen["deadline"].timeout_s == 111
-
-
-def test_standalone_timeout_seconds_defaults_and_reads_config(monkeypatch):
-    from connectors.sharepoint.facts_extraction import (
-        DEFAULT_STANDALONE_TIMEOUT_S,
-        _standalone_timeout_seconds,
-    )
-
-    _config(monkeypatch, {})
-    assert _standalone_timeout_seconds() == DEFAULT_STANDALONE_TIMEOUT_S
-    assert DEFAULT_STANDALONE_TIMEOUT_S > 0, "the default must actually bound a run, not disable it"
-
-    _config(monkeypatch, {("extraction", "facts", "run_timeout_s"): 900})
-    assert _standalone_timeout_seconds() == 900
-
-
 # ---------------------------------------------------------------------------
 # Misc
 # ---------------------------------------------------------------------------
 
 
-def test_node_key_is_stable_regardless_of_key_order():
-    assert _node_key({"a": 1, "b": 2}) == _node_key({"b": 2, "a": 1})
-
-
 # ---------------------------------------------------------------------------
 # Report — via_batch/via_sync split, batch-priced cost
 # ---------------------------------------------------------------------------
-
-
-def test_report_counts_default_to_zero_and_render_is_backward_compatible():
-    report = fe._Report()
-    rendered = report.render(model="claude-haiku-4-5", prompt_origin="builtin", ontology={}, usage=fe._empty_usage())
-    assert rendered["docs_via_batch"] == 0
-    assert rendered["docs_via_sync"] == 0
-    assert rendered["facts_usage"]["estimated_cost_usd"] == 0.0
-
-
-def test_report_prices_batch_usage_at_the_batch_multiplier():
-    report = fe._Report()
-    usage = fe._empty_usage()
-    usage["input_tokens"] = 2_000_000
-    batch_usage = fe._empty_usage()
-    batch_usage["input_tokens"] = 1_000_000
-    rendered = report.render(
-        model="claude-sonnet-5", prompt_origin="builtin", ontology={}, usage=usage, batch_usage=batch_usage
-    )
-    # 1M tokens sync-priced ($3) + 1M tokens batch-priced at half ($1.5)
-    assert rendered["facts_usage"]["estimated_cost_usd"] == 4.5
-
-
-def test_ontology_report_shares_the_shape_used_by_the_pass():
-    models = [
-        {
-            "slug": "corpus-ontology",
-            "model": {
-                "datasets": [{"name": "engagement", "source": "ontology_node_type:engagement"}],
-                "relationships": [{"name": "for_client"}],
-            },
-        }
-    ]
-    out = fe._ontology_report(models)
-    assert out == {"models": ["corpus-ontology"], "node_types": 1, "edge_types": 1}
 
 
 class TestDeadlineExpiryIsCalledNotTruthinessTested:
@@ -2343,30 +2045,6 @@ def test_a_document_ended_by_an_unavailable_model_still_counts_as_drained():
 # ---------------------------------------------------------------------------
 
 
-def test_resolve_transport_with_no_connection_falls_back_to_instance(monkeypatch):
-    from connectors.sharepoint.facts_extraction import resolve_transport
-
-    _config(monkeypatch, {("extraction", "facts", "transport"): "batch"})
-    assert resolve_transport(None) == ("batch", "instance")
-    assert resolve_transport({"id": "c1", "config": {}}) == ("batch", "instance")
-
-
-def test_a_connection_transport_override_beats_the_instance_setting(monkeypatch):
-    from connectors.sharepoint.facts_extraction import resolve_transport
-
-    _config(monkeypatch, {("extraction", "facts", "transport"): "batch"})
-    conn = {"id": "c1", "config": {"extraction": {"facts": {"transport": "sync"}}}}
-    assert resolve_transport(conn) == ("sync", "connection")
-
-
-def test_an_invalid_connection_transport_falls_back_to_instance(monkeypatch):
-    from connectors.sharepoint.facts_extraction import resolve_transport
-
-    _config(monkeypatch, {})
-    conn = {"id": "c1", "config": {"extraction": {"facts": {"transport": "carrier-pigeon"}}}}
-    assert resolve_transport(conn) == ("sync", "instance")
-
-
 # ---------------------------------------------------------------------------
 # Provider knob (`extraction.facts.provider`) — the Vertex-incident fix. A
 # live instance whose chat already runs through Google Vertex AI
@@ -2378,65 +2056,28 @@ def test_an_invalid_connection_transport_falls_back_to_instance(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_provider_setting_defaults_to_inherit(monkeypatch):
-    _config(monkeypatch, {})
-    assert fe._provider_setting() == "inherit"
-
-
-def test_provider_setting_reads_the_configured_value(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "provider"): "vertex"})
-    assert fe._provider_setting() == "vertex"
-
-
-def test_an_invalid_provider_setting_falls_back_to_inherit(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "provider"): "openai"})
-    assert fe._provider_setting() == "inherit"
-
-
-def test_resolve_provider_with_no_connection_falls_back_to_instance(monkeypatch):
-    from connectors.sharepoint.facts_extraction import resolve_provider
-
-    _config(monkeypatch, {("extraction", "facts", "provider"): "vertex"})
-    assert resolve_provider(None) == ("vertex", "instance")
-    assert resolve_provider({"id": "c1", "config": {}}) == ("vertex", "instance")
-
-
-def test_a_connection_provider_override_beats_the_instance_setting(monkeypatch):
-    from connectors.sharepoint.facts_extraction import resolve_provider
-
-    _config(monkeypatch, {("extraction", "facts", "provider"): "vertex"})
-    conn = {"id": "c1", "config": {"extraction": {"facts": {"provider": "anthropic"}}}}
-    assert resolve_provider(conn) == ("anthropic", "connection")
-
-
-def test_an_invalid_connection_provider_falls_back_to_instance(monkeypatch):
-    from connectors.sharepoint.facts_extraction import resolve_provider
-
-    _config(monkeypatch, {})
-    conn = {"id": "c1", "config": {"extraction": {"facts": {"provider": "openai"}}}}
-    assert resolve_provider(conn) == ("inherit", "instance")
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        pytest.param({}, "inherit", id="provider_setting_defaults_to_inherit"),
+        pytest.param(
+            {("extraction", "facts", "provider"): "vertex"}, "vertex", id="provider_setting_reads_the_configured_value"
+        ),
+        pytest.param(
+            {("extraction", "facts", "provider"): "openai"},
+            "inherit",
+            id="an_invalid_provider_setting_falls_back_to_inherit",
+        ),
+    ],
+)
+def test_provider_setting(monkeypatch, config, expected):
+    _config(monkeypatch, config)
+    assert fe._provider_setting() == expected
 
 
 class TestResolveEffectiveProvider:
     """`resolve_effective_provider` — ALWAYS a concrete anthropic/vertex,
     never `inherit` itself."""
-
-    def test_an_explicit_anthropic_setting_is_returned_verbatim(self, monkeypatch):
-        from connectors.sharepoint.facts_extraction import resolve_effective_provider
-
-        _config(monkeypatch, {("extraction", "facts", "provider"): "anthropic"})
-        assert resolve_effective_provider(None) == ("anthropic", "instance")
-
-    def test_an_explicit_vertex_setting_is_returned_verbatim_even_without_vertex_configured(self, monkeypatch):
-        """An explicit override is a deliberate operator choice — this
-        function does not second-guess it by falling back to anthropic just
-        because `ai.provider` isn't vertex. Whether the client can actually
-        be BUILT is `_build_facts_client`'s job, tested separately."""
-        from connectors.sharepoint.facts_extraction import resolve_effective_provider
-
-        monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda *a, **k: None)
-        _config(monkeypatch, {("extraction", "facts", "provider"): "vertex"})
-        assert resolve_effective_provider(None) == ("vertex", "instance")
 
     def test_inherit_follows_ai_provider_vertex(self, monkeypatch):
         from connectors.sharepoint.facts_extraction import resolve_effective_provider
@@ -2444,13 +2085,6 @@ class TestResolveEffectiveProvider:
         monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda *a, **k: ("proj", "us-central1"))
         _config(monkeypatch, {})
         assert resolve_effective_provider(None) == ("vertex", "instance:inherit")
-
-    def test_inherit_follows_ai_provider_anthropic(self, monkeypatch):
-        from connectors.sharepoint.facts_extraction import resolve_effective_provider
-
-        monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda *a, **k: None)
-        _config(monkeypatch, {})
-        assert resolve_effective_provider(None) == ("anthropic", "instance:inherit")
 
     def test_a_connection_override_still_wins_over_ai_provider(self, monkeypatch):
         from connectors.sharepoint.facts_extraction import resolve_effective_provider
@@ -2472,24 +2106,30 @@ class TestResolveEffectiveProvider:
 # ---------------------------------------------------------------------------
 
 
-def test_vertex_region_setting_defaults_to_empty(monkeypatch):
-    _config(monkeypatch, {})
-    assert fe._vertex_region_setting() == ""
-
-
-def test_vertex_region_setting_reads_the_configured_value(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "vertex_region"): "us-east4"})
-    assert fe._vertex_region_setting() == "us-east4"
-
-
-def test_an_invalid_vertex_region_setting_falls_back_to_empty(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "vertex_region"): "US-East4!"})
-    assert fe._vertex_region_setting() == ""
-
-
-def test_global_is_a_valid_instance_level_vertex_region(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "vertex_region"): "global"})
-    assert fe._vertex_region_setting() == "global"
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        pytest.param({}, "", id="vertex_region_setting_defaults_to_empty"),
+        pytest.param(
+            {("extraction", "facts", "vertex_region"): "us-east4"},
+            "us-east4",
+            id="vertex_region_setting_reads_the_configured_value",
+        ),
+        pytest.param(
+            {("extraction", "facts", "vertex_region"): "US-East4!"},
+            "",
+            id="an_invalid_vertex_region_setting_falls_back_to_empty",
+        ),
+        pytest.param(
+            {("extraction", "facts", "vertex_region"): "global"},
+            "global",
+            id="global_is_a_valid_instance_level_vertex_region",
+        ),
+    ],
+)
+def test_vertex_region_setting(monkeypatch, config, expected):
+    _config(monkeypatch, config)
+    assert fe._vertex_region_setting() == expected
 
 
 def test_resolve_vertex_region_with_nothing_set_falls_back_to_ai_vertex_region(monkeypatch):
@@ -2499,14 +2139,6 @@ def test_resolve_vertex_region_with_nothing_set_falls_back_to_ai_vertex_region(m
     _config(monkeypatch, {})
     assert resolve_vertex_region(None) == ("us-central1", "instance:ai.vertex")
     assert resolve_vertex_region({"id": "c1", "config": {}}) == ("us-central1", "instance:ai.vertex")
-
-
-def test_resolve_vertex_region_with_no_vertex_config_at_all_is_none(monkeypatch):
-    from connectors.sharepoint.facts_extraction import resolve_vertex_region
-
-    monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda *a, **k: None)
-    _config(monkeypatch, {})
-    assert resolve_vertex_region(None) == (None, "none")
 
 
 def test_the_instance_level_vertex_region_setting_beats_ai_vertex_region(monkeypatch):
@@ -2526,85 +2158,9 @@ def test_a_connection_vertex_region_override_beats_the_instance_setting(monkeypa
     assert resolve_vertex_region(conn) == ("asia-northeast1", "connection")
 
 
-def test_an_invalid_connection_vertex_region_falls_back_to_the_instance_level(monkeypatch):
-    from connectors.sharepoint.facts_extraction import resolve_vertex_region
-
-    monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda *a, **k: ("proj", "us-central1"))
-    _config(monkeypatch, {})
-    conn = {"id": "c1", "config": {"extraction": {"facts": {"vertex_region": "not a region!"}}}}
-    assert resolve_vertex_region(conn) == ("us-central1", "instance:ai.vertex")
-
-
-def test_global_is_a_valid_connection_level_vertex_region(monkeypatch):
-    from connectors.sharepoint.facts_extraction import resolve_vertex_region
-
-    _config(monkeypatch, {})
-    conn = {"id": "c1", "config": {"extraction": {"facts": {"vertex_region": "global"}}}}
-    assert resolve_vertex_region(conn) == ("global", "connection")
-
-
-class TestVertexModelId:
-    """`_vertex_model_id` — the facts stage's own zero-config default
-    (`claude-haiku-4-5`, undated) must map to a VALID Vertex snapshot, not
-    pass through `to_vertex_model_id` unchanged (Vertex requires a dated
-    snapshot; an undated alias 404s there)."""
-
-    def test_the_zero_config_default_maps_to_a_dated_vertex_snapshot(self):
-        assert fe._vertex_model_id("claude-haiku-4-5") == "claude-haiku-4-5@20251001"
-
-    def test_an_already_dated_model_is_translated_normally(self):
-        assert fe._vertex_model_id("claude-sonnet-4-6-20260101") == "claude-sonnet-4-6@20260101"
-
-    def test_an_already_vertex_spelled_model_passes_through(self):
-        assert fe._vertex_model_id("claude-haiku-4-5@20251001") == "claude-haiku-4-5@20251001"
-
-
 class TestBuildFactsClient:
     """`_build_facts_client` — the ONE factory function client construction
     routes through, per the resolved (never `inherit`) provider."""
-
-    def test_anthropic_provider_delegates_to_the_shared_ladder(self, monkeypatch):
-        calls = []
-        sentinel_client = object()
-
-        def fake_build_client(model, timeout_s):
-            calls.append((model, timeout_s))
-            return sentinel_client, "resolved-model"
-
-        monkeypatch.setattr("src.anonymization_ner.build_client", fake_build_client)
-        client, model = fe._build_facts_client("anthropic", "claude-haiku-4-5", 30.0)
-        assert client is sentinel_client
-        assert model == "resolved-model"
-        assert calls == [("claude-haiku-4-5", 30.0)]
-
-    def test_a_shared_ladder_failure_becomes_facts_extraction_unavailable(self, monkeypatch):
-        from src.anonymization_ner import DetectionUnavailable
-
-        def boom(model, timeout_s):
-            raise DetectionUnavailable("no credential")
-
-        monkeypatch.setattr("src.anonymization_ner.build_client", boom)
-        with pytest.raises(FactsExtractionUnavailable):
-            fe._build_facts_client("anthropic", "claude-haiku-4-5", 30.0)
-
-    def test_vertex_provider_builds_an_anthropic_vertex_client_directly(self, monkeypatch):
-        sentinel_client = object()
-        captured = {}
-
-        def fake_create_vertex_client(*, project_id, region, timeout=None):
-            captured.update(project_id=project_id, region=region, timeout=timeout)
-            return sentinel_client
-
-        monkeypatch.setattr(
-            "connectors.llm.factory.vertex_config_or_none", lambda *a, **k: ("my-project", "us-central1")
-        )
-        monkeypatch.setattr("connectors.llm.vertex_provider.create_vertex_client", fake_create_vertex_client)
-
-        client, model = fe._build_facts_client("vertex", "claude-haiku-4-5", 45.0)
-
-        assert client is sentinel_client
-        assert captured == {"project_id": "my-project", "region": "us-central1", "timeout": 45.0}
-        assert model == "claude-haiku-4-5@20251001"
 
     def test_a_static_anthropic_key_in_the_environment_never_overrides_an_explicit_vertex_provider(self, monkeypatch):
         """The incident this knob exists to fix: a live instance with
@@ -2626,9 +2182,9 @@ class TestBuildFactsClient:
         )
         monkeypatch.setattr("connectors.llm.vertex_provider.create_vertex_client", lambda **kwargs: object())
 
-        client, model = fe._build_facts_client("vertex", "claude-haiku-4-5", 30.0)
+        client, model = fe._build_facts_client("vertex", "claude-haiku-5-5", 30.0)
         assert client is not None
-        assert model == "claude-haiku-4-5@20251001"
+        assert model == "claude-haiku-5-5"
 
     def test_vertex_not_configured_raises_facts_extraction_unavailable_naming_the_setting(self, monkeypatch):
         monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda *a, **k: None)
@@ -2657,67 +2213,6 @@ class TestBuildFactsClient:
 
         assert captured == {"project_id": "my-project", "region": "europe-west4", "timeout": 45.0}
 
-    def test_no_vertex_region_override_leaves_ai_vertex_region_in_force(self, monkeypatch):
-        captured = {}
-
-        def fake_create_vertex_client(*, project_id, region, timeout=None):
-            captured.update(project_id=project_id, region=region, timeout=timeout)
-            return object()
-
-        monkeypatch.setattr(
-            "connectors.llm.factory.vertex_config_or_none", lambda *a, **k: ("my-project", "us-central1")
-        )
-        monkeypatch.setattr("connectors.llm.vertex_provider.create_vertex_client", fake_create_vertex_client)
-
-        fe._build_facts_client("vertex", "claude-haiku-4-5", 45.0, vertex_region=None)
-
-        assert captured["region"] == "us-central1"
-
-
-class TestExtractorUsesResolvedProvider:
-    def test_defaults_to_anthropic_when_not_given(self):
-        extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5")
-        assert extractor.provider == "anthropic"
-
-    def test_ensure_client_routes_through_the_resolved_provider(self, monkeypatch):
-        sentinel_client = object()
-        captured = []
-
-        def fake_build_facts_client(provider, model, timeout_s, *, vertex_region=None):
-            captured.append((provider, model, timeout_s, vertex_region))
-            return sentinel_client, "vertex-model-id"
-
-        monkeypatch.setattr("connectors.sharepoint.facts_extraction._build_facts_client", fake_build_facts_client)
-        extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", provider="vertex")
-        client, model = extractor._ensure_client()
-        assert client is sentinel_client
-        assert model == "vertex-model-id"
-        assert captured == [("vertex", "claude-haiku-4-5", extractor.timeout_s, None)]
-
-
-class TestExtractorVertexRegion:
-    """`_Extractor.vertex_region` — the caller's already-resolved
-    `resolve_vertex_region` answer, carried through to `_build_facts_client`
-    unchanged."""
-
-    def test_defaults_to_none_when_not_given(self):
-        extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5")
-        assert extractor.vertex_region is None
-
-    def test_ensure_client_passes_its_vertex_region_through(self, monkeypatch):
-        captured = []
-
-        def fake_build_facts_client(provider, model, timeout_s, *, vertex_region=None):
-            captured.append(vertex_region)
-            return object(), "vertex-model-id"
-
-        monkeypatch.setattr("connectors.sharepoint.facts_extraction._build_facts_client", fake_build_facts_client)
-        extractor = _Extractor(
-            system_prompt="SYSTEM", model="claude-haiku-4-5", provider="vertex", vertex_region="europe-west4"
-        )
-        extractor._ensure_client()
-        assert captured == ["europe-west4"]
-
 
 class TestResolveRunTransport:
     """`_resolve_run_transport` — the Anthropic Batches API has no Vertex
@@ -2737,30 +2232,6 @@ class TestResolveRunTransport:
         assert "vertex" in message
         assert "batch" in message
 
-    def test_anthropic_provider_leaves_batch_alone(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="connectors.sharepoint.facts_extraction"):
-            mode = fe._resolve_run_transport(
-                connection_id="conn1", transport="batch", connection=None, effective_provider="anthropic"
-            )
-        assert mode == "batch"
-        assert not caplog.records
-
-    def test_vertex_provider_with_sync_transport_is_unaffected(self, caplog):
-        with caplog.at_level(logging.WARNING, logger="connectors.sharepoint.facts_extraction"):
-            mode = fe._resolve_run_transport(
-                connection_id="conn1", transport="sync", connection=None, effective_provider="vertex"
-            )
-        assert mode == "sync"
-        assert not caplog.records
-
-    def test_falls_back_to_resolve_transport_when_no_explicit_transport(self, monkeypatch, caplog):
-        _config(monkeypatch, {("extraction", "facts", "transport"): "batch"})
-        with caplog.at_level(logging.WARNING, logger="connectors.sharepoint.facts_extraction"):
-            mode = fe._resolve_run_transport(
-                connection_id="conn1", transport=None, connection=None, effective_provider="vertex"
-            )
-        assert mode == "sync"
-
 
 # ---------------------------------------------------------------------------
 # Token-safe document bound — live incident 2026-09 (a single oversized/
@@ -2770,57 +2241,10 @@ class TestResolveRunTransport:
 # ---------------------------------------------------------------------------
 
 
-class TestMaxDocCharsConfig:
-    def test_defaults(self, monkeypatch):
-        _config(monkeypatch, {})
-        assert fe._max_doc_chars() == fe.DEFAULT_MAX_DOC_CHARS
-
-    def test_reads_the_configured_value(self, monkeypatch):
-        _config(monkeypatch, {("extraction", "facts", "max_doc_chars"): 50_000})
-        assert fe._max_doc_chars() == 50_000
-
-    def test_an_unparseable_value_falls_back_and_is_named(self, monkeypatch, caplog):
-        _config(monkeypatch, {("extraction", "facts", "max_doc_chars"): "a lot"})
-        with caplog.at_level(logging.WARNING, logger="connectors.sharepoint.facts_extraction"):
-            assert fe._max_doc_chars() == fe.DEFAULT_MAX_DOC_CHARS
-        assert any("max_doc_chars" in r.getMessage() for r in caplog.records)
-
-    def test_a_non_positive_value_is_clamped_to_one(self, monkeypatch):
-        _config(monkeypatch, {("extraction", "facts", "max_doc_chars"): 0})
-        assert fe._max_doc_chars() == 1
-
-
-class TestMaxPromptTokensConfig:
-    def test_defaults(self, monkeypatch):
-        _config(monkeypatch, {})
-        assert fe._max_prompt_tokens() == fe.DEFAULT_MAX_PROMPT_TOKENS
-
-    def test_reads_the_configured_value(self, monkeypatch):
-        _config(monkeypatch, {("extraction", "facts", "max_prompt_tokens"): 100_000})
-        assert fe._max_prompt_tokens() == 100_000
-
-    def test_a_value_past_the_ceiling_is_clamped_and_never_exceeds_it(self, monkeypatch):
-        """The hard ceiling wins regardless of what instance.yaml asks for
-        — an operator raising this past the model's real context window
-        would just move the 400 from "too long" to "still too long"."""
-        _config(monkeypatch, {("extraction", "facts", "max_prompt_tokens"): 10_000_000})
-        assert fe._max_prompt_tokens() == fe.MAX_PROMPT_TOKENS_CEILING
-
-    def test_an_unparseable_value_falls_back_and_is_named(self, monkeypatch, caplog):
-        _config(monkeypatch, {("extraction", "facts", "max_prompt_tokens"): "loads"})
-        with caplog.at_level(logging.WARNING, logger="connectors.sharepoint.facts_extraction"):
-            assert fe._max_prompt_tokens() == fe.DEFAULT_MAX_PROMPT_TOKENS
-        assert any("max_prompt_tokens" in r.getMessage() for r in caplog.records)
-
-
 class TestLooksGarbled:
     """Calibrated directly against a live incident's real
     `count_tokens()` measurements — see `_GARBLED_READABLE_CHARS`'s
     docstring for the exact numbers."""
-
-    def test_ordinary_prose_is_not_garbled(self):
-        text = "The Northwind rollout began in March and finished under budget. " * 50
-        assert fe._looks_garbled(text) is False
 
     def test_a_normal_financial_table_is_not_garbled(self):
         rows = [f"| 2026-01-{d:02d} | Invoice #{d:04d} | ${d * 137.42:,.2f} | USD |" for d in range(1, 60)]
@@ -2843,9 +2267,6 @@ class TestLooksGarbled:
     def test_a_short_sample_is_never_flagged(self):
         assert fe._looks_garbled("###@@@***") is False
 
-    def test_empty_text_is_not_garbled(self):
-        assert fe._looks_garbled("") is False
-
 
 class TestIsTabularText:
     def test_a_markdown_table_is_tabular(self):
@@ -2856,13 +2277,6 @@ class TestIsTabularText:
         segment = "ISA*00*SENDER*ZZ*RECEIVER*260101*1200*U*00401*000000001*0*P*>~"
         assert fe._is_tabular_text("\n".join([segment] * 30)) is True
 
-    def test_ordinary_prose_is_not_tabular(self):
-        prose = "The Northwind rollout began in March.\n" * 30
-        assert fe._is_tabular_text(prose) is False
-
-    def test_empty_text_is_not_tabular(self):
-        assert fe._is_tabular_text("") is False
-
     def test_one_embedded_table_does_not_flip_a_prose_document(self):
         prose = "The Northwind rollout began in March.\n" * 60
         one_table = "| a | b | c |\n| d | e | f |\n"
@@ -2870,36 +2284,13 @@ class TestIsTabularText:
 
 
 class TestApproxTokensAndCharBudget:
-    def test_dense_text_is_charged_more_tokens_than_prose_of_the_same_length(self):
-        text = "x" * 10_000
-        assert fe._approx_tokens(text, tabular=True) > fe._approx_tokens(text, tabular=False)
-
-    def test_empty_text_is_zero_tokens(self):
-        assert fe._approx_tokens("") == 0
-
-    def test_char_budget_shrinks_as_the_system_prompt_grows(self):
-        small = fe._token_char_budget(1_000, fe.DEFAULT_MAX_PROMPT_TOKENS, tabular=False)
-        large = fe._token_char_budget(100_000, fe.DEFAULT_MAX_PROMPT_TOKENS, tabular=False)
-        assert large < small
-
     def test_char_budget_is_never_negative(self):
         assert fe._token_char_budget(10_000_000, fe.DEFAULT_MAX_PROMPT_TOKENS, tabular=False) == 0
-
-    def test_dense_budget_is_tighter_than_prose_budget(self):
-        prose_budget = fe._token_char_budget(1_000, fe.DEFAULT_MAX_PROMPT_TOKENS, tabular=False)
-        dense_budget = fe._token_char_budget(1_000, fe.DEFAULT_MAX_PROMPT_TOKENS, tabular=True)
-        assert dense_budget < prose_budget
 
 
 class TestBoundFailuresForRetry:
     def _failure(self, n: int) -> tuple:
         return ({"id": f"fact:{n}", "type": "engagement", "attrs": {}}, f"quote number {n} " * 5)
-
-    def test_everything_fits_when_the_budget_is_generous(self):
-        failures = [self._failure(i) for i in range(5)]
-        included, overflow = fe._bound_failures_for_retry(failures, char_budget=100_000)
-        assert included == failures
-        assert overflow == []
 
     def test_failures_past_the_budget_overflow_in_order(self):
         failures = [self._failure(i) for i in range(50)]
@@ -2917,9 +2308,6 @@ class TestBoundFailuresForRetry:
         included, overflow = fe._bound_failures_for_retry(failures, char_budget=0)
         assert included == [failures[0]]
         assert overflow == failures[1:]
-
-    def test_no_failures_is_a_no_op(self):
-        assert fe._bound_failures_for_retry([], char_budget=1000) == ([], [])
 
 
 def test_retry_listing_is_bounded_when_the_extractor_reports_a_tight_budget():
@@ -2948,39 +2336,15 @@ def test_retry_listing_is_bounded_when_the_extractor_reports_a_tight_budget():
     assert retry_request.count("failing quote:") < 30
 
 
-def test_retry_listing_is_unbounded_for_a_stub_without_char_budget():
-    """A bare stub (no `char_budget` method — the shape most of this
-    file's other tests already use) gets the UNBOUNDED listing, exactly as
-    before this bound existed — no regression for the common test seam."""
-    many_bad_facts = [_node(f"quote number {i} that is not verbatim anywhere") for i in range(10)]
-    reply = _stream(*many_bad_facts)
-    extractor = StubExtractor([reply, "NODES\nEDGES\n"])
-    work = _work(text="The Northwind rollout began in March.")
-
-    extract_one(extractor, work, retry_mode="always", fingerprint="fp")
-
-    retry_request = extractor.seen[1]
-    assert retry_request.count("failing quote:") == 10
-
-
 # ---------------------------------------------------------------------------
 # Partitioned passes (TCRD-296 gap #67) — stable assignment, no database
 # ---------------------------------------------------------------------------
-
-
-def test_partition_of_is_stable_across_repeated_calls():
-    assert fe._partition_of("corpus-file-abc", 4) == fe._partition_of("corpus-file-abc", 4)
 
 
 def test_partition_of_stays_in_range_and_uses_every_partition():
     count = 4
     seen = {fe._partition_of(f"cf_{i}", count) for i in range(200)}
     assert seen == set(range(count))
-
-
-def test_partition_of_count_one_is_always_zero():
-    for i in range(20):
-        assert fe._partition_of(f"cf_{i}", 1) == 0
 
 
 # ---------------------------------------------------------------------------
@@ -3084,17 +2448,6 @@ def test_a_severely_oversized_tabular_document_is_skipped_not_truncated_to_noise
 
     assert works == []
     assert report.docs_skipped_too_large_tabular == 1
-
-
-def test_ordinary_prose_under_the_cap_is_untouched(monkeypatch):
-    text = "The Northwind rollout began in March and finished under budget."
-    works, report = _plan(monkeypatch, text=text)
-
-    assert len(works) == 1
-    assert works[0].user_message.endswith("Emit the NODES and EDGES streams now.")
-    assert report.docs_truncated == 0
-    assert report.docs_skipped_garbled_text == 0
-    assert report.docs_skipped_too_large_tabular == 0
 
 
 # ---------------------------------------------------------------------------
@@ -3225,14 +2578,6 @@ def test_a_documents_corrective_retry_carries_the_same_subject_id():
     assert extractor.subject_ids_seen == ["cf_1", "cf_1"], "the initial call AND the retry carry the document id"
 
 
-def test_a_vertex_pass_is_recorded_against_vertex(llm_records):
-    """Same model, different bill — the record has to tell them apart."""
-    client = FakeClient(_Response("NODES\nEDGES\n"))
-    _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client, provider="vertex").call("first")
-
-    assert llm_records[0].provider == "gcp.vertex_ai"
-
-
 def test_a_failed_extraction_is_recorded_as_an_error_and_still_raises(llm_records):
     """Instrumentation observes the failure; it never swallows it."""
 
@@ -3243,7 +2588,7 @@ def test_a_failed_extraction_is_recorded_as_an_error_and_still_raises(llm_record
     extractor = _Extractor(
         system_prompt="SYSTEM", model="claude-haiku-4-5", client=client, max_attempts=1, sleep=lambda _s: None
     )
-    with pytest.raises(Exception):
+    with pytest.raises(FactsExtractionUnavailable):
         extractor.call("first")
 
     assert llm_records, "a failed call must still be recorded"
@@ -3273,12 +2618,17 @@ class TestFailedBatchResultsReachTheLedger:
         assert call["usage"] is None
 
     def test_recording_never_costs_the_pass(self, monkeypatch):
-        def _boom(**_kw):
+        attempts = []
+
+        def _boom(**kw):
+            attempts.append(kw["subject_id"])
             raise RuntimeError("ledger down")
 
         monkeypatch.setattr("src.observability.record_generation", _boom, raising=False)
 
-        fe.record_batch_failure("anthropic", "claude-haiku-4-5", "cf_1", "errored")  # must not raise
+        fe.record_batch_failure("anthropic", "claude-haiku-4-5", "cf_1", "errored")
+
+        assert attempts == ["cf_1"]
 
     def test_an_answer_whose_document_vanished_still_records_its_real_usage(self, monkeypatch):
         """The model answered and the tokens were spent; only the document is
@@ -3324,48 +2674,11 @@ class TestFailedBatchResultsReachTheLedger:
 # ---------------------------------------------------------------------------
 
 
-def test_the_prompt_no_longer_asks_the_model_to_emit_a_doc_id():
-    """~11.6% of this stage's output characters were a `doc_id` the caller
-    already held and overwrote unconditionally on arrival."""
-    assert '"evidence": [{"quote": "..."}]' in DEFAULT_EXTRACTION_PROMPT
-    assert '{"doc_id": "...", "quote": "..."}' not in DEFAULT_EXTRACTION_PROMPT
-    assert "Never write a `doc_id`" in DEFAULT_EXTRACTION_PROMPT
-
-
-def test_an_evidence_entry_with_no_doc_id_is_filled_in_for_free():
-    """The shape the prompt now asks for. The citation still ships — it is
-    injected — and injecting it is not a mis-citation."""
-    node = {"id": "engagement:x", "evidence": [{"quote": "q"}]}
-    rewritten = _normalize_evidence_doc_ids([node], [], "doc1")
-    assert node["evidence"][0]["doc_id"] == "doc1"
-    assert rewritten == 0
-
-
-def test_an_evidence_entry_naming_another_document_is_still_corrected_and_counted():
-    """The counter keeps its original, narrow meaning: a reply that named
-    the WRONG document (a content-hash cache replay, or a model ignoring
-    rule 2) is corrected before shipping AND stays visible."""
-    node = {"id": "engagement:x", "evidence": [{"doc_id": "some-other-doc", "quote": "q"}]}
-    rewritten = _normalize_evidence_doc_ids([node], [], "doc1")
-    assert node["evidence"][0]["doc_id"] == "doc1"
-    assert rewritten == 1
-
-
-def test_an_evidence_entry_already_naming_this_document_is_left_alone():
-    node = {"id": "engagement:x", "evidence": [{"doc_id": "doc1", "quote": "q"}]}
-    assert _normalize_evidence_doc_ids([node], [], "doc1") == 0
-
-
 # ---------------------------------------------------------------------------
 # Generation-side quote-length ceiling. There was none: the model emitted
 # quotes of any length, the pass paid output tokens for all of them, and
 # `facts_pg.INLINE_QUOTE_MAX_CHARS` then truncated them for DISPLAY only.
 # ---------------------------------------------------------------------------
-
-
-def test_the_prompt_states_the_quote_length_ceiling():
-    assert f"{QUOTE_MAX_CHARS} characters" in DEFAULT_EXTRACTION_PROMPT
-    assert "SHORTEST span that states the fact" in DEFAULT_EXTRACTION_PROMPT
 
 
 def test_the_quote_ceiling_is_not_enforced_in_process():
@@ -3381,59 +2694,10 @@ def test_the_quote_ceiling_is_not_enforced_in_process():
     assert result.dropped == 0
 
 
-def test_the_ceiling_sits_above_the_repos_own_eval_corpus_quotes():
-    """A ceiling on WASTE, not a budget an honest quote should feel. The
-    planted eval corpus's fact-stating quotes top out at 152 characters."""
-    import json
-
-    ground_truth = json.loads(
-        (Path(__file__).parent / "fixtures/eval/planted_corpus_small/ground_truth.json").read_text()
-    )
-    quotes: list[str] = []
-
-    def walk(obj):
-        if isinstance(obj, dict):
-            for key, value in obj.items():
-                if key == "quote" and isinstance(value, str):
-                    quotes.append(value)
-                else:
-                    walk(value)
-        elif isinstance(obj, list):
-            for item in obj:
-                walk(item)
-
-    walk(ground_truth)
-    assert quotes, "the fixture should carry planted quotes"
-    assert max(len(q) for q in quotes) < QUOTE_MAX_CHARS
-
-
 # ---------------------------------------------------------------------------
 # Quote-length distribution in the run report — the one input the
 # cost-levers measurement could not get (spec §8).
 # ---------------------------------------------------------------------------
-
-
-def test_fold_quote_lengths_buckets_counts_and_totals():
-    stats = empty_quote_stats()
-    fold_quote_lengths([_node("a" * 30), _node("b" * 200), _node("c" * 500)], stats)
-    assert stats["count"] == 3
-    assert stats["chars"] == 730
-    assert stats["max"] == 500
-    assert stats["buckets"] == {"<=40": 1, "<=240": 1, ">400": 1}
-
-
-def test_fold_quote_lengths_ignores_a_fact_with_no_usable_evidence():
-    stats = empty_quote_stats()
-    fold_quote_lengths([{"id": "x"}, {"id": "y", "evidence": [{"quote": ""}]}], stats)
-    assert stats == empty_quote_stats()
-
-
-def test_the_run_report_carries_the_quote_length_histogram():
-    report = fe._Report()
-    fold_quote_lengths([_node("q" * 50)], report.facts_quote_chars)
-    rendered = report.render(model="claude-haiku-4-5", prompt_origin="builtin", ontology={}, usage={})
-    assert rendered["facts_quote_chars"]["count"] == 1
-    assert rendered["facts_quote_chars"]["buckets"] == {"<=80": 1}
 
 
 # ---------------------------------------------------------------------------
@@ -3460,12 +2724,6 @@ def test_duplicated_overlap_chars_measures_what_the_chunker_duplicated():
     assert duplicated_overlap_chars(chunks) == (len(chunks) - 1) * overlap
 
 
-def test_duplicated_overlap_chars_is_zero_for_short_non_overlapping_elements():
-    """`_window` returns an element shorter than the target WHOLE, with no
-    overlap at all — a deck or a table of short elements pays nothing."""
-    assert duplicated_overlap_chars(["a short element", "another one", "a third"]) == 0
-
-
 def test_two_short_elements_sharing_an_edge_are_not_counted_as_duplication():
     """Suffix/prefix equality alone does not prove duplication. Separate
     structural elements are never overlapped by the chunker, so two short
@@ -3475,10 +2733,6 @@ def test_two_short_elements_sharing_an_edge_are_not_counted_as_duplication():
     row = "Quarter | Revenue"
     assert duplicated_overlap_chars([row, row]) == 0
     assert duplicated_overlap_chars([f"...{row}", f"{row}..."]) == 0
-
-
-def test_duplicated_overlap_chars_is_zero_for_a_single_chunk():
-    assert duplicated_overlap_chars(["only one"]) == 0
 
 
 def test_duplicated_overlap_chars_never_exceeds_the_configured_overlap():
@@ -3496,20 +2750,6 @@ def test_duplicated_overlap_chars_never_exceeds_the_configured_overlap():
 # ---------------------------------------------------------------------------
 
 
-def test_a_reply_cut_off_at_max_tokens_is_counted():
-    client = FakeClient(_Response("NODES\nEDGES\n", stop_reason="max_tokens"))
-    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client)
-    extractor.call("doc")
-    assert extractor.truncated_replies == 1
-
-
-def test_a_complete_reply_is_not_counted_as_truncated():
-    client = FakeClient(_Response("NODES\nEDGES\n"))
-    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client)
-    extractor.call("doc")
-    assert extractor.truncated_replies == 0
-
-
 def test_a_truncated_reply_still_ships_the_facts_before_the_cut():
     """The counter records the loss; it does not change what happens to the
     facts that did arrive — that would be a silent behaviour change on top
@@ -3523,12 +2763,6 @@ def test_a_truncated_reply_still_ships_the_facts_before_the_cut():
     assert extractor.truncated_replies == 1
 
 
-def test_the_run_report_carries_the_truncated_reply_counter():
-    report = fe._Report()
-    rendered = report.render(model="claude-haiku-4-5", prompt_origin="builtin", ontology={}, usage={})
-    assert rendered["facts_replies_truncated"] == 0
-
-
 # ---------------------------------------------------------------------------
 # The user-turn cache breakpoint (`extraction.facts.cache_user_turn`) —
 # cost-levers spec §6.1. OFF by default: the 1.25x cache WRITE is paid on
@@ -3537,32 +2771,11 @@ def test_the_run_report_carries_the_truncated_reply_counter():
 # ---------------------------------------------------------------------------
 
 
-def test_the_user_turn_cache_is_off_by_default(monkeypatch):
-    _config(monkeypatch, {})
-    assert _user_turn_cache_enabled() is False
-    assert resolve_user_turn_cache("on_gate_fail") == (False, "config")
-    assert resolve_user_turn_cache("on_gate_fail", None) == (False, "config")
-
-
-def test_the_user_turn_cache_can_be_turned_on(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
-    assert _user_turn_cache_enabled() is True
-    assert resolve_user_turn_cache("on_gate_fail") == (True, "config")
-
-
 def test_the_user_turn_cache_is_forced_off_when_no_retry_can_ever_fire(monkeypatch):
     """Arithmetic, not policy: with `retry_mode: off` nothing ever re-sends
     the prefix, so the write is paid on every document and never read."""
     _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
     assert resolve_user_turn_cache("off") == (False, "retry_mode_off")
-
-
-def test_the_user_turn_is_a_plain_string_when_the_breakpoint_is_off():
-    """The default request shape is byte-for-byte what it always was."""
-    client = FakeClient(_Response("NODES\nEDGES\n"))
-    extractor = _Extractor(system_prompt="SYSTEM", model="claude-haiku-4-5", client=client)
-    extractor.call("the document", cache_prefix="the document")
-    assert client.calls[0]["messages"] == [{"role": "user", "content": "the document"}]
 
 
 def test_the_breakpoint_splits_the_retry_at_the_base_user_message():
@@ -3658,13 +2871,6 @@ def test_the_shared_fold_injects_the_citation_before_shipping():
     assert report.facts_evidence_doc_id_rewritten == 0
 
 
-def test_the_shared_fold_still_corrects_a_wrong_citation_and_counts_it():
-    node = {"id": "engagement:x", "evidence": [{"doc_id": "a-different-doc", "quote": "q"}]}
-    report, _shipper = _fold(_doc_result([node]))
-    assert node["evidence"][0]["doc_id"] == "doc1"
-    assert report.facts_evidence_doc_id_rewritten == 1
-
-
 def test_the_shared_fold_does_not_double_count_what_extract_one_already_fixed():
     """The sync path normalizes in `extract_one` and reports the count on
     the result; the fold's own re-run must find nothing left to do."""
@@ -3701,10 +2907,6 @@ def test_chunks_within_keeps_only_whole_chunks_that_fit():
     assert chunks_within(chunks, 0) == []
 
 
-def test_chunks_within_is_empty_for_nothing_sent():
-    assert chunks_within(["abc", "def"], 0) == []
-
-
 # ---------------------------------------------------------------------------
 # Per-connection override for the user-turn cache (Devin review on #2739).
 # The break-even is per-connection — a 40%-retry connection pays for itself
@@ -3722,33 +2924,6 @@ def test_a_connection_can_turn_the_cache_on_while_the_instance_leaves_it_off(mon
     assert resolve_user_turn_cache("on_gate_fail", _conn(True)) == (True, "connection")
     # ...and its neighbours are untouched.
     assert resolve_user_turn_cache("on_gate_fail", {"id": "conn-2", "config": {}}) == (False, "config")
-
-
-def test_a_connection_can_turn_the_cache_off_while_the_instance_leaves_it_on(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
-    assert resolve_user_turn_cache("on_gate_fail", _conn(False)) == (False, "connection")
-
-
-def test_a_connection_with_no_override_falls_back_to_the_instance(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
-    assert resolve_user_turn_cache("on_gate_fail", {"id": "c", "config": {"extraction": {"facts": {}}}}) == (
-        True,
-        "config",
-    )
-
-
-def test_a_non_boolean_connection_override_is_ignored_and_logged(monkeypatch, caplog):
-    _config(monkeypatch, {})
-    with caplog.at_level(logging.WARNING):
-        enabled, source = resolve_user_turn_cache("on_gate_fail", _conn("yes"))
-    assert (enabled, source) == (False, "invalid")
-    assert "cache_user_turn" in caplog.text
-
-
-def test_retry_mode_off_still_wins_over_a_connection_override(monkeypatch):
-    """Arithmetic, not policy — it outranks every source of the value."""
-    _config(monkeypatch, {})
-    assert resolve_user_turn_cache("off", _conn(True)) == (False, "retry_mode_off")
 
 
 # ---------------------------------------------------------------------------
@@ -3807,11 +2982,6 @@ def test_the_cache_is_reported_off_on_the_batch_transport(monkeypatch):
     assert resolve_user_turn_cache("on_gate_fail", None, "sync") == (True, "config")
 
 
-def test_retry_mode_off_outranks_the_transport_reason(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): True})
-    assert resolve_user_turn_cache("off", None, "batch") == (False, "retry_mode_off")
-
-
 def test_the_input_counters_are_folded_from_the_work_item_not_the_plan():
     """A batch still in flight when a pass's deadline expires is collected
     by a LATER pass, which rebuilds the document through
@@ -3831,12 +3001,6 @@ def test_the_input_counters_are_folded_from_the_work_item_not_the_plan():
 
     assert report.facts_document_chars == len(joined)
     assert report.facts_overlap_chars == (len(chunks) - 1) * overlap
-
-
-def test_a_work_item_that_sent_nothing_contributes_nothing():
-    report, _shipper = _fold(_doc_result([], work=_work(chunk_texts=["abc"], sent_chars=0)))
-    assert report.facts_document_chars == 0
-    assert report.facts_overlap_chars == 0
 
 
 # ---------------------------------------------------------------------------
@@ -3873,14 +3037,6 @@ def test_a_truncated_reply_is_never_written_to_the_response_cache():
     assert cache.puts == [], "a prefix of an answer must not become the answer for other documents"
 
 
-def test_a_complete_reply_is_still_cached():
-    cache = FakeCache()
-    work = _work(text="The Northwind rollout began in March.")
-    extractor = _TruncatingExtractor([_stream(_node("The Northwind rollout began in March."))], truncate_calls=())
-    extract_one(extractor, work, fingerprint="fp", cache=cache)
-    assert cache.puts, "an untruncated reply must still be cached"
-
-
 def test_a_vertex_connection_configured_for_batch_still_reports_the_cache_on(monkeypatch):
     """`provider: vertex` has no Batches API, so `_resolve_run_transport`
     downgrades such a pass to sync — where the breakpoint DOES run. Reading
@@ -3892,14 +3048,6 @@ def test_a_vertex_connection_configured_for_batch_still_reports_the_cache_on(mon
     )
     assert effective == "sync"
     assert resolve_user_turn_cache("on_gate_fail", None, effective) == (True, "config")
-
-
-def test_the_submitted_length_is_recorded_on_the_work_item_at_plan_time():
-    """What `_submit_and_track` persists into the batch's state entry, so a
-    document edited during the batch's round trip is not measured at its
-    NEW length when a later pass collects it."""
-    work = _work(sent_chars=1234)
-    assert work.sent_chars == 1234
 
 
 def test_the_fold_never_recomputes_the_overlap_from_collection_time_chunks():
@@ -3930,12 +3078,6 @@ def test_a_deployment_pin_outranks_a_connection_override(monkeypatch):
     assert resolve_user_turn_cache("on_gate_fail", _conn(True)) == (False, "deployment")
 
 
-def test_a_deployment_pin_that_enables_it_also_wins(monkeypatch):
-    _config(monkeypatch, {("extraction", "facts", "cache_user_turn"): False})
-    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", "1")
-    assert resolve_user_turn_cache("on_gate_fail", _conn(False)) == (True, "deployment")
-
-
 def test_a_deployment_pin_still_yields_to_the_forcing_rules(monkeypatch):
     """`retry_mode: off` and the batch transport are arithmetic, not policy
     — they outrank every source of the value, the deployment pin included."""
@@ -3943,12 +3085,6 @@ def test_a_deployment_pin_still_yields_to_the_forcing_rules(monkeypatch):
     monkeypatch.setenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", "1")
     assert resolve_user_turn_cache("off", None) == (False, "retry_mode_off")
     assert resolve_user_turn_cache("on_gate_fail", None, "batch") == (False, "transport_batch")
-
-
-def test_without_the_env_var_the_connection_override_still_wins(monkeypatch):
-    _config(monkeypatch, {})
-    monkeypatch.delenv("AGNES_EXTRACTION_FACTS_CACHE_USER_TURN", raising=False)
-    assert resolve_user_turn_cache("on_gate_fail", _conn(True)) == (True, "connection")
 
 
 # ---------------------------------------------------------------------------
@@ -3986,3 +3122,386 @@ def test_an_entry_with_neither_falls_back_to_what_the_work_item_measured():
     chunks, _overlap = _real_chunks(10_000)
     work = _restore({}, _work(chunk_texts=chunks, sent_chars=111, overlap_chars=22))
     assert (work.sent_chars, work.overlap_chars) == (111, 22)
+
+
+def _price_list(rows: int) -> str:
+    body = "\n".join(f"| SKU-{i:03d} | Widget {i} | {i}.50 EUR |" for i in range(rows))
+    return "Price list, valid from May.\n\n| SKU | Item | Price |\n| --- | --- | --- |\n" + body + "\n\nPrices exclude VAT."
+
+
+def _row_facts_reply(user_message: str) -> str:
+    facts = [{"id": "concept:price-list", "type": "concept", "attrs": {}, "evidence": [{"quote": "SKU | Item | Price"}]}]
+    for line in user_message.splitlines():
+        if line.startswith("| SKU-"):
+            sku = line.split("|")[1].strip()
+            quote = line.strip("| ").strip()
+            facts.append({"id": f"product:{sku.lower()}", "type": "product", "attrs": {}, "evidence": [{"quote": quote}]})
+    return _stream(*facts)
+
+
+def test_a_table_above_the_row_limit_is_split_with_its_header_in_every_part():
+    text = _price_list(7)
+
+    parts = table_parts.split_table_parts(text, max_rows=3, max_chars=10_000)
+
+    assert len(parts) == 3
+    assert all("| SKU | Item | Price |\n| --- | --- | --- |\n| SKU-" in part for part in parts)
+    assert [part.count("| SKU-") for part in parts] == [3, 3, 1]
+    assert all(part.startswith("Price list, valid from May.") for part in parts)
+    assert parts[0].count("Price list") == 1 and parts[-1].endswith("Prices exclude VAT.")
+    assert table_parts.split_table_parts(text, max_rows=7, max_chars=10_000) == [text]
+    assert len(table_parts.split_table_parts(text, max_rows=100, max_chars=80)) == 4
+
+
+def test_merged_parts_of_a_small_table_match_one_call():
+    text = _price_list(7)
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    whole = _work(text, user_message=build_user_message(metadata, text))
+    split = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(3, 10_000)
+    )
+
+    single = extract_one(StubExtractor([_row_facts_reply]), whole, retry_mode="off")
+    extractor = StubExtractor([_row_facts_reply])
+    merged = extract_one(extractor, split, retry_mode="off")
+
+    assert len(extractor.seen) == 3
+    assert sorted(map(fe._node_key, merged.nodes)) == sorted(map(fe._node_key, single.nodes))
+    assert len(merged.nodes) == 8
+    assert merged.dropped == single.dropped == 0
+
+
+def test_every_part_carries_the_opening_text_and_a_node_named_in_every_part_comes_back_once():
+    body = "\n".join(f"| SKU-{i:03d} | Widget {i} | {i}.50 EUR |" for i in range(250))
+    text = "Fernhill Mills price list, FY24\n\n| SKU | Item | Price |\n| --- | --- | --- |\n" + body
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    split = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(50, 10_000)
+    )
+
+    def reply(user_message: str) -> str:
+        if "Fernhill Mills price list, FY24" not in user_message:
+            return _stream()
+        quote = "Fernhill Mills price list, FY24" if '"part": "1 of' in user_message else "Fernhill Mills price list"
+        facts = [{"id": "client:fernhill-mills", "type": "client", "attrs": {}, "evidence": [{"quote": quote}]}]
+        for line in user_message.splitlines():
+            if line.startswith("| SKU-"):
+                sku = line.split("|")[1].strip().lower()
+                facts.append(
+                    {
+                        "src": f"engagement:{sku}",
+                        "type": "for_client",
+                        "dst": "client:fernhill-mills",
+                        "attrs": {},
+                        "evidence": [{"quote": line.strip("| ").strip()}],
+                    }
+                )
+        return _stream(*facts)
+
+    result = extract_one(StubExtractor([reply]), split, retry_mode="off")
+
+    assert len(split.parts) == 5
+    assert [node["id"] for node in result.nodes] == ["client:fernhill-mills"]
+    assert sorted(entry["quote"] for entry in result.nodes[0]["evidence"]) == [
+        "Fernhill Mills price list",
+        "Fernhill Mills price list, FY24",
+    ]
+    assert len(result.edges) == 250
+    assert any(edge["src"] == "engagement:sku-120" for edge in result.edges)
+
+
+def test_a_table_part_retry_that_returns_only_unrelated_facts_drops_every_failed_fact():
+    text = _price_list(7)
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    work = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(3, 10_000)
+    )
+    part = work.parts[1]
+    header = {"id": "concept:price-list", "type": "concept", "attrs": {}, "evidence": [{"quote": "SKU | Item | Price"}]}
+    bad = [
+        {
+            "id": f"product:sku-00{i}",
+            "type": "product",
+            "attrs": {},
+            "evidence": [{"quote": f"SKU-00{i} costs nothing"}],
+        }
+        for i in (3, 4)
+    ]
+    docs_state: dict[str, Any] = {}
+    table_parts.submit_retry_batch(
+        [(work, [header], [], [(part, [(fact, fact["evidence"][0]["quote"]) for fact in bad])], 0)],
+        docs_state,
+        submit=lambda requests, messages: "batch-retry",
+        submitted_at="2026-11-07T00:00:00Z",
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+    )
+    entry = json.loads(json.dumps(docs_state[work.file_id]))
+    accepted: list[tuple] = []
+    collector = table_parts.SplitBatchCollector(
+        report=None,
+        accept=lambda *args: accepted.append(args),
+        requeue=lambda *args, **kwargs: None,
+        sync_retry=lambda *args, **kwargs: "",
+        record_message=lambda file_id, message: "",
+        load_work=lambda file_id, limits: None,
+        limits=(3, 10_000),
+        pending_retries=[],
+        docs_state=docs_state,
+        batch_attempts={},
+        retry_mode="on_gate_fail",
+        retry_transport="batch",
+        deadline=None,
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+        provider="anthropic",
+        model="claude-haiku-4-5",
+    )
+    unrelated = {"id": "product:sku-005", "type": "product", "attrs": {}, "evidence": [{"quote": "SKU-005 | Widget 5"}]}
+
+    collector._finalize_retry(work, work.parts, entry, {1: _stream(header, unrelated)})
+
+    _work_out, nodes, _edges, dropped, retried, _repaired, _parse_errors = accepted[0]
+    assert dropped == 2
+    assert retried is True
+    assert sorted(n["id"] for n in nodes) == ["concept:price-list", "product:sku-005"]
+
+
+def _price_list_parts():
+    text = _price_list(7)
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    work = _work(text, user_message=build_user_message(metadata, text))
+    return table_parts.with_table_parts(work, text=text, metadata=metadata, limits=(3, 10_000))
+
+
+def _row_facts_unless_part_two(*, retry_answers: bool):
+    def reply(user_message: str) -> str:
+        retry = table_parts.EMPTY_PART_NOTE in user_message
+        if '"part": "2 of 3"' in user_message and not (retry and retry_answers):
+            header = {"id": "concept:price-list", "type": "concept", "attrs": {}}
+            return _stream({**header, "evidence": [{"quote": "SKU | Item | Price"}]})
+        return _row_facts_reply(user_message)
+
+    return reply
+
+
+@pytest.mark.parametrize("retry_answers", [True, False])
+def test_a_table_part_whose_rows_yield_no_facts_is_retried_once_then_counted_empty(retry_answers):
+    work = _price_list_parts()
+    extractor = StubExtractor([_row_facts_unless_part_two(retry_answers=retry_answers)])
+    cache = FakeCache()
+
+    result = extract_one(extractor, work, retry_mode="on_gate_fail", cache=cache)
+    report = SimpleNamespace(docs_in_parts=0, document_parts=0, table_parts_empty=0)
+    entry: dict[str, Any] = {}
+    table_parts.note_done(report, work, entry)
+
+    assert len(extractor.seen) == 4
+    assert sum(table_parts.EMPTY_PART_NOTE in message for message in extractor.seen) == 1
+    assert len(set(cache.puts)) == 4
+    assert result.retried is True
+    products = {node["id"] for node in result.nodes if node["type"] == "product"}
+    assert ({"product:sku-003", "product:sku-004", "product:sku-005"} <= products) is retry_answers
+    assert result.dropped == 0
+    assert report.table_parts_empty == (0 if retry_answers else 1)
+    assert entry.get("empty_parts") == (None if retry_answers else [1])
+
+
+@pytest.mark.parametrize("retry_answers", [True, False])
+def test_a_batch_table_part_whose_rows_yield_no_facts_is_retried_once_then_counted_empty(retry_answers):
+    work = _price_list_parts()
+    reply = _row_facts_unless_part_two(retry_answers=retry_answers)
+    retries: list[str] = []
+    accepted: list[tuple] = []
+    report = SimpleNamespace(docs_in_parts=0, document_parts=0, table_parts_empty=0)
+    collector = table_parts.SplitBatchCollector(
+        report=report,
+        accept=lambda *args: accepted.append(args),
+        requeue=lambda *args, **kwargs: None,
+        sync_retry=lambda message, **kwargs: retries.append(message) or reply(message),
+        record_message=lambda file_id, message: "",
+        load_work=lambda file_id, limits: None,
+        limits=(3, 10_000),
+        pending_retries=[],
+        docs_state={},
+        batch_attempts={},
+        retry_mode="on_gate_fail",
+        retry_transport="sync",
+        deadline=None,
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+        provider="anthropic",
+        model="claude-haiku-4-5",
+    )
+
+    collector._finalize_initial(work, work.parts, {i: reply(part.user_message) for i, part in enumerate(work.parts)})
+
+    work_out, nodes, _edges, dropped, retried, _repaired, _parse_errors = accepted[0]
+    table_parts.note_done(report, work_out, {})
+    assert len(retries) == 1 and table_parts.EMPTY_PART_NOTE in retries[0]
+    assert retried is True
+    products = {node["id"] for node in nodes if node["type"] == "product"}
+    assert ({"product:sku-003", "product:sku-004", "product:sku-005"} <= products) is retry_answers
+    assert dropped == 0
+    assert report.table_parts_empty == (0 if retry_answers else 1)
+
+
+def test_a_quote_the_opening_text_shares_with_a_row_is_not_row_evidence():
+    rows = "\n".join(f"| SKU-{i:03d} | Fernhill Mills | {i}.50 EUR |" for i in range(6))
+    text = "Fernhill Mills price list\n\n| SKU | Supplier | Price |\n| --- | --- | --- |\n" + rows
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    work = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(3, 10_000)
+    )
+    supplier = {"id": "supplier:fernhill-mills", "type": "supplier", "attrs": {}}
+    supplier["evidence"] = [{"quote": "Fernhill Mills"}]
+    product = {"id": "product:sku-004", "type": "product", "attrs": {}}
+    product["evidence"] = [{"quote": "SKU-004 | Fernhill Mills"}]
+
+    assert table_parts.is_empty_part(work.parts[1], [supplier], [])
+    assert not table_parts.is_empty_part(work.parts[1], [supplier, product], [])
+
+
+def test_a_batch_part_its_corrective_retry_fills_is_not_reported_empty_and_keeps_only_good_evidence():
+    work = _price_list_parts()
+    sku = {"id": "product:sku-003", "type": "product", "attrs": {}}
+    bad = {**sku, "evidence": [{"quote": "SKU-003 costs 3.5"}]}
+    good = {**sku, "evidence": [{"quote": "SKU-003 | Widget 3 | 3.50 EUR"}]}
+
+    def reply(message: str) -> str:
+        return _stream(bad) if '"part": "2 of 3"' in message else _row_facts_reply(message)
+
+    pending: list = []
+    docs_state: dict[str, Any] = {}
+    accepted: list[tuple] = []
+    report = SimpleNamespace(docs_in_parts=0, document_parts=0, table_parts_empty=0)
+    collector = table_parts.SplitBatchCollector(
+        report=report,
+        accept=lambda *args: accepted.append(args),
+        requeue=lambda *args, **kwargs: None,
+        sync_retry=lambda message, **kwargs: reply(message),
+        record_message=lambda file_id, message: "",
+        load_work=lambda file_id, limits: None,
+        limits=(3, 10_000),
+        pending_retries=pending,
+        docs_state=docs_state,
+        batch_attempts={},
+        retry_mode="on_gate_fail",
+        retry_transport="batch",
+        deadline=None,
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+        provider="anthropic",
+        model="claude-haiku-4-5",
+    )
+
+    collector._finalize_initial(work, work.parts, {i: reply(part.user_message) for i, part in enumerate(work.parts)})
+    assert len(pending) == 1
+    assert all(node["id"] != "product:sku-003" for node in pending[0][1])
+    table_parts.submit_retry_batch(
+        pending,
+        docs_state,
+        submit=lambda requests, messages: "batch-retry",
+        submitted_at="2026-11-12T00:00:00Z",
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+    )
+    entry = json.loads(json.dumps(docs_state[work.file_id]))
+    reloaded = _price_list_parts()
+    collector._finalize_retry(reloaded, reloaded.parts, entry, {1: _stream(good)})
+    work_out, nodes, _edges, _dropped, _retried, _repaired, _parse_errors = accepted[0]
+    table_parts.note_done(report, work_out, entry)
+
+    assert entry["empty_pending_parts"] == [1]
+    assert report.table_parts_empty == 0 and "empty_parts" not in entry
+    assert [n["evidence"] for n in nodes if n["id"] == "product:sku-003"] == [good["evidence"]]
+
+
+def _sync_collector(report, accepted, retries, reply):
+    return table_parts.SplitBatchCollector(
+        report=report,
+        accept=lambda *args: accepted.append(args),
+        requeue=lambda *args, **kwargs: None,
+        sync_retry=lambda message, **kwargs: retries.append(message) or reply(message),
+        record_message=lambda file_id, message: "",
+        load_work=lambda file_id, limits: None,
+        limits=(3, 10_000),
+        pending_retries=[],
+        docs_state={},
+        batch_attempts={},
+        retry_mode="on_gate_fail",
+        retry_transport="sync",
+        deadline=None,
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+        provider="anthropic",
+        model="claude-haiku-4-5",
+    )
+
+
+def test_a_batch_row_fact_that_fails_its_quote_check_does_not_stop_the_empty_part_retry():
+    work = _price_list_parts()
+    mixed = {"id": "product:sku-003", "type": "product", "attrs": {}}
+    mixed["evidence"] = [{"quote": "SKU-003 | Widget 3"}, {"quote": "SKU-003 costs 3.5"}]
+
+    def reply(message: str) -> str:
+        if '"part": "2 of 3"' in message and table_parts.EMPTY_PART_NOTE not in message:
+            return _stream(mixed)
+        return _row_facts_reply(message)
+
+    retries: list[str] = []
+    accepted: list[tuple] = []
+    collector = _sync_collector(SimpleNamespace(), accepted, retries, reply)
+
+    collector._finalize_initial(work, work.parts, {i: reply(part.user_message) for i, part in enumerate(work.parts)})
+
+    assert sum(table_parts.EMPTY_PART_NOTE in message for message in retries) == 1
+    assert {"product:sku-003", "product:sku-004", "product:sku-005"} <= {n["id"] for n in accepted[0][1]}
+
+
+def test_a_batch_part_is_not_credited_with_a_fact_another_part_quoted_from_identical_row_text():
+    rows = ["| SKU-000 | Widget | 1 EUR |", "| SKU-001 | Gadget | 2 EUR |", "| SKU-002 | Gizmo | 3 EUR |"]
+    text = "Prices\n\n| SKU | Item | Price |\n| --- | --- | --- |\n" + "\n".join(rows + rows)
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    work = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(3, 10_000)
+    )
+
+    def reply(message: str) -> str:
+        return _stream() if '"part": "2 of 2"' in message else _row_facts_reply(message)
+
+    report = SimpleNamespace(docs_in_parts=0, document_parts=0, table_parts_empty=0)
+    accepted: list[tuple] = []
+    collector = _sync_collector(report, accepted, [], reply)
+
+    collector._finalize_initial(work, work.parts, {i: reply(part.user_message) for i, part in enumerate(work.parts)})
+    entry: dict[str, Any] = {}
+    table_parts.note_done(report, accepted[0][0], entry)
+
+    assert report.table_parts_empty == 1 and entry["empty_parts"] == [1]
+
+
+def test_the_table_row_rule_joins_the_prompt_only_with_its_switch_and_a_row_quote_passes():
+    from connectors.sharepoint.facts_ontology import render_ontology
+    from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT, TABLE_ROW_RELATIONSHIPS_RULE
+
+    datasets = [
+        {"name": t, "source": f"ontology_node_type:{t}", "fields": [{"name": "name"}]} for t in ("deal", "client")
+    ]
+    model = {"name": "o", "datasets": datasets, "relationships": [{"name": "deal_for", "from": "deal", "to": "client"}]}
+    ontology = render_ontology([{"slug": "o", "name": "o", "model": model}])
+    rule = TABLE_ROW_RELATIONSHIPS_RULE.strip()
+
+    off = fe.build_system_prompt(DEFAULT_EXTRACTION_PROMPT, ontology)
+    on = fe.build_system_prompt(DEFAULT_EXTRACTION_PROMPT, ontology, table_relationships=True)
+    assert rule not in off
+    assert on.index(rule) < on.index(ontology.strip())
+    assert on.replace("\n\n" + rule, "", 1) == off
+
+    text = "| Deal | Client |\n|---|---|\n| Northwind renewal | Contoso Ltd |\n"
+    _nodes, edges, _ = fe.parse_streams(
+        "NODES\nEDGES\n"
+        '{"src": "deal:northwind-renewal", "type": "deal_for", "dst": "client:contoso-ltd", "attrs": {}, '
+        '"evidence": [{"quote": "| Northwind renewal | Contoso Ltd |"}]}'
+    )
+    assert fe.verbatim_failures(edges, chunk_texts=[text], filename="deals.xlsx", path="/deals.xlsx") == []

@@ -35,16 +35,19 @@ from pathlib import Path
 # from this same reload. See ``tests/_backend_pin.py`` for the full docstring
 # and the regression test this mechanism backs.
 from tests._backend_pin import reregister_requires_pg_handler as _reregister_requires_pg_handler
-from tests.db_pg._schema_replay import migrate_to_head
+from tests.db_pg import _clone_db
+from tests.db_pg._schema_replay import is_at_head, migrate_to_head, url_string
 
 
 def _alembic_upgrade(pg_engine) -> None:
+    if _clone_db.promote_to_head(pg_engine) or is_at_head(pg_engine):
+        return
     from alembic.config import Config
 
     repo_root = Path(__file__).resolve().parents[2]
     cfg = Config(str(repo_root / "alembic.ini"))
     cfg.set_main_option("script_location", str(repo_root / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    cfg.attributes["sqlalchemy.url"] = url_string(pg_engine)
     migrate_to_head(cfg)
 
 
@@ -66,7 +69,27 @@ def _seed_pg_system_groups(pg_engine) -> None:
             )
 
 
-def build_seeded_client(backend, tmp_path, monkeypatch, pg_engine):
+_shared_app: dict = {}
+
+
+def _seeded_client_app(*, fresh: bool):
+    from app.main import create_app
+
+    if fresh:
+        return create_app()
+    if "app" not in _shared_app:
+        with _clone_db.outside_item_timeout():
+            app = create_app()
+        _shared_app.update(app=app, pristine=dict(app.state._state))
+        return app
+    app = _shared_app["app"]
+    app.state._state.clear()
+    app.state._state.update(_shared_app["pristine"])
+    app.dependency_overrides.clear()
+    return app
+
+
+def build_seeded_client(backend, tmp_path, monkeypatch, pg_engine, *, fresh_app: bool = False):
     """Configure ``backend`` ('duckdb'|'pg'), seed admin+analyst users, and
     return ``(TestClient, admin_token)``.
 
@@ -81,7 +104,7 @@ def build_seeded_client(backend, tmp_path, monkeypatch, pg_engine):
     if backend == "pg":
         _alembic_upgrade(pg_engine)
         _seed_pg_system_groups(pg_engine)
-        monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+        monkeypatch.setenv("AGNES_DB_URL", url_string(pg_engine))
         import src.db_pg as db_pg
 
         db_pg.dispose()
@@ -118,10 +141,9 @@ def build_seeded_client(backend, tmp_path, monkeypatch, pg_engine):
     user_group_members_repo().add_member("admin1", admin_gid, source="system_seed")
 
     from app.auth.jwt import create_access_token
-    from app.main import create_app
     from fastapi.testclient import TestClient
 
-    fastapi_app = create_app()
+    fastapi_app = _seeded_client_app(fresh=fresh_app)
     _reregister_requires_pg_handler(fastapi_app)
     client = TestClient(fastapi_app)
     return client, create_access_token("admin1", "admin@test.com")
@@ -218,4 +240,15 @@ def assert_pg_only_exemptions_fail_clean(client, token, exempt: dict[str, str]):
         "the typed RequiresPostgresBackend translation -- status 501 with "
         "body['error'] == 'requires_postgres_backend' -- got something "
         "else):\n" + "\n".join(f"  {k}: {v}" for k, v in sorted(bad.items()))
+    )
+
+
+def assert_no_server_errors(statuses, *, backend, known: dict[str, tuple[int, str]]):
+    unreasoned = sorted(k for k, (_, reason) in known.items() if not reason or not reason.strip())
+    assert not unreasoned, f"known server-error entries without a reason: {unreasoned}"
+    unexpected_kind = sorted(k for k, (expected, _) in known.items() if expected != 500 and expected >= 0)
+    assert not unexpected_kind, f"known server-error entries must expect 500 or -1: {unexpected_kind}"
+    failing = {k: s for k, s in statuses.items() if (s == 500 or s < 0) and not (k in known and known[k][0] == s)}
+    assert not failing, f"Parameter-free routes answer a raw 500 or raise on {backend}:\n" + "\n".join(
+        f"  {k}: {s}" for k, s in sorted(failing.items())
     )

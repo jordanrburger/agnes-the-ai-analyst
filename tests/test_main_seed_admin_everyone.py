@@ -15,195 +15,131 @@ manual ``/admin/access`` Everyone-membership step first.
 from __future__ import annotations
 
 import logging
-import uuid
+
+import pytest
 
 from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP
-from src.repositories.audit import AuditRepository
-from src.repositories.user_group_members import UserGroupMembersRepository
-from src.repositories.users import UserRepository
-from src.user_identity import normalize_email
-from tests._system_db import migrated_system_db
 
 
-def _run_seed_admin_block_with_failure(conn, email: str, boom: Exception) -> None:
-    """Replicate the FAILURE branch of the seed_admin block from
-    ``app.main`` lifespan — the ``except`` clause that used to swallow every
-    failure into ``logger.warning``.
+@pytest.fixture
+def boot_env(tmp_path, monkeypatch):
+    from src.db import close_system_db
 
-    Kept in step with the real block — see
-    ``test_seed_admin_failure_is_logged_and_recorded_durably``, which pins
-    the source itself so this replica cannot quietly drift away from it.
-    """
-    logger = logging.getLogger("app.main")
-    email = normalize_email(email)
-    try:
-        raise boom
-    except Exception as e:
-        logger.error("Seed admin failed for %s: %s", email, e, exc_info=True)
-        try:
-            AuditRepository(conn).log(
-                user_id=None,
-                action="startup.seed_admin_failed",
-                resource=email,
-                result="error",
-                params={"error": str(e)},
-            )
-        except Exception:
-            logger.debug("Could not record seed-admin failure to audit_log", exc_info=True)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TESTING", "1")
+    monkeypatch.setenv("JWT_SECRET_KEY", "test-jwt-secret-minimum-32-chars!!")
+    monkeypatch.delenv("SEED_ADMIN_PASSWORD", raising=False)
+    close_system_db()
+    yield monkeypatch
+    close_system_db()
 
 
-def _run_seed_admin_block(conn, email: str) -> str:
-    """Replicate the seed_admin block from ``app.main`` lifespan.
+def _boot(monkeypatch, seed_email: str) -> None:
+    from fastapi.testclient import TestClient
 
-    Kept in step with the real block — see
-    ``test_seed_admin_block_resolves_identity_case_insensitively``, which pins
-    the source itself so this replica cannot quietly drift away from it.
-    """
-    repo = UserRepository(conn)
-    email = normalize_email(email)
-    existing = repo.get_by_email_ci(email)
-    if not existing:
-        user_id = str(uuid.uuid4())
-        repo.create(id=user_id, email=email, name="Admin", password_hash=None)
-    else:
-        user_id = existing["id"]
-    admin_group = conn.execute(
-        "SELECT id FROM user_groups WHERE name = ?",
-        [SYSTEM_ADMIN_GROUP],
-    ).fetchone()
-    if admin_group:
-        UserGroupMembersRepository(conn).add_member(
-            user_id=user_id,
-            group_id=admin_group[0],
-            source="system_seed",
-            added_by="app.main:seed_admin",
-        )
-    everyone_group = conn.execute(
-        "SELECT id FROM user_groups WHERE name = ?",
-        [SYSTEM_EVERYONE_GROUP],
-    ).fetchone()
-    if everyone_group:
-        UserGroupMembersRepository(conn).add_member(
-            user_id=user_id,
-            group_id=everyone_group[0],
-            source="system_seed",
-            added_by="app.main:seed_admin",
-        )
-    return user_id
+    from app.main import app
+    from src.db import close_system_db
+
+    monkeypatch.setenv("SEED_ADMIN_EMAIL", seed_email)
+    with TestClient(app):
+        pass
+    close_system_db()
 
 
-def test_seed_admin_lands_in_both_admin_and_everyone():
-    """The seed admin must be in both groups so Everyone-scoped Required
-    grants surface for them on /catalog without manual operator action."""
-    conn = migrated_system_db()
+def _users_matching(email: str) -> list[tuple[str, str]]:
+    from src.db import get_system_db
 
-    user_id = _run_seed_admin_block(conn, "dev@localhost")
+    return get_system_db().execute("SELECT id, email FROM users WHERE lower(email) = lower(?)", [email]).fetchall()
 
-    groups = {
-        r[0]
-        for r in conn.execute(
-            "SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id = m.group_id WHERE m.user_id = ?",
+
+def _membership_counts(user_id: str) -> dict[str, int]:
+    from src.db import get_system_db
+
+    rows = (
+        get_system_db()
+        .execute(
+            "SELECT g.name, COUNT(*) FROM user_group_members m JOIN user_groups g ON g.id = m.group_id "
+            "WHERE m.user_id = ? GROUP BY g.name",
             [user_id],
-        ).fetchall()
-    }
-    assert SYSTEM_ADMIN_GROUP in groups, "seed admin must be in Admin (admin authorization)"
-    assert SYSTEM_EVERYONE_GROUP in groups, (
-        "seed admin must be in Everyone (Everyone-scoped grants must "
-        "surface for them — Required onboarding grant target)"
+        )
+        .fetchall()
     )
+    return {name: count for name, count in rows}
 
 
-def test_seed_admin_is_idempotent_on_re_run():
-    """Re-running ``seed_admin`` (lifespan startup hook fires every
-    boot) must not duplicate membership rows."""
-    conn = migrated_system_db()
+def test_seed_admin_lands_in_both_admin_and_everyone(boot_env):
+    _boot(boot_env, "Dev@Example.com")
 
-    user_id = _run_seed_admin_block(conn, "dev@localhost")
-    _run_seed_admin_block(conn, "dev@localhost")  # re-fire
-
-    counts = {}
-    for group_name in (SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP):
-        counts[group_name] = conn.execute(
-            "SELECT COUNT(*) FROM user_group_members m "
-            "JOIN user_groups g ON g.id = m.group_id "
-            "WHERE m.user_id = ? AND g.name = ?",
-            [user_id, group_name],
-        ).fetchone()[0]
-    assert counts[SYSTEM_ADMIN_GROUP] == 1, "Admin membership must not duplicate"
-    assert counts[SYSTEM_EVERYONE_GROUP] == 1, "Everyone membership must not duplicate"
+    users = _users_matching("dev@example.com")
+    assert [email for _, email in users] == ["dev@example.com"]
+    counts = _membership_counts(users[0][0])
+    assert counts.get(SYSTEM_ADMIN_GROUP) == 1
+    assert counts.get(SYSTEM_EVERYONE_GROUP) == 1
 
 
-def test_seed_admin_block_resolves_identity_case_insensitively():
-    """Pin the real lifespan block, not just the replica above.
+def test_seed_admin_is_idempotent_on_re_run(boot_env):
+    _boot(boot_env, "dev@example.com")
+    _boot(boot_env, "dev@example.com")
 
-    Seeding is an account-CREATING path. With a mixed-case
-    ``SEED_ADMIN_EMAIL`` over an existing normalized row, an exact-match
-    existence check mints a SECOND account and puts Admin + Everyone on it —
-    while every auth door resolves the OLDEST match, i.e. the row the person
-    actually signs in as, which has neither. A static read of the source is
-    the honest gate here: the block lives inline in ``lifespan`` and cannot be
-    called without standing up the whole app.
-    """
-    import pathlib
-
-    src = (pathlib.Path(__file__).resolve().parents[1] / "app" / "main.py").read_text()
-    start = src.index("seed_email = ")
-    block = src[start : src.index('added_by="app.main:seed_admin"', start)]
-    assert "normalize_email(" in block, "seed_email must be normalized on write"
-    assert "get_by_email_ci(seed_email)" in block, "the existence check must fold case"
-    assert "get_by_email(seed_email)" not in block, "exact-match existence check would duplicate the account"
+    users = _users_matching("dev@example.com")
+    assert len(users) == 1
+    counts = _membership_counts(users[0][0])
+    assert counts.get(SYSTEM_ADMIN_GROUP) == 1
+    assert counts.get(SYSTEM_EVERYONE_GROUP) == 1
 
 
-def test_seed_admin_failure_is_logged_and_recorded_durably():
-    """A raised exception in the FAILURE branch must be logged at ERROR
-    (with the traceback) and recorded to ``audit_log`` — not swallowed into
-    ``logger.warning`` with no durable trace, which is what made a failed
-    seed invisible short of reading container logs on the VM."""
-    conn = migrated_system_db()
+def test_seed_admin_block_resolves_identity_case_insensitively(boot_env):
+    from src.repositories import users_repo
 
-    caplog_records: list[logging.LogRecord] = []
+    users_repo().create(id="legacy-admin", email="Dev@Example.com", name="Dev", password_hash=None)
+
+    _boot(boot_env, "DEV@EXAMPLE.COM")
+
+    assert [user_id for user_id, _ in _users_matching("dev@example.com")] == ["legacy-admin"]
+    counts = _membership_counts("legacy-admin")
+    assert counts.get(SYSTEM_ADMIN_GROUP) == 1
+    assert counts.get(SYSTEM_EVERYONE_GROUP) == 1
+
+
+def test_seed_admin_failure_is_logged_and_recorded_durably(boot_env):
+    import app.main as app_main
+    from src.db import get_system_db
+
+    real_members_repo = app_main.user_group_members_repo
+
+    class _AddMemberFails:
+        def __init__(self, real):
+            self._real = real
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+        def add_member(self, **kwargs):
+            raise RuntimeError("boom")
+
+    boot_env.setattr(app_main, "user_group_members_repo", lambda: _AddMemberFails(real_members_repo()))
+
+    records: list[logging.LogRecord] = []
 
     class _Handler(logging.Handler):
         def emit(self, record):
-            caplog_records.append(record)
+            records.append(record)
 
     logger = logging.getLogger("app.main")
-    handler = _Handler()
+    handler = _Handler(level=logging.ERROR)
     logger.addHandler(handler)
-    logger.setLevel(logging.DEBUG)
     try:
-        _run_seed_admin_block_with_failure(conn, "dev@localhost", RuntimeError("boom"))
+        _boot(boot_env, "dev@example.com")
     finally:
         logger.removeHandler(handler)
 
-    error_records = [r for r in caplog_records if r.levelno == logging.ERROR]
-    assert error_records, "seed-admin failure must be logged at ERROR"
-    assert error_records[0].exc_info is not None, (
-        "the ERROR log must carry the exception (exc_info), not just its message"
+    seed_errors = [r for r in records if r.getMessage().startswith("Seed admin failed for dev@example.com")]
+    assert len(seed_errors) == 1
+    assert seed_errors[0].exc_info is not None
+
+    rows = (
+        get_system_db()
+        .execute("SELECT resource, result FROM audit_log WHERE action = 'startup.seed_admin_failed'")
+        .fetchall()
     )
-
-    row = conn.execute("SELECT result, params FROM audit_log WHERE action = 'startup.seed_admin_failed'").fetchone()
-    assert row is not None, "seed-admin failure must be recorded to audit_log (durable, readable via /admin/activity)"
-    assert row[0] == "error"
-
-
-def test_seed_admin_block_surfaces_failure_loudly_in_real_source():
-    """Pin the real lifespan block's FAILURE branch — the ``except`` clause
-    that used to be ``logger.warning(f"Could not seed admin: {e}")`` and
-    nothing else. A static read of the source is the honest gate here: the
-    block lives inline in ``lifespan`` and cannot be called without standing
-    up the whole app (see ``test_seed_admin_block_resolves_identity_case_insensitively``
-    above for the same rationale)."""
-    import pathlib
-
-    src = (pathlib.Path(__file__).resolve().parents[1] / "app" / "main.py").read_text()
-    start = src.index("seed_email = normalize_email(")
-    end = src.index("# Seed the synthetic scheduler user", start)
-    block = src[start:end]
-
-    assert "except Exception as e:" in block, "must still catch Exception, never bare except / BaseException"
-    assert "except BaseException" not in block
-    assert "logger.error(" in block, "a failed seed must be logged at ERROR, not WARNING"
-    assert "exc_info=True" in block, "the ERROR log must carry the traceback"
-    assert 'action="startup.seed_admin_failed"' in block, "the failure must be recorded durably (audit_log)"
-    assert 'logger.warning(f"Could not seed admin: {e}")' not in block, "the old silent-swallow warning must be gone"
+    assert rows == [("dev@example.com", "error")]

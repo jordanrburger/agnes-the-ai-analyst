@@ -6,3 +6,4 @@ export type UpdateMarketplaceRequest = components['schemas']['UpdateMarketplaceR
 export type MarketplaceSyncResult = components['schemas']['MarketplaceSyncResponse']
 export type Plugin = components['schemas']['PluginResponse']
 export type AdminDisableResponse = components['schemas']['AdminDisableResponse']
+export type GrantResponse = components['schemas']['GrantResponse']

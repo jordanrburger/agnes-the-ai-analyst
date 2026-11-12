@@ -1,0 +1,14 @@
+{
+  "path": "/me/issues",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "My reports",
+    "chrome": "app",
+    "guard": "issue_reports",
+    "admin": false
+  },
+  "gate": {}
+}

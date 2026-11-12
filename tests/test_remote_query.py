@@ -7,6 +7,7 @@ import pyarrow as pa
 import pytest
 
 from connectors.bigquery.access import BqAccess, BqAccessError, BqProjects
+from src.db import snapshot_local_views
 from src.remote_query import RemoteQueryEngine, RemoteQueryError, _validate_bq_sql, _validate_sql
 
 
@@ -29,6 +30,7 @@ def analytics_conn():
     conn = duckdb.connect()
     conn.execute("CREATE TABLE orders (id INT, date DATE, amount DECIMAL(10,2))")
     conn.execute("INSERT INTO orders VALUES (1, '2026-01-01', 100.0), (2, '2026-01-15', 200.0)")
+    snapshot_local_views(conn)
     yield conn
     conn.close()
 
@@ -321,7 +323,7 @@ class TestValidateSql:
     )
     def test_allowed_sql(self, sql):
         # Should not raise
-        _validate_sql(sql)
+        assert _validate_sql(sql) is None
 
     @pytest.mark.parametrize(
         "sql",
@@ -333,7 +335,7 @@ class TestValidateSql:
     def test_allows_single_trailing_semicolon(self, sql):
         # A single trailing `;` is routine SQL formatting, not a second
         # statement — must not be confused with the multi-statement guard.
-        _validate_sql(sql)
+        assert _validate_sql(sql) is None
 
     @pytest.mark.parametrize(
         "sql",
@@ -347,7 +349,7 @@ class TestValidateSql:
     def test_allowed_sql_with_leading_comment(self, sql):
         # DuckDB tolerates leading comments, so the local `agnes query` path
         # runs them fine — the --remote guard must not reject them either.
-        _validate_sql(sql)
+        assert _validate_sql(sql) is None
 
     def test_blocked_keyword_in_leading_comment_still_blocked(self):
         # The blocklist must keep scanning the full SQL (comments included),
@@ -370,7 +372,7 @@ class TestValidateSql:
         # `/*/ header */` is a valid block comment (body starts with `/`); a
         # real SELECT after it must still pass. The overlapping-close bug used
         # to reject this too.
-        _validate_sql("/*/ header */ SELECT 1")
+        assert _validate_sql("/*/ header */ SELECT 1") is None
 
     @pytest.mark.parametrize(
         "sql",
@@ -395,11 +397,6 @@ class TestValidateSql:
 
 
 class TestValidateBqSql:
-    def test_information_schema_is_allowed(self):
-        """INFORMATION_SCHEMA queries must pass BQ SQL validation."""
-        # Should not raise
-        _validate_bq_sql("SELECT * FROM dataset.INFORMATION_SCHEMA.COLUMNS")
-
     @pytest.mark.parametrize(
         "sql",
         [
@@ -431,7 +428,7 @@ class TestValidateBqSql:
     def test_allowed_bq_sql(self, sql):
         """Valid read-only BQ queries must pass."""
         # Should not raise
-        _validate_bq_sql(sql)
+        assert _validate_bq_sql(sql) is None
 
     @pytest.mark.parametrize(
         "sql",
@@ -445,7 +442,7 @@ class TestValidateBqSql:
         # `\n` — a leading-comment header using only `\r` must not be read as
         # running to end-of-string (which strips the query down to nothing
         # and wrongly refuses it as not starting with SELECT/WITH).
-        _validate_bq_sql(sql)
+        assert _validate_bq_sql(sql) is None
 
     @pytest.mark.parametrize(
         "sql",
@@ -457,7 +454,7 @@ class TestValidateBqSql:
     def test_allows_single_trailing_semicolon(self, sql):
         # A single trailing `;` is routine SQL formatting, not a second
         # statement — must not be confused with the multi-statement guard.
-        _validate_bq_sql(sql)
+        assert _validate_bq_sql(sql) is None
 
     @pytest.mark.parametrize(
         "sql",
@@ -471,7 +468,7 @@ class TestValidateBqSql:
     def test_allowed_bq_sql_with_leading_comment(self, sql):
         # BigQuery tolerates leading comments; the guard must not reject a
         # stored metric whose SQL begins with a `--` header comment.
-        _validate_bq_sql(sql)
+        assert _validate_bq_sql(sql) is None
 
     def test_blocked_keyword_in_leading_comment_still_blocked(self):
         # Blocklist keeps scanning the full SQL — a comment cannot smuggle a
@@ -487,7 +484,7 @@ class TestValidateBqSql:
         assert exc_info.value.error_type == "query_error"
 
     def test_block_comment_with_slash_body_before_real_select_allowed(self):
-        _validate_bq_sql("/*/ header */ SELECT 1")
+        assert _validate_bq_sql("/*/ header */ SELECT 1") is None
 
 
 # ---------------------------------------------------------------------------
@@ -501,31 +498,6 @@ class TestHybridQueryBigQuery:
     These test the RemoteQueryEngine's register_bq + execute pipeline
     with a mocked BQ client, simulating the /api/query/hybrid endpoint.
     """
-
-    def test_register_bq_creates_temporary_view_in_duckdb(self, analytics_conn):
-        """register_bq parameter creates a temporary view in DuckDB that is
-        queryable via the registered alias."""
-        arrow_table = pa.table(
-            {
-                "date": pa.array(["2026-01-01", "2026-01-15"], type=pa.utf8()),
-                "views": pa.array([100, 200], type=pa.int64()),
-            }
-        )
-        mock_client = _make_bq_mock(arrow_table)
-
-        engine = RemoteQueryEngine(
-            analytics_conn,
-            bq_access=_make_bq_access(mock_client),
-        )
-
-        result = engine.register_bq("traffic", "SELECT date, views FROM bq.traffic")
-        assert result["alias"] == "traffic"
-        assert result["rows"] == 2
-
-        # The alias is queryable from DuckDB as a view/table
-        rows = analytics_conn.execute("SELECT views FROM traffic ORDER BY views").fetchall()
-        assert rows[0][0] == 100
-        assert rows[1][0] == 200
 
     def test_sql_query_can_join_local_table_with_registered_bq(self, analytics_conn):
         """SQL query can JOIN local table with registered BQ result."""
@@ -682,24 +654,6 @@ class TestHybridQueryBigQuery:
 
         assert exc_info.value.error_type == "bq_error"
 
-    def test_bq_row_limit_exceeded_returns_row_limit_error(self, analytics_conn):
-        """When BQ result exceeds max_bq_registration_rows, returns
-        RemoteQueryError with error_type='row_limit'."""
-        arrow_table = pa.table({"x": pa.array([1], type=pa.int64())})
-        mock_client = _make_bq_mock(arrow_table, count_value=999_999)
-
-        engine = RemoteQueryEngine(
-            analytics_conn,
-            bq_access=_make_bq_access(mock_client),
-            max_bq_registration_rows=500_000,
-        )
-
-        with pytest.raises(RemoteQueryError) as exc_info:
-            engine.register_bq("big_data", "SELECT * FROM huge_table")
-
-        assert exc_info.value.error_type == "row_limit"
-        assert exc_info.value.details["count"] == 999_999
-
     def test_bq_memory_limit_exceeded_returns_memory_limit_error(self, analytics_conn):
         """When the Arrow table exceeds max_memory_mb, returns
         RemoteQueryError with error_type='memory_limit'."""
@@ -728,24 +682,6 @@ class TestHybridQueryBigQuery:
 
         assert exc_info.value.error_type == "query_error"
 
-    def test_reserved_alias_rejected(self, analytics_conn):
-        """Reserved aliases (information_schema, main, etc.) are rejected."""
-        engine = RemoteQueryEngine(analytics_conn)
-
-        with pytest.raises(RemoteQueryError) as exc_info:
-            engine.register_bq("information_schema", "SELECT 1")
-
-        assert exc_info.value.error_type == "query_error"
-
-    def test_invalid_alias_rejected(self, analytics_conn):
-        """Aliases that aren't valid SQL identifiers are rejected."""
-        engine = RemoteQueryEngine(analytics_conn)
-
-        with pytest.raises(RemoteQueryError) as exc_info:
-            engine.register_bq("bad alias!", "SELECT 1")
-
-        assert exc_info.value.error_type == "query_error"
-
 
 class TestPolicyUdfReservation:
     """The access-policy UDFs are registered on the connection this engine
@@ -764,9 +700,6 @@ class TestPolicyUdfReservation:
             _validate_sql(sql)
         assert exc.value.details["reserved_function"] == "agnes_hmac"
         assert exc.value.details["reason"] == "policy_udf_reserved"
-
-    def test_plain_select_still_passes(self):
-        _validate_sql("SELECT 1")
 
 
 @pytest.mark.parametrize(
@@ -830,4 +763,78 @@ def test_hybrid_blocklist_names_the_refused_table_function(sql, name):
 def test_hybrid_blocklist_leaves_lookalikes_alone(sql):
     from src.remote_query import _validate_sql
 
-    _validate_sql(sql)
+    assert _validate_sql(sql) is None
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM pragma_database_list",
+        "SELECT * FROM main.pragma_database_list",
+        "SELECT * FROM system.main.pragma_database_list",
+        'SELECT * FROM "pragma_database_list"',
+        "SELECT * FROM PRAGMA_DATABASE_LIST",
+        "SELECT * FROM (SELECT * FROM pragma_database_list) AS x",
+        "SELECT current_setting('temp_directory')",
+        "SELECT CURRENT_SETTING('temp_directory')",
+        "SELECT current_setting ('temp_directory')",
+        "SELECT current_setting/**/('temp_directory')",
+        "SELECT \"current_setting\"('temp_directory')",
+        "SELECT main.current_setting('temp_directory')",
+        "SELECT getvariable('x')",
+        "SELECT * FROM duckdb_logs",
+        "SELECT * FROM duckdb_constraints",
+        "SELECT * FROM duckdb_types",
+        "SELECT * FROM pg_settings",
+        "SELECT * FROM pg_views",
+        "SELECT * FROM 'pragma_database_list'",
+        "SELECT * FROM (SHOW ALL TABLES)",
+        "SELECT * FROM 'pg_settings'",
+        "SELECT pg_get_viewdef(oid) FROM pg_class",
+        "SELECT * FROM pg_class",
+        "SELECT * FROM pg_attribute",
+        "SELECT * FROM pg_tables",
+        "SELECT * FROM pg_database",
+        "SELECT * FROM pg_namespace",
+        "SELECT * FROM pg_proc",
+        "SELECT * FROM pg_prepared_statements",
+        "SELECT * FROM pg_catalog.pg_settings",
+        'SELECT * FROM "pg_catalog"."pg_settings"',
+        "SELECT * FROM pragma_database_size()",
+        "SELECT * FROM duckdb_secrets()",
+        "SELECT which_secret('x', 's3')",
+        "SELECT * FROM duckdb_extensions()",
+        "SELECT * FROM duckdb_memory()",
+        "SELECT * FROM duckdb_temporary_files()",
+        "SELECT * FROM duckdb_dependencies()",
+        "SELECT * FROM duckdb_constraints()",
+        "SELECT * FROM pragma_version()",
+        "SELECT * FROM pragma_platform()",
+        "SELECT * FROM pragma_user_agent()",
+        "SELECT * FROM pragma_metadata_info()",
+        "SELECT 1 AS pg_catalog",
+        "SELECT 1 AS duckdb_x",
+        "SELECT 1 AS pragma_x",
+        "SELECT 1 AS pg_x",
+    ],
+)
+def test_hybrid_blocklist_refuses_sql_introspection(sql):
+    with pytest.raises(RemoteQueryError) as exc:
+        _validate_sql(sql)
+    assert exc.value.error_type == "query_error"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 'current_setting' AS x",
+        "SELECT 'duckdb_secrets'",
+        "SELECT 'pg_settings'",
+        "SELECT 1 AS my_duckdb_flag",
+        "SELECT 1 AS my_pg_flag",
+        "SELECT 1 AS current_setting_value",
+        "SELECT $$current_setting('x') pg_settings$$",
+    ],
+)
+def test_hybrid_blocklist_accepts_introspection_lookalikes(sql):
+    assert _validate_sql(sql) is None

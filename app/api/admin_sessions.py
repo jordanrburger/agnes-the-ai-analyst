@@ -16,20 +16,33 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, BeforeValidator, Field
 
+from app.api.activity import audit_filtered_read
+from app.api.admin_sessions_models import (
+    SessionAnnotation,
+    SessionFacetsResponse,
+    SessionKpisResponse,
+    SessionListResponse,
+    SessionSavedView,
+    SessionSavedViewsResponse,
+    SessionSearchResponse,
+)
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
+from app.auth.super_admin import require_transcript_access
+from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_cursor
 from services.session_pipeline.lib import parse_jsonl_text
 from services.session_processors.usage import turn_surface
-from services.session_processors.usage_lib import iter_message_usage
+from services.session_processors.usage_lib import PROCESSOR_SURFACE, iter_message_usage
 from src.audit_helpers import log_safe
-from src.llm_pricing import cost_usd, resolve_price_key
+from src.llm_pricing import aggregate_cost_usd, resolve_price_key
 from src.models.session_annotations import MAX_NOTE_LENGTH, MAX_TAG_LENGTH, MAX_TAGS, RATINGS, REVIEW_STATES
 from src.models.session_saved_views import MAX_VIEW_NAME_LENGTH, MAX_VIEWS_PER_USER
 from src.repositories import (
@@ -46,6 +59,7 @@ from src.repositories import (
 from src.repositories.client_sessions_pg import identity_of
 from src.repositories.session_annotations_pg import AnnotationVersionMismatch, canonical_tags
 from src.repositories.session_saved_views_pg import SavedViewLimitReached
+from src.routed_usage import UNPRICED_MODELS
 from src.session_listing import (
     MAX_SEARCH_TERM_LENGTH,
     MIN_SEARCH_TERM_LENGTH,
@@ -56,7 +70,7 @@ from src.session_listing import (
 )
 from src.session_search import scan as scan_transcripts
 from src.session_search import snippet_for
-from src.session_telemetry.legacy_turns import legacy_turns
+from src.session_telemetry.stored import find_stored_session, stored_session_turns
 
 if TYPE_CHECKING:
     from app.chat.session_export import ChatTranscriptFreshness
@@ -75,8 +89,67 @@ def _window_since(since_minutes: int) -> datetime:
     return datetime.now(UTC) - timedelta(minutes=since_minutes)
 
 
-#: The four token kinds a summary row records, in the order
-#: ``src.llm_pricing.cost_usd`` takes them.
+MAX_LIST_OFFSET = 50000
+
+MAX_WINDOW_MINUTES = 525600
+
+_SORT_KINDS = {
+    "started_at": "time",
+    "uploaded_at": "time",
+    "ended_at": "time",
+    "tool_calls": "int",
+    "tool_errors": "int",
+    "active_seconds": "int",
+    "total_tokens": "int",
+    "username": "text",
+    "primary_model": "text",
+}
+
+
+def _encode_list_cursor(sort_col: str, direction: str, anchor: str, since: datetime, key: tuple) -> str:
+    value, session_file = key
+    if isinstance(value, datetime):
+        value = value.isoformat()
+    return encode_key_cursor(
+        [sort_col, direction, anchor, since.isoformat(), json.dumps(value), json.dumps(session_file)]
+    )
+
+
+def _cursor_text(value: Any) -> str:
+    if not isinstance(value, str) or "\x00" in value:
+        raise TypeError("malformed cursor")
+    return value
+
+
+def _cursor_value(kind: str, value: Any) -> Any:
+    if value is None:
+        return None
+    if kind == "time":
+        return datetime.fromisoformat(_cursor_text(value))
+    if kind == "int" and type(value) is int and -(2**63) <= value < 2**63:
+        return value
+    if kind == "text":
+        return _cursor_text(value)
+    raise ValueError("malformed cursor")
+
+
+def _decode_list_cursor(cursor: str, sort_col: str, direction: str, anchor: str) -> tuple[datetime, tuple]:
+    try:
+        key = decode_key_cursor(cursor, parts=6)
+        if key is None:
+            raise ValueError("no cursor")
+        cursor_sort, cursor_direction, cursor_anchor, since, value, session_file = key
+        if (cursor_sort, cursor_direction, cursor_anchor) != (sort_col, direction, anchor):
+            raise ValueError("cursor from another listing")
+        window_start = max(datetime.fromisoformat(since), _window_since(MAX_WINDOW_MINUTES))
+        return window_start, (
+            _cursor_value(_SORT_KINDS[sort_col], json.loads(value)),
+            _cursor_text(json.loads(session_file)),
+        )
+    except (RecursionError, TypeError, ValueError):
+        raise_invalid_cursor()
+
+
 _TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 
 #: Honesty marker on every cost this module reports, in the spirit of
@@ -117,41 +190,50 @@ def _token_counts(row: dict) -> dict[str, int]:
 def _cost_basis_of(model: str | None) -> str:
     """`primary_model` when the price table recognized this session's model,
     `default_rate` when it fell back to the guardrail tier."""
-    return _COST_BASIS if resolve_price_key(model) else _COST_BASIS_DEFAULT
-
-
-def _cost_of(model: str | None, counts: dict[str, int]) -> float:
-    return cost_usd(
-        model=model,
-        input_tokens=counts["input_tokens"],
-        output_tokens=counts["output_tokens"],
-        cache_read_tokens=counts["cache_read_tokens"],
-        cache_creation_tokens=counts["cache_creation_tokens"],
+    return (
+        "unavailable"
+        if model in UNPRICED_MODELS
+        else (_COST_BASIS if resolve_price_key(model) else _COST_BASIS_DEFAULT)
     )
 
 
-def _split_pricing(split: list[dict]) -> tuple[float, str, str | None, list[dict]]:
+def _cost_of(model: str | None, counts: dict[str, int], long_prompt: dict[str, int] | None = None) -> float | None:
+    if model in UNPRICED_MODELS:
+        return None
+    long_counts = _token_counts(long_prompt or {})
+    return aggregate_cost_usd(
+        model=model,
+        **counts,
+        **{f"long_prompt_{kind}": long_counts[kind] for kind in _TOKEN_KINDS},
+    )
+
+
+def _split_pricing(split: list[dict]) -> tuple[float | None, str, str | None, list[dict]]:
     models = []
     keys: list[str] = []
     guessed = False
     total = 0.0
+    complete = True
     for part in split:
         counts = _token_counts(part)
         key = resolve_price_key(part.get("model"))
         guessed = guessed or key is None
         if key and key not in keys:
             keys.append(key)
-        raw = _cost_of(part.get("model"), counts)
-        total += raw
+        raw = _cost_of(part.get("model"), counts, part.get("long_prompt"))
+        complete = complete and raw is not None
+        total += raw or 0.0
         models.append(
             {
                 "model": part.get("model"),
                 "priced_as": key,
                 "total_tokens": sum(counts.values()),
-                "cost_usd": round(raw, 6),
+                "cost_usd": round(raw, 6) if raw is not None else None,
             }
         )
     cost = round(total, 6)
+    if not complete:
+        return None, "unavailable", None, models
     if guessed:
         return cost, _COST_BASIS_DEFAULT, None, models
     return cost, _COST_BASIS_PER_MODEL, " + ".join(keys), models
@@ -176,7 +258,8 @@ def _tokens_and_cost(row: dict) -> tuple[int | None, float | None]:
     total = sum(counts.values())
     if total == 0:
         return None, None
-    return total, round(_cost_of(row.get("primary_model"), counts), 6)
+    cost = _cost_of(row.get("primary_model"), counts)
+    return total, round(cost, 6) if cost is not None else None
 
 
 def _window_cost_basis(measured: int, default_priced: int, per_model_sessions: int) -> str:
@@ -264,6 +347,7 @@ def _trend_points(
             "tool_errors": 0,
             "tokens": 0,
             "cost_usd": 0.0,
+            "priceable": True,
         }
 
     def _key(g: dict) -> str:
@@ -280,14 +364,18 @@ def _trend_points(
         if priced is None:
             counts = _token_counts(g)
             point["tokens"] += sum(counts.values())
-            point["cost_usd"] += _cost_of(g.get("model"), counts)
+            cost = _cost_of(g.get("model"), counts)
+            point["priceable"] = point["priceable"] and cost is not None
+            point["cost_usd"] += cost or 0.0
 
     for g in priced or []:
         key = _key(g)
         point = by_bucket.setdefault(key, _blank(key))
         counts = _token_counts(g)
         point["tokens"] += sum(counts.values())
-        point["cost_usd"] += _cost_of(g.get("model"), counts)
+        cost = _cost_of(g.get("model"), counts, g.get("long_prompt"))
+        point["priceable"] = point["priceable"] and cost is not None
+        point["cost_usd"] += cost or 0.0
 
     if since is not None:
         edge = _floor_bucket(until or datetime.now(UTC), unit)
@@ -301,7 +389,8 @@ def _trend_points(
     for p in by_bucket.values():
         # Sessions that ran but were never measured: the bucket's cost is
         # unknown, and saying so is the whole point of `measured_sessions`.
-        cost = None if (p["sessions"] and not p["measured_sessions"]) else round(p["cost_usd"], 6)
+        priceable = p.pop("priceable")
+        cost = None if not priceable or (p["sessions"] and not p["measured_sessions"]) else round(p["cost_usd"], 6)
         points.append(dict(p, cost_usd=cost))
     points.sort(key=lambda p: p["t"])
     return points
@@ -509,7 +598,7 @@ def _provenance(d: dict, turns: dict[str, dict], owners: dict[str, dict]) -> dic
     session_id = d.get("session_id")
     facts = turns.get(session_file)
     if session_id is not None and session_file.rsplit("/", 1)[-1] == f"chat-{session_id}.jsonl":
-        return {"source": "chat", "client": "chat", "identity": "verified", "subagent_tokens": None}
+        return {"source": "chat", "client": "chat", "identity": "verified", "subagent_tokens": None, "os_type": None}
     if d.get("origin"):
         owner = owners.get(session_file) or {}
         return {
@@ -517,9 +606,10 @@ def _provenance(d: dict, turns: dict[str, dict], owners: dict[str, dict]) -> dic
             "client": owner.get("client"),
             "identity": identity_of(owner.get("owner_source"), owner.get("owner_user_id")),
             "subagent_tokens": (facts or {}).get("subagent_tokens", 0),
+            "os_type": owner.get("os_type"),
         }
     client = None if facts is None else ("codex" if facts["codex"] else "claude_code")
-    return {"source": "upload", "client": client, "identity": "verified", "subagent_tokens": None}
+    return {"source": "upload", "client": client, "identity": "verified", "subagent_tokens": None, "os_type": None}
 
 
 def _decorate_rows(rows: list[dict], repo: Any) -> list[dict]:
@@ -585,9 +675,10 @@ def _attach_verdicts(store: Any | None, out: list[dict]) -> bool:
         except Exception:
             read_failed = True
             logger.exception("sessions: reading session outcomes failed; serving rows without them")
+    withheld = _withheld_chat_files(out)
     for d in out:
         key = _facet_key(d)
-        d["outcome"] = verdicts.get(key) if key else None
+        d["outcome"] = verdicts.get(key) if key and str(d.get("session_file") or "") not in withheld else None
     return read_failed
 
 
@@ -596,7 +687,7 @@ def _attach_verdicts(store: Any | None, out: list[dict]) -> bool:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/list")
+@router.get("/list", response_model=SessionListResponse)
 def list_sessions(
     since_minutes: int = Query(default=10080, ge=1, le=525600),  # default 7d
     username: str | None = None,
@@ -619,7 +710,8 @@ def list_sessions(
     ),
     category: str | None = Query(
         default=None,
-        description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+        description="Filter by Conversation Category (see /admin/session-analysis), matched by id or name; "
+        "`__unplaced__` selects analysed conversations with none. Postgres-only.",
     ),
     tag: str | None = Query(
         default=None,
@@ -641,10 +733,43 @@ def list_sessions(
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0, le=50000),
-    _user: dict = Depends(require_admin),
+    offset: int = Query(
+        default=0,
+        ge=0,
+        le=MAX_LIST_OFFSET,
+        description=f"Rows to skip. Capped at {MAX_LIST_OFFSET}: past it `next_offset` is null and "
+        "`next_cursor` is the way on.",
+    ),
+    cursor: str | None = Query(
+        default=None,
+        description="Resume after the last row of a previous page: pass that page's `next_cursor`, "
+        "with the same `sort` and `anchor`. The cursor carries the first page's window start, so a walk keeps "
+        "one window and does not shift as new sessions arrive. Not combined with `offset`.",
+    ),
+    _user: dict = Depends(require_transcript_access),
 ):
-    since = _window_since(since_minutes)
+    """One page of sessions across all users.
+
+    Page with `next_cursor` to walk a whole window: each page resumes after
+    the previous page's last row (the sort value, then the session file), so
+    a session is returned once however many arrive during the walk. A
+    session whose sort value changes mid-walk (a reprocessed `tool_calls`,
+    `total_tokens`, `ended_at` or `active_seconds`) can move across the
+    cursor; `started_at` and `uploaded_at` do not change. `offset` and
+    `next_offset` still work up to an offset of 50000.
+    """
+    if cursor and offset:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_query", "message": "Pass cursor or offset, not both."},
+        )
+    sort_col, _, sort_dir = sort.partition(":")
+    sort_col = sort_col if sort_col in _SORT_KINDS else "started_at"
+    direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
+    if cursor:
+        since, after = _decode_list_cursor(cursor, sort_col, direction, anchor)
+    else:
+        since, after = _window_since(since_minutes), None
     # anchor=uploaded (default) windows on ARRIVAL, so late queue catch-ups
     # stay visible in recent windows; anchor=started restores the old view.
     filters = {
@@ -660,17 +785,15 @@ def list_sessions(
     filters.update(_outcome_filter_terms(store, outcome=outcome, category=category))
     annotations = _annotation_store()
     filters.update(_annotation_filter_terms(annotations, tag=tag, review=review, rating=rating))
-    sort_col, _, sort_dir = sort.partition(":")
-    direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
-
     repo = usage_repo()
     total = repo.sessions_count(filters)
-    rows = repo.sessions_list(
+    rows, next_key = repo.sessions_page(
         filters,
         sort_col=sort_col,
         direction=direction,
         limit=limit,
         offset=offset,
+        after=after,
     )
     out = _decorate_rows(rows, repo)
     verdict_read_failed = _attach_verdicts(store, out)
@@ -683,7 +806,8 @@ def list_sessions(
         "total": int(total or 0),
         "limit": limit,
         "offset": offset,
-        "next_offset": offset + limit if (offset + limit) < (total or 0) else None,
+        "next_offset": offset + limit if next_key and not cursor and offset + limit <= MAX_LIST_OFFSET else None,
+        "next_cursor": _encode_list_cursor(sort_col, direction, anchor, since, next_key) if next_key else None,
     }
 
 
@@ -708,16 +832,10 @@ _STORED_ROLE = {
 
 
 def _stored_session_turns(session_dir: str, session_file: str) -> list[dict] | None:
-    try:
-        store = client_sessions_repo()
-    except RequiresPostgresBackend:
-        return None
-    session = store.find_by_legacy_key(f"{session_dir}/{session_file}")
+    session = find_stored_session(f"{session_dir}/{session_file}")
     if session is None:
         return None
-    return legacy_turns(
-        store.events(session["id"]), client_session_id=session["client_session_id"], client=session["client"]
-    )
+    return stored_session_turns(session)
 
 
 def _search_stored(keys: list[str], q: str) -> dict[str, tuple[str, str | None]] | None:
@@ -775,7 +893,7 @@ def _match_in_verdict(verdict: dict | None, folded: str) -> str | None:
     return None
 
 
-@router.get("/search")
+@router.get("/search", response_model=SessionSearchResponse)
 def search_sessions(
     q: str = Query(
         min_length=MIN_SEARCH_TERM_LENGTH,
@@ -796,7 +914,8 @@ def search_sessions(
     ),
     category: str | None = Query(
         default=None,
-        description="Filter by the analyzed task category before searching. Postgres-only.",
+        description="Filter by Conversation Category (see /admin/session-analysis), matched by id or name; "
+        "`__unplaced__` selects analysed conversations with none. Postgres-only.",
     ),
     tag: str | None = Query(
         default=None,
@@ -816,7 +935,7 @@ def search_sessions(
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     """Find sessions by what they were ABOUT, not just who ran them.
 
@@ -871,12 +990,15 @@ def search_sessions(
     by_key: dict[str, dict] = {}
     stored: dict[str, dict] = {}
     unresolved = 0
+    withheld = _withheld_chat_files(rows) | _private_files(rows)
     for d in rows:
         name_hay = f"{d.get('session_id') or ''} {d.get('session_file') or ''}".casefold()
         if folded in name_hay:
             d["match"] = "name"
             d["snippet"] = None
             matched.append(d)
+            continue
+        if str(d.get("session_file") or "") in withheld:
             continue
         summary_hit = _match_in_verdict(d.get("outcome"), folded)
         if summary_hit:
@@ -988,7 +1110,7 @@ def search_sessions(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/kpis")
+@router.get("/kpis", response_model=SessionKpisResponse)
 def kpis(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
     username: str | None = None,
@@ -1004,7 +1126,8 @@ def kpis(
     ),
     category: str | None = Query(
         default=None,
-        description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+        description="Filter by Conversation Category (see /admin/session-analysis), matched by id or name; "
+        "`__unplaced__` selects analysed conversations with none. Postgres-only.",
     ),
     tag: str | None = Query(
         default=None,
@@ -1019,7 +1142,7 @@ def kpis(
         default=None, pattern="^(good|bad)$", description="A reviewer's own thumb. Postgres-only."
     ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
-    _user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     since = _window_since(since_minutes)
     filters = {
@@ -1056,7 +1179,8 @@ def kpis(
     tokens_total = sum(sum(_token_counts(g).values()) for g in by_model)
     trend_unit = _trend_unit(since_minutes)
     priced = repo.sessions_priced_token_groups(filters, unit=trend_unit)
-    cost_total = sum(_cost_of(g.get("model"), _token_counts(g)) for g in priced)
+    costs = [_cost_of(g.get("model"), _token_counts(g), g.get("long_prompt")) for g in priced]
+    cost_total = sum(cost for cost in costs if cost is not None) if all(cost is not None for cost in costs) else None
 
     # How many SESSIONS in the window carry usage at all. The rows already
     # price a session with no counters to `None`; summing the same sessions
@@ -1080,6 +1204,8 @@ def kpis(
     default_priced = basis_counts["default_priced_sessions"]
     per_model_sessions = basis_counts["per_model_sessions"]
     window_basis = _window_cost_basis(measured, default_priced, per_model_sessions)
+    if cost_total is None:
+        window_basis = "unavailable"
     unmeasured = max(sessions_seen - measured, 0)
     coverage = "complete" if not unmeasured else ("partial" if measured else "none")
 
@@ -1104,6 +1230,25 @@ def kpis(
         for t in repo.sessions_failing_tools(filters, limit=5)
     ]
 
+    if username:
+        audit_filtered_read(
+            user,
+            "admin.sessions_kpis",
+            {
+                "username": username,
+                "window_minutes": since_minutes,
+                "model": model,
+                "only_errors": only_errors,
+                "source": source,
+                "outcome": outcome,
+                "category": category,
+                "tag": tag,
+                "review": review,
+                "rating": rating,
+                "anchor": anchor,
+            },
+            text_filter=q,
+        )
     return {
         "sessions_total": k["sessions_total"],
         "distinct_users": k["distinct_users"],
@@ -1112,7 +1257,7 @@ def kpis(
         "tool_errors_total": k["tool_errors_total"],
         "tool_error_rate": round(error_rate, 4),
         "tokens_total": tokens_total,
-        "cost_usd_total": None if coverage == "none" else round(cost_total, 6),
+        "cost_usd_total": None if coverage == "none" or cost_total is None else round(cost_total, 6),
         "session_coverage": coverage,
         "measured_sessions": measured,
         "unmeasured_sessions": unmeasured,
@@ -1126,11 +1271,11 @@ def kpis(
     }
 
 
-@router.get("/facets")
+@router.get("/facets", response_model=SessionFacetsResponse)
 def facets(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ):
     """Dropdown options for the listing — windowed on the listing's OWN
     anchor (arrival by default), so a value can never be missing from a
@@ -1185,7 +1330,7 @@ def _parse_version(expected: str) -> datetime | None:
     return wanted.replace(tzinfo=UTC) if wanted.tzinfo is None else wanted
 
 
-def _annotation_key(username: str, session_file: str, *, store: Any | None = None) -> str:
+def _annotation_key(username: str, session_file: str, *, store: Any | None = None, indexed_only: bool = False) -> str:
     """`<dir>/<file>.jsonl` — the listing's own key — from two URL segments.
 
     The `{username}` segment is whatever the caller had: the on-disk
@@ -1224,6 +1369,12 @@ def _annotation_key(username: str, session_file: str, *, store: Any | None = Non
     if not candidates:
         raise HTTPException(status_code=400, detail="invalid session directory")
 
+    if indexed_only:
+        sessions = usage_repo()
+        candidates = [name for name in candidates if sessions.get_session_summary(f"{name}/{session_file}")]
+        if not candidates:
+            raise HTTPException(status_code=404, detail="session not found")
+
     if store is not None and len(candidates) > 1:
         for name in candidates:
             try:
@@ -1240,12 +1391,13 @@ def _annotation_key(username: str, session_file: str, *, store: Any | None = Non
     return f"{candidates[0]}/{session_file}"
 
 
-@router.put("/{username}/{session_file}/annotation")
+@router.put("/{username}/{session_file}/annotation", response_model=SessionAnnotation)
 def put_annotation(
     username: str,
     session_file: str,
     body: dict = Body(default_factory=dict),
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ):
     """Set what a human thinks of this session. Partial by design.
 
@@ -1259,7 +1411,7 @@ def put_annotation(
     something.
     """
     store = session_annotations_repo()  # raises RequiresPostgresBackend -> 501
-    key = _annotation_key(username, session_file, store=store)
+    key = _annotation_key(username, session_file, store=store, indexed_only=True)
 
     # Optimistic concurrency, opt-in: a caller that read the row first may
     # say which version it edited, and a write onto a NEWER one is refused
@@ -1399,6 +1551,7 @@ def delete_annotation(
         "same contract `PUT` offers. Omit to delete unconditionally.",
     ),
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> Response:
     """Remove the annotation entirely — not the same as clearing its fields.
 
@@ -1559,8 +1712,8 @@ def _view_for_response(row: dict) -> dict:
     }
 
 
-@router.get("/views")
-def list_views(user: dict = Depends(require_admin)):
+@router.get("/views", response_model=SessionSavedViewsResponse)
+def list_views(user: dict = Depends(require_transcript_access)):
     """This caller's saved filter sets, by name.
 
     `session_saved_views` is Postgres-only (A3), so a DuckDB-backed instance
@@ -1571,10 +1724,11 @@ def list_views(user: dict = Depends(require_admin)):
     return {"views": [_view_for_response(v) for v in store.list_for_user(user.get("id") or "")]}
 
 
-@router.post("/views")
+@router.post("/views", response_model=SessionSavedView)
 def save_view(
     body: dict = Body(default_factory=dict),
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ):
     """Save the current filter set under a name, replacing one of the same name.
 
@@ -1621,7 +1775,11 @@ def save_view(
 
 
 @router.delete("/views/{view_id}", status_code=204)
-def delete_view(view_id: str, user: dict = Depends(require_admin)) -> Response:
+def delete_view(
+    view_id: str,
+    user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
+) -> Response:
     """Drop one of this caller's saved views."""
     store = session_saved_views_repo()
     removed = store.delete(user.get("id") or "", view_id)
@@ -1662,6 +1820,62 @@ _CHAT_SESSION_FILE_RE = _re.compile(r"^chat-(?P<chat_id>.+)\.jsonl$")
 def _chat_id_from_session_file(session_file: str) -> str | None:
     m = _CHAT_SESSION_FILE_RE.match(session_file)
     return m.group("chat_id") if m else None
+
+
+_TRANSCRIPT_WITHHELD = {
+    "code": "transcript_withheld",
+    "message": "This conversation read its owner's Personal Knowledge Repository, so its messages are not shown "
+    "to admins. It is listed so you know it exists.",
+}
+
+
+def _repository_withheld(session_file: str | None) -> bool:
+    from src.source_access.session_audience import repository_touched
+
+    chat_id = _chat_id_from_session_file((session_file or "").rsplit("/", 1)[-1])
+    return chat_id is not None and repository_touched(chat_id)
+
+
+_TRANSCRIPT_PRIVATE = {
+    "code": "transcript_private",
+    "message": "Its owner marked this session private, so its messages are not shown to admins.",
+}
+
+
+def _private_upload(session_dir: str, turns: list[dict]) -> bool:
+    from services.session_pipeline.lib import thread_id_of
+    from services.session_pipeline.runner import resolve_user_id
+    from services.session_processors.telemetry_merge import marked_private
+
+    return marked_private(resolve_user_id(session_dir), [thread_id_of(turns)])
+
+
+def _private_files(rows: list[dict]) -> set[str]:
+    from src.repositories import RequiresPostgresBackend, client_sessions_repo
+
+    pairs = {
+        str(row["session_file"]): (str(row.get("user_id") or ""), str(row.get("session_id") or ""))
+        for row in rows
+        if row.get("session_file") and not row.get("origin")
+    }
+    try:
+        marked = client_sessions_repo().private_pairs(list(pairs.values()))
+    except RequiresPostgresBackend:
+        return set()
+    return {name for name, pair in pairs.items() if pair in marked}
+
+
+def _withheld_chat_files(rows: list[dict]) -> set[str]:
+    from src.source_access.session_audience import repository_touched_ids
+
+    by_chat = {}
+    for row in rows:
+        name = str(row.get("session_file") or "")
+        chat_id = _chat_id_from_session_file(name.rsplit("/", 1)[-1])
+        if chat_id is not None:
+            by_chat[chat_id] = name
+    touched = repository_touched_ids(list(by_chat))
+    return {name for chat_id, name in by_chat.items() if chat_id in touched}
 
 
 def _resolve_dir_candidates(username: str) -> list[str]:
@@ -1855,13 +2069,15 @@ def _is_turn_start_line(turn: dict) -> bool:
     return False
 
 
-def _turn_costs(turns: list[dict], recorded_elsewhere: Collection[str] = ()) -> list[dict]:
+def _turn_costs(turns: list[dict], recorded_elsewhere: Collection[str] = (), *, per_call: bool) -> list[dict]:
     """USD cost per turn, priced by ``src.llm_pricing`` so the browser never
     carries its own price table. Usage counts once per ``message.id`` (see
     ``_render_transcript``). ``cost_usd`` is None when the turn has no usage
     or uses a model the price table does not know — an unknown model would
     otherwise be priced at the default tier and read as a measurement."""
-    from src.llm_pricing import cost_usd, resolve_price_key
+    from src.llm_pricing import aggregate_cost_usd, call_cost_usd, resolve_price_key
+
+    price = call_cost_usd if per_call else aggregate_cost_usd
 
     out: list[dict] = []
     current: dict | None = None
@@ -1870,13 +2086,13 @@ def _turn_costs(turns: list[dict], recorded_elsewhere: Collection[str] = ()) -> 
         if not isinstance(turn, dict):
             continue
         if _is_turn_start_line(turn):
-            current = {"turn_key": _str_or_none(turn.get("uuid")), "by_model": {}, "priceable": True}
+            current = {"turn_key": _str_or_none(turn.get("uuid")), "cost": 0.0, "priced": False, "priceable": True}
             out.append(current)
             continue
         if turn.get("type") != "assistant":
             continue
         if current is None:
-            current = {"turn_key": "_start", "by_model": {}, "priceable": True}
+            current = {"turn_key": "_start", "cost": 0.0, "priced": False, "priceable": True}
             out.append(current)
         msg = turn.get("message") or {}
         if not isinstance(msg, dict):
@@ -1896,30 +2112,24 @@ def _turn_costs(turns: list[dict], recorded_elsewhere: Collection[str] = ()) -> 
         if _str_or_none(turn.get("uuid")) in recorded_elsewhere:
             continue
         model = _str_or_none(msg.get("model"))
+        if model in UNPRICED_MODELS:
+            current["priceable"] = False
+            continue
         if resolve_price_key(model) is None:
             current["priceable"] = False
-        agg = current["by_model"].setdefault(model, {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0})
-        for k in agg:
-            agg[k] += usage[k]
+        current["priced"] = True
+        current["cost"] += price(
+            model=model,
+            input_tokens=usage["input"],
+            output_tokens=usage["output"],
+            cache_read_tokens=usage["cache_read"],
+            cache_creation_tokens=usage["cache_creation"],
+        )
     result = []
     for t in out:
         if t["turn_key"] is None:
             continue
-        cost = None
-        if t["by_model"] and t["priceable"]:
-            cost = round(
-                sum(
-                    cost_usd(
-                        model=m,
-                        input_tokens=u["input"],
-                        output_tokens=u["output"],
-                        cache_read_tokens=u["cache_read"],
-                        cache_creation_tokens=u["cache_creation"],
-                    )
-                    for m, u in t["by_model"].items()
-                ),
-                6,
-            )
+        cost = round(t["cost"], 6) if t["priced"] and t["priceable"] else None
         result.append({"turn_key": t["turn_key"], "cost_usd": cost})
     return result
 
@@ -2071,12 +2281,14 @@ def _count_tools_from_events(events: list[dict]) -> dict:
 def download(
     username: str,
     session_file: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     """Stream a single JSONL straight from disk. Path-safety guarded the
     same way as ``/transcript``. Audit-logged."""
     from fastapi.responses import StreamingResponse
 
+    if _repository_withheld(session_file):
+        raise HTTPException(status_code=403, detail=_TRANSCRIPT_WITHHELD)
     try:
         session_dir, path = _resolve_session_target(username, session_file)
     except HTTPException as exc:
@@ -2097,6 +2309,11 @@ def download(
             media_type="application/x-ndjson",
             headers={"Content-Disposition": f'attachment; filename="{session_file}"'},
         )
+
+    from services.session_pipeline.lib import parse_jsonl
+
+    if _private_upload(session_dir, parse_jsonl(path)):
+        raise HTTPException(status_code=403, detail=_TRANSCRIPT_PRIVATE)
 
     def _iter():
         with path.open("rb") as fh:
@@ -2138,6 +2355,28 @@ def _turns_recorded_under_another_session(turns: list[dict], session_key: str, o
         )
     except RequiresPostgresBackend:
         return set()
+
+
+def _holds_merged_telemetry(session_key: str) -> bool:
+    try:
+        return client_sessions_repo().find_by_legacy_key(session_key) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
+def _merged_tokens(session_key: str, summary: Mapping[str, Any], from_file: dict | None) -> dict | None:
+    if not summary or not _holds_merged_telemetry(session_key):
+        return from_file
+    merged = {
+        "input": summary.get("input_tokens") or 0,
+        "output": summary.get("output_tokens") or 0,
+        "cache_read": summary.get("cache_read_tokens") or 0,
+        "cache_creation": summary.get("cache_creation_tokens") or 0,
+    }
+    merged["total"] = sum(merged.values())
+    if from_file is not None and from_file["total"] >= merged["total"]:
+        return from_file
+    return merged
 
 
 def _sum_usage_from_turns(turns: list[dict], recorded_elsewhere: Collection[str] = ()) -> dict | None:
@@ -2376,11 +2615,135 @@ def _chat_transcript_freshness_note(freshness: ChatTranscriptFreshness | None, *
     }
 
 
-@router.get("/{username}/{session_file}/transcript")
+def _str_only(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _number_only(value: Any) -> int | float | None:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+_LooseStr = Annotated[str | None, BeforeValidator(_str_only)]
+_LooseNumber = Annotated[int | float | None, BeforeValidator(_number_only)]
+
+
+class TranscriptUsage(BaseModel):
+    input: int
+    output: int
+    cache_read: int
+    cache_creation: int
+
+
+class TranscriptTokens(TranscriptUsage):
+    total: int
+
+
+class _TranscriptEventBase(BaseModel):
+    ts: _LooseStr = None
+    uuid: _LooseStr = None
+    parent_uuid: str | None = None
+    is_sidechain: bool | None = None
+    is_meta: bool | None = None
+    model: str | None = None
+    message_id: str | None = None
+    stop_reason: str | None = None
+    usage: TranscriptUsage | None = None
+
+
+class TranscriptTextEvent(_TranscriptEventBase):
+    kind: Literal["text"]
+    role: _LooseStr = None
+    text: str
+
+
+class TranscriptToolUseEvent(_TranscriptEventBase):
+    kind: Literal["tool_use"]
+    tool_name: _LooseStr = None
+    input: Any = None
+    tool_use_id: _LooseStr = None
+
+
+class TranscriptToolResultEvent(_TranscriptEventBase):
+    kind: Literal["tool_result"]
+    tool_use_id: _LooseStr = None
+    tool_name: _LooseStr = None
+    is_error: bool
+    text: str
+    duration_ms: _LooseNumber = None
+
+
+TranscriptEvent = Annotated[
+    TranscriptTextEvent | TranscriptToolUseEvent | TranscriptToolResultEvent,
+    Field(discriminator="kind"),
+]
+
+
+class TranscriptSummary(BaseModel):
+    session_id: _LooseStr = None
+    started_at: _LooseStr = None
+    ended_at: _LooseStr = None
+    active_seconds: _LooseNumber = None
+    wall_seconds: _LooseNumber = None
+    user_messages: _LooseNumber = None
+    assistant_messages: _LooseNumber = None
+    tool_calls: _LooseNumber = None
+    tool_errors: _LooseNumber = None
+    mcp_calls: _LooseNumber = None
+    subagent_dispatches: _LooseNumber = None
+    primary_model: _LooseStr = None
+    input_tokens: _LooseNumber = None
+    output_tokens: _LooseNumber = None
+    cache_read_tokens: _LooseNumber = None
+    cache_creation_tokens: _LooseNumber = None
+    user_id: _LooseStr = None
+
+
+class TranscriptCounts(BaseModel):
+    tool_calls: int
+    tool_errors: int
+    mcp_calls: int
+
+
+class TranscriptSessionMeta(BaseModel):
+    session_id: str | None = None
+    cwd: str | None = None
+    git_branch: str | None = None
+    cli_version: str | None = None
+    models: list[str] | None = None
+
+
+class TranscriptTurnCost(BaseModel):
+    turn_key: str
+    cost_usd: float | None
+
+
+class TranscriptFreshness(BaseModel):
+    verified: bool
+    reason: str | None = None
+    hint: str | None = None
+
+
+class TranscriptResponse(BaseModel):
+    username: str
+    session_file: str
+    summary: TranscriptSummary
+    tokens: TranscriptTokens | None
+    counts: TranscriptCounts
+    events: list[TranscriptEvent]
+    session_meta: TranscriptSessionMeta
+    turn_costs: list[TranscriptTurnCost]
+    freshness: TranscriptFreshness | None = None
+
+
+@router.get(
+    "/{username}/{session_file}/transcript",
+    response_model=TranscriptResponse,
+    response_model_exclude_unset=True,
+)
 def transcript(
     username: str,
     session_file: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     # F4 freshness follow-up (measured on a production instance, 2026-09-09):
     # a chat session's jsonl is otherwise only (re-)written by the periodic
@@ -2393,6 +2756,8 @@ def transcript(
     # completely unaffected.
     chat_id = _chat_id_from_session_file(session_file)
     chat_freshness = None
+    if _repository_withheld(session_file):
+        raise HTTPException(status_code=403, detail=_TRANSCRIPT_WITHHELD)
     if chat_id is not None:
         from app.chat.session_export import ensure_chat_transcript_current
 
@@ -2419,6 +2784,8 @@ def transcript(
     if stored_turns is None:
         raw = path.read_text(encoding="utf-8")
         turns = parse_jsonl_text(raw, source=path)
+        if _private_upload(session_dir, turns):
+            raise HTTPException(status_code=403, detail=_TRANSCRIPT_PRIVATE)
         freshness_note = _chat_transcript_freshness_note(chat_freshness, served=raw) if chat_id is not None else None
     else:
         turns = stored_turns
@@ -2441,8 +2808,14 @@ def transcript(
             if isinstance(v, datetime):
                 summary[k] = v.isoformat()
     recorded_elsewhere = _turns_recorded_under_another_session(turns, session_key, summary.get("user_id"))
-    tokens = _sum_usage_from_turns(turns, recorded_elsewhere)
-    turn_costs = _turn_costs(turns, recorded_elsewhere)
+    tokens = (
+        _sum_usage_from_turns(turns, recorded_elsewhere)
+        if stored_turns is not None
+        else _merged_tokens(session_key, summary, _sum_usage_from_turns(turns, recorded_elsewhere))
+    )
+    turn_costs = _turn_costs(
+        turns, recorded_elsewhere, per_call=chat_id is None and turn_surface(turns) == PROCESSOR_SURFACE
+    )
 
     # Audit: looking at someone else's transcript is a privacy-sensitive
     # operation; record actor + target + bytes scanned for traceability.

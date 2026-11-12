@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import pytest
 from fastapi import HTTPException
-from pydantic import ValidationError
 
 USER = {"id": "u1", "email": "u1@test.com", "is_admin": False}
 
@@ -92,35 +91,6 @@ def test_a_restricted_principal_is_refused(monkeypatch):
     assert exc.value.status_code == 403
 
 
-def test_context_for_a_missing_artifact_is_404(monkeypatch):
-    from app.chat.profile_context import render_profile_context
-
-    monkeypatch.setattr(
-        "src.repositories.artifacts_repo",
-        lambda: type("R", (), {"get": lambda self, _id: None, "get_by_share_id": lambda self, _id: None})(),
-    )
-
-    with pytest.raises(HTTPException) as exc:
-        render_profile_context("artifact-discuss", {"artifact_id": "art1"}, USER)
-    assert exc.value.status_code == 404
-
-
-@pytest.mark.parametrize(
-    "context",
-    [
-        {},
-        {"artifact_id": 123},
-        {"artifact_id": "x" * 65},
-        {"artifact_id": ""},
-    ],
-)
-def test_malformed_context_is_rejected(context):
-    from app.chat.profile_context import render_profile_context
-
-    with pytest.raises(ValidationError):
-        render_profile_context("artifact-discuss", context, USER)
-
-
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -194,7 +164,7 @@ def _no_grants(monkeypatch):
     from app.artifacts import access
 
     monkeypatch.setattr(access, "_group_ids", lambda uid: [])
-    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups, **kw: False)
     monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: None)
     monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: None)
 

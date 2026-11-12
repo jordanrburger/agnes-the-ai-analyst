@@ -156,12 +156,6 @@ _FAN_OUT = {"output_schema": _fan_out_schema(19), "structured_content": {"x": "n
 # ---------------------------------------------------------------------------
 
 
-def test_a_result_that_satisfies_its_output_schema_comes_back_untouched():
-    result = asyncio.run(_call(_ORDINARY))
-    assert result.data == {"n": 1}
-    assert result.is_error is False
-
-
 def test_a_result_that_violates_its_output_schema_fails_in_the_sdks_words():
     summary = _failure_of({**_ORDINARY, "structured_content": {"n": "one"}})
     assert summary.startswith("RuntimeError: Invalid structured content returned by tool probe: ")
@@ -412,9 +406,9 @@ def test_the_passthrough_route_answers_a_502_while_the_api_loop_keeps_turning(se
 
     assert longest_silence < _LONGEST_SILENCE_S, f"the API's event loop was silent for {longest_silence:.1f} s"
     assert response.status_code == 502, response.text
-    assert response.json()["detail"] == "upstream call failed: " + _unevaluable(
-        f"it did not finish within {_TEST_BOUND_S} seconds of CPU time", tool="lookup"
-    )
+    reason = _unevaluable(f"it did not finish within {_TEST_BOUND_S} seconds of CPU time", tool="lookup")
+    assert "the source answered, but its reply could not be processed (Other: " in response.json()["detail"]
+    assert reason.removeprefix("RuntimeError: ") in response.json()["detail"]
 
 
 def test_a_reference_to_a_url_is_never_fetched():

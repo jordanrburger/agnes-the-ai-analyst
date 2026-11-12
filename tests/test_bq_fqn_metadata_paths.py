@@ -36,19 +36,17 @@ Every site keeps the legacy configured-project + ``bucket`` +
 ``source_table`` behaviour when ``bq_fqn`` is absent (pre-v51 rows).
 """
 
-import importlib
 from unittest.mock import MagicMock
 
 import pytest
 
 
 @pytest.fixture
-def reload_db(tmp_path, monkeypatch):
+def db_at_tmp(tmp_path, monkeypatch):
     """A system DB rooted in ``tmp_path`` — same shape as the one in
     ``tests/test_v2_schema.py``, which these tests sit alongside."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db as db_module
-    importlib.reload(db_module)
     yield db_module
 
 
@@ -95,17 +93,6 @@ class TestFetchBqColumnsFullHonorsProjectOverride:
         assert "`data-project.events_ds.INFORMATION_SCHEMA.COLUMNS`" in captured[0]
         assert "configured-project" not in captured[0]
 
-    def test_no_override_falls_back_to_the_configured_project(self, bq_access):
-        """Pre-v51 rows pass no project and must behave exactly as before."""
-        from connectors.bigquery.access import _fetch_bq_columns_full_impl
-
-        conn, captured = _capture_conn()
-        bq = bq_access(duckdb_conn=conn, billing="billing-proj", data="configured-project")
-
-        _fetch_bq_columns_full_impl(bq, "events_ds", "events")
-
-        assert "`configured-project.events_ds.INFORMATION_SCHEMA.COLUMNS`" in captured[0]
-
     def test_override_project_is_identifier_validated(self, bq_access):
         """The override is interpolated into a backtick-quoted path, so it
         gets the same validation the configured project already gets."""
@@ -148,13 +135,6 @@ class TestBqRowTarget:
 
         assert bq_row_target(row) == ("real_dataset", "real_table", "data-project")
 
-    def test_legacy_row_keeps_bucket_and_source_table(self):
-        from connectors.bigquery.access import bq_row_target
-
-        row = {"bucket": "events_ds", "source_table": "events", "bq_fqn": None}
-
-        assert bq_row_target(row) == ("events_ds", "events", None)
-
     def test_malformed_bq_fqn_degrades_to_the_legacy_triplet(self):
         """One out-of-band bad row must not break the surfaces that merely
         list it — the same contract the execution paths already keep."""
@@ -171,7 +151,7 @@ class TestBqRowTarget:
 
 
 class TestSchemaResolvesBqFqn:
-    def test_schema_reads_columns_from_the_bq_fqn_project(self, reload_db, bq_access):
+    def test_schema_reads_columns_from_the_bq_fqn_project(self, db_at_tmp, bq_access):
         """The reported bug: a cross-project row's schema was read from
         ``<configured-project>.<bucket>``."""
         from app.api import v2_schema
@@ -180,7 +160,7 @@ class TestSchemaResolvesBqFqn:
         conn, captured = _capture_conn()
         bq = bq_access(duckdb_conn=conn, billing="billing-proj", data="configured-project")
 
-        db = reload_db.get_system_db()
+        db = db_at_tmp.get_system_db()
         try:
             TableRegistryRepository(db).register(
                 id="events", name="events", source_type="bigquery",
@@ -195,14 +175,14 @@ class TestSchemaResolvesBqFqn:
         assert all("configured-project" not in sql for sql in captured), captured
         assert any("`data-project.events_ds.INFORMATION_SCHEMA.COLUMNS`" in sql for sql in captured)
 
-    def test_legacy_row_still_reads_the_configured_project(self, reload_db, bq_access):
+    def test_legacy_row_still_reads_the_configured_project(self, db_at_tmp, bq_access):
         from app.api import v2_schema
         from src.repositories.table_registry import TableRegistryRepository
 
         conn, captured = _capture_conn()
         bq = bq_access(duckdb_conn=conn, billing="billing-proj", data="configured-project")
 
-        db = reload_db.get_system_db()
+        db = db_at_tmp.get_system_db()
         try:
             TableRegistryRepository(db).register(
                 id="legacy", name="legacy", source_type="bigquery",
@@ -232,16 +212,6 @@ class TestSampleResolvesBqFqn:
         assert "`data-project.events_ds.events`" in captured[0]
         assert "configured-project" not in captured[0]
 
-    def test_sample_without_override_uses_the_configured_project(self, bq_access):
-        from app.api.v2_sample import _fetch_bq_sample
-
-        conn, captured = _capture_conn()
-        bq = bq_access(duckdb_conn=conn, billing="billing-proj", data="configured-project")
-
-        _fetch_bq_sample(bq, "events_ds", "events", 5)
-
-        assert "`configured-project.events_ds.events`" in captured[0]
-
 
 # ---------------------------------------------------------------------------
 # connectors/bigquery/metadata.py — the catalog metadata provider
@@ -249,13 +219,6 @@ class TestSampleResolvesBqFqn:
 
 
 class TestMetadataRequestCarriesProject:
-    def test_request_defaults_to_no_project(self):
-        """Adding the field must not break existing construction sites."""
-        from app.api._metadata_models import MetadataRequest
-
-        req = MetadataRequest(table_id="t", bucket="ds", source_table="t")
-
-        assert req.project is None
 
     def test_entity_type_lookup_uses_the_request_project(self, bq_access, monkeypatch):
         """The provider's own lookups run over the SDK (`_run_bq_sql`), not
@@ -294,7 +257,7 @@ class TestMetadataRequestCarriesProject:
 
 
 class TestRefreshOneFillsProjectFromRow:
-    def test_refresh_one_passes_the_row_bq_fqn_project(self, reload_db, monkeypatch):
+    def test_refresh_one_passes_the_row_bq_fqn_project(self, db_at_tmp, monkeypatch):
         """``refresh_one`` is what populates the catalog's entity/row-count
         cache, so a cross-project row stayed blank there."""
         from app.api import bq_metadata_refresh

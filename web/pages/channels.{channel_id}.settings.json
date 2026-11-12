@@ -1,0 +1,14 @@
+{
+  "path": "/channels/{channel_id}/settings",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Channel settings",
+    "chrome": "app",
+    "guard": "chat_channels",
+    "admin": false,
+    "entity": "chat_channel"
+  }
+}

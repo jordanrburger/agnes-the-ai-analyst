@@ -136,6 +136,67 @@ class TestOwnerLifecycle:
         assert rows[0]["label"] == "github.com"
         assert rows[0]["config"] == {"allowed_repos": ["acme/app", "acme/*"]}
 
+    def test_github_app_binding_is_checked_against_github(self, pg, monkeypatch):
+        import httpx
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        from app import switches
+        from src import github_app
+
+        pem = (
+            rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            .private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+            .decode()
+        )
+        installations = {789: "acme"}
+
+        def github(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/app":
+                return httpx.Response(200, json={"slug": "agnes-bot"})
+            login = installations.get(int(request.url.path.rsplit("/", 1)[1]))
+            if login is None:
+                return httpx.Response(404, json={"message": "Not Found"})
+            return httpx.Response(200, json={"account": {"login": login}})
+
+        monkeypatch.setattr(github_app, "_TRANSPORT", httpx.MockTransport(github))
+        c = pg["client"]
+        agent_id = _create_agent(c, pg["owner"])
+
+        def put(value, installation_id=789, repos=("acme/app",)):
+            config = {
+                "allowed_repos": list(repos),
+                "github_app": {"app_id": "123456", "installation_id": installation_id},
+            }
+            return _put(c, pg["owner"], agent_id, "git", "github.com", {"value": value, "config": config})
+
+        off = put(pem)
+        assert off.status_code == 409, off.text
+        assert off.json()["detail"]["code"] == "github_app_credentials_disabled"
+
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "agent_git_github_app" else real(name)
+        )
+        bad = put(_SECRET)
+        assert bad.status_code == 422, bad.text
+        assert _SECRET not in bad.text
+
+        missing = put(pem, installation_id=111)
+        assert missing.status_code == 422, missing.text
+        assert missing.json()["detail"]["code"] == "github_app_not_installed"
+        assert "https://github.com/apps/agnes-bot/installations/new" in missing.text
+
+        elsewhere = put(pem, repos=("acme/app", "other-org/tool"))
+        assert elsewhere.status_code == 422, elsewhere.text
+        assert elsewhere.json()["detail"]["code"] == "github_app_owner_mismatch"
+
+        ok = put(pem)
+        assert ok.status_code == 204, ok.text
+        listed = c.get(f"/api/v1/agents/{agent_id}/credentials", headers=_auth(pg["owner"]))
+        assert "PRIVATE KEY" not in listed.text
+        assert listed.json()["data"][0]["config"]["github_app"] == {"app_id": "123456", "installation_id": 789}
+
     def test_deleting_the_agent_removes_its_credentials(self, pg):
         c = pg["client"]
         agent_id = _create_agent(c, pg["owner"])
@@ -393,6 +454,46 @@ class TestForward:
             json={"arguments": {}},
             headers=_auth(self._agent_session_token(agent_id)),
         )
+        assert r.status_code == 200, r.text
+        assert seen["headers"] == {"Authorization": "Bearer agent-token"}
+
+    def test_a_colleague_without_the_tool_is_refused_even_with_the_agents_own_credential(self, pg, monkeypatch):
+        from app.auth.access import mint_agent_session_jwt
+        from app.chat.types import Surface
+        from src.repositories import (
+            chat_session_repo,
+            tool_registry_repo,
+            user_group_members_repo,
+            user_groups_repo,
+        )
+        from src.repositories.tool_registry import PASSTHROUGH
+
+        c = pg["client"]
+        seen = self._probe(monkeypatch)
+        sid = _source("src_shared_agent")
+        tool_id = f"{sid}.do"
+        tool_registry_repo().upsert(
+            tool_id=tool_id, source_id=sid, original_name="do", exposed_name="do", mode=PASSTHROUGH
+        )
+        owners = user_groups_repo().create(name="agent-owners", description="owners")
+        user_group_members_repo().add_member("owner1", owners["id"], source="admin")
+        tool_registry_repo().add_grant(tool_id, owners["id"])
+        agent_id = _create_agent(c, pg["owner"])
+        assert _put(c, pg["owner"], agent_id, "mcp_source", sid, {"value": "agent-token"}).status_code == 204
+        session = chat_session_repo().create_session(
+            user_email="analyst@test.com", surface=Surface.WEB, agent_id=agent_id
+        )
+        colleague = _auth(mint_agent_session_jwt(session.id))
+
+        refused = c.post(f"/api/mcp/passthrough/tools/{tool_id}/call", json={"arguments": {}}, headers=colleague)
+        assert refused.status_code == 403, refused.text
+        assert "no grant" in refused.text
+        assert "headers" not in seen
+
+        colleagues = user_groups_repo().create(name="agent-colleagues", description="colleagues")
+        user_group_members_repo().add_member("analyst1", colleagues["id"], source="admin")
+        tool_registry_repo().add_grant(tool_id, colleagues["id"])
+        r = c.post(f"/api/mcp/passthrough/tools/{tool_id}/call", json={"arguments": {}}, headers=colleague)
         assert r.status_code == 200, r.text
         assert seen["headers"] == {"Authorization": "Bearer agent-token"}
 

@@ -218,11 +218,7 @@ def test_activity_sync_returns_recent(seeded_app, admin_user):
 def test_admin_activity_page_renders(seeded_app, admin_user):
     resp = seeded_app["client"].get("/admin/activity", headers=admin_user)
     assert resp.status_code == 200
-    # Page is the unified observability shell. All data loads client-side
-    # so we assert only the structural anchors the JS attaches to.
-    assert "obs-page" in resp.text
-    assert "obs-table" in resp.text
-    assert "Audit log" in resp.text
+    assert 'id="agnes-spa"' in resp.text
 
 
 def test_activity_center_redirects_to_admin_activity(seeded_app, admin_user):
@@ -236,12 +232,6 @@ def test_dashboard_links_to_admin_activity(seeded_app, admin_user):
     assert resp.status_code == 200
     assert "/admin/activity" in resp.text
     assert "/activity-center" not in resp.text  # old URL removed
-
-
-def test_admin_header_includes_activity_link(seeded_app, admin_user):
-    resp = seeded_app["client"].get("/admin/activity", headers=admin_user)
-    assert resp.status_code == 200
-    assert 'href="/admin/activity"' in resp.text
 
 
 def test_activity_health_does_not_audit_polling(seeded_app, admin_user):
@@ -588,25 +578,6 @@ def test_pinned_floor_survives_a_wall_clock_advance_between_pages(seeded_app, ad
         "calls — pagination must run over the floor pinned at the first call, not "
         "a freshly recomputed one"
     )
-
-
-def test_omitting_since_ts_falls_back_to_recomputing_the_floor(seeded_app, admin_user):
-    """Backward compatibility: a caller that reconstructs cursor_ts/cursor_id
-    by hand without since_ts (e.g. the Activity Center web page before its
-    own forwarding fix, or any other pre-existing integration) must keep
-    working exactly as before this field existed."""
-    c = seeded_app["client"]
-    r = c.get(
-        "/api/admin/activity",
-        params={
-            "since_minutes": 60,
-            "limit": 1,
-            "cursor_ts": "2026-01-01T00:00:00+00:00",
-            "cursor_id": "does-not-exist",
-        },
-        headers=admin_user,
-    )
-    assert r.status_code == 200
 
 
 def test_cursor_without_since_ts_still_pages_correctly(seeded_app, admin_user):

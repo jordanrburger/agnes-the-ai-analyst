@@ -25,15 +25,20 @@
 # the missing-build notice for every React route — silently today, while the
 # pilot route is still server-rendered, and as a whole-page failure the moment
 # one flips.
-FROM node:22-alpine AS web
+FROM node:22-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402 AS web
 WORKDIR /src/web
 RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+COPY web/patches/ ./patches/
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
+COPY app/web/static/style-custom.css /src/app/web/static/style-custom.css
+COPY app/web/static/css/ /src/app/web/static/css/
+COPY app/web/static/artifacts/fonts/inter/ /src/app/web/static/artifacts/fonts/inter/
 RUN pnpm build
 
-FROM python:3.13-slim
+FROM ghcr.io/astral-sh/uv:latest@sha256:3af4716e991d6956a41e573eab705d0ee08500cd829ed30293eb8472f372c65a AS uv
+FROM python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1
@@ -44,18 +49,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=uv /uv /usr/local/bin/uv
 
 WORKDIR /app
 
 # Provision the venv with third-party deps first so the layer caches
 # across source edits. README.md must ride along — pyproject's
 # `readme = "README.md"` makes metadata generation fail without it.
-# `-r pyproject.toml` installs only the dependencies (the project itself
-# is linked editable after COPY below, once its source exists).
-COPY pyproject.toml README.md ./
+COPY pyproject.toml uv.lock README.md ./
+COPY scripts/ci/install-from-lock.sh scripts/ci/install-from-lock.sh
 RUN uv venv /opt/venv \
-    && VIRTUAL_ENV=/opt/venv uv pip install -r pyproject.toml --extra dev --extra server
+    && INSTALL_PYTHON=/opt/venv/bin/python scripts/ci/install-from-lock.sh --no-project dev server
 
 # Copy the rest of the source. `.dockerignore` should keep .venv and
 # .git out — the compose file uses repo root as the build context.

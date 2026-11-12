@@ -57,7 +57,13 @@ def _has_required_params(input_schema: Optional[Dict[str, Any]]) -> bool:
     return bool(required) and isinstance(required, list) and len(required) > 0
 
 
-def classify(name: str, description: Optional[str], input_schema: Optional[Dict[str, Any]]) -> ToolProposal:
+def classify(
+    name: str,
+    description: Optional[str],
+    input_schema: Optional[Dict[str, Any]],
+    *,
+    live_only: bool = False,
+) -> ToolProposal:
     if _is_mutating(name, description):
         return ToolProposal(
             name=name,
@@ -74,6 +80,14 @@ def classify(name: str, description: Optional[str], input_schema: Optional[Dict[
             description=description,
             input_schema=input_schema,
         )
+    if live_only:
+        return ToolProposal(
+            name=name,
+            suggested_mode="passthrough",
+            reason="each person signs in with their own account, so a scheduled snapshot has no token → live call",
+            description=description,
+            input_schema=input_schema,
+        )
     return ToolProposal(
         name=name,
         suggested_mode="materialize",
@@ -83,9 +97,9 @@ def classify(name: str, description: Optional[str], input_schema: Optional[Dict[
     )
 
 
-def classify_all(tools: List[Any]) -> List[ToolProposal]:
+def classify_all(tools: List[Any], *, live_only: bool = False) -> List[ToolProposal]:
     """Classify a list of ``ToolInfo`` (from ``client.list_tools``)."""
     out: List[ToolProposal] = []
     for t in tools:
-        out.append(classify(t.name, t.description, t.input_schema))
+        out.append(classify(t.name, t.description, t.input_schema, live_only=live_only))
     return out

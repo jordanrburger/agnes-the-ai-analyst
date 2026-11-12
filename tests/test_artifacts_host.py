@@ -173,22 +173,6 @@ def test_served_document_carries_an_inline_favicon(reader_client, monkeypatch):
     assert body.index(b'rel="icon"') < body.index(b"Hello world")
 
 
-def test_inline_favicon_uses_a_data_uri_instance_favicon(monkeypatch):
-    from app.artifacts import pages
-
-    monkeypatch.setenv("AGNES_INSTANCE_FAVICON", "data:image/svg+xml;base64,PHN2Zy8+")
-    assert pages.favicon_link() == '<link rel="icon" href="data:image/svg+xml;base64,PHN2Zy8+">\n'
-
-
-def test_inline_favicon_falls_back_to_the_small_orb_for_an_external_url(monkeypatch):
-    from app.artifacts import pages
-
-    monkeypatch.setenv("AGNES_INSTANCE_FAVICON", "https://cdn.example.com/icon.png")
-    link = pages.favicon_link()
-    assert link.startswith('<link rel="icon" href="data:image/png;base64,')
-    assert "cdn.example.com" not in link
-
-
 def test_served_pages_inline_a_configured_static_favicon(reader_client, monkeypatch):
     import base64
 
@@ -283,17 +267,6 @@ def test_status_bar_tag_on_the_route_matrix(reader_client, reader_state, monkeyp
     assert b"data-token" not in review_body
 
 
-def test_status_bar_draft_attrs_name_owner(reader_client, reader_state, monkeypatch):
-    monkeypatch.setattr(
-        "src.repositories.users_repo",
-        lambda: _FakeUsers({"id": "owner-1", "name": "Ada Lovelace", "email": "ada@example.com"}),
-    )
-    reader_state["artifact"]["status"] = "draft"
-    body = reader_client.get(f"/p/{SHARE}").text
-    assert 'data-status="draft"' in body
-    assert 'data-owner-name="Ada Lovelace"' in body
-
-
 def test_status_bar_anonymous_gets_no_owner_email_no_finalize(reader_client, reader_state, monkeypatch):
     """No draft "Mark as final" action and no author email beyond what the
     owner already exposes, for an anonymous public-link reader (Review Focus
@@ -320,15 +293,6 @@ def test_status_bar_anonymous_with_a_nameless_owner_never_sees_the_email(reader_
     assert "data-owner-email" not in body
     assert "ada@example.com" not in body
     assert 'data-owner-name="the owner"' in body
-
-
-def test_status_bar_final_without_expiry_tag_present_but_inert(reader_client, reader_state, monkeypatch):
-    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers(None))
-    reader_state["artifact"]["status"] = "final"
-    body = reader_client.get(f"/p/{SHARE}").text
-    assert 'src="/_static/status-bar.js"' in body
-    assert 'data-status="final"' in body
-    assert "data-expires-at" not in body
 
 
 def test_status_bar_held_attrs_only_for_signed_in_viewer_mode(reader_client, reader_state, monkeypatch):

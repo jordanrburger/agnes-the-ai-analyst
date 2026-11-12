@@ -1,0 +1,13 @@
+{
+  "path": "/store/examples",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Submission examples",
+    "chrome": "app",
+    "admin": false
+  },
+  "gate": {}
+}

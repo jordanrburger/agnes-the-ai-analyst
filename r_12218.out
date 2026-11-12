@@ -1,0 +1,9 @@
+== project: agnes
+== ref:    claude/rnd-main-port
+== commit: 0e9b8c5dc2c Fail the export-timeout test instead of hanging when the bound is missing
+== box:    64 CPUs, 223 GB RAM
+== args:   tests/db_pg/test_telemetry_pg.py -k export_gives_up --broad-local
+== log:    /home/keboola-user/agnes-petr/agnes-runs/20261105-174010-claude_rnd-main-port.log
+== workers: 32 on CPUs 0-31
+== pytest exit code: 0 after 33s
+1 passed in 30.00s

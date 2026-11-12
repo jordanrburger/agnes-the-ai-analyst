@@ -2,12 +2,15 @@ from typing import Any
 
 from app.auth.access import wallet_intent_check_enabled
 from app.instance_config import get_value
+from connectors.llm.prompt_text import fenced, plain_text
 from src.observability.llm_context import llm_context
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.units import atomic_to_usd
 from src.wallet.x402 import PaymentRequirement
 
 INTENT_MAX_TOKENS = 300
+REJECTION_REASON_CHARS = 400
+REJECTION_TASK_CHARS = 300
 INTENT_PROMPT_VERSION = "2"
 INTENT_SCHEMA = {
     "type": "object",
@@ -41,22 +44,17 @@ INTENT_SYSTEM = (
 
 def _extractor() -> Any:
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     try:
         ai_config = (load_instance_config() or {}).get("ai")
     except (ValueError, FileNotFoundError):
         ai_config = None
-    return create_extractor_from_env_or_config(ai_config)
+    return create_routed_extractor("wallet", purpose="wallet_intent_check", ai_config=ai_config)
 
 
 def _single_line(value: Any) -> str:
     return str(value or "").replace("\r", " ").replace("\n", " ")
-
-
-def _fenced(field: str, value: Any) -> str:
-    text = str(value or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return f'<untrusted field="{field}">{text}</untrusted>'
 
 
 def _prompt(
@@ -64,11 +62,11 @@ def _prompt(
 ) -> str:
     return (
         f"Task authorized by the user: {task}\n"
-        f"Agent's stated purpose for this purchase: {_fenced('purpose', purpose)}\n"
-        f"Expected deliverable: {_fenced('expected_deliverable', expected_deliverable)}\n"
-        f"Merchant display name: {_fenced('merchant_display_name', _single_line(merchant.get('display_name')))}\n"
-        f"Merchant origin: {_fenced('merchant_origin', _single_line(merchant.get('origin')))}\n"
-        f"URL being paid for: {_fenced('url', _single_line(url))}\n"
+        f"Agent's stated purpose for this purchase: {fenced('purpose', purpose)}\n"
+        f"Expected deliverable: {fenced('expected_deliverable', expected_deliverable)}\n"
+        f"Merchant display name: {fenced('merchant_display_name', _single_line(merchant.get('display_name')))}\n"
+        f"Merchant origin: {fenced('merchant_origin', _single_line(merchant.get('origin')))}\n"
+        f"URL being paid for: {fenced('url', _single_line(url))}\n"
         f"Amount: {atomic_to_usd(req.amount)} USD\n"
         "Is this purchase consistent with the task?"
     )
@@ -112,4 +110,9 @@ def check_intent(
             "the mandate's task does not describe anything to buy; the person who funds it should edit the task",
         )
     if not consistent:
-        raise WalletRefused(Refusal.intent_rejected, reason)
+        raise WalletRefused(Refusal.intent_rejected, _rejection_detail(reason, task))
+
+
+def _rejection_detail(reason: str, task: str) -> str:
+    because = plain_text(reason, REJECTION_REASON_CHARS) or "the purchase does not fit the task"
+    return f"{because} Judged against the mandate task: “{plain_text(task, REJECTION_TASK_CHARS)}”."

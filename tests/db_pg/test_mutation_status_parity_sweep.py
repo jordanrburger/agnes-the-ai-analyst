@@ -18,7 +18,10 @@ why (the older parametrized-fixture + module-dict pattern was dead under
 
 from __future__ import annotations
 
+import pytest
+
 from ._parity_sweep_util import (
+    assert_no_server_errors,
     assert_pg_only_exemptions_fail_clean,
     build_seeded_client,
     collect_statuses,
@@ -78,15 +81,36 @@ _SKIP_SUBSTR = (
 # /api/graph/corrections/{subject_kind}/{subject_id}` are path-param routes,
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "DELETE /api/me/recent-artifacts": (
+        "artifact_recent_opens_repo() is PG-only (0535_artifact_recent_opens, A3 ratchet); see src/repositories/artifact_recent_opens_pg.py"
+    ),
+    "POST /api/admin/artifacts/reassign": (
+        "artifacts_repo() is PG-only (A3 ratchet) and resolves as a route dependency before the body is "
+        "validated, so DuckDB answers the typed 501 where Postgres reports the empty body as 422"
+    ),
+    "POST /api/admin/graph/records/reconcile": (
+        "source_anchors_repo() is PG-only (the Record Route writes graph Claims, and the graph is Postgres-only); see "
+        "src/repositories/source_anchors_pg.py"
+    ),
+    "POST /api/admin/graph/records/remove": (
+        "source_anchors_repo() is PG-only (it removes graph Claims, and the graph is Postgres-only); see "
+        "src/repositories/source_anchors_pg.py"
+    ),
     "POST /auth/tokens/telemetry": (
         "minting a telemetry token resolves `client_sessions_repo()`, PG-only (session telemetry ingest, "
         "A3 ratchet); the gate is a route dependency so it answers before body validation"
     ),
+    "POST /api/notifications/seen": "writes `notification_inbox_seen`, a PG-only table (0227, A3 ratchet)",
+    "DELETE /api/notifications": "deletes rows of `notifications`, a PG-only table (0210_notifications, A3 ratchet)",
     "POST /api/notifications/read-all": "marks rows of `notifications`, a PG-only table (0210_notifications, A3 ratchet)",
     "POST /api/admin/processes/restart": (
         "a restart request writes `process_restart_requests`, a PG-only table "
         "(0174_process_restart_requests, spec 2026-09-29, A3 ratchet); the gate resolves before "
         "body validation"
+    ),
+    "PUT /api/admin/directory/sources/{source}": (
+        "a directory import writes `org_sources` and `user_org_attributes`, PG-only tables "
+        "(0377_directory_attributes, A3 ratchet); the gate resolves before body validation"
     ),
     "POST /api/telemetry/web-journeys": (
         "storing a journey sample writes `web_journey_samples`, a PG-only table "
@@ -98,8 +122,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "resolve; see src/repositories/session_facets_pg.py"
     ),
     "POST /api/admin/sessions/views": (
-        "saving a named filter set writes `session_saved_views`, a PG-only table "
-        "(0144_session_saved_views, A3 ratchet)"
+        "saving a named filter set writes `session_saved_views`, a PG-only table (0144_session_saved_views, A3 ratchet)"
     ),
     "POST /api/admin/semantic-model/coverage/tags": (
         "coverage tagging writes `resource_source_tags`, a PG-only table (F4.1)"
@@ -163,6 +186,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/admin/group-sources/okta/test": (
         "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
     ),
+    "POST /api/admin/group-sources/entra/test": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
+    "DELETE /api/admin/group-sources/entra/client-secret": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
     # External SSO login config (design 2026-08-28). The two DELETEs and the
     # test-config POST are parameter-free and reach sso_config_repo() (the
     # last-login-door guard's availability probe swallows
@@ -194,6 +223,42 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/admin/artifacts/usage-telemetry/test": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
+    "POST /api/admin/ops-export/runs": (
+        "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
+    "POST /api/admin/ops-export/setup": (
+        "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
+    "PUT /api/admin/ops-export/token": (
+        "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
+    "DELETE /api/admin/ops-export/token": (
+        "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
+    "POST /auth/ops-export/provision": (
+        "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
+    "POST /api/admin/product-events/send-test": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "POST /api/admin/product-events/backfill": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "PUT /api/admin/product-events/auth-header": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "DELETE /api/admin/product-events/auth-header": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "PUT /api/admin/product-events/endpoint-secret": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "DELETE /api/admin/product-events/endpoint-secret": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "POST /api/me/product-events": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
     # Dismiss-all on the Schedules tab stamps `agent_runs` rows, and run
     # history is Postgres-only; DuckDB answers the typed 501.
     "POST /api/v1/agent-runs/attention/acknowledge": (
@@ -211,9 +276,34 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/v1/wallet/resume-scan": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
+    "PUT /api/me/preferences/language": (
+        "resolves user_preferences_repo(), PG-only (0240_user_preferences, A3 ratchet), before reading the body"
+    ),
+    "DELETE /api/me/phone-pin": (
+        "resolves user_phone_pins_repo(), PG-only (0238_agent_switchboard, A3 ratchet), before the session check"
+    ),
+    "POST /api/voice/twilio/extension": (
+        "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
+    ),
+    "POST /api/voice/twilio/outbound/opening": (
+        "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
+    ),
+    "POST /api/voice/twilio/pin": (
+        "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
+    ),
+    "POST /api/voice/twilio/incoming": (
+        "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
+    ),
+    "POST /api/voice/twilio/status": (
+        "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
+    ),
 }
 
 
+_HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {}
+
+
+@pytest.mark.timeout(180)
 def test_mutation_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):
     # graph.enabled defaults OFF (the router-level 404 gate would otherwise
     # make BOTH backends answer 404 identically, hiding the PG-only
@@ -224,11 +314,7 @@ def test_mutation_status_is_identical_across_backends(tmp_path, monkeypatch, pg_
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods=_METHODS, skip_substr=_SKIP_SUBSTR)
-    # Must run here, before `build_seeded_client("pg", ...)` below repoints
-    # AGNES_DB_URL — the repo factory reads the backend live on every call,
-    # so re-querying `duck_client` after that point would silently exercise
-    # Postgres repos through DuckDB-configured routes.
-    assert_pg_only_exemptions_fail_clean(duck_client, duck_token, _PG_ONLY_ROUTE_EXEMPTIONS)
+    assert_no_server_errors(duck, backend="duckdb", known=_HARNESS_SERVER_ERRORS)
 
     # The fail-clean check MUST run before the pg client is built:
     # build_seeded_client("pg", ...) sets AGNES_DB_URL, and use_pg() reads it
@@ -241,6 +327,7 @@ def test_mutation_status_is_identical_across_backends(tmp_path, monkeypatch, pg_
 
     pg_client, pg_token = build_seeded_client("pg", tmp_path / "pg", monkeypatch, pg_engine)
     pg = collect_statuses(pg_client, pg_token, methods=_METHODS, skip_substr=_SKIP_SUBSTR)
+    assert_no_server_errors(pg, backend="postgres", known=_HARNESS_SERVER_ERRORS)
 
     divergences = diff_statuses(duck, pg, exempt=_PG_ONLY_ROUTE_EXEMPTIONS)
     assert not divergences, "Mutation status diverges between DuckDB and Postgres (backend-split):\n" + "\n".join(

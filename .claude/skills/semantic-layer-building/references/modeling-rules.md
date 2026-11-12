@@ -85,7 +85,7 @@ belongs in a constraint rather than a `description`/`ai_context` note:
    `tests/test_semantic_validation.py`).
 2. **It's checkable, even approximately, from the query text or the query's
    result** — a constraint that can never be evaluated either way is
-   documentation wearing a constraint's shape; put it in `ai_context.hints`
+   documentation wearing a constraint's shape; put it in `ai_context.instructions`
    instead.
 
 Constraints ride `custom_extensions` under `vendor_name: AGNES` (upper-case —

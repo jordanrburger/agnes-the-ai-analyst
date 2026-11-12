@@ -63,13 +63,18 @@ the purchase tool is `paid_fetch`. On a desktop it is the CLI
 (`references/desktop.md`). Sandbox `curl` to merchants is blocked, so a paid
 service is reached only through this tool.
 
-1. `wallet_status`: the mandate's task, what remains, what is outstanding. It
-   is guidance, not authorization.
+1. `wallet_status`: the mandate's task, what remains, what is outstanding, and
+   the wallet's network with `funds` (`real` or `test`). It is guidance, not
+   authorization. When `funds` is `real`, every purchase spends real money:
+   tell the user before the first paid call if they may expect a testnet.
 2. `wallet_discover "<words>"` if you do not know a service (at most 10 words,
    all must match). A listing is not an endorsement.
 3. `wallet_paid_fetch` with `quote_only: true`: the price, payee and network
-   come back and nothing is reserved, signed or paid. A quote does not promise
-   the later check or purchase will succeed. Try a free preview first if the
+   come back and nothing is reserved, signed or paid. A quote needs no
+   `max_amount_usd` (omit it or send 0), and it already refuses a price above
+   the mandate's per-purchase cap, the merchant's published maximum or the
+   instance ceiling with the code the purchase would get. A quote does not
+   promise the later check or purchase will succeed. Try a free preview first if the
    merchant documents one. A URL that does not ask for payment (no HTTP 402)
    simply answers, unpaid (`paid: false`).
 4. Buy: call again without `quote_only`, with `max_amount_usd` set to the most

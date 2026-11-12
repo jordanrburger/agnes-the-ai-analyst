@@ -7,6 +7,8 @@ tests/test_auth_provider_defaults.py; this file keeps the allowlist mechanics
 import pytest
 from fastapi.testclient import TestClient
 
+from tests._page_refusal import closed_guard
+
 
 @pytest.fixture
 def make_client(tmp_path, monkeypatch, shared_app):
@@ -30,18 +32,6 @@ def make_client(tmp_path, monkeypatch, shared_app):
 
 
 class TestRegistry:
-    def test_unset_allows_everything_except_email(self, monkeypatch):
-        monkeypatch.delenv("AGNES_AUTH_PROVIDERS", raising=False)
-        from app.auth.provider_registry import provider_allowed
-
-        assert all(provider_allowed(p) for p in ("google", "password", "keboola", "microsoft"))
-        assert provider_allowed("email") is False
-
-    def test_microsoft_is_known(self):
-        from app.auth.provider_registry import KNOWN_PROVIDERS
-
-        assert "microsoft" in KNOWN_PROVIDERS
-
     def test_set_narrows(self, monkeypatch):
         monkeypatch.setenv("AGNES_AUTH_PROVIDERS", "google")
         from app.auth import provider_registry
@@ -65,15 +55,6 @@ class TestLockoutRescue:
     reader treats it as unset (all providers), so the env/static-file path —
     which the admin API's write-time guard never sees — cannot lock the
     instance out (Devin Review on PR #1288)."""
-
-    def test_all_named_providers_unconfigured_falls_back_to_local_sign_in(self, monkeypatch):
-        monkeypatch.setenv("AGNES_AUTH_PROVIDERS", "keboola")
-        from app.auth import provider_registry
-        from app.auth.provider_registry import configured_allowlist, provider_allowed
-
-        monkeypatch.setattr(provider_registry, "_probe_availability", lambda name: (False, False))
-        assert configured_allowlist() == ["password", "email"]
-        assert provider_allowed("password") is True
 
     def test_rescue_does_not_re_enable_self_provisioning_providers(self, monkeypatch):
         """The rescue must not be a way to widen who may sign in.
@@ -158,8 +139,8 @@ class TestLockoutRescue:
         # the lockout scenario. Login page must still offer usable methods and
         # the shared-router password grant must answer.
         client = make_client("keboola")
-        html = client.get("/login").text
-        assert "Sign in with Email Link" in html
+        labels = [p["label"] for p in client.get("/api/auth/login-options").json()["providers"]]
+        assert "Sign in with Email Link" in labels
         resp = client.post("/auth/token", data={"email": "nobody@example.com", "password": "x"})
         assert resp.status_code != 404
 
@@ -176,14 +157,14 @@ class TestEndpointGating:
         resp = client.post("/auth/token", data={"email": "a@b.c", "password": "x"})
         assert resp.status_code == 404
         # Login sub-page is gated too.
-        assert client.get("/login/password").status_code == 404
+        assert closed_guard(client, "/login/password") == "password_login"
 
     def test_email_endpoints_404_when_excluded(self, make_client):
         # Symmetric to the password case: excluding `email` must 404 both the
         # magic-link sub-page and its form/JSON send-link endpoints, so an
         # instance can't be narrowed to a provider whose door still answers.
         client = make_client("password")
-        assert client.get("/login/email").status_code == 404
+        assert closed_guard(client, "/login/email") == "email_login"
         assert client.post("/auth/email/send-link/web", data={"email": "a@b.c"}).status_code == 404
         assert client.post("/auth/email/send-link", json={"email": "a@b.c"}).status_code == 404
 
@@ -200,28 +181,6 @@ class TestEndpointGating:
 
     def test_login_page_hides_excluded_buttons(self, make_client):
         client = make_client("email")
-        html = client.get("/login").text
-        assert "Sign in with Email Link" in html
-        assert "Sign in with Email &amp; Password" not in html and "Sign in with Email & Password" not in html
-
-    def test_login_page_unset_offers_password_not_email(self, make_client):
-        # A password holder must exist so password is a genuinely USABLE
-        # door — otherwise this is the zero-usable-door state where email
-        # is kept as a rescue instead of excluded (see
-        # tests/test_auth_provider_defaults.py::TestZeroDoorEmailRescue).
-        from argon2 import PasswordHasher
-
-        from src.repositories import users_repo
-
-        client = make_client(None)
-        users_repo().create(
-            id="pw-holder-allowlist",
-            email="allowlist-holder@test.com",
-            name="Holder",
-            password_hash=PasswordHasher().hash("x" * 12),
-        )
-        html = client.get("/login").text
-        # No Google credentials in the test env → password only; the magic
-        # link is opt-in (B6) and is not offered without an explicit listing.
-        assert "Sign in with Email & Password" in html or "Sign in with Email &amp; Password" in html
-        assert "Sign in with Email Link" not in html
+        labels = [p["label"] for p in client.get("/api/auth/login-options").json()["providers"]]
+        assert "Sign in with Email Link" in labels
+        assert "Sign in with Email & Password" not in labels

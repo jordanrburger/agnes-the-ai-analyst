@@ -18,6 +18,7 @@ on this backend.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException, Request
@@ -25,6 +26,7 @@ from fastapi.testclient import TestClient
 
 from app.api import artifact_comments, artifacts
 from app.artifacts.access import get_current_user, human_id
+from app.instance_config import artifacts_config as _real_artifacts_config
 from tests.artifacts.fakes import FakeObjectStore
 
 _LEVEL_ORDER = ("read", "contribute", "manage", "owner", "admin")
@@ -93,6 +95,7 @@ class FakeArtifactsRepo:
         design_system_ref=None,
         content_system_ref=None,
         writing_style_ref=None,
+        origin="person",
     ) -> dict:
         pub_id = self._new_id("pub_")
         row = {
@@ -101,6 +104,7 @@ class FakeArtifactsRepo:
             "owner_user_id": owner_user_id,
             "created_by_agent_id": created_by_agent_id,
             "created_by_context": created_by_context,
+            "origin": origin,
             "title": title or "Untitled",
             "visibility": visibility,
             "instance_audience": instance_audience,
@@ -195,7 +199,7 @@ class FakeArtifactsRepo:
         """The owner typeahead's scoped owner set: the owners of what
         :meth:`list_view` would show, ignoring ``q``/``owner``/paging (the
         caller never passes them)."""
-        rows, _ = self.list_view(user_id, group_ids=group_ids, view=view, limit=1000, **filters)
+        rows, _ = self.list_view(user_id, group_ids=group_ids, view=view, limit=1000, **filters, include_everyone=True)
         seen: dict[str, dict] = {}
         for r in rows:
             seen.setdefault(
@@ -215,6 +219,9 @@ class FakeArtifactsRepo:
         if fields:
             self._pubs[artifact_id].update(fields)
             self._pubs[artifact_id]["updated_at"] = _now()
+
+    def stamp_edited(self, conn, artifact_id: str) -> None:
+        return None
 
     def bump_share_generation(self, conn, artifact_id: str) -> int:
         row = self._pubs[artifact_id]
@@ -273,10 +280,17 @@ class FakeArtifactsRepo:
         content_system_digest=None,
         writing_style_ref=None,
         writing_style_digest=None,
+        publish_token=None,
+        inherit_keywords=False,
+        properties=None,
     ) -> None:
+        if inherit_keywords and keywords is None:
+            head = self._versions.get((artifact_id, self._pubs[artifact_id].get("head_version")))
+            keywords = list(head.get("keywords") or []) if head else None
         self._versions[(artifact_id, number)] = {
             "summary": summary,
             "keywords": keywords,
+            "properties": properties or {},
             "summary_source": "author" if summary else None,
             "artifact_id": artifact_id,
             "number": number,
@@ -304,7 +318,20 @@ class FakeArtifactsRepo:
             "finalized_at": None,
         }
 
-    def finalize_version(self, conn, artifact_id, number, *, state, html_bytes, source_bytes, html_sha256) -> None:
+    def finalize_version(
+        self,
+        conn,
+        artifact_id,
+        number,
+        *,
+        state,
+        html_bytes,
+        source_bytes,
+        html_sha256,
+        cover_key=None,
+        cover_sha256=None,
+        inherit_keywords=False,
+    ) -> None:
         v = self._versions[(artifact_id, number)]
         v.update(
             state=state, html_bytes=html_bytes, source_bytes=source_bytes, html_sha256=html_sha256, finalized_at=_now()
@@ -335,6 +362,9 @@ class FakeArtifactsRepo:
 
     def list_versions(self, artifact_id: str, *, states=("live",)) -> list[dict]:
         return [dict(v) for (pid, _n), v in self._versions.items() if pid == artifact_id and v["state"] in states]
+
+    def count_versions(self, artifact_id: str, *, states=("live",)) -> int:
+        return len(self.list_versions(artifact_id, states=states))
 
     def delete_version(self, conn, artifact_id: str, number: int) -> dict:
         row = self._versions.pop((artifact_id, number), None)
@@ -418,11 +448,16 @@ class FakeCommentsRepo:
         author_user_id=None,
         mention_user_ids=(),
         origin="comment",
+        events=None,
+        in_transaction=None,
+        page_id=None,
+        before_insert=None,
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
             "id": thread_id,
             "artifact_id": artifact_id,
+            "page_id": page_id,
             "version_number": version_number,
             "selector": selector,
             "kind": "passage" if selector else "document",
@@ -447,7 +482,16 @@ class FakeCommentsRepo:
         return dict(row) if row else None
 
     def list_threads(
-        self, artifact_id: str, *, version_number=None, status=None, kind=None, author_user_id=None, origin=None
+        self,
+        artifact_id: str,
+        *,
+        version_number=None,
+        status=None,
+        kind=None,
+        author_user_id=None,
+        origin=None,
+        page_id=None,
+        exclude_page_ids=(),
     ) -> list[dict]:
         return [
             dict(t)
@@ -458,16 +502,30 @@ class FakeCommentsRepo:
             and (kind is None or t["kind"] == kind)
             and (origin is None or t["origin"] == origin)
             and (author_user_id is None or t["author_user_id"] == author_user_id)
+            and (page_id is None or t["page_id"] == page_id)
+            and t["page_id"] not in exclude_page_ids
         ]
 
-    def counts(self, artifact_id: str, *, author_user_id=None) -> dict:
+    def counts(self, artifact_id: str, *, author_user_id=None, page_id=None, exclude_page_ids=()) -> dict:
         out = {"open": 0, "addressed": 0, "dismissed": 0}
-        for t in self.list_threads(artifact_id, author_user_id=author_user_id):
+        threads = self.list_threads(
+            artifact_id, author_user_id=author_user_id, page_id=page_id, exclude_page_ids=exclude_page_ids
+        )
+        for t in threads:
             out[t["status"]] += 1
         return out
 
     def set_status(
-        self, thread_id, *, status, addressed_in_version=None, status_note=None, by=None, expected_status=None
+        self,
+        thread_id,
+        *,
+        status,
+        addressed_in_version=None,
+        status_note=None,
+        by=None,
+        expected_status=None,
+        events=None,
+        before_update=None,
     ):
         row = self._threads[thread_id]
         if expected_status is not None and row["status"] != expected_status:
@@ -481,10 +539,12 @@ class FakeCommentsRepo:
         )
         return dict(row)
 
-    def delete_thread(self, thread_id: str) -> bool:
+    def delete_thread(self, thread_id: str, *, events=None) -> bool:
         return self._threads.pop(thread_id, None) is not None
 
-    def count_threads_referencing(self, artifact_id: str, version_number: int, *, open_only=True) -> int:
+    def count_threads_referencing(
+        self, artifact_id: str, version_number: int, *, open_only=True, conn=None, page_id=None
+    ) -> int:
         return sum(
             1
             for t in self._threads.values()
@@ -494,7 +554,9 @@ class FakeCommentsRepo:
             and (not open_only or t["status"] == "open")
         )
 
-    def add_reply(self, thread_id: str, *, body, author_user_id=None, mention_user_ids=()) -> dict:
+    def add_reply(
+        self, thread_id: str, *, body, author_user_id=None, mention_user_ids=(), events=None, in_transaction=None
+    ) -> dict:
         reply = {
             "id": self._new_id("pcr_"),
             "thread_id": thread_id,
@@ -519,10 +581,12 @@ def _fake_require_level(fake_repo: FakeArtifactsRepo, required: str):
     dependency's contract, but computed from in-memory state instead of
     `artifact_grants`/`resource_grants` (both out of reach on DuckDB)."""
 
-    from fastapi import Depends
+    from fastapi import Depends, Path
 
-    def _dep_impl(request: Request, user: dict = Depends(get_current_user)) -> tuple[dict, dict, str]:
-        pub = fake_repo.get(request.path_params["artifact_id"])
+    def _dep_impl(
+        request: Request, artifact_id: str = Path(), user: dict = Depends(get_current_user)
+    ) -> tuple[dict, dict, str]:
+        pub = fake_repo.get(artifact_id)
         level = None
         if pub is not None:
             if pub["owner_user_id"] == human_id(user):
@@ -617,6 +681,15 @@ def created_pub(client: TestClient, auth_headers) -> dict:
 # ---------------------------------------------------------------------------
 # the plan's three named cases
 # ---------------------------------------------------------------------------
+def test_create_refuses_a_data_setting_it_would_otherwise_drop(client: TestClient, fake_service, auth_headers):
+    r = client.post(
+        "/api/artifacts",
+        json={"markdown": "# Q3", "data_settings": {"data_mode": "viewer", "refresh_min_intervals_s": 7200}},
+        headers=auth_headers,
+    )
+    assert r.status_code == 422, r.text
+
+
 def test_create_and_read_roundtrip(client: TestClient, fake_service, auth_headers):
     r = client.post("/api/artifacts", json={"markdown": "# Q3"}, headers=auth_headers)
     assert r.status_code == 201, r.text
@@ -625,6 +698,24 @@ def test_create_and_read_roundtrip(client: TestClient, fake_service, auth_header
     assert "password_hash" not in body and body["has_password"] is False
     r2 = client.get(f"/api/artifacts/{body['id']}", headers=auth_headers)
     assert r2.status_code == 200 and r2.json()["title"] == "Q3"
+
+
+def test_page_context_describes_the_detail_page(client: TestClient, auth_headers, created_pub):
+    r = client.get(f"/api/artifacts/{created_pub['id']}/page-context", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["level"] == "owner" and body["is_owner"] is True and body["threads_open"] == 0
+    assert body["owner_label"] and body["reach"]["who"]["text"]
+    assert body["can_edit_summary"] is True
+    assert body["data_panel"]["settings"]["data_mode"] == "none"
+    assert {c["seconds"] for c in body["data_panel"]["cadence_choices"]} >= {3600, 86400}
+
+
+def test_page_context_lists_people_shared_directly(client: TestClient, auth_headers, created_pub, fake_repo):
+    fake_repo.set_user_grant(created_pub["id"], "u-ana", "ana@x.io", "Ana", "contribute")
+    body = client.get(f"/api/artifacts/{created_pub['id']}/page-context", headers=auth_headers).json()
+    assert body["shared_people"] == [{"user_id": "u-ana", "name": "Ana", "level": "contribute"}]
+    assert body["shared_people_count"] == 1
 
 
 def test_reader_menu_hidden_create_and_patch_round_trip(client: TestClient, auth_headers):
@@ -718,6 +809,47 @@ def test_visibility_public_refused_when_external_access_denied(
     assert r.status_code == 403 and r.json()["detail"]["error"] == "external_access_denied"
 
 
+def test_create_without_visibility_succeeds_under_deny_with_a_public_default(
+    client: TestClient, auth_headers, fake_service, monkeypatch
+):
+    from app import instance_config as ic
+
+    real = _real_artifacts_config
+    monkeypatch.setattr(
+        ic,
+        "get_value",
+        lambda *k, default=None: (
+            {"enabled": True, "external_access": "deny", "default_visibility": "public"}
+            if k == ("artifacts",)
+            else default
+        ),
+    )
+    resolved = real()
+    assert resolved["default_visibility"] == "instance"
+    monkeypatch.setattr(artifacts, "artifacts_config", lambda: resolved)
+    fake_service.config = resolved
+    r = client.post("/api/artifacts", json={"markdown": "# Hi"}, headers=auth_headers)
+    assert r.status_code == 201, r.text
+    assert r.json()["visibility"] == "instance"
+
+
+def test_explicit_public_is_still_refused_under_deny(client: TestClient, auth_headers, fake_config):
+    fake_config["external_access"] = "deny"
+    r = client.post("/api/artifacts", json={"markdown": "# Hi", "visibility": "public"}, headers=auth_headers)
+    assert r.status_code == 403 and r.json()["detail"]["error"] == "external_access_denied"
+
+
+@pytest.mark.parametrize("external_access, expected", [("allow", True), ("deny", False)])
+def test_list_rows_say_whether_public_links_exist(
+    client: TestClient, auth_headers, created_pub, fake_config, monkeypatch, external_access, expected
+):
+    fake_config["external_access"] = external_access
+    monkeypatch.setattr(artifacts, "artifacts_config", lambda: fake_config)
+    rows = client.get("/api/artifacts", headers=auth_headers).json()["data"]
+    row = next(r for r in rows if r["id"] == created_pub["id"])
+    assert row["capabilities"]["public_links"] is expected
+
+
 def test_password_on_a_signed_in_only_artifact_is_409(client: TestClient, auth_headers, created_pub):
     """Passwords protect public links only; `created_pub` is `instance`."""
     assert created_pub["visibility"] == "instance"
@@ -739,7 +871,6 @@ def test_password_on_a_public_artifact_sets_and_reports_active(
     assert body["has_password"] is True and body["password_active"] is True
 
 
-
 def test_create_with_a_writing_style_and_the_kind_is_enforced_both_ways(client: TestClient, auth_headers, monkeypatch):
     from tests.content_systems.style_fixtures import install_fake_styles
 
@@ -758,7 +889,28 @@ def test_create_with_a_writing_style_and_the_kind_is_enforced_both_ways(client: 
     assert "content_system" in wrong_kind.json()["detail"]["hint"]
 
 
-def test_a_version_omitting_the_writing_style_keeps_it_and_null_clears_it(client: TestClient, auth_headers, monkeypatch):
+def test_create_from_the_report_starter_pins_the_content_system_and_explicit_choices_win(
+    client: TestClient, auth_headers, monkeypatch
+):
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: "agnes/data-report@1" if keys[-1] == "recommended_content_system" else default,
+    )
+    started = client.post("/api/artifacts", json={"starter": "report"}, headers=auth_headers)
+    assert started.status_code == 201, started.text
+    assert started.json()["content_system_ref"] == "agnes/data-report@1"
+    explicit = client.post(
+        "/api/artifacts",
+        json={"starter": "report", "content_system": "agnes/data-report@2", "markdown": "# Mine"},
+        headers=auth_headers,
+    )
+    assert explicit.status_code == 201, explicit.text
+    assert explicit.json()["content_system_ref"] == "agnes/data-report@2"
+
+
+def test_a_version_omitting_the_writing_style_keeps_it_and_null_clears_it(
+    client: TestClient, auth_headers, monkeypatch
+):
     from tests.content_systems.style_fixtures import install_fake_styles
 
     plain, _ = install_fake_styles(monkeypatch)
@@ -813,7 +965,7 @@ def test_list_artifacts_owner_query_param_is_forwarded(client: TestClient, auth_
     assert other["id"] not in ids
 
 
-def test_submit_version_is_live_and_promote_is_gone(client: TestClient, auth_headers, created_pub):
+def test_submit_version_is_live(client: TestClient, auth_headers, created_pub):
     r = client.post(
         f"/api/artifacts/{created_pub['id']}/versions",
         json={"markdown": "# Q3 v2", "base_version": 1},
@@ -823,31 +975,123 @@ def test_submit_version_is_live_and_promote_is_gone(client: TestClient, auth_hea
     v = r.json()
     assert v["number"] == 2 and v["state"] == "live"  # owner submit is live immediately
 
-    promote = client.post(
-        f"/api/artifacts/{created_pub['id']}/versions/{v['number']}/promote", json={}, headers=auth_headers
+
+def test_publish_response_reports_a_pinned_head(client: TestClient, auth_headers, created_pub, fake_repo):
+    url = f"/api/artifacts/{created_pub['id']}/versions"
+    latest = client.post(url, json={"markdown": "# v2", "base_version": 1}, headers=auth_headers).json()
+    assert latest["head_pinned"] is False and latest["head_version"] == 2
+    fake_repo._pubs[created_pub["id"]].update(head_mode="pinned", head_version=1)
+    pinned = client.post(url, json={"markdown": "# v3", "base_version": 2}, headers=auth_headers).json()
+    assert pinned["number"] == 3 and pinned["head_pinned"] is True and pinned["head_version"] == 1
+
+
+_SHEET_PAGE = (
+    '<html><body><a href="https://docs.google.com/spreadsheets/d/'
+    + "1" * 44
+    + '/edit" data-agnes-embed>Budget</a></body></html>'
+)
+_VIDEO_PAGE = '<html><body><a href="https://youtu.be/dQw4w9WgXcQ" data-agnes-embed>Demo</a></body></html>'
+
+
+def _embeds_switch(monkeypatch, on: bool) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "artifact_embeds" else real(name))
+
+
+def test_publish_warns_when_a_google_embed_will_only_be_a_link(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    _embeds_switch(monkeypatch, True)
+    url = f"/api/artifacts/{created_pub['id']}/versions"
+    static = client.post(url, json={"html": _SHEET_PAGE, "base_version": 1}, headers=auth_headers)
+    assert static.status_code == 201, static.text
+    assert static.json()["notices"] == []
+    fake_repo._pubs[created_pub["id"]].update(data_mode="viewer")
+    live = client.post(url, json={"html": _SHEET_PAGE, "base_version": 2}, headers=auth_headers)
+    assert [notice["code"] for notice in live.json()["notices"]] == ["embeds_google_hidden"]
+    assert "link instead" in live.json()["notices"][0]["message"]
+    fake_repo._pubs[created_pub["id"]].update(data_mode="none", form_responses=True)
+    forms = client.post(url, json={"html": _SHEET_PAGE, "base_version": 3}, headers=auth_headers)
+    assert [notice["code"] for notice in forms.json()["notices"]] == ["embeds_google_hidden"]
+
+
+def test_publish_does_not_warn_for_players_or_pages_without_embeds(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    _embeds_switch(monkeypatch, True)
+    fake_repo._pubs[created_pub["id"]].update(data_mode="viewer")
+    url = f"/api/artifacts/{created_pub['id']}/versions"
+    video = client.post(url, json={"html": _VIDEO_PAGE, "base_version": 1}, headers=auth_headers)
+    assert video.json()["notices"] == []
+    plain = client.post(url, json={"html": "<html><body>x</body></html>", "base_version": 2}, headers=auth_headers)
+    assert plain.json()["notices"] == []
+
+
+def test_publish_gives_no_notice_with_the_switch_off_and_create_lists_none(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    _embeds_switch(monkeypatch, False)
+    fake_repo._pubs[created_pub["id"]].update(data_mode="viewer")
+    url = f"/api/artifacts/{created_pub['id']}/versions"
+    off = client.post(url, json={"html": _SHEET_PAGE, "base_version": 1}, headers=auth_headers)
+    assert off.json()["notices"] == []
+    _embeds_switch(monkeypatch, True)
+    created = client.post("/api/artifacts", json={"html": _SHEET_PAGE}, headers=auth_headers)
+    assert created.status_code == 201, created.text
+    assert created.json()["notices"] == []
+
+
+def test_a_new_version_inherits_the_head_tags_and_an_explicit_empty_list_clears_them(client: TestClient, auth_headers):
+    pub = client.post(
+        "/api/artifacts", json={"markdown": "# Tagged", "keywords": ["Alpha", "beta"]}, headers=auth_headers
+    ).json()
+    base = f"/api/artifacts/{pub['id']}"
+
+    def tags_of(number: int) -> list[str]:
+        return client.get(f"{base}/versions/{number}", headers=auth_headers).json()["keywords"]
+
+    v2 = client.post(f"{base}/versions", json={"markdown": "# v2", "base_version": 1}, headers=auth_headers)
+    assert v2.status_code == 201, v2.text
+    assert tags_of(2) == ["alpha", "beta"]
+
+    edit = client.patch(f"{base}/versions/2/summary", json={"keywords": ["gamma"]}, headers=auth_headers)
+    assert edit.status_code == 200, edit.text
+    v3 = client.post(
+        f"{base}/versions", json={"markdown": "# v3", "base_version": 1, "require_head": False}, headers=auth_headers
     )
-    assert promote.status_code in (404, 405), "proposed versions and their promotion are gone"
+    assert v3.status_code == 201, v3.text
+    assert tags_of(3) == ["gamma"]
+
+    v4 = client.post(
+        f"{base}/versions", json={"markdown": "# v4", "base_version": 3, "keywords": []}, headers=auth_headers
+    )
+    assert v4.status_code == 201, v4.text
+    assert tags_of(4) == []
 
 
-def test_require_head_answers_409_base_not_head_with_the_current_head(client: TestClient, auth_headers, created_pub):
+def test_a_stale_base_answers_409_base_not_head_unless_require_head_is_false(
+    client: TestClient, auth_headers, created_pub
+):
     first = client.post(
         f"/api/artifacts/{created_pub['id']}/versions",
-        json={"markdown": "# v2", "base_version": 1, "require_head": True},
+        json={"markdown": "# v2", "base_version": 1},
         headers=auth_headers,
     )
     assert first.status_code == 201, first.text
-    stale = client.post(
-        f"/api/artifacts/{created_pub['id']}/versions",
-        json={"markdown": "# from v1 again", "base_version": 1, "require_head": True},
-        headers=auth_headers,
-    )
-    assert stale.status_code == 409, stale.text
-    body = stale.json()["detail"]
-    assert body["error"] == "base_not_head" and body["head_version"] == 2
-    # Without the opt-in a non-head base is still accepted (unchanged semantics).
+    for explicit in ({}, {"require_head": True}):
+        stale = client.post(
+            f"/api/artifacts/{created_pub['id']}/versions",
+            json={"markdown": "# from v1 again", "base_version": 1, **explicit},
+            headers=auth_headers,
+        )
+        assert stale.status_code == 409, stale.text
+        body = stale.json()["detail"]
+        assert body["error"] == "base_not_head" and body["head_version"] == 2
     ok = client.post(
         f"/api/artifacts/{created_pub['id']}/versions",
-        json={"markdown": "# from v1", "base_version": 1},
+        json={"markdown": "# from v1", "base_version": 1, "require_head": False},
         headers=auth_headers,
     )
     assert ok.status_code == 201, ok.text
@@ -1207,6 +1451,27 @@ def test_content_length_over_cap_is_413(_small_limits, client: TestClient, auth_
     _assert_too_large(r)
 
 
+def test_the_refusal_hint_names_the_setting_that_binds_each_path(
+    _small_limits, monkeypatch, client: TestClient, auth_headers
+):
+    import app.instance_config as ic
+    from app.middleware.artifacts_body_limit import _body_cap
+
+    real = ic.artifacts_limits
+    monkeypatch.setattr(ic, "artifacts_limits", lambda: {**real(), "max_working_copy_bytes": 100_000})
+    headers = {**auth_headers, "Content-Type": "application/json"}
+
+    def hint(method: str, path: str) -> str:
+        r = client.request(method, path, content=b"x" * (_body_cap(path) + 1), headers=headers)
+        _assert_too_large(r)
+        return r.json()["detail"]["hint"]
+
+    assert "max_html_bytes" in hint("POST", "/api/artifacts")
+    assert "max_working_copy_bytes" in hint("PUT", "/api/artifacts/working-copies/wc1")
+    cover = hint("POST", "/api/artifacts/working-copies/wc1/publish")
+    assert "cover" in cover and "max_html_bytes" not in cover and "max_working_copy_bytes" not in cover
+
+
 def test_streamed_body_over_cap_is_413(_small_limits, client: TestClient, auth_headers):
     def chunks():
         for _ in range(4):
@@ -1255,3 +1520,140 @@ def test_other_paths_are_not_limited(_small_limits, client: TestClient, auth_hea
         headers={**auth_headers, "Content-Type": "application/json"},
     )
     assert r.status_code != 413
+
+
+def test_instance_view_with_an_unreadable_space_is_still_refused(client: TestClient, auth_headers, monkeypatch):
+    monkeypatch.setattr("app.api.artifacts._spaces_on", lambda: True)
+    params = {"view": "instance", "space": "no-such-space"}
+    for path in ("/api/artifacts", "/api/artifacts/facets"):
+        r = client.get(path, params=params, headers=auth_headers)
+        assert r.status_code == 403, (path, r.text)
+        assert r.json()["detail"]["error"] == "admin_required"
+
+
+def test_space_fields_read_member_access_in_batches_of_a_thousand(monkeypatch):
+    from app.api import artifacts as api
+
+    members = [f"m{i:04d}" for i in range(2300)]
+    summary = {"spaces": {"s"}, "counts": {"s": members}, "memberships": {"m0001": ["s"]}}
+    spaces_repo = MagicMock()
+    spaces_repo.list_summaries.return_value = summary
+    monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces_repo)
+    batches: list[int] = []
+
+    def levels(user, artifacts, repo=None):
+        batches.append(len(artifacts))
+        assert len(artifacts) <= 1000
+        return {key: "read" for key in artifacts}
+
+    monkeypatch.setattr("app.artifacts.access.effective_levels", levels)
+    svc = MagicMock()
+    svc.repo.get_many.side_effect = lambda ids: {i: {"id": i, "title": i.upper(), "status": "final"} for i in ids}
+    rows = [{"id": "s"}, {"id": "m0001"}]
+    api._add_space_fields(object(), rows, svc)
+    assert batches == [1000, 1000, 301]
+    assert rows[0]["is_space"] is True
+    assert rows[0]["space_member_count"] == 2300
+    assert rows[0]["space_preview"] == ["M0000", "M0001", "M0002"]
+    assert rows[1]["space_preview"] is None
+    assert rows[1]["spaces"] == [{"id": "s", "title": "S"}]
+
+
+def test_space_preview_names_only_members_the_caller_can_open_in_space_order(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import artifacts as api
+
+    stored = {
+        "s": {"id": "s", "title": "Handbook", "status": "final"},
+        "b": {"id": "b", "title": "Budget", "status": "final"},
+        "x": {"id": "x", "title": "Salaries", "status": "final"},
+        "t": {"id": "t", "title": "Old", "status": "trashed"},
+        "a": {"id": "a", "title": "Travel", "status": "final"},
+        "e": {"id": "e", "title": "Expenses", "status": "final"},
+        "f": {"id": "f", "title": "Fourth", "status": "final"},
+    }
+    spaces_repo = SimpleNamespace(
+        list_summaries=lambda ids: {
+            "spaces": {"s"},
+            "counts": {"s": ["b", "x", "t", "a", "e", "f"]},
+            "memberships": {},
+        }
+    )
+    monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces_repo)
+    monkeypatch.setattr(
+        "app.artifacts.access.effective_levels",
+        lambda user, artifacts, repo=None: {key: None if key == "x" else "read" for key in artifacts},
+    )
+    svc = SimpleNamespace(repo=SimpleNamespace(get_many=lambda ids: {i: stored[i] for i in ids if i in stored}))
+    rows = [{"id": "s"}]
+    api._add_space_fields(object(), rows, svc)
+    assert (rows[0]["space_member_count"], rows[0]["space_locked_count"]) == (5, 1)
+    assert rows[0]["space_preview"] == ["Budget", "Travel", "Expenses"]
+
+
+def test_space_member_count_includes_locked_members_and_says_how_many(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import artifacts as api
+
+    stored = {
+        "s": {"id": "s", "title": "Handbook", "status": "final"},
+        "open": {"id": "open", "title": "Travel", "status": "final"},
+        "locked": {"id": "locked", "title": "Salaries", "status": "final"},
+        "gone": {"id": "gone", "title": "Old", "status": "trashed"},
+    }
+    summary = {"spaces": {"s"}, "counts": {"s": ["open", "locked", "gone", "deleted"]}, "memberships": {}}
+    monkeypatch.setattr(
+        "src.repositories.artifact_spaces_repo", lambda: SimpleNamespace(list_summaries=lambda ids: summary)
+    )
+    monkeypatch.setattr(
+        "app.artifacts.access.effective_levels",
+        lambda user, artifacts, repo=None: {key: None if key == "locked" else "read" for key in artifacts},
+    )
+    svc = SimpleNamespace(repo=SimpleNamespace(get_many=lambda ids: {i: stored[i] for i in ids if i in stored}))
+    rows = [{"id": "s"}, {"id": "open"}]
+    api._add_space_fields(object(), rows, svc)
+    assert (rows[0]["space_member_count"], rows[0]["space_locked_count"]) == (2, 1)
+    assert (rows[1]["space_member_count"], rows[1]["space_locked_count"]) == (None, None)
+
+
+def test_space_counts_only_name_spaces_the_caller_can_read(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import artifacts as api
+
+    stored = {
+        "open": {"id": "open", "title": "Handbook", "status": "final"},
+        "locked": {"id": "locked", "title": "Salaries", "status": "final"},
+        "gone": {"id": "gone", "title": "Old", "status": "trashed"},
+        "plain": {"id": "plain", "title": "Not a space", "status": "final"},
+        "big": {"id": "big", "title": "Policies", "status": "final"},
+    }
+    spaces_repo = SimpleNamespace(
+        list_summaries=lambda ids: {"spaces": {"open", "locked", "gone", "big"}, "counts": {}, "memberships": {}}
+    )
+    monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces_repo)
+    monkeypatch.setattr(
+        "app.artifacts.access.effective_levels",
+        lambda user, artifacts, repo=None: {key: None if key == "locked" else "read" for key in artifacts},
+    )
+    svc = SimpleNamespace(repo=SimpleNamespace(get_many=lambda ids: {i: stored[i] for i in ids if i in stored}))
+    counts = [
+        {"space": key, "count": n} for key, n in (("open", 2), ("locked", 5), ("gone", 1), ("plain", 1), ("big", 4))
+    ]
+    assert api._readable_space_counts(object(), svc, counts) == [
+        {"space": "big", "title": "Policies", "count": 4},
+        {"space": "open", "title": "Handbook", "count": 2},
+    ]
+    assert api._readable_space_counts(object(), svc, []) == []
+
+
+def test_space_facets_keep_naming_the_chosen_space_with_no_matches():
+    from app.api.artifacts import _with_chosen_space
+
+    counted = [{"space": "S1", "count": 4}]
+    assert _with_chosen_space(counted, "S2") == [*counted, {"space": "S2", "count": 0}]
+    assert _with_chosen_space(counted, "S1") == counted
+    assert _with_chosen_space(counted, None) == counted
+    assert _with_chosen_space(counted, "-unreadable-") == counted

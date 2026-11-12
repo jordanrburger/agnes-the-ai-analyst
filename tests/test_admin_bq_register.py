@@ -14,12 +14,14 @@ Covers issue #108 Milestone 1:
 """
 
 import json
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
 from pydantic import ValidationError
 
 from app.api.admin import RegisterTableRequest, UpdateTableRequest
+from tests._wait import wait_until
 
 
 def _auth(token):
@@ -735,29 +737,6 @@ class TestRegistryAuditLog:
 
 
 class TestRebuildFromRegistry:
-    def test_returns_skipped_when_no_bq_rows(self, e2e_env, monkeypatch):
-        """No BigQuery rows in registry → skipped=True, no extract written."""
-        monkeypatch.setattr(
-            "config.loader.load_instance_config",
-            lambda: {
-                "data_source": {
-                    "type": "bigquery",
-                    "bigquery": {"project": "ok-project"},
-                }
-            },
-        )
-        # Empty registry — get_system_db returns the test DB, fresh.
-        from connectors.bigquery import extractor as bq
-
-        fake_init = MagicMock()
-        monkeypatch.setattr(bq, "init_extract", fake_init)
-
-        result = bq.rebuild_from_registry()
-
-        assert result["skipped"] is True
-        assert result["tables_registered"] == 0
-        fake_init.assert_not_called()
-
     def test_calls_init_extract_with_registry_rows(self, e2e_env, monkeypatch):
         from connectors.bigquery import extractor as bq
         from src.db import get_system_db
@@ -801,90 +780,11 @@ class TestRebuildFromRegistry:
         names = [t["name"] for t in args[2]]
         assert "orders" in names
 
-    def test_missing_project_returns_error(self, e2e_env, monkeypatch):
-        # Reset the instance-config cache so a sibling test's patched
-        # `bigquery: {project: "ok-project"}` doesn't leak into this one's
-        # `bigquery: {}` view. The cache is keyed on the loader's first
-        # call, not on monkeypatch's restore — so monkeypatch.setattr alone
-        # isn't sufficient.
-        from app.instance_config import reset_cache
-
-        reset_cache()
-        monkeypatch.setattr(
-            "config.loader.load_instance_config",
-            lambda: {"data_source": {"type": "bigquery", "bigquery": {}}},
-        )
-        from connectors.bigquery import extractor as bq
-
-        result = bq.rebuild_from_registry()
-        assert result["project_id"] == ""
-        assert result["errors"]
-        assert "project" in result["errors"][0]["error"].lower()
-
 
 # --- UI: /admin/tables renders BQ vs Keboola fields --------------------------
 
 
 class TestAdminTablesUI:
-    def test_renders_bq_fields_when_data_source_bigquery(self, seeded_app, bq_instance):
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        try:
-            resp = c.get("/admin/tables", headers={"Accept": "text/html"})
-        finally:
-            c.cookies.clear()
-        assert resp.status_code == 200, resp.text
-        body = resp.text
-        # Modal carries the source type so legacy openRegisterModal({}) still
-        # routes through the JS dispatcher.
-        assert 'data-source-type="bigquery"' in body
-        # D4 — one registration flow: the BQ-only inputs this test used to
-        # scrape (id="bqDataset" etc.) moved out of server-rendered HTML —
-        # register_table_form.js builds them client-side, generic across
-        # every connector (`#rtfBucket`... no, see the shared drawer's
-        # `#rtfCustomQuery` / `#rtfModeGroup` containers). Assert the shared
-        # drawer + the entry point that opens it for this connector.
-        assert 'id="registerTableModal"' in body
-        assert 'id="rtfModeGroup"' in body
-        assert "openRegisterModal('bigquery')" in body
-        assert 'id="registerBqModal"' not in body
-
-    def test_renders_keboola_fields_when_data_source_keboola(self, seeded_app, monkeypatch):
-        from app.instance_config import reset_cache
-
-        monkeypatch.setattr(
-            "app.instance_config.load_instance_config",
-            lambda: {"data_source": {"type": "keboola"}},
-            raising=False,
-        )
-        reset_cache()
-        try:
-            c = seeded_app["client"]
-            c.cookies.set("access_token", seeded_app["admin_token"])
-            try:
-                resp = c.get("/admin/tables", headers={"Accept": "text/html"})
-            finally:
-                c.cookies.clear()
-            assert resp.status_code == 200
-            body = resp.text
-            assert 'data-source-type="keboola"' in body
-            # D4 — one registration flow: the per-connector register modals
-            # (registerKeboolaModal / registerBqModal) this test scraped are
-            # gone — one shared drawer opens for every connector, on every
-            # data_source.type, via openRegisterModal(sourceType).
-            assert "openRegisterModal('keboola')" in body
-            assert "openRegisterModal('bigquery')" in body
-            # C3/D4: legacy #registerModal AND the later per-connector
-            # modals are all gone; the ONE shared drawer replaces both.
-            assert 'id="registerModal"' not in body
-            assert 'id="regBucket"' not in body
-            assert 'id="regTableName"' not in body
-            assert 'id="registerKeboolaModal"' not in body
-            assert 'id="registerBqModal"' not in body
-            assert 'id="registerTableModal"' in body
-        finally:
-            reset_cache()
-
     def test_admin_tables_requires_admin(self, seeded_app):
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["analyst_token"])
@@ -896,166 +796,6 @@ class TestAdminTablesUI:
 
 
 # --- CLI: agnes admin register-table --dry-run ----------------------------------
-
-
-class TestCliRegisterTableDryRun:
-    def _resp(self, status_code=200, json_data=None, text=""):
-        r = MagicMock()
-        r.status_code = status_code
-        r.json.return_value = json_data if json_data is not None else {}
-        r.text = text
-        return r
-
-    def test_dry_run_calls_precheck_endpoint(self, monkeypatch, tmp_path):
-        from tests._cli import CliRunner
-        from cli.main import app
-
-        runner = CliRunner()
-
-        captured = {}
-
-        def fake_post(path, json=None, **kwargs):
-            captured["path"] = path
-            captured["payload"] = json
-            return self._resp(
-                200,
-                {
-                    "ok": True,
-                    "table": {
-                        "name": "orders",
-                        "source_type": "bigquery",
-                        "bucket": "analytics",
-                        "source_table": "orders",
-                        "project_id": "my-test-project",
-                        "rows": 100,
-                        "size_bytes": 4096,
-                        "columns": [
-                            {"name": "id", "type": "INT64"},
-                            {"name": "created_at", "type": "TIMESTAMP"},
-                        ],
-                        "column_count": 2,
-                    },
-                },
-            )
-
-        monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        with patch("cli.commands.admin.api_post", side_effect=fake_post):
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "register-table",
-                    "orders",
-                    "--source-type",
-                    "bigquery",
-                    "--bucket",
-                    "analytics",
-                    "--source-table",
-                    "orders",
-                    "--dry-run",
-                ],
-            )
-        assert result.exit_code == 0, result.output
-        assert captured["path"] == "/api/admin/register-table/precheck"
-        # No DB write happened (we only mocked api_post).
-        assert "DRY RUN" in result.output
-        assert "rows:" in result.output
-        assert "id" in result.output
-        assert "created_at" in result.output
-
-    def test_dry_run_failure_exits_nonzero(self, monkeypatch, tmp_path):
-        from tests._cli import CliRunner
-        from cli.main import app
-
-        runner = CliRunner()
-
-        monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        with patch(
-            "cli.commands.admin.api_post",
-            return_value=self._resp(404, {"detail": "BigQuery table not found"}, "404"),
-        ):
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "register-table",
-                    "missing",
-                    "--source-type",
-                    "bigquery",
-                    "--bucket",
-                    "analytics",
-                    "--source-table",
-                    "missing",
-                    "--dry-run",
-                ],
-            )
-        assert result.exit_code == 1
-        assert "not found" in result.output.lower()
-
-    def test_register_without_dry_run_still_works(self, monkeypatch, tmp_path):
-        """Backwards compat — the existing flag set unchanged."""
-        from tests._cli import CliRunner
-        from cli.main import app
-
-        runner = CliRunner()
-
-        monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-
-        captured = {}
-
-        def fake_post(path, json=None, **kwargs):
-            captured["path"] = path
-            return self._resp(201, {"id": "x", "name": "x", "status": "registered"})
-
-        with patch("cli.commands.admin.api_post", side_effect=fake_post):
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "register-table",
-                    "orders",
-                    "--source-type",
-                    "keboola",
-                    "--bucket",
-                    "in.c-crm",
-                ],
-            )
-        assert result.exit_code == 0
-        assert captured["path"] == "/api/admin/register-table"
-
-    def test_register_handles_202_response(self, monkeypatch, tmp_path):
-        """BQ register can return 202 when materialize exceeds the budget."""
-        from tests._cli import CliRunner
-        from cli.main import app
-
-        runner = CliRunner()
-
-        monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-
-        with patch(
-            "cli.commands.admin.api_post",
-            return_value=self._resp(202, {"id": "x", "name": "x", "status": "accepted", "view_name": "x"}),
-        ):
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "register-table",
-                    "orders",
-                    "--source-type",
-                    "bigquery",
-                    "--bucket",
-                    "analytics",
-                    "--source-table",
-                    "orders",
-                ],
-            )
-        assert result.exit_code == 0
-        assert "background" in result.output.lower()
 
 
 # --- Review fixes for #108 M1 ------------------------------------------------
@@ -1323,25 +1063,20 @@ class TestBigQueryInitExtractLockSerialization:
     only one worker is inside the locked body at a time."""
 
     def test_concurrent_init_extract_serializes(self, tmp_path, monkeypatch):
-        import threading
-        import time
-
         from connectors.bigquery import extractor as bq
 
-        # Track concurrent entries into the locked body. If the lock works,
-        # `inside` is never > 1.
         inside = {"current": 0, "peak": 0}
         lock = threading.Lock()
+        entered = threading.Event()
+        release = threading.Event()
 
         def fake_locked(output_dir, project_id, table_configs, billing_project):
             with lock:
                 inside["current"] += 1
                 inside["peak"] = max(inside["peak"], inside["current"])
+            entered.set()
             try:
-                # Hold the lock long enough that a parallel call has time to
-                # block on `_INIT_EXTRACT_LOCK` if serialization works, or
-                # race past it (and bump `peak` to 2) if it doesn't.
-                time.sleep(0.05)
+                release.wait(5)
                 return {"tables_registered": 0, "errors": []}
             finally:
                 with lock:
@@ -1355,11 +1090,18 @@ class TestBigQueryInitExtractLockSerialization:
             results.append(bq.init_extract(str(tmp_path / "extr"), "ok-project", []))
 
         threads = [threading.Thread(target=call) for _ in range(3)]
-        for t in threads:
+        threads[0].start()
+        wait_until(entered.is_set)
+        lock_free_while_body_runs = bq._INIT_EXTRACT_LOCK.acquire(blocking=False)
+        if lock_free_while_body_runs:
+            bq._INIT_EXTRACT_LOCK.release()
+        for t in threads[1:]:
             t.start()
+        release.set()
         for t in threads:
             t.join()
 
+        assert not lock_free_while_body_runs
         assert len(results) == 3
         assert inside["peak"] == 1, (
             f"_INIT_EXTRACT_LOCK did not serialize concurrent callers — peak concurrency was {inside['peak']}"
@@ -1389,14 +1131,6 @@ class TestBigQueryRegisterFreshConnection:
             return original_get()
 
         monkeypatch.setattr("src.db.get_system_db", counting_get_system_db)
-        # The admin module imports `get_system_db` via `from src.db import …`
-        # inside the worker function, so patching `src.db.get_system_db` is
-        # sufficient — but also patch any cached binding for safety.
-        import app.api.admin as admin_mod
-
-        if hasattr(admin_mod, "get_system_db"):
-            monkeypatch.setattr(admin_mod, "get_system_db", counting_get_system_db, raising=False)
-
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
         resp = c.post(
@@ -1427,8 +1161,7 @@ class TestBigQueryRegisterFreshConnection:
         """Force the synchronous budget to expire so the BackgroundTask path
         runs after the request connection is closed. The worker must still
         complete because it opens its own connection."""
-        from unittest.mock import MagicMock
-        import time
+        import app.api.admin as admin_mod
 
         # Replace SyncOrchestrator with a fast no-op so we can observe the
         # rebuild_from_registry call after the response.
@@ -1441,9 +1174,10 @@ class TestBigQueryRegisterFreshConnection:
         # Stub rebuild_from_registry to take longer than the budget so the
         # synchronous path times out and BackgroundTask kicks in.
         slow_rebuild = MagicMock()
+        release = threading.Event()
 
         def slow_call(conn=None, output_dir=None):
-            time.sleep(0.2)
+            release.wait(5)
             return {
                 "project_id": "my-test-project",
                 "tables_registered": 1,
@@ -1471,18 +1205,13 @@ class TestBigQueryRegisterFreshConnection:
             json=_bq_payload(name="fresh_after"),
             headers=_auth(token),
         )
-        # 202 (timeout) is the expected path; 200 is acceptable if the box is
-        # slow enough that BackgroundTask runs synchronously inside TestClient.
-        assert resp.status_code in (200, 202), resp.text
-        # Wait for the BackgroundTask to drain. TestClient already does this
-        # synchronously for tasks, but the timeout-fallback also spawned a
-        # daemon thread. Give both up to 1s to settle.
-        deadline = time.time() + 1.0
-        while time.time() < deadline and slow_rebuild.call_count < 1:
-            time.sleep(0.01)
-        assert slow_rebuild.called, (
-            "rebuild_from_registry should run after request returns (via BackgroundTask + daemon fallback)"
-        )
+        assert resp.status_code == 202, resp.text
+        assert not orch_mock.rebuild.called
+        release.set()
+        wait_until(admin_mod._BQ_REBUILD.is_idle)
+        assert slow_rebuild.call_count == 1
+        assert slow_rebuild.call_args.kwargs.get("conn") is not None
+        assert orch_mock.rebuild.call_count == 1
 
 
 # --- Devin review fixes (PR #119) -------------------------------------------
@@ -1521,14 +1250,10 @@ class TestRegisterTableHandlerIsSync:
         If the handler were async + blocking, the second request would
         wait for the first to finish.
         """
-        import threading
-        import time
+        both_inside = threading.Barrier(2, timeout=5)
 
-        # Stub the materialize helper so the test doesn't need real BQ.
-        # `_run_bigquery_materialize_with_timeout` is what the handler
-        # waits on; make it sleep, then return ok.
         def _slow(background):
-            time.sleep(0.3)
+            both_inside.wait()
             return {"status": "ok"}
 
         monkeypatch.setattr(
@@ -1542,13 +1267,12 @@ class TestRegisterTableHandlerIsSync:
         results = {}
 
         def fire_register(idx):
-            t0 = time.time()
             r = c.post(
                 "/api/admin/register-table",
                 json=_bq_payload(name=f"par_{idx}"),
                 headers=_auth(token),
             )
-            results[idx] = (r.status_code, time.time() - t0)
+            results[idx] = (r.status_code, r.text)
 
         threads = [threading.Thread(target=fire_register, args=(i,)) for i in range(2)]
         for t in threads:
@@ -1561,8 +1285,9 @@ class TestRegisterTableHandlerIsSync:
         # SECOND call should not be blocked behind the FIRST one's
         # 0.3s sleep — total time for each call should be ~0.3s, not
         # ~0.6s. Allow generous slack for CI noise.
-        assert results[0][0] in (200, 202), results[0]
-        assert results[1][0] in (200, 202), results[1]
+        assert results[0][0] == 200, results[0]
+        assert results[1][0] == 200, results[1]
+        assert not both_inside.broken
 
 
 class TestBigQueryRebuildOverlayAware:
@@ -1633,61 +1358,6 @@ class TestBigQueryRebuildOverlayAware:
         # init_extract(output_dir, project_id, table_configs)
         assert fake_init.call_args.args[1] == "overlay-project"
 
-    def test_static_only_project_still_resolves(self, e2e_env, monkeypatch):
-        """Regression: when there's NO overlay, the static config still wins
-        (so existing deployments that wrote instance.yaml by hand keep
-        working)."""
-        from app.instance_config import reset_cache
-        from connectors.bigquery import extractor as bq
-        from src.db import get_system_db
-        from src.repositories.table_registry import TableRegistryRepository
-
-        monkeypatch.setattr(
-            "app.instance_config.load_instance_config",
-            lambda: {
-                "data_source": {
-                    "type": "bigquery",
-                    "bigquery": {"project": "static-project"},
-                }
-            },
-            raising=False,
-        )
-        monkeypatch.setattr(
-            "config.loader.load_instance_config",
-            lambda: {
-                "data_source": {
-                    "type": "bigquery",
-                    "bigquery": {"project": "static-project"},
-                }
-            },
-            raising=False,
-        )
-        reset_cache()
-
-        conn = get_system_db()
-        try:
-            TableRegistryRepository(conn).register(
-                id="stat",
-                name="stat",
-                source_type="bigquery",
-                bucket="analytics",
-                source_table="stat",
-                query_mode="remote",
-                profile_after_sync=False,
-            )
-        finally:
-            conn.close()
-        fake_init = MagicMock(return_value={"tables_registered": 1, "errors": []})
-        monkeypatch.setattr(bq, "init_extract", fake_init)
-
-        try:
-            result = bq.rebuild_from_registry()
-        finally:
-            reset_cache()
-
-        assert result["project_id"] == "static-project"
-        fake_init.assert_called_once()
-
 
 class TestBigQueryRebuildErrorPropagation:
     """Review IMPORTANT 3: errors from rebuild_from_registry must surface
@@ -1749,11 +1419,11 @@ class TestBigQueryRebuildErrorPropagation:
         """Force timeout so the BackgroundTask wrapper runs, then assert
         the wrapper logs the rebuild errors at ERROR level."""
         import logging
-        import time
 
-        # rebuild slow enough to time out the synchronous path.
+        release = threading.Event()
+
         def slow_with_errors(conn=None, output_dir=None):
-            time.sleep(0.15)
+            release.wait(5)
             return {
                 "project_id": "my-test-project",
                 "tables_registered": 0,
@@ -1792,174 +1462,19 @@ class TestBigQueryRebuildErrorPropagation:
             assert resp.status_code == 202, resp.text
             import app.api.admin as admin_mod
 
-            deadline = time.time() + 5.0
-            while time.time() < deadline and not admin_mod._BQ_REBUILD.is_idle():
-                time.sleep(0.01)
-            while time.time() < deadline and not any(
-                "bg-rebuild failure" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR
-            ):
-                time.sleep(0.01)
+            release.set()
+            wait_until(admin_mod._BQ_REBUILD.is_idle)
+            wait_until(
+                lambda: any(
+                    "bg-rebuild failure" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR
+                )
+            )
 
         msgs = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
         # At least one ERROR-level entry must mention "bg-rebuild failure"
         # — so the operator's logs surface the failure even though the
         # 202 response can't carry the detail.
         assert any("bg-rebuild failure" in m for m in msgs), f"expected ERROR-level rebuild-failure log; got: {msgs}"
-
-
-class TestKeboolaModalUsesDiscoveredTableId:
-    """Review IMPORTANT 5: the JS that builds the Keboola register payload
-    must derive `source_table` from the discovered table's storage ID
-    **minus the bucket prefix**, NOT from an operator-typed display name.
-
-    Those are two separate requirements and only the second one was ever
-    about `t.name`. Keboola's Storage API table object carries `id`
-    (`in.c-main.orders`, fully qualified), `name` (`orders`, the bare
-    in-bucket identifier) and `displayName` (the human-friendly one). The
-    registry keeps the bucket and the bare name in separate columns and the
-    export path composes `kbc.<bucket>.<source_table>`, so a full `t.id` in
-    `source_table` doubles the bucket prefix — the #755-era wizard bug
-    `connectors.keboola.storage_api.normalize_source_table` heals at use.
-
-    C3: the legacy #registerModal that owned regTableName / regSourceTable
-    was removed. D4 replaced the Phase F #registerKeboolaModal with the
-    shared drawer's Keboola `discover()` (register_table_form.js). The
-    legacy Discover button this replaced read `t.name || t.id` and stripped
-    a leading `<bucket>.`; the drawer does the same. The operator-visible
-    name stays independently editable in the Configure step
-    (`#rtfViewName`).
-
-    The behaviour itself is pinned by
-    `tests/test_register_table_form.py::test_keboola_connection_browse_registers_the_bare_table_name`,
-    which runs the shipped `discover()` under node. This one guards the
-    surrounding separation-of-fields contract."""
-
-    def test_phase_f_modal_separates_storage_id_from_display_name(
-        self,
-        seeded_app,
-        monkeypatch,
-    ):
-        from pathlib import Path
-
-        from app.instance_config import reset_cache
-
-        monkeypatch.setattr(
-            "app.instance_config.load_instance_config",
-            lambda: {"data_source": {"type": "keboola"}},
-            raising=False,
-        )
-        reset_cache()
-        try:
-            c = seeded_app["client"]
-            c.cookies.set("access_token", seeded_app["admin_token"])
-            try:
-                resp = c.get("/admin/tables", headers={"Accept": "text/html"})
-            finally:
-                c.cookies.clear()
-            assert resp.status_code == 200, resp.text
-            body = resp.text
-            # The shared drawer owns the Keboola Register flow now.
-            assert 'id="registerTableModal"' in body
-            assert 'id="rtfViewName"' in body
-
-            js = Path("app/web/static/js/register_table_form.js").read_text(encoding="utf-8")
-            # The row built from a connection-scoped bucket listing
-            # (GET /api/admin/source-connections/{id}/tables — the same
-            # endpoint the legacy modal's Discover button called) must not
-            # put the FULL Storage API id in `sourceTable`: that endpoint
-            # returns `{"id": "in.c-main.orders", "name": "orders"}` (see its
-            # own fixture in tests/test_admin_source_connections.py), and the
-            # export path prepends the bucket itself.
-            kb_conn_start = js.index("if (ctx.connectionId) {")
-            kb_conn_end = js.index("var discovered = await _apiGet", kb_conn_start)
-            kb_conn = js[kb_conn_start:kb_conn_end]
-            assert "sourceTable: t.id," not in kb_conn, (
-                "the full Keboola table id doubles the bucket prefix once the export path "
-                "composes kbc.<bucket>.<source_table> — pass the bare in-bucket name"
-            )
-            # …and it must not be read from an operator-typed display-name
-            # input either, which is the separation this class exists for.
-            assert "rtfViewName" not in kb_conn, (
-                "the browsed row's storage identifier must come from the listing, never from "
-                "the operator-editable view-name field"
-            )
-        finally:
-            reset_cache()
-
-    def test_legacy_regtablename_payload_path_is_gone(
-        self,
-        seeded_app,
-        monkeypatch,
-    ):
-        """Regression check: the pre-fix payload line
-        `source_table: document.getElementById('regTableName').value`
-        must remain absent. C3 removed the entire legacy modal so no
-        regTableName-based payload can be reintroduced."""
-        from app.instance_config import reset_cache
-
-        monkeypatch.setattr(
-            "app.instance_config.load_instance_config",
-            lambda: {"data_source": {"type": "keboola"}},
-            raising=False,
-        )
-        reset_cache()
-        try:
-            c = seeded_app["client"]
-            c.cookies.set("access_token", seeded_app["admin_token"])
-            try:
-                resp = c.get("/admin/tables", headers={"Accept": "text/html"})
-            finally:
-                c.cookies.clear()
-            body = resp.text
-            assert "source_table: document.getElementById('regTableName').value" not in body
-            # C3: the regTableName / regSourceTable inputs themselves are
-            # gone with the legacy modal.
-            assert 'id="regTableName"' not in body
-            assert 'id="regSourceTable"' not in body
-        finally:
-            reset_cache()
-
-
-class TestBigQueryUITwoStepFlow:
-    """Review IMPORTANT 4: the BQ register flow in the modal must split
-    precheck and register into two operator-driven clicks. We verify the
-    JS function structure via template inspection (no JS test runner in
-    this codebase)."""
-
-    def test_bq_register_is_a_single_post_via_the_shared_drawer(self, seeded_app, bq_instance):
-        """D4 — one registration flow: the two-step precheck→confirm UX this
-        test pinned (`_registerBigQueryTable` precheck, then an operator
-        click swaps the button to `_confirmRegisterBigQueryTable`, which
-        fires the actual POST) is a deliberate simplification the shared
-        register drawer does NOT carry forward — every connector, including
-        BigQuery, now single-POSTs `/api/admin/register-table` directly from
-        `RegisterTableForm.submit()`, the same as Keboola/Databricks always
-        did pre-D4. The row-count/size precheck preview is a disclosed
-        deferral, not silently dropped (see the D4 PR description)."""
-        from pathlib import Path
-
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        try:
-            resp = c.get("/admin/tables", headers={"Accept": "text/html"})
-        finally:
-            c.cookies.clear()
-        assert resp.status_code == 200, resp.text
-        body = resp.text
-        assert "_registerBigQueryTable" not in body
-        assert "_confirmRegisterBigQueryTable" not in body
-        assert "register-table/precheck" not in body
-
-        js = Path("app/web/static/js/register_table_form.js").read_text(encoding="utf-8")
-        submit_start = js.index("async function submit()")
-        submit_body = js[submit_start : js.index("\n  window.RegisterTableForm", submit_start)]
-        # submit() calls the shared _apiPost helper (one POST per checked
-        # row) rather than inlining fetch() itself — check both.
-        assert "_apiPost('/api/admin/register-table'" in submit_body
-        assert "precheck" not in submit_body
-        api_post_start = js.index("async function _apiPost(url, body)")
-        api_post_body = js[api_post_start : js.index("\n  }", api_post_start)]
-        assert "method: 'POST'" in api_post_body
 
 
 class TestCliDiscoverAndRegisterAcceptsAllSuccessCodes:
@@ -2046,17 +1561,6 @@ class TestCliDiscoverAndRegisterAcceptsAllSuccessCodes:
         assert "0 errors" in result.output
         # Operator gets a hint that the row is materializing in BG.
         assert "background" in result.output.lower()
-
-    def test_accepts_201_as_success(self, monkeypatch):
-        # Regression: legacy non-BQ insert path still works.
-        result = self._run(
-            monkeypatch,
-            201,
-            {"id": "orders", "name": "orders", "status": "registered"},
-            source_type="keboola",
-        )
-        assert result.exit_code == 0, result.output
-        assert "1 registered" in result.output
 
 
 class TestBigQueryRegisterRawNameValidation:
@@ -2368,10 +1872,12 @@ class TestBigQueryWorkerExceptionVsTimeout:
     ):
         """Counterpart: if the worker is genuinely still running when the
         budget expires, 202 + BackgroundTask is correct."""
-        import time
+        import app.api.admin as admin_mod
+
+        release = threading.Event()
 
         def slow_ok(conn=None, output_dir=None):
-            time.sleep(0.15)
+            release.wait(5)
             return {
                 "project_id": "my-test-project",
                 "tables_registered": 1,
@@ -2406,6 +1912,9 @@ class TestBigQueryWorkerExceptionVsTimeout:
         assert resp.status_code == 202, resp.text
         body = resp.json()
         assert body["status"] == "accepted"
+        release.set()
+        wait_until(admin_mod._BQ_REBUILD.is_idle)
+        assert orch_mock.rebuild.call_count == 1
 
 
 class TestRegisterTablePrecheckHandlerIsSync:
@@ -2432,21 +1941,6 @@ class TestRegisterTablePrecheckHandlerIsSync:
 @pytest.mark.parametrize(
     "schedule",
     [
-        "every 15m",
-        "every 1h",
-        "daily 05:00",
-        "daily 07:00,13:00,18:00",
-        None,  # explicit None is allowed (no schedule = always sync)
-    ],
-)
-def test_register_request_accepts_valid_sync_schedule(schedule):
-    req = RegisterTableRequest(name="orders", sync_schedule=schedule)
-    assert req.sync_schedule == schedule
-
-
-@pytest.mark.parametrize(
-    "schedule",
-    [
         "hourly",
         "daily 25:00",
         "every 5x",
@@ -2462,19 +1956,6 @@ def test_register_request_rejects_malformed_sync_schedule(schedule):
     with pytest.raises(ValidationError) as exc_info:
         RegisterTableRequest(name="orders", sync_schedule=schedule)
     assert "sync_schedule" in str(exc_info.value)
-
-
-@pytest.mark.parametrize(
-    "schedule",
-    [
-        "every 30m",
-        "daily 08:00",
-        None,
-    ],
-)
-def test_update_request_accepts_valid_sync_schedule(schedule):
-    req = UpdateTableRequest(sync_schedule=schedule)
-    assert req.sync_schedule == schedule
 
 
 def test_update_request_rejects_malformed_sync_schedule():

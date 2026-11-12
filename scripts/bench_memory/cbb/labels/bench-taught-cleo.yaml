@@ -1,0 +1,10 @@
+conversation: bench-taught-cleo
+cases:
+- taught
+seed_items: []
+expected:
+- kind: user_taught
+  lesson: bench-is-flag
+  rubric: 3
+  failure_tags: []
+  action: create

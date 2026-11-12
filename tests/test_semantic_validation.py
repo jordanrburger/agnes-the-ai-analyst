@@ -93,7 +93,7 @@ def _fixture_document() -> dict:
                     "dialects": [
                         {
                             "dialect": "SNOWFLAKE",
-                            "expression": "SUM(amount) OVER (PARTITION BY customer_id)",
+                            "expression": "APPROX_TOP_K(amount, 3)",
                         }
                     ]
                 },
@@ -290,15 +290,6 @@ class TestEvaluateConstraints:
         )
         assert "revenue_requires_date_filter" not in {v["name"] for v in violations}
 
-    def test_statically_uncheckable_rule_degrades_to_post_execution(self):
-        constraints = extract_constraints(_fixture_document())
-        _violations, post_checks = evaluate_constraints(
-            constraints,
-            ["revenue"],
-            "SELECT SUM(amount) FROM orders WHERE order_date >= '2026-01-01'",
-        )
-        assert "revenue_non_negative" in {c["name"] for c in post_checks}
-
     def test_constraint_skipped_when_its_metric_is_not_used(self):
         constraints = extract_constraints(_fixture_document())
         violations, post_checks = evaluate_constraints(constraints, ["customer_lifetime_value"], "SELECT 1")
@@ -325,6 +316,18 @@ class TestCheckDialects:
         result = check_dialects(_fixture_document(), ["customer_lifetime_value"], target_engine="duckdb")
         assert result["sql_dialects"] == ["SNOWFLAKE"]
         assert result["locally_executable"] is False
+
+    def test_translatable_snowflake_metric_is_locally_executable_on_duckdb_only(self):
+        document = {
+            "metrics": [
+                {
+                    "name": "won",
+                    "expression": {"dialects": [{"dialect": "SNOWFLAKE", "expression": "SUM(IFF(a, 1, 0))"}]},
+                }
+            ]
+        }
+        assert check_dialects(document, ["won"], target_engine="duckdb")["locally_executable"] is True
+        assert check_dialects(document, ["won"], target_engine="bigquery")["locally_executable"] is False
 
     def test_mixed_dialect_warning_when_multiple_engines_used(self):
         result = check_dialects(_fixture_document(), ["revenue", "customer_lifetime_value"], target_engine="duckdb")
@@ -1109,7 +1112,7 @@ class TestLabelOnlyDialectEntries:
                     "name": "revenue",
                     "expression": {
                         "dialects": [
-                            {"dialect": "SNOWFLAKE", "expression": 'SUM("amount")'},
+                            {"dialect": "SNOWFLAKE", "expression": 'APPROX_TOP_K("amount", 3)'},
                             {"dialect": "DUCKDB"},
                         ]
                     },

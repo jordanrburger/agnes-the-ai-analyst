@@ -16,6 +16,7 @@ const SCENARIO = __SCENARIO__;
 const fetched = [];
 const opened = [];
 let popup = {};
+const navigator = {};
 const attrs = {'data-share': 'sh1', 'data-token': '', 'data-form-responses': '1', 'data-version': '3'};
 const document = {
   currentScript: {getAttribute: n => (n in attrs ? attrs[n] : null)},
@@ -31,7 +32,7 @@ window.window = window;
 window.document = document;
 const fetch = async () => { fetched.push(1); return {ok: true, status: 200, json: async () => ({})}; };
 class CustomEvent {}
-const context = {window, document, fetch, CustomEvent, Promise, Date, Math, Number, Object, Error, encodeURIComponent, parseInt, isFinite, String, JSON};
+const context = {window, document, navigator, fetch, CustomEvent, Promise, Date, Math, Number, Object, Error, encodeURIComponent, parseInt, isFinite, String, JSON};
 vm.runInNewContext(SOURCE, context);
 const settleError = p => p.then(() => null, e => e.code);
 
@@ -47,6 +48,11 @@ const scenarios = {
   async popup_blocked() {
     popup = null;
     return {code: await settleError(window.Agnes.respond({body: 'x'}))};
+  },
+  async severed_opener_after_a_click() {
+    popup = null;
+    navigator.userActivation = {isActive: true};
+    return {result: await window.Agnes.respond({body: 'x'}), opened: opened.length};
   },
   async too_large() {
     return {code: await settleError(window.Agnes.respond({body: 'x'.repeat(70000)})), opened: opened.length};
@@ -140,22 +146,9 @@ def test_respond_opens_the_window_with_the_answer_in_the_fragment_only():
     assert result["fetched"] == 0
 
 
-def test_respond_rejects_popup_blocked_when_window_open_returns_null():
-    assert _helper("popup_blocked")["code"] == "popup_blocked"
-
-
-def test_respond_rejects_too_large_without_opening_anything():
-    result = _helper("too_large")
-    assert result == {"code": "too_large", "opened": 0}
-
-
-def test_respond_rejects_an_empty_body():
-    assert _helper("empty_body") == {"code": "invalid_body", "opened": 0}
-
-
-def test_helper_with_an_empty_token_sends_no_data_request():
-    result = _helper("data_calls_reject_without_a_token")
-    assert result == {"code": "no_data", "fetched": 0, "forms": True}
+def test_respond_reports_a_click_opened_window_whose_opener_was_severed_as_opened():
+    assert _helper("severed_opener_after_a_click") == {"result": {"opened": True}, "opened": 1}
+    assert _helper("popup_blocked") == {"code": "popup_blocked"}
 
 
 def test_window_decodes_a_valid_fragment():

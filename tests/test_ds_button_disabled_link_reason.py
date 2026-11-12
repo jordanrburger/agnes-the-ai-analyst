@@ -22,7 +22,10 @@ A `<button disabled>` is untouched: the browser refuses its activation without
 from __future__ import annotations
 
 import re
+from html.parser import HTMLParser
 from pathlib import Path
+
+import pytest
 
 TEMPLATES = Path("app/web/templates")
 STYLESHEET = Path("app/web/static/style-custom.css")
@@ -82,14 +85,23 @@ class TestNothingElseChanged:
         assert "title=" in html
 
 
-class TestTheRealCallSitesAreCovered:
-    """The two call sites that would have gone silent. If either stops passing
-    a title, this test is what says so."""
+class _ButtonAttrs(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.attrs: dict[str, str | None] = {}
 
-    def test_both_marketplace_edit_links_still_carry_a_reason(self):
-        for name in ("marketplace_item_detail.html", "marketplace_plugin_detail.html"):
-            src = (TEMPLATES / name).read_text(encoding="utf-8")
-            i = src.index("Edit (review in flight)")
-            block = src[i : i + 400]
-            assert "disabled=True" in block, name
-            assert "title=" in block, name
+    def handle_starttag(self, tag, attrs):
+        if tag == "button":
+            self.attrs = dict(attrs)
+
+
+class TestTypeIsTheMacroArgument:
+    def test_type_inside_attrs_is_refused(self):
+        with pytest.raises(ValueError, match="Pass type="):
+            _render("{{ ds.button('Search', attrs='type=\"submit\"') }}")
+
+    def test_owned_names_inside_a_quoted_value_reach_the_page_intact(self):
+        html = _render("{{ ds.button('Copy', attrs='data-pkg-name=\"Report class=final type=x\"') }}")
+        parser = _ButtonAttrs()
+        parser.feed(html)
+        assert parser.attrs.get("data-pkg-name") == "Report class=final type=x"

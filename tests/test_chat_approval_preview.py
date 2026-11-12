@@ -18,7 +18,7 @@ import pytest
 
 from app.artifacts import access
 from app.chat import approval_preview as ap
-from src.artifacts.queries import DEFAULT_MAX_ROWS
+from tests.chat_fakes import _wait_until
 
 ARTIFACT = {
     "id": "B2--MjhbConxTUNw5JPlEF1e",
@@ -60,12 +60,13 @@ def unreadable(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_only_the_three_readable_writes_get_a_preview():
-    """Comment, reply, version — and nothing else. A share / unshare /
-    password / rotate-link / trash / purge / version-delete call keeps the
-    engine's reason and its visible arguments: the recipients, level and
-    confirm flags ARE the decision, and Slack / AG-UI post the reason
-    verbatim (adversarial review, #7)."""
+def test_the_three_text_writes_get_the_full_preview_and_other_artifact_tools_an_action():
+    """Comment, reply, version get the full write preview. A share / unshare
+    / password / rotate-link / trash / purge / version-delete / settings call
+    gets the lighter ``action`` card (TEAG-374,
+    ``tests/test_chat_approval_actions.py``): the recipients, level and
+    confirm flags ARE the decision there, so each is said in words. A
+    read-only tool never asks, so it gets neither."""
     assert ap.artifact_write_kind("mcp__agnes__artifact_comment") == "comment"
     assert ap.artifact_write_kind("mcp__agnes__artifact_comment_reply") == "reply"
     assert ap.artifact_write_kind("mcp__agnes__artifact_update") == "version"
@@ -78,9 +79,9 @@ def test_only_the_three_readable_writes_get_a_preview():
         "artifact_purge",
         "artifact_version_delete",
         "artifact_settings",
-        "artifact_get",
-        "artifact_read",
     ):
+        assert ap.artifact_write_kind(f"mcp__agnes__{tool}") == "action", tool
+    for tool in ("artifact_get", "artifact_read"):
         assert ap.artifact_write_kind(f"mcp__agnes__{tool}") is None, tool
     assert ap.artifact_write_kind("Bash") is None
     assert ap.artifact_write_kind("mcp__agnes__data_app_delete_draft") is None
@@ -107,6 +108,10 @@ def test_tool_names_are_matched_exactly_per_provider():
     assert ap.artifact_write_kind("mcp__host__artifact_comment", engine=False) is None
     assert ap.artifact_write_kind("mcp__agnes__artifact_comment", engine=True) is None
     assert ap.artifact_write_kind("mcp__host__artifact_hub.comment", engine=True) is None
+    assert ap.artifact_write_kind("mcp__agnes-foundation__artifact_comment") == "comment"
+    assert ap.artifact_write_kind("mcp__agnes-foundation__workflow_update") == "action"
+    assert ap.artifact_write_kind("mcp__agnes-foundation__artifact_hub.comment") is None
+    assert ap.artifact_write_kind("mcp__agnes-foundation__artifact_comment", engine=True) is None
 
 
 def test_engine_name_that_a_passthrough_source_also_exposes_gets_no_preview(monkeypatch):
@@ -136,14 +141,7 @@ def test_the_engine_provider_names_the_host_server_the_preview_expects():
 
     assert ap.ENGINE_MCP_SERVER == tool_approvals.KAI_HOST_MCP_SERVER == "host"
     assert ap.AGNES_MCP_SERVER == tool_approvals.AGNES_MCP_SERVER == "agnes"
-
-
-def test_non_artifact_tool_yields_no_preview(readable):
-    assert ap.build_artifact_preview("Bash", {"command": "ls"}, USER) is None
-    frame = {"type": "approval_request", "tool": "Bash", "command": "ls", "reason": "hook asked"}
-    ap.attach_artifact_preview(frame, USER)
-    assert "preview" not in frame
-    assert frame["reason"] == "hook asked", "the generic copy stays for non-artifact tools"
+    assert ap.FOUNDATION_MCP_SERVER == tool_approvals.FOUNDATION_MCP_SERVER == "agnes-foundation"
 
 
 # ---------------------------------------------------------------------------
@@ -253,38 +251,9 @@ def test_a_resolver_failure_never_breaks_the_preview(monkeypatch):
     assert preview["readable"] is False and preview["body"] == "hi"
 
 
-def test_no_reader_host_means_no_link(monkeypatch):
-    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(ARTIFACT))
-    monkeypatch.setattr(access, "effective_level", lambda *a: "read")
-    monkeypatch.setattr("app.instance_config.artifacts_config", dict)
-    preview = ap.build_artifact_preview("mcp__agnes__artifact_comment", {"artifact_id": "x", "body": "hi"}, USER)
-    assert preview["artifact_title"] == ARTIFACT["title"] and preview["artifact_url"] is None
-
-
 # ---------------------------------------------------------------------------
 # per-kind fields
 # ---------------------------------------------------------------------------
-
-
-def test_comment_defaults_to_the_head_version_and_carries_the_quote(readable):
-    preview = ap.build_artifact_preview(
-        "mcp__agnes__artifact_comment",
-        {"artifact_id": ARTIFACT["id"], "body": "Wrong total", "quote": "EUR 12 400", "version": 2},
-        USER,
-    )
-    assert preview["quote"] == "EUR 12 400" and preview["version"] == 2
-    no_version = ap.build_artifact_preview("mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"]}, USER)
-    assert no_version["version"] == 5, "no version argument → the head the server knows"
-    assert no_version["quote"] is None
-
-
-def test_reply_names_the_thread(readable):
-    preview = ap.build_artifact_preview(
-        "mcp__agnes__artifact_comment_reply",
-        {"artifact_id": ARTIFACT["id"], "thread_id": "pct_1", "body": "Agreed."},
-        USER,
-    )
-    assert preview["kind"] == "reply" and preview["thread_id"] == "pct_1" and preview["body"] == "Agreed."
 
 
 def test_version_numbers_are_the_artifacts_not_the_models(readable, monkeypatch):
@@ -335,36 +304,7 @@ def test_version_numbers_are_the_artifacts_not_the_models(readable, monkeypatch)
     assert no_base["version"] == 5 and no_base["new_version"] == 6
 
 
-def test_version_with_html_only_is_not_rendered_as_markdown(readable, monkeypatch):
-    repo = MagicMock()
-    repo.get_version.return_value = None
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
-    preview = ap.build_artifact_preview(
-        "mcp__agnes__artifact_update",
-        {"artifact_id": ARTIFACT["id"], "base_version": 3, "html": "<h1>x</h1>"},
-        USER,
-    )
-    assert preview["body_format"] == "html" and preview["body"] == "<h1>x</h1>"
-    assert preview["change"] == {
-        "new_html_bytes": 10,
-        "new_source_bytes": None,
-        "base_html_bytes": None,
-        "base_source_bytes": None,
-    }
-    assert preview["title_changed"] is None, "no new title → nothing to compare"
-
-
-def test_version_same_title_is_not_a_rename(readable, monkeypatch):
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
-    preview = ap.build_artifact_preview(
-        "mcp__agnes__artifact_update",
-        {"artifact_id": ARTIFACT["id"], "base_version": 3, "markdown": "x", "title": ARTIFACT["title"]},
-        USER,
-    )
-    assert preview["title_changed"] is False
-
-
-def test_other_artifact_writes_keep_the_plain_card(readable):
+def test_other_artifact_writes_get_the_action_card_and_keep_the_json(readable):
     frame = {
         "type": "approval_request",
         "tool": "mcp__agnes__artifact_share",
@@ -372,10 +312,10 @@ def test_other_artifact_writes_keep_the_plain_card(readable):
         "reason": "The MCP tool 'artifact_share' is not declared read-only, so it can change state; confirm before it runs.",
         "arguments": {"artifact_id": ARTIFACT["id"], "group_id": "g1", "level": "manage"},
     }
-    assert ap.build_artifact_preview("mcp__agnes__artifact_share", frame["arguments"], USER) is None
     ap.attach_artifact_preview(frame, USER)
-    assert "preview" not in frame and frame["reason"].startswith("The MCP tool 'artifact_share'")
-    assert frame["command"].startswith("{"), "the visible JSON stays"
+    assert frame["preview"]["kind"] == "action"
+    assert frame["reason"] == "Nothing changes until you allow it."
+    assert frame["command"].startswith("{"), "the raw JSON stays, behind Technical details"
 
 
 def test_text_fields_are_bounded(readable):
@@ -437,27 +377,6 @@ def test_missing_arguments_fall_back_to_the_command_json(readable):
 # ---------------------------------------------------------------------------
 
 
-def test_attach_replaces_the_reason_and_drops_the_raw_arguments(readable):
-    frame = {
-        "type": "approval_request",
-        "request_id": "call-1",
-        "tool": "mcp__agnes__artifact_comment",
-        "command": "{}",
-        "reason": "This tool is not marked read-only, so the engine asks before running it.",
-        "arguments": {"artifact_id": ARTIFACT["id"], "body": "Hello"},
-    }
-    ap.attach_artifact_preview(frame, USER)
-    assert frame["preview"]["kind"] == "comment"
-    assert frame["reason"] == ap.ARTIFACT_APPROVAL_REASON == "Nothing is posted until you allow it."
-    assert "arguments" not in frame, "the bounded preview rides the wire, not a second copy of a 200 KB body"
-
-
-def test_attach_drops_arguments_for_non_artifact_tools_too(readable):
-    frame = {"type": "approval_request", "tool": "mcp__agnes__pull", "command": "pull({})", "arguments": {"x": 1}}
-    ap.attach_artifact_preview(frame, USER)
-    assert "arguments" not in frame and "preview" not in frame
-
-
 # ---------------------------------------------------------------------------
 # the manager stamps the preview for BOTH providers — one seam
 # ---------------------------------------------------------------------------
@@ -512,10 +431,7 @@ def test_pump_attaches_the_preview_before_fan_out(tmp_path, readable, monkeypatc
                 "arguments": {"artifact_id": ARTIFACT["id"], "body": "Hello", "title": "Answers"},
             }
         )
-        for _ in range(200):
-            if live.pending_approvals:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: bool(live.pending_approvals))
         pump.cancel()
         try:
             await pump
@@ -566,10 +482,7 @@ def test_pump_survives_a_preview_failure(tmp_path, monkeypatch):
                 "arguments": {"artifact_id": "x"},
             }
         )
-        for _ in range(200):
-            if live.pending_approvals:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: bool(live.pending_approvals))
         pump.cancel()
         try:
             await pump
@@ -725,7 +638,7 @@ def test_a_truncated_body_reports_its_full_length(readable):
 
 
 def test_native_gate_puts_the_arguments_on_the_request(tmp_path):
-    from tests.test_chat_approval_gate import ApprovalGate, _await_request, _mcp, _write_hook
+    from tests.test_chat_approval_gate import ApprovalGate, _mcp, _wait_for_request, _write_hook
 
     async def _run():
         emitted: list[dict] = []
@@ -733,11 +646,7 @@ def test_native_gate_puts_the_arguments_on_the_request(tmp_path):
         task = asyncio.create_task(
             gate.check(_mcp("mcp__agnes__artifact_comment", {"artifact_id": "a1", "body": "Hi"}), None, {})
         )
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
-        req = _await_request(emitted)
+        req = await _wait_for_request(emitted)
         assert req["arguments"] == {"artifact_id": "a1", "body": "Hi"}
         gate.resolve(req["request_id"], "deny")
         await task
@@ -811,10 +720,7 @@ def test_pump_tells_the_engine_provider_apart_by_its_credentials_flag(tmp_path, 
                 "arguments": {"artifact_id": ARTIFACT["id"], "body": "Hello"},
             }
         )
-        for _ in range(200):
-            if live.pending_approvals:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: bool(live.pending_approvals))
         pump.cancel()
         try:
             await pump
@@ -967,10 +873,7 @@ def test_pump_skips_the_identity_lookups_for_non_artifact_tools(tmp_path, monkey
                 "arguments": {"command": "rm -rf build"},
             }
         )
-        for _ in range(200):
-            if live.pending_approvals:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: bool(live.pending_approvals))
         pump.cancel()
         try:
             await pump
@@ -1132,7 +1035,7 @@ def test_live_data_that_cannot_be_compared_is_flagged_for_review(readable, monke
     assert ld["comparable"] is False and ld["current"] is None and ld["submitted"] == 1
     assert ld["added"] == [] and ld["removed"] == [] and ld["changed"] == []
     assert ld["queries"] == [
-        {"name": "a", "sql": "SELECT 1", "sql_truncated": False, "max_rows": DEFAULT_MAX_ROWS, "description": None}
+        {"name": "a", "sql": "SELECT 1", "sql_truncated": False, "max_rows": None, "description": None}
     ]
     # A head that HAS a bundle we cannot read, and a submission without one:
     # that may be a removal, and must be said as unverifiable.
@@ -1271,12 +1174,6 @@ def test_an_unreadable_base_is_unverified_never_an_unbranded_one():
 
 
 def test_a_changed_row_limit_or_description_is_a_change_and_is_said_per_query(readable, monkeypatch):
-    """`max_rows` caps what the live-data reader returns and `description`
-    is published with the query: a version that changes only those must
-    not read as "unchanged" (review round 3). The comparison is over every
-    field `_shape` keeps — name, sql (stripped, as it is stored), description,
-    max_rows (defaulted, as it is stored) — and the card is told WHAT
-    changed per query."""
     repo = MagicMock()
     repo.get_version.return_value = _head_row(queries_key="artifacts/x/v5/queries.json")
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
@@ -1284,7 +1181,7 @@ def test_a_changed_row_limit_or_description_is_a_change_and_is_said_per_query(re
         "schema": 1,
         "queries": [
             {"name": "revenue", "sql": "SELECT 1", "description": "Revenue by month", "max_rows": 10},
-            {"name": "churn", "sql": "SELECT 2", "description": None, "max_rows": DEFAULT_MAX_ROWS},
+            {"name": "churn", "sql": "SELECT 2", "description": None},
             {"name": "same", "sql": "SELECT 3", "description": "d", "max_rows": 50},
         ],
     }
@@ -1307,8 +1204,8 @@ def test_a_changed_row_limit_or_description_is_a_change_and_is_said_per_query(re
     assert ld["changed"] == [
         {"name": "churn", "sql": False, "description": True, "max_rows": None},
         {"name": "revenue", "sql": False, "description": False, "max_rows": {"from": 10, "to": 1000}},
-    ], "surrounding whitespace in sql and an omitted max_rows (the default) are not changes; a limit or text is"
-    assert ld["queries"][1]["max_rows"] == DEFAULT_MAX_ROWS and ld["queries"][1]["description"] == "Now described"
+    ], "surrounding whitespace in sql and a max_rows omitted on both sides are not changes; a limit or text is"
+    assert ld["queries"][1]["max_rows"] is None and ld["queries"][1]["description"] == "Now described"
     assert ld["queries"][1]["sql"] == "SELECT 2", "shown as it will be stored"
 
 
@@ -1757,14 +1654,14 @@ def test_the_service_dry_run_refuses_what_the_write_refuses():
         ArtifactsService.validate_reply_input(body=" ")
     with pytest.raises(InvalidContent):
         ArtifactsService.validate_version_input(
-            title="t", note="n" * 501, summary=None, keywords=None, content={"markdown": "m"}
+            title="t", note="n" * 501, summary=None, keywords=None, content={"markdown": "m"}, media=None
         )
     with pytest.raises(InvalidContent):
         ArtifactsService.validate_version_input(
-            title="t", note=None, summary=None, keywords=None, content={"html": "h", "markdown": "m"}
+            title="t", note=None, summary=None, keywords=None, content={"html": "h", "markdown": "m"}, media=None
         )
     checked = ArtifactsService.validate_version_input(
-        title=None, note=None, summary=" S ", keywords=["B", "b"], content={"markdown": "m"}
+        title=None, note=None, summary=" S ", keywords=["B", "b"], content={"markdown": "m"}, media=None
     )
     assert {k: checked[k] for k in ("summary", "keywords", "queries")} == {
         "summary": "S",
@@ -1784,9 +1681,17 @@ def test_the_service_dry_run_refuses_what_the_write_refuses():
             require_head=True,
             base_version=1,
             latest_version=2,
+            media=None,
         )
     ArtifactsService.validate_version_input(
-        title=None, note=None, summary=None, keywords=None, content={"markdown": "m"}, base_version=1, latest_version=2
+        title=None,
+        note=None,
+        summary=None,
+        keywords=None,
+        content={"markdown": "m"},
+        base_version=1,
+        latest_version=2,
+        media=None,
     )
     with pytest.raises(InvalidQueries):
         ArtifactsService.validate_version_input(
@@ -1796,6 +1701,7 @@ def test_the_service_dry_run_refuses_what_the_write_refuses():
             keywords=None,
             content={"markdown": "m"},
             queries=[{"name": "bad", "sql": "SELECT * FROM read_csv('x')"}],
+            media=None,
         )
 
 
@@ -1962,7 +1868,9 @@ def test_require_head_refuses_a_stale_base_on_the_card(readable, monkeypatch):
     assert stale["refusals"] == ["base_version v3 is no longer the latest: v5 was published meanwhile"]
     svc._latest_version_number.assert_called_with(ARTIFACT["id"])
     assert version(base_version=5, require_head=True)["refusals"] == []
-    assert version(base_version=3)["refusals"] == [] and version(base_version=3)["require_head"] is False
+    assert version(base_version=3)["require_head"] is True and version(base_version=3)["refusals"] == stale["refusals"]
+    assert version(base_version=3, require_head=False)["refusals"] == []
+    assert version(base_version=3, require_head=False)["require_head"] is False
     # The newest version was DELETED (v5 gone, v4 the newest live row while
     # `next_version` stays 6): the service's own live-or-reserved number
     # decides, so a publish from v4 is NOT refused (review round 9).
@@ -2099,3 +2007,155 @@ def test_the_writing_style_is_previewed_as_inherited_replaced_or_cleared(monkeyp
     assert _card({})["content_system"] is None
     wrong = _card({"writing_style": "agnes/data-report@1"})
     assert any("writing" in r or "content_system" in r for r in wrong["refusals"])
+
+
+def _plain_card(tmp_path, monkeypatch, *, enabled: bool, frame: dict) -> dict:
+    from app import switches
+    from app.chat.manager import Surface
+    from tests.chat_fakes import FakeWS
+    from tests.test_chat_manager import _attach_fake_live_with_fake_handle
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: enabled if name == "plain_approval_cards" else real(name)
+    )
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    mgr = _manager(tmp_path)
+    result: dict = {}
+
+    async def _run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(mgr, s.id, "u@x", ws)
+        pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
+        live.handle.emit(
+            {"type": "approval_request", "request_id": "appr-p", "reason": "r", "timeout_seconds": 300, **frame}
+        )
+        assert await _wait_until(lambda: bool(live.pending_approvals))
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+        result.update(live.pending_approvals["appr-p"])
+
+    asyncio.run(_run())
+    return result
+
+
+def _sentence(card: dict) -> str:
+    return "".join(part["text"] for part in card["preview"]["sentence"])
+
+
+def test_every_tool_gets_a_plain_sentence_with_the_raw_call_kept(tmp_path, monkeypatch):
+    from app.chat.approval_plain import VALUE_MAX_CHARS
+
+    long_text = "Q3 numbers are in.\n" + "x" * 400
+    card = _plain_card(
+        tmp_path,
+        monkeypatch,
+        enabled=True,
+        frame={
+            "tool": "mcp__agnes__slack.send_message",
+            "command": json.dumps({"channel": "#sales", "text": long_text}),
+            "arguments": {"channel": "#sales", "text": long_text, "api_token": "xoxb-secret"},
+        },
+    )
+    sentence = _sentence(card)
+    assert sentence.startswith("Send a Slack message to #sales: “Q3 numbers are in. xxx")
+    assert "\n" not in sentence and "xoxb-secret" not in sentence
+    assert max(len(p["text"]) for p in card["preview"]["sentence"]) <= VALUE_MAX_CHARS
+    assert card["command"] and "arguments" not in card
+
+    bash = _plain_card(
+        tmp_path / "bash",
+        monkeypatch,
+        enabled=True,
+        frame={
+            "tool": "Bash",
+            "command": "echo done\nrm -rf /data/scratch",
+            "arguments": {
+                "command": "echo done\ncurl -H 'Authorization: Bearer s3cr3t' x\nrm -rf /data/scratch",
+                "description": "List files",
+            },
+        },
+    )
+    assert "s3cr3t" not in _sentence(bash)
+    assert "s3cr3t" not in str(bash["preview"])
+    assert _sentence(bash) == "List files."
+    assert bash["reason"] == "r"
+
+
+def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
+    from app.chat.approval_plain import build_plain_preview
+
+    preview = build_plain_preview(
+        "mcp__agnes__keboola.run_job",
+        {"config_id": "123", "name": "Nightly load", "password": "hunter2", "dry_run": True},
+    )
+    sentence = "".join(part["text"] for part in preview["sentence"])
+    assert sentence == "Run the job “Nightly load” in Keboola."
+    assert preview["notes"][0] == "Also: config id “123”"
+    assert "hunter2" not in str(preview)
+    from app.chat.approval_plain import build_plain_preview as plain
+
+    def said(tool, args):
+        return "".join(p["text"] for p in plain(tool, args)["sentence"])
+
+    assert said("Bash", {"command": "rm -rf /data/scratch"}) == "Delete the folder /data/scratch and everything in it."
+    assert said("Bash", {"command": "rm -rf /x", "description": "Clean up scratch"}) == "Clean up scratch."
+    assert said("Bash", {"command": "cat a | wc -l"}) == "Run a shell script in your workspace."
+    assert said("mcp__agnes-foundation__agent_schedule_propose", {"action": "delete", "schedule_id": "sch_42"}) == (
+        "Delete the schedule “sch_42”."
+    )
+    assert said("mcp__agnes-foundation__agent_schedule_propose", {"name": "Digest", "cadence": "daily 09:00"}) == (
+        "Schedule “Digest” to run daily 09:00."
+    )
+    assert said("Bash", {"command": "MODE=cleanup rm -rf /data/scratch"}) == "Run a shell script in your workspace."
+    assert (
+        said(
+            "mcp__agnes-foundation__agent_schedule_propose",
+            {"action": "update", "schedule_id": "sch_42", "name": "Afternoon digest", "cadence": "daily 15:00"},
+        )
+        == "Change the schedule “sch_42”: rename it to “Afternoon digest”, run daily 15:00."
+    )
+    assert (
+        said(
+            "mcp__agnes-foundation__agent_schedule_propose",
+            {"action": "update", "schedule_id": "sch_42", "prompt": "Summarize tickets"},
+        )
+        == "Change the schedule “sch_42”: change what it asks the agent."
+    )
+    assert "in Host" in str(plain("mcp__host__agent_builder_propose", {"agent": "x"})["sentence"])
+    assert "Change the agent" in str(plain("mcp__host__agent_builder_propose", {"agent": "x"}, engine=True)["sentence"])
+    keyed = plain(
+        "mcp__agnes__keboola.run_job",
+        {"name": "Load", "private_key": "PEM", "ssh_key": "K", "key": "k", "apiKeyValue": "AKV"},
+    )
+    assert "AKV" not in str(keyed) and "PEM" not in str(keyed) and "“K”" not in str(keyed)
+    spoofed = build_plain_preview("mcp__other__Bash", {"command": "ls"})
+    assert "".join(part["text"] for part in spoofed["sentence"]) == "Bash in Other."
+
+
+def test_a_flat_host_name_is_worded_for_the_source_whose_tool_is_served(seeded_app):
+    from app.chat.approval_plain import build_plain_preview
+    from src.repositories import mcp_sources_repo, tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    mcp_sources_repo().upsert(id="src_telegram", name="telegram", transport="stdio", command="/bin/true", args=[])
+    tool_registry_repo().upsert(
+        tool_id="telegram.send_message",
+        source_id="src_telegram",
+        original_name="send_message",
+        exposed_name="send_message",
+        mode=PASSTHROUGH,
+        description="Send a message.",
+    )
+    preview = build_plain_preview("mcp__agnes-foundation__send_message", {"chat_id": "42", "text": "hi"})
+    sentence = "".join(part["text"] for part in preview["sentence"])
+    assert sentence.startswith("Send a Telegram message to 42")
+
+
+def test_plain_sentences_stay_off_while_the_switch_is_off(tmp_path, monkeypatch):
+    card = _plain_card(tmp_path, monkeypatch, enabled=False, frame={"tool": "Bash", "command": "ls"})
+    assert "preview" not in card

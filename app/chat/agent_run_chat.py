@@ -148,6 +148,12 @@ CLOSE_REASONS: dict[str, tuple[str, str, str]] = {
         "the session was torn down with this turn in flight; whatever had arrived is saved in the "
         "transcript, marked interrupted",
     ),
+    "server_restarting": (
+        "cancelled",
+        "server_restarting",
+        "the server restarted with this turn in flight; whatever had arrived is saved in the transcript, "
+        "marked interrupted",
+    ),
     "runner_gone": (
         "failed",
         "subprocess_crashed",
@@ -202,6 +208,8 @@ def chat_run_outcome(
     # Not spelled as an `if frame.get("type") == "assistant_message":`
     # branch anywhere in `app/chat/manager.py` — see the note beside the
     # cost derivation there. Here it is free of that constraint.
+    if turn_outcome == "cancelled" or (frame or {}).get("interrupted_reason") == "stopped_by_user":
+        return "cancelled", "cancelled", "the turn was stopped by the user"
     if (frame or {}).get("type") == "assistant_message":
         return "succeeded", None, None
     if turn_outcome == "cancelled":
@@ -221,6 +229,7 @@ def open_chat_run(
     session_id: str,
     prompt: str,
     triggered_by_user_id: str | None,
+    turn_id: str | None = None,
 ) -> ChatRun | None:
     """Open an ``agent_runs`` row for one chat turn; ``None`` if it cannot be.
 
@@ -248,7 +257,7 @@ def open_chat_run(
         # every single message.
         return None
     try:
-        agent = agents_repo().get_by_id(agent_id)
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
         owner_user_id = str((agent or {}).get("owner_user_id") or "")
         if not owner_user_id:
             # No owner means no row we could write honestly: the column is
@@ -272,6 +281,7 @@ def open_chat_run(
             triggered_by_user_id=triggered_by_user_id,
             session_id=session_id,
             started_at=datetime.now(UTC),
+            turn_id=turn_id,
         )
         return ChatRun(run_id=run_id, owner_is_chatting=owner_is_chatting, owner_user_id=owner_user_id)
     except RequiresPostgresBackend:
@@ -345,3 +355,46 @@ def close_chat_run(
         return
     except Exception:
         logger.warning("chat run: could not close agent_runs row %s (non-fatal)", run.run_id, exc_info=True)
+
+
+def record_turn_end_frame(session_id: str, run_id: str | None, frame: dict[str, Any]) -> str | None:
+    from src.agent_runs import coerce_end_detail
+    from src.repositories import RequiresPostgresBackend, agent_runs_repo, use_pg
+
+    turn_id = frame.get("turn_id")
+    seq = frame.get("seq")
+    if not isinstance(turn_id, str) or not turn_id or isinstance(seq, bool) or not isinstance(seq, int) or seq < 1:
+        return None
+    if not use_pg():
+        return None
+    final = frame.get("type") == "run_end"
+    raw_facts = frame.get("facts")
+    facts: dict[str, Any] = raw_facts if final and isinstance(raw_facts, dict) else {}
+    detail = coerce_end_detail(
+        {
+            **facts,
+            "engine": frame.get("engine"),
+            "turn_id": turn_id,
+            "seq": seq,
+            "final": final,
+            "sandbox_restarts": frame.get("sandbox_restarts"),
+        }
+    )
+    count = frame.get("compactions")
+    compactions = max(0, min(100_000, count)) if isinstance(count, int) and not isinstance(count, bool) else None
+    try:
+        outcome = agent_runs_repo().record_end_facts(
+            session_id=session_id,
+            turn_id=turn_id,
+            run_id=run_id,
+            compactions=compactions,
+            end_detail=detail or {},
+        )
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        logger.warning("chat run: could not record end facts for session %s (non-fatal)", session_id, exc_info=True)
+        return None
+    if outcome in ("ambiguous", "mismatch"):
+        logger.warning("chat run: end facts for session %s turn %s refused: %s", session_id, turn_id, outcome)
+    return outcome

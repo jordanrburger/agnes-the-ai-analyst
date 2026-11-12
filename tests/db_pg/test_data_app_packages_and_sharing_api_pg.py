@@ -111,25 +111,27 @@ def test_serializer_returns_ids_only_never_expanded(tmp_path, monkeypatch, pg_en
 def test_patch_sets_data_package_ids_on_a_linked_app(tmp_path, monkeypatch, pg_engine):
     client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
     owner_token, stranger_token = _owner()
+    pkg_aaa = _create_package("patch-sets-data-pack-a")
+    pkg_bbb = _create_package("patch-sets-data-pack-b")
     from src.repositories import data_apps_repo
 
     data_apps_repo().create(slug="linked-pkg", name="Linked", owner_user_id="owner1", repo_mode="linked")
 
     r = client.patch(
-        "/api/data-apps/linked-pkg", json={"data_package_ids": ["pkg_aaa", "pkg_bbb"]}, headers=_auth(owner_token)
+        "/api/data-apps/linked-pkg", json={"data_package_ids": [pkg_aaa, pkg_bbb]}, headers=_auth(owner_token)
     )
     assert r.status_code == 200, r.text
-    assert r.json()["data_package_ids"] == ["pkg_aaa", "pkg_bbb"]
+    assert r.json()["data_package_ids"] == [pkg_aaa, pkg_bbb]
 
     r = client.get("/api/data-apps/linked-pkg", headers=_auth(owner_token))
-    assert r.json()["data_package_ids"] == ["pkg_aaa", "pkg_bbb"]
+    assert r.json()["data_package_ids"] == [pkg_aaa, pkg_bbb]
 
     # A stranger is refused, and nothing changes.
     r = client.patch("/api/data-apps/linked-pkg", json={"data_package_ids": []}, headers=_auth(stranger_token))
     assert r.status_code == 403
     assert client.get("/api/data-apps/linked-pkg", headers=_auth(owner_token)).json()["data_package_ids"] == [
-        "pkg_aaa",
-        "pkg_bbb",
+        pkg_aaa,
+        pkg_bbb,
     ]
 
 
@@ -384,6 +386,7 @@ def test_patch_declaring_package_on_already_shared_app_checks_recipient_grant(tm
 def test_declaring_packages_after_already_broadly_shared_needs_confirmation(tmp_path, monkeypatch, pg_engine):
     client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
     owner_token, _ = _owner()
+    pkg_aaa = _create_package("declaring-packages-a-a")
     from src.repositories import data_apps_repo
 
     data_apps_repo().create(slug="share-then-pkg", name="Share Then Pkg", owner_user_id="owner1", repo_mode="linked")
@@ -395,9 +398,7 @@ def test_declaring_packages_after_already_broadly_shared_needs_confirmation(tmp_
 
     # Now declare packages on the ALREADY broadly-shared app — must be
     # refused the same way sharing-after-declaring would be.
-    r = client.patch(
-        "/api/data-apps/share-then-pkg", json={"data_package_ids": ["pkg_aaa"]}, headers=_auth(owner_token)
-    )
+    r = client.patch("/api/data-apps/share-then-pkg", json={"data_package_ids": [pkg_aaa]}, headers=_auth(owner_token))
     assert r.status_code == 409, r.text
     detail = r.json()["detail"]
     assert detail["error"] == "broad_share_needs_confirmation"
@@ -408,11 +409,11 @@ def test_declaring_packages_after_already_broadly_shared_needs_confirmation(tmp_
     # Confirmed: it goes through.
     r = client.patch(
         "/api/data-apps/share-then-pkg",
-        json={"data_package_ids": ["pkg_aaa"], "confirm_broad_share": True},
+        json={"data_package_ids": [pkg_aaa], "confirm_broad_share": True},
         headers=_auth(owner_token),
     )
     assert r.status_code == 200, r.text
-    assert r.json()["data_package_ids"] == ["pkg_aaa"]
+    assert r.json()["data_package_ids"] == [pkg_aaa]
 
 
 def test_flipping_to_owner_after_already_broadly_shared_needs_confirmation(tmp_path, monkeypatch, pg_engine):
@@ -451,6 +452,107 @@ def test_flipping_to_owner_after_already_broadly_shared_needs_confirmation(tmp_p
     )
     assert r.status_code == 200, r.text
     assert r.json()["data_identity"] == "owner"
+
+
+def _stub_draft_git(monkeypatch):
+    import src.data_apps.git_repos as git_repos
+    from app.api import data_apps as api
+
+    monkeypatch.setattr(git_repos, "ensure_branch", lambda *a, **k: None)
+    monkeypatch.setattr(git_repos, "delete_branch", lambda *a, **k: None)
+    monkeypatch.setattr(api, "_git_url_for_caller", lambda row, request, user=None: "https://git.example/clone")
+    monkeypatch.setattr(api, "_require_owner_can_author", lambda row, for_user=None: None)
+
+
+def test_draft_inherits_parent_identity_and_follows_later_changes(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from app.api import data_apps as api
+    from src.repositories import data_apps_repo
+
+    _stub_draft_git(monkeypatch)
+    redeployed: list[str] = []
+    monkeypatch.setattr(api, "redeploy_current", lambda row: redeployed.append(row["slug"]))
+    monkeypatch.setattr(api, "_await_container_ready", lambda slug, budget: "ready")
+
+    repo = data_apps_repo()
+    repo.create(slug="drafty", name="Drafty", owner_user_id="owner1")
+    repo.set_data_identity("drafty", "viewer")
+
+    r = client.post("/api/data-apps/drafty/drafts", json={"branch": "init"}, headers=_auth(owner_token))
+    assert r.status_code == 201, r.text
+    running_slug = r.json()["slug"]
+    r = client.post("/api/data-apps/drafty/drafts", json={"branch": "idle"}, headers=_auth(owner_token))
+    assert r.status_code == 201, r.text
+    idle_slug = r.json()["slug"]
+
+    got = client.get(f"/api/data-apps/{running_slug}", headers=_auth(owner_token))
+    assert got.json()["data_identity"] == "viewer"
+
+    repo.set_state(repo.get_by_slug(running_slug)["id"], "running")
+
+    r = client.patch("/api/data-apps/drafty", json={"data_identity": "owner"}, headers=_auth(owner_token))
+    assert r.status_code == 200, r.text
+    by_slug = {d["slug"]: d["redeploy"] for d in r.json()["redeploy"]["drafts"]}
+    assert set(by_slug) == {running_slug, idle_slug}
+
+    for slug in (running_slug, idle_slug):
+        assert client.get(f"/api/data-apps/{slug}", headers=_auth(owner_token)).json()["data_identity"] == "owner"
+    assert running_slug in redeployed
+    assert idle_slug not in redeployed
+    assert repo.get_by_slug(running_slug)["state"] == "running"
+
+    r = client.patch(f"/api/data-apps/{running_slug}", json={"data_identity": "viewer"}, headers=_auth(owner_token))
+    assert r.status_code == 400
+    assert r.json()["detail"] == "draft_has_no_data_identity"
+
+
+def test_busy_draft_keeps_its_identity_and_is_reported_busy(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from app.api import data_apps as api
+    from src.repositories import data_apps_repo
+
+    _stub_draft_git(monkeypatch)
+    monkeypatch.setattr(api, "redeploy_current", lambda row: None)
+    monkeypatch.setattr(api, "_await_container_ready", lambda slug, budget: "ready")
+
+    repo = data_apps_repo()
+    repo.create(slug="busy-parent", name="Busy Parent", owner_user_id="owner1")
+    repo.set_data_identity("busy-parent", "viewer")
+    r = client.post("/api/data-apps/busy-parent/drafts", json={"branch": "init"}, headers=_auth(owner_token))
+    assert r.status_code == 201, r.text
+    draft_slug = r.json()["slug"]
+
+    acquired, holder = api.try_acquire_op_lease(draft_slug)
+    assert acquired
+    try:
+        r = client.patch("/api/data-apps/busy-parent", json={"data_identity": "owner"}, headers=_auth(owner_token))
+    finally:
+        api.release_op_lease(draft_slug, holder)
+    assert r.status_code == 200, r.text
+    assert r.json()["redeploy"]["drafts"] == [
+        {
+            "slug": draft_slug,
+            "redeploy": {"triggered": False, "detail": "busy"},
+            "data_identity": "viewer",
+        }
+    ]
+    assert client.get(f"/api/data-apps/{draft_slug}", headers=_auth(owner_token)).json()["data_identity"] == "viewer"
+
+
+def test_duckdb_create_draft_still_succeeds(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("duckdb", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    _stub_draft_git(monkeypatch)
+    data_apps_repo().create(slug="duck-drafty", name="Duck Drafty", owner_user_id="owner1")
+
+    r = client.post("/api/data-apps/duck-drafty/drafts", json={"branch": "init"}, headers=_auth(owner_token))
+    assert r.status_code == 201, r.text
+    got = client.get(f"/api/data-apps/{r.json()['slug']}", headers=_auth(owner_token))
+    assert got.json()["data_identity"] == "owner"
 
 
 # ---------------------------------------------------------------------------
@@ -629,6 +731,7 @@ def test_share_adding_new_ungranted_group_still_needs_confirmation(tmp_path, mon
 def test_patch_sets_data_package_ids_on_an_external_hosted_app(tmp_path, monkeypatch, pg_engine):
     client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
     owner_token, _ = _owner()
+    pkg_aaa = _create_package("patch-sets-data-pack-a")
     from src.repositories import data_apps_repo
 
     data_apps_repo().create(
@@ -639,9 +742,30 @@ def test_patch_sets_data_package_ids_on_an_external_hosted_app(tmp_path, monkeyp
         repo_url="https://example.com/repo.git",
     )
 
-    r = client.patch("/api/data-apps/external-pkg", json={"data_package_ids": ["pkg_aaa"]}, headers=_auth(owner_token))
+    r = client.patch("/api/data-apps/external-pkg", json={"data_package_ids": [pkg_aaa]}, headers=_auth(owner_token))
     assert r.status_code == 200, r.text
-    assert r.json()["data_package_ids"] == ["pkg_aaa"]
+    assert r.json()["data_package_ids"] == [pkg_aaa]
+
+
+def test_patch_rejects_empty_duplicate_and_unknown_package_ids(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    real = _create_package("real-package")
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(slug="bad-pkgs", name="Bad", owner_user_id="owner1", repo_mode="linked")
+    r = client.patch(
+        "/api/data-apps/bad-pkgs",
+        json={"data_package_ids": [real, real, "pkg_ghost", ""]},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == {
+        "error": "invalid_data_package_ids",
+        "unknown": ["pkg_ghost", ""],
+        "duplicates": [real],
+    }
+    assert client.get("/api/data-apps/bad-pkgs", headers=_auth(owner_token)).json()["data_package_ids"] == []
 
 
 # ---------------------------------------------------------------------------
@@ -906,6 +1030,7 @@ def test_patch_package_ids_serializes_on_the_same_op_lease_as_identity(tmp_path,
     and confirming a `data_package_ids`-only PATCH now blocks on it too."""
     client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
     owner_token, _ = _owner()
+    pkg_aaa = _create_package("patch-package-ids-se-a")
     from src.repositories import data_apps_repo
 
     data_apps_repo().create(slug="lease-race", name="Lease Race", owner_user_id="owner1", repo_mode="linked")
@@ -917,7 +1042,7 @@ def test_patch_package_ids_serializes_on_the_same_op_lease_as_identity(tmp_path,
     try:
         r = client.patch(
             "/api/data-apps/lease-race",
-            json={"data_package_ids": ["pkg_aaa"]},
+            json={"data_package_ids": [pkg_aaa]},
             headers=_auth(owner_token),
         )
         assert r.status_code == 409, r.text
@@ -928,11 +1053,11 @@ def test_patch_package_ids_serializes_on_the_same_op_lease_as_identity(tmp_path,
     # Lease released — the same request now proceeds normally.
     r = client.patch(
         "/api/data-apps/lease-race",
-        json={"data_package_ids": ["pkg_aaa"]},
+        json={"data_package_ids": [pkg_aaa]},
         headers=_auth(owner_token),
     )
     assert r.status_code == 200, r.text
-    assert r.json()["data_package_ids"] == ["pkg_aaa"]
+    assert r.json()["data_package_ids"] == [pkg_aaa]
 
 
 def _package_with_table(slug: str, table_id: str, policy_sql: str | None) -> str:
@@ -963,7 +1088,7 @@ def test_broad_share_confirmation_names_packages_with_row_policy(tmp_path, monke
     assert detail["error"] == "broad_share_needs_confirmation"
     assert detail["rls_package_ids"] == [detail_pkg]
     assert detail_pkg in detail["hint"]
-    assert "Row-level access policies" in detail["hint"]
+    assert "Access policies (row filters or column masks)" in detail["hint"]
 
 
 def test_broad_share_confirmation_without_row_policy_keeps_the_generic_hint(tmp_path, monkeypatch, pg_engine):
@@ -980,7 +1105,7 @@ def test_broad_share_confirmation_without_row_policy_keeps_the_generic_hint(tmp_
     assert r.status_code == 409, r.text
     detail = r.json()["detail"]
     assert detail["rls_package_ids"] == []
-    assert "Row-level access policies" not in detail["hint"]
+    assert "Access policies (row filters or column masks)" not in detail["hint"]
 
 
 def test_patch_confirmation_names_packages_with_row_policy(tmp_path, monkeypatch, pg_engine):
@@ -1003,3 +1128,95 @@ def test_patch_confirmation_names_packages_with_row_policy(tmp_path, monkeypatch
     detail = r.json()["detail"]
     assert detail["error"] == "broad_share_needs_confirmation"
     assert detail["rls_package_ids"] == [detail_pkg]
+
+
+def test_linked_app_share_hint_does_not_recommend_viewer_identity(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    detail_pkg = _package_with_table("rls-linked-pkg", "rls_linked_tbl", "SELECT * FROM rls_linked_tbl")
+    data_apps_repo().create(slug="rls-linked", name="Rls Linked", owner_user_id="owner1", repo_mode="linked")
+    data_apps_repo().set_data_package_ids("rls-linked", [detail_pkg])
+    gid = _group_with_member("owner1", "rls-linked-grp")
+
+    r = client.put("/api/sharing/data_app/rls-linked", json={"group_ids": [gid]}, headers=_auth(owner_token))
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["rls_package_ids"] == [detail_pkg]
+    assert "data_identity='viewer'" not in detail["hint"]
+    assert "Agnes does not run this app" in detail["hint"]
+
+
+def _confirmation_audits(resource: str) -> list[dict]:
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="data_app.broad_share_confirmed", resource=resource, limit=50)
+    return rows
+
+
+def test_confirmed_broad_share_is_audited_with_the_policy_packages(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    detail_pkg = _package_with_table("rls-audit-pkg", "rls_audit_tbl", "SELECT * FROM rls_audit_tbl")
+    data_apps_repo().create(slug="rls-audit", name="Rls Audit", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("rls-audit", [detail_pkg])
+    gid = _group_with_member("owner1", "rls-audit-grp")
+
+    r = client.put(
+        "/api/sharing/data_app/rls-audit",
+        json={"group_ids": [gid], "confirm_broad_share": True},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 200, r.text
+
+    confirmed = _confirmation_audits("data_app:rls-audit")
+    assert len(confirmed) == 1
+    params = confirmed[0]["params"]
+    if isinstance(params, str):
+        import json
+
+        params = json.loads(params)
+    assert params["rls_package_ids"] == [detail_pkg]
+    assert params["group_ids"] == [gid]
+
+
+def test_confirmed_share_without_any_risk_writes_no_confirmation_audit(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(slug="calm-audit", name="Calm Audit", owner_user_id="owner1")
+    gid = _group_with_member("owner1", "calm-audit-grp")
+
+    r = client.put(
+        "/api/sharing/data_app/calm-audit",
+        json={"group_ids": [gid], "confirm_broad_share": True},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 200, r.text
+    assert _confirmation_audits("data_app:calm-audit") == []
+
+
+def test_a_confirmed_everyone_share_with_no_carrier_group_writes_no_false_audit(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from app.services import library_sharing
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import data_apps_repo
+
+    detail_pkg = _package_with_table("rls-no-carrier-pkg", "rls_no_carrier_tbl", "SELECT * FROM rls_no_carrier_tbl")
+    data_apps_repo().create(slug="rls-no-carrier", name="Rls No Carrier", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("rls-no-carrier", [detail_pkg])
+    monkeypatch.setattr(library_sharing, "carrier_group_id", lambda: None)
+
+    r = client.put(
+        "/api/sharing/data_app/rls-no-carrier",
+        json={"group_ids": [EVERYONE_TARGET_ID], "confirm_broad_share": True},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["group_ids"] == []
+    assert _confirmation_audits("data_app:rls-no-carrier") == []

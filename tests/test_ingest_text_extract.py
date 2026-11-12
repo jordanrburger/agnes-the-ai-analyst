@@ -127,3 +127,21 @@ def test_pypdf_is_a_core_dependency(tmp_path, caplog):
     # (#1553). That says nothing about whether pypdf parsed the fixture.
     pypdf_warnings = [r for r in caplog.records if r.name.split(".")[0] == "pypdf"]
     assert pypdf_warnings == [], "pypdf should parse this fixture cleanly, not via malformed-PDF recovery"
+
+
+def test_an_oversized_docx_is_refused_with_a_pdf_hint(tmp_path):
+    import zipfile
+
+    from src.ingest.convert import _OOXML_MAX_MARKUP_BYTES
+    from src.ingest.text_extract import UnsupportedDocument, extract_text
+
+    bomb = tmp_path / "bomb.docx"
+    with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as package:
+        package.writestr("word/document.xml", b"a" * (_OOXML_MAX_MARKUP_BYTES + 1))
+
+    with pytest.raises(UnsupportedDocument) as raised:
+        extract_text(str(bomb))
+
+    message = str(raised.value)
+    assert "over the 64 MiB limit" in message
+    assert "PDF" in message

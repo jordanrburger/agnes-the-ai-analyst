@@ -218,7 +218,7 @@ def _interrupted_detail(orders, sql: str, user: dict) -> str:
 
 def test_a_timeout_interrupts_an_analytics_statement(orders):
     detail = _interrupted_detail(orders, f"SELECT {_ENDLESS}, (SELECT count(*) FROM orders)", orders["reader"])
-    assert "Interrupted" in detail
+    assert "timed out" in detail
 
 
 def test_a_timeout_interrupts_an_internal_table_statement_the_same_way(orders):

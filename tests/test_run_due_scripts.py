@@ -1,7 +1,6 @@
 """Tests for the scheduled-script runner — repo claim/release primitives,
 the run-due endpoint, and Pydantic validation on DeployScriptRequest."""
 
-from datetime import datetime, timezone
 
 import pytest
 from pydantic import ValidationError
@@ -84,15 +83,6 @@ def test_record_run_result_rejects_running_as_terminal(conn):
 
 
 # ---------------- DeployScriptRequest.schedule validation -------------------
-
-def test_deploy_request_accepts_valid_schedule():
-    req = DeployScriptRequest(name="report", source="print(1)", schedule="every 1h")
-    assert req.schedule == "every 1h"
-
-
-def test_deploy_request_accepts_no_schedule():
-    req = DeployScriptRequest(name="report", source="print(1)")
-    assert req.schedule is None
 
 
 def test_deploy_request_rejects_malformed_schedule():

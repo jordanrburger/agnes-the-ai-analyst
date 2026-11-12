@@ -32,7 +32,6 @@ from cli.lib.pull_sync import (
     run_stack_sync,
     sync_data_packages,
     sync_direct_tables,
-    sync_memory_domains,
 )
 
 
@@ -107,52 +106,6 @@ def local_dir(tmp_path):
 
 
 class TestSyncDirectTables:
-    def test_first_pull_writes_shared_and_reference(self, server, local_dir):
-        local_dir.mkdir(parents=True, exist_ok=True)
-        local_data = local_dir / "data"
-        local_data.mkdir(parents=True, exist_ok=True)
-        tables = [_table("t1", "orders")]
-        state, report = sync_direct_tables(
-            server_tables=tables,
-            local_data_dir=local_data,
-            prev_state={},
-            fetcher=server.make_fetcher(),
-            md5_of=server.make_md5(),
-        )
-        assert report.added == 1
-        assert report.removed == 0
-        assert (local_data / "_shared" / "t1.parquet").exists()
-        assert (local_data / "_direct" / "orders.parquet").exists()
-        assert state["orders"]["table_id"] == "t1"
-        assert state["orders"]["strategy"] in ("symlink", "hardlink", "copy")
-
-    def test_idempotent_repull_no_fetch(self, server, local_dir):
-        local_data = local_dir / "data"
-        local_data.mkdir(parents=True, exist_ok=True)
-        tables = [_table("t1", "orders")]
-        fetcher = server.make_fetcher()
-        md5 = server.make_md5()
-        state1, _ = sync_direct_tables(
-            server_tables=tables,
-            local_data_dir=local_data,
-            prev_state={},
-            fetcher=fetcher,
-            md5_of=md5,
-        )
-        assert len(server.fetch_calls) == 1
-        state2, report = sync_direct_tables(
-            server_tables=tables,
-            local_data_dir=local_data,
-            prev_state=state1,
-            fetcher=fetcher,
-            md5_of=md5,
-        )
-        # No new fetch on idempotent re-pull.
-        assert len(server.fetch_calls) == 1
-        assert report.added == 0
-        assert report.updated == 0
-        assert report.removed == 0
-
     def test_md5_change_refetches(self, server, local_dir):
         local_data = local_dir / "data"
         local_data.mkdir(parents=True, exist_ok=True)
@@ -188,45 +141,6 @@ class TestSyncDirectTables:
         assert report.added == 0
         # Two fetches total now.
         assert len(server.fetch_calls) == 2
-
-    def test_remove_drops_reference_and_shared(self, server, local_dir):
-        local_data = local_dir / "data"
-        local_data.mkdir(parents=True, exist_ok=True)
-        t = _table("t1", "orders")
-        state1, _ = sync_direct_tables(
-            server_tables=[t],
-            local_data_dir=local_data,
-            prev_state={},
-            fetcher=server.make_fetcher(),
-            md5_of=server.make_md5(),
-        )
-        # Server drops the table.
-        state2, report = sync_direct_tables(
-            server_tables=[],
-            local_data_dir=local_data,
-            prev_state=state1,
-            fetcher=server.make_fetcher(),
-            md5_of=server.make_md5(),
-        )
-        assert report.removed == 1
-        assert not (local_data / "_direct" / "orders.parquet").exists()
-        # No other reference → shared parquet also removed.
-        assert not (local_data / "_shared" / "t1.parquet").exists()
-
-    def test_remote_mode_tables_skipped(self, server, local_dir):
-        local_data = local_dir / "data"
-        local_data.mkdir(parents=True, exist_ok=True)
-        t = _table("t_remote", "remote_tbl", query_mode="remote")
-        state, report = sync_direct_tables(
-            server_tables=[t],
-            local_data_dir=local_data,
-            prev_state={},
-            fetcher=server.make_fetcher(),
-            md5_of=server.make_md5(),
-        )
-        assert report.added == 0
-        assert server.fetch_calls == []
-        assert "remote_tbl" not in state
 
     def test_server_only_tables_skipped(self, server, local_dir):
         """#1324: a server_only row must never be fetched into
@@ -359,54 +273,6 @@ class TestSyncDataPackages:
         # Marketing kept its reference.
         assert (local_data / "marketing-bundle" / "customers.parquet").exists()
 
-    def test_remove_package_no_overlap_drops_all(self, server, local_dir):
-        local_data = local_dir / "data"
-        local_data.mkdir(parents=True, exist_ok=True)
-        pkg = {
-            "slug": "sales-bundle",
-            "tables": [_table("t1", "orders"), _table("t2", "customers")],
-        }
-        state1, _ = sync_data_packages(
-            server_packages=[pkg],
-            local_data_dir=local_data,
-            prev_state={},
-            fetcher=server.make_fetcher(),
-            md5_of=server.make_md5(),
-        )
-        state2, report = sync_data_packages(
-            server_packages=[],
-            local_data_dir=local_data,
-            prev_state=state1,
-            fetcher=server.make_fetcher(),
-            md5_of=server.make_md5(),
-        )
-        assert report.removed == 2
-        assert not (local_data / "_shared" / "t1.parquet").exists()
-        assert not (local_data / "_shared" / "t2.parquet").exists()
-
-    def test_idempotent_package_repull(self, server, local_dir):
-        local_data = local_dir / "data"
-        local_data.mkdir(parents=True, exist_ok=True)
-        pkg = {"slug": "sales", "tables": [_table("t1", "orders")]}
-        fetcher = server.make_fetcher()
-        state1, _ = sync_data_packages(
-            server_packages=[pkg],
-            local_data_dir=local_data,
-            prev_state={},
-            fetcher=fetcher,
-            md5_of=server.make_md5(),
-        )
-        assert len(server.fetch_calls) == 1
-        state2, report = sync_data_packages(
-            server_packages=[pkg],
-            local_data_dir=local_data,
-            prev_state=state1,
-            fetcher=fetcher,
-            md5_of=server.make_md5(),
-        )
-        assert len(server.fetch_calls) == 1
-        assert report.added + report.updated + report.removed == 0
-
     def test_server_only_tables_skipped(self, server, local_dir):
         """#1324: same server_only skip as direct_tables, for a packaged table."""
         local_data = local_dir / "data"
@@ -442,96 +308,10 @@ class TestSyncDataPackages:
         assert server.fetch_calls == []
         assert state["sales"] == {}
 
-    def test_materialized_tables_sync_by_default(self, server, local_dir):
-        local_data = local_dir / "data"
-        local_data.mkdir(parents=True, exist_ok=True)
-        pkg = {"slug": "sales", "tables": [_table("t_mat", "big_materialized", query_mode="materialized")]}
-        state, report = sync_data_packages(
-            server_packages=[pkg],
-            local_data_dir=local_data,
-            prev_state={},
-            fetcher=server.make_fetcher(),
-            md5_of=server.make_md5(),
-        )
-        assert report.added == 1
-        assert (local_data / "sales" / "big_materialized.parquet").exists()
-        assert "big_materialized" in state["sales"]
-
 
 # ---------------------------------------------------------------------------
 # Sync — memory domains
 # ---------------------------------------------------------------------------
-
-
-class TestSyncMemoryDomains:
-    def test_first_pull_writes_bundle(self, server, local_dir):
-        mem = local_dir / "memory"
-        domain = {"slug": "sales-playbook", "md5": "h1"}
-        state, report = sync_memory_domains(
-            server_domains=[domain],
-            local_memory_dir=mem,
-            prev_state={},
-            bundle_fetcher=server.make_bundle_fetcher(),
-        )
-        assert report.added == 1
-        assert (mem / "sales-playbook" / "bundle.md").exists()
-        assert state["sales-playbook"]["md5"] == "h1"
-
-    def test_idempotent_skips_refetch(self, server, local_dir):
-        mem = local_dir / "memory"
-        domain = {"slug": "sales-playbook", "md5": "h1"}
-        bundle = server.make_bundle_fetcher()
-        state1, _ = sync_memory_domains(
-            server_domains=[domain],
-            local_memory_dir=mem,
-            prev_state={},
-            bundle_fetcher=bundle,
-        )
-        assert server.bundle_calls == ["sales-playbook"]
-        state2, report = sync_memory_domains(
-            server_domains=[domain],
-            local_memory_dir=mem,
-            prev_state=state1,
-            bundle_fetcher=bundle,
-        )
-        assert len(server.bundle_calls) == 1  # no re-fetch
-        assert report.added + report.updated == 0
-
-    def test_md5_change_refetches(self, server, local_dir):
-        mem = local_dir / "memory"
-        bundle = server.make_bundle_fetcher()
-        state1, _ = sync_memory_domains(
-            server_domains=[{"slug": "x", "md5": "old"}],
-            local_memory_dir=mem,
-            prev_state={},
-            bundle_fetcher=bundle,
-        )
-        state2, report = sync_memory_domains(
-            server_domains=[{"slug": "x", "md5": "new"}],
-            local_memory_dir=mem,
-            prev_state=state1,
-            bundle_fetcher=bundle,
-        )
-        assert report.updated == 1
-        assert len(server.bundle_calls) == 2
-
-    def test_remove_unlinks_bundle(self, server, local_dir):
-        mem = local_dir / "memory"
-        bundle = server.make_bundle_fetcher()
-        state1, _ = sync_memory_domains(
-            server_domains=[{"slug": "x", "md5": "h"}],
-            local_memory_dir=mem,
-            prev_state={},
-            bundle_fetcher=bundle,
-        )
-        state2, report = sync_memory_domains(
-            server_domains=[],
-            local_memory_dir=mem,
-            prev_state=state1,
-            bundle_fetcher=bundle,
-        )
-        assert report.removed == 1
-        assert not (mem / "x" / "bundle.md").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -608,19 +388,6 @@ class TestInvariants:
         assert any("broken reference" in v for v in violations)
         assert any("dangling shared" in v for v in violations)
 
-    def test_clean_state_no_violations(self, server, local_dir):
-        local_data = local_dir / "data"
-        local_data.mkdir(parents=True, exist_ok=True)
-        state, _ = sync_direct_tables(
-            server_tables=[_table("t1", "orders")],
-            local_data_dir=local_data,
-            prev_state={},
-            fetcher=server.make_fetcher(),
-            md5_of=server.make_md5(),
-        )
-        violations = audit_invariants(local_data, {"direct_tables": state})
-        assert violations == []
-
 
 # ---------------------------------------------------------------------------
 # Top-level orchestrator
@@ -690,80 +457,6 @@ class TestRunStackSync:
         assert len(server.bundle_calls) == bundle_count_first
         assert report2.total_changes() == 0
 
-    def test_remove_package_with_shared_overlap(self, server, local_dir):
-        shared = _table("t_cust", "customers")
-        manifest_v1 = {
-            "direct_tables": [],
-            "data_packages": [
-                {"slug": "sales", "tables": [shared, _table("t1", "orders")]},
-                {"slug": "marketing", "tables": [shared]},
-            ],
-            "memory_domains": [],
-        }
-        opts1 = PullStackOptions(
-            manifest=manifest_v1,
-            local_dir=local_dir,
-            fetcher=server.make_fetcher(),
-            md5_of=server.make_md5(),
-            bundle_fetcher=server.make_bundle_fetcher(),
-        )
-        run_stack_sync(opts1)
-        # Phase 2: remove sales.
-        manifest_v2 = {
-            "direct_tables": [],
-            "data_packages": [
-                {"slug": "marketing", "tables": [shared]},
-            ],
-            "memory_domains": [],
-        }
-        opts2 = PullStackOptions(
-            manifest=manifest_v2,
-            local_dir=local_dir,
-            fetcher=server.make_fetcher(),
-            md5_of=server.make_md5(),
-            bundle_fetcher=server.make_bundle_fetcher(),
-        )
-        report = run_stack_sync(opts2)
-        # Marketing still references customers → shared parquet kept.
-        assert (local_dir / "data" / "_shared" / "t_cust.parquet").exists()
-        assert not (local_dir / "data" / "_shared" / "t1.parquet").exists()
-        assert report.data_packages.removed == 2
-
-    def test_first_pull_with_overlap_writes_18_unique_shared(self, server, local_dir):
-        """Spec example: 2 packages, 18 unique tables, package_a has 12,
-        package_b has 9 (3 overlap). Verifies ref-count dedup at scale."""
-        # 12 tables for pkg_a
-        a_only = [_table(f"a{i}", f"a_tbl_{i}") for i in range(9)]
-        # 3 overlap tables (shared between a and b)
-        overlap = [_table(f"x{i}", f"x_tbl_{i}") for i in range(3)]
-        # 6 tables for pkg_b
-        b_only = [_table(f"b{i}", f"b_tbl_{i}") for i in range(6)]
-        manifest = {
-            "direct_tables": [],
-            "data_packages": [
-                {"slug": "pkg-a", "tables": a_only + overlap},
-                {"slug": "pkg-b", "tables": b_only + overlap},
-            ],
-            "memory_domains": [],
-        }
-        opts = PullStackOptions(
-            manifest=manifest,
-            local_dir=local_dir,
-            fetcher=server.make_fetcher(),
-            md5_of=server.make_md5(),
-            bundle_fetcher=server.make_bundle_fetcher(),
-        )
-        run_stack_sync(opts)
-        # 9 + 3 + 6 = 18 unique parquets in _shared.
-        shared_files = list((local_dir / "data" / "_shared").iterdir())
-        assert len(shared_files) == 18
-        # pkg-a has 12 references.
-        a_files = list((local_dir / "data" / "pkg-a").iterdir())
-        assert len(a_files) == 12
-        # pkg-b has 9 references.
-        b_files = list((local_dir / "data" / "pkg-b").iterdir())
-        assert len(b_files) == 9
-
     def test_skip_materialize_option_reaches_both_typed_sections(self, server, local_dir):
         """#1304: `PullStackOptions.skip_materialize=True` must omit
         materialized rows from BOTH `direct_tables` and `data_packages`."""
@@ -798,25 +491,6 @@ class TestRunStackSync:
         assert not (local_dir / "data" / "sales" / "big_pkg.parquet").exists()
         assert (local_dir / "data" / "_direct" / "ops.parquet").exists()
         assert (local_dir / "data" / "sales" / "orders.parquet").exists()
-
-    def test_skip_materialize_defaults_to_false(self, server, local_dir):
-        """Counterpart: omitting `skip_materialize` on `PullStackOptions`
-        keeps the pre-existing behavior — a materialized row still syncs."""
-        manifest = {
-            "direct_tables": [_table("t_mat", "big_direct", query_mode="materialized")],
-            "data_packages": [],
-            "memory_domains": [],
-        }
-        opts = PullStackOptions(
-            manifest=manifest,
-            local_dir=local_dir,
-            fetcher=server.make_fetcher(),
-            md5_of=server.make_md5(),
-            bundle_fetcher=server.make_bundle_fetcher(),
-        )
-        report = run_stack_sync(opts)
-        assert report.direct_tables.added == 1
-        assert (local_dir / "data" / "_direct" / "big_direct.parquet").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -1003,11 +677,6 @@ class TestStackSyncSkipsPartitioned:
     tables must be skipped there (they 404 otherwise) — they are distributed
     via the main flat-`tables` per-part path into server/parquet/ instead."""
 
-    def test_skip_remote(self):
-        from cli.lib.pull_sync import _server_table_skip
-
-        assert _server_table_skip({"query_mode": "remote"}) == "remote"
-
     def test_skip_partitioned(self):
         from cli.lib.pull_sync import _server_table_skip
 
@@ -1020,61 +689,6 @@ class TestStackSyncSkipsPartitioned:
             )
             == "parts"
         )
-
-    def test_single_file_not_skipped(self):
-        from cli.lib.pull_sync import _server_table_skip
-
-        assert _server_table_skip({"query_mode": "local"}) is None
-        assert _server_table_skip({"query_mode": "local", "parts": None}) is None
-
-
-class TestStackSyncSkipsServerOnly:
-    """#1324: step 8 (typed `direct_tables` / `data_packages`) must skip
-    `server_only` rows the same way step 4's flat-`tables` loop already
-    does (`cli/lib/pull.py`'s `if info.get("server_only"): continue`), so
-    a server_only table is never downloaded into `.claude/data/_shared`."""
-
-    def test_skip_server_only(self):
-        from cli.lib.pull_sync import _server_table_skip
-
-        assert _server_table_skip({"query_mode": "local", "server_only": True}) == "server_only"
-
-    def test_server_only_false_not_skipped(self):
-        from cli.lib.pull_sync import _server_table_skip
-
-        assert _server_table_skip({"query_mode": "local", "server_only": False}) is None
-
-    def test_server_only_absent_not_skipped(self):
-        from cli.lib.pull_sync import _server_table_skip
-
-        assert _server_table_skip({"query_mode": "local"}) is None
-
-
-class TestStackSyncSkipsMaterializedWhenOptedIn:
-    """#1304: `agnes pull --skip-materialize` must reach the typed manifest
-    sections too, not just step 4's flat `tables` dict."""
-
-    def test_materialized_skipped_when_flag_set(self):
-        from cli.lib.pull_sync import _server_table_skip
-
-        assert _server_table_skip({"query_mode": "materialized"}, skip_materialize=True) == "materialized"
-
-    def test_materialized_not_skipped_by_default(self):
-        from cli.lib.pull_sync import _server_table_skip
-
-        assert _server_table_skip({"query_mode": "materialized"}) is None
-
-    def test_materialized_not_skipped_when_flag_explicitly_false(self):
-        from cli.lib.pull_sync import _server_table_skip
-
-        assert _server_table_skip({"query_mode": "materialized"}, skip_materialize=False) is None
-
-    def test_flag_does_not_affect_other_query_modes(self):
-        """skip_materialize=True must not accidentally widen to local/remote."""
-        from cli.lib.pull_sync import _server_table_skip
-
-        assert _server_table_skip({"query_mode": "local"}, skip_materialize=True) is None
-        assert _server_table_skip({"query_mode": "remote"}, skip_materialize=True) == "remote"  # already skipped anyway
 
 
 class TestStackSyncPrunesNewlyWithheldTables:

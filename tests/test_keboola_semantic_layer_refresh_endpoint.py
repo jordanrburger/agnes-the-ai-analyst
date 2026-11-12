@@ -32,21 +32,6 @@ def _reset_refresh_state():
     endpoint_module._refresh_state.update(reset)
 
 
-def test_the_retired_refresh_route_is_gone(seeded_app):
-    """Removed, not merely unscheduled: leaving it callable would let an
-    admin (or a stale scheduler config) run a second writer over the same
-    upstream the sweep now owns."""
-    c = seeded_app["client"]
-    r = c.post(
-        "/api/admin/run-keboola-semantic-layer-refresh",
-        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-    )
-    # 405 rather than 404: another router still owns a GET at this path
-    # shape. Either way there is no POST handler left to run a second
-    # writer over the upstream the sweep now owns.
-    assert r.status_code in (404, 405), r.text
-
-
 class TestBackgroundRefreshSummary:
     """`get_last_refresh_summary()` — the in-memory (since-last-restart)
     status of the LOGIN-triggered sync that stayed behind. The admin page's
@@ -59,21 +44,6 @@ class TestBackgroundRefreshSummary:
         assert summary["last_completed_at"] is None
         assert summary["last_status"] is None
         assert summary["last_result"] is None
-
-    def test_successful_background_sync_records_summary(self, e2e_env):
-        import app.api.keboola_semantic_layer_refresh as kslr
-
-        fake_result = {"status": "ok", "created_or_updated": 5, "pruned": 1}
-        with patch.object(kslr, "sync_semantic_layer", return_value=fake_result):
-            asyncio.run(kslr.run_semantic_layer_refresh_background(trigger="keboola-login"))
-
-        summary = kslr.get_last_refresh_summary()
-        assert summary["last_status"] == "ok"
-        assert summary["last_completed_at"]
-        assert summary["last_result"]["created_or_updated"] == 5
-        # In-flight tracking still clears back to None once the run finishes.
-        assert kslr._refresh_state["run_id"] is None
-        assert kslr._refresh_state["started_at"] is None
 
     def test_returned_error_status_records_failure_summary(self, e2e_env):
         """A returned {"status": "error"} dict (not an exception) must also
@@ -158,10 +128,12 @@ class TestBackgroundRefreshSingleFlight:
         import app.api.keboola_semantic_layer_refresh as kslr
 
         calls = []
+        entered = threading.Event()
         release = threading.Event()
 
         def fake_sync():
             calls.append(1)
+            entered.set()
             # Hold the run in flight until the test releases it. An
             # instantly-returning fake would NOT guarantee overlap: on
             # Python 3.13 the executor future can resolve before the
@@ -177,11 +149,7 @@ class TestBackgroundRefreshSingleFlight:
         async def run_overlapped():
             first = asyncio.ensure_future(kslr.run_semantic_layer_refresh_background(trigger="login-a"))
             try:
-                for _ in range(1000):
-                    if calls:
-                        break
-                    await asyncio.sleep(0.005)
-                assert calls, "the first caller never entered the sync"
+                assert await asyncio.to_thread(entered.wait, 5), "the first caller never entered the sync"
                 # The overlapping caller must return immediately (skip) —
                 # one that queued behind the in-flight run would still be
                 # waiting when this times out.

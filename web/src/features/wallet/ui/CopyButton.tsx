@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { Copy, CopyCheck } from '@keboola/design/icons'
 import { useState } from 'react'
-import { copyText } from './copy'
+import { copyText } from '../../../patterns/useCopy'
 
 export interface CopyButtonProps {
   value: string
@@ -14,9 +14,8 @@ type CopyState = 'idle' | 'copied' | 'failed'
 function useCopy(value: string) {
   const [state, setState] = useState<CopyState>('idle')
   const copy = () => {
-    copyText(value).then(
-      () => setState('copied'),
-      () => setState('failed'),
+    void copyText(value, { copied: null, failed: null }).then((copied) =>
+      setState(copied ? 'copied' : 'failed'),
     )
   }
   return { state, copy }
@@ -28,7 +27,7 @@ export function CopyButton({ value, label, text = 'Copy ID' }: CopyButtonProps) 
     <Button
       type="button"
       size="small"
-      variant="outline"
+      variant="secondary"
       aria-label={label}
       title={value}
       onClick={copy}

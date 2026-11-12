@@ -59,11 +59,6 @@ is already the caller's own RBAC-scoped count (see
 the selection is per-caller without a second, separate filtering step. No
 extra filter is introduced in this module.
 
-The capture-and-compare test (``tests/test_chat_suggestions_parity.py``)
-against a frozen JS-output fixture is what holds all of the above true across
-the migration — this module changes the SOURCE of the list, never its
-content.
-
 **Eligibility is dropped, deliberately.** Every JS task carried an
 ``available`` flag (render enabled vs. disabled-with-a-hint); in practice
 every entry in every one of the four arrays was always ``True`` — no task
@@ -273,8 +268,7 @@ def build_suggestions(auth: AuthContext, snapshot: dict[str, Any]) -> dict[str, 
     Every item's `sources` is `[]` BY CONSTRUCTION today, not a placeholder
     left unfilled (task-13 final-review M-5): the spec's own example shows a
     populated `sources` (e.g. `[{"kind": "data_package", "id": "crm"}]`),
-    but the migration contract (spec §5.4 steps 1-3, `tests/
-    test_chat_suggestions_parity.py`'s capture-and-compare) forbids changing
+    but the migration contract (spec §5.4 steps 1-3) forbids changing
     the SELECTION while porting it off `chat_dashboard.js`, and that
     retired JS never carried per-source items either — there is nothing to
     port `sources` from yet. A caller (desktop or otherwise) must not key a

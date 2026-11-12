@@ -26,6 +26,7 @@ from pydantic import BaseModel
 
 from app import support_config
 from app.auth.access import require_admin
+from app.auth.super_admin import require_super_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.audit_helpers import log_safe
 from src.repositories import system_secrets_repo
@@ -90,7 +91,7 @@ class SupportSecretWriteResult(BaseModel):
 async def set_support_secret(
     name: str,
     body: SupportSecretBody,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_super_admin),
 ) -> SupportSecretWriteResult:
     """Store (or rotate) the vault secret for ``name``. Write-only.
 
@@ -143,7 +144,7 @@ async def set_support_secret(
 @router.delete("/support-secrets/{name}", status_code=204)
 async def delete_support_secret(
     name: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_super_admin),
 ):
     """Drop the vault row for ``name``. Resolution falls back to env / unset."""
     _require_known(name)

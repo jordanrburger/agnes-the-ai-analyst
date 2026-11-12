@@ -218,11 +218,12 @@ def test_each_new_grantee_gets_an_inbox_notice_without_document_content(_wire, m
     assert sorted(u for u, _ in inapp) == ["bob1", "carol1"]
     bob = dict(inapp)["bob1"]
     assert bob["kind"] == "artifact_share"
-    assert bob["title"].startswith("Alice Owner shared “Q3 <Plan>” with you as ")
+    assert bob["title"] == "Q3 <Plan>"
+    assert bob["body"].startswith("Shared with you · Alice Owner · ")
+    assert "@" not in bob["body"]
     assert bob["url"] == "https://reader.example.com/p/sid1"
     assert bob["target_type"] == "artifact" and bob["target_id"] == "art1"
     assert bob["event_key"] == "artifact_share:art1:read:2026-10-06T10:00:00+00:00#bob1"
-    assert "body" not in bob
 
 
 def test_an_inbox_failure_does_not_stop_the_email(_wire, monkeypatch):

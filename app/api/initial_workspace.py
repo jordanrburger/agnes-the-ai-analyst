@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -37,7 +36,9 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.instance_config import normalize_renamed_feature_keys
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
+from app.auth.super_admin import require_super_admin
 from app.secrets import persist_overlay_token
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.initial_workspace import (
@@ -52,6 +53,7 @@ from src.initial_workspace import (
 from src.repositories import (
     audit_repo,
 )
+from src.scheduler import INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT, initial_workspace_default_schedule
 
 
 logger = logging.getLogger(__name__)
@@ -99,10 +101,29 @@ class AdminInitialWorkspaceResponse(BaseModel):
     branch: Optional[str] = None
     has_token: bool = False
     sync_schedule: Optional[str] = None
+    sync_schedule_default: str = INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT
     last_synced_at: Optional[str] = None
     last_commit_sha: Optional[str] = None
     last_error: Optional[str] = None
     file_count: int = 0
+
+
+class RenderDryRun(BaseModel):
+    ok: bool
+    scaffolding_source: str
+    connectors_found: int
+    connectors: list[str]
+    warnings: list[str]
+    errors: list[str]
+
+
+class AdminInitialWorkspaceSyncResponse(BaseModel):
+    action: str
+    commit_sha: Optional[str] = None
+    file_count: int
+    path: str
+    synced_at: str
+    render_dry_run: RenderDryRun
 
 
 class AnalystInitialWorkspaceResponse(BaseModel):
@@ -171,7 +192,7 @@ def _write_section(patch: dict) -> dict:
         overlay_payload: dict[str, Any] = {}
         if config_path.exists():
             try:
-                overlay_payload = yaml.safe_load(config_path.read_text()) or {}
+                overlay_payload = normalize_renamed_feature_keys(yaml.safe_load(config_path.read_text()) or {})
             except Exception as e:
                 logger.exception(
                     "initial-workspace: refusing to overwrite corrupt overlay at %s",
@@ -229,7 +250,7 @@ def _drop_section() -> bool:
     with _overlay_write_lock:
         reset_cache()
         try:
-            overlay_payload = yaml.safe_load(config_path.read_text()) or {}
+            overlay_payload = normalize_renamed_feature_keys(yaml.safe_load(config_path.read_text()) or {})
         except Exception as e:
             logger.exception(
                 "initial-workspace: refusing to overwrite corrupt overlay at %s",
@@ -290,19 +311,19 @@ def _audit(
 
 
 def _section_to_admin_response(section: dict, file_count: int = 0) -> AdminInitialWorkspaceResponse:
+    default_schedule = initial_workspace_default_schedule()
     if not section.get("url"):
-        return AdminInitialWorkspaceResponse(configured=False)
+        return AdminInitialWorkspaceResponse(configured=False, sync_schedule_default=default_schedule)
     token_env = section.get("token_env") or ""
     has_token = bool(token_env) and bool(os.environ.get(token_env, ""))
+    schedule = section.get("sync_schedule")
     return AdminInitialWorkspaceResponse(
         configured=True,
         url=section.get("url"),
         branch=section.get("branch"),
         has_token=has_token,
-        # Normalize the cleared marker ("" in the overlay — distinct from a
-        # null/absent key so the scheduler can tell "disabled" from "never
-        # configured") back to null for the API: externally, empty == disabled.
-        sync_schedule=section.get("sync_schedule") or None,
+        sync_schedule=schedule if isinstance(schedule, str) else None,
+        sync_schedule_default=default_schedule,
         last_synced_at=section.get("last_synced_at"),
         last_commit_sha=section.get("last_commit_sha"),
         last_error=section.get("last_error"),
@@ -347,6 +368,10 @@ async def admin_post(
     url = (body.url or "").strip()
     if not url:
         raise HTTPException(status_code=422, detail="url is required")
+    registered = _read_section()
+    repoints_bound_token = bool(registered.get("token_env") and url != registered.get("url"))
+    if body.token is not None or repoints_bound_token:
+        await run_in_threadpool(require_super_admin, user, conn)
     if not url.startswith("https://"):
         # Match the marketplace contract: HTTPS only. file://, ssh://, http://
         # are rejected outright at this layer rather than letting `git clone`
@@ -455,7 +480,7 @@ async def admin_delete(
     return Response(status_code=204)
 
 
-@router.post("/api/admin/initial-workspace/sync")
+@router.post("/api/admin/initial-workspace/sync", response_model=AdminInitialWorkspaceSyncResponse)
 async def admin_sync(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

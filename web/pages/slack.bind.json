@@ -1,0 +1,14 @@
+{
+  "path": "/slack/bind",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Link Slack",
+    "chrome": "app",
+    "admin": false,
+    "private": true
+  },
+  "gate": {}
+}

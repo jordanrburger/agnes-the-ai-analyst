@@ -89,7 +89,7 @@ def no_human_grants(monkeypatch):
     """The human behind every principal owns / is granted everything — so a
     pass below can only come from the principal's own authority."""
     monkeypatch.setattr(access, "_group_ids", lambda uid: ["g-admin-ish"])
-    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: True)
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups, **kw: True)
     monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: "manage")
 
 
@@ -182,6 +182,9 @@ class _FakeService:
     def reader_urls(self, row):
         return {}
 
+    def cover_view(self, row):
+        return {}
+
     def trash(self, **kw):
         self.calls.append(("trash", kw))
 
@@ -203,7 +206,7 @@ def api(monkeypatch, no_human_grants):
     ds_row = {"id": "ds-1", "slug": "alice-ds", "owner_user_id": OWNER, "head_version": 1}
     ds_repo = SimpleNamespace(
         get=lambda ref: ds_row if ref in ("ds-1", "alice-ds") else None,
-        list=lambda owner_user_id=None: [ds_row],
+        list=lambda owner_user_id=None, limit=200: [ds_row],
         list_versions=lambda _id: [],
         update_meta=lambda *a, **k: ds_row,
         delete=lambda _id: [],

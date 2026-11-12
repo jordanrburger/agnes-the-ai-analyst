@@ -1,0 +1,15 @@
+{
+  "path": "/semantic-layer",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Definitions",
+    "chrome": "app",
+    "admin": false,
+    "detail_back": "semantics",
+    "redirect": "semantic_layer_tabs"
+  },
+  "gate": {}
+}

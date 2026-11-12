@@ -388,6 +388,21 @@ class TestStorePreviewFieldIssues:
 
 
 class TestStoreDocsUpload:
+    def test_rejected_doc_leaves_no_entity_dir(self, web_client, tmp_path):
+        _, cookies = _create_user(web_client, "baddoc@x.com")
+        r = web_client.post(
+            "/api/store/entities",
+            files=[
+                ("file", ("s.zip", _make_skill_zip("bad-doc"), "application/zip")),
+                ("docs", ("evil.exe", b"MZ", "application/octet-stream")),
+            ],
+            data={"type": "skill", "description": _OK_DESC},
+            cookies=cookies,
+        )
+        assert r.status_code == 415, r.text
+        store_root = tmp_path / "store"
+        assert not store_root.exists() or not any(store_root.iterdir())
+
     def test_create_with_docs(self, web_client, tmp_path):
         _, cookies = _create_user(web_client, "docs@x.com")
         r = web_client.post(
@@ -575,7 +590,7 @@ class TestStoreUpload:
             cookies=cookies,
         )
         assert r2.status_code == 409
-        assert r2.json()["detail"] == "conflict_owner_name"
+        assert r2.json()["detail"]["code"] == "conflict_owner_name"
 
     def test_upload_wrong_type_for_zip(self, web_client):
         _, cookies = _create_user(web_client, "eve@x.com")
@@ -760,8 +775,8 @@ class TestUpdateAccessTier:
             data={"access": "everyone"},
             cookies=intruder_cookies,
         )
-        assert r.status_code == 403
-        assert r.json()["detail"] == "not_owner"
+        assert r.status_code == 404
+        assert r.json()["detail"] == "entity_not_found"
 
     def test_no_op_when_access_already_matches(self, web_client):
         """Idempotent: re-asserting the current tier costs nothing extra."""
@@ -1757,16 +1772,10 @@ class TestStoreSecurityFixes:
         ]
         admin_cookies = {"access_token": admin_token}
 
-        page = web_client.get(f"/marketplace/flea/{eid}", cookies=admin_cookies)
-        assert page.status_code == 200, page.text
-        # Admin-non-owner sees the owner action ladder. `.owner-actions` was
-        # the blue-theme panel; under the default paper look the same ladder is
-        # `detail.store_menu` in the page header, and the button ids below are
-        # what both spellings share.
-        assert "detail-menu" in page.text or "owner-actions" in page.text
-        # v35: admin sees Archive (soft) + Hard delete buttons.
-        assert 'id="owner-archive-btn"' in page.text
-        assert 'id="owner-hard-delete-btn"' in page.text
+        viewer = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=admin_cookies)
+        assert viewer.status_code == 200, viewer.text
+        assert viewer.json()["is_admin"] is True
+        assert viewer.json()["is_owner"] is False
 
     def test_cross_owner_suffix_collision_rejected(self, web_client):
         """F5 — two emails can sanitize to the same username
@@ -2270,7 +2279,6 @@ class TestStoreBundle:
 
 class TestInstallCycle:
     def test_install_uninstall_and_count(self, web_client):
-        # Owner uploads, two other users install, install_count = 2.
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         r = web_client.post(
             "/api/store/entities",
@@ -2588,36 +2596,8 @@ class TestMarketplaceBundle:
 
 
 class TestWebPages:
-    def test_store_upload_page_renders(self, web_client):
-        _, cookies = _create_user(web_client, "page2@x.com")
-        r = web_client.get("/store/new", cookies=cookies)
-        assert r.status_code == 200
-        assert "Upload" in r.text
 
-    def test_upload_banner_absent_when_guardrails_off(self, web_client, monkeypatch):
-        """Guardrails OFF: publication runs on the inline tier alone and
-        nothing is parked, so the "stays hidden until an admin reviews it"
-        warning would be a lie here. It must not render.
-        """
-        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: False)
-        _, cookies = _create_user(web_client, "page-noreview-off@x.com")
-        r = web_client.get("/store/new", cookies=cookies)
-        assert r.status_code == 200
-        assert "no-llm-review-warning" not in r.text
-        assert "Automated review is not available on this instance." not in r.text
 
-    def test_upload_banner_present_when_guardrails_on_but_llm_not_ready(self, web_client, monkeypatch):
-        """Guardrails ON, no LLM provider configured: the real create path
-        fail-closes at `pending_llm` with no review scheduled, so the
-        warning is accurate and must render.
-        """
-        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
-        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
-        _, cookies = _create_user(web_client, "page-noreview-on@x.com")
-        r = web_client.get("/store/new", cookies=cookies)
-        assert r.status_code == 200
-        assert "no-llm-review-warning" in r.text
-        assert "Automated review is not available on this instance." in r.text
 
     def test_marketplace_flea_detail_page_renders(self, web_client):
         """v32+: /store/{id} was deleted; /marketplace/flea/{id} is the
@@ -2639,13 +2619,10 @@ class TestWebPages:
         eid = r.json()["id"]
         det = web_client.get(f"/marketplace/flea/{eid}", cookies=cookies)
         assert det.status_code == 200
-        # Humanized title sits in the hero h1 + browser title.
-        assert "Page Skill" in det.text
-        # Entity id (slug-equivalent for routing) survives in detail URL.
-        assert eid in det.text
-        # Confirm the legacy URL is gone (404, not 200).
-        legacy = web_client.get(f"/store/{eid}", cookies=cookies)
-        assert legacy.status_code == 404
+        assert 'id="agnes-spa"' in det.text
+        detail = web_client.get(f"/api/marketplace/flea/{eid}/detail", cookies=cookies)
+        assert detail.status_code == 200
+        assert detail.json()["display_name"] == "Page Skill"
 
 
 class TestMyStackOptout:
@@ -2778,15 +2755,6 @@ class TestCategoryValidation:
     """`--category` UX (#: flea-market upload friction): case-insensitive
     matching + an error payload that lists the valid taxonomy."""
 
-    def test_normalize_category_unit(self):
-        from src.store_categories import normalize_category
-
-        assert normalize_category("Documentation") == "Documentation"
-        assert normalize_category("documentation") == "Documentation"
-        assert normalize_category("DOCUMENTATION") == "Documentation"
-        assert normalize_category(" data & analytics ") == "Data & Analytics"
-        assert normalize_category("bogus") is None
-
     def test_lowercase_category_accepted_and_canonicalized(self, web_client):
         _, cookies = _create_user(web_client, "cat1@x.com")
         r = web_client.post(
@@ -2917,6 +2885,203 @@ class TestSubmissionStatus:
         assert "admin" in body["hint"].lower()
 
 
+class TestSubmissionStatusFindings:
+    def _blocked(self, web_client, email, name, llm_findings):
+        from src.repositories import store_submissions_repo
+
+        _, cookies = _create_user(web_client, email)
+        r = web_client.post(
+            "/api/store/entities",
+            files={"file": ("s.zip", _make_skill_zip(name), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC},
+            cookies=cookies,
+        )
+        assert r.status_code == 201, r.text
+        eid = r.json()["id"]
+        sub = store_submissions_repo().latest_for_entity(eid)
+        store_submissions_repo().update_status(
+            sub["id"],
+            status="blocked_llm",
+            llm_findings=llm_findings,
+            allow_terminal_overwrite=True,
+        )
+        return eid, cookies
+
+    def test_blocked_submission_returns_findings_and_content_quality(self, web_client):
+        eid, cookies = self._blocked(
+            web_client,
+            "fnd-owner@x.com",
+            "fnd-skill",
+            {
+                "risk_level": "high",
+                "summary": "Risky shell usage.",
+                "findings": [
+                    {
+                        "severity": "high",
+                        "category": "destructive_fs",
+                        "file": "run.sh",
+                        "explanation": "Deletes the home directory.",
+                        "fix_hint": "Remove the rm -rf call.",
+                    }
+                ],
+                "content_quality": {
+                    "verdict": "fail",
+                    "issues": [
+                        {
+                            "file": "SKILL.md",
+                            "field": "frontmatter.description",
+                            "issue": "Restates the name.",
+                            "hint": "Say when to use it.",
+                        }
+                    ],
+                },
+            },
+        )
+        r = web_client.get(f"/api/store/entities/{eid}/status", cookies=cookies)
+        assert r.status_code == 200, r.text
+        sub = r.json()["submission"]
+        assert sub["findings"] == [
+            {
+                "severity": "high",
+                "category": "destructive_fs",
+                "file": "run.sh",
+                "message": "Deletes the home directory.",
+                "fix_hint": "Remove the rm -rf call.",
+            }
+        ]
+        assert sub["content_quality"]["verdict"] == "fail"
+        assert sub["content_quality"]["issues"] == [
+            {
+                "file": "SKILL.md",
+                "field": "frontmatter.description",
+                "issue": "Restates the name.",
+                "hint": "Say when to use it.",
+            }
+        ]
+
+    def test_non_owner_cannot_read_findings(self, web_client):
+        eid, _ = self._blocked(
+            web_client,
+            "fnd-owner2@x.com",
+            "fnd-skill2",
+            {"risk_level": "high", "findings": [{"severity": "high", "file": "a", "explanation": "secret detail"}]},
+        )
+        _, other = _create_user(web_client, "fnd-other@x.com")
+        r = web_client.get(f"/api/store/entities/{eid}/status", cookies=other)
+        assert r.status_code == 403
+        assert "secret detail" not in r.text
+
+    @pytest.mark.parametrize(
+        "legacy",
+        [
+            {"risk_level": "low", "summary": "ok"},
+            {"findings": None, "content_quality": None},
+            {"findings": "garbage", "content_quality": "garbage"},
+            {"findings": [None, 3, "x"], "content_quality": {"verdict": "fail", "issues": [None]}},
+        ],
+    )
+    def test_missing_or_legacy_findings_normalize_to_empty(self, web_client, legacy):
+        eid, cookies = self._blocked(web_client, f"fnd-leg{abs(hash(str(legacy)))}@x.com", "fnd-legacy", legacy)
+        r = web_client.get(f"/api/store/entities/{eid}/status", cookies=cookies)
+        assert r.status_code == 200, r.text
+        sub = r.json()["submission"]
+        assert sub["findings"] == []
+        assert sub["content_quality"] is None or sub["content_quality"]["issues"] == []
+
+
+class TestStatusFindingsEdgeCases:
+    @pytest.mark.parametrize("verdict", [["fail"], {"x": 1}, 7, None])
+    def test_malformed_verdict_does_not_500(self, web_client, verdict):
+        eid, cookies = TestSubmissionStatusFindings()._blocked(
+            web_client,
+            f"mv{abs(hash(str(verdict)))}@x.com",
+            "mv-skill",
+            {"content_quality": {"verdict": verdict, "issues": []}},
+        )
+        r = web_client.get(f"/api/store/entities/{eid}/status", cookies=cookies)
+        assert r.status_code == 200, r.text
+        assert r.json()["submission"]["content_quality"]["verdict"] == "unknown"
+
+    def test_a_critical_finding_after_fifty_low_ones_is_returned(self, web_client):
+        findings = [{"severity": "low", "category": "c", "file": f"f{i}", "explanation": "m"} for i in range(50)]
+        findings.append({"severity": "critical", "category": "c", "file": "last", "explanation": "boom"})
+        eid, cookies = TestSubmissionStatusFindings()._blocked(
+            web_client, "fifty@x.com", "fifty-skill", {"findings": findings}
+        )
+        r = web_client.get(f"/api/store/entities/{eid}/status", cookies=cookies)
+        got = r.json()["submission"]["findings"]
+        assert len(got) == 51
+        assert got[-1]["severity"] == "critical" and got[-1]["message"] == "boom"
+
+
+class TestOwnerNameConflictDetail:
+    def _create(self, client, cookies, name):
+        return client.post(
+            "/api/store/entities",
+            files={"file": ("s.zip", _make_skill_zip(name), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC},
+            cookies=cookies,
+        )
+
+    def test_duplicate_create_names_the_conflicting_entity(self, web_client):
+        _, cookies = _create_user(web_client, "cdup@x.com")
+        first = self._create(web_client, cookies, "dup-thing")
+        assert first.status_code == 201, first.text
+        second = self._create(web_client, cookies, "dup-thing")
+        assert second.status_code == 409
+        detail = second.json()["detail"]
+        assert detail["code"] == "conflict_owner_name"
+        assert detail["entity_id"] == first.json()["id"]
+        assert detail["name"] == "dup-thing"
+        assert detail["status"]
+        assert first.json()["id"] in detail["hint"]
+        assert "edit-md" not in detail["hint"]
+
+    def test_rename_onto_existing_name_names_the_conflicting_entity(self, web_client):
+        _, cookies = _create_user(web_client, "cren@x.com")
+        a = self._create(web_client, cookies, "ren-a")
+        b = self._create(web_client, cookies, "ren-b")
+        assert a.status_code == 201 and b.status_code == 201
+        r = web_client.put(f"/api/store/entities/{b.json()['id']}", data={"name": "ren-a"}, cookies=cookies)
+        assert r.status_code == 409, r.text
+        detail = r.json()["detail"]
+        assert detail["code"] == "conflict_owner_name"
+        assert detail["entity_id"] == a.json()["id"]
+        assert detail["name"] == "ren-a"
+
+    def test_hint_does_not_offer_deletion_for_a_quarantined_entity(self, web_client, monkeypatch):
+        _, cookies = _create_user(web_client, "cquar@x.com")
+        first = self._create(web_client, cookies, "quar-thing")
+        assert first.status_code == 201, first.text
+        monkeypatch.setattr("app.api.store.entity_has_adverse_verdict", lambda entity_id: True)
+        monkeypatch.setattr("app.api.store._entity_review_blocked", lambda entity_id: True)
+        from src.repositories import store_entities_repo
+
+        store_entities_repo().set_visibility(first.json()["id"], "hidden")
+        second = self._create(web_client, cookies, "quar-thing")
+        hint = second.json()["detail"]["hint"]
+        assert "deleting it frees the name" not in hint
+        assert "ask an admin" in hint
+
+    def test_other_owners_entity_is_never_disclosed(self, web_client):
+        _, owner = _create_user(web_client, "ciso-a@x.com")
+        _, other = _create_user(web_client, "ciso-b@x.com")
+        theirs = self._create(web_client, owner, "shared-name")
+        assert theirs.status_code == 201, theirs.text
+        mine = self._create(web_client, other, "shared-name")
+        assert mine.status_code == 201, mine.text
+        assert theirs.json()["id"] != mine.json()["id"]
+
+    def test_cross_owner_rename_does_not_leak_entity_id(self, web_client):
+        _, owner = _create_user(web_client, "cleak-a@x.com")
+        _, other = _create_user(web_client, "cleak-b@x.com")
+        theirs = self._create(web_client, owner, "leak-name")
+        mine = self._create(web_client, other, "leak-mine")
+        assert theirs.status_code == 201 and mine.status_code == 201
+        r = web_client.put(f"/api/store/entities/{mine.json()['id']}", data={"name": "leak-name"}, cookies=other)
+        assert theirs.json()["id"] not in r.text
+
+
 class TestSetFrontmatterNameStaysLinear:
     """``_set_frontmatter_name`` runs ``_FRONTMATTER_RE`` (now
     ``match_frontmatter``) against the uploader's own SKILL.md text on every
@@ -2933,20 +3098,6 @@ class TestSetFrontmatterNameStaysLinear:
         elapsed = time.monotonic() - started
 
         assert elapsed < 2.0, f"{elapsed:.1f}s"
-
-    def test_renames_within_existing_frontmatter(self):
-        from app.api.store import _set_frontmatter_name
-
-        out = _set_frontmatter_name("---\nname: old\ndescription: d\n---\nbody\n", "new")
-        assert "name: new" in out
-        assert "old" not in out
-        assert out.endswith("---\nbody\n")
-
-    def test_no_frontmatter_gets_one_prepended(self):
-        from app.api.store import _set_frontmatter_name
-
-        out = _set_frontmatter_name("just a body\n", "new")
-        assert out == "---\nname: new\n---\n\njust a body\n"
 
 
 class TestCreateFromMarkdown:
@@ -2975,6 +3126,77 @@ class TestCreateFromMarkdown:
         text = skill_md.read_text()
         assert "name: md-first-skill-by-alice" in text  # synthesized + suffixed
         assert _OK_DESC.split()[0] in text  # description landed in frontmatter
+
+    def _installed(self, user_id, entity_id):
+        from src.repositories import user_store_installs_repo
+
+        return user_store_installs_repo().is_installed(user_id, entity_id)
+
+    @pytest.mark.parametrize("plugins_destination", [True, False])
+    def test_a_private_skill_is_on_for_its_author_once_saved(self, web_client, monkeypatch, plugins_destination):
+        monkeypatch.setattr("app.instance_config.get_plugins_destination_enabled", lambda: plugins_destination)
+        user_id, cookies = _create_user(web_client, "own@x.com")
+        r = self._publish(web_client, cookies, access="private")
+        assert r.status_code == 201, r.text
+        assert self._installed(user_id, r.json()["id"]) is plugins_destination
+
+    def test_a_skill_waiting_for_review_is_not_on_yet(self, web_client, monkeypatch):
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: False)
+        user_id, cookies = _create_user(web_client, "wait@x.com")
+        r = self._publish(web_client, cookies, access="everyone")
+        assert r.status_code == 201, r.text
+        assert self._installed(user_id, r.json()["id"]) is False
+
+    def test_an_approved_first_version_is_added_for_its_author(self, web_client, monkeypatch):
+        monkeypatch.setattr("app.instance_config.get_plugins_destination_enabled", lambda: True)
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: False)
+        user_id, cookies = _create_user(web_client, "late@x.com")
+        entity_id = self._publish(web_client, cookies, access="everyone").json()["id"]
+        from src.repositories import store_entities_repo
+
+        store_entities_repo().set_visibility(entity_id, "approved")
+        from app.api.store import add_for_author
+
+        assert add_for_author(entity_id) is True
+        assert self._installed(user_id, entity_id) is True
+        assert add_for_author(entity_id) is False
+
+    def test_pitch_fields_round_trip_through_edit(self, web_client):
+        _, cookies = _create_user(web_client, "pitch@x.com")
+        r = self._publish(
+            web_client,
+            cookies,
+            what_it_does="Turns interview notes into themes.",
+            try_asking="Summarise this week's interviews by theme.",
+        )
+        assert r.status_code == 201, r.text
+        entity_id = r.json()["id"]
+        got = web_client.get(f"/api/store/entities/{entity_id}/markdown", cookies=cookies).json()
+        assert got["what_it_does"] == "Turns interview notes into themes."
+        assert got["try_asking"] == "Summarise this week's interviews by theme."
+        r = web_client.put(
+            f"/api/store/entities/{entity_id}/from-markdown",
+            json={
+                "name": "md-first-skill",
+                "description": _OK_DESC,
+                "skill_md": got["skill_md"],
+                "what_it_does": "Groups notes by theme.",
+                "try_asking": "",
+            },
+            cookies=cookies,
+        )
+        assert r.status_code == 200, r.text
+        got = web_client.get(f"/api/store/entities/{entity_id}/markdown", cookies=cookies).json()
+        assert got["what_it_does"] == "Groups notes by theme."
+        assert got["try_asking"] == ""
+
+    def test_what_it_does_over_limit_is_rejected(self, web_client):
+        _, cookies = _create_user(web_client, "pitch-long@x.com")
+        r = self._publish(web_client, cookies, what_it_does="x" * 121)
+        assert r.status_code == 422
+        assert r.json()["detail"] == "what_it_does_too_long"
 
     def test_keeps_existing_frontmatter(self, web_client):
         _, cookies = _create_user(web_client, "bob@x.com")

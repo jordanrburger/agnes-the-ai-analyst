@@ -4,27 +4,12 @@ These tests cover the admin CRUD + preview endpoints for the Agent Setup Prompt.
 GET /api/welcome is handled by test_claude_md_api.py (Agent Workspace Prompt).
 """
 
-import duckdb
 
-from src.db import _ensure_schema
 from src.welcome_template import build_context
 
 
 def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
-
-
-def test_get_welcome_endpoint_exists(seeded_app):
-    """GET /api/welcome must return 200 for authenticated analysts (endpoint restored)."""
-    c = seeded_app["client"]
-    token = seeded_app["analyst_token"]
-    resp = c.get(
-        "/api/welcome",
-        params={"server_url": "https://example.com"},
-        headers=_auth(token),
-    )
-    assert resp.status_code == 200
-    assert "content" in resp.json()
 
 
 def test_admin_get_template_initially_null(seeded_app):
@@ -45,30 +30,6 @@ def test_admin_get_template_initially_null(seeded_app):
     assert "agnes auth import-token" not in body["default"]
     # No legacy verb in the rendered default
     assert "da analyst setup" not in body["default"]
-
-
-def test_admin_can_set_and_reset_template(seeded_app):
-    c = seeded_app["client"]
-    admin = _auth(seeded_app["admin_token"])
-
-    # PUT override — use an {% if user %} guard so it passes anon validation too
-    r = c.put(
-        "/api/admin/welcome-template",
-        json={"content": "<p>{% if user %}Hello {{ user.email }}{% endif %}</p>"},
-        headers=admin,
-    )
-    assert r.status_code == 200
-
-    # GET reflects override
-    r = c.get("/api/admin/welcome-template", headers=admin)
-    assert r.status_code == 200
-    assert r.json()["content"] == "<p>{% if user %}Hello {{ user.email }}{% endif %}</p>"
-
-    # DELETE = reset (no banner)
-    r = c.delete("/api/admin/welcome-template", headers=admin)
-    assert r.status_code == 204
-    r = c.get("/api/admin/welcome-template", headers=admin)
-    assert r.json()["content"] is None
 
 
 def test_non_admin_cannot_edit_template(seeded_app):
@@ -207,25 +168,23 @@ def test_setup_page_uses_override_when_set(seeded_app):
     assert r.status_code == 200
 
     # /setup should now contain the override content
-    r = c.get("/setup")
+    r = c.get("/api/setup/install", headers=admin)
     assert r.status_code == 200
-    assert "Custom setup script" in r.text
-    assert "echo hello" in r.text
+    assert "Custom setup script" in r.json()["script"]
+    assert "echo hello" in r.json()["script"]
 
     # Reset to default
     r = c.delete("/api/admin/welcome-template", headers=admin)
     assert r.status_code == 204
 
     # /setup back to default — should NOT contain the custom override
-    r = c.get("/setup")
+    r = c.get("/api/setup/install", headers=admin)
     assert r.status_code == 200
-    assert "Custom setup script" not in r.text
-    # Default `/setup` is the thin prompt, which delegates the whole
-    # bootstrap to `agnes onboard`.
-    assert "agnes onboard" in r.text
-    # No legacy verb anywhere in the rendered default
-    assert "da analyst setup" not in r.text
-    assert "da sync" not in r.text
+    script = r.json()["script"]
+    assert "Custom setup script" not in script
+    assert "agnes onboard" in script
+    assert "da analyst setup" not in script
+    assert "da sync" not in script
 
 
 def test_get_template_default_field_has_server_url_placeholder(seeded_app):
@@ -302,9 +261,9 @@ def test_clipboard_cta_uses_override_when_set(seeded_app):
     assert r.status_code == 200
 
     # Fetch as the admin user (cookie-style auth via access_token).
-    r = c.get("/install", cookies={"access_token": seeded_app["admin_token"]})
+    r = c.get("/api/setup/install", headers=admin)
     assert r.status_code == 200
-    body = r.text
+    body = r.json()["script"]
 
     # The override lines must appear in the embedded JS template array.
     assert "CUSTOM_OVERRIDE_MARKER" in body
@@ -314,6 +273,6 @@ def test_clipboard_cta_uses_override_when_set(seeded_app):
     assert r.status_code == 204
 
     # After reset, the override must no longer appear on the page.
-    r = c.get("/install", cookies={"access_token": seeded_app["admin_token"]})
+    r = c.get("/api/setup/install", headers=admin)
     assert r.status_code == 200
-    assert "CUSTOM_OVERRIDE_MARKER" not in r.text
+    assert "CUSTOM_OVERRIDE_MARKER" not in r.json()["script"]

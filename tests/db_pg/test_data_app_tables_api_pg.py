@@ -25,6 +25,8 @@ import yaml
 
 from app.auth.jwt import create_access_token
 
+pytestmark = pytest.mark.pg_only
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -41,7 +43,7 @@ def _write_data_apps_config(data_dir, **overrides) -> None:
 
 
 @pytest.fixture
-def env(state_backend, seeded_app_both):
+def env(state_backend, seeded_app_both, data_app_table_rebuilds):
     """``seeded_app_both`` plus data_apps enabled, an owner/other user pair,
     and one seeded app (``survey``) owned by ``owner1``. PG-only: the
     fixture itself skips the DuckDB param — every test that depends on it
@@ -73,6 +75,7 @@ def env(state_backend, seeded_app_both):
 
     return {
         **seeded_app_both,
+        "run_owed_rebuilds": data_app_table_rebuilds,
         "owner_token": create_access_token("owner1", "owner@test.local"),
         "other_token": create_access_token("other1", "other@test.local"),
         "app_id": app_id,
@@ -336,6 +339,7 @@ class TestAppendAndQuery:
             headers=_auth(env["owner_token"]),
         )
         view = declare.json()["view"]
+        env["run_owed_rebuilds"]()
 
         resp = client.post(
             f"/api/data-apps/{env['slug']}/tables/answers/rows",
@@ -442,6 +446,7 @@ class TestViewerAssertion:
             json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
             headers=_auth(env["owner_token"]),
         )
+        env["run_owed_rebuilds"]()
 
         monkeypatch.setattr(mod, "verify_viewer_assertion", lambda row, token: {"email": "viewer@test.local"})
         resp = client.post(
@@ -498,6 +503,7 @@ class TestViewerAssertion:
             headers=_auth(env["owner_token"]),
         )
         assert resp.status_code in (200, 201), resp.text
+        env["run_owed_rebuilds"]()
 
     def test_a_viewer_token_writes_as_the_verified_viewer(self, env):
         client = env["client"]
@@ -579,6 +585,7 @@ class TestViewerAssertion:
             json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
             headers=_auth(env["owner_token"]),
         )
+        env["run_owed_rebuilds"]()
         client.post(
             f"/api/data-apps/{env['slug']}/tables/answers/rows",
             json={"rows": [{"q1": "a"}]},
@@ -620,6 +627,55 @@ class TestDelete:
         assert not (source_dir / "extract.duckdb").exists()
         # `.locks/` deliberately survives: a waiter on the per-app lock holds the
         # old inode, and replacing the lock file would split the lock.
+
+    def test_delete_is_refused_while_the_table_is_in_a_data_package(self, env):
+        client = env["client"]
+        declare = client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        view = declare.json()["view"]
+
+        from src.repositories import data_app_tables_repo, data_packages_repo, table_registry_repo
+
+        pkg = data_packages_repo().create(
+            name="Survey", slug="survey", description=None, icon=None, color=None, created_by="admin1"
+        )
+        data_packages_repo().add_table(pkg, view, added_by="admin1")
+
+        resp = client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["admin_token"]))
+
+        assert resp.status_code == 409, resp.text
+        detail = resp.json()["detail"]
+        assert detail["error"] == "table_in_data_packages"
+        assert [p["slug"] for p in detail["packages"]] == ["survey"]
+        assert table_registry_repo().get(view) is not None
+        assert data_app_tables_repo().get_by_app_table(env["app_id"], "answers") is not None
+
+        data_packages_repo().remove_table(pkg, view)
+        again = client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["admin_token"]))
+        assert again.status_code == 204, again.text
+
+    def test_a_soft_deleted_package_does_not_block_the_delete(self, env):
+        client = env["client"]
+        declare = client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        view = declare.json()["view"]
+
+        from src.repositories import data_packages_repo
+
+        pkg = data_packages_repo().create(
+            name="Gone", slug="gone", description=None, icon=None, color=None, created_by="admin1"
+        )
+        data_packages_repo().add_table(pkg, view, added_by="admin1")
+        data_packages_repo().delete(pkg)
+
+        resp = client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["admin_token"]))
+        assert resp.status_code == 204, resp.text
 
     def test_an_admin_can_purge_an_orphaned_declaration(self, env):
         client = env["client"]
@@ -711,6 +767,21 @@ class TestDeployAppliesTablesFile:
         assert tables["status"] == "error"
         assert tables["error"] == "tables_file_invalid_json"
 
+    def test_an_unexpected_failure_reports_its_error_class_and_the_deploy_still_succeeds(self, env, fake_runner):
+        tables_json = json.dumps({"tables": {"answers": {"columns": [{"name": "q1", "type": "VARCHAR"}]}}})
+        _seed_commit(env["slug"], env["data_dir"], {"agnes-config/tables.json": tables_json})
+        extracts = env["data_dir"] / "extracts"
+        extracts.mkdir(parents=True, exist_ok=True)
+        (extracts / f"data_app_{env['app_id']}").write_text("not a directory")
+
+        resp = env["client"].post(f"/api/data-apps/{env['slug']}/deploy", json={}, headers=_auth(env["owner_token"]))
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["tables"] == {
+            "status": "error",
+            "error": "internal_error",
+            "error_class": "NotADirectoryError",
+        }
+
     def test_external_repo_is_skipped(self, env, fake_runner):
         from src.repositories import data_apps_repo
 
@@ -784,12 +855,12 @@ class TestLifecycleTablesOnPostgres:
         assert not (source_dir / "data").exists()
         assert not (source_dir / "extract.duckdb").exists()
 
-    def test_delete_leaves_tables_and_records_them_in_the_audit_row(self, env, fake_runner):
+    def test_delete_keeps_the_tables_by_default(self, env, fake_runner, monkeypatch):
+        monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: True)
         client = env["client"]
+        columns = {"columns": [{"name": "q1", "type": "VARCHAR"}]}
         declare = client.put(
-            f"/api/data-apps/{env['slug']}/tables/answers",
-            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
-            headers=_auth(env["owner_token"]),
+            f"/api/data-apps/{env['slug']}/tables/answers", json=columns, headers=_auth(env["owner_token"])
         )
         assert declare.status_code == 201, declare.text
         view = declare.json()["view"]
@@ -797,16 +868,52 @@ class TestLifecycleTablesOnPostgres:
         resp = client.delete(f"/api/data-apps/{env['slug']}", headers=_auth(env["owner_token"]))
         assert resp.status_code == 204, resp.text
 
-        from src.repositories import data_app_tables_repo
+        from src.repositories import table_registry_repo
 
-        # Tables survive the app delete — an admin purges them separately.
-        assert data_app_tables_repo().get_by_app_table(env["app_id"], "answers") is not None
+        assert table_registry_repo().get(view) is not None
+
+    def test_delete_removes_the_tables_by_default_while_trash_is_off(self, env, fake_runner, monkeypatch):
+        monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: False)
+        client = env["client"]
+        columns = {"columns": [{"name": "q1", "type": "VARCHAR"}]}
+        declare = client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers", json=columns, headers=_auth(env["owner_token"])
+        )
+        assert declare.status_code == 201, declare.text
+        view = declare.json()["view"]
+
+        resp = client.delete(f"/api/data-apps/{env['slug']}", headers=_auth(env["owner_token"]))
+        assert resp.status_code == 204, resp.text
+
+        from src.repositories import table_registry_repo
+
+        assert table_registry_repo().get(view) is None
+
+    def test_delete_with_delete_tables_removes_them_so_the_slug_can_be_reused(self, env, fake_runner):
+        client = env["client"]
+        declare_url = f"/api/data-apps/{env['slug']}/tables/answers"
+        columns = {"columns": [{"name": "q1", "type": "VARCHAR"}]}
+        declare = client.put(declare_url, json=columns, headers=_auth(env["owner_token"]))
+        assert declare.status_code == 201, declare.text
+        view = declare.json()["view"]
+
+        resp = client.delete(f"/api/data-apps/{env['slug']}?delete_tables=true", headers=_auth(env["owner_token"]))
+        assert resp.status_code == 204, resp.text
+
+        from src.repositories import data_app_tables_repo, data_apps_repo, table_registry_repo
+
+        assert data_app_tables_repo().get_by_app_table(env["app_id"], "answers") is None
+        assert table_registry_repo().get(view) is None
+
+        data_apps_repo().create(slug=env["slug"], name="Survey", owner_user_id="owner1")
+        again = client.put(declare_url, json=columns, headers=_auth(env["owner_token"]))
+        assert again.status_code == 201, again.text
 
         from src.repositories import audit_repo
 
         rows, _ = audit_repo().query(action="data_app.delete", resource=f"data_app:{env['slug']}")
-        assert rows, "data_app.delete audit row missing"
-        assert rows[0]["params"]["tables_left_in_catalog"] == [view]
+        assert rows[0]["params"]["tables_deleted"] == [view]
+        assert rows[0]["params"]["tables_left_in_catalog"] == []
 
 
 class TestDeclareRobustness:
@@ -1092,6 +1199,50 @@ class TestDeleteRobustness:
         from src.data_apps.tables_service import TableLimits
 
         return TableLimits.from_config({})
+
+    def test_adding_a_package_member_waits_for_the_table_lock_a_delete_holds(self, env):
+        import threading
+
+        from src.data_apps import tables_service, tables_store
+        from src.repositories import data_packages_repo
+
+        app_row = self._app_row(env)
+        tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
+        )
+        decl = tables_service.get_table(app_row["id"], "answers")
+        source_dir = tables_service._source_dir(decl["source_name"])
+        pkg = data_packages_repo().create(
+            name="Survey", slug="survey", description=None, icon=None, color=None, created_by="admin1"
+        )
+
+        order = []
+        holding = threading.Event()
+        release = threading.Event()
+
+        def hold_table_lock():
+            with tables_store.table_lock(source_dir, decl["view_name"]):
+                holding.set()
+                release.wait(timeout=10)
+                order.append("release")
+
+        threading.Thread(target=hold_table_lock, daemon=True).start()
+        assert holding.wait(timeout=5)
+
+        started = threading.Event()
+
+        def add_member():
+            started.set()
+            with tables_service.table_membership_guard(decl["view_name"]):
+                data_packages_repo().add_table(pkg, decl["view_name"], added_by="admin1")
+                order.append("added")
+
+        worker = threading.Thread(target=add_member, daemon=True)
+        worker.start()
+        assert started.wait(timeout=5)
+        release.set()
+        worker.join(timeout=10)
+        assert order == ["release", "added"]
 
     def test_delete_waits_for_the_app_lock_like_declare_does(self, env):
         import threading
@@ -1410,15 +1561,15 @@ class TestRebuildDurability:
         calls: list[tuple[str, bool]] = []
         script = list(outcomes)
 
-        def fake(source, *, full_on_ducklake=False):
+        def fake(source, *, full=False):
             ok = script.pop(0) if script else True
-            calls.append((source, full_on_ducklake))
+            calls.append((source, full))
             return ok
 
         monkeypatch.setattr(tables_service, "_best_effort_rebuild", fake)
         return calls
 
-    def test_a_failed_rebuild_on_creation_is_reported_and_retried_by_an_unchanged_redeclare(self, env, monkeypatch):
+    def test_a_failed_owed_rebuild_stays_pending_and_an_unchanged_redeclare_queues_it_again(self, env, monkeypatch):
         from src.data_apps import tables, tables_service
 
         app_row = self._app_row(env)
@@ -1428,29 +1579,25 @@ class TestRebuildDurability:
         first = tables_service.declare_table(
             app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
         )
-        assert first["created"] is True
-        assert first["rebuild"] == "pending", "the table exists but its master view does not — say so"
+        assert first["created"] is True and first["rebuild"] == "pending"
+        env["run_owed_rebuilds"]()
         assert tables_service.pending_rebuild_sources() == [source]
+        assert tables_service.get_table(app_row["id"], "answers")["rebuild"] == "pending"
 
-        # The identical re-declare used to be a pure no-op; it is the natural
-        # retry for the owed rebuild.
         second = tables_service.declare_table(
             app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
         )
         assert second["created"] is False and second["columns_added"] == []
-        assert second["rebuild"] == "ok"
+        assert second["rebuild"] == "pending"
+        env["run_owed_rebuilds"]()
         assert [c[0] for c in calls] == [source, source]
         assert tables_service.pending_rebuild_sources() == []
 
-    def test_the_rest_response_carries_the_rebuild_state(self, env, monkeypatch):
-        self._flaky_rebuild(monkeypatch, [False])
-        resp = env["client"].put(
-            f"/api/data-apps/{env['slug']}/tables/answers",
-            json={"columns": self._COLS},
-            headers=_auth(env["owner_token"]),
+        third = tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
         )
-        assert resp.status_code == 201, resp.text
-        assert resp.json()["rebuild"] == "pending"
+        assert third["rebuild"] == "ok"
+        assert env["run_owed_rebuilds"]() == 0
 
     def test_a_failed_delete_rebuild_is_pending_and_the_sweep_recovers_it(self, env, monkeypatch):
         from src.data_apps import tables, tables_service
@@ -1461,17 +1608,17 @@ class TestRebuildDurability:
         tables_service.declare_table(
             app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
         )
+        env["run_owed_rebuilds"]()
 
         calls = self._flaky_rebuild(monkeypatch, [False])
         result = tables_service.delete_table(app_row["id"], "answers", actor_id="owner1")
         assert result["rebuild"] == "pending"
-        assert calls == [(source, True)], "a delete asks for the full rebuild (DuckLake stale-view semantics)"
+        env["run_owed_rebuilds"]()
+        assert calls == [(source, True)], "a delete asks for the full rebuild"
         assert tables_service.pending_rebuild_sources() == [source]
         rows, _ = audit_repo().query(action="data_app.table_delete", resource=f"data_app:{env['slug']}")
         assert rows and rows[0]["params"]["rebuild"] == "pending", "the audit row must not read as a clean success"
 
-        # Nothing to compact (the table is gone) — the sweep still runs the
-        # owed rebuild and clears the marker.
         resp = env["client"].post("/api/data-apps/compact-tables", headers=_auth(env["admin_token"]))
         assert resp.status_code == 200, resp.text
         body = resp.json()
@@ -1486,7 +1633,7 @@ class TestRebuildDurability:
 
         app_row = self._app_row(env)
         source = tables.source_name_for(app_row["id"])
-        tables_service._mark_rebuild_pending(source)
+        tables_service._stamp_rebuild_owed(source)
 
         class _Boom:
             def rebuild(self):
@@ -1498,6 +1645,93 @@ class TestRebuildDurability:
         body = resp.json()
         assert body["rebuilt"] is False
         assert body["rebuild_pending"] == [source], "still owed — kept for the next pass"
+
+
+class TestDeclareDoesNotWaitForARebuild:
+    @staticmethod
+    def _rebuild_lock_held():
+        import threading
+
+        from src.orchestrator import rebuild_mutex
+
+        held, release = threading.Event(), threading.Event()
+
+        def hold():
+            with rebuild_mutex():
+                held.set()
+                release.wait(timeout=60)
+
+        thread = threading.Thread(target=hold, daemon=True)
+        thread.start()
+        assert held.wait(timeout=10)
+        return release, thread
+
+    @staticmethod
+    def _declare_in_thread(env, table: str, results: dict):
+        import threading
+
+        def call():
+            results[table] = env["client"].put(
+                f"/api/data-apps/{env['slug']}/tables/{table}",
+                json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+                headers=_auth(env["owner_token"]),
+            )
+
+        thread = threading.Thread(target=call, daemon=True)
+        thread.start()
+        return thread
+
+    def test_declares_return_while_a_rebuild_holds_the_lock(self, env):
+        release, holder = self._rebuild_lock_held()
+        results: dict = {}
+        try:
+            threads = [self._declare_in_thread(env, t, results) for t in ("answers", "scores")]
+            for thread in threads:
+                thread.join(timeout=20)
+            assert not any(t.is_alive() for t in threads), "a declaration waited for the rebuild lock"
+        finally:
+            release.set()
+            holder.join(timeout=10)
+        for table in ("answers", "scores"):
+            assert results[table].status_code == 201, results[table].text
+            assert results[table].json()["rebuild"] == "pending"
+
+    def test_an_owed_rebuild_is_queued_durably_and_lands_when_a_worker_runs_it(self, env):
+        from src.data_apps import tables, tables_service
+        from src.repositories import jobs_repo
+
+        resp = env["client"].put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        assert resp.status_code == 201, resp.text
+        view = resp.json()["view"]
+        source = tables.source_name_for(env["app_id"])
+
+        queued = jobs_repo().list(status="queued", kind=tables_service.REBUILD_JOB_KIND)
+        assert [j["payload_json"]["source"] for j in queued] == [source]
+        assert tables_service.pending_rebuild_sources() == [source]
+        shown = (
+            env["client"].get(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["owner_token"])).json()
+        )
+        assert shown["rebuild"] == "pending"
+        appended = env["client"].post(
+            f"/api/data-apps/{env['slug']}/tables/answers/rows",
+            json={"rows": [{"q1": "before-the-view"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        assert appended.status_code == 200, appended.text
+
+        assert env["run_owed_rebuilds"]() == 1
+        assert tables_service.pending_rebuild_sources() == []
+        q = env["client"].post("/api/query", json={"sql": f"SELECT q1 FROM {view}"}, headers=_auth(env["admin_token"]))
+        assert q.status_code == 200, q.text
+        assert q.json()["rows"] == [["before-the-view"]]
+        shown = (
+            env["client"].get(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["owner_token"])).json()
+        )
+        assert shown["rebuild"] == "ok"
 
 
 class TestRecoveredCompactionStats:
@@ -1667,6 +1901,28 @@ class TestAppendRetrySafety:
 
         rows, _ = audit_repo().query(action="data_app.table_rows_append", resource=f"data_app:{env['slug']}")
         assert sorted(r["params"]["replayed"] for r in rows) == [False, False, True]
+
+    def test_the_same_idempotency_key_with_another_payload_conflicts(self, env):
+        client = env["client"]
+        url = f"/api/data-apps/{env['slug']}/tables/answers/rows"
+        client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        first = client.post(
+            url, json={"rows": [{"q1": "alice"}], "idempotency_key": "form-1"}, headers=_auth(env["owner_token"])
+        )
+        assert first.status_code == 200, first.text
+        conflict = client.post(
+            url, json={"rows": [{"q1": "bob"}], "idempotency_key": "form-1"}, headers=_auth(env["owner_token"])
+        )
+        assert conflict.status_code == 409
+        assert conflict.json()["detail"] == {"error": "idempotency_key_conflict"}
+        replay = client.post(
+            url, json={"rows": [{"q1": "alice"}], "idempotency_key": "form-1"}, headers=_auth(env["owner_token"])
+        )
+        assert replay.status_code == 200 and replay.json()["replayed"] is True
 
     def test_an_invalid_idempotency_key_is_the_typed_422(self, env):
         self._declared(env)

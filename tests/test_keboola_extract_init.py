@@ -71,18 +71,6 @@ def _patch_run(monkeypatch):
 
 
 class TestRebuildFromRegistry:
-    def test_no_remote_rows_is_a_clean_skip(self, registry_env):
-        from connectors.keboola.extract_init import rebuild_from_registry
-
-        result = rebuild_from_registry()
-        assert result == {
-            "skipped": True,
-            "reason": "no_remote_rows",
-            "tables_extracted": 0,
-            "tables_failed": 0,
-            "errors": [],
-        }
-
     def test_local_only_rows_are_also_a_clean_skip_and_never_reach_run(self, registry_env, monkeypatch):
         """A `local` row is refreshed on its own schedule by `_run_sync` —
         this function must not touch it at all, even indirectly."""

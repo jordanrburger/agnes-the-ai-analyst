@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { shownToastTexts } from '../../test-toasts'
 
 // The pilot renders at its real route so the recomposed page — hooks plus one
 // <IndexPage> — is exercised exactly as production mounts it (see
@@ -83,6 +84,8 @@ const detailOf = (d: (typeof DIGESTS)[number]) => ({ ...d, instructions: `how to
 // `unwrap` and the component's `.then` before we assert nothing moved.
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
 
+const editDialog = (name = 'Edit digest') => screen.queryByRole('dialog', { name })
+
 function rowOf(title: string) {
   return screen.getByText(title).closest('tr') as HTMLElement
 }
@@ -119,12 +122,14 @@ function mount(overrides: Record<string, Handler> = {}) {
 }
 
 describe('KnowledgeDigestsPage', () => {
-  it('renders one row per digest with the legacy status pills', async () => {
+  it('renders one row per digest with status marks', async () => {
     mount()
     await screen.findByText('Architecture')
-    expect(screen.getByText('Fresh')).toHaveClass('status-pill', 'status-fresh')
-    expect(screen.getByText('Stale')).toHaveAttribute('title', 'source changed')
-    expect(screen.getByText('Pending')).toHaveClass('status-pending')
+    expect(screen.getByText('Fresh', { selector: '.status-mark__label' })).toBeInTheDocument()
+    expect(
+      screen.getByText('Stale', { selector: '.status-mark__label' }).closest('[title]'),
+    ).toHaveAttribute('title', 'source changed')
+    expect(screen.getByText('Pending', { selector: '.status-mark__label' })).toBeInTheDocument()
     expect(screen.queryByText('Loading digests…')).toBeNull()
     expect(screen.getAllByText('never')).toHaveLength(2)
   })
@@ -168,14 +173,6 @@ describe('KnowledgeDigestsPage', () => {
     expect(screen.queryByText('Loading digests…')).toBeNull()
   })
 
-  it('fills the source-collections select from /api/collections', async () => {
-    mount()
-    await screen.findByText('Architecture')
-    const select = screen.getByLabelText('Source collections')
-    await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(2))
-    expect(within(select).getByRole('option', { name: 'Runbooks' })).toHaveValue('c2')
-  })
-
   it('shows the no-match row when the filter excludes everything', async () => {
     mount()
     await screen.findByText('Architecture')
@@ -187,12 +184,41 @@ describe('KnowledgeDigestsPage', () => {
     expect(screen.queryByText('No maintained digests yet')).toBeNull()
   })
 
-  it('refuses to save without a title, in the legacy validation order', async () => {
+  it('refuses empty fields and a slug the server would reject, sending nothing', async () => {
     mount()
     await screen.findByText('Architecture')
     await userEvent.click(screen.getByRole('button', { name: '+ New digest' }))
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(await screen.findByText('Title is required')).toHaveClass('toast', 'error')
+    await userEvent.type(screen.getByLabelText('Title'), 'Architecture')
+    await userEvent.type(screen.getByLabelText('Slug'), 'Bad Slug')
+    await userEvent.type(screen.getByLabelText('Standing instructions'), 'Keep it current')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(editDialog('New digest')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
+  it('shows a failed save inside the form, not as a toast', async () => {
+    mount({ 'POST /api/admin/knowledge-digests': () => json({ detail: 'slug_exists' }, 409) })
+    await screen.findByText('Architecture')
+    await userEvent.click(screen.getByRole('button', { name: '+ New digest' }))
+    await userEvent.type(screen.getByLabelText('Title'), 'Architecture')
+    await userEvent.type(screen.getByLabelText('Slug'), 'arch')
+    await userEvent.type(screen.getByLabelText('Standing instructions'), 'Keep it current')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const dialog = editDialog('New digest') as HTMLElement
+    expect(await within(dialog).findByText(/Save failed: .*slug_exists/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Title')).toHaveValue('Architecture')
+    expect(shownToastTexts().some((t) => t.startsWith('Save failed'))).toBe(false)
+  })
+
+  it('closes on Cancel without saving', async () => {
+    mount()
+    await screen.findByText('Architecture')
+    await userEvent.click(screen.getByRole('button', { name: '+ New digest' }))
+    await userEvent.type(screen.getByLabelText('Title'), 'Architecture')
+    const dialog = editDialog('New digest') as HTMLElement
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(editDialog('New digest')).toBeNull())
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
   })
 
@@ -218,6 +244,9 @@ describe('KnowledgeDigestsPage', () => {
     await userEvent.type(screen.getByLabelText('Title'), 'Architecture')
     await userEvent.type(screen.getByLabelText('Slug'), 'arch')
     await userEvent.type(screen.getByLabelText('Standing instructions'), 'Keep it current')
+    await userEvent.click(screen.getByLabelText('Source collections'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Docs' }))
+    await userEvent.keyboard('{Escape}')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await screen.findByText('Digest created')
     const post = calls.find((c) => c.method === 'POST')
@@ -225,7 +254,7 @@ describe('KnowledgeDigestsPage', () => {
       slug: 'arch',
       title: 'Architecture',
       instructions: 'Keep it current',
-      source_corpus_ids: [],
+      source_corpus_ids: ['c1'],
     })
     expect(post?.headers.get('X-CSRF-Token')).toBe('csrf-test')
   })
@@ -322,20 +351,20 @@ describe('KnowledgeDigestsPage', () => {
         }),
     })
     await screen.findByText('Operations')
-    const confirm = screen.getByRole('dialog', { name: 'Delete digest?' })
+    const confirm = () => screen.getByRole('dialog', { name: 'Delete digest?' })
     await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Delete' }))
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+    await userEvent.click(within(confirm()).getByRole('button', { name: 'Delete' }))
     await waitFor(() =>
-      expect(within(confirm).getByRole('button', { name: 'Delete' })).toBeDisabled(),
+      expect(within(confirm()).getByRole('button', { name: 'Delete' })).toBeDisabled(),
     )
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(within(confirm()).getByRole('button', { name: 'Cancel' }))
     await userEvent.click(within(rowOf('Security')).getByRole('button', { name: 'Delete' }))
     expect(screen.getByText(/Remove "Security"/)).toBeInTheDocument()
 
     finishFirst?.(new Response(null, { status: 204 }))
     await screen.findByText('Digest deleted')
 
-    expect(confirm).toHaveClass('is-open')
+    expect(confirm()).toBeInTheDocument()
     expect(screen.getByText(/Remove "Security"/)).toBeInTheDocument()
   })
 
@@ -348,17 +377,17 @@ describe('KnowledgeDigestsPage', () => {
         }),
     })
     await screen.findByText('Operations')
-    const confirm = screen.getByRole('dialog', { name: 'Delete digest?' })
+    const confirm = () => screen.getByRole('dialog', { name: 'Delete digest?' })
     await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Delete' }))
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+    await userEvent.click(within(confirm()).getByRole('button', { name: 'Delete' }))
     await waitFor(() =>
-      expect(within(confirm).getByRole('button', { name: 'Delete' })).toBeDisabled(),
+      expect(within(confirm()).getByRole('button', { name: 'Delete' })).toBeDisabled(),
     )
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(within(confirm()).getByRole('button', { name: 'Cancel' }))
     await userEvent.click(within(rowOf('Security')).getByRole('button', { name: 'Delete' }))
 
     // The request still running is Operations'; it says nothing about Security.
-    expect(within(confirm).getByRole('button', { name: 'Delete' })).toBeEnabled()
+    expect(within(confirm()).getByRole('button', { name: 'Delete' })).toBeEnabled()
     finishFirst?.(new Response(null, { status: 204 }))
     await screen.findByText('Digest deleted')
   })
@@ -375,7 +404,7 @@ describe('KnowledgeDigestsPage', () => {
     })
     await screen.findByText('Architecture')
     await userEvent.click(screen.getByRole('button', { name: '+ New digest' }))
-    const edit = document.getElementById('edit-modal') as HTMLElement
+    const edit = editDialog('New digest') as HTMLElement
     await userEvent.type(screen.getByLabelText('Title'), 'Architecture')
     await userEvent.type(screen.getByLabelText('Slug'), 'arch')
     await userEvent.type(screen.getByLabelText('Standing instructions'), 'Keep it current')
@@ -406,9 +435,9 @@ describe('KnowledgeDigestsPage', () => {
         }),
     })
     await screen.findByText('Operations')
-    const edit = document.getElementById('edit-modal') as HTMLElement
     await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Edit' }))
     await screen.findByDisplayValue('how to keep ops')
+    const edit = editDialog() as HTMLElement
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled())
 
@@ -418,7 +447,7 @@ describe('KnowledgeDigestsPage', () => {
     // last would win.
     await userEvent.click(within(edit).getByRole('button', { name: 'Cancel' }))
     await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Edit' }))
-    await waitFor(() => expect(edit.className).toContain('is-open'))
+    await screen.findByRole('dialog', { name: 'Edit digest' })
 
     const save = screen.getByRole('button', { name: 'Save' })
     expect(save).toBeDisabled()
@@ -429,25 +458,24 @@ describe('KnowledgeDigestsPage', () => {
     await screen.findByText('Digest updated')
   })
 
-  it('closes a modal on a backdrop click but not on a click inside the card', async () => {
+  it('closes the edit form on Escape but not on a click inside it', async () => {
     mount()
     await screen.findByText('Architecture')
-    const edit = document.getElementById('edit-modal') as HTMLElement
-    const confirm = screen.getByRole('dialog', { name: 'Delete digest?' })
-
     await userEvent.click(screen.getByRole('button', { name: '+ New digest' }))
-    expect(edit).toHaveClass('is-open')
-    await userEvent.click(edit.querySelector('.modal-card') as HTMLElement)
-    expect(edit).toHaveClass('is-open')
-    await userEvent.click(edit)
-    expect(edit).not.toHaveClass('is-open')
+    await userEvent.click(screen.getByLabelText('Title'))
+    expect(editDialog('New digest')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(editDialog('New digest')).toBeNull())
+  })
 
+  it('closes the delete confirmation on Escape but not on a click inside it', async () => {
+    mount()
+    await screen.findByText('Architecture')
     await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Delete' }))
-    expect(confirm).toHaveClass('is-open')
-    await userEvent.click(confirm.querySelector('.modal-card') as HTMLElement)
-    expect(confirm).toHaveClass('is-open')
-    await userEvent.click(confirm)
-    expect(confirm).not.toHaveClass('is-open')
+    await userEvent.click(screen.getByText(/Remove "Operations"/))
+    expect(screen.getByRole('dialog', { name: 'Delete digest?' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete digest?' })).toBeNull())
   })
 
   it('keeps a newer form open when an earlier save finishes', async () => {
@@ -461,12 +489,11 @@ describe('KnowledgeDigestsPage', () => {
         }),
     })
     await screen.findByText('Architecture')
-    const edit = document.getElementById('edit-modal') as HTMLElement
 
     await userEvent.click(within(rowOf('Architecture')).getByRole('button', { name: 'Edit' }))
     await waitFor(() => expect(screen.getByLabelText('Title')).toHaveValue('Architecture'))
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await userEvent.click(within(edit).getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
     await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Edit' }))
     await waitFor(() => expect(screen.getByLabelText('Title')).toHaveValue('Operations'))
@@ -475,7 +502,7 @@ describe('KnowledgeDigestsPage', () => {
     finishArchitecture?.(json(detailOf(ARCHITECTURE)))
     await screen.findByText('Digest updated')
 
-    expect(edit).toHaveClass('is-open')
+    expect(editDialog()).toBeInTheDocument()
     expect(screen.getByLabelText('Title')).toHaveValue('Operations rewritten')
   })
 
@@ -489,18 +516,17 @@ describe('KnowledgeDigestsPage', () => {
         }),
     })
     await screen.findByText('Architecture')
-    const edit = document.getElementById('edit-modal') as HTMLElement
 
     await userEvent.click(within(rowOf('Architecture')).getByRole('button', { name: 'Edit' }))
     await waitFor(() => expect(screen.getByLabelText('Title')).toHaveValue('Architecture'))
-    await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Edit' }))
-    await userEvent.click(within(edit).getByRole('button', { name: 'Cancel' }))
-    expect(edit).not.toHaveClass('is-open')
+    fireEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Edit', hidden: true }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(editDialog()).toBeNull())
 
     replyForOperations?.(json(detailOf(OPERATIONS)))
     await settle()
 
-    expect(edit).not.toHaveClass('is-open')
+    expect(editDialog()).toBeNull()
   })
 
   it('shows the legacy failure text when the list request fails', async () => {

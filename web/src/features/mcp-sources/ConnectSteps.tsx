@@ -1,3 +1,5 @@
+import { AppLink } from '../../patterns/AppLink'
+import { hostedIn } from '../../patterns/leaveGuard'
 import {
   Alert,
   Badge,
@@ -19,6 +21,8 @@ import type {
   OAuthClientConfigRequest,
   OAuthDiscoveryDetail,
 } from './types'
+
+hostedIn('SidePanel')
 
 const STACK = 'tw:flex tw:flex-col tw:gap-3'
 const NOTE = { color: 'var(--ds-text-secondary)', fontSize: 13, margin: 0 } as const
@@ -70,10 +74,10 @@ export function StepError({
         role="alert"
         actions={
           link ? (
-            <Button asChild variant="outline" size="small">
-              <a href={link.href} target="_blank" rel="noopener noreferrer">
+            <Button asChild variant="secondary" size="small">
+              <AppLink href={link.href} external>
                 {link.label}
-              </a>
+              </AppLink>
             </Button>
           ) : undefined
         }
@@ -112,9 +116,9 @@ export function ConnectForm({ entry, brand, onSubmit }: ConnectFormProps) {
       <StepHeading entry={entry} />
       <p style={NOTE}>
         {hostOf(entry.endpoint)} ·{' '}
-        <a href={entry.docs_url} target="_blank" rel="noopener noreferrer">
+        <AppLink href={entry.docs_url} external>
           {entry.name} docs
-        </a>
+        </AppLink>
       </p>
       {entry.auth_type === 'none' && (
         <p style={NOTE}>
@@ -219,7 +223,7 @@ export function ToolCuration({ tools, selected, onChange }: ToolCurationProps) {
             >
               <span className="tw:flex tw:items-center tw:gap-2" style={{ flexWrap: 'wrap' }}>
                 {tool.name}
-                {!tool.readOnly && <Badge color="amber">writes</Badge>}
+                {!tool.readOnly && <Badge color="amber-inverse">writes</Badge>}
               </span>
             </Checkbox>
           </li>
@@ -262,10 +266,10 @@ export function GrantStep({
         state="empty"
         message="No groups exist yet. Create one on the Access page, then give it access from this source's page."
         action={
-          <Button asChild variant="outline" size="small">
-            <a href="/admin/access" target="_blank" rel="noopener noreferrer">
+          <Button asChild variant="secondary" size="small">
+            <AppLink href="/admin/access" external>
               Open Access
-            </a>
+            </AppLink>
           </Button>
         }
       />
@@ -305,17 +309,36 @@ export function ResultStep({ entry, lines }: { entry: CatalogEntry; lines: strin
   )
 }
 
-export function OAuthDone({ entry }: { entry: CatalogEntry }) {
+export interface OAuthDoneProps {
+  entry: CatalogEntry
+  signInRedirectUri: string | null
+}
+
+export function OAuthDone({ entry, signInRedirectUri }: OAuthDoneProps) {
   return (
     <div className={STACK}>
       <StepHeading entry={entry}>
         {`${entry.name} is set up. Nobody has signed in yet, so no tools are available.`}
       </StepHeading>
+      {signInRedirectUri && (
+        <Alert variant="warning">
+          <div className={STACK}>
+            <span>
+              {`People sign in to ${entry.name} with this instance's Google sign-in app. Before anyone connects, add this URL to that app's authorized redirect URIs in Google Cloud, and enable the ${entry.name} MCP API in the same project.`}{' '}
+              <AppLink href={entry.docs_url} external>
+                {entry.name} docs
+              </AppLink>
+            </span>
+            <CopyValue label="Redirect URL to add" value={signInRedirectUri} />
+          </div>
+        </Alert>
+      )}
       <p style={NOTE}>
         An OAuth token belongs to a person, and a server's tools can only be read with one. Connect
         your own account now to pick which tools are on and who can use them right away, or leave it
-        for later: anyone can connect from <a href="/me/connections">My Connections</a>, and you
-        finish tool selection and access from this source's page once someone has.
+        for later: anyone can connect from{' '}
+        <AppLink href="/settings/connections">Settings › Connections</AppLink>, and you finish tool
+        selection and access from this source's page once someone has.
       </p>
     </div>
   )
@@ -333,7 +356,7 @@ export function OAuthManual({ entry, detail, onSave }: OAuthManualProps) {
   const [authz, setAuthz] = useState(detail.authorizationEndpoint)
   const [tokenUrl, setTokenUrl] = useState(detail.tokenEndpoint)
   const [issuer, setIssuer] = useState(detail.issuer)
-  const [scopes, setScopes] = useState('')
+  const [scopes, setScopes] = useState(detail.scopes)
   const found = detail.authorizationEndpoint !== ''
 
   return (
@@ -355,17 +378,12 @@ export function OAuthManual({ entry, detail, onSave }: OAuthManualProps) {
     >
       <p style={NOTE}>
         {`${entry.name} doesn't let apps register themselves (${detail.message}). Create an app in ${entry.name} yourself, then paste its client details here.`}{' '}
-        <a href={entry.docs_url} target="_blank" rel="noopener noreferrer">
+        <AppLink href={entry.docs_url} external>
           {entry.name} docs
-        </a>
+        </AppLink>
       </p>
       {detail.redirectUri && (
-        <CopyValue
-          id="oauth-redirect-url"
-          label="Redirect URL to give the app"
-          value={detail.redirectUri}
-          failedLabel="Copy failed, select the URL and copy it"
-        />
+        <CopyValue label="Redirect URL to give the app" value={detail.redirectUri} />
       )}
       {found && (
         <p style={NOTE}>The authorization and token endpoints were found and are filled in.</p>

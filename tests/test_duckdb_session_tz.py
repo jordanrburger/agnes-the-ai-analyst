@@ -122,7 +122,6 @@ def test_no_bare_duckdb_connect_in_production_code():
         "tests/db_pg/test_data_migration.py",
         "tests/db_pg/test_data_packages_contract.py",
         "tests/db_pg/test_authoring_suggestions_contract.py",
-        "tests/db_pg/test_memory_mining_consent_contract.py",
         "tests/db_pg/test_db_state_e2e.py",
         "tests/db_pg/test_db_state_migrator.py",
         "tests/db_pg/test_memory_domain_suggestions_contract.py",
@@ -158,6 +157,7 @@ def test_no_bare_duckdb_connect_in_production_code():
         "tests/db_pg/test_data_apps_contract.py",
         # v103 agent-registry contract — fixture isolation, intentional bare connect.
         "tests/db_pg/test_agents_contract.py",
+        "src/artifacts/fetch_sql_child.py",
     )
 
     pat = re.compile(r"duckdb\.connect\(")
@@ -174,6 +174,7 @@ def test_no_bare_duckdb_connect_in_production_code():
                 "grep",
                 "-rn",
                 "--include=*.py",
+                "--exclude-dir=_builtin_marketplace",
                 "duckdb.connect(",
                 str(root),
             ],

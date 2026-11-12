@@ -7,6 +7,7 @@ import {
   type McpSourcesApi,
 } from './api'
 import { alternativeName, catalogSourceName } from './catalog'
+import { mcpDisplayNamesOn } from './displayName'
 import * as copy from './connectCopy'
 import {
   isAbandonable,
@@ -108,6 +109,7 @@ async function createSource(
   try {
     return await fx.client.create({
       name,
+      ...(mcpDisplayNamesOn() && entry.name.trim() ? { display_name: entry.name.trim() } : {}),
       transport: entry.transport,
       url: entry.endpoint,
       enabled: true,
@@ -158,8 +160,10 @@ export async function submit(fx: ConnectEffects, state: ConnectState, token: str
     }
 
     if (entry.auth_type === 'oauth') {
+      let signInRedirectUri: string | null = null
       try {
-        await fx.client.registerOAuthClient(id)
+        const client = await fx.client.registerOAuthClient(id)
+        if (client.google_sign_in_client) signInRedirectUri = client.redirect_uri ?? null
       } catch (e) {
         if (stale()) return
         const detail = oauthDiscoveryDetail(e)
@@ -176,7 +180,7 @@ export async function submit(fx: ConnectEffects, state: ConnectState, token: str
         return
       }
       if (stale()) return
-      fx.dispatch({ type: 'oauth-done', entry })
+      fx.dispatch({ type: 'oauth-done', entry, signInRedirectUri })
       await fx.onChanged()
       return
     }
@@ -346,7 +350,7 @@ export async function saveManualClient(
   try {
     await fx.client.setOAuthClient(id, body)
     if (stale()) return
-    fx.dispatch({ type: 'oauth-done', entry })
+    fx.dispatch({ type: 'oauth-done', entry, signInRedirectUri: null })
     await fx.onChanged()
   } catch (e) {
     if (!stale()) fx.dispatch({ type: 'fail', message: errorMessage(e, copy.MANUAL_CLIENT_FAILED) })

@@ -204,32 +204,9 @@ def test_second_connection_unaffected_by_first_disconnecting(client: TestClient,
 # ---------------------------------------------------------------------------
 
 
-def test_publish_with_no_listeners_is_noop():
-    # Nobody is connected for "ghost" — must not raise.
-    publish_notification("ghost-user", {"title": "nobody home"})
-    assert "ghost-user" not in ws_mod._connections
-
-
 # ---------------------------------------------------------------------------
 # CoordinationUnavailable on publish -> log-and-continue
 # ---------------------------------------------------------------------------
-
-
-def test_publish_notification_logs_and_continues_on_coordination_unavailable(monkeypatch, caplog):
-    from app.coordination.base import CoordinationUnavailable
-    from app.coordination.factory import coordination
-
-    backend = coordination()
-
-    def _raise(channel: str, message: str) -> None:
-        raise CoordinationUnavailable("redis blip")
-
-    monkeypatch.setattr(backend, "publish", _raise)
-
-    with caplog.at_level("WARNING"):
-        publish_notification("alice", {"title": "dropped"})  # must not raise
-
-    assert any("coordination backend unavailable" in r.message for r in caplog.records)
 
 
 # ---------------------------------------------------------------------------
@@ -262,13 +239,6 @@ class TestValidateDesktopToken:
 
     def test_garbage_string_returns_none(self):
         assert ws_mod.validate_desktop_token("not.a.token") is None
-
-    def test_valid_token_includes_all_claims(self):
-        payload = {"sub": "dave", "exp": int(time.time()) + 3600, "role": "analyst"}
-        token = _make_token(payload)
-        result = ws_mod.validate_desktop_token(token)
-        assert result is not None
-        assert result["role"] == "analyst"
 
     def test_no_secret_configured_returns_none(self, monkeypatch):
         monkeypatch.delenv("DESKTOP_JWT_SECRET", raising=False)

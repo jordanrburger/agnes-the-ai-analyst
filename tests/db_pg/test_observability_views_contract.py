@@ -11,33 +11,20 @@ Routing through the factory + this contract make that drift impossible.
 from __future__ import annotations
 
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._system_db import migrated_system_db
 
 
 def _make_duckdb_repo(tmp_path):
     # Route through `_open_duckdb` (not bare `duckdb.connect`) so the session
     # timezone is pinned to UTC — `tests/test_duckdb_session_tz.py` guards it.
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.observability_views import ObservabilityViewsRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return {"views": ObservabilityViewsRepository(conn), "conn": conn, "backend": "duckdb"}
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from pathlib import Path
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -50,13 +37,14 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"], ids=["duck", "pg"])
-def repos(request, tmp_path, pg_engine, monkeypatch):
+def repos(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         bundle = _make_duckdb_repo(tmp_path)
         yield bundle
         bundle["conn"].close()
     else:
-        bundle = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        bundle = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield bundle
 
 

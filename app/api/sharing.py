@@ -24,17 +24,6 @@ the app's SLUG — grants on that type are slug-keyed, see
 Skills are excluded on purpose — an approved store entity is already visible
 to every authenticated user, so a grant row on one would be read by nothing.
 
-``artifact`` is the one type with a second, finer-grained axis on top of
-the ordinary read grant: ``levels`` (group_id -> ``contribute``|``manage``
-— the Commenter and Editor roles; the role names are accepted as aliases —
-spec §7, ``app/artifacts/access.py::LEVEL_ORDER``). It rides the same
-PUT/GET pair — ``levels`` is accepted and returned only for
-``resource_type == "artifact"``; every other type ignores it. Applying it
-writes ``artifact_grants`` (``artifacts_repo().set_grant`` /
-``.remove_grant``), a fully independent table from ``resource_grants``, and
-is audited as ``artifact.share.update`` instead of the generic
-``sharing.state_update`` the fallback middleware would otherwise write.
-
 Track C6 — agent-sharing approval queue: when a non-admin actor shares an
 ``agent`` with a NEW group, the grant is not written immediately. It is
 queued in ``share_requests`` for an admin to approve/reject
@@ -53,31 +42,56 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.engine import Connection
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import is_user_admin
+from app.auth.critical_actions import SHARE_WITH_EVERYONE, require_person_ok
 from app.auth.dependencies import get_current_user
+from app.auth.super_admin import user_reaches_private_content
 from app.services.journey import mark_journey
 from app.services.library_sharing import (
     SHAREABLE_TYPES,
+    admin_added_group_ids,
+    approval_gated,
+    artifact_audience,
+    collection_levels,
     current_share_group_ids,
     is_shareable,
+    mark_declines_seen,
     pending_share_group_ids,
     resolve_owner,
+    set_collection_levels,
     set_shares,
     share_targets,
     shareable_group_ids,
+    unseen_declines,
     visibility_for,
 )
+from src.artifacts.access_ends import (
+    EVERYONE,
+    GROUP,
+    USER,
+    EndsOutcome,
+    Presence,
+    apply_ends,
+    end_without_access,
+    parse_access_end,
+)
+from src.artifacts.errors import ArtifactError
+from src.artifacts.events import enqueue_sequencer, record_share_events
+from src.artifacts.follows import follow_recipients
 from src.artifacts.grants import GrantDiff
 from src.artifacts.share_notify import notify_new_grantees
 from src.audit_helpers import log_safe
 from src.grant_scopes import EVERYONE_TARGET_ID
+from src.product_events import emit as product_events
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +145,39 @@ def _normalize_artifact_levels(levels: dict[str, str]) -> tuple[dict[str, str], 
         else:
             finer[group_id] = level
     return finer, read_groups
+
+
+def _normalize_collection_levels(levels: dict[str, str]) -> dict[str, str]:
+    from src.grant_access_levels import EDIT, parse
+
+    parsed: dict[str, str] = {}
+    for group_id, raw in levels.items():
+        level = parse(raw)
+        if level is None:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "invalid_level", "level": raw, "allowed": ["read", "edit", "reader", "editor"]},
+            )
+        if level == EDIT and group_id == EVERYONE_TARGET_ID:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "invalid_level", "level": raw, "group_id": group_id, "allowed": ["read", "reader"]},
+            )
+        parsed[group_id] = level
+    if EDIT in parsed.values():
+        from src.repositories import RequiresPostgresBackend, use_pg
+
+        if not use_pg():
+            raise RequiresPostgresBackend("resource_grants.access_level")
+    return parsed
+
+
+def _share_levels(resource_type: str, resource_id: str) -> dict[str, str] | None:
+    if resource_type == "artifact":
+        return _artifact_levels(resource_id)
+    if resource_type == "collection":
+        return collection_levels(resource_id)
+    return None
 
 
 def _artifact_levels(resource_id: str, *, conn: Any = None) -> dict[str, str]:
@@ -197,8 +244,24 @@ def _apply_artifact_levels(
     return _artifact_levels(resource_id, **tx)
 
 
+def _end_http(exc: ArtifactError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=exc.as_dict())
+
+
+def _parse_end(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        return parse_access_end(value)
+    except ArtifactError as exc:
+        raise _end_http(exc) from exc
+
+
 def _resolve_share_users(
-    users: list[ShareUser], owner_id: str | None, stored: dict[str, str] | None = None
+    users: list[ShareUser],
+    owner_id: str | None,
+    stored: dict[str, str] | None = None,
+    ends: dict[str, datetime | None] | None = None,
 ) -> dict[str, str]:
     """``users`` (email + level) -> ``{user_id: stored level}``.
 
@@ -234,6 +297,8 @@ def _resolve_share_users(
                     "allowed": [*_ARTIFACT_SHARE_LEVELS, *_ARTIFACT_ROLE_NAMES],
                 },
             )
+        wants_end = "ends_at" in entry.model_fields_set
+        end = _parse_end(entry.ends_at) if wants_end else None
         email = (entry.email or "").strip()
         row = users_repo().get_by_email_ci(email) if email else None
         if row is None or (row.get("kind") or HUMAN_KIND) != HUMAN_KIND:
@@ -241,6 +306,19 @@ def _resolve_share_users(
         user_id = str(row["id"])
         if row.get("active") is False and not (user_id in stored and at_least(stored[user_id], level)):
             raise HTTPException(status_code=422, detail={"error": "unknown_user", "email": email})
+        if wants_end and ends is not None:
+            if owner_id is not None and user_id == str(owner_id):
+                raise _end_http(end_without_access(USER, user_id))
+            if user_id in ends and ends[user_id] != end:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "error": "invalid_access_end",
+                        "message": "one person is named twice with different end dates",
+                        "email": email,
+                    },
+                )
+            ends[user_id] = end
         if owner_id is not None and user_id == str(owner_id):
             continue
         if rank.get(level, 0) > rank.get(out.get(user_id, ""), 0):
@@ -250,12 +328,54 @@ def _resolve_share_users(
 
 def _share_users(resource_id: str) -> list[dict[str, Any]]:
     """The direct grants as the Share dialog shows them."""
+    from app.artifacts.access import access_end_rows
     from src.repositories import artifacts_repo
 
+    ends = {row["target_id"]: row for row in access_end_rows(resource_id) if row["target_kind"] == "user"}
     return [
-        {"user_id": g["user_id"], "email": g["email"], "name": g["name"], "level": g["level"]}
+        {
+            "user_id": g["user_id"],
+            "email": g["email"],
+            "name": g["name"],
+            "level": g["level"],
+            "ends_at": (ends.get(g["user_id"]) or {}).get("ends_at"),
+            "ended": bool((ends.get(g["user_id"]) or {}).get("ended")),
+        }
         for g in artifacts_repo().user_grants_for(resource_id)
     ]
+
+
+def _group_end_instructions(raw: dict[str, str | None] | None) -> dict[tuple[str, str], datetime | None]:
+    from src.grant_scopes import carrier_group_id
+
+    carrier = carrier_group_id()
+    out: dict[tuple[str, str], datetime | None] = {}
+    for group_id, value in (raw or {}).items():
+        name = (group_id or "").strip()
+        if not name:
+            raise HTTPException(status_code=422, detail={"error": "invalid_access_end", "message": "empty group id"})
+        key = (EVERYONE, "") if name in (EVERYONE_TARGET_ID, carrier) else (GROUP, name)
+        end = _parse_end(value)
+        if key in out and out[key] != end:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "invalid_access_end", "message": "one group is named twice with different ends"},
+            )
+        out[key] = end
+    return out
+
+
+def _share_group_ends(resource_id: str) -> dict[str, dict[str, Any]]:
+    from app.artifacts.access import access_end_rows
+
+    return {
+        (EVERYONE_TARGET_ID if row["target_kind"] == "everyone" else row["target_id"]): {
+            "ends_at": row["ends_at"],
+            "ended": bool(row["ended"]),
+        }
+        for row in access_end_rows(resource_id)
+        if row["target_kind"] in ("everyone", "group")
+    }
 
 
 router = APIRouter(prefix="/api/sharing", tags=["sharing"])
@@ -273,11 +393,45 @@ class ShareTargetResponse(BaseModel):
     is_everyone: bool
 
 
+class ShareEndOut(BaseModel):
+    ends_at: datetime
+    ended: bool = Field(description="The end has passed: this access grants nothing, though the row stays.")
+
+
 class ShareUserOut(BaseModel):
     user_id: str
     email: str | None = None
     name: str | None = None
     level: str
+    ends_at: datetime | None = Field(default=None, description="When this person's access ends; null = no end.")
+    ended: bool = False
+
+
+class DeclinedShareOut(BaseModel):
+    group_id: str
+    group_name: str | None = Field(default=None, description="Display name; `Everyone` for the workspace.")
+    decided_by_name: str | None = None
+    decided_at: str | None = None
+    note: str | None = None
+
+
+class DeclinesSeenRequest(BaseModel):
+    until: datetime | None = Field(
+        default=None, description="Newest decline the owner was shown; later ones stay unseen."
+    )
+    group_id: str | None = Field(
+        default=None,
+        description="Dismiss only this group's decline (`everyone` for the workspace); omitted dismisses all.",
+    )
+
+
+class DeclinesSeenResponse(BaseModel):
+    acknowledged: int
+
+
+class LockedGroupOut(BaseModel):
+    group_id: str
+    name: str
 
 
 class ShareStateResponse(BaseModel):
@@ -285,23 +439,45 @@ class ShareStateResponse(BaseModel):
     resource_id: str
     visibility: str = Field(description="private | shared | workspace")
     group_ids: list[str] = Field(default_factory=list)
+    audience: str | None = Field(
+        default=None,
+        description="Artifacts only: everyone (every signed-in account) | public_link | null (grants only)",
+    )
     # Track C6: groups an owner requested but that await admin approval —
     # always empty for resource types outside the approval-gated set
     # (currently only `agent`). A group here is NOT in `group_ids` yet.
     pending_group_ids: list[str] = Field(default_factory=list)
-    # Artifacts only: group_id -> "contribute"|"manage" (Commenter /
-    # Editor, spec §7). The
-    # sharing grant above controls read; this is the finer-grained level a
-    # artifact owner may hand a group on top of that.
     levels: dict[str, str] | None = None
     # Artifacts only: the direct (per-person) grants, spec §1 API. Declared
     # here so the response model does not drop it.
     users: list[ShareUserOut] | None = None
+    group_ends: dict[str, ShareEndOut] | None = Field(
+        default=None,
+        description="Artifacts only: access end dates per group id, and `everyone` for the Everyone audience.",
+    )
+    share_generation: int | None = Field(
+        default=None,
+        description="Artifacts only: moves on every sharing change; pass it back as expected_share_generation",
+    )
+    declined: list[DeclinedShareOut] | None = None
+    # Agents only: groups that already hold the agent but that the caller
+    # cannot pick (an admin added them and the caller is not a member), with
+    # their names, so the Share dialog can show them as locked rows. A save
+    # keeps them untouched (see ``set_shares``).
+    locked_groups: list[LockedGroupOut] | None = None
 
 
 class ShareUser(BaseModel):
     email: str
     level: str = Field(description='"read"|"contribute"|"manage", or "reader"|"commenter"|"editor"')
+    ends_at: str | None = Field(
+        default=None,
+        description=(
+            "When this person's access ends: an ISO 8601 instant with an offset, in the future. Omitted = leave "
+            "the stored end untouched; null = remove it. A date alone or a time without an offset is 422 "
+            "invalid_access_end."
+        ),
+    )
 
 
 class SetSharesRequest(BaseModel):
@@ -320,15 +496,34 @@ class SetSharesRequest(BaseModel):
         description=(
             "Artifacts only: desired end state of the direct (per-person) grants, "
             "each an email plus a level. Omitted = leave people untouched; [] = remove "
-            "every direct grant. Ignored for every other resource type."
+            "every direct grant. A non-empty list is refused with 422 for every other resource type."
         ),
     )
     levels: dict[str, str] | None = Field(
         default=None,
         description=(
-            'Artifacts only: group_id -> "read"|"contribute"|"manage", or the role names '
+            'Artifacts: group_id -> "read"|"contribute"|"manage", or the role names '
             '"reader"|"commenter"|"editor" (case-insensitive; "read" shares the group without a finer '
-            "grant). Ignored for every other resource type."
+            'grant). Collections: group_id -> "read"|"edit", or "reader"|"editor"; a named group is '
+            "shared with, a granted group left out is set to read, and everyone can only be read. "
+            "Ignored for every other resource type."
+        ),
+    )
+    group_ends_at: dict[str, str | None] | None = Field(
+        default=None,
+        description=(
+            'Artifacts only: access end dates per group id, and "everyone" for the Everyone audience. A value is '
+            "an ISO 8601 instant with an offset, in the future, and replaces the stored end; null removes it; a "
+            "group left out is untouched. 422 invalid_access_end, access_end_in_past or access_end_without_access; "
+            "extending or removing an end on a group outside the caller's own groups is 403 group_not_shareable."
+        ),
+    )
+    expected_share_generation: int | None = Field(
+        default=None,
+        description=(
+            "Artifacts only: the share_generation this change was computed from. When it no longer "
+            "matches, nothing is written and the request answers 409 share_changed_since. Omitted: "
+            "no check. Ignored for every other resource type."
         ),
     )
     remove_group_ids: list[str] | None = Field(
@@ -356,6 +551,24 @@ class SetSharesRequest(BaseModel):
     )
 
 
+def _refuse_if_trashed_data_app(resource_type: str, resource_id: str, user: dict) -> None:
+    if resource_type != "data_app":
+        return
+    from app.auth.elevation import admin_reach
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(resource_id, include_trashed=True)
+    if (
+        row is not None
+        and row.get("trashed_at") is not None
+        and (user["id"] == row["owner_user_id"] or admin_reach(user))
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "data_app_trashed", "message": "The app is in trash. Restore it first."},
+        )
+
+
 def _require_owned(resource_type: str, resource_id: str, user: dict) -> None:
     """404 unless the caller owns this resource (admins exempt).
 
@@ -366,9 +579,114 @@ def _require_owned(resource_type: str, resource_id: str, user: dict) -> None:
         raise HTTPException(status_code=404, detail="resource_not_shareable")
     owner = resolve_owner(resource_type, resource_id)
     if owner is None:
+        _refuse_if_trashed_data_app(resource_type, resource_id, user)
         raise HTTPException(status_code=404, detail="resource_not_found")
-    if owner != user["id"] and not is_user_admin(user["id"]):
+    if (
+        owner != user["id"]
+        and not _admin_shares_for_others(user, resource_type, resource_id, owner)
+        and not _is_data_app_collaborator(resource_type, resource_id, user)
+    ):
         raise HTTPException(status_code=404, detail="resource_not_found")
+
+
+def _admin_shares_for_others(user: dict, resource_type: str, resource_id: str, owner_id: str | None) -> bool:
+    from app.auth.elevation import admin_reach
+    from app.auth.super_admin import owned_by_another_person
+
+    if not is_user_admin(user["id"]) or not user_reaches_private_content(user["id"]):
+        return False
+    if admin_reach(user, rolling_out=True):
+        return True
+    return not owned_by_another_person(owner_id, user["id"]) and _credential_reads(resource_type, resource_id, user)
+
+
+def _reads_artifact(resource_id: str, user: dict) -> bool:
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(resource_id)
+    return artifact is not None and effective_level(user, artifact) is not None
+
+
+def _reads_collection(resource_id: str, user: dict) -> bool:
+    from app.auth.access import can_user_access_collection
+
+    return can_user_access_collection(user, resource_id)
+
+
+def _reads_corpus_file(resource_id: str, user: dict) -> bool:
+    from app.api.collections import _collection_or_grant_file_or_404, _require_sp_readable_file
+    from src.repositories import corpus_files_repo
+
+    row = corpus_files_repo().get(resource_id)
+    if row is None:
+        return False
+    _collection_or_grant_file_or_404(row.get("corpus_id") or "", resource_id, user)
+    _require_sp_readable_file(resource_id, user)
+    return True
+
+
+def _reads_agent(resource_id: str, user: dict) -> bool:
+    from app.api.agents_admin import _load_agent
+
+    _load_agent(resource_id, user, None, require_owner=False)
+    return True
+
+
+def _reads_data_app(resource_id: str, user: dict) -> bool:
+    from app.auth.data_app_viewer import can_view_data_app
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(resource_id)
+    return row is not None and can_view_data_app(user["id"], row)
+
+
+def _reads_store_entity(resource_id: str, user: dict) -> bool:
+    from app.api.store import _enforce_visibility
+    from src.repositories import store_entities_repo
+
+    entity = store_entities_repo().get(resource_id)
+    if entity is None:
+        return False
+    _enforce_visibility(entity, user, None)
+    return True
+
+
+def _reads_design_system(resource_id: str, user: dict) -> bool:
+    from src.repositories import design_systems_repo
+
+    return design_systems_repo().get(resource_id) is not None
+
+
+_SHARE_READERS: dict[str, Callable[[str, dict], bool]] = {
+    "artifact": _reads_artifact,
+    "collection": _reads_collection,
+    "corpus_file": _reads_corpus_file,
+    "agent": _reads_agent,
+    "data_app": _reads_data_app,
+    "store_entity": _reads_store_entity,
+    "design_system": _reads_design_system,
+}
+
+
+def _credential_reads(resource_type: str, resource_id: str, user: dict) -> bool:
+    reader = _SHARE_READERS.get(resource_type)
+    if reader is None:
+        return False
+    try:
+        return reader(resource_id, user)
+    except HTTPException:
+        return False
+
+
+def _is_data_app_collaborator(resource_type: str, resource_id: str, user: dict) -> bool:
+    if resource_type != "data_app":
+        return False
+    from app.auth.data_app_viewer import is_data_app_collaborator
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(resource_id)
+    return row is not None and is_data_app_collaborator(user["id"], row)
 
 
 @router.get("/groups", response_model=list[ShareTargetResponse])
@@ -382,6 +700,32 @@ async def list_share_targets(user: dict = Depends(get_current_user)):
     return [t.as_dict() for t in share_targets(user["id"], is_admin=admin)]
 
 
+def _locked_groups(
+    resource_type: str, resource_id: str, group_ids: set[str], user: dict
+) -> list[dict[str, str]] | None:
+    from src.repositories import user_groups_repo
+
+    is_admin = is_user_admin(user["id"])
+    outside = group_ids - shareable_group_ids(user["id"], is_admin=is_admin)
+    if not is_admin:
+        outside |= group_ids & admin_added_group_ids(resource_type, resource_id)
+    repo = user_groups_repo()
+    out: list[dict[str, str]] = []
+    for gid in sorted(outside):
+        if gid == EVERYONE_TARGET_ID:
+            out.append({"group_id": gid, "name": "Everyone"})
+            continue
+        row = repo.get(gid)
+        out.append({"group_id": gid, "name": (row or {}).get("name") or gid})
+    return out
+
+
+def _share_generation(resource_id: str) -> int:
+    from src.repositories import artifacts_repo
+
+    return int((artifacts_repo().get(resource_id) or {}).get("share_generation") or 0)
+
+
 @router.get("/{resource_type}/{resource_id}", response_model=ShareStateResponse)
 async def get_share_state(
     resource_type: str,
@@ -390,18 +734,64 @@ async def get_share_state(
 ):
     """Current sharing state of one Library item."""
     _require_owned(resource_type, resource_id, user)
+    granted = current_share_group_ids(resource_type, resource_id)
     return {
         "resource_type": resource_type,
         "resource_id": resource_id,
         "visibility": visibility_for(resource_type, resource_id),
-        "group_ids": sorted(current_share_group_ids(resource_type, resource_id)),
+        "group_ids": sorted(granted),
+        "audience": artifact_audience(resource_id) if resource_type == "artifact" else None,
         "pending_group_ids": sorted(pending_share_group_ids(resource_type, resource_id)),
-        "levels": _artifact_levels(resource_id) if resource_type == "artifact" else None,
+        "levels": _share_levels(resource_type, resource_id),
         "users": _share_users(resource_id) if resource_type == "artifact" else None,
+        "group_ends": _share_group_ends(resource_id) if resource_type == "artifact" else None,
+        "share_generation": _share_generation(resource_id) if resource_type == "artifact" else None,
+        "declined": unseen_declines(resource_type, resource_id) if approval_gated(resource_type, resource_id) else None,
+        "locked_groups": _locked_groups(resource_type, resource_id, granted, user),
     }
 
 
-def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirmed: bool) -> None:
+@router.post("/{resource_type}/{resource_id}/declines/seen", response_model=DeclinesSeenResponse)
+async def mark_share_declines_seen(
+    resource_type: str,
+    resource_id: str,
+    payload: DeclinesSeenRequest | None = None,
+    user: dict = Depends(get_current_user),
+):
+    """The owner dismisses a decline. With ``group_id`` only that group's decline
+    is cleared (``everyone`` for the workspace); without it every decline up to
+    ``until`` is. Declines otherwise stay until the owner asks again. The
+    decision itself stays in the admin's history. ``acknowledged`` counts the declines this call cleared."""
+    _require_owned(resource_type, resource_id, user)
+    owner_id = resolve_owner(resource_type, resource_id)
+    if owner_id != user["id"]:
+        return {"acknowledged": 0}
+    count = mark_declines_seen(
+        resource_type,
+        resource_id,
+        owner_id=owner_id,
+        until=payload.until if payload else None,
+        group_id=payload.group_id if payload else None,
+    )
+    if count and resource_type == "agent":
+        from app.services.agent_share_notify import sync_owner_declines
+
+        sync_owner_declines(resource_id)
+    elif count and approval_gated(resource_type, resource_id):
+        from app.services.agent_share_notify import sync_template_declines
+
+        sync_template_declines(resource_id)
+    if count:
+        log_safe(
+            user_id=user["id"],
+            action="share_request.acknowledged",
+            resource=f"{resource_type}:{resource_id}",
+            params={"count": count, **({"group_id": payload.group_id} if payload and payload.group_id else {})},
+        )
+    return {"acknowledged": count}
+
+
+def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirmed: bool, actor_id: str) -> dict | None:
     """Refuse an unconfirmed BROAD share on a data app in either of two
     independent risky states (issue #2554):
 
@@ -434,14 +824,13 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
     confirmed a broad share does not need a second confirmation prompt for a
     second reason.
     """
-    if confirmed:
-        return
     from src.data_apps.identity import data_identity_of
     from src.data_apps.packages import (
         broad_share_confirmation_detail,
         broad_share_risk,
         declared_package_ids_of,
         missing_package_grants,
+        packages_with_row_policy,
     )
     from src.grant_scopes import EVERYONE_TARGET_ID
     from src.repositories import data_apps_repo
@@ -474,19 +863,36 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
         newly_added_group_ids: list[str] = []
     else:
         newly_added_group_ids = [g for g in group_ids if g not in current_group_ids]
-    if newly_added_group_ids and broad_share_risk(package_ids, data_identity_of(row), newly_added_group_ids):
-        raise HTTPException(
-            status_code=409,
-            detail=broad_share_confirmation_detail(
-                package_ids,
+    linked = row.get("repo_mode") == "linked"
+    owner_risk = bool(newly_added_group_ids) and broad_share_risk(
+        package_ids, data_identity_of(row), newly_added_group_ids
+    )
+    missing = missing_package_grants(package_ids, newly_added_group_ids)
+    if confirmed:
+        if owner_risk or missing:
+            return {
+                "group_ids": newly_added_group_ids,
+                "data_package_ids": package_ids,
+                "rls_package_ids": packages_with_row_policy(package_ids) if owner_risk else [],
+                "missing_package_grants": sorted(missing),
+            }
+        return None
+    if owner_risk:
+        if linked:
+            lead = f"This app declares data package(s) {', '.join(package_ids)} and is being shared broadly."
+            tail = " Resend with confirm_broad_share=true to share anyway."
+        else:
+            lead = (
                 "This app is shared broadly while still in 'owner' data identity: every "
                 f"viewer will see the OWNER's own row-level slice of {', '.join(package_ids)}, "
-                "not their own.",
-                " Resend with confirm_broad_share=true to share anyway, or switch to data_identity='viewer' first.",
-            ),
+                "not their own."
+            )
+            tail = " Resend with confirm_broad_share=true to share anyway, or switch to data_identity='viewer' first."
+        raise HTTPException(
+            status_code=409,
+            detail=broad_share_confirmation_detail(package_ids, lead, tail, linked=linked),
         )
 
-    missing = missing_package_grants(package_ids, newly_added_group_ids)
     if missing:
         raise HTTPException(
             status_code=409,
@@ -506,6 +912,21 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
                 ),
             },
         )
+
+
+def _audit_confirmed_data_app_broad_share(
+    pending: dict | None, actor_id: str, resource_id: str, written_group_ids: list[str]
+) -> None:
+    if pending is None:
+        return
+    if not (set(pending["group_ids"]) & set(written_group_ids)):
+        return
+    log_safe(
+        user_id=actor_id,
+        action="data_app.broad_share_confirmed",
+        resource=f"data_app:{resource_id}",
+        params=pending,
+    )
 
 
 def _guard_artifact_audience(
@@ -549,8 +970,8 @@ def _guard_artifact_audience(
     A group's level (Commenter/Editor) does not change who reaches the
     artifact, so raising it on an already-shared group is not a widening.
     """
-    from app.artifacts.access import at_least, audience_ok
-    from src.artifacts.audience import everyone_group_id
+    from app.artifacts.access import at_least
+    from src.artifacts.audience import audience_covers, everyone_group_id, live_reach
     from src.grant_scopes import EVERYONE_TARGET_ID
     from src.repositories import artifacts_repo, resource_grants_repo
 
@@ -585,10 +1006,11 @@ def _guard_artifact_audience(
                 kept = {_norm(g) for g in shareable} | {_norm(g) for g in requested}
                 gone = {_norm(g) for g in removed or ()}
                 prospective += sorted(g for g in stored_groups if g not in kept and g not in gone)
-            if not audience_ok(artifact, prospective, user_ids):
+            reach = live_reach(artifact, prospective, user_ids)
+            if not audience_covers(artifact, **reach):
                 from src.artifacts.audience import audience_gap
 
-                _raise_audience_exceeded(audience_gap(artifact, prospective, grant_user_ids=user_ids))
+                _raise_audience_exceeded(audience_gap(artifact, **reach))
             return
     if user_grants is None:
         return
@@ -669,6 +1091,11 @@ def _validate_and_write_shares(
         return _validate_and_write_artifact_shares(
             resource_id, payload, artifact_levels, artifact_read_groups or [], user, admin
         )
+    if resource_type == "agent" and payload.group_ids:
+        from src.personal_agent.provisioning import is_personal_agent
+
+        if is_personal_agent(resource_id):
+            raise HTTPException(status_code=409, detail="personal_agent_not_shareable")
     try:
         result = set_shares(
             resource_type=resource_type,
@@ -678,6 +1105,8 @@ def _validate_and_write_shares(
             is_admin=admin,
         )
     except ValueError as e:
+        if str(e) == "agent_not_ready":
+            raise HTTPException(status_code=409, detail="agent_not_ready") from e
         # Stable machine token: the caller asked for a group they may not
         # share into. 403 (not 404) — the item itself is theirs.
         raise HTTPException(status_code=403, detail=str(e)) from e
@@ -720,7 +1149,7 @@ def _validate_and_write_artifact_shares(
         # request waited cannot write grants (PR #2969 review, round 3).
         admin = is_user_admin(user["id"])
     owner_id = artifact.get("owner_user_id")
-    if owner_id != user["id"] and not admin:
+    if owner_id != user["id"] and not (admin and _admin_shares_for_others(user, "artifact", resource_id, owner_id)):
         raise HTTPException(status_code=404, detail="resource_not_found")
     if artifact.get("status") == "trashed":
         # A trashed artifact's grants would only take effect on restore
@@ -730,16 +1159,23 @@ def _validate_and_write_artifact_shares(
         # part narrows — an owner who wants to prune grants can restore
         # first, edit, and trash again.
         raise HTTPException(status_code=409, detail="artifact_trashed")
+    expected = payload.expected_share_generation
+    if expected is not None and int(artifact.get("share_generation") or 0) != expected:
+        raise HTTPException(status_code=409, detail="share_changed_since")
 
+    user_ends: dict[str, datetime | None] = {}
     user_grants = (
         _resolve_share_users(
             payload.users,
             owner_id,
             {g["user_id"]: g["level"] for g in repo.user_grants_for(resource_id)},
+            user_ends,
         )
         if payload.users is not None
         else None
     )
+    end_instructions = _group_end_instructions(payload.group_ends_at)
+    end_instructions.update({(USER, uid): end for uid, end in user_ends.items()})
     removes = {g for g in payload.remove_group_ids or [] if g}
     if removes & {*(payload.group_ids or []), *(artifact_levels or {}), *read_groups}:
         raise HTTPException(
@@ -809,6 +1245,20 @@ def _validate_and_write_artifact_shares(
     # Read under the reach lock, so the before/after comparison below sees
     # only this request's write: whether the PUT changed a group's level.
     levels_before = _artifact_levels(resource_id) if artifact_levels is not None else None
+    from app.artifacts.access import access_end_rows
+
+    manages_ends = bool(end_instructions) or bool(access_end_rows(resource_id))
+    read_after: set[str] = set()
+    levels_after: dict[str, str] = {}
+    users_after: set[str] = set()
+    end_outcome = EndsOutcome()
+    read_before: set[str] = set()
+    levels_before_ends: dict[str, str] = {}
+    if manages_ends:
+        read_after = set(current_share_group_ids("artifact", resource_id))
+        levels_after = dict(_artifact_levels(resource_id))
+        users_after = {g["user_id"] for g in repo.user_grants_for(resource_id)}
+        read_before, levels_before_ends = set(read_after), dict(levels_after)
     try:
         # One transaction: the group read grants, the group levels, the
         # direct grants and the share-generation bump commit or roll back
@@ -824,8 +1274,9 @@ def _validate_and_write_artifact_shares(
                     conn=conn,
                     also_manage=also_manage,
                 )
+                read_after = set(result["group_ids"])
             if artifact_levels is not None:
-                _apply_artifact_levels(
+                levels_after = _apply_artifact_levels(
                     resource_id,
                     artifact_levels,
                     actor_id=user["id"],
@@ -835,11 +1286,30 @@ def _validate_and_write_artifact_shares(
                 )
             if user_grants is not None:
                 diff = repo.replace_user_grants(conn, resource_id, user_grants, actor_id=user["id"])
+                share_events, agent_notices = record_share_events(conn, resource_id, diff, user)
+                diff = replace(diff, share_events=share_events, agent_notices=agent_notices)
+                follow_recipients(conn, resource_id, diff, user)
+                users_after = set(user_grants)
+            if manages_ends:
+                end_outcome = _write_access_ends(
+                    conn,
+                    artifact,
+                    end_instructions,
+                    actor_id=user["id"],
+                    is_admin=admin,
+                    shareable=shareable,
+                    read_after=read_after,
+                    levels_after=levels_after,
+                    users_after=users_after,
+                    read_before=read_before,
+                    levels_before=levels_before_ends,
+                )
             repo.bump_share_generation(conn, resource_id)
     except ValueError as e:
         # Stable machine token: a group the caller may not share into, or an
         # out-of-vocabulary level. 403 (not 404) — the item itself is theirs.
         raise HTTPException(status_code=403, detail=str(e)) from e
+    enqueue_sequencer()
     # Re-read after commit: `set_shares` could only report what it computed
     # inside the transaction.
     committed = {
@@ -849,7 +1319,71 @@ def _validate_and_write_artifact_shares(
     if result is None:
         result = {"added": [], "removed": [], "pending_group_ids": [], "queued_group_ids": []}
     committed["levels_changed"] = levels_before is not None and _artifact_levels(resource_id) != levels_before
-    return {**result, **committed}, diff
+    return {**result, **committed, "end_changes": end_outcome.audit()}, diff
+
+
+def _write_access_ends(
+    conn: Connection,
+    artifact: dict,
+    instructions: dict[tuple[str, str], datetime | None],
+    *,
+    actor_id: str,
+    is_admin: bool,
+    shareable: set[str] | None,
+    read_after: set[str],
+    levels_after: dict[str, str],
+    users_after: set[str],
+    read_before: set[str],
+    levels_before: dict[str, str],
+) -> EndsOutcome:
+    from src.artifacts.audience import audience_covers, audience_gap, everyone_group_id, live_reach
+
+    artifact_id = str(artifact["id"])
+    presence = Presence(
+        public=artifact.get("visibility") == "public",
+        everyone=EVERYONE_TARGET_ID in read_after or artifact.get("instance_audience") == "everyone",
+        groups=(read_after - {EVERYONE_TARGET_ID}) | set(levels_after),
+        users=set(users_after),
+    )
+    try:
+        outcome = apply_ends(conn, artifact_id, instructions, presence, actor_id=actor_id)
+    except ArtifactError as exc:
+        raise _end_http(exc) from exc
+    widened_groups = {EVERYONE_TARGET_ID if kind == EVERYONE else tid for kind, tid in outcome.widened if kind != USER}
+    widened_users = sorted(tid for kind, tid in outcome.widened if kind == USER)
+    rank = {"read": 1, "contribute": 2, "manage": 3}
+
+    def held(read: set[str], levels: dict[str, str], group_id: str) -> int:
+        return max(rank.get(levels.get(group_id, ""), 0), 1 if group_id in read else 0)
+
+    widened_groups |= {
+        g
+        for g in (read_after - {EVERYONE_TARGET_ID}) | set(levels_after)
+        if (GROUP, g) not in outcome.inactive
+        and held(read_after, levels_after, g) > held(read_before, levels_before, g)
+    }
+    if not (widened_groups or widened_users):
+        return outcome
+    if widened_groups - (shareable if shareable is not None else shareable_group_ids(actor_id, is_admin=is_admin)):
+        raise HTTPException(status_code=403, detail="group_not_shareable")
+    inactive_groups = {
+        EVERYONE_TARGET_ID if kind == EVERYONE else tid for kind, tid in outcome.inactive if kind != USER
+    }
+    inactive_users = {tid for kind, tid in outcome.inactive if kind == USER}
+    if widened_groups:
+        prospective = [
+            everyone_group_id() if g == EVERYONE_TARGET_ID else g
+            for g in sorted((read_after | set(levels_after)) - inactive_groups)
+        ]
+        user_ids = sorted(users_after - inactive_users)
+        reach = live_reach(artifact, prospective, user_ids, inactive=outcome.inactive)
+        if not audience_covers(artifact, **reach):
+            _raise_audience_exceeded(audience_gap(artifact, **reach))
+        return outcome
+    uncovered = _uncovered_people(artifact, widened_users)
+    if uncovered:
+        _raise_audience_exceeded({"uncovered_groups": [], "uncovered_people": uncovered, "owner_uncovered": False})
+    return outcome
 
 
 def add_artifact_user_grant(
@@ -870,7 +1404,9 @@ def add_artifact_user_grant(
         artifact = repo.get(artifact_id)
         if artifact is None:
             raise HTTPException(status_code=404, detail="resource_not_found")
-        if str(artifact.get("owner_user_id")) != str(actor["id"]) and not is_user_admin(actor["id"]):
+        if str(artifact.get("owner_user_id")) != str(actor["id"]) and not _admin_shares_for_others(
+            actor, "artifact", artifact_id, artifact.get("owner_user_id")
+        ):
             raise HTTPException(status_code=404, detail="resource_not_found")
         if artifact.get("status") == "trashed":
             raise HTTPException(status_code=409, detail="artifact_trashed")
@@ -886,9 +1422,13 @@ def add_artifact_user_grant(
         _guard_artifact_audience(artifact_id, None, grants)
         with repo.engine.begin() as conn:
             diff = repo.replace_user_grants(conn, artifact_id, grants, actor_id=actor["id"])
+            share_events, agent_notices = record_share_events(conn, artifact_id, diff, actor)
+            diff = replace(diff, share_events=share_events, agent_notices=agent_notices)
+            follow_recipients(conn, artifact_id, diff, actor)
             repo.bump_share_generation(conn, artifact_id)
             if in_transaction is not None:
                 in_transaction(conn)
+    enqueue_sequencer()
     return diff
 
 
@@ -896,7 +1436,7 @@ def _share_changed(result: dict, diff: GrantDiff | None) -> bool:
     """Did a committed artifact PUT change anything: a group granted or
     revoked, a group level changed, or a direct grant added, removed,
     raised or lowered. A re-sent identical PUT changes nothing."""
-    if result.get("added") or result.get("removed") or result.get("levels_changed"):
+    if result.get("added") or result.get("removed") or result.get("levels_changed") or result.get("end_changes"):
         return True
     return diff is not None and bool(diff.added or diff.raised or diff.lowered or diff.removed)
 
@@ -927,6 +1467,40 @@ def _emit_share_telemetry(
         usage_telemetry.emit(usage_telemetry.EVENT_SHARING, resource_id, actor=sharer, attributes=attributes)
     except Exception:
         logger.warning("sharing: usage telemetry failed for %s", resource_id, exc_info=True)
+
+
+def _record_share_event(
+    resource_id: str,
+    payload: SetSharesRequest,
+    result: dict,
+    users: list[dict] | None,
+    diff: GrantDiff | None,
+    sharer: dict,
+) -> None:
+    groups_count = len(result.get("group_ids") or [])
+    people_count = len(users or [])
+    if not (groups_count or people_count) or not _share_changed(result, diff) or not product_events.enabled():
+        return
+    from src.repositories import artifacts_repo
+
+    generation = (artifacts_repo().get(resource_id) or {}).get("share_generation")
+    product_events.record(
+        "artifact.shared",
+        actor=sharer,
+        object_id=resource_id,
+        source_ref=("artifact_share", f"{resource_id}:{generation}"),
+        attrs={
+            "share_kind": "groups" if payload.group_ids or payload.levels else "people",
+            "groups_count": groups_count,
+            "people_count": people_count,
+        },
+    )
+
+
+def _reconcile_access_request_notices(artifact_id: str) -> None:
+    from src.artifacts.access_requests import reconcile_open_notices
+
+    reconcile_open_notices(artifact_id=artifact_id)
 
 
 def _after_share_commit(resource_id: str, diff: GrantDiff | None, sharer: dict, background: BackgroundTasks) -> None:
@@ -981,6 +1555,26 @@ def _locked_validate_and_write_shares(
         )
 
 
+def _widens_to_everyone(resource_type: str, resource_id: str, payload: SetSharesRequest) -> bool:
+    from src.grant_scopes import carrier_group_id
+
+    wanted = {*(payload.group_ids or []), *(payload.levels or {})}
+    if wanted & ({EVERYONE_TARGET_ID, carrier_group_id()} - {None}) and EVERYONE_TARGET_ID not in (
+        current_share_group_ids(resource_type, resource_id)
+    ):
+        return True
+    return _names_everyone_end(resource_type, payload)
+
+
+def _names_everyone_end(resource_type: str, payload: SetSharesRequest) -> bool:
+    if resource_type != "artifact" or not payload.group_ends_at:
+        return False
+    from src.grant_scopes import carrier_group_id
+
+    names = {EVERYONE_TARGET_ID, carrier_group_id()} - {None}
+    return any((k or "").strip() in names for k in payload.group_ends_at)
+
+
 @router.put("/{resource_type}/{resource_id}", response_model=ShareStateResponse)
 async def put_share_state(
     resource_type: str,
@@ -988,6 +1582,7 @@ async def put_share_state(
     payload: SetSharesRequest,
     response: Response,
     background: BackgroundTasks,
+    request: Request,
     user: dict = Depends(get_current_user),
 ):
     """Set which groups a Library item is shared with (idempotent).
@@ -1005,6 +1600,10 @@ async def put_share_state(
     ``confirm_broad_share: true`` first — see ``_guard_data_app_broad_share``.
     """
     _require_owned(resource_type, resource_id, user)
+    if resource_type != "artifact" and payload.users:
+        raise HTTPException(status_code=422, detail="users_not_supported_for_resource_type")
+    if resource_type != "artifact" and payload.group_ends_at:
+        raise HTTPException(status_code=422, detail="access_ends_not_supported_for_resource_type")
     admin = is_user_admin(user["id"])
     if resource_type != "artifact" and payload.group_ids is None:
         # Only an artifact reads an omitted `group_ids` as "untouched";
@@ -1024,13 +1623,25 @@ async def put_share_state(
         forbidden = {g for g in payload.group_ids if g} - shareable_group_ids(user["id"], is_admin=admin)
         if forbidden:
             raise HTTPException(status_code=403, detail="group_not_shareable")
-        _guard_data_app_broad_share(resource_id, payload.group_ids, payload.confirm_broad_share)
+        pending_broad_share_audit = _guard_data_app_broad_share(
+            resource_id, payload.group_ids, payload.confirm_broad_share, user["id"]
+        )
+    else:
+        pending_broad_share_audit = None
     artifact_levels: dict[str, str] | None = None
     read_groups: list[str] = []
     if resource_type == "artifact" and payload.levels is not None:
         artifact_levels, read_groups = _normalize_artifact_levels(payload.levels)
+    collection_levels_wanted: dict[str, str] | None = None
+    if resource_type == "collection" and payload.levels is not None:
+        collection_levels_wanted = _normalize_collection_levels(payload.levels)
+        payload.group_ids = list(dict.fromkeys([*(payload.group_ids or []), *collection_levels_wanted]))
     # Off the event loop: for an artifact this may wait on another
     # process's reach lock, and a lock wait must not stall every request.
+    if await run_in_threadpool(_widens_to_everyone, resource_type, resource_id, payload):
+        await run_in_threadpool(
+            require_person_ok, request, user, what=SHARE_WITH_EVERYONE, resource=f"{resource_type}:{resource_id}"
+        )
     result, diff = await run_in_threadpool(
         _locked_validate_and_write_shares,
         resource_type,
@@ -1040,6 +1651,18 @@ async def put_share_state(
         user,
         admin,
         read_groups,
+    )
+    if collection_levels_wanted is not None:
+        try:
+            await run_in_threadpool(
+                lambda: set_collection_levels(
+                    resource_id=resource_id, levels=collection_levels_wanted, actor_id=user["id"], is_admin=admin
+                )
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail={"error": str(e)}) from e
+    _audit_confirmed_data_app_broad_share(
+        pending_broad_share_audit, user["id"], resource_id, result.get("group_ids") or []
     )
     logger.info(
         "sharing: %s %s/%s -> %s (added=%s removed=%s queued=%s) by %s",
@@ -1067,7 +1690,7 @@ async def put_share_state(
         # deferred review is released here, before anybody in those groups can
         # install it. No-op for every other resource type and for an entity
         # that was never deferred (Devin Review on #2434).
-        if resource_type == "store_entity":
+        if resource_type == "store_entity" and (not approval_gated(resource_type, resource_id) or result["added"]):
             from app.api.store import release_deferred_review
 
             try:
@@ -1079,8 +1702,23 @@ async def put_share_state(
                 logger.exception("sharing: could not release deferred review for %s", resource_id)
     if result["queued_group_ids"]:
         response.status_code = 202
-    levels = _artifact_levels(resource_id) if resource_type == "artifact" else None
+    if resource_type == "agent":
+        from app.services.agent_share_notify import sync_owner_declines
+
+        sync_owner_declines(resource_id)
+    elif approval_gated(resource_type, resource_id):
+        from app.services.agent_share_notify import sync_template_declines
+
+        sync_template_declines(resource_id)
+    levels = _share_levels(resource_type, resource_id)
     users = _share_users(resource_id) if resource_type == "artifact" else None
+    if collection_levels_wanted is not None:
+        log_safe(
+            user_id=user.get("id"),
+            action="sharing.state_update",
+            resource=f"collection:{resource_id}",
+            params={"group_ids": result["group_ids"], "removed": result["removed"], "levels": levels},
+        )
     if resource_type == "artifact":
         # Says more than the fallback middleware's generic
         # "sharing.state_update" can (the level map and the people, not just
@@ -1097,8 +1735,11 @@ async def put_share_state(
                 "levels": levels,
                 "user_ids": sorted(u["user_id"] for u in users or []),
                 "removed_user_ids": sorted(uid for uid, _level in (diff.removed if diff else [])),
+                **({"end_changes": result["end_changes"]} if result.get("end_changes") else {}),
             },
         )
+        _record_share_event(resource_id, payload, result, users, diff, user)
+        _reconcile_access_request_notices(resource_id)
         _after_share_commit(resource_id, diff, user, background)
         _emit_share_telemetry(resource_id, result, users, diff, user)
     return {
@@ -1106,7 +1747,9 @@ async def put_share_state(
         "resource_id": resource_id,
         "visibility": result["visibility"],
         "group_ids": result["group_ids"],
+        "audience": artifact_audience(resource_id) if resource_type == "artifact" else None,
         "pending_group_ids": result["pending_group_ids"],
         "levels": levels,
         "users": users,
+        "group_ends": _share_group_ends(resource_id) if resource_type == "artifact" else None,
     }

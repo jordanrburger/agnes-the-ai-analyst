@@ -1,0 +1,224 @@
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from app.worker.registry import Deferred
+from src.push import apns, presence
+from src.push import statuses as ledger
+from src.push.config import ApnsConfig, apns_config, signing_key
+from src.push.service import (
+    CARD_KINDS,
+    COALESCE_S,
+    KIND_ANSWER,
+    MAX_ATTEMPTS,
+    RATE_LIMIT_RETRY_S,
+    SERVER_RETRY_S,
+)
+
+logger = logging.getLogger(__name__)
+
+BODIES = {
+    "answer": "Answered",
+    "approval": "Needs your approval",
+    "question": "Needs your answer",
+}
+BAD_TOKEN_REASONS = frozenset({"BadDeviceToken", "DeviceTokenNotForTopic"})
+RETRYABLE_AUTH_REASONS = frozenset({"ExpiredProviderToken", "InvalidProviderToken"})
+DEFAULT_TITLE = "Agnes"
+
+
+@dataclass(frozen=True)
+class Verdict:
+    status: str
+    reason: str
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+def _preflight(
+    row: dict[str, Any], config: ApnsConfig, now: datetime
+) -> tuple[Verdict | None, dict | None, dict | None]:
+    from app.auth.pat_resolver import pat_is_expired
+    from src.repositories import access_token_repo, chat_session_repo, push_devices_repo, users_repo
+    from src.service_accounts import is_person
+
+    device = push_devices_repo().get(row["device_id"])
+    if device is None or device["disabled_at"] is not None:
+        return Verdict(ledger.STALE, "device_disabled"), device, None
+    if device["binding_generation"] != row["binding_generation"] or device["user_id"] != row["user_id"]:
+        return Verdict(ledger.STALE, "binding_changed"), device, None
+    if not config.enabled or not config.team_id or not config.key_ids.get(device["environment"]):
+        return Verdict(ledger.UNAVAILABLE, "not_configured"), device, None
+    if not signing_key(device["environment"]):
+        return Verdict(ledger.UNAVAILABLE, "no_signing_key"), device, None
+    user = users_repo().get_by_id(row["user_id"])
+    if not user or not bool(user.get("active", True)) or not is_person(user):
+        return Verdict(ledger.STALE, "user_inactive"), device, None
+    token = access_token_repo().get_by_id(device["token_jti"])
+    if (
+        not token
+        or token.get("revoked_at") is not None
+        or token.get("user_id") != row["user_id"]
+        or pat_is_expired(token)
+    ):
+        push_devices_repo().disable_binding(device["id"], device["binding_generation"], "token_invalid")
+        return Verdict(ledger.STALE, "token_invalid"), device, user
+    email = user.get("email") or ""
+    if row["session_id"] not in chat_session_repo().openable_session_ids([row["session_id"]], email):
+        return Verdict(ledger.STALE, "no_session_access"), device, user
+    expires_at = _aware(row.get("expires_at"))
+    if expires_at is not None and now >= expires_at:
+        return Verdict(ledger.EXPIRED, "expired"), device, user
+    if row["kind"] in CARD_KINDS and not presence.is_card_pending(row["session_id"], row["target_id"] or ""):
+        return Verdict(ledger.SUPPRESSED_RESOLVED, "not_pending"), device, user
+    if presence.is_present(row["session_id"], email):
+        return Verdict(ledger.SUPPRESSED_PRESENT, "present"), device, user
+    return None, device, user
+
+
+def _agent_title(user: dict[str, Any], session_id: str) -> str:
+    from app.chat.agent_display import resolve_agent_display
+    from src.repositories import chat_session_repo
+
+    try:
+        session = chat_session_repo().get_session(session_id)
+        agent_id = getattr(session, "agent_id", None)
+        if not agent_id:
+            return DEFAULT_TITLE
+        display = resolve_agent_display(str(user["id"]), [agent_id]).get(agent_id)
+        if display is None or display.is_default or not display.name:
+            return DEFAULT_TITLE
+        return display.name
+    except Exception:
+        logger.warning("push title lookup failed for session %s", session_id, exc_info=True)
+        return DEFAULT_TITLE
+
+
+def _credentials(config: ApnsConfig, environment: str) -> apns.ApnsCredentials:
+    return apns.ApnsCredentials(
+        environment=environment,
+        team_id=config.team_id,
+        key_id=config.key_ids[environment],
+        signing_key=signing_key(environment) or "",
+    )
+
+
+def _log(row: dict[str, Any], attempt: int, status: str, reason: str | None, apns_id: str | None) -> None:
+    logger.info(
+        "push delivery event=%s device=%s attempt=%d status=%s reason=%s apns_id=%s",
+        row["event_key"],
+        row["device_id"],
+        attempt,
+        status,
+        reason or "-",
+        apns_id or "-",
+    )
+
+
+def _retry_or_expire(scope: Any, now: datetime, delay_s: int, response: apns.ApnsResponse) -> Deferred | dict:
+    row = scope.row
+    expires_at = _aware(row.get("expires_at"))
+    run_after = now + timedelta(seconds=delay_s)
+    if expires_at is not None and run_after >= expires_at:
+        scope.settle(ledger.EXPIRED, last_status=response.status, last_reason=response.reason)
+        return {"status": ledger.EXPIRED}
+    if row["attempts"] >= MAX_ATTEMPTS:
+        scope.settle(ledger.FAILED, last_status=response.status, last_reason=response.reason)
+        return {"status": ledger.FAILED}
+    scope.settle(ledger.RETRY, last_status=response.status, last_reason=response.reason, apns_id=response.apns_id)
+    return Deferred(run_after=run_after)
+
+
+def _handle_response(scope: Any, response: apns.ApnsResponse, now: datetime) -> Deferred | dict:
+    status = response.status
+    if status == 200:
+        scope.settle(ledger.SENT, last_status=status, last_reason=response.reason, apns_id=response.apns_id)
+        return {"status": ledger.SENT}
+    if status == 410:
+        scope.disable_device("apns_unregistered", invalid_since=response.timestamp)
+        scope.settle(ledger.FAILED, last_status=status, last_reason=response.reason)
+        return {"status": ledger.FAILED}
+    if status == 400 and response.reason in BAD_TOKEN_REASONS:
+        scope.disable_device("apns_bad_token")
+        scope.settle(ledger.FAILED, last_status=status, last_reason=response.reason)
+        return {"status": ledger.FAILED}
+    if status == 429:
+        return _retry_or_expire(scope, now, RATE_LIMIT_RETRY_S, response)
+    if status == 403 and response.reason in RETRYABLE_AUTH_REASONS:
+        return _retry_or_expire(scope, now, RATE_LIMIT_RETRY_S, response)
+    if status == 0 and response.reason and response.reason.startswith("credentials_"):
+        scope.settle(ledger.UNAVAILABLE, last_status=status, last_reason=response.reason)
+        return {"status": ledger.UNAVAILABLE}
+    if status == 0 or status >= 500:
+        return _retry_or_expire(scope, now, SERVER_RETRY_S, response)
+    scope.settle(ledger.FAILED, last_status=status, last_reason=response.reason)
+    return {"status": ledger.FAILED}
+
+
+def run_push_deliver(payload: dict) -> Deferred | dict:
+    delivery_id = payload.get("delivery_id")
+    if not delivery_id:
+        return {"status": "skipped", "reason": "missing_delivery_id"}
+    from src.repositories import RequiresPostgresBackend, push_deliveries_repo
+
+    try:
+        deliveries = push_deliveries_repo()
+    except RequiresPostgresBackend:
+        return {"status": "skipped", "reason": "requires_postgres_backend"}
+    arm_generation = int(payload.get("arm_generation") or 0)
+    row = deliveries.get(delivery_id)
+    now = datetime.now(UTC)
+    if row is None:
+        return {"status": "skipped", "reason": "missing"}
+    if row["arm_generation"] != arm_generation:
+        return {"status": "skipped", "reason": "superseded"}
+    if not ledger.is_claimable(row["status"], row["claimed_at"], now):
+        return {"status": "skipped", "reason": "not_pending"}
+    config = apns_config()
+    verdict, _device, user = _preflight(row, config, now)
+    if verdict is not None:
+        deliveries.settle(row["id"], verdict.status, arm_generation=arm_generation, last_reason=verdict.reason)
+        _log(row, row["attempts"], verdict.status, verdict.reason, None)
+        return {"status": verdict.status, "reason": verdict.reason}
+    title = _agent_title(user, row["session_id"])
+    with deliveries.send_scope(delivery_id, arm_generation=arm_generation, coalesce_seconds=COALESCE_S) as scope:
+        if scope.outcome != ledger.CLAIMED:
+            return {"status": scope.outcome}
+        try:
+            return _send_claimed(scope, config, title)
+        except Exception:
+            logger.exception(
+                "push delivery event=%s device=%s failed unexpectedly", scope.row["event_key"], scope.row["device_id"]
+            )
+            scope.settle(ledger.FAILED, last_reason="internal_error")
+            return {"status": ledger.FAILED}
+
+
+def _send_claimed(scope: Any, config: ApnsConfig, title: str) -> Deferred | dict:
+    claimed, device = scope.row, scope.device
+    kind = claimed["kind"]
+    request = apns.ApnsRequest(
+        device_token=device["device_token"],
+        topic=device["topic"],
+        payload=apns.build_payload(
+            title=title,
+            body=BODIES[kind],
+            thread_id=claimed["session_id"],
+            session_id=claimed["session_id"],
+            kind=kind,
+            registration_id=device["id"],
+            registration_generation=device["binding_generation"],
+        ),
+        collapse_id=apns.collapse_id_for("ans" if kind == KIND_ANSWER else "card", claimed["session_id"]),
+        expiration=int(_aware(claimed["expires_at"]).timestamp()) if claimed.get("expires_at") else 0,
+    )
+    response = apns.gateway().send(_credentials(config, device["environment"]), request)
+    _log(claimed, claimed["attempts"], str(response.status), response.reason, response.apns_id)
+    return _handle_response(scope, response, datetime.now(UTC))

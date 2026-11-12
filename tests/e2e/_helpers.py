@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import json
 import os
-import secrets
 import subprocess
 import urllib.error
 import urllib.request
@@ -279,17 +278,6 @@ def container_exec_python(code: str, *, timeout: float = 30.0) -> str:
     return proc.stdout.decode("utf-8", "replace")
 
 
-def container_path_exists(path: str) -> bool:
-    """Return True iff ``path`` exists inside the agnes compose container.
-
-    Bool-returning companion to :func:`assert_container_path_exists` — used by
-    acceptance tests (e.g. test_sarah_day_one) that want to branch on or embed
-    the existence check in their own assertion messages rather than rely on
-    the helper's fixed message.
-    """
-    return docker_exec(["test", "-e", path]).returncode == 0
-
-
 def assert_container_path_exists(path: str) -> None:
     """Assert a path exists inside the agnes compose container.
 
@@ -323,10 +311,3 @@ def assert_container_path_exists(path: str) -> None:
 # isolation), they can append a randomized suffix themselves.
 E2E_USER_EMAIL = "e2e@agnes.local"
 E2E_USER_PASSWORD = "e2e-password-at-least-12-chars-aaaaaa"
-
-
-def random_session_marker() -> str:
-    """Return a 6-hex token suitable for embedding in chat prompts to
-    correlate WS frames with the originating test (helpful when one
-    chat session is reused across multiple test functions)."""
-    return secrets.token_hex(3)

@@ -42,9 +42,7 @@ is a plain, review-free visibility flip. See
 
 ``agent`` IS shareable here even though agents are not listed in the Library
 (they live on ``/agents``): the grants are real because ``GET /api/v1/agents``
-honours them, so a shared agent shows up in the grantee's own agent list. The
-owner-facing UI for it is the admin ``/admin/access`` page today — an agent
-Share control on ``/agents`` is the natural next step.
+honours them, so a shared agent shows up in the grantee's own agent list.
 """
 
 from __future__ import annotations
@@ -52,6 +50,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from app.resource_types import ResourceType
@@ -225,6 +224,7 @@ def share_targets(user_id: str, *, is_admin: bool = False) -> list[ShareTarget]:
     offered "everyone" twice — once as the scope and once as a group that
     grants the same thing.
     """
+    from app.auth.super_admin import is_super_admin_group
     from src.db import SYSTEM_EVERYONE_GROUP
     from src.repositories import user_group_members_repo, user_groups_repo
 
@@ -240,7 +240,7 @@ def share_targets(user_id: str, *, is_admin: bool = False) -> list[ShareTarget]:
 
     for g in groups:
         gid = g.get("id") or g.get("group_id")
-        if not gid or g.get("name") == SYSTEM_EVERYONE_GROUP:
+        if not gid or g.get("name") == SYSTEM_EVERYONE_GROUP or is_super_admin_group(g):
             continue
         targets.append(ShareTarget(id=gid, name=g.get("name") or gid, is_everyone=False))
     return targets
@@ -288,7 +288,52 @@ def current_share_group_ids(resource_type: str, resource_id: str) -> set[str]:
     never shows up in the dialog as a group that happens to grant
     everything.
     """
-    return share_group_ids_by_resource(resource_type).get(resource_id, set())
+    granted = set(share_group_ids_by_resource(resource_type).get(resource_id, set()))
+    if store_template_is_public(resource_type, resource_id):
+        granted.add(EVERYONE_TARGET_ID)
+    return granted
+
+
+def agent_template(resource_id: str) -> dict[str, Any] | None:
+    from src.repositories import store_entities_repo
+
+    try:
+        row = store_entities_repo().get(resource_id)
+    except Exception:
+        return None
+    if not row or row.get("type") != "agent" or row.get("visibility_status") == "archived":
+        return None
+    return row
+
+
+def store_template_is_public(resource_type: str, resource_id: str) -> bool:
+    if resource_type != ResourceType.STORE_ENTITY.value:
+        return False
+    row = agent_template(resource_id)
+    return bool(row) and row.get("visibility_status") == "approved"
+
+
+def approval_gated(resource_type: str, resource_id: str) -> bool:
+    if resource_type == ResourceType.AGENT.value:
+        return True
+    if resource_type == ResourceType.STORE_ENTITY.value:
+        return agent_template(resource_id) is not None
+    return False
+
+
+def visible_share_group_names(granted: set[str], user_id: str, *, can_share: bool) -> list[str]:
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    if not can_share and EVERYONE_TARGET_ID in granted:
+        return []
+    named = set(granted) - {EVERYONE_TARGET_ID}
+    try:
+        if not can_share:
+            named &= set(user_group_members_repo().list_groups_for_user(user_id))
+        return sorted(user_groups_repo().list_names_by_ids(named), key=str.casefold)
+    except Exception:
+        logger.warning("visible_share_group_names failed", exc_info=True)
+        return []
 
 
 def visibility_from_group_ids(granted: set[str] | frozenset[str]) -> str:
@@ -301,6 +346,35 @@ def visibility_from_group_ids(granted: set[str] | frozenset[str]) -> str:
     if EVERYONE_TARGET_ID in granted:
         return "workspace"
     return "shared"
+
+
+def artifact_audience(resource_id: str) -> str | None:
+    try:
+        from src.repositories import artifacts_repo
+
+        row = artifacts_repo().get(resource_id) or {}
+    except Exception:
+        return None
+    if row.get("status") == "trashed":
+        return None
+    from app.artifacts.access import everyone_column_active, public_link_active
+
+    if everyone_column_active(row):
+        return "everyone"
+    if public_link_active(row):
+        return "public_link"
+    return None
+
+
+def _ended_artifact_targets(artifact_id: str) -> set[tuple[str, str]]:
+    from src.repositories import artifact_access_ends_repo
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        rows = artifact_access_ends_repo().list_for(artifact_id)
+    except RequiresPostgresBackend:
+        return set()
+    return {(str(r["target_kind"]), str(r["target_id"])) for r in rows if r.get("ended")}
 
 
 def visibility_for(resource_type: str, resource_id: str) -> str:
@@ -326,14 +400,24 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
     table (DuckDB app-state) rather than raising through a caller that has
     nothing to do with the A3 ratchet.
     """
-    visibility = visibility_from_group_ids(current_share_group_ids(resource_type, resource_id))
+    if resource_type == "artifact" and artifact_audience(resource_id) == "everyone":
+        return "workspace"
+    ended = _ended_artifact_targets(resource_id) if resource_type == "artifact" else set()
+    group_ids = current_share_group_ids(resource_type, resource_id)
+    if ended:
+        group_ids = {
+            g for g in group_ids if (("everyone", "") if g == EVERYONE_TARGET_ID else ("group", g)) not in ended
+        }
+    visibility = visibility_from_group_ids(group_ids)
     if visibility == "private" and resource_type == "artifact":
         try:
             from src.repositories import artifacts_repo
             from src.repository_errors import RequiresPostgresBackend
 
             repo = artifacts_repo()
-            if repo.share_user_ids(resource_id) or repo.grants_for(resource_id):
+            users = [u for u in repo.share_user_ids(resource_id) if ("user", str(u)) not in ended]
+            roles = [r for r in repo.grants_for(resource_id) if ("group", str(r.get("group_id"))) not in ended]
+            if users or roles:
                 return "shared"
         except RequiresPostgresBackend:
             # Direct grants are a PG-only surface (A3 ratchet) — a
@@ -354,7 +438,47 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
 #: never gated — it only narrows reach, so it stays instant regardless of
 #: actor. Admin actors always take the immediate `ensure_grant` path below,
 #: matching the rest of this module's "admins pass for everything" posture.
-_APPROVAL_GATED_TYPES: frozenset[str] = frozenset({ResourceType.AGENT.value})
+_APPROVAL_GATED_TYPES: frozenset[str] = frozenset({ResourceType.AGENT.value, ResourceType.STORE_ENTITY.value})
+
+
+def admin_added_group_ids(resource_type: str, resource_id: str) -> set[str]:
+    """Audience ids an admin granted this agent directly, which its owner may not remove.
+
+    Direct means the Access page, or the Share dialog used by an admin on an
+    agent someone else owns. A grant that answered the owner's own request
+    (``share_request``) stays the owner's to remove, and a grant whose writer
+    cannot be told apart stays removable rather than locking the owner out.
+    DuckDB stores no ``source``; it has no request queue either, so there the
+    writer alone decides.
+    """
+    if resource_type != ResourceType.AGENT.value:
+        return set()
+    from app.auth.access import is_user_admin
+    from src.grant_scopes import reaches_everyone
+    from src.grant_sources import ACCESS_PAGE
+    from src.repositories import resource_grants_repo
+
+    owner = resolve_owner(resource_type, resource_id)
+    try:
+        carrier = carrier_group_id()
+        grants = [
+            g for g in resource_grants_repo().list_all(resource_type=resource_type) if g["resource_id"] == resource_id
+        ]
+    except Exception:
+        return set()
+    out: set[str] = set()
+    for g in grants:
+        source = g.get("source")
+        writer = g.get("assigned_by")
+        if source == ACCESS_PAGE:
+            locked = True
+        elif source in (GRANT_SOURCE, None) and writer and writer != owner:
+            locked = is_user_admin(writer)
+        else:
+            locked = False
+        if locked:
+            out.add(EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"])
+    return out
 
 
 def pending_share_group_ids(resource_type: str, resource_id: str) -> set[str]:
@@ -367,7 +491,7 @@ def pending_share_group_ids(resource_type: str, resource_id: str) -> set[str]:
     pending state visible" rather than surfacing a 501 on what is otherwise
     a plain read of sharing state.
     """
-    if resource_type not in _APPROVAL_GATED_TYPES:
+    if not approval_gated(resource_type, resource_id):
         return set()
     try:
         from src.repositories import share_requests_repo
@@ -379,6 +503,405 @@ def pending_share_group_ids(resource_type: str, resource_id: str) -> set[str]:
     return {EVERYONE_TARGET_ID if r["requested_group_id"] == carrier else r["requested_group_id"] for r in rows}
 
 
+def pending_share_group_ids_by_resource(resource_type: str, resource_ids: Collection[str]) -> dict[str, set[str]]:
+    if resource_type not in _APPROVAL_GATED_TYPES or not resource_ids:
+        return {}
+    try:
+        from src.repositories import share_requests_repo
+
+        rows = share_requests_repo().list_pending_for_resources(resource_type, sorted(set(resource_ids)))
+    except Exception:
+        return {}
+    carrier = carrier_group_id()
+    out: dict[str, set[str]] = {}
+    for r in rows:
+        gid = EVERYONE_TARGET_ID if r["requested_group_id"] == carrier else r["requested_group_id"]
+        out.setdefault(r["resource_id"], set()).add(gid)
+    return out
+
+
+def _latest_unseen_declines(resource_type: str, resource_ids: Collection[str]) -> dict[str, dict[str, dict[str, Any]]]:
+    """Declines the owner still has to act on, ``{resource_id: {group_id: row}}``.
+
+    A decline stays visible until the owner asks again for that group or
+    dismisses it: the NEWEST request per (resource, group) is ``rejected`` and
+    ``owner_seen_at`` is unset. There is no time window, and a newer request of
+    any status (pending, withdrawn, approved) supersedes it."""
+    if resource_type not in _APPROVAL_GATED_TYPES or not resource_ids:
+        return {}
+    try:
+        from src.repositories import share_requests_repo
+        from src.request_memo import memoized
+
+        ids = sorted(set(resource_ids))
+        rows = memoized(
+            ("share_requests_latest_per_group", resource_type, tuple(ids)),
+            lambda: share_requests_repo().list_latest_per_group(resource_type, ids),
+        )
+    except Exception:
+        return {}
+    carrier = carrier_group_id()
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for row in rows:
+        if row["status"] != "rejected" or row.get("owner_seen_at") is not None:
+            continue
+        gid = EVERYONE_TARGET_ID if row["requested_group_id"] == carrier else row["requested_group_id"]
+        out.setdefault(row["resource_id"], {})[gid] = row
+    return out
+
+
+def recently_rejected_group_ids_by_resource(
+    resource_type: str, resource_ids: Collection[str], *, requested_by: str | None = None
+) -> dict[str, set[str]]:
+    return {
+        rid: {gid for gid, row in by_group.items() if requested_by is None or row.get("requested_by") == requested_by}
+        for rid, by_group in _latest_unseen_declines(resource_type, resource_ids).items()
+    }
+
+
+def recent_decline_notes_by_resource(
+    resource_type: str, resource_ids: Collection[str], *, requested_by: str | None = None
+) -> dict[str, dict[str, str]]:
+    return {
+        rid: {
+            gid: str(row["note"]).strip()
+            for gid, row in by_group.items()
+            if (requested_by is None or row.get("requested_by") == requested_by) and str(row.get("note") or "").strip()
+        }
+        for rid, by_group in _latest_unseen_declines(resource_type, resource_ids).items()
+    }
+
+
+def unseen_declines(resource_type: str, resource_id: str) -> list[dict[str, Any]]:
+    owner_id = resolve_owner(resource_type, resource_id)
+    by_group = {
+        gid: row
+        for gid, row in _latest_unseen_declines(resource_type, [resource_id]).get(resource_id, {}).items()
+        if row.get("requested_by") == owner_id
+    }
+    if not by_group:
+        return []
+    from src.repositories import users_repo
+
+    deciders = users_repo().get_info_by_ids(
+        sorted({str(r["decided_by"]) for r in by_group.values() if r.get("decided_by")})
+    )
+    from src.repositories import user_groups_repo
+
+    groups = user_groups_repo()
+    out = []
+    for gid, row in sorted(by_group.items()):
+        decider = deciders.get(str(row.get("decided_by") or "")) or {}
+        out.append(
+            {
+                "group_id": gid,
+                "group_name": "Everyone" if gid == EVERYONE_TARGET_ID else ((groups.get(gid) or {}).get("name") or gid),
+                "decided_by_name": decider.get("name") or decider.get("email"),
+                "decided_at": row["decided_at"].isoformat() if row.get("decided_at") else None,
+                "note": row.get("note"),
+            }
+        )
+    return out
+
+
+def mark_declines_seen(
+    resource_type: str,
+    resource_id: str,
+    *,
+    owner_id: str,
+    until: datetime | None = None,
+    group_id: str | None = None,
+) -> int:
+    """Dismiss the owner's declines. ``group_id`` limits it to one group
+    (``everyone`` maps to the carrier group); omitted dismisses all up to ``until``."""
+    if resource_type not in _APPROVAL_GATED_TYPES:
+        return 0
+    requested_group_id: str | None = None
+    if group_id:
+        requested_group_id = carrier_group_id() if group_id == EVERYONE_TARGET_ID else group_id
+        if requested_group_id is None:
+            return 0
+    from src.repositories import RequiresPostgresBackend, share_requests_repo
+
+    try:
+        repo = share_requests_repo()
+    except RequiresPostgresBackend:
+        return 0
+    return repo.mark_declines_seen(
+        resource_type, resource_id, requested_by=owner_id, until=until, requested_group_id=requested_group_id
+    )
+
+
+def release_store_review(resource_type: str, resource_id: str, background_tasks: Any) -> None:
+    if resource_type != ResourceType.STORE_ENTITY.value or background_tasks is None:
+        return
+    from app.api.store import release_deferred_review
+
+    try:
+        release_deferred_review(resource_id, background_tasks)
+    except Exception:
+        logger.exception("could not release the deferred review for store entity %s", resource_id)
+
+
+def approve_pending_for_grant(
+    resource_type: str,
+    resource_id: str,
+    group_id: str,
+    *,
+    actor_id: str,
+    via: str = "access_page",
+    background_tasks: Any = None,
+) -> bool:
+    """Close a waiting request because an admin granted its group elsewhere.
+
+    Returns True when a request was approved (so the caller does not also
+    record an ``added`` event for the same grant)."""
+    if not approval_gated(resource_type, resource_id):
+        return False
+    approved = _approve_pending_for_grant(
+        resource_type, resource_id, group_id, actor_id=actor_id, via=via, background_tasks=background_tasks
+    )
+    close_requests_covered_by_everyone(resource_type, resource_id, actor_id=actor_id, via=via)
+    return approved
+
+
+def _approve_pending_for_grant(
+    resource_type: str,
+    resource_id: str,
+    group_id: str,
+    *,
+    actor_id: str,
+    via: str,
+    background_tasks: Any,
+) -> bool:
+    from src.repositories import RequiresPostgresBackend, share_requests_repo
+
+    try:
+        repo = share_requests_repo()
+    except RequiresPostgresBackend:
+        return False
+    row = repo.get_pending(resource_type, resource_id, group_id)
+    if row is None:
+        return False
+    from app.api.share_requests_admin import _stale_reason
+
+    if _stale_reason(row):
+        declined = repo.decide(
+            row["id"],
+            status="rejected",
+            decided_by=actor_id,
+            note="Closed automatically: the request no longer applied when access was granted",
+        )
+        if declined is not None:
+            _audit_request_closed(actor_id, "share_request.rejected", declined, via=via)
+            from app.services.agent_share_notify import notify_decision
+
+            try:
+                notify_decision(declined)
+            except Exception:
+                logger.warning("share request %s declined but the notification failed", declined["id"], exc_info=True)
+        return False
+    decided = repo.decide(row["id"], status="approved", decided_by=actor_id)
+    if decided is None:
+        return False
+    release_store_review(resource_type, resource_id, background_tasks)
+    _audit_request_closed(actor_id, "share_request.approved", decided, via=via)
+    from app.services.agent_share_notify import notify_decision
+
+    try:
+        notify_decision(decided)
+    except Exception:
+        logger.warning("share request %s approved but the notification failed", decided["id"], exc_info=True)
+    from app.services.agent_share_notify import notify_shared_with_you
+
+    try:
+        notify_shared_with_you(resource_type, resource_id, group_id, actor_id=actor_id, from_request=True)
+    except Exception:
+        logger.warning("share request %s approved but recipients were not notified", decided["id"], exc_info=True)
+    return True
+
+
+def share_approval_required(resource_type: str, resource_id: str | None = None) -> bool:
+    if resource_type not in _APPROVAL_GATED_TYPES:
+        return False
+    if resource_id is not None and not approval_gated(resource_type, resource_id):
+        return False
+    from src.repositories import use_pg
+
+    return use_pg()
+
+
+def _audit_request_closed(actor_id: str | None, action: str, row: dict[str, Any], *, via: str | None = None) -> None:
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=actor_id,
+        action=action,
+        resource=row["id"],
+        params={
+            "resource_type": row["resource_type"],
+            "resource_id": row["resource_id"],
+            "requested_group_id": row["requested_group_id"],
+            "requested_by": row["requested_by"],
+            **({"via": via} if via else {}),
+        },
+    )
+
+
+COVERED_BY_EVERYONE = "covered_by_everyone"
+
+
+def closed_as_covered(row: dict[str, Any]) -> bool:
+    from src.repositories.share_requests_pg import COVERED_NOTE
+
+    return row.get("status") == "withdrawn" and row.get("note") == COVERED_NOTE
+
+
+def close_requests_covered_by_everyone(
+    resource_type: str | None = None,
+    resource_id: str | None = None,
+    *,
+    actor_id: str | None = None,
+    via: str | None = None,
+) -> list[dict[str, Any]]:
+    if resource_type is not None and resource_type not in _APPROVAL_GATED_TYPES:
+        return []
+    from src.repositories import RequiresPostgresBackend, share_requests_repo
+
+    try:
+        closed = share_requests_repo().close_covered_by_everyone(
+            carrier_group_id=carrier_group_id(),
+            resource_type=resource_type,
+            resource_id=resource_id,
+        )
+    except RequiresPostgresBackend:
+        return []
+    except Exception:
+        logger.exception("could not close share requests already covered by everyone")
+        return []
+    for row in closed:
+        _audit_request_closed(actor_id, "share_request.withdrawn", row, via=via or COVERED_BY_EVERYONE)
+    if closed:
+        from app.services.admin_queue_notify import request_refresh
+
+        request_refresh()
+    return closed
+
+
+def withdraw_pending_shares(resource_type: str, resource_id: str) -> None:
+    if resource_type not in _APPROVAL_GATED_TYPES:
+        return
+    from src.repositories import RequiresPostgresBackend, share_requests_repo
+
+    try:
+        repo = share_requests_repo()
+    except RequiresPostgresBackend:
+        return
+    for row in repo.list_pending_for_resource(resource_type, resource_id):
+        repo.withdraw(row["id"], withdrawn_by=row["requested_by"])
+
+
+def record_agent_share_removed(agent_id: str, group_id: str, *, actor_id: str, via: str) -> None:
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=actor_id,
+        action="agent.share_removed",
+        resource=f"agent:{agent_id}",
+        params={"group_id": group_id, "via": via},
+    )
+    from app.services.agent_share_notify import notify_owner_share_changed
+
+    notify_owner_share_changed(agent_id, group_id, actor_id=actor_id, via=via, added=False)
+
+
+def record_agent_share_added(
+    agent_id: str,
+    group_id: str,
+    *,
+    actor_id: str,
+    via: str,
+    prior_group_ids: Collection[str] | None = None,
+    notified: set[str] | None = None,
+) -> None:
+    """A grant was written without closing a request (the request path's
+    ``approved`` event already says who granted it). ``prior_group_ids`` /
+    ``notified`` carry a multi-group write's snapshot to the recipient notice."""
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=actor_id,
+        action="agent.share_added",
+        resource=f"agent:{agent_id}",
+        params={"group_id": group_id, "via": via},
+    )
+    from app.services.agent_share_notify import notify_owner_share_changed
+
+    notify_owner_share_changed(agent_id, group_id, actor_id=actor_id, via=via, added=True)
+    from app.services.agent_share_notify import notify_agent_shared_with_you
+
+    notify_agent_shared_with_you(
+        agent_id, group_id, actor_id=actor_id, prior_group_ids=prior_group_ids, notified=notified
+    )
+
+
+def agent_is_ready(agent_id: str) -> bool:
+    from src.repositories import agents_repo
+
+    row = agents_repo().get_by_id(agent_id)
+    return bool(row) and (row.get("is_default") or (row.get("status") or "draft") == "ready")
+
+
+def _collection_grants(resource_id: str) -> list[dict[str, Any]]:
+    from src.repositories import resource_grants_repo
+
+    return [
+        g
+        for g in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value)
+        if g["resource_id"] == resource_id
+    ]
+
+
+def collection_levels(resource_id: str) -> dict[str, str]:
+    from src.grant_access_levels import of as level_of
+    from src.grant_scopes import reaches_everyone
+
+    carrier = carrier_group_id()
+    return {
+        EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"]: level_of(g)
+        for g in _collection_grants(resource_id)
+    }
+
+
+def set_collection_levels(
+    *,
+    resource_id: str,
+    levels: dict[str, str],
+    actor_id: str,
+    is_admin: bool = False,
+) -> dict[str, str]:
+    from src.grant_access_levels import EDIT, READ
+    from src.grant_access_levels import of as level_of
+    from src.grant_scopes import reaches_everyone
+    from src.repositories import resource_grants_repo
+
+    if levels.get(EVERYONE_TARGET_ID, READ) != READ:
+        raise ValueError("everyone_is_read_only")
+    allowed = shareable_group_ids(actor_id, is_admin=is_admin)
+    carrier = carrier_group_id()
+    grants_repo = resource_grants_repo()
+    for g in _collection_grants(resource_id):
+        audience = EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"]
+        if audience not in allowed:
+            continue
+        wanted = levels.get(audience, READ)
+        if wanted not in (READ, EDIT):
+            raise ValueError("invalid_level")
+        if level_of(g) != wanted:
+            grants_repo.update_access_level(g["id"], wanted)
+    return collection_levels(resource_id)
+
+
 def set_shares(
     *,
     resource_type: str,
@@ -388,6 +911,7 @@ def set_shares(
     is_admin: bool = False,
     conn: Any = None,
     also_manage: Collection[str] = (),
+    background_tasks: Any = None,
 ) -> dict[str, Any]:
     """Replace the caller-controllable grants on a resource.
 
@@ -410,7 +934,7 @@ def set_shares(
     seeded group's uuid, so "share with everyone" reached whoever that group
     happened to hold.
 
-    For an approval-gated type (``agent``) shared by a non-admin actor, a
+    For an approval-gated resource shared by a non-admin actor, a
     newly-requested group is NOT granted immediately — it is queued as a
     ``share_requests`` row for an admin to approve/reject (Track C6). An
     admin actor (regardless of whose agent it is) always takes the
@@ -441,12 +965,14 @@ def set_shares(
     are then the end state this call computed, not a re-read: another
     connection cannot see the uncommitted rows yet. Not combinable with the
     approval queue (``share_requests`` has no connection-taking write), which
-    no connection-passing caller needs — only ``agent`` is gated.
+    no connection-passing caller needs.
     """
     from src.repositories import RequiresPostgresBackend, resource_grants_repo
 
     grants_repo = resource_grants_repo()
     existing = current_share_group_ids(resource_type, resource_id)
+    prior_grant_groups = {carrier_group_id() if g == EVERYONE_TARGET_ID else g for g in existing}
+    notified_users: set[str] = set()
     allowed = shareable_group_ids(actor_id, is_admin=is_admin) | set(also_manage)
     requested = {g for g in group_ids if g}
     forbidden = requested - allowed
@@ -456,10 +982,13 @@ def set_shares(
     # Only touch the intersection with `allowed`; everything else is preserved.
     to_add = requested - existing
     to_remove = (existing & allowed) - requested
+    if not is_admin:
+        to_remove -= admin_added_group_ids(resource_type, resource_id)
 
-    gate_approval = resource_type in _APPROVAL_GATED_TYPES and not is_admin
+    gated = approval_gated(resource_type, resource_id)
+    gate_approval = gated and not is_admin
     sr_repo = None
-    if gate_approval:
+    if gated and conn is None:
         from src.repositories import share_requests_repo
 
         try:
@@ -469,12 +998,21 @@ def set_shares(
             # instant-grant path below, exactly as if this weren't a
             # gated type at all.
             gate_approval = False
-
-    if conn is not None and gate_approval:
+    elif gate_approval:
         raise ValueError("approval_queue_not_transactional")
 
     carrier = carrier_group_id()
     queued: set[str] = set()
+    pending_by_group: dict[str, dict[str, Any]] = {}
+    if sr_repo is not None:
+        for row in sr_repo.list_pending_for_resource(resource_type, resource_id):
+            gid = EVERYONE_TARGET_ID if row["requested_group_id"] == carrier else row["requested_group_id"]
+            pending_by_group[gid] = row
+    draft_agent = resource_type == "agent" and bool(to_add) and not agent_is_ready(resource_id)
+    if draft_agent and to_add - set(pending_by_group):
+        raise ValueError("agent_not_ready")
+    if gate_approval or draft_agent:
+        to_add -= set(pending_by_group)
     if gate_approval and to_add:
         for gid in sorted(to_add):
             requested_group_id = carrier if gid == EVERYONE_TARGET_ID else gid
@@ -514,16 +1052,77 @@ def set_shares(
             continue
         grants_repo.ensure_grant(gid, resource_type, resource_id, assigned_by=actor_id, source=GRANT_SOURCE, **tx)
         written.add(gid)
+    if written:
+        release_store_review(resource_type, resource_id, background_tasks)
     for gid in sorted(to_remove):
         # Un-sharing from everyone deletes the row the scope lives on, which
         # is the carrier's. `list_all(group_id=...)` is still the lookup —
         # only the id it takes differs from the one the caller named.
         lookup_gid = carrier if gid == EVERYONE_TARGET_ID else gid
+        if gid == EVERYONE_TARGET_ID and store_template_is_public(resource_type, resource_id):
+            from src.repositories import store_entities_repo
+
+            store_entities_repo().set_visibility(resource_id, "hidden")
         if lookup_gid is None:
             continue
         for g in grants_repo.list_all(resource_type=resource_type, group_id=lookup_gid):
             if g["resource_id"] == resource_id:
                 grants_repo.delete(g["id"], **tx)
+                if resource_type == ResourceType.AGENT.value:
+                    record_agent_share_removed(
+                        resource_id, lookup_gid, actor_id=actor_id, via="admin" if is_admin else "owner"
+                    )
+
+    for gid, row in pending_by_group.items():
+        if gid in allowed and gid not in requested:
+            if is_admin and row.get("requested_by") != actor_id:
+                declined = sr_repo.decide(row["id"], status="rejected", decided_by=actor_id)
+                if declined is not None:
+                    _audit_request_closed(actor_id, "share_request.rejected", declined)
+                    from app.services.agent_share_notify import notify_decision
+
+                    notify_decision(declined)
+            elif sr_repo.withdraw(row["id"], withdrawn_by=actor_id) is not None:
+                _audit_request_closed(actor_id, "share_request.withdrawn", row)
+        elif gid in written:
+            decided = sr_repo.decide(row["id"], status="approved", decided_by=actor_id)
+            if decided is not None:
+                _audit_request_closed(actor_id, "share_request.approved", decided)
+                from app.services.agent_share_notify import notify_decision, notify_shared_with_you
+
+                notify_decision(decided)
+                notify_shared_with_you(
+                    resource_type,
+                    resource_id,
+                    carrier if gid == EVERYONE_TARGET_ID else gid,
+                    actor_id=actor_id,
+                    prior_group_ids=prior_grant_groups,
+                    notified=notified_users,
+                    from_request=True,
+                )
+
+    if gated and resource_type != ResourceType.AGENT.value:
+        from app.services.agent_share_notify import notify_shared_with_you
+
+        for gid in sorted(written - set(pending_by_group)):
+            notify_shared_with_you(
+                resource_type,
+                resource_id,
+                carrier if gid == EVERYONE_TARGET_ID else gid,
+                actor_id=actor_id,
+                prior_group_ids=prior_grant_groups,
+                notified=notified_users,
+            )
+    if resource_type == ResourceType.AGENT.value:
+        for gid in sorted(written - set(pending_by_group)):
+            record_agent_share_added(
+                resource_id,
+                carrier if gid == EVERYONE_TARGET_ID else gid,
+                actor_id=actor_id,
+                via="admin" if is_admin else "owner",
+                prior_group_ids=prior_grant_groups,
+                notified=notified_users,
+            )
 
     if conn is not None:
         end_state = (existing - to_remove) | written
@@ -536,6 +1135,15 @@ def set_shares(
             "queued_group_ids": [],
         }
 
+    if gated:
+        for row in close_requests_covered_by_everyone(
+            resource_type, resource_id, actor_id=actor_id, via="admin" if is_admin else "owner"
+        ):
+            queued.discard(row["requested_group_id"])
+    if queued or pending_by_group:
+        from app.services.admin_queue_notify import request_refresh
+
+        request_refresh()
     return {
         "visibility": visibility_for(resource_type, resource_id),
         "group_ids": sorted(current_share_group_ids(resource_type, resource_id)),

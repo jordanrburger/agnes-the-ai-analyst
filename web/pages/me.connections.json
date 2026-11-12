@@ -1,0 +1,7 @@
+{
+  "path": "/me/connections",
+  "gate": {
+    "skip": "Redirects to /settings/connections; no page of its own. /settings/connections is gated directly.",
+    "redirectOnly": true
+  }
+}

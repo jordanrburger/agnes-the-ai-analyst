@@ -504,6 +504,19 @@ def _open_slot_label(entity_type: str, draft: Dict[str, Any]) -> Optional[str]:
     return still_open[0].label if still_open else None
 
 
+def _build_extractor() -> Any:
+    from app.instance_config import load_instance_config
+    from connectors.llm import create_routed_extractor
+
+    try:
+        instance_config = load_instance_config()
+    except (ValueError, FileNotFoundError):
+        instance_config = {}
+    return create_routed_extractor(
+        "builder", purpose="entity_builder_turn", ai_config=(instance_config or {}).get("ai")
+    )
+
+
 def _llm_turn(
     prompt: str,
     schema: Dict[str, Any],
@@ -513,15 +526,9 @@ def _llm_turn(
     subject_id: str | None = None,
 ) -> Dict[str, Any]:
     """One structured call. Raises ``ValueError`` when nothing is configured."""
-    from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
     from src.observability.llm_context import llm_context
 
-    try:
-        instance_config = load_instance_config()
-    except (ValueError, FileNotFoundError):
-        instance_config = {}
-    extractor = create_extractor_from_env_or_config((instance_config or {}).get("ai"))
+    extractor = _build_extractor()
     with llm_context(workload="builder", purpose="entity_builder_turn", user_id=user_id, subject_id=subject_id):
         return extractor.extract_json(
             prompt=prompt,
@@ -657,13 +664,16 @@ async def preview_agent(
     if not body:
         raise HTTPException(status_code=400, detail={"kind": "empty_body"})
 
+    from src.agent_instruction_history import RevisionMeta
     from src.repositories import agents_repo
 
     repo = agents_repo()
     name = (payload.name or "").strip() or "Template preview"
     row = repo.get_by_slug(user["id"], PREVIEW_SLUG)
     if row:
-        repo.update(str(row["id"]), name=name, system_prompt=body, status=SCRATCH_STATUS)
+        repo.update(
+            str(row["id"]), name=name, system_prompt=body, status=SCRATCH_STATUS, revision=RevisionMeta(by=user["id"])
+        )
         agent_id = str(row["id"])
     else:
         import uuid
@@ -676,5 +686,6 @@ async def preview_agent(
             slug=PREVIEW_SLUG,
             system_prompt=body,
             status=SCRATCH_STATUS,
+            revision=RevisionMeta(by=user["id"]),
         )
     return {"slug": PREVIEW_SLUG, "id": agent_id}

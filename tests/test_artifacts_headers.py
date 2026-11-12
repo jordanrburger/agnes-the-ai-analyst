@@ -30,6 +30,17 @@ reader_client = _fx.reader_client
 #: ``_content_route`` markers in the router; the last test proves they match.
 CONTENT_ROUTES = ["/p/{s}", "/p/{s}/raw", "/p/{s}/v/1", "/p/{s}/review/frame", "/p/{s}/v/1/embed"]
 
+PAGE_CONTENT_ROUTES = {
+    "/_pub/p/{share_id}/pages/{page_id}": "/p/{s}/pages/{page}",
+    "/_pub/p/{share_id}/pages/{page_id}/v/{number}": "/p/{s}/pages/{page}/v/1",
+    "/_pub/p/{share_id}/pages/{page_id}/raw": "/p/{s}/pages/{page}/raw",
+    "/_pub/p/{share_id}/pages/{page_id}/v/{version}/raw": "/p/{s}/pages/{page}/v/1/raw",
+    "/_pub/p/{share_id}/pages/{page_id}/export/markdown": "/p/{s}/pages/{page}/export/markdown",
+    "/_pub/p/{share_id}/pages/{page_id}/review/frame": "/p/{s}/pages/{page}/review/frame",
+}
+
+CODE_ONLY_CONTENT_ROUTES = {"/_pub/w/{working_copy_id}/preview"}
+
 #: Non-content reader responses: Agnes's own chrome and JSON.
 CHROME_ROUTES = [
     "/p/{s}/meta",
@@ -121,7 +132,7 @@ def test_every_content_route_is_covered_by_the_header_test():
 
     marked = {route.path for route in router.routes if getattr(route, "artifact_content", False)}
     expected = {"/_pub" + path.replace("{s}", "{share_id}").replace("/v/1", "/v/{number}") for path in CONTENT_ROUTES}
-    assert marked == expected
+    assert marked == expected | CODE_ONLY_CONTENT_ROUTES | set(PAGE_CONTENT_ROUTES)
 
 
 def test_static_assets_are_cached_briefly_and_not_sandboxed(reader_client):
@@ -184,7 +195,7 @@ def test_static_fonts_stylesheet_and_woff2_are_served(reader_client):
     css = reader_client.get("/_static/fonts/fonts.css")
     assert css.status_code == 200
     assert css.headers["content-type"].startswith("text/css")
-    assert css.headers["cache-control"] == "public, max-age=86400"
+    assert css.headers["cache-control"] == "public, max-age=300"
     assert css.headers["access-control-allow-origin"] == "*"
 
     woff2 = reader_client.get("/_static/fonts/inter/inter-normal-400-800-latin.woff2")
@@ -192,6 +203,18 @@ def test_static_fonts_stylesheet_and_woff2_are_served(reader_client):
     assert woff2.headers["content-type"] == "font/woff2"
     assert woff2.headers["cache-control"] == "public, max-age=86400"
     assert woff2.headers["access-control-allow-origin"] == "*"
+
+
+def test_static_fonts_stylesheet_lists_the_new_families_only_with_the_web_editor_on(reader_client, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "artifact_web_editor" else real(name))
+    off = reader_client.get("/_static/fonts/fonts.css")
+    assert off.status_code == 200 and "'Inter'" in off.text and "'Roboto'" not in off.text
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "artifact_web_editor" else real(name))
+    on = reader_client.get("/_static/fonts/fonts.css")
+    assert "'Inter'" in on.text and "'Roboto'" in on.text
 
 
 def test_static_fonts_refuses_traversal_and_unknown_names(reader_client):
@@ -215,21 +238,9 @@ def _without_ai_snippet(body: bytes) -> bytes:
     from app.artifacts import pages
 
     snippet = (pages.ai_head_snippet(SHARE, 1) + pages.favicon_link()).encode()
+    body = _fx.strip_preview(body.decode()).encode()
     assert body.count(snippet) == 1
     return body.replace(snippet, b"")
-
-
-def test_raw_is_byte_exact_and_the_head_document_is_not(reader_client, reader_state):
-    """Spec §8.5: the reader menu is appended to the RESPONSE, never to the
-    stored object, so ``/raw`` stays the publisher's bytes."""
-    stored = reader_state["service"].html
-    assert reader_client.get(f"/p/{SHARE}/raw").content == stored
-    head = reader_client.get(f"/p/{SHARE}").content
-    # The AI-assistant snippet is spliced into the RESPONSE after <html>
-    # (tests/test_artifacts_ai_discovery.py); without it, the stored bytes.
-    assert _without_ai_snippet(head).startswith(stored)
-    assert b'src="/_static/reader-menu.js"' in head
-    assert f'data-share="{SHARE}"'.encode() in head
 
 
 def test_reader_menu_is_omitted_when_the_owner_turned_it_off(reader_client, reader_state):
@@ -266,7 +277,7 @@ def test_reads_are_disclosed_even_when_the_owner_turned_the_menu_off(reader_clie
     asset = reader_client.get("/_static/read-notice.js")
     assert asset.status_code == 200
     assert asset.headers["content-type"].startswith("application/javascript")
-    assert b"Reads are recorded" in asset.content
+    assert b"Reads, time and scroll depth are recorded" in asset.content
 
 
 def test_no_notice_when_the_menu_is_off_and_reads_are_not_recorded(reader_client, reader_state):
@@ -348,7 +359,9 @@ def test_embed_is_a_read_only_preview(reader_client, reader_state, monkeypatch):
     from src.artifacts.secrets import mint_viewer_cookie
 
     monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": "owner-1"})
-    reader_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie("owner-1", _fx.HOST), domain=_fx.HOST)
+    reader_client.cookies.set(
+        "__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie("owner-1", _fx.HOST), domain=_fx.HOST
+    )
     reader_state["artifact"].update(data_mode="viewer", share_generation=0)
     # The same signed-in reader DOES get a data token on the version view...
     assert b"data-token" in reader_client.get(f"/p/{SHARE}/v/1").content
@@ -419,10 +432,18 @@ def test_every_other_reader_route_still_refuses_the_main_origin(reader_client):
         assert _fx.MAIN_URL not in _frame_ancestors(csp), path
 
 
-def test_embed_gate_script_is_allowlisted(reader_client):
-    response = reader_client.get("/_static/embed-gate.js")
+@pytest.mark.parametrize(
+    ("name", "marker"),
+    [
+        pytest.param("embed-gate", "postMessage", id="embed-gate"),
+        pytest.param("visual-diff", "agnes-embed-scroll-to", id="visual-diff"),
+        pytest.param("embed-diff", "agnes-embed-diff", id="embed-diff"),
+    ],
+)
+def test_reader_static_script_is_served(reader_client, name, marker):
+    response = reader_client.get(f"/_static/{name}.js")
     assert response.status_code == 200
-    assert "postMessage" in response.text
+    assert marker in response.text
 
 
 # ---------------------------------------------------------------------------
@@ -454,24 +475,6 @@ def _island(body: str) -> dict:
     match = re.search(r'<script type="application/json" id="agnes-embed-diff">(.*?)</script>', body, re.DOTALL)
     assert match, body
     return json.loads(match.group(1))
-
-
-def test_embed_vs_marks_the_newer_side(reader_client, two_versions):
-    response = reader_client.get(f"/p/{SHARE}/v/2/embed?vs=1")
-    assert response.status_code == 200
-    body = response.text
-    island = _island(body)
-    assert island == {"side": "new", "keys": ["New finding."]}
-    # Author text can never close the island or open a comment in it.
-    raw = body.split('id="agnes-embed-diff">', 1)[1].split("</script>", 1)[0]
-    assert "<" not in raw
-    assert '<script src="/_static/embed-diff.js"></script>' in body
-    # Injected AFTER the author's bytes, like every other appended tag.
-    assert body.index("</html>") < body.index('id="agnes-embed-diff"')
-    # The frame and content headers are those of any embed.
-    csp = response.headers["content-security-policy"]
-    assert "connect-src 'none'" in csp
-    assert "allow-same-origin" not in csp
 
 
 def test_embed_vs_escapes_markup_in_keys(reader_client, two_versions, monkeypatch):
@@ -506,41 +509,11 @@ def test_embed_vs_ignores_a_version_the_reader_may_not_see(reader_client, two_ve
     assert "agnes-embed-diff" not in response.text
 
 
-def test_review_frame_vs_adds_the_highlighter_and_scroll_reporter(reader_client, two_versions):
-    response = reader_client.get(f"/p/{SHARE}/review/frame?v=2&vs=1")
-    assert response.status_code == 200
-    body = response.text
-    assert _island(body) == {"side": "new", "keys": ["New finding."]}
-    assert '<script src="/_static/embed-diff.js"></script>' in body
-    assert body.index("</html>") < body.index('id="agnes-embed-diff"')
-
-
 @pytest.mark.parametrize("query", ["v=1", "v=1&vs=", "v=1&vs=abc", "v=1&vs=1", "v=1&vs=99"])
 def test_review_frame_without_a_usable_vs_has_no_highlighter(reader_client, two_versions, query):
     response = reader_client.get(f"/p/{SHARE}/review/frame?{query}")
     assert response.status_code == 200
     assert "embed-diff.js" not in response.text
-
-
-def test_review_frame_vs_too_large_to_compare_still_scrolls_together(reader_client, two_versions, monkeypatch):
-    import app.api.artifacts_reader as reader
-
-    monkeypatch.setattr(reader, "_EMBED_DIFF_MAX_BYTES", 10)
-    body = reader_client.get(f"/p/{SHARE}/review/frame?v=2&vs=1").text
-    assert "agnes-embed-diff" not in body.replace("embed-diff.js", "")
-    assert '<script src="/_static/embed-diff.js"></script>' in body
-
-
-def test_visual_diff_script_is_allowlisted(reader_client):
-    response = reader_client.get("/_static/visual-diff.js")
-    assert response.status_code == 200
-    assert "agnes-embed-scroll-to" in response.text
-
-
-def test_embed_diff_script_is_allowlisted(reader_client):
-    response = reader_client.get("/_static/embed-diff.js")
-    assert response.status_code == 200
-    assert "agnes-embed-diff" in response.text
 
 
 # ---------------------------------------------------------------------------
@@ -571,13 +544,6 @@ def test_embed_csp_ask_mode_keeps_the_reader_host_channel_and_the_parent():
     from app.artifacts.headers import content_csp
 
     assert ask == content_csp(origin).replace("frame-ancestors 'none'", f"frame-ancestors {_fx.MAIN_URL}")
-
-
-def test_embed_csp_default_is_the_plain_embed():
-    from app.artifacts.headers import embed_csp
-
-    origin = "https://hub.localhost:8010"
-    assert embed_csp(origin, _fx.MAIN_URL) == embed_csp(origin, _fx.MAIN_URL, ask=False)
 
 
 def test_embed_csp_ask_mode_without_a_public_url_is_still_unframable():

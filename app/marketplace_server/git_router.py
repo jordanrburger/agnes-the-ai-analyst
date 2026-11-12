@@ -34,6 +34,9 @@ import asyncio
 import base64
 import logging
 import os
+import shutil
+import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from typing import AsyncIterator, Optional
 
@@ -43,6 +46,7 @@ from fastapi.responses import StreamingResponse
 
 from app.auth.pat_resolver import resolve_token_to_user
 from app.marketplace_server import git_backend
+from src import marketplace_filter
 from src.audit_helpers import log_safe
 from src.db import get_system_db
 
@@ -89,6 +93,24 @@ def _server_error() -> Response:
         status_code=500,
         media_type="text/plain; charset=utf-8",
     )
+
+
+def _push_refused() -> Response:
+    return Response(
+        content=b"the marketplace repository is read-only\n",
+        status_code=403,
+        media_type="text/plain; charset=utf-8",
+    )
+
+
+def is_push_request(request: Request, path: str) -> bool:
+    services = request.query_params.getlist("service")
+    return any("git-receive-pack" in service for service in services) or path.rstrip("/").endswith("git-receive-pack")
+
+
+def _read_only(env: dict) -> dict:
+    inherited = env.get("GIT_CONFIG_PARAMETERS", "").strip()
+    return {**env, "GIT_CONFIG_PARAMETERS": f"{inherited} 'http.receivepack'='false'".strip()}
 
 
 def _build_cgi_env(request: Request, path: str, repo_path: Path, remote_user: Optional[str], body_length: int) -> dict:
@@ -195,67 +217,83 @@ async def _drain_stderr(stderr: asyncio.StreamReader, chunks: list[bytes]) -> No
         chunks.append(chunk)
 
 
-async def _run_git_http_backend(env: dict, body: bytes) -> tuple[int, list[tuple[str, str]], AsyncIterator[bytes]]:
-    """Run `git http-backend` as a subprocess, feed it *body* on stdin, and
-    return (status_code, headers, body_stream). The GIL is not held by the
-    parent process during pack generation — the heavy lifting happens in a
-    real OS child process."""
-    proc = await asyncio.create_subprocess_exec(
-        *_GIT_HTTP_BACKEND,
-        env=env,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+@dataclass
+class _Child:
+    proc: subprocess.Popen[bytes]
+    stdout: asyncio.StreamReader
+    stderr: asyncio.StreamReader
+    transports: tuple[asyncio.BaseTransport, ...]
 
-    # Start draining stderr immediately, concurrently with everything below —
-    # see `_drain_stderr` for why this must not happen sequentially after
-    # stdout EOF / process exit.
+
+def _command() -> list[str]:
+    executable, *args = _GIT_HTTP_BACKEND
+    return [shutil.which(executable) or executable, *args]
+
+
+def _start(env: dict) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(_command(), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+async def _spawn(env: dict) -> _Child:
+    loop = asyncio.get_running_loop()
+    proc = _start(env)
+    assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+    stdout, stderr = asyncio.StreamReader(), asyncio.StreamReader()
+    transports: list[asyncio.BaseTransport] = []
+    try:
+        out_transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(stdout), proc.stdout)
+        transports.append(out_transport)
+        err_transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(stderr), proc.stderr)
+        transports.append(err_transport)
+    except BaseException:
+        proc.kill()
+        proc.stdin.close()
+        for transport in transports:
+            transport.close()
+        for pipe in (proc.stdout, proc.stderr)[len(transports) :]:
+            pipe.close()
+        proc.wait()
+        raise
+    return _Child(proc, stdout, stderr, tuple(transports))
+
+
+def _feed_stdin(proc: subprocess.Popen[bytes], body: bytes) -> None:
+    assert proc.stdin is not None
+    if body:
+        try:
+            proc.stdin.write(body)
+            proc.stdin.flush()
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.warning(
+                "git http-backend stopped reading stdin before the request body was fully written: %s",
+                exc,
+            )
+    try:
+        proc.stdin.close()
+    except (OSError, ValueError, RuntimeError):
+        pass
+
+
+async def _reap(child: _Child) -> None:
+    if child.proc.poll() is None:
+        child.proc.kill()
+    await asyncio.to_thread(child.proc.wait)
+    for transport in child.transports:
+        transport.close()
+
+
+async def _run_git_http_backend(env: dict, body: bytes) -> tuple[int, list[tuple[str, str]], AsyncIterator[bytes]]:
+    child = await _spawn(env)
+    proc = child.proc
+
     stderr_chunks: list[bytes] = []
-    stderr_task = asyncio.ensure_future(_drain_stderr(proc.stderr, stderr_chunks))
+    stderr_task = asyncio.ensure_future(_drain_stderr(child.stderr, stderr_chunks))
 
     try:
-        # Feed the request body. The child can exit — or close its stdin —
-        # before reading any of it: `git http-backend` never reads stdin for
-        # an `info/refs` GET, and a child that dies on a bad env loses the
-        # race against this write. On uvloop that surfaces as
-        # `RuntimeError: unable to perform operation on <WriteUnixTransport
-        # closed=True ...>; the handler is closed`; on vanilla asyncio as
-        # BrokenPipeError/ConnectionResetError out of `drain()`. None of
-        # those are fatal by themselves — the child may have already written
-        # its full response, and a genuine crash is diagnosed below by the
-        # empty-header-block check (stderr + exit code in the log).
-        if body:
-            try:
-                proc.stdin.write(body)
-                await proc.stdin.drain()
-            except (RuntimeError, BrokenPipeError, ConnectionResetError) as exc:
-                logger.warning(
-                    "git http-backend stopped reading stdin before the request body was fully written: %s",
-                    exc,
-                )
-        try:
-            proc.stdin.close()
-        except (RuntimeError, BrokenPipeError, ConnectionResetError):
-            pass
-
-        header_block = await _read_cgi_headers(proc.stdout)
+        await asyncio.to_thread(_feed_stdin, proc, body)
+        header_block = await _read_cgi_headers(child.stdout)
     except BaseException:
-        # Anything raised while reading headers — a malformed/over-long
-        # header line, or the awaiting task itself being cancelled — means
-        # `body_stream()` never gets created, so its `finally` (the only
-        # other place that kills the child and awaits stderr_task) never
-        # runs either. Without this, an interrupted fetch during this brief
-        # pre-streaming window leaks a hung `git http-backend` process and
-        # an orphaned drain task. Clean up the same way body_stream()'s
-        # finally does, then propagate the original failure.
-        if proc.returncode is None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-        await proc.wait()
+        await _reap(child)
         stderr_task.cancel()
         try:
             await stderr_task
@@ -264,15 +302,7 @@ async def _run_git_http_backend(env: dict, body: bytes) -> tuple[int, list[tuple
         raise
 
     if not header_block:
-        # stdout hit EOF before a single byte was written — a well-behaved
-        # git http-backend always emits at least a Status:/Content-Type
-        # header, so this means the process crashed or was killed before
-        # producing any output. _parse_cgi_status defaults to 200 absent a
-        # Status: header, which would otherwise report this hard failure to
-        # the client as an empty-but-successful response (the prior dulwich
-        # path returned a 500 here). Raise instead — the caller's except
-        # Exception already converts this into a 500 via _server_error().
-        await proc.wait()
+        await _reap(child)
         await stderr_task
         stderr = b"".join(stderr_chunks)
         logger.error(
@@ -284,30 +314,14 @@ async def _run_git_http_backend(env: dict, body: bytes) -> tuple[int, list[tuple
     status_code, headers = _parse_cgi_status(header_block)
 
     async def body_stream() -> AsyncIterator[bytes]:
-        assert proc.stdout is not None
         try:
             while True:
-                chunk = await proc.stdout.read(65536)
+                chunk = await child.stdout.read(65536)
                 if not chunk:
                     break
                 yield chunk
         finally:
-            # A client disconnect mid-stream raises GeneratorExit here via
-            # StreamingResponse's aclose(), *before* the child has finished
-            # writing its pack output. Since nothing is reading proc.stdout
-            # anymore, a child with more than a pipe buffer's worth of pack
-            # data left to write blocks on write() and never exits on its
-            # own — kill it instead of waiting for a natural exit that may
-            # never come. Signalling an already-exited (zombie) process is a
-            # harmless no-op, so no race condition to guard beyond the
-            # ProcessLookupError case (fully reaped between the check and
-            # the call).
-            if proc.returncode is None:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
-            await proc.wait()
+            await _reap(child)
             await stderr_task
             if proc.returncode not in (0, None):
                 stderr = b"".join(stderr_chunks)
@@ -320,10 +334,21 @@ async def _run_git_http_backend(env: dict, body: bytes) -> tuple[int, list[tuple
     return status_code, headers, body_stream()
 
 
+def _delivery_params(conn, user: dict, plugins: list[dict]) -> Optional[dict]:
+    served = {(p["marketplace_id"], p["original_name"]) for p in plugins}
+    try:
+        dropped = marketplace_filter.undelivered_subscriptions(conn, user["id"], served)
+    except Exception:
+        logger.exception("Failed to list undelivered plugins for user %r", user.get("id"))
+        return None
+    return {"included": sorted(p["prefixed_name"] for p in plugins), "dropped": dropped}
+
+
 async def _marketplace_git(path: str, request: Request):
     token = token_from_basic_auth(request.headers.get("authorization"))
     if not token:
         return _unauthorized()
+    is_push = is_push_request(request, path)
 
     # resolve_token_to_user / ensure_repo_for_user route through the
     # repository factory and ignore ``conn``; on Postgres pass None so the
@@ -349,7 +374,7 @@ async def _marketplace_git(path: str, request: Request):
         # Git channel doesn't need the reason — just auth yes/no.
         user, _reason = resolve_token_to_user(conn, token)
         if not user:
-            return None, None
+            return None, None, None
         # Restricted principals (co-session / agent-session) have no
         # marketplace-git surface: reject them outright instead of letting
         # ``ensure_repo_for_user`` or the ``user.get(...)`` calls below
@@ -358,19 +383,23 @@ async def _marketplace_git(path: str, request: Request):
         from app.auth.session_principal import PRINCIPAL_TYPES
 
         if isinstance(user, PRINCIPAL_TYPES):
-            return None, None
+            return None, None, None
+        if is_push:
+            return user, None, None
         try:
-            repo_path = git_backend.ensure_repo_for_user(conn, user)
+            plugins = marketplace_filter.resolve_user_marketplace(conn, user)
+            repo_path = git_backend.ensure_repo_for_user(conn, user, plugins=plugins)
         except Exception:
             # ``user`` may be a restricted principal (frozen dataclass, no
             # ``.get``) — never let the diagnostic label raise inside except.
             label = user.get("email") or user.get("id") if isinstance(user, dict) else type(user).__name__
             logger.exception("Failed to build repo for user %r", label)
-            return user, None
-        return user, repo_path
+            return user, None, None
+        delivery = _delivery_params(conn, user, plugins)
+        return user, repo_path, delivery
 
     try:
-        user, repo_path = await run_in_threadpool(_resolve_and_build_repo)
+        user, repo_path, delivery = await run_in_threadpool(_resolve_and_build_repo)
     finally:
         # DB touchpoints (resolve_token_to_user, ensure_repo_for_user) are
         # both done — close before spawning the subprocess, which only reads
@@ -384,23 +413,29 @@ async def _marketplace_git(path: str, request: Request):
 
     if user is None:
         return _unauthorized()
+
+    user_id = user.get("id") if isinstance(user, dict) else None
+    if is_push:
+        log_safe(
+            user_id=user_id,
+            action="marketplace.git_push",
+            resource=f"marketplace.git:{user_id or 'unknown'}",
+            result="denied",
+        )
+        return _push_refused()
     if repo_path is None:
         return _server_error()
 
-    # Log AFTER the PAT Basic-auth resolution above so user_id is real —
-    # never before. Classified fetch vs push by the git smart-HTTP endpoint
-    # name, not by HTTP method: both info/refs and git-upload-pack
-    # negotiation (fetch) can arrive as GET or POST.
-    action = "marketplace.git_push" if path.rstrip("/").endswith("git-receive-pack") else "marketplace.git_fetch"
     log_safe(
-        user_id=user.get("id") if isinstance(user, dict) else None,
-        action=action,
-        resource=f"marketplace.git:{user.get('id') if isinstance(user, dict) else 'unknown'}",
+        user_id=user_id,
+        action="marketplace.git_fetch",
+        resource=f"marketplace.git:{user_id or 'unknown'}",
+        params=delivery,
     )
 
     body = await request.body()
     remote_user = user.get("email") or user.get("id")
-    env = _build_cgi_env(request, path, repo_path, remote_user, len(body))
+    env = _read_only(_build_cgi_env(request, path, repo_path, remote_user, len(body)))
 
     try:
         status_code, headers, stream = await _run_git_http_backend(env, body)

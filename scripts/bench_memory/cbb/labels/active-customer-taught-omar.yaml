@@ -1,0 +1,10 @@
+conversation: active-customer-taught-omar
+cases:
+- taught
+seed_items: []
+expected:
+- kind: user_taught
+  lesson: active-customer-12-months
+  rubric: 3
+  failure_tags: []
+  action: create

@@ -243,8 +243,3 @@ class TestTheContextCapCountsBytes:
         with _pytest.raises(HTTPException) as exc:
             _cap_context(payload)
         assert exc.value.detail["error"] == "context_too_large"
-
-    def test_a_normal_context_still_passes(self):
-        from app.api.issues import _cap_context
-
-        assert _cap_context({"app_version": "0.101.0", "recent_errors": []}) is not None

@@ -166,6 +166,34 @@ locals {
       },
     ) : {}
   }
+
+  otel_collector_version     = "0.163.2"
+  otel_collector_deb_sha256  = "5a175c93c5a560368c1bdbf0ec25fdc06e7b7d852f424bf7dbc36da6fd495db7"
+  otel_collector_any_enabled = anytrue([for inst in local.all_instances : inst.otel_collector_enabled])
+  otel_collector_secrets     = local.otel_collector_any_enabled ? setsubtract(toset(compact([var.otel_collector.token_secret])), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.kai_agent_secrets, local.per_instance_oauth_secrets, local.datadog_secrets, toset(flatten([for inst in local.all_instances : keys(inst.runtime_secret_env)])))) : toset([])
+  otel_collector_journald_units = [
+    "agnes-db-backup.service",
+    "agnes-db-restore-full.service",
+    "agnes-db-backup-schedule.service",
+    "agnes-state-applier.service",
+    "agnes-watchdog.service",
+  ]
+  otel_collector_config_b64 = {
+    for inst in local.all_instances : inst.name => inst.otel_collector_enabled ? base64encode(templatefile("${path.module}/files/otel-collector/config.yaml.tpl", {
+      env                    = inst.deployment_env != "" ? inst.deployment_env : inst.name
+      role                   = inst.role
+      instance               = inst.name
+      customer               = var.customer_name
+      endpoint               = var.otel_collector.endpoint
+      headers                = var.otel_collector.headers
+      base_url               = (inst.tls_mode == "caddy" && inst.domain != "") ? "https://${inst.domain}" : "http://127.0.0.1:8000"
+      acme_hosts             = (inst.tls_mode == "caddy" && inst.domain != "") ? [inst.domain] : []
+      tls_hosts              = (inst.tls_mode == "caddy" && inst.domain != "") ? compact([inst.domain, try(inst.domain_alias, "")]) : []
+      postgres_enabled       = var.enable_datadog
+      container_logs_enabled = !local.cloud_logging_logs_active
+      journald_units         = local.otel_collector_journald_units
+    })) : ""
+  }
   # Per-VM OAuth (Sign-in with Google) secret names, derived from
   # var.oauth_secret_name_template. Empty template -> empty map ->
   # startup-script falls back to legacy `google-oauth-client-{id,secret}`.
@@ -214,19 +242,9 @@ locals {
   # "already exists" — the same duplicate-binding trap
   # oauth_secret_name_template documents.
   kai_agent_any_enabled = anytrue([for inst in local.all_instances : inst.kai_agent_enabled])
-  kai_agent_secrets = local.kai_agent_any_enabled ? setsubtract(toset(compact(concat([
+  kai_agent_secrets = local.kai_agent_any_enabled ? setsubtract(toset(compact([
     var.kai_agent_jwt_secret,
-    var.kai_agent_e2b_key_secret,
-  ], [for inst in local.all_instances : inst.kai_agent_e2b_key_secret if inst.kai_agent_enabled]))), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.per_instance_oauth_secrets)) : toset([])
-
-  kai_e2b_key_reserved_secrets = setunion(
-    toset(keys(local.runtime_secret_env_effective)),
-    toset(keys(var.runtime_secret_env_multiline)),
-    toset(var.runtime_secrets),
-    toset(flatten([for inst in local.all_instances : keys(inst.runtime_secret_env)])),
-    toset(compact([var.dispatcher_key_secret, var.dispatcher_vertex_sa_secret, var.datadog_api_key_secret, var.kai_agent_jwt_secret])),
-    local.per_instance_oauth_secrets,
-  )
+  ])), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.per_instance_oauth_secrets)) : toset([])
 
   # What each VM's startup script receives as `runtime_secret_env`: the
   # module-wide map plus the instance's own, the latter winning.
@@ -500,20 +518,15 @@ resource "google_storage_bucket" "artifacts" {
 
     precondition {
       condition     = !var.artifacts_enabled || length(local.artifacts_hosts_in_use) > 0
-      error_message = "artifacts_enabled = true needs a reader host on at least one VM — set artifacts_host (prod) or an instance's own artifacts_host; the reader host has no same-origin fallback."
+      error_message = "artifacts_enabled = true needs a reader host on at least one VM — give the prod VM a domain (its host is then artifacts.<domain>), or set artifacts_host (prod) or an instance's own artifacts_host; the reader host has no same-origin fallback."
     }
     precondition {
-      condition     = !var.artifacts_enabled || length(distinct(local.artifacts_hosts_in_use)) == length(local.artifacts_hosts_in_use)
+      condition     = !var.artifacts_enabled || length(distinct(local.artifacts_hosts_canonical)) == length(local.artifacts_hosts_canonical)
       error_message = "two VMs resolve to the same artifacts_host — each instance needs its own reader hostname (DNS can point a name at only one of them)."
     }
     precondition {
-      condition = alltrue([
-        for inst in local.all_instances : !contains(
-          compact([inst.domain, try(inst.domain_alias, "")]),
-          local.artifacts_host_by_vm[inst.name],
-        )
-      ])
-      error_message = "an instance's artifacts_host equals its domain or domain_alias — the reader host must be a separate hostname, and two Caddy site blocks sharing one address stop Caddy from starting."
+      condition     = length(setintersection(toset(local.artifacts_hosts_canonical), toset(local.primary_hostnames_canonical))) == 0
+      error_message = "an artifacts_host equals a VM's domain or domain_alias — the reader host must be a separate hostname, and two Caddy site blocks sharing one address stop Caddy from starting (DNS also points a name at only one VM)."
     }
   }
 
@@ -639,19 +652,21 @@ locals {
   } : {}
   runtime_secret_env_effective = merge(var.runtime_secret_env, local.artifacts_secret_env)
 
-  # The reader host each VM serves, "" = Artifacts off on that VM. A VM's own
-  # `artifacts_host` wins; the module-wide `var.artifacts_host` applies to the
-  # PROD VM only — module variables reach every VM of the call, and two VMs
-  # claiming one hostname means one of them serves a name DNS never sends it
-  # (and loops on its certificate). A dev VM gets Artifacts by naming its own.
   artifacts_host_by_vm = {
     for inst in local.all_instances : inst.name => (
       !var.artifacts_enabled ? "" :
       try(inst.artifacts_host, "") != "" ? inst.artifacts_host :
-      inst.name == var.prod_instance.name ? var.artifacts_host : ""
+      inst.name != var.prod_instance.name ? "" :
+      var.artifacts_host != "" ? var.artifacts_host :
+      var.prod_instance.domain != "" ? "artifacts.${var.prod_instance.domain}" : ""
     )
   }
-  artifacts_hosts_in_use = compact(values(local.artifacts_host_by_vm))
+  artifacts_hosts_in_use    = compact(values(local.artifacts_host_by_vm))
+  artifacts_hosts_canonical = [for h in local.artifacts_hosts_in_use : lower(trimsuffix(h, "."))]
+  primary_hostnames_canonical = [
+    for h in compact(flatten([for inst in local.all_instances : [inst.domain, try(inst.domain_alias, "")]])) :
+    lower(trimsuffix(h, "."))
+  ]
 }
 
 # Grant read access to secrets that get auto-injected as .env entries (Anthropic,
@@ -702,12 +717,6 @@ resource "google_secret_manager_secret_iam_member" "vm_dispatcher" {
   member    = "serviceAccount:${google_service_account.vm.email}"
 }
 
-# kai-agent engine secrets (shared JWT secret + E2B key) — read-only, and only
-# when some instance actually enables the engine. Both secrets must already
-# exist (created out-of-band, like the dispatcher's above). A secret also
-# mapped in runtime_secret_env is deliberately absent from this for_each (see
-# the setsubtract in locals) — the grant already exists there, and declaring
-# it twice errors the apply.
 resource "google_secret_manager_secret_iam_member" "vm_kai_agent" {
   for_each  = local.kai_agent_secrets
   project   = var.gcp_project_id
@@ -738,6 +747,14 @@ resource "google_secret_manager_secret_iam_member" "vm_oauth" {
 # one at boot and writes it only into /etc/datadog-agent/datadog.yaml.
 resource "google_secret_manager_secret_iam_member" "vm_datadog" {
   for_each  = local.datadog_secrets
+  project   = var.gcp_project_id
+  secret_id = each.value
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.vm.email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "vm_otel_collector" {
+  for_each  = local.otel_collector_secrets
   project   = var.gcp_project_id
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
@@ -916,6 +933,40 @@ resource "google_compute_address" "ip" {
   })
 }
 
+locals {
+  capacity_reservations = {
+    for inst in local.all_instances : "${inst.name}-${reverse(split("/", inst.machine_type))[0]}" => merge(inst, {
+      reserved_machine_type = reverse(split("/", inst.machine_type))[0]
+    })
+    if inst.capacity_reservation
+  }
+  capacity_reservation_name_by_vm = { for name, inst in local.capacity_reservations : inst.name => name }
+}
+
+resource "google_compute_reservation" "vm" {
+  for_each = local.capacity_reservations
+
+  name                          = each.key
+  project                       = var.gcp_project_id
+  zone                          = var.zone
+  description                   = "Standing capacity for the Agnes VM ${each.value.name}"
+  specific_reservation_required = true
+
+  specific_reservation {
+    count = 1
+    instance_properties {
+      machine_type = each.value.reserved_machine_type
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = length(each.key) <= 63
+      error_message = "The capacity reservation name ${each.key} (VM name + machine type) is longer than the 63 characters GCE allows; shorten the VM name."
+    }
+  }
+}
+
 resource "terraform_data" "artifacts_store_backend" {
   for_each         = { for inst in local.all_instances : inst.name => inst }
   triggers_replace = local.artifacts_host_by_vm[each.key] != "" ? var.artifacts_store_backend : ""
@@ -943,6 +994,17 @@ resource "google_compute_instance" "vm" {
   # restarts it in place, which is what an operator resizing a
   # running deployment actually wants.
   allow_stopping_for_update = true
+
+  dynamic "reservation_affinity" {
+    for_each = contains(keys(local.capacity_reservation_name_by_vm), each.key) ? [google_compute_reservation.vm[local.capacity_reservation_name_by_vm[each.key]].name] : []
+    content {
+      type = "SPECIFIC_RESERVATION"
+      specific_reservation {
+        key    = "compute.googleapis.com/reservation-name"
+        values = [reservation_affinity.value]
+      }
+    }
+  }
 
   # Opt-in per VM. Until this was wired, a deployment could only set the flag
   # out of band, and the provider's own `false` default silently reverted it on
@@ -1060,6 +1122,11 @@ resource "google_compute_instance" "vm" {
     datadog_api_key_secret        = var.datadog_api_key_secret
     datadog_agent_version         = var.datadog_agent_version
     datadog_files_b64             = local.datadog_files_b64[each.value.name]
+    otel_collector_enabled        = each.value.otel_collector_enabled
+    otel_collector_config_b64     = local.otel_collector_config_b64[each.value.name]
+    otel_collector_version        = local.otel_collector_version
+    otel_collector_deb_sha256     = local.otel_collector_deb_sha256
+    otel_collector_token_secret   = var.otel_collector.token_secret
     dispatcher_enabled            = each.value.dispatcher_enabled
     dispatcher_image              = var.dispatcher_image
     dispatcher_key_secret         = var.dispatcher_key_secret
@@ -1089,7 +1156,8 @@ resource "google_compute_instance" "vm" {
     # object's kai_agent_image field).
     kai_agent_image             = each.value.kai_agent_image != "" ? each.value.kai_agent_image : var.kai_agent_image
     kai_agent_jwt_secret        = var.kai_agent_jwt_secret
-    kai_agent_e2b_key_secret    = each.value.kai_agent_e2b_key_secret != "" ? each.value.kai_agent_e2b_key_secret : var.kai_agent_e2b_key_secret
+    kai_agent_model             = var.kai_agent_model
+    kai_agent_utility_model     = var.kai_agent_utility_model
     extraction_worker_enabled   = each.value.extraction_worker_enabled
     extraction_worker_image     = var.extraction_worker_image
     extraction_worker_mem_limit = each.value.extraction_worker_mem_limit
@@ -1144,6 +1212,10 @@ resource "google_compute_instance" "vm" {
       condition     = !var.enable_datadog || var.datadog_api_key_secret != ""
       error_message = "enable_datadog = true requires datadog_api_key_secret (the Secret Manager secret NAME holding the agent's API key)."
     }
+    precondition {
+      condition     = !each.value.otel_collector_enabled || (var.otel_collector.endpoint != "" && var.otel_collector.token_secret != "")
+      error_message = "otel_collector_enabled = true requires otel_collector.endpoint and otel_collector.token_secret."
+    }
 
     # Asking for a destination whose collector was never provisioned is the
     # silent-failure shape again: the VM boots, the agent reports healthy, and
@@ -1170,7 +1242,6 @@ resource "google_compute_instance" "vm" {
       condition = !each.value.kai_agent_enabled || (
         (each.value.kai_agent_image != "" || var.kai_agent_image != "") &&
         var.kai_agent_jwt_secret != "" &&
-        (each.value.kai_agent_e2b_key_secret != "" || var.kai_agent_e2b_key_secret != "") &&
         contains(keys(var.kai_agent_env), "HOST_AGENT_IDENTITY") &&
         contains(keys(var.kai_agent_env), "CLOUD_LLM_PROVIDER") &&
         (lookup(var.kai_agent_env, "CLOUD_LLM_PROVIDER", "") != "anthropic" || (
@@ -1178,7 +1249,7 @@ resource "google_compute_instance" "vm" {
           contains(keys(var.kai_agent_env), "ANTHROPIC_UPSTREAM_API_KEY")
         ))
       )
-      error_message = "kai_agent_enabled=true on instance ${each.value.name} requires an engine image (the instance's own kai_agent_image or the module's), plus kai_agent_jwt_secret on the module and a kai_agent_e2b_key_secret (the instance's own or the module's), plus kai_agent_env carrying HOST_AGENT_IDENTITY and CLOUD_LLM_PROVIDER (and the ANTHROPIC_UPSTREAM_URL/ANTHROPIC_UPSTREAM_API_KEY pair when the provider is anthropic) — the engine's env validation refuses to boot without them."
+      error_message = "kai_agent_enabled=true on instance ${each.value.name} requires an engine image (the instance's own kai_agent_image or the module's), plus kai_agent_jwt_secret on the module, plus kai_agent_env carrying HOST_AGENT_IDENTITY and CLOUD_LLM_PROVIDER (and the ANTHROPIC_UPSTREAM_URL/ANTHROPIC_UPSTREAM_API_KEY pair when the provider is anthropic) — the engine's env validation refuses to boot without them."
     }
 
     # The docker sandbox backend has two halves that only work together: the
@@ -1186,15 +1257,6 @@ resource "google_compute_instance" "vm" {
     # rendered by the startup script off these values, so catch a VM that
     # selects the backend with nothing to run (no engine, or no image) at
     # plan time rather than as a 503 on the first chat.
-    precondition {
-      condition = each.value.kai_agent_e2b_key_secret == "" || !contains(setunion(local.kai_e2b_key_reserved_secrets, toset([
-        google_secret_manager_secret.jwt.secret_id,
-        google_secret_manager_secret.session.secret_id,
-        google_secret_manager_secret.postgres.secret_id,
-      ])), each.value.kai_agent_e2b_key_secret)
-      error_message = "kai_agent_e2b_key_secret \"${each.value.kai_agent_e2b_key_secret}\" on instance ${each.value.name} names a secret this module already grants for another purpose (runtime_secret_env, runtime_secret_env_multiline, runtime_secrets, the dispatcher, Datadog, an OAuth client, the engine JWT or the app's own jwt/session/postgres secrets). Give the E2B key its own secret."
-    }
-
     precondition {
       condition     = contains(["e2b", "docker"], each.value.kai_sandbox_backend)
       error_message = "kai_sandbox_backend on instance ${each.value.name} must be \"e2b\" or \"docker\"."
@@ -1275,6 +1337,7 @@ resource "google_compute_instance" "vm" {
     google_secret_manager_secret_iam_member.vm_dispatcher,
     google_secret_manager_secret_iam_member.vm_kai_agent,
     google_secret_manager_secret_iam_member.vm_datadog,
+    google_secret_manager_secret_iam_member.vm_otel_collector,
     google_secret_manager_secret_version.jwt,
     google_secret_manager_secret_version.session,
     google_secret_manager_secret_version.artifacts_access_key,

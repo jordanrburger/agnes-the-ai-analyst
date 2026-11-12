@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ApiError } from '../../api/errors'
 import { RegistryBusyError, syncApi } from './api'
 import type { JobRecord, TableRegistryRow } from './types'
+import { humanError } from '../../api/errorMessages'
 
 export type SyncBadgeState = 'idle' | 'running'
 
 const POLL_BUSY_MS = 3000
 const POLL_IDLE_MS = 5000
+const CANCELLED_BY_ADMIN = 'cancelled_by_admin'
 
 export function useSyncPage(api: ApiClient) {
   const client = useMemo(() => syncApi(api), [api])
-  const toast = useAppToast()
 
   const [rows, setRows] = useState<TableRegistryRow[] | undefined>(undefined)
   const [loadError, setLoadError] = useState<Error | undefined>(undefined)
@@ -22,6 +23,9 @@ export function useSyncPage(api: ApiClient) {
   const [jobError, setJobError] = useState<string | null>(null)
   const [triggering, setTriggering] = useState(false)
   const [downloadingIds, setDownloadingIds] = useState<readonly string[]>([])
+  const [cancelEnabled, setCancelEnabled] = useState(false)
+  const [liveJob, setLiveJob] = useState<JobRecord | null>(null)
+  const [cancelling, setCancelling] = useState(false)
 
   const registryLoadedRef = useRef(false)
   const wasSyncingRef = useRef(false)
@@ -47,9 +51,9 @@ export function useSyncPage(api: ApiClient) {
       const error = e instanceof Error ? e : new Error(String(e))
       if (!mountedRef.current) return
       setLoadError(error)
-      toast('Failed to load tables: ' + error.message, 'error')
+      toast('Failed to load tables: ' + humanError(error), 'error')
     }
-  }, [client, toast])
+  }, [client])
 
   const reportJobOutcome = useCallback(async (): Promise<boolean> => {
     const jobId = lastJobIdRef.current
@@ -60,6 +64,11 @@ export function useSyncPage(api: ApiClient) {
       if (lastJobIdRef.current !== jobId) return false
       lastJobIdRef.current = null
       if (!mountedRef.current) return true
+      if (job.error === CANCELLED_BY_ADMIN) {
+        setRunSummaryJob(null)
+        setJobError(null)
+        return true
+      }
       setRunSummaryJob(job)
       if (job.status === 'failed' || job.error) {
         setJobError(
@@ -81,7 +90,7 @@ export function useSyncPage(api: ApiClient) {
       }
       return false
     }
-  }, [client, toast])
+  }, [client])
 
   const checkStatus = useCallback(async () => {
     if (statusPendingRef.current || !mountedRef.current) return
@@ -92,6 +101,10 @@ export function useSyncPage(api: ApiClient) {
       const finished = wasSyncingRef.current && !status.locked
       wasSyncingRef.current = status.locked
       if (!mountedRef.current) return
+      setCancelEnabled(status.cancel_enabled)
+      const live = status.cancel_enabled ? await client.liveJob() : null
+      if (!mountedRef.current) return
+      setLiveJob(live)
       const registryRefreshed = status.locked || finished || !registryLoadedRef.current
       if (registryRefreshed) await loadRegistry()
       if (!mountedRef.current) return
@@ -160,13 +173,35 @@ export function useSyncPage(api: ApiClient) {
         await checkStatus()
       } catch (e) {
         const error = e instanceof Error ? e : new Error(String(e))
-        toast((tables ? 'Download failed: ' : 'Trigger failed: ') + error.message, 'error')
+        toast((tables ? 'Download failed: ' : 'Trigger failed: ') + humanError(error), 'error')
       } finally {
         if (!tables) triggeringRef.current = false
         if (mountedRef.current) setBusy(false)
       }
     },
-    [client, checkStatus, toast],
+    [client, checkStatus],
+  )
+
+  const cancel = useCallback(
+    async (jobId: string): Promise<boolean> => {
+      setCancelling(true)
+      try {
+        const result = await client.cancel(jobId)
+        if (!mountedRef.current) return true
+        toast(result.message, 'success')
+        setLiveJob(null)
+        await checkStatus()
+        return true
+      } catch (e) {
+        const error = e instanceof Error ? e : new Error(String(e))
+        toast('Could not cancel the sync: ' + humanError(error), 'error')
+        await checkStatus()
+        return false
+      } finally {
+        if (mountedRef.current) setCancelling(false)
+      }
+    },
+    [client, checkStatus],
   )
 
   return {
@@ -181,5 +216,9 @@ export function useSyncPage(api: ApiClient) {
     triggering,
     downloadingIds,
     trigger,
+    cancelEnabled,
+    liveJob,
+    cancelling,
+    cancel,
   }
 }

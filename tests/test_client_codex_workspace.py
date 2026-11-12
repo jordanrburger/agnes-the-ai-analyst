@@ -30,8 +30,12 @@ def test_link_skills_creates_relative_links_and_prunes(tmp_path):
     (tmp_path / ".agents/skills").mkdir(parents=True)
     os.symlink("../../.claude/skills/gone", tmp_path / ".agents/skills/gone")
     assert W.link_skills(tmp_path) == ["one"]
-    assert os.readlink(tmp_path / ".agents/skills/one") == "../../.claude/skills/one"
+    link = tmp_path / ".agents/skills/one"
+    assert os.readlink(link) == "../../.claude/skills/one"
     assert not (tmp_path / ".agents/skills/gone").is_symlink()
+    os.utime(link, ns=(1_000_000_000, 1_000_000_000), follow_symlinks=False)
+    assert W.link_skills(tmp_path) == ["one"]
+    assert link.lstat().st_mtime_ns == 1_000_000_000
 
 
 def test_cli_access_grant_merges_and_revoke_takes_back_only_its_own(tmp_path):
@@ -577,6 +581,35 @@ def test_a_config_agnes_never_granted_is_left_alone_on_removal(tmp_path, monkeyp
     assert (ws / ".codex" / "config.toml").read_text() == mine
 
 
+def test_on_windows_cli_access_writes_only_the_writable_roots_and_reports_degraded(tmp_path, monkeypatch):
+    monkeypatch.setattr(W, "_network_on_this_platform", lambda: False)
+    cfg = tmp_path / ".codex" / "config.toml"
+    for _ in range(2):
+        row = W.converge_cli_access(tmp_path, "https://agnes.example.com")
+        assert row.state == "degraded" and "approval" in row.detail
+        assert tomllib.loads(cfg.read_text()) == {"sandbox_workspace_write": {"writable_roots": W.WRITABLE_ROOTS}}
+    mine = cfg.read_text() + "\n[features.network_proxy]\nenabled = true\n"
+    cfg.write_text(mine)
+    assert W.converge_cli_access(tmp_path, "https://agnes.example.com").state == "drifted"
+    assert cfg.read_text() == mine
+    W.remove_files(tmp_path)
+    assert tomllib.loads(cfg.read_text()) == {"features": {"network_proxy": {"enabled": True}}}
+
+
+def test_on_windows_converge_takes_back_the_network_keys_an_earlier_version_granted(tmp_path, monkeypatch):
+    cfg = tmp_path / ".codex" / "config.toml"
+    cfg.parent.mkdir()
+    cfg.write_text('model = "x"\n')
+    original = tomllib.loads(cfg.read_text())
+    W.converge_cli_access(tmp_path, "https://agnes.example.com")
+    monkeypatch.setattr(W, "_network_on_this_platform", lambda: False)
+    assert W.converge_cli_access(tmp_path, "https://agnes.example.com").state == "degraded"
+    roots = {"sandbox_workspace_write": {"writable_roots": W.WRITABLE_ROOTS}}
+    assert tomllib.loads(cfg.read_text()) == {**original, **roots}
+    W.remove_files(tmp_path)
+    assert tomllib.loads(cfg.read_text()) == original
+
+
 def test_adding_a_client_to_an_unsafe_directory_is_refused_before_any_write(tmp_path, monkeypatch):
     from cli.commands.init import init_app
 
@@ -814,3 +847,168 @@ def test_update_does_not_report_an_error_for_a_limit_the_user_owns(tmp_path, mon
     report: list[dict] = []
     _step_codex_workspace(ws, report=report)
     assert report[0]["status"] == "ok"
+
+
+def _windows(monkeypatch):
+    monkeypatch.setattr(W.sys, "platform", "win32")
+
+    def no_privilege(*a, **k):
+        raise OSError(1314, "A required privilege is not held by the client")
+
+    monkeypatch.setattr(W.os, "symlink", no_privilege)
+
+
+def test_link_skills_on_windows_uses_junctions_never_symlinks(tmp_path, monkeypatch):
+    (tmp_path / ".claude/skills/one").mkdir(parents=True)
+    _windows(monkeypatch)
+    made = []
+
+    def junction(target, link):
+        made.append((target, link))
+        os.mkdir(link)
+
+    monkeypatch.setattr(W, "_create_junction", junction)
+    assert W.link_skills(tmp_path) == ["one"]
+    assert made == [(str(tmp_path / ".claude/skills/one"), str(tmp_path / ".agents/skills/one"))]
+
+
+def test_link_skills_on_windows_copies_when_a_junction_is_refused(tmp_path, monkeypatch):
+    skill = tmp_path / ".claude/skills/one"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("body")
+    _windows(monkeypatch)
+
+    def refused(target, link):
+        raise OSError("junction refused")
+
+    monkeypatch.setattr(W, "_create_junction", refused)
+    assert W.link_skills(tmp_path) == ["one"]
+    copied = tmp_path / ".agents/skills/one"
+    assert (copied / "SKILL.md").read_text() == "body"
+    assert (copied / W.SKILL_COPY_MARKER).exists()
+
+
+def test_link_skills_refreshes_an_owned_copy_and_keeps_a_foreign_dir(tmp_path, monkeypatch):
+    skill = tmp_path / ".claude/skills/one"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("v1")
+    (tmp_path / ".claude/skills/two").mkdir()
+    foreign = tmp_path / ".agents/skills/two"
+    foreign.mkdir(parents=True)
+    (foreign / "mine.md").write_text("keep")
+    _windows(monkeypatch)
+    monkeypatch.setattr(W, "_create_junction", lambda t, l: (_ for _ in ()).throw(OSError("no")))
+    W.link_skills(tmp_path)
+    (skill / "SKILL.md").write_text("v2")
+    W.link_skills(tmp_path)
+    assert (tmp_path / ".agents/skills/one/SKILL.md").read_text() == "v2"
+    assert (foreign / "mine.md").read_text() == "keep"
+
+
+def test_unlink_skills_on_windows_removes_owned_copies_only(tmp_path, monkeypatch):
+    (tmp_path / ".claude/skills/one").mkdir(parents=True)
+    foreign = tmp_path / ".agents/skills/two"
+    foreign.mkdir(parents=True)
+    (foreign / "mine.md").write_text("keep")
+    _windows(monkeypatch)
+    monkeypatch.setattr(W, "_create_junction", lambda t, l: (_ for _ in ()).throw(OSError("no")))
+    W.link_skills(tmp_path)
+    assert W.unlink_skills(tmp_path) == ["one"]
+    assert not (tmp_path / ".agents/skills/one").exists()
+    assert (foreign / "mine.md").exists()
+
+
+def test_unlink_skills_on_windows_removes_a_junction_without_touching_its_target(tmp_path, monkeypatch):
+    target = tmp_path / ".claude/skills/one"
+    target.mkdir(parents=True)
+    (target / "SKILL.md").write_text("body")
+    link = tmp_path / ".agents/skills/one"
+    link.parent.mkdir(parents=True)
+    link.mkdir()
+    _windows(monkeypatch)
+    monkeypatch.setattr(W, "_is_junction", lambda p: p == link)
+    monkeypatch.setattr(W, "_junction_target", lambda p: str(target))
+    removed_dirs = []
+    real_rmdir = os.rmdir
+
+    def recording_rmdir(p, *a, **k):
+        removed_dirs.append(Path(p))
+        return real_rmdir(p, *a, **k)
+
+    monkeypatch.setattr(W.os, "rmdir", recording_rmdir)
+    assert W.unlink_skills(tmp_path) == ["one"]
+    assert link in removed_dirs
+    assert (target / "SKILL.md").read_text() == "body"
+
+
+def _os_without_isjunction(lstat=None):
+    import types
+
+    path = types.SimpleNamespace(**{k: v for k, v in vars(os.path).items() if k != "isjunction"})
+    return types.SimpleNamespace(path=path, lstat=lstat or os.lstat)
+
+
+def test_is_junction_falls_back_to_reparse_attribute_without_isjunction(tmp_path, monkeypatch):
+    import stat
+    import types
+
+    reparse = tmp_path / "reparse"
+    plain = tmp_path / "plain"
+
+    def lstat(path):
+        return types.SimpleNamespace(st_file_attributes=0x400 if str(path) == str(reparse) else 0)
+
+    monkeypatch.setattr(W, "os", _os_without_isjunction(lstat))
+    monkeypatch.setattr(W.sys, "platform", "win32")
+    monkeypatch.setattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400, raising=False)
+    assert W._is_junction(reparse) is True
+    assert W._is_junction(plain) is False
+
+
+def test_is_junction_fallback_is_false_off_windows(tmp_path, monkeypatch):
+    monkeypatch.setattr(W, "os", _os_without_isjunction())
+    monkeypatch.setattr(W.sys, "platform", "linux")
+    assert W._is_junction(tmp_path) is False
+
+
+def test_skill_copy_check_never_accepts_a_junction_or_symlink(tmp_path, monkeypatch):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / W.SKILL_COPY_MARKER).write_text("x")
+    assert W._is_skill_copy(real) is True
+    monkeypatch.setattr(W, "_is_junction", lambda p: True)
+    assert W._is_skill_copy(real) is False
+
+
+def test_a_foreign_junction_is_left_alone_by_link_and_unlink(tmp_path, monkeypatch):
+    skill = tmp_path / ".claude/skills/one"
+    skill.mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    link = tmp_path / ".agents/skills/one"
+    link.mkdir(parents=True)
+    _windows(monkeypatch)
+    monkeypatch.setattr(W, "_is_junction", lambda p: p == link)
+    monkeypatch.setattr(W, "_junction_target", lambda p: str(elsewhere))
+    created = []
+    monkeypatch.setattr(W, "_create_junction", lambda t, l: created.append(l))
+    removed = []
+    monkeypatch.setattr(W.os, "rmdir", lambda p, *a, **k: removed.append(p))
+    assert W.link_skills(tmp_path) == []
+    assert W.unlink_skills(tmp_path) == []
+    assert created == [] and link not in [Path(r) for r in removed]
+    assert link.exists()
+
+
+def test_a_dangling_foreign_junction_is_not_pruned(tmp_path, monkeypatch):
+    (tmp_path / ".claude/skills").mkdir(parents=True)
+    link = tmp_path / ".agents/skills/gone"
+    link.mkdir(parents=True)
+    _windows(monkeypatch)
+    monkeypatch.setattr(W, "_is_junction", lambda p: p == link)
+    monkeypatch.setattr(W, "_junction_target", lambda p: str(tmp_path / "elsewhere"))
+    monkeypatch.setattr(Path, "exists", lambda self: False if self == link else os.path.exists(self))
+    removed = []
+    monkeypatch.setattr(W, "_remove_skill_entry", lambda e: removed.append(e))
+    W.link_skills(tmp_path)
+    assert removed == []

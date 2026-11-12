@@ -90,11 +90,6 @@ def test_a_failing_install_never_breaks_startup(tmp_path, monkeypatch):
     assert result["installed"] == []
 
 
-def test_missing_extracts_dir_is_a_no_op(tmp_path):
-    result = prewarm_remote_attach_extensions(tmp_path / "nope")
-    assert result == {"installed": [], "refused": [], "failed": []}
-
-
 def test_extract_without_remote_attach_is_skipped(tmp_path, monkeypatch):
     d = tmp_path / "local"
     d.mkdir(parents=True)

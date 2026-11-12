@@ -1,26 +1,3 @@
-"""Track C7 MVP — the caller-row-filtering laundering assertion against a
-REAL Postgres backend (adversarial RBAC hardening review, PR #1742, Fix 3).
-
-``tests/test_agent_delegation.py::TestDelegationLaundering`` proves THE
-SECURITY INVARIANT of delegation — a delegated child session's row-level
-access policy binds to the ORIGINAL CALLER, never A's owner or B's owner —
-but only against DuckDB-backed app-state (its ``e2e_env`` fixture sets no
-``DATABASE_URL``). ``tests/db_pg/test_endpoints_smoke.py``'s PG
-status-parity sweep exempts the delegate route entirely, citing that
-DuckDB-only test as coverage. This file closes the gap: the SAME assertion,
-driven through a real Postgres backend for every app-state table the
-delegation path touches (users, groups, resource_grants, table_registry's
-access-policy column, agents/agent_scope, chat_sessions) — mirroring the
-alembic-head + system-group-seed idiom from
-``tests/db_pg/_parity_sweep_util.py`` / ``test_resolve_agent_authority_pg.py``.
-
-The row DATA itself and the SQL access-policy evaluation still run through
-``extract.duckdb``/``analytics.duckdb`` — those are the analytics engine
-regardless of app-state backend (the extract.duckdb contract in
-``docs/architecture.md``), so exercising them via DuckDB here is the
-correct, unchanged split — not a parity gap.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -30,8 +7,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
-
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -40,18 +16,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 OWN_ROWS_POLICY = "SELECT * FROM deleg_reports_pg WHERE owner_email = $user_email"
 
 
-def _migrate_pg(pg_engine, monkeypatch) -> None:
+def _migrate_pg(pg_engine_at_head, monkeypatch) -> None:
     """Alembic-upgrade the test Postgres + point the repo factory at it,
     then seed the Admin/Everyone system groups alembic itself doesn't seed
     (mirrors ``tests/db_pg/_parity_sweep_util.py``'s ``build_seeded_client``)."""
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -59,7 +29,7 @@ def _migrate_pg(pg_engine, monkeypatch) -> None:
 
     from tests.db_pg._parity_sweep_util import _seed_pg_system_groups
 
-    _seed_pg_system_groups(pg_engine)
+    _seed_pg_system_groups(pg_engine_at_head)
 
 
 def _make_workdir_mgr(tmp_path: Path, repo):
@@ -113,7 +83,7 @@ async def _drive_one_child_to_answer(mgr, exclude_chat_id: str, answer_text: str
     return child
 
 
-def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine, tmp_path):
+def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine_at_head, tmp_path):
     """PG-flavored twin of ``tests/test_agent_delegation.py``'s
     ``deleg_env`` fixture — same scenario (admin owns B, shares it to a
     grantee's group, a table access policy on the data B's scope reaches),
@@ -129,7 +99,7 @@ def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine, t
     a ``create_app()`` call, not helpers a test calls directly. Called once
     per test from the test function body, taking the same fixtures as
     parameters a fixture would receive."""
-    _migrate_pg(pg_engine, monkeypatch)
+    _migrate_pg(pg_engine_at_head, monkeypatch)
 
     from app.auth.jwt import create_access_token
     from app.chat.config import ChatConfig
@@ -137,8 +107,7 @@ def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine, t
     from app.chat.persistence import ChatRepository
     from app.main import create_app
     from fastapi.testclient import TestClient
-    from src.db import SYSTEM_ADMIN_GROUP, _ensure_schema
-    from src.duckdb_conn import _open_duckdb
+    from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import (
         agents_repo,
         data_packages_repo,
@@ -201,6 +170,7 @@ def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine, t
     # the backend-aware factory instead of a raw DuckDB conn.
     pkg_group = user_groups_repo().create(name="c7-deleg-pkg-pg", created_by="admin1")
     user_group_members_repo().add_member("admin1", pkg_group["id"], source="admin", added_by="admin1")
+    user_group_members_repo().add_member("grantee1", pkg_group["id"], source="admin", added_by="admin1")
     pkg_id = data_packages_repo().create(
         name="c7 deleg pkg pg",
         slug="c7-deleg-pkg-pg",
@@ -237,8 +207,7 @@ def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine, t
     # mirrors `tests/db_pg/test_chat_pg.py`'s `_chat_env` PG leg: a private,
     # schema-bearing in-memory DuckDB conn ChatRepository never actually
     # reads from once `use_pg()` is True.
-    conn = _open_duckdb(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db(":memory:")
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -254,7 +223,7 @@ def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine, t
 
 
 def test_caller_sees_only_their_own_row_through_the_delegated_agent_pg(
-    e2e_env, mock_extract_factory, monkeypatch, pg_engine, tmp_path
+    e2e_env, mock_extract_factory, monkeypatch, pg_engine_at_head, tmp_path
 ):
     """Postgres leg of ``TestDelegationLaundering::
     test_caller_sees_only_their_own_row_through_the_delegated_agent``: A
@@ -263,7 +232,7 @@ def test_caller_sees_only_their_own_row_through_the_delegated_agent_pg(
     must filter by grantee1's OWN identity — never admin1's (B's owner),
     never ALL rows — with every piece of app-state actually living in
     Postgres, not DuckDB."""
-    deleg_env_pg = _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine, tmp_path)
+    deleg_env_pg = _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine_at_head, tmp_path)
     mgr = deleg_env_pg["manager"]
     a_live = _register_a_live_session(mgr, "chat_a_deleg_pg", "grantee@test.com")
 

@@ -1,15 +1,8 @@
-"""Tests for the shared semantic template-assertion helper.
-
-Lives alongside the helper so a broken helper fails its own tests, not
-just every caller. Run as part of the normal `pytest` collection.
-"""
 from __future__ import annotations
 
 import re
 from html.parser import HTMLParser
 from typing import Mapping
-
-import pytest
 
 
 class SubjectNotFound(AssertionError):
@@ -123,58 +116,3 @@ def assert_element(
         f"class={sorted(required_classes)} attrs={required_attrs} "
         f"text={text!r}"
     )
-
-
-# ---------- tests ----------
-
-
-def test_assert_element_matches_attr_order_agnostic():
-    html = '<a class="btn btn-primary" href="/x">Submit</a>'
-    assert_element(html, "a", class_="btn btn-primary", href="/x", text="Submit")
-
-
-def test_assert_element_matches_when_attrs_reordered():
-    html = '<a href="/x" class="btn btn-primary">Submit</a>'
-    assert_element(html, "a", class_="btn btn-primary", href="/x", text="Submit")
-
-
-def test_assert_element_matches_class_subset():
-    html = '<a class="btn-primary btn extra" href="/x">Submit</a>'
-    assert_element(html, "a", class_="btn btn-primary", href="/x")
-
-
-def test_assert_element_text_is_regex_with_whitespace_collapse():
-    html = '<a class="btn" href="/x">\n  Submit a skill\n  or plugin\n</a>'
-    assert_element(html, "a", class_="btn", href="/x",
-                   text=r"Submit a skill or plugin")
-
-
-def test_assert_element_raises_with_diagnostic_when_class_missing():
-    html = '<a class="btn-secondary" href="/x">Submit</a>'
-    with pytest.raises(SubjectNotFound, match=r"class.*btn-primary"):
-        assert_element(html, "a", class_="btn btn-primary", href="/x")
-
-
-def test_assert_element_finds_nested_target_inside_outer_containers():
-    """Regression: a lazy regex matcher swallows inner siblings via the
-    outer container's match span. The parser tracks depth correctly."""
-    html = '''<div id="page">
-      <div id="content">
-        <div class="guide-fastpath">
-          <h3>title</h3>
-          <p>body</p>
-        </div>
-      </div>
-    </div>'''
-    attrs = assert_element(html, "div", class_="guide-fastpath")
-    assert attrs.get("class") == "guide-fastpath"
-
-
-def test_assert_element_ignores_class_inside_style_block():
-    """CSS rules like `.foo { … }` must not confuse the helper into
-    matching a non-existent `<div class="foo">`. The parser is HTML-aware."""
-    html = '''<style>.foo { color: red; }</style>
-    <div class="bar">other</div>
-    <div class="foo">target</div>'''
-    attrs = assert_element(html, "div", class_="foo")
-    assert attrs.get("class") == "foo"

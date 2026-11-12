@@ -1,0 +1,14 @@
+{
+  "path": "/admin/agents",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Agents",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {}
+}

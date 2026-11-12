@@ -5,6 +5,7 @@ from typing import Optional
 
 import typer
 
+from cli.api_paths import encode_segment
 from cli.client import api_get, error_detail
 from cli.v2_client import api_get_json, V2ClientError
 
@@ -28,6 +29,22 @@ def catalog(
         "--show",
         help="Show details for a metric id — repeatable, so several metrics cost one command (implies --metrics).",
     ),
+    query: Optional[str] = typer.Option(
+        None, "--query", help="With --metrics: search names, synonyms, descriptions and exact ids."
+    ),
+    domain: Optional[list[str]] = typer.Option(
+        None, "--domain", help="With --metrics: only this domain; repeat to allow several."
+    ),
+    source: Optional[list[str]] = typer.Option(
+        None, "--source", help="With --metrics: only this source; repeat to allow several."
+    ),
+    model: Optional[list[str]] = typer.Option(
+        None, "--model", help="With --metrics: only metrics declared by this model slug; repeat to allow several."
+    ),
+    no_model: bool = typer.Option(False, "--no-model", help="With --metrics: only metrics no model declares."),
+    owner: Optional[str] = typer.Option(None, "--owner", help="With --metrics: mine, unassigned or all."),
+    state: Optional[str] = typer.Option(None, "--state", help="With --metrics: approved, lapsed or none."),
+    attention: bool = typer.Option(False, "--attention", help="With --metrics: only metrics whose approval needs you."),
 ):
     """List tables visible to you (RBAC-filtered).
 
@@ -44,7 +61,17 @@ def catalog(
         if show:
             _show_metrics(show, as_json=json)
         else:
-            _list_metrics(as_json=json)
+            filters = {
+                "q": query,
+                "domain": domain,
+                "source": source,
+                "model": model,
+                "no_model": "true" if no_model else None,
+                "owner": owner,
+                "state": state,
+                "preset": "attention" if attention else None,
+            }
+            _list_metrics(as_json=json, filters={k: v for k, v in filters.items() if v})
         return
 
     try:
@@ -74,15 +101,26 @@ def catalog(
         refresh_mode = t.get("refresh_mode") or "-"
         typer.echo(
             f"{t['id']:30s}  {t['source_type']:10s}  {t['query_mode']:8s}  "
-            f"{refresh_mode:10s}  {entity:18s}  {t.get('name', '')}"
+            f"{refresh_mode:10s}  {entity:18s}  {t.get('display_name') or t.get('name', '')}{_retirement_label(t)}"
         )
 
 
-def _list_metrics(as_json: bool, category: Optional[str] = None) -> None:
+def _retirement_label(table: dict) -> str:
+    retired = table.get("retired")
+    if retired:
+        successor = retired.get("replaced_by")
+        return f"  [retired; use {successor}]" if successor else "  [retired]"
+    replaces = table.get("replaces") or []
+    return f"  [replaces {', '.join(replaces)}]" if replaces else ""
+
+
+def _list_metrics(as_json: bool, category: Optional[str] = None, filters: Optional[dict] = None) -> None:
     """List metric definitions from the server."""
     params = {}
     if category:
         params["category"] = category
+    if filters:
+        params.update({"view": "summary", "include": "approval", **filters})
 
     resp = api_get("/api/metrics", params=params)
     if resp.status_code != 200:
@@ -113,7 +151,8 @@ def _list_metrics(as_json: bool, category: Optional[str] = None) -> None:
             display = m.get("display_name", name)
             unit = m.get("unit", "")
             unit_str = f" ({unit})" if unit else ""
-            typer.echo(f"  {name:30s} {display}{unit_str}")
+            state_str = f"  [{m['approval']['state']}]" if m.get("approval") else ""
+            typer.echo(f"  {name:30s} {display}{unit_str}{state_str}")
 
 
 def _show_metrics(metric_ids: list[str], as_json: bool) -> None:
@@ -157,7 +196,7 @@ def _fetch_metric(metric_id: str) -> tuple[bool, dict]:
     """``(ok, payload)`` for one metric id — the metric dict on success, an
     ``{"error", "hints"}`` dict on failure. No process exit: a multi-id
     lookup must not lose the ids that did resolve."""
-    resp = api_get(f"/api/metrics/{metric_id}")
+    resp = api_get(f"/api/metrics/{encode_segment(metric_id)}")
     if resp.status_code == 404:
         hints = []
         # The semantic-layer cutover changed Keboola metric ids from
@@ -209,6 +248,28 @@ def _echo_one_metric(metric_id: str, m: dict) -> None:
         for note in m["notes"]:
             typer.echo(f"  - {note}")
     _echo_constraints(m.get("validation"))
+    _echo_approval(m.get("approval"))
+
+
+def _echo_approval(approval) -> None:
+    if not isinstance(approval, dict):
+        return
+    state = approval.get("state", "none")
+    if state == "unavailable":
+        typer.echo("Approval:     unavailable on this instance")
+        return
+    line = f"Approval:     {state}"
+    if state in ("approved", "lapsed"):
+        approver = approval.get("approved_by_email") or approval.get("approved_by")
+        line += f" by {approver} at {approval.get('approved_at')}, max age {approval.get('max_age_s')}s"
+        if approval.get("admin_override"):
+            line += " (admin override)"
+        if state == "lapsed":
+            line += " - the definition changed since; the number is not verified"
+    owner = approval.get("owner")
+    if owner:
+        line += f"; owner {owner.get('email') or owner.get('user_id')}"
+    typer.echo(line)
 
 
 def _echo_constraints(validation) -> None:

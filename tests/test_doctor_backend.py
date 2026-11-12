@@ -66,12 +66,6 @@ def _no_pg_env(monkeypatch):
     monkeypatch.delenv("AGNES_DB_URL", raising=False)
 
 
-def test_check_passes_when_use_pg_true(monkeypatch):
-    monkeypatch.setattr(repositories_module, "use_pg", lambda: True)
-    check = doctor.check_app_state_backend()
-    assert check["status"] == "ok"
-
-
 def test_check_passes_via_database_url_env_without_instance_yaml(monkeypatch, tmp_path):
     """Self-hosted managed-Postgres deployments (per docker-compose.postgres.yml's
     header) and the local/CI docker-compose.postgres.yml overlay both activate

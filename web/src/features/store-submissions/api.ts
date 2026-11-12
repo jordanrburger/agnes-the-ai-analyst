@@ -12,6 +12,7 @@ export function storeSubmissionsApi(api: ApiClient) {
               status: filters.status || undefined,
               submitter: filters.submitter || undefined,
               type: filters.type || undefined,
+              q: filters.q || undefined,
               name: filters.name || undefined,
               version: filters.version || undefined,
               sort: filters.sort || undefined,

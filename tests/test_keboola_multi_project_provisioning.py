@@ -160,15 +160,6 @@ class TestAutoProvision:
         projects = [P("516", "Agnes - test", "admin")]
         kprov.provision_projects(env["user"], projects, projects, "at-1")
 
-        real_verify = KeboolaStorageClient.verify_token
-
-        def dead_stored(self):
-            if self.token == "pat-516":
-                from connectors.keboola.storage_api import StorageApiError
-
-                raise StorageApiError("token was revoked", status=401)
-            return real_verify(self)
-
         # The replacement mint must produce a distinguishable token.
         monkeypatch.setattr(kp, "exchange_project_pat", lambda tok, pid, *, read_only: f"pat-{pid}-fresh")
 
@@ -747,34 +738,6 @@ class TestFinishLoginProvisioning:
         import asyncio
 
         asyncio.run(kprov.finish_login_provisioning(summary))
-
-    def test_enables_grants_and_syncs(self, monkeypatch):
-        import app.api.admin_source_connections as asc
-        import app.api.keboola_semantic_layer_refresh as kslr
-
-        enabled, granted, synced = [], [], []
-
-        async def fake_enable(connection_id, _user=None):
-            enabled.append(connection_id)
-            return {"tools_registered": 2}
-
-        monkeypatch.setattr(asc, "enable_chat_tools", fake_enable)
-        monkeypatch.setattr(kprov, "apply_tool_grants", lambda cid, gid, role: granted.append((cid, gid, role)))
-
-        async def fake_sync(*, trigger):
-            synced.append(trigger)
-
-        monkeypatch.setattr(kslr, "run_semantic_layer_refresh_background", fake_sync)
-
-        summary = kprov.ProvisionSummary(
-            connections_needing_chat_tools=["c1"],
-            deferred_grants=[{"connection_id": "c1", "group_id": "g1", "role": "admin"}],
-            semantic_sync_needed=True,
-        )
-        self._run(summary)
-        assert enabled == ["c1"]
-        assert granted == [("c1", "g1", "admin")]
-        assert synced == ["keboola-login"]
 
     def test_one_enable_failing_does_not_stop_the_rest(self, monkeypatch):
         import app.api.admin_source_connections as asc

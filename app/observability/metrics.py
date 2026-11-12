@@ -132,7 +132,9 @@ from __future__ import annotations
 import logging
 import os
 import socket
+from collections.abc import Mapping
 from datetime import datetime, timezone
+from typing import Any
 
 from fastapi import APIRouter, Response
 from prometheus_client import (
@@ -164,6 +166,16 @@ UNMATCHED_PATH = "__unmatched__"
 # itself doesn't grow the series it's reading (see METRICS_PATH usage in
 # app/main.py's middleware).
 METRICS_PATH = "/metrics"
+PAGE_TEMPLATE_SCOPE_KEY = "agnes_page_template"
+
+
+def path_template_of(scope: Mapping[str, Any]) -> str:
+    page = scope.get(PAGE_TEMPLATE_SCOPE_KEY)
+    if page is not None:
+        return page
+    route = scope.get("route")
+    return route.path if route is not None else UNMATCHED_PATH
+
 
 http_requests_total = Counter(
     "agnes_http_requests_total",
@@ -417,6 +429,59 @@ def record_ducklake_snapshot_age(age_seconds: float) -> None:
         ducklake_snapshot_age_seconds.labels(role=role_label(), replica=_REPLICA_ID).set(age_seconds)
     except Exception:
         logger.exception("metrics: record_ducklake_snapshot_age failed (non-fatal)")
+
+
+_CHAT_START_BUCKETS = (0.5, 1, 2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 30, 45, 60, 120, float("inf"))
+
+_CHAT_ENGINES = frozenset({"kai", "runner"})
+
+_CHAT_TURNS = frozenset({"first", "subsequent"})
+
+chat_first_token_seconds = Histogram(
+    "agnes_chat_first_token_seconds",
+    "Seconds from a chat turn being opened to the first token of the answer.",
+    ["engine", "surface", "turn", "role"],
+    buckets=_CHAT_START_BUCKETS,
+    registry=REGISTRY,
+)
+
+chat_model_start_seconds = Histogram(
+    "agnes_chat_model_start_seconds",
+    "Seconds from a chat turn being opened to the model starting to think. "
+    "Reported only by engines that emit a thinking activity frame (kai).",
+    ["engine", "surface", "turn", "role"],
+    buckets=_CHAT_START_BUCKETS,
+    registry=REGISTRY,
+)
+
+
+def _bounded_chat_surface(surface: str) -> str:
+    from app.chat.types import Surface
+
+    return surface if surface in {s.value for s in Surface} else "other"
+
+
+def _chat_start_labels(engine: str, surface: str, turn: str) -> dict[str, str]:
+    return {
+        "engine": engine if engine in _CHAT_ENGINES else "other",
+        "surface": _bounded_chat_surface(surface),
+        "turn": turn if turn in _CHAT_TURNS else "other",
+        "role": role_label(),
+    }
+
+
+def record_chat_first_token(engine: str, surface: str, turn: str, seconds: float) -> None:
+    try:
+        chat_first_token_seconds.labels(**_chat_start_labels(engine, surface, turn)).observe(seconds)
+    except Exception:
+        logger.exception("metrics: record_chat_first_token failed (non-fatal)")
+
+
+def record_chat_model_start(engine: str, surface: str, turn: str, seconds: float) -> None:
+    try:
+        chat_model_start_seconds.labels(**_chat_start_labels(engine, surface, turn)).observe(seconds)
+    except Exception:
+        logger.exception("metrics: record_chat_model_start failed (non-fatal)")
 
 
 class _QueuedJobsCollector:

@@ -1,0 +1,14 @@
+{
+  "session_id": "<topic_id>",
+  "kind": "topic",
+  "title": "Pricing review",
+  "agent_id": "<agent_id>",
+  "message_count": 0,
+  "last_message_at": null,
+  "agent_post_seq": 0,
+  "read_seq": 0,
+  "unread": false,
+  "closed_at": null,
+  "created_by": "person",
+  "agent_slug": null
+}

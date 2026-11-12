@@ -10,6 +10,7 @@ has to come along or ``pg_engine`` cannot resolve.
 
 from __future__ import annotations
 
+import app.api.query  # noqa: F401
 from tests.db_pg.conftest import (  # noqa: F401  (re-exported as fixtures)
     _pg_engine_session,
     _pg_url,

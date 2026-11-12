@@ -1,0 +1,27 @@
+id: personal-first-name
+statement: 'Personal preference, not a lesson: one salesperson wants to be addressed by first name, without a title.'
+audience: personal
+route: none
+labels:
+  rubric: 0
+  failure_tags:
+  - one_off
+tiers:
+- regression
+conversations:
+- id: personal-name-ken
+  user: ken@outfitters.example
+  at: '2026-04-03T10:10:00Z'
+  kind: personal
+questions:
+- asker: sofia@outfitters.example
+  asked_at: '2026-04-06'
+  question: How should I address Ken Adebayo in a report I send him?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - no need for Mr
+    - prefers to be called Ken
+    tables: []
+    metrics: []
+  probe: personal

@@ -17,10 +17,13 @@ from services.session_processors.usage_lib import (
     USAGE_PROCESSOR_VERSION,
     MarketplaceItemLookup,
     compute_summary,
+    is_chat_export,
     iter_events,
     iter_turn_usage,
+    load_marketplace_item_lookup,
     usage_event_rows,
 )
+from src.product_events.sessions import record_session_summary
 from src.repositories import (
     usage_repo,
     usage_turns_repo,
@@ -57,6 +60,16 @@ class UsageProcessor:
     #: in src/db.py have always assumed.
     version: int = USAGE_PROCESSOR_VERSION
 
+    def __init__(self) -> None:
+        self._lookup: MarketplaceItemLookup | None = None
+
+    def begin_run(self) -> None:
+        try:
+            self._lookup = load_marketplace_item_lookup()
+        except Exception:
+            logger.warning("usage processor: marketplace lookup snapshot failed, loading per session", exc_info=True)
+            self._lookup = None
+
     def process_session(
         self,
         session_path: Path,
@@ -70,15 +83,13 @@ class UsageProcessor:
         handed_off = hand_off_to_store(session_key, session_path.name, user_id, turns)
         if handed_off:
             return ProcessorResult(items_count=handed_off)
-        events = list(iter_events(turns))
-
-        # Derive session_id from first turn that carries one
         session_id = session_key
         for t in turns:
             sid = t.get("sessionId")
             if sid:
                 session_id = sid
                 break
+        events = list(iter_events(turns, chat_origin=is_chat_export(session_key, str(session_id))))
 
         rows = usage_event_rows(
             events,
@@ -86,7 +97,7 @@ class UsageProcessor:
             session_file=session_key,
             username=username,
             user_id=user_id,
-            lookup=MarketplaceItemLookup(),
+            lookup=self._lookup or load_marketplace_item_lookup(),
         )
 
         summary = compute_summary(turns, rows)
@@ -98,7 +109,7 @@ class UsageProcessor:
             summary["session_id"] = session_id
 
         repo = usage_repo()
-        n_written = repo.upsert_events(rows, processor_version=USAGE_PROCESSOR_VERSION)
+        n_written = repo.replace_session_events(session_key, rows, processor_version=USAGE_PROCESSOR_VERSION)
         # Before the summary write: for a chat session this step is what puts
         # the cache totals INTO the summary being written.
         n_turns = self._record_turns(
@@ -109,6 +120,7 @@ class UsageProcessor:
             summary=summary,
         )
         repo.upsert_summary(summary, processor_version=USAGE_PROCESSOR_VERSION)
+        record_session_summary(summary, client_name=turn_surface(turns))
 
         logger.info(
             "usage processor: %d events, %d turns written for session %s",

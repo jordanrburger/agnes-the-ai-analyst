@@ -26,17 +26,20 @@ Design: docs/superpowers/specs/2026-08-23-support-bundle-doctor-design.md.
 import json
 import platform
 import re
+import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
 
 from cli.client import RedirectHardStop, api_get
-from cli.config import _config_dir, get_server_url, get_token
+from cli.config import _config_dir, get_server_url, get_token, load_config
 
 doctor_app = typer.Typer(help="Collect a redacted support bundle (one attachable file)")
 
 _ERROR_LOG_TAIL_LINES = 80
+_CLIENT_STATUS_DEADLINE_S = 90.0
 
 _SCRUB_REPLACEMENT = "<redacted>"
 # Ordered: literal token replacement happens first (strongest guarantee),
@@ -82,6 +85,28 @@ def _human_bytes(n) -> str:
     return f"{value:.1f} TiB"
 
 
+def probe_auth() -> dict:
+    info: dict = {}
+    try:
+        resp = api_get("/api/health/detailed")
+        if resp.status_code == 200:
+            info["verified"] = True
+            info["caller_role"] = (resp.json() or {}).get("caller_role")
+        elif resp.status_code == 401:
+            info["verified"] = False
+            info["detail"] = "server rejected the token (401) — run `agnes auth login`"
+        else:
+            info["verified"] = None
+            info["detail"] = f"auth probe returned HTTP {resp.status_code}"
+    except RedirectHardStop as e:
+        info["verified"] = None
+        info["detail"] = f"server relocated: {e.user_message}"
+    except Exception as e:
+        info["verified"] = None
+        info["detail"] = f"server unreachable: {e}"
+    return info
+
+
 def _collect_auth() -> dict:
     token = get_token()
     if not token:
@@ -109,31 +134,14 @@ def _collect_auth() -> dict:
     except Exception:
         pass
 
-    # Live probe: does the server accept this credential right now?
-    try:
-        resp = api_get("/api/health/detailed")
-        if resp.status_code == 200:
-            info["verified"] = True
-            info["caller_role"] = (resp.json() or {}).get("caller_role")
-        elif resp.status_code == 401:
-            info["verified"] = False
-            info["detail"] = "server rejected the token (401) — run `agnes auth login`"
-        else:
-            info["verified"] = None
-            info["detail"] = f"auth probe returned HTTP {resp.status_code}"
-    except RedirectHardStop as e:
-        info["verified"] = None
-        info["detail"] = f"server relocated: {e.user_message}"
-    except Exception as e:
-        info["verified"] = None
-        info["detail"] = f"server unreachable: {e}"
+    info.update(probe_auth())
     return info
 
 
 def _collect_workspace() -> dict:
     from cli.config import get_sync_state, get_workspace_root
     from cli.lib.local_tables import count_local_tables
-    from cli.lib.session_paths import list_session_files
+    from cli.lib.upload_plan import SessionPlan, pending_sessions
     from cli.lib.workspace_resolve import resolve_data_workspace
 
     root = resolve_data_workspace()
@@ -156,9 +164,11 @@ def _collect_workspace() -> dict:
         out["last_pull_detail"] = f"sync state unreadable: {e}"
     try:
         ws_root = get_workspace_root()
-        out["sessions_pending_upload"] = len(list_session_files(Path(ws_root))) if ws_root else 0
-    except Exception:
-        pass
+        pending = pending_sessions(Path(ws_root)) if ws_root else SessionPlan()
+        out["sessions_pending_upload"] = len(pending.to_upload)
+        out["sessions_skipped"] = pending.skipped()
+    except Exception as e:
+        out["sessions_pending_detail"] = f"count failed: {e}"
     return out
 
 
@@ -198,24 +208,56 @@ def _fetch_server_section() -> dict:
     return {"unavailable": f"server returned HTTP {resp.status_code}"}
 
 
+def _client_row(cid: str, capability: str, state: str, detail: str) -> dict:
+    return {"client": cid, "capability": capability, "state": state, "detail": detail, "hint": ""}
+
+
+def _status_global_within_deadline(ids: list[str]) -> dict[str, list | Exception]:
+    from cli import clients as client_registry
+
+    outcomes: dict[str, list | Exception] = {}
+
+    def run(cid: str) -> None:
+        try:
+            outcomes[cid] = client_registry.get(cid).status_global()
+        except Exception as exc:  # noqa: BLE001
+            outcomes[cid] = exc
+
+    workers = [threading.Thread(target=run, args=(cid,), daemon=True) for cid in ids]
+    for worker in workers:
+        worker.start()
+    deadline = time.monotonic() + _CLIENT_STATUS_DEADLINE_S
+    for worker in workers:
+        worker.join(max(0.0, deadline - time.monotonic()))
+    return dict(outcomes)
+
+
 def _collect_clients() -> list[dict]:
     from cli import clients as client_registry
 
     rows: list[dict] = []
     try:
-        enabled = [c for c in client_registry.enabled_clients() if c != "claude-code"]
+        enabled = client_registry.enabled_clients()
+        global_scope = bool(load_config().get("global_scope"))
     except Exception:  # noqa: BLE001 — diagnostics must not abort
         return rows
+    ids = [c for c in enabled if global_scope or c != "claude-code"]
+    outcomes = _status_global_within_deadline(ids)
     for cid in enabled:
-        try:
-            states = client_registry.get(cid).status_global()
-        except Exception as exc:  # noqa: BLE001
-            rows.append({"client": cid, "capability": "adapter", "state": "unknown", "detail": str(exc), "hint": ""})
-            continue
-        rows.extend(
-            {"client": r.client, "capability": r.capability, "state": r.state, "detail": r.detail, "hint": r.hint}
-            for r in states
-        )
+        outcome = outcomes.get(cid)
+        if cid not in ids:
+            rows.append(_client_row(cid, "global", "disabled", "global_scope not enabled"))
+        elif outcome is None:
+            rows.append(
+                _client_row(cid, "global", "unknown", f"status did not finish within {_CLIENT_STATUS_DEADLINE_S:g}s")
+            )
+        elif isinstance(outcome, Exception):
+            rows.append(_client_row(cid, "adapter", "unknown", f"{type(outcome).__name__}: {outcome}"))
+        else:
+            rows.extend(
+                {"client": r.client, "capability": r.capability, "state": r.state, "detail": r.detail, "hint": r.hint}
+                for r in outcome
+            )
     rows.extend(_collect_workspace_clients())
     return rows
 
@@ -261,8 +303,11 @@ def _collect_telemetry() -> dict:
             telemetry_setup.state_codex(grants.get("codex"), record["token"] if record else None),
         ):
             rows.append({"client": row["stage"], "state": row["status"], "detail": row["detail"]})
+        from cli.lib.telemetry_policy import required_by_server
+
         return {
             "enabled": bool(cfg.get("telemetry_enabled")),
+            "required_by_server": required_by_server(),
             "endpoint": f"{server}/api/otlp" if server else "no server configured",
             "token_stored": record is not None,
             "token_name": record.get("name") if record else None,
@@ -299,6 +344,8 @@ def _status_mark(status) -> str:
 
 
 def _render_markdown(bundle: dict) -> str:
+    from cli.lib.upload_plan import describe_skipped
+
     c = bundle["client"]
     lines: list[str] = [
         "# Agnes support bundle",
@@ -342,7 +389,10 @@ def _render_markdown(bundle: dict) -> str:
             lines.append(f"- Local tables: {ws['tables_queryable']} queryable{extra}")
         lines.append(f"- Last pull: {ws.get('last_pull') or 'never'} ({ws.get('pulled_tables', 0)} tables tracked)")
         if "sessions_pending_upload" in ws:
-            lines.append(f"- Sessions pending upload: {ws['sessions_pending_upload']}")
+            skipped = describe_skipped(ws.get("sessions_skipped") or {})
+            lines.append(f"- Sessions pending upload: {ws['sessions_pending_upload']}{skipped}")
+        elif ws.get("sessions_pending_detail"):
+            lines.append(f"- Sessions pending upload: unknown ({ws['sessions_pending_detail']})")
 
     local = c["local_data"]
     lines.append(f"- Local data delivery: [{_status_mark(local.get('status'))}] {local.get('detail', '')}")
@@ -358,8 +408,11 @@ def _render_markdown(bundle: dict) -> str:
         token = "stored" if tel.get("token_stored") else "not stored"
         if tel.get("token_name"):
             token += f" ({tel['token_name']}, minted {tel.get('token_minted_at') or 'unknown'})"
+        required = tel.get("required_by_server")
+        requirement = "" if required is None else f", {'required' if required else 'not required'} by the server"
         lines.append(
-            f"- telemetry: {'enabled' if tel.get('enabled') else 'disabled'}, endpoint {tel.get('endpoint')}, token {token}"
+            f"- telemetry: {'enabled' if tel.get('enabled') else 'disabled'}{requirement}, "
+            f"endpoint {tel.get('endpoint')}, token {token}"
         )
         for row in tel.get("clients") or []:
             detail = f" — {row['detail']}" if row.get("detail") else ""
@@ -435,7 +488,8 @@ def _render_markdown(bundle: dict) -> str:
         "### Disk",
         "",
         f"- [{_status_mark(disk.get('status'))}] {disk.get('data_dir')}: "
-        f"{_human_bytes(disk.get('free_bytes'))} free of {_human_bytes(disk.get('total_bytes'))}",
+        f"{_human_bytes(disk.get('free_bytes'))} free of {_human_bytes(disk.get('total_bytes'))}"
+        + (f", floor {_human_bytes(disk['floor_bytes'])}" if disk.get("floor_bytes") else ""),
         f"- system.duckdb: {_human_bytes(disk.get('system_db_bytes'))}; "
         f"analytics: {_human_bytes(disk.get('analytics_db_bytes'))}",
         "",

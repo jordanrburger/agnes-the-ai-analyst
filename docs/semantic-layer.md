@@ -356,6 +356,23 @@ bound to. Either failing records the error on the source row and imports
 nothing, rather than filing another project's semantic layer under this
 connection's provenance.
 
+Every expression of a model is tagged with the model's `sql_dialect`
+(`Snowflake` → `SNOWFLAKE`, `BigQuery` → `BIGQUERY`). A model without one
+takes the dialect of its project's backend, `owner.defaultBackend` in the
+`tokens/verify` response the sync's master-token preflight already fetches.
+Metrics then go through the same DuckDB translation as `snowflake_semantic`
+below: a metric that translates, passes the SQL gate and binds to a
+registered table runs locally as DuckDB SQL, and any other metric is listed
+with a "not locally runnable" note.
+
+When neither the model nor the backend names a Snowflake or BigQuery dialect
+(a missing backend, or Redshift, Synapse and other backends the pinned schema
+has no value for), no metric is guessed into a warehouse dialect. A metric
+whose SQL passes the SQL gate as DuckDB as-is is tagged `ANSI_SQL` and treated
+like any portable metric. Every other metric stays out of the model's
+`metrics`, is kept verbatim under the model's `unknown_dialect_metrics`
+extension, and projects into the catalog with a "not locally runnable" note.
+
 ### `snowflake_semantic`
 
 Register it as a `connection`-kind source; the config carries only scope, never
@@ -388,16 +405,20 @@ time dimensions and every relationship's `join_type` appear at all, so it is
 parsed for those two and carried whole in the model's `custom_extensions`. A
 malformed payload costs its annotations and nothing else.
 
-**Every expression is tagged `SNOWFLAKE`, which makes it readable but not
-runnable here.** `src/semantic/dialect.py` resolves `ANSI_SQL` as the local
-dialect — the only one the pinned schema's `Dialect` enum accepts today that
-is also locally runnable (a dormant `DUCKDB` preference sits ahead of it in
-code for when the vendored schema grows that value, but no document can
-declare it yet) — and reports anything else as unusable *with its reason* —
-so an imported Snowflake metric will not be spliced into a local DuckDB
-query. That is the intended
-outcome: importing gives you the catalog, the metric SQL, the lineage and
-Snowflake's own AI instructions; it does not give you local execution. Facts and
+**Every expression is tagged `SNOWFLAKE`.** `src/semantic/dialect.py` resolves
+`ANSI_SQL` as the local dialect — the only one the pinned schema's `Dialect`
+enum accepts today that is also locally runnable (a dormant `DUCKDB`
+preference sits ahead of it in code for when the vendored schema grows that
+value, but no document can declare it yet). A `SNOWFLAKE` or `BIGQUERY`
+expression is translated to DuckDB with sqlglot; when the translation parses,
+passes the SQL gate's function rules and binds to a registered table, the
+projected metric's `sql` is the DuckDB version and its `notes` carry the
+warehouse original. Anything else projects with a "not locally runnable" note
+and is never spliced into a local DuckDB query. `get_semantic_context` adds a
+`local_expression` (the DuckDB translation, or the reason there is none) to
+every full metric whose expression is only in a warehouse dialect. Importing
+gives you the catalog, the metric SQL, the lineage and Snowflake's own AI
+instructions. Facts and
 metrics marked `PRIVATE` upstream carry that label in `custom_extensions` rather
 than being presented as ordinary public surface.
 
@@ -447,12 +468,41 @@ for local DuckDB execution, runnable through `agnes query --remote`. The
 model name is the fully qualified `catalog.schema.view`, for the same
 name-collision reason as Snowflake's `DB.SCHEMA.VIEW`.
 
+## Reserved model names
+
+A model's slug is its name, and the model's page is `/semantic-layer/<slug>`.
+A name equal to a fixed page under `/semantic-layer/` (today `new`, the page
+for building a model) would make that page unreachable, so the set is derived
+from the mounted page routes (`reserved_model_slugs` in
+`src/semantic/importer.py`) and a new fixed page reserves its segment on its own.
+`POST /api/semantic-models/apply` (and `agnes semantic-model apply`, the MCP
+`apply_semantic_model` tool) and `POST /api/admin/semantic-models`
+(`agnes admin semantic import`) refuse such a name with
+`422 {"code": "slug_reserved"}`. A source sync stores it as `<name>-<stable id>`,
+the same suffix it uses for two models sharing a name; a model the source
+already stores under a reserved slug, or under the `<name>-<stable id>` it was
+given, keeps that slug across syncs (an edited document keeps it when it is the
+source's only model of that name), so its grants and Data Package links survive.
+
 ## Ownership: imported models are read-only
 
 A model that came from a registered source cannot be edited through the API —
 `PUT` returns `409 source_owned` and names where to change it instead. Edit it
 at the source: a commit in the git repo, or upstream for a connection-backed
 source. A model created directly through the admin API stays editable.
+
+Removing a source keeps the models it imported. Nothing syncs them any more,
+so the `409 source_owned` for such a model says its source no longer exists
+and names detaching instead (`POST /api/admin/semantic-models/{model_id}/detach`
+with `confirm_detach=true`, `agnes admin semantic detach`); once detached, it
+can be edited or deleted like a manual model. The `409` detail carries
+`source_removed: true` in that case. `POST /api/semantic-models/apply` (also
+used by the web model builder and by non-admins) says an admin has to detach it
+instead of naming the admin route. Detaching needs the Postgres app-state
+backend; on a DuckDB-backed instance the message says so. The Databricks
+source (`databricks_default`) is the exception while a workspace is configured:
+the next scheduled sweep registers it again and re-syncs its models, so the
+`409` keeps the usual "edit it there, then re-sync" message.
 
 This is not bureaucracy. A scheduled sync prunes what upstream no longer has, so
 an edit made downstream would be reverted on the next run — silently, and at an
@@ -468,8 +518,14 @@ write straight to `metric_definitions`:
 - `POST /api/admin/metrics` (generic REST create/update)
 - `POST /api/admin/metrics/import` (YAML upload; stamps `web_upload`, or `yaml_import` with `mode=directory`)
 - `agnes admin metrics import docs/metrics/` (the CLI "starter pack",
-  through the API or, with `--scope local`, a direct repository write — see
-  the "Business Metrics" section of the root `CLAUDE.md`)
+  through the API or, with `--scope local`, a direct repository write). It is
+  upsert-only by default, so the registry grows but never shrinks. When the
+  directory is the source of truth (a generated export), `--prune` also deletes
+  the metrics this importer wrote earlier that the directory no longer
+  contains. The scope is the writer, `source='yaml_import'`, narrowed by
+  `--source-ref <label>` when several exports share one instance, so a metric
+  authored in the UI or created by a connector is out of reach. Run
+  `--dry-run` first: at the id level a rename is a delete plus a create.
 
 These are accepted as permanent, intentional parallel paths, not a
 migration backlog — a decision, not an oversight. A metrics-catalog-as-code
@@ -503,6 +559,109 @@ schema has no such column and cannot gain one — closing the gap means acceptin
 a per-backend difference in what a sync deletes, which is a decision, not a
 detail.
 
+## Semantic annotations: correcting a model a source owns
+
+Sometimes a model a source owns is wrong or silent about something an admin has
+verified: a column whose values need a caveat, a description that is out of
+date. Editing it at the source is the real fix, but it can take a while, and
+detaching the model gives up the sync. A **semantic annotation** fills the gap:
+Agnes's own reviewed addition to, or correction of, one attribute of one object
+in the model. The source's document is never edited. The annotation is kept
+apart from it and merged into what every reader of the model receives, the
+**effective document**.
+
+Off by default. The `semantic_annotations` switch
+(`semantic_layer.annotations_enabled` in `/admin/server-config`, no restart)
+turns the reading side on, and the feature is Postgres-only. See
+[`feature-flags.md`](feature-flags.md).
+
+### Addresses and the two ops
+
+An annotation targets one attribute through an address:
+
+```
+<model id>#<path>/<attribute>
+
+git/repo-a/retail#model/description
+git/repo-a/retail#dataset:orders/ai_context
+git/repo-a/retail#dataset:orders/field:status/ai_context
+git/repo-a/retail#metric:revenue/description
+git/repo-a/retail#relationship:orders_customers/ai_context
+git/repo-a/retail#glossary:churn/definition
+```
+
+Names are percent-encoded and matched case-insensitively; the stored address
+uses the document's own spelling. A dataset, field, metric or the model takes
+`description` or `ai_context`, a relationship only `ai_context`, a glossary
+term only `definition`.
+
+- `append_caveat` adds a line to an `ai_context`. Several caveats can stand on
+  one attribute.
+- `replace_text` replaces a `description`, a plain-text `ai_context` or a
+  glossary `definition`. At most one is live per address.
+
+The text may not state a count that goes stale ("12 datasets", "about 40
+metrics"): the submission is refused with `volatile_count` and the phrases it
+found.
+
+### From finding to annotation
+
+```bash
+agnes admin semantic findings submit 'git/repo-a/retail#dataset:orders/field:status/ai_context' \
+    --op append_caveat --text "'pending' also covers orders on hold." \
+    --statement "Checked the order export: held orders are written as pending."
+agnes admin memory proposals list --target semantic_model
+agnes admin memory proposals show <proposal id>
+agnes admin memory proposals approve <proposal id> --note "verified against the export"
+```
+
+A finding opens an improvement proposal in the memory review queue; nothing
+reaches a reader until an admin approves it there, with a note saying how the
+finding was verified. The approval may adjust the text (`--text`). An `update`
+or `retire` finding (`--action`, `--annotation <id>`) replaces or ends an
+existing annotation through the same review. Only admins submit and decide
+semantic findings; memory curators do not see them, and no agent can file one.
+
+`agnes admin semantic annotations list|show` lists what was approved, with the
+source text each annotation was drafted against. `agnes semantic-model
+annotations <slug>` shows any reader of the model the caveats and corrections
+it currently carries.
+
+### What readers get
+
+Every reader of a model's content gets the effective document: the export,
+search, `get_semantic_context` and `semantic_model_get`, validate-query, the
+`agnes pull` cache, CLAUDE.md and the semantic-layer pages. A compact context
+entry lists its caveats under `caveats`, and an object that carries an
+annotation names it in an `AGNES` custom extension, so the origin is labelled.
+The `content_hash` readers see is the effective one, so caches refresh when an
+annotation changes. Projected metric and column descriptions
+follow at the source's next sync. An annotation on a glossary term is never
+projected into the flat glossary, which every signed-in user can read; it
+reaches only the model's readers, through the effective document. While the
+switch is off, readers get the stored document, exactly as before.
+
+A detached model that still carries annotations is served by the export and
+the MCP tools with the effective hash, so an apply or update round trip on it
+must start from `agnes semantic-model export <slug> --layer source` (admin),
+or it is refused with `409 stale_document`.
+
+### Drift: the source always wins on change
+
+A sync never deletes an annotation. Every sync reconciles the model's
+annotations against the new document, whether the switch is on or not:
+
+- the source's text under an annotation changed: it is **suspended** and no
+  longer served, since it was written against text that is no longer there;
+- the object or attribute is gone: it is **orphaned**;
+- the whole model is missing from two syncs in a row: it is **orphaned**.
+
+A suspended annotation can be re-stated against the new text with an `update`
+finding, or ended with a `retire` one.
+
+Design: [`superpowers/specs/2026-10-08-semantic-layer-edits-from-findings-design.md`](superpowers/specs/2026-10-08-semantic-layer-edits-from-findings-design.md).
+HTTP reference: [`api-reference.md`](api-reference.md), *Semantic annotations*.
+
 ## Export
 
 ```bash
@@ -516,7 +675,11 @@ direct grant on the model):
 GET /api/semantic-models/retail.yaml
 ```
 
-The bytes you get back are the bytes that were stored.
+The bytes you get back are the bytes that were stored, unless approved
+[semantic annotations](#semantic-annotations-correcting-a-model-a-source-owns)
+apply to the model: then you get the effective document, re-serialized as
+YAML. An admin can ask for the stored bytes with `--layer source`
+(`?layer=source`).
 
 ## Reaching an agent: CLAUDE.md injection
 
@@ -603,7 +766,9 @@ which is honest rather than a guessed all-clear.
 
 Before running a SQL statement, check it against the semantic layer: does it
 trip a constraint, does it hit a metric declared only in another SQL dialect,
-does it reference what you expect it to. `src/semantic_validation.py` is a
+does it reference what you expect it to. (`src/semantic_validation.py` validates
+a query against a document; `src/semantic/document_validation.py`, a different
+module, validates a document against the Ossie schema.) The query validator is a
 pure function over the document(s) — best-effort, case-insensitive text
 matching against declared names, not SQL parsing — wrapped identically on
 three surfaces:
@@ -676,7 +841,8 @@ which schema-checks a *document*, offline, before it is ever stored.
 **Coverage**) asks one question of **every** connected data source, not just
 the ones with a semantic model: is there a semantic model, are there metrics,
 glossary terms, a skill, a specialized agent, a knowledge base? Each answer is
-`ok` / `partial` / `missing` / `not_applicable`.
+`ok` / `partial` / `missing` / `not_applicable`. The report is computed by
+`src/semantic/coverage.py::compute_cross_domain_coverage`.
 
 Three things about it are deliberate:
 
@@ -695,6 +861,9 @@ Three things about it are deliberate:
 - **Skills, agents and knowledge domains have to be told.** They live in their
   own registries with no notion of a data source, so the link is an explicit
   admin act — `resource_source_tags`, maintained via `… coverage tag/untag`.
+  A tag must name a skill, agent or knowledge domain that exists
+  (`404 unknown_resource` otherwise), and the report skips a tag whose resource
+  was deleted after it was tagged.
   That table is **Postgres-only** (see `docs/migrations.md` → "Adding a PG-only
   feature"), so on the frozen DuckDB app-state backend these routes answer
   `501 requires_postgres_backend`.
@@ -705,6 +874,11 @@ Coverage (above) only *reports* a table with zero semantic-layer coverage; a
 scheduled sweep (`POST /api/admin/semantic-auto-draft-sweep`,
 `services/scheduler/__main__.py` fires it every 55 minutes; an admin can also
 trigger it on demand) is what actually tries to close the gap, unattended.
+
+A table with an access policy (`access_policy_sql`) is never drafted and is left
+out of the drafter-access list: the drafting session reads sample values to
+write a model every reader sees, so those values could be ones some people
+cannot see. Model such a table by hand.
 
 Each tick takes up to three uncovered, eligible tables and runs a headless
 `semantic-model-builder` chat session per table
@@ -723,8 +897,7 @@ The same identity keeps those sessions out of the analyst-sessions store: the
 chat-export bridge behind `/admin/sessions` (`app/chat/session_export.py`,
 `sessions.include_chat`) refuses a session owned by a seeded system identity,
 so the drafter's own modelling turns never appear as somebody's analysis,
-never inflate the sessions KPIs or usage rollups, and never feed the
-corporate-memory verification detector. What an admin reviews is the filed
+never inflate the sessions KPIs or usage rollups. What an admin reviews is the filed
 suggestion, not the transcript that produced it — see
 [`docs/observability.md`](observability.md) → *Audit & activity trails*.
 
@@ -758,7 +931,8 @@ table from every later sweep.
 
 Coverage answers "what exists"; `GET /api/admin/semantic-layer/health`
 (admin, `/admin/semantic-layer` → **Health**) answers "is what exists broken,
-stale, or internally inconsistent" — a different question, in one response:
+stale, or internally inconsistent" — a different question, in one response
+(`src/semantic/coverage.py::compute_semantic_layer_health`):
 
 - **`sources`** — every `semantic_sources` row's last sync outcome, verbatim,
   plus `owned_model_count` and `scan_scope` (see above): a source can sync
@@ -832,8 +1006,9 @@ A mute names a scope, in one of three widths:
 `__local__` is a valid source id — it is the report's synthetic bucket for
 registered tables with no connection. A scope that parses to neither form is
 refused (`400 invalid_scope`) rather than stored: a row that looks like a mute
-but matches nothing is worse than either outcome. So is a scope naming a source
-that does not exist (`404`), and re-muting something already muted (`409`, with
+but matches nothing is worse than either outcome. So is a scope naming a domain
+other than the six coverage domains (`400 unknown_domain`, listing them), a
+scope naming a source that does not exist (`404`), and re-muting something already muted (`409`, with
 the existing mute's id — read the reason somebody already gave before adding a
 second one).
 
@@ -882,6 +1057,73 @@ PG-only feature") — on the frozen DuckDB app-state backend every one of these
 surfaces answers `501 requires_postgres_backend` rather than pretending the
 report was filed.
 
+## Approved metrics: owner, contract, definition hash
+
+`metric_definitions` rows are regenerable projections, so a row alone cannot
+carry a human's sign-off. Approval therefore binds to an explicit **contract**
+(`src/semantic/metric_contract.py`) rather than to the row:
+
+```json
+{"table": "<registry table id>", "aggregate": "SUM(mrr_amount)",
+ "required_predicates": ["status = 'active'"], "time_column": "billed_on",
+ "timezone": "UTC", "dimensions": ["country"], "grains": ["day", "week", "month"]}
+```
+
+The contract is validated with sqlglot (DuckDB dialect) against an allowlist:
+columns (plain identifiers, never qualified), literals, arithmetic,
+CASE/COALESCE/NULLIF/CAST, comparisons, IN lists, BETWEEN, IS NULL, AND/OR/NOT,
+and the top-level aggregates SUM, COUNT, COUNT(DISTINCT), AVG, MIN, MAX with no
+nesting. Subqueries, window functions, other functions, `*` (except
+`COUNT(*)`) and aggregate modifiers are refused. The stored contract is the
+canonical text regenerated from the parsed expression, never the submitted
+string. The compiler (`src/semantic/metric_compiler.py`,
+`compile_metric_request`) builds SQL from the contract alone: the required
+predicates are always applied, a request may only break down or filter by the
+contract's dimensions and grains, every literal goes through one typed
+serializer and every identifier through `quote_ident`. `last_days=N` means the
+N complete days before `today` (half-open `[today-N, today)`); weeks start on
+Monday.
+
+`definition_hash` is a sha256 over a versioned canonical JSON of the metric's
+meaning-bearing fields (id, source, source_ref, tables, expression, sql,
+sql_variants, validation, filters, dimensions, time column, grain, type, unit)
+plus the contract. Descriptions, display names, notes, synonyms and timestamps
+are outside it. An approval row (`metric_approvals`) is immutable except for
+revocation; a metric's state is `approved` when a non-revoked row's hash still
+equals the hash recomputed from the live row and that row's contract,
+`lapsed` when non-revoked rows exist but none match, and `none` otherwise.
+The approval's `scope` is `contract`: it certifies the contract's calculation, which
+is what verified numbers use, not the canonical `sql` text, and the contract
+`aggregate` must equal the metric's own `expression`. Deleting a metric through the
+admin API revokes its approvals and clears its owner; sync and projection prunes do
+not, so a re-synced identical metric keeps its approval. `metric_owners` holds the owner; a metric without one cannot be approved.
+`PUT /api/metric-approvals/{id}` accepts as `expected_definition_hash` either
+the hash with the submitted contract or the metric-only hash from
+`approval-preview`, so an approver can edit the prefilled contract.
+
+Metric governance (approvals, owners, the Metrics catalog and verified numbers) sits behind the
+`metric_governance` switch (`features.metric_governance_enabled`, off by default, read on every
+call). Off, `/api/metric-approvals/*` and `/api/admin/metric-owners/*` answer
+`404 feature_disabled`, metric responses carry no `approval` or `capabilities`, and the
+`All metrics` tab of `/semantic-layer` is the list again instead of redirecting to `/metric-catalog`.
+
+`metric_execution_policies` holds the owner's live execution policy for a metric
+(`refresh_on_open`, `filterable_dimensions` and `reader_time_range`, all default off), set with `PUT /api/metric-approvals/{id}/policy`
+by the owner or an admin with a person credential and audited as
+`metric.policy_update`. It is deliberately outside the definition hash: changing
+it never invalidates an approval or a verified number, and it is read live at
+admission and again in the worker. It is shown as `refresh_on_open` in the
+`approval` block (`metric_get`, the catalog) and set with `agnes admin metrics
+policy <id> --refresh-on-open|--no-refresh-on-open --filterable-dimension <name> --reader-time-range`.
+`filterable_dimensions` must be dimensions of the approved contract; it decides, with the
+artifact entry's own `reader_filters`, which filters readers may apply to a report entry
+(see `docs/artifacts.md`). Deleting the metric deletes its policy.
+
+The tables are **Postgres-only**; on the DuckDB backend the write routes answer
+`501 requires_postgres_backend` and the `approval` block of `GET
+/api/metrics/{id}` reports `state: unavailable`. The owner or an admin may
+approve; a restricted principal (co-session or agent token) may not.
+
 ## Commands
 
 Two groups, split by who may run them — not by which endpoint family they
@@ -894,7 +1136,8 @@ can already read.
 ```bash
 agnes semantic-model search <term> [--limit N] [--json]   # find models you can read
 agnes semantic-model show <slug> [--json]                 # provenance, status, content hash
-agnes semantic-model export <slug> [-o FILE]              # the document, byte for byte
+agnes semantic-model export <slug> [-o FILE]              # the document readers get; --layer source: stored bytes (admin)
+agnes semantic-model annotations <slug> [--json]          # caveats and corrections the model carries
 
 agnes semantic-model validate <file>          # offline: no server, no token
 agnes semantic-model validate-query "<SQL>"   # see "Query validation" above
@@ -944,6 +1187,10 @@ agnes admin semantic mutes [--include-expired] [--json]
 
 agnes admin semantic feedback list [--status open] [--json]
 agnes admin semantic feedback resolve <id> [--note "..."]
+
+agnes admin semantic findings submit <address> --statement "..." [--text ...] [--op ...] [--action ...]
+agnes admin semantic annotations list [--model <id>] [--status ...] [--json]
+agnes admin semantic annotations show <annotation-id> [--json]
 ```
 
 The three reports are three different questions, which is why
@@ -979,6 +1226,10 @@ the Postgres-only refusals stay in one place.
 | `semantic_model_coverage[_tag/_untag]`, `admin_semantic_coverage`, `admin_semantic_layer_coverage` | `agnes admin semantic coverage*` / `keboola-import` |
 | `semantic_layer_health`, `semantic_mutes_list`, `mute_semantic_check`, `unmute_semantic_check` | `agnes admin semantic health` / `mutes` / `mute` / `unmute` |
 | `semantic_feedback_list` / `semantic_feedback_resolve` | `agnes admin semantic feedback list` / `resolve` |
+
+Semantic findings and annotations have no MCP tool on purpose: an agent never
+files and lands its own changes to what agents read, and agents already receive
+approved annotations merged into `semantic_model_get` and `get_semantic_context`.
 
 Two details worth knowing before an agent calls them:
 

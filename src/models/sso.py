@@ -18,9 +18,7 @@ class SsoConfig(Base):
     """Singleton runtime config for the external identity login (``sso`` slot).
 
     One external IdP per instance by construction: ``id`` is CHECK-pinned to
-    ``'default'``. ``provider_type`` is the protocol discriminator — only
-    ``'entra_oidc'`` today; a future SAML integration widens the CHECK, not
-    the table shape. ``client_secret_enc`` is a Fernet token
+    ``'default'``. ``client_secret_enc`` is a Fernet token
     (``app.secrets_vault``) — write-only through the repo, never selected by
     ``get_config()``.
     """
@@ -28,12 +26,20 @@ class SsoConfig(Base):
     __tablename__ = "sso_config"
     __table_args__ = (
         CheckConstraint("id = 'default'", name="ck_sso_config_singleton"),
-        CheckConstraint("provider_type IN ('entra_oidc')", name="ck_sso_config_provider_type"),
+        CheckConstraint(
+            "provider_type IN ('entra_oidc', 'okta_oidc', 'generic_oidc')", name="ck_sso_config_provider_type"
+        ),
+        CheckConstraint(
+            "(provider_type = 'entra_oidc' AND tenant_id IS NOT NULL AND issuer IS NULL) "
+            "OR (provider_type <> 'entra_oidc' AND issuer IS NOT NULL AND tenant_id IS NULL)",
+            name="ck_sso_config_locator",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     provider_type: Mapped[str] = mapped_column(String, server_default=text("'entra_oidc'"), nullable=False)
-    tenant_id: Mapped[str] = mapped_column(String, nullable=False)
+    tenant_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    issuer: Mapped[str | None] = mapped_column(Text, nullable=True)
     client_id: Mapped[str] = mapped_column(String, nullable=False)
     client_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     display_name: Mapped[str] = mapped_column(String, nullable=False)
@@ -55,16 +61,16 @@ class SsoConfig(Base):
 class UserExternalIdentity(Base):
     """One external principal bound to one Agnes user (``user_id`` is the PK).
 
-    ``subject`` stores Entra's ``oid`` claim — the immutable per-tenant
+    For Entra, ``subject`` stores the ``oid`` claim — the immutable per-tenant
     directory object ID that Microsoft Graph reports as the user's ``id`` —
     deliberately NOT the OIDC ``sub``: Entra's ``sub`` is pairwise per app
     registration, so it changes when the customer re-creates the app
     registration and correlates with nothing outside that one client. Do not
     "fix" this to ``sub``.
 
-    ``tenant_id`` stores the validated token's ``tid`` claim (always the
-    directory GUID), never the admin-configured tenant string (which may be a
-    verified domain). ``oid`` is unique only *within* a tenant, hence the
+    For Entra, ``tenant_id`` stores the validated token's ``tid`` claim (always
+    the directory GUID), never the admin-configured tenant string (which may
+    be a verified domain). ``oid`` is unique only *within* a tenant, hence the
     ``(provider_type, tenant_id, subject)`` uniqueness key.
     """
 

@@ -1,0 +1,14 @@
+{
+  "path": "/admin/sync",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Sync",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {}
+}

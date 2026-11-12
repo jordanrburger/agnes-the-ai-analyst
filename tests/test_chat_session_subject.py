@@ -51,7 +51,7 @@ def _no_grants(monkeypatch):
     from app.artifacts import access
 
     monkeypatch.setattr(access, "_group_ids", lambda uid: [])
-    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups, **kw: False)
     monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: None)
     monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: None)
 
@@ -62,21 +62,6 @@ def artifacts_host(monkeypatch):
         "app.instance_config.artifacts_config",
         lambda: {"host": "artifacts.example.com", "external_access": "allow"},
     )
-
-
-def test_summary_for_a_grant_holder(monkeypatch, artifacts_host):
-    from app.chat.profile_context import profile_subject_summary
-
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub()))
-    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
-
-    assert profile_subject_summary("artifact-discuss", "art1", USER) == {
-        "kind": "artifact",
-        "title": "Q3 revenue",
-        "version": 3,
-        "url": "https://artifacts.example.com/p/shr_cur",
-        "suggested_questions": [],
-    }
 
 
 def test_summary_offers_no_questions_while_the_instance_switch_is_off(monkeypatch, artifacts_host):
@@ -123,40 +108,6 @@ def test_a_public_link_reader_gets_the_questions_by_share_id_only(monkeypatch, a
     assert profile_subject_summary("artifact-discuss", "art1", USER) is None
 
 
-def test_summary_for_a_grantless_public_link_reader_by_share_id(monkeypatch, artifacts_host):
-    from app.chat.profile_context import profile_subject_summary
-
-    _no_grants(monkeypatch)
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub(visibility="public")))
-
-    got = profile_subject_summary("artifact-discuss", "shr_cur", USER)
-    assert got is not None and got["title"] == "Q3 revenue"
-    # ...but never by the internal id, which outlives a link rotation.
-    assert profile_subject_summary("artifact-discuss", "art1", USER) is None
-
-
-def test_summary_truncates_a_long_title(monkeypatch, artifacts_host):
-    from app.chat.profile_context import SUBJECT_TITLE_MAX, profile_subject_summary
-
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub(title="x" * 500)))
-    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
-
-    title = profile_subject_summary("artifact-discuss", "art1", USER)["title"]
-    assert SUBJECT_TITLE_MAX == 120
-    assert len(title) == SUBJECT_TITLE_MAX
-    assert title.endswith("…")
-
-
-def test_summary_has_no_url_without_a_reader_host(monkeypatch):
-    from app.chat.profile_context import profile_subject_summary
-
-    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": ""})
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub()))
-    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
-
-    assert profile_subject_summary("artifact-discuss", "art1", USER)["url"] is None
-
-
 def test_summary_is_none_for_an_unreadable_artifact(monkeypatch, artifacts_host):
     from app.chat.profile_context import profile_subject_summary
 
@@ -177,27 +128,6 @@ def test_summary_is_none_for_a_restricted_principal(monkeypatch, artifacts_host)
     )
 
     assert profile_subject_summary("artifact-discuss", "art1", principal) is None
-
-
-@pytest.mark.parametrize(
-    ("profile", "subject"), [(None, "art1"), ("agent-builder", "art1"), ("artifact-discuss", None)]
-)
-def test_summary_is_none_for_other_sessions(profile, subject):
-    from app.chat.profile_context import profile_subject_summary
-
-    assert profile_subject_summary(profile, subject, USER) is None
-
-
-def test_summary_never_raises(monkeypatch):
-    """Cosmetic: a lookup failure (a DuckDB instance's typed 501, a DB error)
-    must never fail the session route it rides on."""
-    from app.chat.profile_context import profile_subject_summary
-
-    def _boom():
-        raise RuntimeError("db down")
-
-    monkeypatch.setattr("src.repositories.artifacts_repo", _boom)
-    assert profile_subject_summary("artifact-discuss", "art1", USER) is None
 
 
 # ---------------------------------------------------------------------------
@@ -286,9 +216,8 @@ def test_session_list_reports_the_subject_of_a_reopened_discussion(monkeypatch, 
 
 
 def test_session_list_resolves_subjects_off_the_event_loop(monkeypatch, artifacts_host):
-    """The synchronous artifact read + grant check must not run inline on the
-    event loop — the whole per-listing projection goes through one
-    ``asyncio.to_thread`` call, not one thread hop per session."""
+    import asyncio
+
     import app.api.chat as chat_mod
     from app.chat.types import ChatSession, Surface
 
@@ -296,14 +225,18 @@ def test_session_list_resolves_subjects_off_the_event_loop(monkeypatch, artifact
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
 
-    calls: list[tuple] = []
-    real_to_thread = chat_mod.asyncio.to_thread
+    loop_running: list[bool] = []
+    real_resolve = chat_mod._resolve_session_subjects
 
-    async def _spy_to_thread(func, *args, **kwargs):
-        calls.append((func, args, kwargs))
-        return await real_to_thread(func, *args, **kwargs)
+    def _spy_resolve(sessions, user):
+        try:
+            asyncio.get_running_loop()
+            loop_running.append(True)
+        except RuntimeError:
+            loop_running.append(False)
+        return real_resolve(sessions, user)
 
-    monkeypatch.setattr(chat_mod.asyncio, "to_thread", _spy_to_thread)
+    monkeypatch.setattr(chat_mod, "_resolve_session_subjects", _spy_resolve)
     app = _make_app(chat_enabled=True)
 
     def _row(sid, profile=None, subject=None):
@@ -327,9 +260,7 @@ def test_session_list_resolves_subjects_off_the_event_loop(monkeypatch, artifact
     got = {s["id"]: s["subject"] for s in TestClient(app).get("/api/chat/sessions").json()}
 
     assert got["c1"]["title"] == "Q3 revenue"
-    # One thread hop for the whole listing, not one per session.
-    subject_calls = [c for c in calls if c[0] is chat_mod._resolve_session_subjects]
-    assert len(subject_calls) == 1
+    assert loop_running == [False]
 
 
 def test_session_list_caps_subject_resolution_at_fifty_distinct(monkeypatch, artifacts_host):

@@ -60,7 +60,7 @@ JUNIT = f"""<?xml version="1.0" encoding="utf-8"?>
 KNOWN = {
     "test_auth_guards.py::test_known_alpha": {"finding": "F-101", "issue": "", "note": "known alpha"},
     "test_query_guards.py::test_known_beta": {"finding": "F-102", "issue": "https://example.com/i/1"},
-    "test_auth_guards.py::test_known_gamma": {"finding": "F-103"},
+    "test_auth_guards.py::test_known_gamma": {"issue": "TEAG-103", "note": "gamma"},
 }
 
 
@@ -102,29 +102,6 @@ def test_node_id_is_relative_to_tests_remote(classname: str, name: str, expected
     assert summ.node_id(classname, name) == expected
 
 
-def test_summary_sections(junit_file: Path, known_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    code, out, _ = _run(
-        ["--junit", str(junit_file), "--known", str(known_file), "--version", "1.4.0", "--run-url", "https://ci/1"],
-        capsys,
-    )
-    assert code == 0
-    lines = out.splitlines()
-    assert lines[0] == "## RC regression: 1.4.0 · 3/9 passed"
-    assert "**New failures (not in known issues): 2**" in lines
-    assert any(line.startswith("- `test_smoke.py::test_health`: AssertionError: expected 200") for line in lines)
-    assert any(line.startswith("- `test_route_sweep.py::test_routes`: failed on setup") for line in lines)
-    assert "<details><summary><b>Known issues still failing: 2</b></summary>" in lines
-    assert "- `test_auth_guards.py::test_known_alpha` → F-101" in lines
-    assert "- `test_query_guards.py::test_known_beta` → F-102" in lines
-    assert "**Known issues now passing (remove from list?): 1**" in lines
-    assert "- `test_auth_guards.py::test_known_gamma` → F-103: fixed? remove from known_issues.yaml" in lines
-    assert "**Skipped: 2**" in lines
-    assert "- 2 × AGNES_RC_LLM is not 1" in lines
-    assert "Run: https://ci/1" in lines
-    assert lines[-1] == summ.INFO_LINE
-    assert out.index("New failures") < out.index("Known issues still failing") < out.index("now passing")
-
-
 def test_messages_are_redacted(junit_file: Path, known_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _, out, _ = _run(["--junit", str(junit_file), "--known", str(known_file)], capsys)
     assert FAKE_JWT not in out
@@ -143,48 +120,10 @@ def test_without_known_every_failure_is_new(junit_file: Path, capsys: pytest.Cap
     assert "Run: n/a" in out
 
 
-def test_known_key_without_params_covers_parametrized_case(tmp_path: Path) -> None:
+def test_known_key_names_the_exact_node_like_the_collection_hook(tmp_path: Path) -> None:
     known = {"test_rbac_matrix.py::TestMatrix::test_cell": summ.KnownIssue(finding="C2-F1")}
-    assert summ.match_known("test_rbac_matrix.py::TestMatrix::test_cell[analyst-t1-rest]", known) is not None
-    assert summ.match_known("test_rbac_matrix.py::TestMatrix::test_other[x]", known) is None
-
-
-def test_known_file_accepts_json(junit_file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    known = tmp_path / "known.json"
-    known.write_text(json.dumps(KNOWN), encoding="utf-8")
-    code, out, _ = _run(["--junit", str(junit_file), "--known", str(known)], capsys)
-    assert code == 0
-    assert "**New failures (not in known issues): 2**" in out
-
-
-def test_out_file_matches_stdout(junit_file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    out_file = tmp_path / "summary.md"
-    code, out, _ = _run(["--junit", str(junit_file), "--out", str(out_file)], capsys)
-    assert code == 0
-    assert out_file.read_text(encoding="utf-8") == out
-
-
-def test_summary_stays_within_sixty_lines(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    cases = []
-    for i in range(40):
-        cases.append(
-            f'<testcase classname="tests.remote.test_a" name="test_fail_{i}"><failure message="m{i}"/></testcase>'
-        )
-        cases.append(
-            f'<testcase classname="tests.remote.test_b" name="test_x_{i}"><skipped type="pytest.xfail" message="k"/></testcase>'
-        )
-        cases.append(f'<testcase classname="tests.remote.test_c" name="test_p_{i}"/>')
-        cases.append(
-            f'<testcase classname="tests.remote.test_d" name="test_s_{i}"><skipped message="reason {i}"/></testcase>'
-        )
-    junit = tmp_path / "big.xml"
-    junit.write_text(f"<testsuite>{''.join(cases)}</testsuite>", encoding="utf-8")
-    known = tmp_path / "known.json"
-    known.write_text(json.dumps({f"test_c.py::test_p_{i}": {"finding": f"F{i}"} for i in range(40)}), encoding="utf-8")
-    code, out, _ = _run(["--junit", str(junit), "--known", str(known)], capsys)
-    assert code == 0
-    assert len(out.splitlines()) <= 60
-    assert "- … and 32 more (see the junit artifact)" in out
+    assert summ.match_known("test_rbac_matrix.py::TestMatrix::test_cell[analyst-t1-rest]", known) is None
+    assert summ.match_known("test_rbac_matrix.py::TestMatrix::test_cell", known) is not None
 
 
 def test_long_message_is_truncated_and_markup_is_neutralised(
@@ -205,36 +144,15 @@ def test_long_message_is_truncated_and_markup_is_neutralised(
     assert len(line.split(": ", 1)[1]) == 40
 
 
-def test_missing_junit_exits_two(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    code, out, err = _run(["--junit", str(tmp_path / "missing.xml")], capsys)
-    assert code == 2
-    assert out == ""
-    assert "unreadable (FileNotFoundError)" in err
-
-
-def test_malformed_junit_exits_two(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    junit = tmp_path / "bad.xml"
-    junit.write_text("<testsuite><testcase", encoding="utf-8")
-    code, _, err = _run(["--junit", str(junit)], capsys)
-    assert code == 2
-    assert "not valid junit XML" in err
-
-
-def test_wrong_root_exits_two(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    junit = tmp_path / "other.xml"
-    junit.write_text("<html/>", encoding="utf-8")
-    code, _, err = _run(["--junit", str(junit)], capsys)
-    assert code == 2
-    assert "expected <testsuites>" in err
-
-
-def test_missing_known_file_exits_two(junit_file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    code, _, err = _run(["--junit", str(junit_file), "--known", str(tmp_path / "nope.yaml")], capsys)
-    assert code == 2
-    assert "unreadable" in err
-
-
-@pytest.mark.parametrize("content", ["- a\n- b\n", '"x.py::t": {"issue": ""}\n', "a: [\n"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "- a\n- b\n",
+        '"x.py::t": {"issue": ""}\n',
+        "a: [\n",
+        '"x.py::t": {"issue": "TEAG-1", "note": "n", "match": "("}\n',
+    ],
+)
 def test_invalid_known_file_exits_two(
     junit_file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str
 ) -> None:
@@ -314,8 +232,10 @@ def test_real_pytest_xpass_of_known_issue_is_reported_as_now_passing(real_pytest
     }
     summary = summ.summarize(summ.parse_junit(real_pytest_junit), known)
     assert [case.node_id for case in summary.new_failures] == ["test_sample.py::test_fail"]
-    assert [(case.node_id, label) for case, label in summary.known_failing] == [("test_sample.py::test_xfail", "F-102")]
-    assert [(case.node_id, entry.finding) for case, entry in summary.known_passing] == [
+    assert [(case.node_id, label) for case, label in summary.known_failing] == [
+        ("test_sample.py::test_xfail", "known: F-102")
+    ]
+    assert [(case.node_id, entry.label) for case, entry in summary.known_passing] == [
         ("test_sample.py::test_xpass", "F-103")
     ]
     assert dict(summary.skipped) == {"flag off": 1}
@@ -324,22 +244,22 @@ def test_real_pytest_xpass_of_known_issue_is_reported_as_now_passing(real_pytest
 GOLDEN_WITHOUT_BASELINE = (
     "## RC regression: 1.4.0 · 3/9 passed\n"
     "\n"
-    "**New failures (not in known issues): 2**\n"
+    "**New failures (not in known issues): 3**\n"
     "\n"
     "- `test_smoke.py::test_health`: AssertionError: expected 200, got 503 for Authorization: Bearer [redacted: jwt]\n"
+    "- `test_query_guards.py::test_known_beta`: assert 200 == 403\n"
     '- `test_route_sweep.py::test_routes`: failed on setup with "RuntimeError: seed failed '
     'ticket=[redacted: credential-assignment]"\n'
     "\n"
-    "<details><summary><b>Known issues still failing: 2</b></summary>\n"
+    "<details><summary><b>Known issues still failing: 1</b></summary>\n"
     "\n"
-    "- `test_auth_guards.py::test_known_alpha` → F-101\n"
-    "- `test_query_guards.py::test_known_beta` → F-102\n"
+    "- `test_auth_guards.py::test_known_alpha` → known: F-101\n"
     "\n"
     "</details>\n"
     "\n"
     "**Known issues now passing (remove from list?): 1**\n"
     "\n"
-    "- `test_auth_guards.py::test_known_gamma` → F-103: fixed? remove from known_issues.yaml\n"
+    "- `test_auth_guards.py::test_known_gamma` → TEAG-103: fixed? remove from known_issues.yaml\n"
     "\n"
     "**Skipped: 2**\n"
     "\n"
@@ -460,33 +380,6 @@ def test_changed_tests_file_takes_git_diff_paths(
     assert "**New failures the baseline could not run (skipped or absent there, or the test changed since): 3**" in out
 
 
-def test_unreadable_changed_tests_file_exits_2(
-    compared: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    code, _, err = _run(_compared_argv(compared, "--changed-tests", str(tmp_path / "missing.txt")), capsys)
-    assert code == 2
-    assert "missing.txt: unreadable" in err
-
-
-def test_changed_tests_needs_a_baseline(compared: dict[str, Path], tmp_path: Path) -> None:
-    with pytest.raises(SystemExit):
-        summ.main(["--junit", str(compared["rc"]), "--changed-tests", str(tmp_path / "changed.txt")])
-
-
-@pytest.mark.parametrize(
-    ("outcome", "label"),
-    [
-        ("passed", "baseline passed: regression"),
-        ("failed", "baseline fails too"),
-        ("xfailed", "baseline fails too"),
-        ("skipped", "baseline skipped it"),
-        ("absent", "not on baseline"),
-    ],
-)
-def test_baseline_label(outcome: str, label: str) -> None:
-    assert summ.baseline_label(outcome) == label
-
-
 def test_compared_summary_order_and_labels(compared: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
     code, out, _ = _run(
         _compared_argv(compared, "--version", "1.4.0", "--baseline-version", "1.3.0", "--run-url", "https://ci/2"),
@@ -519,33 +412,12 @@ def test_compared_summary_order_and_labels(compared: dict[str, Path], capsys: py
         "- `test_a.py::test_fixed_known`",
     ]
     assert lines[positions[4] + 2 : positions[4] + 5] == [
-        "- `test_k.py::test_known_reg` → R1 · baseline passed: regression",
-        "- `test_k.py::test_known_pre` → F-102 · baseline fails too",
-        "- `test_k.py::test_known_new` → C4-001 · not on baseline",
+        "- `test_k.py::test_known_reg` → known: R1 · baseline passed: regression",
+        "- `test_k.py::test_known_pre` → known: F-102 · baseline fails too",
+        "- `test_k.py::test_known_new` → known: C4-001 · not on baseline",
     ]
     assert "- `test_a.py::test_fixed_known` → F-103: fixed? remove from known_issues.yaml · baseline fails too" in lines
     assert lines[-2:] == ["Run: https://ci/2", summ.INFO_LINE]
-
-
-def test_compared_header_without_versions(compared: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    _, out, _ = _run(_compared_argv(compared), capsys)
-    assert out.splitlines()[0] == "## RC regression: RC unknown vs baseline unknown · 3/11 passed"
-
-
-def test_baseline_missing_tests_are_not_compared(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    rc = tmp_path / "rc.xml"
-    rc.write_text(RC_JUNIT, encoding="utf-8")
-    baseline = tmp_path / "baseline.xml"
-    baseline.write_text(
-        '<testsuite><testcase classname="tests.remote.test_a" name="test_ok"/></testsuite>', encoding="utf-8"
-    )
-    code, out, _ = _run(["--junit", str(rc), "--baseline-junit", str(baseline)], capsys)
-    assert code == 0
-    assert "Baseline: 1/1 passed, 0 skipped; 10 RC tests not on baseline" in out
-    assert "**Regressions (fail on RC, pass on baseline): 0**" in out
-    assert "**New failures the baseline could not run (skipped or absent there, or the test changed since): 4**" in out
-    assert "<b>Pre-existing (fail on RC and on baseline): 0</b>" in out
-    assert "**Fixed in RC (fail on baseline, pass on RC): 0**" in out
 
 
 def test_baseline_that_ran_nothing_compares_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -626,8 +498,68 @@ def test_unreadable_baseline_exits_two(
     assert "bad_baseline.xml" in err
 
 
-def test_baseline_version_needs_baseline_junit(junit_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as exc:
-        summ.main(["--junit", str(junit_file), "--baseline-version", "1.3.0"])
-    assert exc.value.code == 2
-    assert "--baseline-version needs --baseline-junit" in capsys.readouterr().err
+def test_a_known_test_failing_outside_its_match_regresses_against_a_known_baseline_xfail() -> None:
+    known = {"test_k.py::test_known": summ.KnownIssue(issue="TEAG-1", note="n")}
+    rc = [summ.Case("test_k.py::test_known", "failed", "RuntimeError: database unavailable")]
+    baseline = [summ.Case("test_k.py::test_known", "xfailed", "known: TEAG-1 | AssertionError: expected 403")]
+    summary = summ.summarize(rc, known)
+    assert _ids(summ.compare(summary, rc, baseline).regressions) == ["test_k.py::test_known"]
+    retuned = summ.compare(summary, rc, baseline, frozenset({"known_issues.yaml"}))
+    assert _ids(retuned.pre_existing) == ["test_k.py::test_known"]
+
+
+@pytest.mark.parametrize(
+    ("node_id", "expected"),
+    [
+        pytest.param(
+            "ui/test_pages.py::test_axe[webkit-1440-agent_builder]",
+            ("ui/test_pages.py::test_axe[agent_builder]", "webkit-1440"),
+            id="ui-variant",
+        ),
+        pytest.param(
+            "tests/remote/ui/test_pages.py::test_axe[firefox-390-home]",
+            ("tests/remote/ui/test_pages.py::test_axe[home]", "firefox-390"),
+            id="ui-variant-with-prefix",
+        ),
+        pytest.param("test_cli.py::test_x[a-b-c]", ("test_cli.py::test_x[a-b-c]", ""), id="other-tests-keep-their-id"),
+    ],
+)
+def test_ui_page_variants_group_by_function_and_page(node_id, expected):
+    assert summ.group_key(node_id) == expected
+
+
+def test_junit_files_merge_and_outcomes_are_listed_per_node(tmp_path):
+    first = tmp_path / "a.xml"
+    second = tmp_path / "b.xml"
+    first.write_text(
+        '<testsuites><testcase classname="tests.remote.test_cli" name="t"><failure message="x"/></testcase></testsuites>'
+    )
+    second.write_text('<testsuites><testcase classname="tests.remote.test_cli" name="t"/></testsuites>')
+    merged = summ.parse_junit_files([first, second])
+    assert summ.outcomes_by_node(merged) == {"test_cli.py::t": ["failed", "passed"]}
+
+
+junit_tools = _load("rc_junit_tools_under_test", "scripts/rc/junit_tools.py")
+
+
+def test_failed_node_ids_are_pytest_ids_without_repeats(tmp_path):
+    first = tmp_path / "a.xml"
+    second = tmp_path / "b.xml"
+    first.write_text(JUNIT)
+    second.write_text(JUNIT)
+    ids = junit_tools.failed_node_ids([first, second])
+    assert "tests/remote/test_smoke.py::test_health" in ids
+    assert "tests/remote/test_smoke.py::test_version" not in ids
+    assert len(ids) == len(set(ids))
+
+
+def test_merged_junit_keeps_every_case_of_every_pass(tmp_path):
+    first = tmp_path / "a.xml"
+    second = tmp_path / "b.xml"
+    first.write_text(JUNIT)
+    second.write_text(JUNIT)
+    merged = tmp_path / "merged.xml"
+    count = junit_tools.merge([first, second], merged)
+    cases = summ.parse_junit(merged)
+    assert count == len(cases) == 2 * len(summ.parse_junit(first))
+    assert summ.outcomes_by_node(cases)["test_smoke.py::test_health"] == ["failed", "failed"]

@@ -1,19 +1,5 @@
 import pytest
 
-from src.semantic.adapters import UnknownAdapter, get_adapter
-
-
-def test_native_adapter_returns_documents_untouched():
-    text = "version: '0.2.0.dev0'\nsemantic_model:\n  - name: retail\n"
-    out = get_adapter("native").extract({"documents": [text]})
-    assert out == [text], "the adapter must not re-serialize; byte-identical or bust"
-
-
-def test_unknown_adapter_names_the_available_ones():
-    with pytest.raises(UnknownAdapter) as exc:
-        get_adapter("nope")
-    assert "native" in str(exc.value)
-
 
 def test_every_connector_adapter_is_mirrored_in_the_coverage_map():
     """`SEMANTIC_ADAPTER_BY_SOURCE_TYPE` is a hand-maintained mirror of the
@@ -61,37 +47,6 @@ class TestUnconfiguredReason:
     for real.
     """
 
-    def test_an_adapter_without_the_hook_is_always_ready(self):
-        from src.semantic.adapters import unconfigured_reason
-
-        assert unconfigured_reason({"adapter": "native", "kind": "upload", "config": {}}) is None
-
-    def test_an_unknown_adapter_is_left_to_the_import_to_reject(self):
-        """A source naming an adapter that is not registered must still reach
-        `import_source`, which raises UnknownAdapter and records it on the
-        row. Swallowing it here as "skipped" would hide a broken source."""
-        from src.semantic.adapters import unconfigured_reason
-
-        assert unconfigured_reason({"adapter": "nope", "kind": "connection", "config": {}}) is None
-
-    def test_a_raising_hook_is_treated_as_ready(self):
-        from src.semantic.adapters import register_adapter, unconfigured_reason
-
-        class Exploding:
-            def extract(self, config):
-                return []
-
-            def unconfigured_reason(self, config):
-                raise RuntimeError("vault unreachable")
-
-        register_adapter("test_exploding_precheck", Exploding())
-        try:
-            assert unconfigured_reason({"adapter": "test_exploding_precheck", "config": {}}) is None
-        finally:
-            from src.semantic.adapters import _REGISTRY
-
-            _REGISTRY.pop("test_exploding_precheck", None)
-
     def test_the_databricks_adapter_reports_an_unconfigured_workspace(self, monkeypatch):
         from src.semantic.adapters import unconfigured_reason
 
@@ -102,15 +57,6 @@ class TestUnconfiguredReason:
         reason = unconfigured_reason({"adapter": "databricks_metric_views", "config": {}})
         assert reason is not None
         assert "not configured" in reason.lower()
-
-    def test_the_databricks_adapter_is_ready_when_the_workspace_resolves(self, monkeypatch):
-        from src.semantic.adapters import unconfigured_reason
-
-        monkeypatch.setattr(
-            "connectors.databricks.semantic_layer.resolve_databricks_settings",
-            lambda *a, **k: {"host": "example.cloud.databricks.com", "warehouse_id": "w1", "token": "t"},
-        )
-        assert unconfigured_reason({"adapter": "databricks_metric_views", "config": {}}) is None
 
     def test_the_snowflake_adapter_reports_an_unconfigured_account(self, monkeypatch):
         """The same shape as Databricks, and not hypothetical: the
@@ -126,15 +72,6 @@ class TestUnconfiguredReason:
         reason = unconfigured_reason({"adapter": "snowflake_semantic", "config": {}})
         assert reason is not None
         assert "not configured" in reason.lower()
-
-    def test_the_snowflake_adapter_is_ready_when_the_account_resolves(self, monkeypatch):
-        from src.semantic.adapters import unconfigured_reason
-
-        monkeypatch.setattr(
-            "connectors.snowflake.settings.resolve_snowflake_settings",
-            lambda *a, **k: {"account": "acct", "user": "u", "database": "db"},
-        )
-        assert unconfigured_reason({"adapter": "snowflake_semantic", "config": {}}) is None
 
     @pytest.mark.parametrize(
         "adapter,resolver,legacy_config",

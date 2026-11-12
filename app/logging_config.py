@@ -16,9 +16,21 @@ import contextvars
 import json
 import logging
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+_SHARED_FILE_LINK_PATH = re.compile(r"(/api/v1/files/shared/)[^/?#\s]+")
+_ARTIFACT_ASSET_TOKEN = re.compile(r"(/p/[^/?#\s]+/assets/[0-9a-f]{64})\?[^\s#]*")
+_ISSUE_LINK_SIGNATURE = re.compile(r"(/api/issue-(?:file|screenshot)-links/[^?#\s]*/)[^/?#\s]+")
+
+
+def redact_secret_path(path: str) -> str:
+    path = _ARTIFACT_ASSET_TOKEN.sub(r"\1?t={token}", path)
+    path = _ISSUE_LINK_SIGNATURE.sub(r"\1{signature}", path)
+    return _SHARED_FILE_LINK_PATH.sub(r"\1{token}", path)
+
 
 request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
 
@@ -78,14 +90,22 @@ class _OAuthCallbackQueryRedactFilter(logging.Filter):
     """
 
     CALLBACK_PATHS = frozenset({"/api/mcp/oauth-client/callback", "/api/source-credentials/callback"})
+    PRIVATE_PREFIXES = ("/api/me/recent-artifacts",)
+
+    def _query_dropped(self, path: str) -> bool:
+        bare = path.rstrip("/") or "/"
+        if bare in self.CALLBACK_PATHS:
+            return True
+        return any(bare == prefix or bare.startswith(prefix + "/") for prefix in self.PRIVATE_PREFIXES)
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
             path = args[2].split("?", 1)[0]
-            if path in self.CALLBACK_PATHS:
+            redacted = redact_secret_path(path if self._query_dropped(path) else args[2])
+            if redacted != args[2]:
                 new_args = list(args)
-                new_args[2] = path
+                new_args[2] = redacted
                 record.args = tuple(new_args)
         return True
 

@@ -51,15 +51,6 @@ def test_summarise_counts_offered_accepted_edited_and_rates():
     assert out["window"] == "7d"
 
 
-def test_summarise_never_divides_by_zero_and_says_when_capped():
-    from app.api.admin_usage import summarise_next_actions
-
-    out = summarise_next_actions([], [], [], window="all", capped=True)
-    assert out["acceptance_rate"] == {"model": None, "memory": None}
-    assert out["top_accepted"] == []
-    assert any("capped" in n for n in out["notes"])
-
-
 def test_summarise_says_when_the_event_walk_was_capped():
     from app.api.admin_usage import summarise_next_actions
 

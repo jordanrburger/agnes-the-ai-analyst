@@ -1,0 +1,61 @@
+shards:
+  - id: api
+    markers: remote and not sadpath and not disposable
+    exclusive: false
+    paths:
+      - tests/remote/test_route_sweep.py
+      - tests/remote/test_rbac_matrix.py
+      - tests/remote/test_auth_guards.py
+      - tests/remote/test_query_guards.py
+      - tests/remote/test_findings.py
+      - tests/remote/test_smoke.py
+      - tests/remote/test_seed.py
+      - tests/remote/test_sadpath_data.py
+  - id: content
+    markers: remote and not sadpath and not disposable
+    exclusive: false
+    paths:
+      - tests/remote/test_content_agents.py
+      - tests/remote/test_content_artifacts.py
+      - tests/remote/test_content_collections.py
+      - tests/remote/test_content_issues.py
+      - tests/remote/test_content_knowledge.py
+      - tests/remote/test_content_memory.py
+      - tests/remote/test_content_metrics.py
+      - tests/remote/test_content_semantic.py
+      - tests/remote/test_content_sessions.py
+      - tests/remote/test_content_store.py
+      - tests/remote/test_content_tables.py
+      - tests/remote/test_sadpath_collections.py
+      - tests/remote/test_sadpath_store.py
+  - id: chat
+    markers: remote and not sadpath and not disposable
+    exclusive: false
+    paths:
+      - tests/remote/test_chat_*.py
+      - tests/remote/test_content_chat.py
+      - tests/remote/test_sadpath_chat.py
+  - id: surfaces
+    markers: remote and not sadpath and not disposable
+    exclusive: false
+    paths:
+      - tests/remote/test_mcp_parity.py
+      - tests/remote/test_cli.py
+  - id: ui
+    markers: remote and not sadpath and not disposable
+    exclusive: false
+    paths:
+      - tests/remote/ui/
+  - id: codex
+    markers: codex and not llm
+    exclusive: false
+    paths:
+      - tests/remote/codex/
+  - id: instance
+    markers: remote and not sadpath and not disposable
+    exclusive: true
+    paths:
+      - tests/remote/test_admin_config.py
+      - tests/remote/test_boundaries.py
+      - tests/remote/test_concurrency.py
+      - tests/remote/test_artifacts_flag_*.py

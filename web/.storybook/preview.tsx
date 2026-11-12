@@ -1,3 +1,4 @@
+import { TooltipProvider } from '@keboola/design'
 import type { Decorator, Preview } from '@storybook/react-vite'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
@@ -42,6 +43,10 @@ const WithShell: Decorator = (Story, context) => {
     document.documentElement.dataset.theme = theme
     document.documentElement.dataset.uiLayout = 'rail'
   }, [theme])
+  const sheet = context.parameters.sheet === true
+  useLayoutEffect(() => {
+    document.body.classList.toggle('page-sheet', sheet)
+  }, [sheet])
   const [queryClient] = useState(
     () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
   )
@@ -61,7 +66,9 @@ const WithShell: Decorator = (Story, context) => {
         <main id="main-content">
           <div id="agnes-spa">
             <RouterContextProvider router={router}>
-              <Story />
+              <TooltipProvider>
+                <Story />
+              </TooltipProvider>
             </RouterContextProvider>
           </div>
         </main>

@@ -1,0 +1,3146 @@
+{
+  "schema_version": 1,
+  "entries": {
+    "2026-08-04-chat-approvals": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.78.0] - 2026-08-04 / Security",
+        "quote": "Cloud chat approval gate: the workspace PreToolUse hook's `ask` verdicts are now enforced end-to-end. Under `bypassPermi"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.78.0] - 2026-08-04 / Security",
+        "quote": "Cloud chat approvals are no longer gated on the surface a session was STARTED on. A chat begun in Slack and opened throu"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.78.0] - 2026-08-04 / Security",
+        "quote": "Chat sandbox PreToolUse hook enforces org floor command rules: outright deny for `mkfs` and fork bombs, explicit user co"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Fixed",
+        "quote": "**Security: the cloud-chat approval gate now covers mutating MCP tools, not"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Fixed",
+        "quote": "**`AskUserQuestion` no longer needs approval before the agent may ask you something.** On the kai-agent engine every cla"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.97.0] - 2026-09-03 / Fixed",
+        "quote": "**Chat on the kai-agent engine no longer asks for approval on every passthrough MCP tool call, and \"Allow for session\" n"
+      }
+    ],
+    "2026-08-04-my-connections": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.78.1] - 2026-08-04 / Added",
+        "quote": "MCP OAuth sources, phase 2 — the per-user browser connect flow: `GET /api/mcp/sources/{id}/oauth/authorize` (signed, sin"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.78.2] - 2026-08-05 / Changed",
+        "quote": "`/me/connections` UX after the first real OAuth rollout: the page now also lists per_user sources you have a stored conn"
+      }
+    ],
+    "2026-08-06-one-builder": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Added",
+        "quote": "**Builder: one authoring surface for skills, plugins and shareable agents**: `/skills` is no longer the single-type Skil"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Added",
+        "quote": "**Builder: upload a `.md` instead of writing one**: step 3 of `/skills` now opens on an explicit **Write it here / Uploa"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Added",
+        "quote": "**Skill builder saves straight to the Library, with an access choice (redesign phase 1)**: `/skills` **is** the builder"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Added",
+        "quote": "**A Private store entity can reach its own author's Stack**: `POST /api/store/entities/{id}/install` refused anything no"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Added",
+        "quote": "**Store: `access` on the multipart upload endpoint**: `POST /api/store/entities` accepts `access=private|everyone` (defa"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Added",
+        "quote": "**Library: unfinished builder drafts are findable**: a draft was previously reachable only by navigating back to the bui"
+      }
+    ],
+    "2026-08-06-publisher-trust": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Added",
+        "quote": "**Every skill, agent and plugin now says who stands behind it**: cards, rows and detail pages carry a **publisher** — `S"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Changed",
+        "quote": "**The Library states all three provenance levels by default — no row is left silently unlabelled.** `library.show_unveri"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Changed",
+        "quote": "**One trust vocabulary everywhere, and the last derived trust claim becomes stored** (schema **v114**, `data_packages.pu"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Added",
+        "quote": "**Organization verification of user-authored items, off by default**: an admin can **Verify**, **Request changes**, or *"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Added",
+        "quote": "**Admin \"Moderation & Trust\" hub (`/admin/store`)**: one admin surface that lists Store entities awaiting organization v"
+      }
+    ],
+    "2026-08-06-share-collections": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Fixed",
+        "quote": "**Owner-initiated sharing (`/api/sharing`)**: until now every grant endpoint was `require_admin`, so a user had **no way"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Changed",
+        "quote": "**Library table: the Sharing badge IS the sharing control (redesign phase 5)**: the separate share icon is gone from the"
+      }
+    ],
+    "2026-08-06-uploads-in-library": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Fixed",
+        "quote": "**Files dropped in chat are saved to your Artefacts**: a **document or image** uploaded through the chat composer's \"+\""
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Fixed",
+        "quote": "**Uploaded tabular files are now SQL-queryable, owner-private**: a CSV/TSV/XLSX/Parquet/JSON uploaded into a coll"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Added",
+        "quote": "**See the file, not just its metadata: a preview modal in the Library**: a file you uploaded could be named, sized, date"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Added",
+        "quote": "**Drop one file on another to make a collection out of both**: the Library could move a file *into* a collection by drag"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.4] - 2026-08-10 / Fixed",
+        "quote": "**A table created from an uploaded file could not be reached through the Data Package that contained it.** `can_access_t"
+      }
+    ],
+    "2026-08-08-agnes-global": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.1] - 2026-08-08 / Added",
+        "quote": "`agnes global enable|disable|status` — user-scope (all-repositories) layer: stack plugins installed with `claude plugin"
+      }
+    ],
+    "2026-08-08-pull-needs-workspace": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.1] - 2026-08-08 / Fixed",
+        "quote": "**BREAKING** `agnes pull` no longer scaffolds a `server/parquet` + `user/duckdb` tree into an arbitrary current director"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.1] - 2026-08-08 / Changed",
+        "quote": "CLI data commands (`query --local`, `pull`, `snapshot`, `status`, `disk-info`, `explore`, `statusline`, `mark-private`)"
+      }
+    ],
+    "2026-08-10-chat-charts": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.3] - 2026-08-10 / Added",
+        "quote": "**Charts reach the user.** Asked for a metric over time, the chat agent had no way to show one: the sandbox images shipp"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.5] - 2026-08-12 / Added",
+        "quote": "**Mermaid diagrams render in chat.** A ` ```mermaid ` fence becomes a diagram, which is the right answer for structure —"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**A diagram in chat can be expanded, copied and saved.** A rendered ` ```mermaid ` figure carries a quiet toolbar — **Ex"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Changed",
+        "quote": "**The workspace prompt asks for a diagram instead of merely permitting one.** The rendering has been there since 0.84; w"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Changed",
+        "quote": "**Diagrams are drawn in the instance's own palette, and follow a theme switch.** Mermaid's built-in light/dark pair matc"
+      }
+    ],
+    "2026-08-12-answer-sources": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.5] - 2026-08-12 / Added",
+        "quote": "**An answer's sources are now checked against what it actually ran.** The tour and the chat greeting both promise Agnes"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.3] - 2026-08-10 / Changed",
+        "quote": "**The onboarding tour's provenance promise is now backed by the agent's instructions.** The newcomer walkthrough tells a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Changed",
+        "quote": "**An assumption under an answer now says where it came from, and why.** The `assumes …` chips were free text: \"signed da"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Fixed",
+        "quote": "**The SOURCES chips under an answer are links.** Checking a number means opening the thing it came from, and every chip"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.97.0] - 2026-09-03 / Fixed",
+        "quote": "**An answer sourced from documents now declares those documents, instead of smuggling them into its assumptions.** The `"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.101.0] - 2026-09-05 / Added",
+        "quote": "**A chat answer can cite a glossary term.** The `sources` block's vocabulary was `table:` / `metric:` / `document:`, so"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**A citation chip under a chat answer now opens what it names in a panel beside the conversation, instead of navigating"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**A page opened from a citation goes Back to the conversation, not to the Library.** Every door out of the panel — the f"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**An open side panel now actually makes the conversation narrower, instead of covering it.** The rule that was supposed"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**A `document:` source citation now links to the actual file, when the caller can access it.** Chat's \"Sources\" chips al"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.1.0] - 2026-09-18 / Fixed",
+        "quote": "**A document citation matching more than one accessible file now lists them instead of rendering a dead label.** `docume"
+      }
+    ],
+    "2026-08-12-build-from-chat": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.5] - 2026-08-12 / Added",
+        "quote": "**Hosted data apps could never deploy: the container was handed the wrong credential to clone with.** The deploy path pa"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.5] - 2026-08-12 / Fixed",
+        "quote": "**Every hosted data app could clone its repo but not read any Agnes data.** `build_config_json` took ONE token parameter"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.5] - 2026-08-12 / Added",
+        "quote": "**An agent could not create a data app at all: the MCP surface had no `create`.** `data_apps_list`, `data_app_get`, `dat"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.5] - 2026-08-12 / Added",
+        "quote": "**A chat sandbox can finally reach a hosted app's git repo.** Authoring a data app from chat had no transport at all: th"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.5] - 2026-08-12 / Added",
+        "quote": "**The sandbox could not reach its own Agnes instance, so building a data app from chat was impossible.** Two allowlists"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.17] - 2026-08-14 / Fixed",
+        "quote": "**Hosted apps now appear in the Library.** When this work started, a `rail` instance had no way to click to a data app a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.15] - 2026-08-14 / Fixed",
+        "quote": "**A hosted app that fails its first boot can never restart.** Data-app containers run under `restart_policy=unless-stopp"
+      }
+    ],
+    "2026-08-12-project-chat-tools": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.5] - 2026-08-12 / Added",
+        "quote": "**A connected data-source project can now lend the chat agent its own upstream tools** — one switch on the connection, r"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.7] - 2026-08-12 / Fixed",
+        "quote": "**Turning chat tools on for a connected project now leaves the agent with tools to call.** As shipped in 0.83.5 the swit"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.16] - 2026-08-14 / Added",
+        "quote": "**A whole MCP source can be granted to a group in one action** — only its **enabled** tools, and it says how many it ski"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.16] - 2026-08-14 / Added",
+        "quote": "**A connection can carry `config.workspace_schema`**, passed to its derived chat-tools source as `KBC_WORKSPACE_SCHEMA`."
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.18] - 2026-08-14 / Changed",
+        "quote": "**A stdio MCP server is kept warm between calls instead of started for each one.** Measured on a live instance against a"
+      }
+    ],
+    "2026-08-12-server-only-enforced": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.5] - 2026-08-12 / Fixed",
+        "quote": "**`server_only` was advice to the CLI, not a gate on the server — the parquet was one authenticated GET away.** The flag"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.5] - 2026-08-12 / Fixed",
+        "quote": "**`query('select * from …')` walked past the non-admin table RBAC on `/api/query`.** The gate that decides which tables"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.5] - 2026-08-12 / Fixed",
+        "quote": "The SQL-as-a-string guard sees a quoted call too. sqlglot models `\"query\"('…')` with an `exp.Identifier` callee rather t"
+      }
+    ],
+    "2026-08-14-add-data-flow": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.16] - 2026-08-14 / Added",
+        "quote": "**Adding data is one guided flow: connect → choose tables → bundle → share.** The \"+ Add Keboola project\" modal (connect"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.16] - 2026-08-14 / Added",
+        "quote": "**A data package has a page: `/admin/data-packages/<id>`.** The package is the unit an analyst actually receives, and it"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.16] - 2026-08-14 / Added",
+        "quote": "**The delivery read-out — shared is not delivered.** A grant is a *permission*; the data lands only when `agnes pull` ru"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.16] - 2026-08-14 / Added",
+        "quote": "**\"Who can use this package?\" finally has an answer — sharing is rendered and editable from the package's side.** `/admi"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.16] - 2026-08-14 / Added",
+        "quote": "**`/admin` opens with where the instance stands, not just what's queued.** Above the two signal zones, three always-on *"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.16] - 2026-08-14 / Added",
+        "quote": "**Every source card answers \"is this project healthy, and is anyone getting its data?\" in one strip.** Each connection o"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.16] - 2026-08-14 / Added",
+        "quote": "**A grouped, collapsible left sidebar for `/admin`.** Every `/admin/*` page carries a persistent nav — People & access ("
+      }
+    ],
+    "2026-08-14-jira-data": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.14] - 2026-08-14 / Added",
+        "quote": "Jira issues with more than 100 comments no longer lose their newest ones. Jira's issue endpoint embeds `fields.comment.c"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.4] - 2026-08-10 / Fixed",
+        "quote": "**A Jira webhook updated the raw JSON but never the parquet, so an edit to an already-ingested issue silently never reac"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.13] - 2026-08-13 / Added",
+        "quote": "**Jira tickets can be joined to organizations on ids rather than names.** `issues` gained `organization_ids` (a JSON arr"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.15] - 2026-08-14 / Added",
+        "quote": "**Connector-catalogued attachments are now fetchable over the authenticated API.** The Jira connector downloads attachme"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.70] - 2026-08-18 / Added",
+        "quote": "**Jira `comments` gains a `public_visibility` column, so consumers can separate internal agent notes from customer-facin"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.77] - 2026-08-19 / Fixed",
+        "quote": "**Jira: issues with more than 100 comments no longer silently lose their oldest comments.** The issue endpoint embeds th"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.92] - 2026-08-20 / Fixed",
+        "quote": "**A deleted Jira comment or attachment no longer tombstones the entire issue.** `process_webhook_event` routed on `\"dele"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.27] - 2026-08-17 / Fixed",
+        "quote": "**An unreadable Jira partition no longer silently deletes a month of history.** `load_parquet_month` answered `None` for"
+      }
+    ],
+    "2026-08-14-simulate-a-person": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.16] - 2026-08-14 / Added",
+        "quote": "**`/admin/access` is a real surface again — a cross-group workspace, plus \"simulate a person\".** The URL has had three l"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.16] - 2026-08-14 / Changed",
+        "quote": "**A group is edited in one place.** Groups and \"who can use what\" were two tabs of the Access section that were both, in"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.16] - 2026-08-14 / Changed",
+        "quote": "**The user detail page answers \"what do they have?\" and \"why?\" without leaving it.** Offboarding needed three pages — de"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.84.2] - 2026-08-20 / Added",
+        "quote": "**Simulate shows the person's Library, not just the reasons for it.** The Simulate lens answered *why* (membership → gra"
+      }
+    ],
+    "2026-08-15-databricks": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.24] - 2026-08-15 / Added",
+        "quote": "**Databricks connector — SQL-warehouse materialization + Unity Catalog semantic layer.** New `source_type=databricks` fo"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.27] - 2026-08-17 / Added",
+        "quote": "**`agnes query --remote` now answers against Databricks, not just BigQuery.** Register a table with `--source-type datab"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.43] - 2026-08-18 / Added",
+        "quote": "**`agnes snapshot create` works on a remote Databricks row** — both the `table_id` form (`--select` / `--where` / `--lim"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.43] - 2026-08-18 / Added",
+        "quote": "**Access policies are enforced on Databricks instead of denying.** A policied table bound for a Databricks warehouse pre"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.81] - 2026-08-19 / Added",
+        "quote": "**Databricks is now configurable from the `/admin/data-sources` \"Add data\" wizard.** The step-1 form collects host, ware"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.39] - 2026-08-18 / Added",
+        "quote": "**Admin / Tables: Databricks tables can now be registered from the UI.** The `+ Register new table` dropdown on `/admin/"
+      }
+    ],
+    "2026-08-15-definition-sources": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.25] - 2026-08-15 / Added",
+        "quote": "**A semantic layer can now come from anywhere, and leave again.** Agnes stores semantic models as [Apache Ossie](https:/"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.89] - 2026-08-19 / Added",
+        "quote": "**Snowflake semantic views can be imported into the semantic layer** — a new `snowflake_semantic` adapter composes one A"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.91.0] - 2026-08-28 / Changed",
+        "quote": "**BREAKING: Databricks Unity Catalog metric views now flow through the semantic-source adapter contract, like Snowflake"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.91.0] - 2026-08-28 / Fixed",
+        "quote": "**Imported semantic-view metrics whose only expression dialect is warehouse-specific (Snowflake today, Databricks next)"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**Semantic sources reachable from the UI, plus a connect-time nudge for"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**Registered semantic sources (git/upload/connection) now refresh on a schedule, not just on manual sync.** `POST /api/a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**Semantic-layer table binding generalized beyond Keboola.** A semantic"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**Semantic-layer detach & re-attach (F3), Postgres app-state only (post-A3).** `POST /api/admin/semantic-models/{id}/det"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Changed",
+        "quote": "**BREAKING: the two per-connector semantic-layer refreshes are gone; one scheduled sweep now covers every source.** `POS"
+      }
+    ],
+    "2026-08-15-new-layout": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.25] - 2026-08-15 / Changed",
+        "quote": "**BREAKING**: the classic experience (topnav chrome, pre-redesign pages, legacy chat) is retired. Every instance renders"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.25] - 2026-08-15 / Removed",
+        "quote": "**The classic chrome's frozen legacy templates, guided tour, and topnav chrome partial are deleted.** Gone: 21 byte-for-"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.25] - 2026-08-15 / Removed",
+        "quote": "**`/dashboard` and `/me/ai-connector` are redirects, not pages.** `/dashboard` 302s into chat's pre-conversation state ("
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.25] - 2026-08-15 / Changed",
+        "quote": "**`/stack` is retired into the Library.** The page had been unlinked from the chrome but left fully live — the worst of"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Added",
+        "quote": "**Chats page (`/chats`) — conversations as a manageable inventory, and the sidebar becomes a working set.** The rail lis"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Added",
+        "quote": "**Rail sidebar: New chat · Pinned · Recent · View all chats.** The conversation region is now a working set — the pinned"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Added",
+        "quote": "**Pin, rename or delete a conversation from a row menu**: every row in the chat history list now carries a \"⋮\" overflow"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Fixed",
+        "quote": "**Artefacts is now the Library — everything you have, in one shareable place**: `/artefacts` is renamed and widened into"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Removed",
+        "quote": "Retired the guided product-tour overlay (replaced by chat-driven onboarding)."
+      }
+    ],
+    "2026-08-15-sign-in-with-keboola": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.19] - 2026-08-15 / Added",
+        "quote": "**\"Sign in with Keboola\" OAuth login provider.** Binds an instance to one Keboola project via `auth.keboola.project_id`;"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.25] - 2026-08-15 / Added",
+        "quote": "**Keboola multi-project login: discover and auto-connect every project the user can reach.** `auth.keboola.multi_project"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.19] - 2026-08-15 / Added",
+        "quote": "**`auth.providers` lets an instance narrow which login methods it offers** (`instance.yaml`, env override `AGNES_AUTH_PR"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.19] - 2026-08-15 / Removed",
+        "quote": "Dead `auth.disabled_providers` example config (never consumed) — superseded by `auth.providers`."
+      }
+    ],
+    "2026-08-15-stack-auto-membership": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.25] - 2026-08-15 / Changed",
+        "quote": "**BREAKING**: the classic experience (topnav chrome, pre-redesign pages, legacy chat) is retired. Every instance renders"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.82.0] - 2026-08-06 / Changed",
+        "quote": "**BREAKING: the Agnes \"stack\" is now auto-membership, not opt-in** — every data package / memory domain granted (`requir"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.1] - 2026-08-08 / Changed",
+        "quote": "**BREAKING-revert: stack auto-membership is now opt-in** (`features.stack_auto_membership`, env `AGNES_STACK_AUTO_MEMBER"
+      }
+    ],
+    "2026-08-15-table-access-policies": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.23] - 2026-08-15 / Added",
+        "quote": "**Table access policies** — an admin can attach one SQL `SELECT` to a registered table (the new **Access** column on `/a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.23] - 2026-08-15 / Fixed",
+        "quote": "The catalog's table-detail page (\"What's inside\") built its column list from the raw, policy-unaware schema/profile path"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.23] - 2026-08-15 / Fixed",
+        "quote": "The catalog's profile endpoints (`GET`/`POST .../profile/{id}[/refresh]`) served stored per-column statistics — min/max/"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.23] - 2026-08-15 / Fixed",
+        "quote": "`/api/v2/sample` and `/api/v2/scan`'s BigQuery live-query branches had no policy enforcement at all, so a policied BigQu"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.23] - 2026-08-15 / Fixed",
+        "quote": "A snapshot created from a raw query (`agnes snapshot create --from-query`, and every `agnes query --remote --auto-snapsh"
+      }
+    ],
+    "2026-08-17-microsoft-signin": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.36] - 2026-08-17 / Added",
+        "quote": "Microsoft Entra ID (Azure AD) single-tenant OAuth login provider (`MICROSOFT_TENANT_ID`/`MICROSOFT_CLIENT_ID`/`MICROSOFT"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.36] - 2026-08-17 / Fixed",
+        "quote": "**The Microsoft provider's single-tenant promise is now structural rather than documentary.** `MICROSOFT_TENANT_ID` went"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**Microsoft Entra ID group sync**, mirroring Google Workspace sync — off by default (`auth.microsoft.group_sync_enabled`"
+      }
+    ],
+    "2026-08-18-choose-agent": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.41] - 2026-08-18 / Changed",
+        "quote": "**Agents can be used, not just configured.** Every agent card carries a **Chat** button that opens a session running *as"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.96] - 2026-08-20 / Added",
+        "quote": "**The chat composer picks which agent you're talking to, and the agent opens by introducing itself.** Agents could be bu"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**The chat landing is now a deliberate empty state per agent**, built as one centred composition around the Agnes orb: t"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**The agent's name IS the switcher.** One element answers \"who am I talking to\" and \"how do I change that\", instead of a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**Picking an agent no longer spends a session.** It used to POST one per click, so trying three agents cost three sessio"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**A suggested question is offered only when the selected agent can actually complete it.** Four gates, all server-side:"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**The line under an agent says which empty this is.** \"Nothing assigned yet\", \"the data it was given no longer exists\","
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**Clicking a suggested question sends it.** The one exception is a question whose author left a `{{blank}}` in it, which"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**A \"Questions to suggest\" field in the data-package builder** — the first place in the product where a package's `examp"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**Suggested questions derived from the canonical metric definitions**, for the instances (most of them) where nobody has"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**A scoped agent gets the derived questions too.** The fallback built from the canonical metric definitions was wired on"
+      }
+    ],
+    "2026-08-18-definitions-page": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.56] - 2026-08-18 / Added",
+        "quote": "**Semantic layer: a read-only browse UI for the stored document itself.** `GET /semantic-layer` lists every model the ca"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.97.0] - 2026-09-03 / Changed",
+        "quote": "**`/semantic-layer` is called **Definitions**, and its tabs are Models · Metrics · Glossary.** One area carried four nam"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.97.0] - 2026-09-03 / Changed",
+        "quote": "**The Definitions page is one toolbar with the tabs under it, the way the Library works — so one search sees all three r"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.97.0] - 2026-09-03 / Fixed",
+        "quote": "**Definitions can be sorted A → Z or Z → A.** The list opened alphabetical, said so nowhere and could not be reversed. T"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.97.0] - 2026-09-03 / Fixed",
+        "quote": "**A glossary term's `See also` is a way to the thing it names.** The references rendered as plain text — a list of names"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.97.0] - 2026-09-03 / Fixed",
+        "quote": "**The Definitions page's tab and search ride the URL again, and a metric row says which model declares it.** Turning the"
+      }
+    ],
+    "2026-08-18-schedules": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.50] - 2026-08-18 / Added",
+        "quote": "**Agent profiles can now run on a schedule.** Each agent may hold up to 20 named schedules (`GET/POST /api/v1/agents/{sl"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.83] - 2026-08-19 / Added",
+        "quote": "**The `/agents` builder now has a Schedules panel.** A new numbered section on each agent lists its scheduled runs — nam"
+      }
+    ],
+    "2026-08-18-snowflake": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.45] - 2026-08-18 / Added",
+        "quote": "**Snowflake SQL connector.** Adds a DuckDB `snowflake` community-extension source with `query_mode='remote'` (ATTACH cat"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.50] - 2026-08-18 / Added",
+        "quote": "**Snowflake is now configurable from the `/admin/data-sources` \"Add data\" wizard** with password or key-pair authenticat"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.84.0] - 2026-08-20 / Added",
+        "quote": "**The \"Add data source\" wizard can now browse a Snowflake account instead of asking you to type schema and table names.*"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.81] - 2026-08-19 / Added",
+        "quote": "**`agnes admin register-table` and the MCP `admin_register_table` tool now support Databricks and Snowflake.** The CLI l"
+      }
+    ],
+    "2026-08-18-table-access-policies": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.40] - 2026-08-18 / Added",
+        "quote": "**No-SQL access-policy builder, UI.** The `/admin/tables` policy editor now opens on a **Builder** tab: each of a table'"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.40] - 2026-08-18 / Added",
+        "quote": "**Access-policy builder: row rules + before/after preview.** The Builder tab's \"Who sees which rows\" section adds repeat"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.40] - 2026-08-18 / Added",
+        "quote": "**No-SQL access-policy builder, backend groundwork.** Two new admin-only endpoints under `/api/admin/registry/{table_id}"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.98] - 2026-08-20 / Fixed",
+        "quote": "**An access policy no longer protects only the name it is attached to.** Two separate doors led around it, both verified"
+      }
+    ],
+    "2026-08-18-validate-query": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.44] - 2026-08-18 / Added",
+        "quote": "**The semantic-layer query validator (`src/semantic_validation.py`) is now reachable from REST, CLI, and MCP.** `POST /a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.56] - 2026-08-18 / Added",
+        "quote": "**Semantic layer: agent read-parity tools, `semantic-layer-building` skill, and a CLAUDE.md rails section.** `get_semant"
+      }
+    ],
+    "2026-08-19-agnes-onboard": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.86] - 2026-08-19 / Added",
+        "quote": "**`agnes onboard` — one idempotent command that installs and verifies an analyst workspace end to end.** Workspace-direc"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.86] - 2026-08-19 / Changed",
+        "quote": "**The Claude Code install prompt is now a thin stub: install the CLI, run `agnes onboard --workspace .`, restart Claude"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.79] - 2026-08-19 / Changed",
+        "quote": "**The default install prompt shrank ~6× (554 → 163 lines, ~14k → ~2k tokens) — connector setup is now fetched on demand"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.79] - 2026-08-19 / Added",
+        "quote": "**`agnes connectors` — discover and read connector setup prompts from the terminal.** `agnes connectors list` shows the"
+      }
+    ],
+    "2026-08-19-mcp-sources": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.84] - 2026-08-19 / Added",
+        "quote": "**Mutating MCP passthrough tools are now grantable instead of admin-only.** `tool_grants` gains `allow_mutating` (schema"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**Connecting an MCP source is a builder, and so is linking external apps.** Both were the least builder-shaped surfaces"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**MCP servers are now a grantable resource — `ResourceType.MCP_SOURCE`.** Admin-registered MCP servers (`/admin/mcp-sour"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.94.0] - 2026-08-31 / Changed",
+        "quote": "**A tool that can change data upstream arrives switched off, and the button says what registering will grant.** Every in"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.94.0] - 2026-08-31 / Changed",
+        "quote": "**Registering an MCP source has one door.** `/admin/mcp-sources` carried its own create modal — eleven fields, no connec"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.94.0] - 2026-08-31 / Changed",
+        "quote": "**An MCP source is edited in the builder that registered it.** The connection, the tool curation and the group grants we"
+      }
+    ],
+    "2026-08-19-slack-channel": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.84] - 2026-08-19 / Added",
+        "quote": "**A Slack channel can now be bound to an agent profile.** A new `agent_scope` item type, `('slack_channel', <channel_id>"
+      }
+    ],
+    "2026-08-20-access-request": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.84.2] - 2026-08-20 / Fixed",
+        "quote": "**The two analyst dead-ends answer with doors instead of machine tokens.** Data that exists but isn't shared used to ren"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.94.0] - 2026-08-31 / Fixed",
+        "quote": "**The Library row now says WHY you have a granted item, and the exists-but-not-shared 403 is one door for every kind rat"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.94.0] - 2026-08-31 / Fixed",
+        "quote": "**That 403 page's primary action had never worked.** \"Copy request for your admin\" was built as `attrs='id=\"copy-access-"
+      }
+    ],
+    "2026-08-20-library": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.84.2] - 2026-08-20 / Fixed",
+        "quote": "**The Catalog and the Marketplace browse pages folded into the Library.** `/catalog` and `/marketplace` now 302 into `/l"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**The Library is two tabs, and every row's button says what it does.** `/library` was one flat list answering two differ"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**The Library says what your agents get, not what the server does.** Every control in the Access column named a mechanis"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**Every row in the Library's + Add menu says what it makes.** Four of the eight — skill, plugin, agent template, upload"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**The Library filter menu answers more than \"who owns it\".** It offered Owner, Source, Access and a Tags category that i"
+      }
+    ],
+    "2026-08-23-scope-enforced": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.85.0] - 2026-08-23 / Fixed",
+        "quote": "**An agent built in `/agents` now enforces the scope the page shows, instead of running with its owner's entire stack.**"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.85.0] - 2026-08-23 / Fixed",
+        "quote": "**A declared data package confers the tables in it, and an owner's package-shaped access reaches their agents.** `tables"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.85.0] - 2026-08-23 / Fixed",
+        "quote": "Schema v122 backfills the same enforcement onto builder agents created before this fix: their declaration becomes `agent"
+      }
+    ],
+    "2026-08-25-audit-retention": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.87.0] - 2026-08-25 / Added",
+        "quote": "**Audit trail viewer seam.** `/admin/activity` (the Activity Center) now links out to the other two admin audit-trail vi"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.91.0] - 2026-08-28 / Added",
+        "quote": "**Per-trail retention pruning, opt-in and off by default.** Generalizes the existing `audit_log` retention pattern (B8)"
+      }
+    ],
+    "2026-08-25-chat-skills": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.87.1] - 2026-08-25 / Fixed",
+        "quote": "**A marketplace plugin in your stack now actually reaches your chat session — whole.** The composer's slash menu offered"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.42] - 2026-08-18 / Fixed",
+        "quote": "**Curated marketplaces can now ship a root-source plugin (`source: \"./\"`).** The single-plugin-repo shape — where the pl"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.42] - 2026-08-18 / Fixed",
+        "quote": "**The served marketplace preserves the executable bit.** Both channels flattened every file to mode 644, so a plugin who"
+      }
+    ],
+    "2026-08-25-magic-link": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.87.0] - 2026-08-25 / Changed",
+        "quote": "**BREAKING: the email magic link is opt-in only.** When `auth.providers` is unset, the login page now offers every confi"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.92.0] - 2026-08-29 / Fixed",
+        "quote": "**Magic-link login now JIT-provisions first-time accounts on an allowed domain, instead of silently sending nothing.** R"
+      }
+    ],
+    "2026-08-25-propose-definition": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.87.0] - 2026-08-25 / Added",
+        "quote": "**Chat-first semantic-layer authoring: one apply surface with outcome branching.** `POST /api/semantic-models/apply` (an"
+      }
+    ],
+    "2026-08-26-app-isolation": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.89.0] - 2026-08-26 / Changed",
+        "quote": "**BREAKING: hosted data apps are no longer served on the main Agnes origin by default.** A hosted app's user-authored JS"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.90.0] - 2026-08-27 / Added",
+        "quote": "**Hosted data apps can be served from their own origin without a wildcard certificate.** The shipped `Caddyfile.apps-sub"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.90.0] - 2026-08-27 / Added",
+        "quote": "**Signing in from an app subdomain returns you to the app.** `safe_next_path` now accepts one new shape besides a same-o"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**BREAKING (hosted data apps): the `data-app:<slug>` service-token scope is now enforced, not just a label.** The creden"
+      }
+    ],
+    "2026-08-26-chat-engine": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.89.0] - 2026-08-26 / Removed",
+        "quote": "**BREAKING: removed the `e2b` chat provider.** `chat.provider` now accepts only `kai-agent` (the new default) and `docke"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.90.0] - 2026-08-27 / Changed",
+        "quote": "**BREAKING** Docker chat sandboxes now default `chat.docker_egress_mode` to `none` (internal-only network, no route to t"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.84.8] - 2026-08-22 / Added",
+        "quote": "**`chat.provider: kai-agent` — web chat on the embedded kai-agent turn engine.** A third sandbox provider next to `e2b`"
+      }
+    ],
+    "2026-08-26-safe-distribution": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.89.0] - 2026-08-26 / Fixed",
+        "quote": "**A corrupt parquet part is no longer distributed, and no longer overwrites an analyst's good local copy.** `_hash_table"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.91.0] - 2026-08-28 / Fixed",
+        "quote": "**A known-bad table no longer looks like a healthy, empty one.** A corrupt parquet part is refused at hash time since #1"
+      }
+    ],
+    "2026-08-27-agent-api": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.90.0] - 2026-08-27 / Removed",
+        "quote": "**BREAKING: the `/api/agents` builder-CRUD router is deleted**. `/api/v1/agents*` is now the ONLY agent API; it absorbed"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.90.0] - 2026-08-27 / Added",
+        "quote": "**`/api/v1/agents*` absorbs the `/agents` builder's own operations**. `POST`/`PUT /api/v1/agents{,/{id}}` now accept the"
+      }
+    ],
+    "2026-08-27-agent-sharing": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.90.0] - 2026-08-27 / Added",
+        "quote": "**Shared-agent runtime: a user an agent was shared with can now run it**. Previously only an agent's OWNER could open a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.90.0] - 2026-08-27 / Added",
+        "quote": "**Per-caller usage attribution for shared agents**. A shared agent (C2.3) run by multiple callers now records WHICH call"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**Agent sharing now needs admin approval, on a Postgres app-state backend.** Building an agent stays open to any authent"
+      }
+    ],
+    "2026-08-27-chat-files": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.90.0] - 2026-08-27 / Added",
+        "quote": "**Web chat can now deliver session-workspace files**. A \"Files\" button in the conversation header lists the files in the"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.91.0] - 2026-08-28 / Changed",
+        "quote": "**A generated file is handed over IN the conversation, as a chip on the answer that produced it.** The turn that writes"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.91.0] - 2026-08-28 / Added",
+        "quote": "**Chat session files now work under the default `kai-agent` provider**. The Files listing/download/save-to-Library route"
+      }
+    ],
+    "2026-08-28-fact-graph": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.91.0] - 2026-08-28 / Added",
+        "quote": "**Fact graph over Collections — read surface** (`facts.enabled`, off by default; Postgres-only). Typed subjects (facts/e"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.91.0] - 2026-08-28 / Added",
+        "quote": "**`agnes facts search|neighbors|claims` (CLI) and `fact_search`/`fact_neighbors`/`fact_claims` (MCP foundation tools) —"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.91.0] - 2026-08-28 / Added",
+        "quote": "**Fact graph over Collections — eval-critical UI surfaces** (behind the same `facts.enabled` flag, Postgres-only): the c"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.91.0] - 2026-08-28 / Added",
+        "quote": "**Fact graph over Collections — write surface** (build order step 4, same `facts.enabled`/Postgres-only gate). `POST /ap"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.92.0] - 2026-08-29 / Added",
+        "quote": "**`/admin/ontology` — the ontology builder** (`facts.enabled`, Postgres-only; reachable only via a link on `/admin/seman"
+      }
+    ],
+    "2026-08-28-vertex": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.91.0] - 2026-08-28 / Added",
+        "quote": "**Claude can run through Google Vertex AI — chat and server-side, keyless.** Two new provider switches, both authenticat"
+      }
+    ],
+    "2026-08-29-sharepoint": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.92.0] - 2026-08-29 / Added",
+        "quote": "**SharePoint file-source connect wizard** (spec §13.2), reached as a source *type* from `/admin/data-sources` \"Add sourc"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**SharePoint connect wizard: subfolder browsing, an instant client filter, and a bounded server-side search**. `GET .../"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**SharePoint connect wizard: unique-permissions advisory badge + raised search caps for real library scale.** `GET .../t"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**The SharePoint per-scope `anonymize` flag is now real** (spec §9/§9.2 anonymize-in-front pipeline). The `corpus-extrac"
+      }
+    ],
+    "2026-08-30-access-page": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**`/admin/access` is one list, not two panes.** The two-column workspace answered one of the three questions an admin ar"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**`/admin/access` reads two ways — By group and By bundle** (`?by=bundle`). The group view answers *what does this group"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**A four-tester pass over `/admin/access`, and the repairs it found.** The page could grant a data package, a memory dom"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**The URL carries the view.** An access audit's natural output is a link, but the open group, the search term and the ki"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**Search matches people, and rows say why they matched.** The box has promised \"groups, bundles or people\" all along and"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**A new group can be given its people while it is being created.** The group drawer takes an optional people field — sea"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Changed",
+        "quote": "**/admin/access has real filters — four multi-select facets, the Library's shape.** It had one: Kind, as radio buttons,"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**/admin/users/‹id› gains a Shares section — what this person owns, which groups can use each thing, and how.** /admin/a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**Every grant on `/admin/access` says which of two sections it belongs in, and the split is whether the admin can act on"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Changed",
+        "quote": "**The Add and Share drawers on /admin/access ask what tier to add at, instead of choosing it silently.** The tier is the"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**`/admin/access` stops offering tables, and stops writing rows nothing reads.** The grant picker listed every registere"
+      }
+    ],
+    "2026-08-30-activity": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**Activity Center timeline now spans all activity trails, not just `audit_log`.** `GET /api/admin/activity`, `agnes admi"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**Full audit-log coverage for state-changing requests** (audit-full-coverage plan). A typed audit action catalog (`src/a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**Offline `agnes query`/`agnes explore` runs are now audited too, client-reported after the fact.** Every local-DuckDB r"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "Web-chat sessions now materialize into the analyst-sessions jsonl store (`sessions.include_chat`, default on) — `/admin/"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.92.0] - 2026-08-29 / Fixed",
+        "quote": "**A session's token spend is now visible in the admin session viewer.** The processor has summed per-session tokens into"
+      }
+    ],
+    "2026-08-30-agent-builder": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**The `/agents` builder is now a conversation next to the configuration.** Opening an agent gives two panes: a **Create*"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**BREAKING (page behaviour): the `/agents` builder no longer auto-saves.** It used to debounce-PATCH every keystroke, wh"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**The builders lead the setup instead of waiting for it.** Every builder opened with a paragraph the page hardcoded and"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Changed",
+        "quote": "The `/agents` builder conversation now runs as a real chat session on the turn engine: replies stream, the assistant can"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Fixed",
+        "quote": "A builder conversation now belongs to the draft it is building instead of to your chat history. Opening the agent builde"
+      }
+    ],
+    "2026-08-30-agent-preview": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**The builder's Preview is a live chat with the agent**, replacing the static mock card. It opens a real session bound t"
+      }
+    ],
+    "2026-08-30-delegation": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**@delegation between shared agents — server-side handoff.** A live, user-driven agent turn (agent A) can mid-turn hand"
+      }
+    ],
+    "2026-08-30-fact-graph": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**The Knowledge tab opens on what the graph knows.** Node types with live, caller-scoped counts sit at the head of the t"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**The Library can be filtered by what documents are ABOUT.** `GET /api/facts/facets` (plus `agnes facts facets` and the"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**The fact graph now says what is in it.** `GET /api/facts/type-map` (plus `agnes facts type-map` and the `fact_type_map"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Added",
+        "quote": "**Fact search now takes a free-text name lookup.** `POST /api/facts/search` (and `agnes facts search <type> [query]`, an"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.97.0] - 2026-09-03 / Added",
+        "quote": "**Filter the Library by what its documents are about.** The filter menu gains **Client**, **Industry**, **Offering** and"
+      }
+    ],
+    "2026-08-30-hidden-admin-pages": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**BREAKING: four admin surfaces are hidden by default — Studio, News, Knowledge digests, and Contribute a skill.** The a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Changed",
+        "quote": "**The Moderation & Trust hub (`/admin/store`) is hidden behind a flag, joining the four surfaces the admin cleanup alrea"
+      }
+    ],
+    "2026-08-30-logout": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.93.0] - 2026-08-30 / Fixed",
+        "quote": "**Logout now actually ends the session**. The user-menu \"Logout\" item used to be a plain `GET /login` link — no route ex"
+      }
+    ],
+    "2026-08-31-edit-skill": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.94.0] - 2026-08-31 / Added",
+        "quote": "**A skill or agent template can be edited where it was written.** The builder authored a markdown document and no surfac"
+      }
+    ],
+    "2026-08-31-share-with-team": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.94.0] - 2026-08-31 / Added",
+        "quote": "**Sharing a Library item with one team is possible at last, and the grant that always looked like it did that now does.*"
+      }
+    ],
+    "2026-08-31-sharepoint-permissions": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.94.0] - 2026-08-31 / Added",
+        "quote": "SharePoint ACL mirroring (all slices, behind `acl_mirroring.enabled`, default off): per-scope mirrored grants via a thir"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**SharePoint permission zones** (part of the `sharepoint` switch, no separate opt-in): a broken-inheritance subtree beco"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**SharePoint source-ACL ingest gate**: Agnes now refuses (403) any uploaded document or fact batch whose source path/ite"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Changed",
+        "quote": "SharePoint ACL sync now runs every N hours (`acl_sync.interval_hours`, default 4) and the broken-inheritance sweep daily"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Changed",
+        "quote": "**A SharePoint site group can now be mapped to Agnes group(s) for ACL mirroring, instead of being silently dropped.** Sh"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Changed",
+        "quote": "**A SharePoint `siteUser` permission grantee is now honored when it resolves to an email, instead of being dropped as `u"
+      }
+    ],
+    "2026-09-01-ai-cost": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**Dashboards now show what the tokens cost.** `/me/activity` → Token usage gains a Cost column per model and per top ses"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**A chat session's cost can be measured instead of modelled.** `agnes admin usage chat-cost` / `GET /api/admin/telemetry"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**`agnes_turns` internal table:** query your own per-assistant-turn usage with `agnes query`, filtered to your own rows,"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Changed",
+        "quote": "**Uploaded sessions appear in usage data within seconds** — the upload endpoint processes the file immediately in the ba"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**`/how-it-works` gained a ninth section — Your usage & cost** (`#usage`, between Privacy and Reference): what the insta"
+      }
+    ],
+    "2026-09-01-chat-attachments": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**Paste a screenshot straight into chat.** Cmd-V (Ctrl-V) anywhere on the chat page attaches every image or file on the"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**Uploaded files are reachable from the running session.** The workspace `uploads/` directory is now symlinked into ever"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "Chat composer: drag a file onto the conversation to attach it. It lands in the same strip above the composer, and upload"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**Chat file uploads now accept `.pptx` decks and `.rtf` documents.** Both were rejected before even though the rest of t"
+      }
+    ],
+    "2026-09-01-chat-file-preview": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**Preview a chat deliverable without downloading it.** Every row in the session-files drawer gains a preview action (cli"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Fixed",
+        "quote": "**An `.xlsx` deliverable is previewable in the chat's session-files drawer.** The preview modal covered decks and docume"
+      }
+    ],
+    "2026-09-01-chat-spend-caps": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Changed",
+        "quote": "Engine-provider chat sessions are now metered by `chat.daily_anthropic_spend_usd` and `chat.max_session_tokens` (from br"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Changed",
+        "quote": "**The daily chat spend cap prices cache writes and no longer assumes one model.** It charges `input + output + cache_cre"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.97.0] - 2026-09-03 / Fixed",
+        "quote": "**The chat spend cap can be raised from `/admin/server-config` again — the panel never declared it.** The three per-send"
+      }
+    ],
+    "2026-09-01-definitions-in-workspace": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**Semantic layer physically distributed to the workspace, with a TTL"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**The semantic layer now reaches the agent that is about to ignore it.** An"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**`agnes semantic-model search <term>` — the non-admin way to find a semantic"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**An admin can link/unlink a semantic model to a Data Package.** The"
+      }
+    ],
+    "2026-09-01-report-wrong-answer": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**Semantic-layer feedback: \"that answer looked wrong.\"** Coverage says"
+      }
+    ],
+    "2026-09-01-usage-data-access": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Changed",
+        "quote": "**BREAKING** The internal `agnes_sessions` / `agnes_telemetry` / `agnes_audit` tables are no longer implicitly readable"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**The internal usage tables are now packageable and grantable.** A seeded `agnes-usage` data package carries `agnes_sess"
+      }
+    ],
+    "2026-09-02-document-anonymization": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Added",
+        "quote": "**Anonymization is previewable and extensible.** New deterministic tiers redact phones, mod-97-validated IBANs, and Czec"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Added",
+        "quote": "**An explicit choice of entity detector, `extraction.anonymization.detector`.** `regex` (the default) is the determinist"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.97.0] - 2026-09-03 / Added",
+        "quote": "**The LLM entity-detection tier can run against a self-hosted endpoint, and no longer believes an empty answer.** `extra"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Fixed",
+        "quote": "**An anonymize-marked SharePoint scope stored the real filename and"
+      }
+    ],
+    "2026-09-02-fact-extraction": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Added",
+        "quote": "**An LLM facts-extraction stage, chained after the crawl** (`extraction.facts.enabled`, default off — a cost switch: mea"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**Fact extraction can now run WHILE a SharePoint crawl is still going, without an external script.** `extraction.facts.s"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**SharePoint fact extraction can now run against Google Vertex AI instead of the first-party Anthropic API.** `extractio"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**SharePoint fact extraction can run over the Anthropic Batches API instead of the synchronous Messages API.** The synch"
+      }
+    ],
+    "2026-09-02-mcp-token-auth": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Changed",
+        "quote": "**BREAKING: the MCP SSE `?token=` query-parameter auth fallback is now off by default**"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Fixed",
+        "quote": "**An Agnes PAT now authenticates BOTH HTTP MCP transports, and a refused MCP"
+      }
+    ],
+    "2026-09-02-scan-ocr": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Added",
+        "quote": "**Scanned PDFs can be transcribed by the vision model** (`extraction.scan_ocr.enabled`, default off — another cost switc"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**Scan OCR triages a scanned PDF before paying to transcribe all of it.** `extraction.scan_ocr.enabled` used to mean \"tr"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**A document that converted with no text is no longer a permanent dead end once scan OCR can read it.** A `convert_empty"
+      }
+    ],
+    "2026-09-02-sharepoint": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Added",
+        "quote": "**The document pipeline is built into Agnes — crawl, convert, anonymize and ingest run in-process, and it is the only pi"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Changed",
+        "quote": "**BREAKING: external-producer mode for document extraction is removed.** `extraction.producer.command`, `.module`, `.mod"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Added",
+        "quote": "**The default Docker image can extract documents out of the box.** The `extraction` optional extra (markitdown, pypdfium"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Added",
+        "quote": "**Agnes owns the Microsoft Graph webhook subscription lifecycle.** The receiver route and the secret-minting endpoint ex"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Added",
+        "quote": "**A running SharePoint extraction can be watched and stopped.** The source card's Run row now shows live `activity` — th"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Added",
+        "quote": "**SharePoint changes reach Agnes in near-real-time via a Graph change-notification receiver.** `POST /api/webhooks/share"
+      }
+    ],
+    "2026-09-02-view-as": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.96.0] - 2026-09-02 / Added",
+        "quote": "**See a page the way one of your people sees it — read-only.** From Access → the person lens, \"View a page as them →\" op"
+      }
+    ],
+    "2026-09-03-service-accounts": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.97.0] - 2026-09-03 / Added",
+        "quote": "**Service-account identities.** A new admin surface — `POST/GET /api/admin/service-accounts`, `POST .../{i"
+      }
+    ],
+    "2026-09-04-everyone-audience": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**A grant can say \"everyone\", and mean every account.** `resource_grants` gains a nullable `scope`: NULL reaches"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**\"Give this to everyone\" is now an explicit choice on /admin/access, made at grant time.** Reaching every account used"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Changed",
+        "quote": "**\"Everyone\" means every account, on every instance. `AGNES_GROUP_EVERYONE_EMAIL` is converted at upgrade and is now ine"
+      }
+    ],
+    "2026-09-04-keboola-sync": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Fixed",
+        "quote": "**Syncing one Keboola table no longer deletes every other Keboola table's master view.** `extractor.run()`'s default mod"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Fixed",
+        "quote": "**Keboola sliced table exports no longer ingest with the first data row as the parquet header.** Storage API ser"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Fixed",
+        "quote": "**A Keboola linked/alias table synced via the primary (DuckDB-extension)"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.99.0] - 2026-09-04 / Fixed",
+        "quote": "**Keboola filtered export: a `source_query` filter spec with an unknown or misspelled key (`where_filter`, `whereFilters"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.99.0] - 2026-09-04 / Fixed",
+        "quote": "**Keboola materialized tables sync on projects whose backend cannot export parquet.** A `query_mode='materialized'` row"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Fixed",
+        "quote": "**A Keboola table that is empty upstream no longer reports as a failed"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.95.0] - 2026-09-01 / Fixed",
+        "quote": "**`agnes query --format csv` is RFC 4180 now.** The renderer joined values with plain commas, so a value contain"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.83.73] - 2026-08-19 / Fixed",
+        "quote": "**Sliced exports from an AWS-staged Keboola project now download instead of failing outright.** A sliced export's manife"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.86.0] - 2026-08-24 / Fixed",
+        "quote": "Keboola sliced exports on Azure-backed stacks now download through the legacy SDK client path (incremental + partitioned"
+      }
+    ],
+    "2026-09-04-plugin-availability": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Changed",
+        "quote": "**`marketplace_plugins.is_system` is retired — it is a grant now, and the column itself stays until the fleet has conver"
+      }
+    ],
+    "2026-09-04-table-access-policies": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**Group-scoped and multi-tier column masks in the no-SQL access-policy builder.** `unmask` was the only group-aware mask"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**A keyed pseudonym for access-policy column masking: `agnes_hmac(col)`, builder mask `pseudonymize_keyed`.** The only p"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**Two partial column masks in the no-SQL access-policy builder: `last4` and `email_partial`.** The builder's mask vocabu"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**The Builder tab's mask picker now offers every mask the compiler understands.** `last4`, `email_partial`"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.99.0] - 2026-09-04 / Added",
+        "quote": "**Table access policies got a version history you can restore from.** Every policy write through `PUT /api/admin/registr"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.99.0] - 2026-09-04 / Added",
+        "quote": "**Access-policy History panel shows a diff between revisions.** Each saved revision carries a collapsed line diff agains"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.99.0] - 2026-09-04 / Added",
+        "quote": "**Access-policy builder: \"Preview all groups\" sweeps every real group through a policy in one call.** `POST /api/admin/r"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**The admin persona-matrix preview.** `POST /api/ad"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.99.0] - 2026-09-04 / Fixed",
+        "quote": "**The access-policy editor asks for confirmation before saving a policy that filters or masks nothing.** A `SELECT * FRO"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.99.0] - 2026-09-04 / Added",
+        "quote": "**Table access policies gained a Snowflake dialect arm.** `policied_relation(dialect=\"snowflake\")` transpiles a policy b"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**`effective_access` MCP tool: read-only policy observability from inside a chat.** An agent could not see"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**`effective_schema` marks a masked column, not just a hidden one.** A policy's `* EXCLUDE (col)` already dropped a colu"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Fixed",
+        "quote": "**`agnes snapshot create`/`refresh` and `agnes describe` now disclose a table access policy's row filtering, closing two"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Added",
+        "quote": "**Shared-agent access-policy disclosure (design doc §12).** A Slack channel bound to an agent, or a scheduled run, runs"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.99.0] - 2026-09-04 / Fixed",
+        "quote": "**An empty policy-mapping table is an error, not an empty result.** `POST /api/query` now returns a structured `policy_m"
+      }
+    ],
+    "2026-09-04-table-access-policies-2": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.99.0] - 2026-09-04 / Fixed",
+        "quote": "**Table access policies could be bypassed by changing the case of the table name.** DuckDB's catalog folds identifiers —"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.99.0] - 2026-09-04 / Fixed",
+        "quote": "**Attachment downloads honor per-row access policies.** `GET /api/attachments/{source}/{id}/download` served a per-row a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.99.0] - 2026-09-04 / Fixed",
+        "quote": "**A second registry row with `connection_id` omitted could bypass a table access policy.** The physical-source-twin chec"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Fixed",
+        "quote": "**BREAKING for admin-owned hosted data apps: a data app owned by an Admin no longer bypasses table access policies.** It"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.100.0] - 2026-09-04 / Fixed",
+        "quote": "**The access-policy builder no longer compiles a row rule on a missing column away into a policy that returns everything"
+      }
+    ],
+    "2026-09-16-admin-agents": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**Admins can now see and act on every agent on the instance, on a new Content → Agents page (`/admin/agents`).** Each ro"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**An agent session dies with its owner's account.** A shared agent whose owner had been deactivated kept answering colle"
+      }
+    ],
+    "2026-09-16-agent-runs": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**Agent runs are now recorded, whatever started them.** A new `agent_runs` table holds one row per agent execution — a s"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**\"Which of my agents need me\" is one question now.** `agnes agent runs --attention` (MCP `agent_attention`, `GET /api/v"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "`scripts/backfill_agent_runs.py` reconstructs run history from existing `agent_response` job rows, so the new surfaces d"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.1.0] - 2026-09-18 / Fixed",
+        "quote": "**A turn you take with an agent in chat now shows up in its run history.** `GET /api/v1/agents/{slug}/runs` (`agnes agen"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.1.0] - 2026-09-18 / Added",
+        "quote": "**`trigger_kind=chat`** on `agent_runs`, so \"what did this agent do overnight\" can still be asked without every chat mes"
+      }
+    ],
+    "2026-09-16-ai-cost-breakdown": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**One record per LLM call, priced once, from every call site.** A new Postgres-only `llm_calls` ledger holds who / for w"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "The admin dashboards now show what the tokens cost, not just how many there were. `/admin/telemetry` gains a Cost card,"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "`GET /api/admin/adoption/top-users` now returns `cost_usd` per row. The three other surfaces already returned it and onl"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**Non-streaming chat completions are no longer billed as free.** The chat secret broker forwarded the in-sandbox SDK's `"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.1.0] - 2026-09-18 / Added",
+        "quote": "**A conversation's own owner can now see roughly what it has cost.** `GET /api/chat/sessions/{chat_id}/cost` (`agnes cha"
+      }
+    ],
+    "2026-09-16-answer-feedback": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**Thumbs on chat answers.** `POST /api/chat/sessions/{id}/feedback` (`up`/`down` plus an optional comment, one row per t"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Fixed",
+        "quote": "Session analysis: a thumbs-up/down landing after a conversation was analysed now refreshes its stored verdict. Feedback"
+      }
+    ],
+    "2026-09-16-app-owned-tables": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "Hosted data apps can now declare **app-owned tables** and append rows to them through a new write API (`PUT /api/data-ap"
+      }
+    ],
+    "2026-09-16-builder-chips-removed": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Removed",
+        "quote": "**The assistant's follow-up suggestion chips.** \"Make it stricter about numbers\" does not say what it will do until af"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**Every builder treats a suggestion chip the same way.** The Skill/Plugin builder, the agent builder, the semantic-model"
+      }
+    ],
+    "2026-09-16-chat-reliability": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**A conversation could disappear from your chat history for good, and two chats open at once was the way to trigger it.*"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**A shared chat-session link (\"Shared with me\" on `/chats`) 404'd for the invited collaborator instead of opening.** `op"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**A participant who opened a shared link before its owner ever had got a bare \"session not found\" instead of joining.**"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**Joining a shared session duplicated every prior message.** The web client always loads history via REST before opening"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**The chat no longer shows the same message twice.** A message could appear twice in a live chat while a page reload sho"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**An answer that finished right as a chat reconnected no longer goes missing.** Re-opening a chat reloads the transcript"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**Cloud-chat sessions are now actually drained when the server shuts down.** A restart used to cut every live session of"
+      }
+    ],
+    "2026-09-16-cli-permissions": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**`agnes init` seeds a narrower permission allow-list into the workspace's `.claude/settings.json`**: `[\"Read\", \"Grep\","
+      }
+    ],
+    "2026-09-16-connection-cli": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**`agnes admin connection add` creates a connection of any source type**, not only Keboola. `--config '<json>'` (or `--c"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**BREAKING** `agnes admin connection add --token <value>` is removed. A secret on argv is readable by every process on t"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**A credential read from a file or an environment variable keeps its surrounding spaces.** `agnes admin connection secre"
+      }
+    ],
+    "2026-09-16-conversation-export": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**A queryable corpus of whole conversations, for evaluation.** `GET /api/admin/conversations/corpus` (`agnes admin conve"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**The corpus can also be pushed on a schedule.** `observability.conversation_export` (`endpoint`, `headers_secret_env`,"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**BREAKING** Prompt and completion text now leaves the instance only under a recorded policy: `observability.content_exp"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "`agnes.user_email` is no longer exported on any span (`agnes.user_id` stays), and the broker no longer reads the session"
+      }
+    ],
+    "2026-09-16-document-search": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**A multi-word document search no longer comes back empty on a corpus that holds the answer.** Postgres candidate select"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**Document search results are ranked again instead of all scoring exactly `1.0`.** The lexical score counted only whethe"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**Knowledge / collections search ranks faster on a large Postgres corpus.** The bounded candidate query (`CorpusChunksPg"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**Library/knowledge search (`GET /api/knowledge/search`) no longer pays a fixed multi-second tax on every query on a lar"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**Folder scoping for document search: `path_prefix`.** A crawled bucket is routinely ONE collection holding every client"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**Agent guidance for follow-on work: find the folder before searching it.** A new \"Documents — find the folder before yo"
+      }
+    ],
+    "2026-09-16-linked-apps": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**An externally hosted app can now be catalogued without speaking MCP.** `repo_mode='linked'` was the right primitive fo"
+      }
+    ],
+    "2026-09-16-mcp-paged-results": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**BREAKING: `documentation_api` now returns a `dict` (`{\"content\", \"offset\", \"next_offset\", \"total_chars\", \"truncated\"}`"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**BREAKING: `semantic_model_get`'s `document` field is now a PAGE, not always the complete document.** A model document"
+      }
+    ],
+    "2026-09-16-memory-in-web-chat": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**Corporate memory now reaches the chat sandbox — \"required\" means the same thing on the web chat as on a laptop.** The"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**A revoked corporate-memory item stops being delivered.** Required status and the required *tier* are two fields since"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**A revoked item can no longer hide a live one.** The withdrawn-status filter ran in Python, after the repository's `ORD"
+      }
+    ],
+    "2026-09-16-report-a-problem": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**Report a problem from anywhere, and see what came of it.** Every signed-in user gets a \"Report a problem\" entry in the"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**\"Report a problem\" hands off to your own feedback widget when you have one.** On an instance that injects a Marker.io"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.1.0] - 2026-09-18 / Added",
+        "quote": "**An instance can mirror its issue reports to an external support tracker and apply that tracker's changes back.** New `"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.1.0] - 2026-09-18 / Added",
+        "quote": "**`POST /api/support/changes`** receives a status, category and public-comment snapshot from that tracker and applies it"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.2.0] - 2026-09-19 / Added",
+        "quote": "**Issue reports are mirrored out to a configured support tracker.** The outbound half of the mirror whose receiver shipp"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.2.0] - 2026-09-19 / Added",
+        "quote": "**A `support-sync` worker retries what the immediate send did not complete.** Runs on `support.retry_interval` (default"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Added",
+        "quote": "**A reporter can attach files to a comment on their own issue thread**, and see them there afterwards. Pick them, drop t"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Added",
+        "quote": "**Files attached to a comment now reach the support tracker**, inside the comment they belong to. Each file goes up firs"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Added",
+        "quote": "**A file that comes with a support reply now reaches the reporter.** A support agent who answers with a screenshot used"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Added",
+        "quote": "**An admin's reply on a report now reaches the support tracker.** Only the reporter's follow-up was mirrored before, bec"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Added",
+        "quote": "**The reply box on a report is now a formatting editor, not a plain textarea.** Bold renders bold as it is typed, a link"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Added",
+        "quote": "**A mirrored report can now say support is waiting on *you*.** The external support tracker can push a third status, `aw"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Added",
+        "quote": "**The uploader can delete a file on their own comment before it reaches support** (`DELETE /api/issues/{issue_id}/upload"
+      }
+    ],
+    "2026-09-16-review-no-deletes": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**A rejected upload can no longer take down an item people depend on.** One rule now governs both destructive paths — an"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**The admin review queue cannot remove a published or installed item.** On `/admin/store/submissions/<id>` the button re"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**The nightly blocked-bundle sweep no longer deletes live items.** `purge_blocked_bundles` reclaimed bytes by `rmtree`-i"
+      }
+    ],
+    "2026-09-16-session-analysis": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**On-instance conversation facet extraction.** Every conversation — web chat, Slack, Telegram, the agent API, and upload"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**Session analysis is manageable from the admin page, not just configurable in a file.** `/admin/session-analysis` now c"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**`/admin/session-analysis` now has a conversation drill-through.** The page previously showed aggregates only: an opera"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**An Audit view answering whether the numbers can be trusted**, backed by the new `GET /api/admin/session-analysis/audit"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "Task categories on the overview now carry token volume, spend and tool-error counts — reported separately, because model"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**On-instance conversation facet extraction now runs on a schedule.** Turning `session_analysis.enabled` on registers a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Added",
+        "quote": "Session analysis can now discover leaf topics by clustering conversation facets. An hourly job embeds each conversation'"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Added",
+        "quote": "The topics table on `/admin/session-analysis` now shows each topic's conversation counts by source, so a corpus that com"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Added",
+        "quote": "Session analysis: the sweep cadence can be written as a duration — `session_analysis.interval: 1 week` (also `1 day`, `1"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Changed",
+        "quote": "Session analysis: the cadence ceiling moved from 1 day to 1 week, so \"sweep less often than daily\" is expressible at all"
+      }
+    ],
+    "2026-09-16-setup-any-agent": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**Universal setup prompt for any coding agent.** A new analyst no longer follows a five-step, Claude-Code-only terminal"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**`/home` notices when the install finishes.** While the guide is open the page polls `GET /api/me/onboarding-status` (n"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**Admins can preview the install prompt as `/llms.txt`.** `/admin/prompts` gains \"Preview as /llms.txt\" (`POST /api/admi"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**A not-yet-onboarded user's post-login redirect now goes to `/how-it-works#connect` instead of `/home`.** `/home`'s ful"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**`/how-it-works#connect` can now finish an install on its own.** It is the one install surface in the navigation, but i"
+      }
+    ],
+    "2026-09-16-snowflake-key-pair": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Changed",
+        "quote": "**A new Snowflake connection now defaults to key-pair authentication**, and the password branch of the \"Add data source\""
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**A Snowflake key-pair passphrase is stored per connection.** It used to go to the single instance-global `SNOWFLAKE_PRI"
+      }
+    ],
+    "2026-09-16-status-and-notifications": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**Live status icons on conversation rows.** Every row in the rail shows what its session is doing — a pulsing dot while"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**Browser notifications, opt-in.** Enable them from **Profile → Notifications → This browser** (or when Agnes offers it"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**Per-user session status stream** — `POST /api/chat/status/ticket` + `WS /api/chat/status/stream` push a `session_statu"
+      }
+    ],
+    "2026-09-16-viewer-identity": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**A hosted data app now knows who's looking.** The ingress proxy adds a signed `X-Agnes-Viewer` header (a compact, per-a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Added",
+        "quote": "**Opt-in viewer data identity.** `PATCH /api/data-apps/{slug}` `{\"data_identity\": \"viewer\"}` (owner or Admin, Postgres-b"
+      }
+    ],
+    "2026-09-16-windows-snapshot": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.0.0] - 2026-09-16 / Fixed",
+        "quote": "**`agnes snapshot` and `agnes query --auto-snapshot` now run on Windows.** Every snapshot subcommand (create, drop, refr"
+      }
+    ],
+    "2026-09-19-library-cli": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.2.0] - 2026-09-19 / Added",
+        "quote": "**`agnes library` — one view of everything your agents can draw on.** `list`, `show`, `add`, `remove` and `upload` over"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.2.0] - 2026-09-19 / Added",
+        "quote": "**`GET /api/knowledge/search` and `agnes search` results gain an additive `open` field** — each hit now says whether a c"
+      }
+    ],
+    "2026-09-19-policied-pull": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.2.0] - 2026-09-19 / Added",
+        "quote": "**`agnes pull` no longer silently skips an access-policied table.** Follow-up to: the first time an analyst has no"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Changed",
+        "quote": "**Saving an access policy from the Access Policy modal on a distributed table** now sets `server_only=true` in the same"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Changed",
+        "quote": "**`agnes snapshot create` against a policied table now defaults to a 4h expiry** when `--ttl` is omitted, instead of no"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Changed",
+        "quote": "**`agnes pull` now hints at `agnes snapshot create`** for any table that drops out of its auto-sync this run because it"
+      }
+    ],
+    "2026-09-19-terminal-conversations": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.2.0] - 2026-09-19 / Added",
+        "quote": "`agnes chat --session <id>`: resume an existing agent session (REPL or `--jsonl`); a resumed session is never deleted on"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.2.0] - 2026-09-19 / Added",
+        "quote": "`agnes chat sessions [--limit N] [--json]`: list your conversations, the same rows as the web history rail."
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.2.0] - 2026-09-19 / Added",
+        "quote": "`agnes chat --session <id>` prints the last 20 persisted messages before the prompt, so a resumed conversation (even one"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.2.0] - 2026-09-19 / Added",
+        "quote": "**Conversation management from the CLI.** `agnes chat sessions` now pages on the SERVER — `--limit`/`--cursor` are the r"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.2.0] - 2026-09-19 / Added",
+        "quote": "`agnes chat <slug>` prompts for an approval or a question inline while the turn keeps streaming — `[a]llow / [s]ession /"
+      }
+    ],
+    "2026-09-23-keboola-refresh": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Changed",
+        "quote": "**The scheduled Keboola sync downloads only the tables that changed upstream.** Before extracting a due `query_mode='loc"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Fixed",
+        "quote": "A Keboola `remote` (live) table registered against a named connection now becomes queryable: the scheduled sync sweep no"
+      }
+    ],
+    "2026-09-23-metrics-for-chat-agent": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Added",
+        "quote": "**`metrics_list` / `metric_get` — the metric registry is finally readable by an agent.** `metric_definitions` had no MCP"
+      }
+    ],
+    "2026-09-23-plan-approval": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Added",
+        "quote": "**The plan an agent asks to leave plan mode with is now shown on the approval card.** Web chat renders it as Markdown in"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.3.0] - 2026-09-23 / Fixed",
+        "quote": "**Cloud chat no longer approves the agent's own plan.** Under the `docker` chat provider `ExitPlanMode` now suspends on"
+      }
+    ],
+    "2026-10-01-agent-credentials": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Agents can hold credentials of their own.** An agent's owner can store a credential for an MCP source (`bearer`/`basic"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Agents can clone, fetch and push GitHub repositories from their sandbox under their own `git` credential, without the"
+      }
+    ],
+    "2026-10-01-artifacts": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Artifacts.** Publish a self-contained HTML or Markdown document from chat, a Library file, the CLI (`agnes artifact`)"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Roles and sharing.** An owner shares an artifact with groups as *Reader* (reads), *Commenter* (reads and comments) or"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Comments.** One comment model with two kinds: a *passage comment* anchored to a quote on the review page, and a *docum"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Reader host.** A second, host-routed surface serving `/p/{share_id}` under a sandboxed CSP that gives every artifact a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Web UI.** An `/artifacts` list with *Mine*, *Shared with me* (grouped by the group it reached you through), *All I can"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Share an artifact with individual people.** `PUT /api/sharing/artifact/{id}` accepts `users: [{email, level}]` — the d"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**New grantees are told.** Sharing an artifact directly with someone (a new grant, or a level raised) now emails them —"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Watches.** Anyone who can read an artifact can follow its new versions and comments. A reader sets up a watch channel"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Webhooks.** Up to five per artifact for its Editors, firing on `version`, `comment` and `read`, HMAC-SHA256-signed (`x"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "Artifacts: expiry reminders are sent. Every 15 minutes a final artifact nearing (or past) its `expires_at` reminds its o"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Readership.** An Editor may opt an artifact into recording reads — at most one per reader per 15-minute window, disclo"
+      }
+    ],
+    "2026-10-01-ask-agnes": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Artifacts: \"Ask Agnes\" per artifact.** An Editor turns the companion chat on for one artifact and may pin one of their"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Changed",
+        "quote": "**Ask Agnes and Discuss in Agnes open one conversation in the chat.** **Ask Agnes** on an artifact (the reader menu, the"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Attach an artifact to the conversation you are in.** The chat composer's \"+\" menu gains *Artifact — attach a document"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Ask Agnes: chart pictures with Pick and Region.** Picking a chart drawn on a canvas (Chart.js, ECharts' canvas rendere"
+      }
+    ],
+    "2026-10-01-cli-aliases": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Removed",
+        "quote": "**BREAKING** The deprecated CLI aliases that were kept for one release are gone. Each one was a hidden (or \"deprecated a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Removed",
+        "quote": "**`agnes server` (`status`/`logs`/`restart`/`deploy`/`rollback`/`backup`) is gone.** It was a thin `subprocess`/`shell=T"
+      }
+    ],
+    "2026-10-01-correct-answers": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Fixed",
+        "quote": "**A question about \"this year\" or \"YTD\" no longer counts future-dated rows when the agent can't ask which period you mea"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Fixed",
+        "quote": "**`metric_get` (`GET /api/metrics/{id}`) now returns SQL that actually runs** for a Keboola metric whose expression qual"
+      }
+    ],
+    "2026-10-01-data-app-authoring": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Changed",
+        "quote": "**BREAKING** Creating a hosted data app, pushing code to its repository, deploying it and changing its `data_identity` n"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Changed",
+        "quote": "A hosted data app's outbound traffic is HTTP and HTTPS. The egress proxy speaks `CONNECT` and absolute-form HTTP and the"
+      }
+    ],
+    "2026-10-01-graph-renamed": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Changed",
+        "quote": "**BREAKING** The fact graph's entity side is now called **nodes**, not facts — the `facts` table held entities while the"
+      }
+    ],
+    "2026-10-01-group-sync": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Fixed",
+        "quote": "**Google Workspace group changes now reach Agnes within 15 minutes, in both directions.** Before, a user's synced groups"
+      }
+    ],
+    "2026-10-01-keboola-refresh": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**A Keboola `local`/`materialized` table's refresh behaviour is now a per-table choice, visible where it acts.** The Reg"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Removed",
+        "quote": "**BREAKING** The global switch `keboola_skip_unchanged` (`data_source.keboola.skip_unchanged` / `AGNES_KEBOOLA_SKIP_UNCH"
+      }
+    ],
+    "2026-10-01-live-data": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Artifacts live data.** A version may carry a `queries.json` bundle of read-only SQL that runs against the catalog and"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Per-reader live data is gated: approved authors and a security check per version.** *Each reader sees their own* hands"
+      }
+    ],
+    "2026-10-01-macos-chat": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Agnes for macOS gains a real chat screen.** A conversation list from"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Agnes for macOS now has the web app's information architecture.** The rail"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**The desktop now stays in sync with the web.** Every screen refreshes on"
+      }
+    ],
+    "2026-10-01-presentation-mode": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Presentation mode for artifacts.** A reader can present any artifact as slides from the reader menu (\"Present\") or by"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Per-artifact presentation setting.** A new `presentation` setting — `off` | `available` (default, today's behaviour) |"
+      }
+    ],
+    "2026-10-01-report-a-problem": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Changed",
+        "quote": "**\"Report a problem\" is now off by default.** The rail/user-menu entry, its dialog, `/me/issues` and `/admin/issues` shi"
+      }
+    ],
+    "2026-10-01-schedules-tab": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Schedules**, a second tab on `/agents`: every schedule you own across every agent, with when it next runs, how its las"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Run now.** Test a schedule without waiting for its next time: **Run now** on the Schedules tab's row menu and on each "
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Edit a schedule.** Each schedule in the agent builder has **Edit**, which opens the form filled in; the Schedules tab'"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**A notification when a schedule starts needing you.** The first time a schedule's unattended run fails, asks a question"
+      }
+    ],
+    "2026-10-01-token-expiry": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Changed",
+        "quote": "**BREAKING** Every personal access token now expires within one year. `POST /auth/tokens` and the admin service-account"
+      }
+    ],
+    "2026-10-01-unattended-runs": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Per-agent execution profiles**. An agent's owner can now narrow how that agent's runs execute: a sandbox templ"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**A run budget is enforced at the LLM broker.** Once a chat session's priced spend reaches its agent's `run_budget_usd`,"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Unattended tool approvals for agent profiles.** An agent run nobody is watching — the agent API without an interactive"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**The `/agents` builder now configures an agent's unattended runs** — five owner-only sections after Schedules, each ove"
+      }
+    ],
+    "2026-10-01-user-documentation": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Every instance now ships its own user documentation at `/documentation`, and the chat agent answers \"how do I…?\" from"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [0.90.0] - 2026-08-27 / Added",
+        "quote": "**The chat agent now knows the web UI.** A new bundled workspace-template skill, `agnes-web-guide`, gives every chat san"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**A \"What's new\" page shows what changed in the build you're running.** `/whats-new` reads the changelog bundled in the"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**`agnes changelog` shows what's new in this Agnes instance from the terminal.** Backed by a new `GET /api/whats-new` en"
+      }
+    ],
+    "2026-10-01-webhook-triggers": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.4.0] - 2026-10-01 / Added",
+        "quote": "**Agents can be started by a signed webhook.** An agent owner creates an inbound trigger (`agnes agent trigger create <s"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**Inbound agent triggers can filter on the payload, not only the event type.** A trigger now takes a `payload_filter`: u"
+      }
+    ],
+    "2026-10-06-access-requests": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**Ask for access to an artifact you cannot open.** A signed-in person who follows an artifact link without access can se"
+      }
+    ],
+    "2026-10-06-agent-files": [
+      {
+        "file": "changelog.d/teag-234-session-files.md",
+        "ref": "f45ce0b61d"
+      },
+      {
+        "file": "changelog.d/teag-234-review-fixes.md",
+        "ref": "59cdffc252"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**Desktop/MCP callers can now list and download the files an agent run produced.** `GET /api/v1/jobs/{job_id}/files` and"
+      }
+    ],
+    "2026-10-06-agent-sharing": [
+      {
+        "file": "changelog.d/teag-292-owner-agent-sharing.md",
+        "ref": "5b4b8820cd"
+      },
+      {
+        "file": "changelog.d/teag-369-access-waiting-shares.md",
+        "ref": "537e2ca3c3"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**An agent's owner chooses, per connection, whose sign-in a shared agent uses.** For a connection where each person sign"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Fixed",
+        "quote": "**A shared agent no longer lends its owner's personal logins.** Someone chatting with an agent shared with them sees non"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**Someone using an agent shared with them spends their own tool rate limit.** A tool's per-minute cap used to be counted"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**A shared agent's tool calls record who was driving and whose account signed in.** The `mcp.tool_call` and `mcp.passthr"
+      },
+      {
+        "file": "changelog.d/teag-292-shared-agents-recipients.md",
+        "ref": "5f6556e201"
+      },
+      {
+        "file": "changelog.d/web-chat-shared-agent-identity.md",
+        "ref": "945fa36395"
+      }
+    ],
+    "2026-10-06-agent-wallet": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "Experimental Agent Wallet, off by default (`wallet` switch), Postgres only, on Base Sepolia (test USDC) or Base mainnet"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "Spending Mandates: a user gives an agent a standing USD budget for a task (`/api/v1/wallet/mandates`, `agnes wallet mand"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "Agents buy through the in-run tools `paid_fetch` and `wallet_status`, or from a desktop coding agent with its agent PAT"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Fixed",
+        "quote": "**Agents on the default kai engine can now use the Agent Wallet.** The purchase, mandate-status and discovery tools exis"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "Agent Wallet service discovery: `agnes wallet discover [QUERY] [--max-usd] [--limit] [--json]`, the in-run `wallet_disco"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "The Agent Wallet can run on Base mainnet with real USDC. `wallet.network` in `/admin/server-config` (`base-sepolia`, the"
+      }
+    ],
+    "2026-10-06-ai-cost": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Fixed",
+        "quote": "**Token totals from uploaded Claude Code sessions were over-counted, and every cost derived from them with it.** Claude"
+      }
+    ],
+    "2026-10-06-artifact-forms": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**Readers can send answers from a form inside an artifact.** An Editor turns on \"Readers may send answers from the docum"
+      }
+    ],
+    "2026-10-06-chat-memory": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**Web chat on the `kai-agent` provider can remember its user — server side.** With the new switch `features.chat_user_me"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**Web chat shows what the agent wants to remember, and you decide.** With `features.chat_user_memory` on, a proposal app"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**Start a conversation without memory** from the notebook button beside the message box; the conversation then shows a \""
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "A page, \"What Agnes remembers about you\" (`/me/memories`), lists the notes the chat remembers: proposals waiting for you"
+      }
+    ],
+    "2026-10-06-cli-upgrade": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Fixed",
+        "quote": "**BREAKING** A CLI older than 1.0.0 never upgraded itself again: it could not compare the build-stamped server version a"
+      }
+    ],
+    "2026-10-06-codex": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**`agnes global enable --client codex` sets Codex up next to Claude Code.** It installs the user's stack plugins into Co"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**`agnes init --client codex` sets a workspace up for Codex.** It adds `AGENTS.md` (the workspace instructions, with `CL"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "`agnes onboard --client codex` runs the whole setup for Codex: it needs `codex` and `git` on PATH instead of `claude`, r"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**`agnes push` uploads Codex sessions.** In a workspace set up for Codex it uploads the Codex sessions that ran in that"
+      }
+    ],
+    "2026-10-06-deletion": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Fixed",
+        "quote": "**Permanently deleting a chat now removes its transcript.** The delete used to write a full copy of the conversation int"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Fixed",
+        "quote": "**Purging an account (`DELETE /api/users/{id}?hard=true`) now removes the account's session store.** The uploaded Claude"
+      }
+    ],
+    "2026-10-06-design-system-kept": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Changed",
+        "quote": "**BREAKING: a new artifact version keeps its base version's design system.** Publishing a version without `design_system"
+      }
+    ],
+    "2026-10-06-document-types": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**Content systems: a way to say how an artifact is composed and written, not just how it looks.** A content system carri"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**Writing styles.** A content system is now either a document type (how a document is composed, as before) or a writing "
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**Writing style check.** `agnes content-system check` (REST `POST /api/content-systems/check`, MCP `content_system_check"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "Artifacts: a **Content systems** page (`/artifacts/content-systems`) lists every content system you can use with its pur"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**A sixth built-in content system, `agnes/runbook@1`,** for repeatable operational tasks: scope, prerequisites, numbered"
+      }
+    ],
+    "2026-10-06-finance-workspace": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**A finance workspace for the Agent Wallet.** `/wallet` is now Overview, Purchases, Purchase detail (`/wallet/purchases/"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**Finance Reader.** The Agent Wallet resource has a second grantable item, `finance-read` (`agnes admin grant create <gr"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "Finance sees the wallet's balance and outstanding and settled spend, exports Wallet Purchases as CSV, blocks or promotes"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "Wallet: \"Analyze this data\" on Purchases opens Agnes chat prefilled with the current filters as UTC dates and record ids"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "Agent Wallet: five read-only MCP tools for finance. `wallet_spend_trend` reads daily spend against the previous period,"
+      }
+    ],
+    "2026-10-06-mcp-sources": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Changed",
+        "quote": "**BREAKING** **An MCP source whose url fails the source url policy is now refused at call time by default.** `mcp.source"
+      }
+    ],
+    "2026-10-06-okta": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**Groups from Okta.** An admin can connect Okta as a group source: Agnes reads each user's Okta groups with a service ap"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**Okta is a sign-in method.** The external SSO sign-in (`sso` provider) now has a preset — `entra`, `okta` or `generic`"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**Okta group source can read memberships per group.** Set the membership mode to `group` (`agnes admin group-source okta"
+      }
+    ],
+    "2026-10-06-session-transcripts": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Added",
+        "quote": "**Session transcripts can now expire.** `retention.session_transcripts_days` (editable in `/admin/server-config`, defaul"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Changed",
+        "quote": "`agnes update` (the SessionStart hook of Claude Code and Codex) and `agnes global enable` no longer upload session conte"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Changed",
+        "quote": "Every workspace now has an explicit content-export policy, `.claude/agnes/content-export.json`, shared by Claude Code an"
+      }
+    ],
+    "2026-10-06-system-theme": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Changed",
+        "quote": "The web app now follows your operating system's light or dark setting until you pick a theme in the account menu. It use"
+      }
+    ],
+    "2026-10-07-sql-access-gate": [
+      {
+        "file": "changelog.d/sql-reference-gate.md",
+        "ref": "f5664c03ec"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.0] - 2026-10-06 / Fixed",
+        "quote": "**Security: a BigQuery query can no longer read a table the caller has no access to by naming its physical path.** A sta"
+      }
+    ],
+    "2026-10-08-admin-chat-no-admin-rights": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Changed",
+        "quote": "**A chat sandbox's `agnes` CLI and MCP calls no longer run with admin authority.** The broker's replay for `agnes-api`, "
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Changed",
+        "quote": "**The credential the broker mints for a sandbox's foundation MCP session carries no admin authority.** For an admin's ch"
+      }
+    ],
+    "2026-10-08-agent-run-cancel": [
+      {
+        "file": "changelog.d/3583-agent-run-cancel-button.md",
+        "ref": "51ea1d65d2"
+      },
+      {
+        "file": "changelog.d/3583-agent-run-cancel-surfaces.md",
+        "ref": "2ab0095bdb"
+      }
+    ],
+    "2026-10-08-agent-voice-calls": [
+      {
+        "file": "changelog.d/agent-voice-calls.md",
+        "ref": "5f8dbfb531"
+      },
+      {
+        "file": "changelog.d/agent-switchboard.md",
+        "ref": "715ff98fb6"
+      },
+      {
+        "file": "changelog.d/voice-preferred-language.md",
+        "ref": "035d286f4d"
+      },
+      {
+        "file": "changelog.d/voice-call-ux-fixes.md",
+        "ref": "8ef64e6c9f"
+      },
+      {
+        "file": "changelog.d/voice-phone-data-user-delete.md",
+        "ref": "34e715d10a"
+      },
+      {
+        "file": "changelog.d/voice-switchboard-prompt-now.md",
+        "ref": "0e83cea342"
+      }
+    ],
+    "2026-10-08-bigquery-passthrough": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**BigQuery tables have an enforcement mode, `service` or `passthrough`.** The mode is set on each BigQuery source connec"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**A `passthrough` BigQuery table is now read under the asking person's own Google account**, so BigQuery's IAM, policy t"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**People connect their own Google account** on My connections, with `agnes sources connect|status|disconnect bigquery`,"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**Signing in with Google connects BigQuery in the same step** while any BigQuery connection or table is `passthrough`. T"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**A chat session that reads data as its starter becomes private to them.** Before the first such read, one atomic update"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**`agnes pull` removes local copies of passthrough BigQuery data.** The manifest marks passthrough tables, and `material"
+      }
+    ],
+    "2026-10-08-chat-sandbox-key": [
+      {
+        "file": "changelog.d/kai-e2b-key-in-vault.md",
+        "ref": "7da316742f"
+      }
+    ],
+    "2026-10-08-corporate-memory-cutover": [
+      {
+        "file": "changelog.d/corporate-memory-v2-retires-legacy.md",
+        "ref": "0172f8fea4"
+      },
+      {
+        "file": "changelog.d/drop-legacy-memory-import.md",
+        "ref": "82f27029d5"
+      },
+      {
+        "file": "changelog.d/corporate-memory-review-queue.md",
+        "ref": "139a229c3a"
+      }
+    ],
+    "2026-10-08-grant-tier": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Fixed",
+        "quote": "On Postgres, a group grant added from the Access page without picking a tier was stored with no tier. The admin pages sh"
+      }
+    ],
+    "2026-10-08-instruction-artifact": [
+      {
+        "file": "changelog.d/agent-voice-calls.md",
+        "ref": "5f8dbfb531"
+      },
+      {
+        "file": "changelog.d/voice-instruction-artifact-owner-read.md",
+        "ref": "fcc4a6f538"
+      }
+    ],
+    "2026-10-08-jira-sla-correct": [
+      {
+        "file": "changelog.d/jira-sla-poll-unsettled-done.md",
+        "ref": "7921928eea"
+      }
+    ],
+    "2026-10-08-mcp-catalog": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**Connect an MCP server** on MCP sources opens a catalog of ~75 popular servers (GitHub, Slack, Linear, HubSpot, Keboola"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "The MCP sources list shows each source's vendor logo, a status that reflects the connection (Connected, Needs auth, Need"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**Enable an MCP server for groups once; their tools appear when people connect.** An admin sets Member Access on an MCP"
+      }
+    ],
+    "2026-10-08-mobile": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Fixed",
+        "quote": "**Chat on a phone: the conversation header no longer floats over the answer.** Below 600px the thread title, agent chip"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Fixed",
+        "quote": "**iPhone no longer zooms the page when you tap a text field.** Below 640px every text input, textarea and select is 16px"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Fixed",
+        "quote": "On a phone, the Library, Skills and Marketplace lists now fit the screen. Below 560px wide the Owner, Sharing and Usage"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Fixed",
+        "quote": "`/chats` gives each conversation title its own line on a phone, wrapping to two lines, with the date underneath. It used"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Fixed",
+        "quote": "An open chat no longer shows as a blank page on phones and tablets."
+      },
+      {
+        "file": "changelog.d/3578-phone-package-tables-chat-keyboard.md",
+        "ref": "749da9d4f6"
+      },
+      {
+        "file": "changelog.d/3578-chat-files-drawer-rows.md",
+        "ref": "e96b59352f"
+      },
+      {
+        "file": "changelog.d/3578-header-rule.md",
+        "ref": "81792757e8"
+      }
+    ],
+    "2026-10-08-navigation": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Changed",
+        "quote": "**The sidebar is reorganized around what you do most.** New chat, Search, Artifacts, Agents and Library now sit at the t"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Changed",
+        "quote": "**Admin is now a mode of the sidebar instead of a second column.** Choosing **Admin** swaps the sidebar's contents for t"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**Search everything from one place.** **Search** in the sidebar, or Ctrl+K (Cmd+K on a Mac) on any page, finds pages, co"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**Start a new chat from the keyboard.** `Ctrl+Shift+O` (`Shift+Cmd+O` on a Mac) starts a new chat from any page, includi"
+      }
+    ],
+    "2026-10-08-notifications": [
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**A notification inbox: nothing that concerns you is lost while you are away.** Access requests on your artifacts, menti"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Changed",
+        "quote": "**Notifications separate what needs you from everything else.** The page now opens with **Needs you**: access requests,"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**Support replies reach your notification inbox.** When support answers a problem you reported, a notification says so a"
+      },
+      {
+        "file": "CHANGELOG.md",
+        "ref": "## [1.5.1] - 2026-10-08 / Added",
+        "quote": "**Admins hear about waiting work in Notifications.** Every admin keeps one notification per admin queue with work waitin"
+      }
+    ],
+    "2026-10-08-per-user-credential-fail-closed": [
+      {
+        "file": "changelog.d/sr-m05-mcp-per-user-credential-fail-closed.md",
+        "ref": "07a09fbd7f"
+      }
+    ],
+    "2026-10-08-tool-secrets-masked": [
+      {
+        "file": "changelog.d/chat-mask-header-secrets.md",
+        "ref": "386c3b1a58"
+      },
+      {
+        "file": "changelog.d/chat-export-tool-results.md",
+        "ref": "c732f13e67"
+      }
+    ],
+    "2026-10-09-shared-spending-budget": [
+      {
+        "file": "changelog.d/x402-v4-sharing-ui.md",
+        "ref": "97b95cfecc"
+      },
+      {
+        "file": "changelog.d/wallet-allowed-spenders.md",
+        "ref": "1dacdf2ce8"
+      },
+      {
+        "file": "changelog.d/wallet-spending-for-shared-agents.md",
+        "ref": "b941dc24b3"
+      },
+      {
+        "file": "changelog.d/wallet-spender-payer-manager.md",
+        "ref": "b623c38d4c"
+      }
+    ],
+    "2026-10-09-slack-after-restart": [
+      {
+        "file": "changelog.d/sr-m16-release-lease-on-shutdown.md",
+        "ref": "1b9e1f0597"
+      }
+    ],
+    "2026-10-09-stale-document-text": [
+      {
+        "file": "changelog.d/sr-m25-stale-chunks.md",
+        "ref": "f67b318917"
+      }
+    ]
+  }
+}

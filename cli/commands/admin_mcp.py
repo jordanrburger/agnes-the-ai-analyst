@@ -19,6 +19,8 @@ output. See M7 of the universal-MCP POC spec for context.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Optional
 
 import typer
@@ -26,14 +28,36 @@ from rich.console import Console
 from rich.table import Table
 
 from cli.client import api_delete, api_get, api_post, api_put
+from cli.lib.terminal_text import terminal_row
+from cli.lib.user_input import decode_user_text
+from cli.toolset_render import render_toolset
+from src.identifier_validation import is_safe_identifier
+from src.mcp_tool_shape import input_schema_problem
 
-mcp_app = typer.Typer(help="Admin: Universal MCP source + tool management")
-source_app = typer.Typer(help="MCP source registration and inspection")
-tool_app = typer.Typer(help="MCP tool registry CRUD")
+_SECTION_SOURCES = "Sources"
+_SECTION_ACCESS = "Access"
+_SECTION_CREDENTIALS = "Credentials"
+_SECTION_TOOLS = "Tools & data"
+
+mcp_app = typer.Typer(help="Manage Universal MCP sources and tools.")
+source_app = typer.Typer(help="Register and inspect MCP sources.")
+tool_app = typer.Typer(help="Manage the MCP tool registry.")
 mcp_app.add_typer(source_app, name="source")
 mcp_app.add_typer(tool_app, name="tool")
-member_access_app = typer.Typer(help="Enable a source for groups: they get every tool it offers, including tools found later")
-source_app.add_typer(member_access_app, name="member-access")
+member_access_app = typer.Typer(
+    help=(
+        "Enable a source for groups, including tools found later.\n\n"
+        "Groups get every tool the source offers, including tools found later."
+    )
+)
+source_app.add_typer(member_access_app, name="member-access", rich_help_panel=_SECTION_ACCESS)
+instructions_app = typer.Typer(
+    help=(
+        "Review the instructions a source's server sends, and approve them for the model.\n\n"
+        "Nothing a source sends reaches the model until an admin approves that exact text."
+    )
+)
+source_app.add_typer(instructions_app, name="instructions", rich_help_panel=_SECTION_ACCESS)
 
 
 _console = Console()
@@ -101,10 +125,72 @@ def _resolve_source_id(ref: str) -> str:
     raise typer.Exit(1)
 
 
+def _age(iso: str | None) -> str:
+    if not iso:
+        return ""
+    try:
+        seen = datetime.fromisoformat(iso)
+    except ValueError:
+        return iso
+    if seen.tzinfo is None:
+        seen = seen.replace(tzinfo=UTC)
+    seconds = max(0, int((datetime.now(UTC) - seen).total_seconds()))
+    if seconds < 60:
+        return "<1m"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    if seconds < 86400:
+        return f"{seconds // 3600}h"
+    return f"{seconds // 86400}d"
+
+
+def _last_check_cell(row: dict) -> str:
+    last = row.get("last_check") or {}
+    if not last.get("available"):
+        return "unavailable"
+    if not last.get("checked_at"):
+        return "\u2014"
+    outcome = "ok" if last.get("outcome") == "reachable" else str(last.get("outcome") or "?")
+    return f"{outcome} {_age(last.get('checked_at'))}"
+
+
+def _creator_cell(row: dict) -> str:
+    creator = row.get("created_by")
+    if not creator:
+        return "unknown"
+    display = creator.get("label") or creator.get("display") or creator.get("id") or "?"
+    if creator.get("kind") == "agent":
+        funded = creator.get("funded_by") or {}
+        suffix = f" (funded by {funded.get('display') or funded.get('id')})" if funded else ""
+        return f"agent {display}{suffix}"
+    return str(display)
+
+
+def _print_last_check(body: dict) -> None:
+    last = body.get("last_check") or {}
+    if not last.get("available"):
+        typer.echo("  last check         unavailable (needs Postgres)")
+        return
+    if not last.get("checked_at"):
+        typer.echo("  last check         not checked yet")
+    else:
+        typer.echo(f"  last check         {_last_check_cell(body)} ago ({last['checked_at']})")
+        typer.echo(f"  last ok            {last.get('ok_at') or 'never'}")
+    error = last.get("error")
+    if error:
+        parts = [error.get("class") or "?"]
+        if error.get("http_status"):
+            parts.append(f"HTTP {error['http_status']}")
+        if error.get("message"):
+            parts.append(error["message"])
+        typer.echo(f"  last error         {error.get('at')} [{error.get('phase')}] {' - '.join(parts)}")
+
+
 def _print_source_table(rows: list[dict]) -> None:
     table = Table(title=f"MCP sources ({len(rows)})")
     table.add_column("ID", style="cyan", no_wrap=True)
     table.add_column("NAME", style="bold")
+    table.add_column("DISPLAY NAME")
     table.add_column("TRANSPORT")
     table.add_column("ENDPOINT")
     table.add_column("AUTH")
@@ -116,6 +202,9 @@ def _print_source_table(rows: list[dict]) -> None:
     # "ok". `no_wrap` so a narrow render squeezes ENDPOINT, never folds the
     # verdict mid-word.
     table.add_column("URL POLICY", no_wrap=True)
+    table.add_column("ENABLED", no_wrap=True)
+    table.add_column("LAST CHECK", no_wrap=True)
+    table.add_column("CREATED BY")
     for row in rows:
         endpoint = row.get("url") or row.get("command") or ""
         args = row.get("args") or []
@@ -127,12 +216,18 @@ def _print_source_table(rows: list[dict]) -> None:
         verdict = row.get("url_policy_verdict") or {}
         url_policy = str(verdict.get("verdict") or "")
         table.add_row(
-            str(row.get("id") or ""),
-            str(row.get("name") or ""),
-            str(row.get("transport") or ""),
-            str(endpoint),
-            str(auth),
-            url_policy,
+            *terminal_row(
+                row.get("id"),
+                row.get("name"),
+                row.get("display_name") or "",
+                row.get("transport"),
+                endpoint,
+                auth,
+                url_policy,
+                "yes" if row.get("enabled", True) else "no",
+                _last_check_cell(row),
+                _creator_cell(row),
+            )
         )
     _console.print(table)
 
@@ -148,13 +243,15 @@ def _print_tool_table(rows: list[dict], *, title: str = "MCP tools") -> None:
     table.add_column("ENABLED")
     for row in rows:
         table.add_row(
-            str(row.get("tool_id") or row.get("id") or ""),
-            str(row.get("source_id") or row.get("source_name") or ""),
-            str(row.get("original_name") or ""),
-            str(row.get("exposed_name") or ""),
-            str(row.get("mode") or ""),
-            str(row.get("schedule") or ""),
-            "yes" if row.get("enabled", True) else "no",
+            *terminal_row(
+                row.get("tool_id") or row.get("id"),
+                row.get("source_id") or row.get("source_name"),
+                row.get("original_name"),
+                row.get("exposed_name"),
+                row.get("mode"),
+                row.get("schedule"),
+                "yes" if row.get("enabled", True) else "no",
+            )
         )
     _console.print(table)
 
@@ -194,10 +291,12 @@ def _print_discovered_tools(rows: list[dict]) -> None:
         if len(schema_summary) > 40:
             schema_summary = schema_summary[:37] + "..."
         table.add_row(
-            str(row.get("original_name") or row.get("name") or ""),
-            desc,
-            _mutating_label(row),
-            schema_summary,
+            *terminal_row(
+                row.get("original_name") or row.get("name"),
+                desc,
+                _mutating_label(row),
+                schema_summary,
+            )
         )
     _console.print(table)
 
@@ -214,11 +313,13 @@ def _print_proposals(rows: list[dict]) -> None:
         if len(rationale) > 50:
             rationale = rationale[:47] + "..."
         table.add_row(
-            str(row.get("original_name") or row.get("name") or ""),
-            str(row.get("suggested_mode") or row.get("mode") or ""),
-            str(row.get("suggested_exposed_name") or row.get("exposed_name") or ""),
-            str(row.get("schedule") or ""),
-            rationale,
+            *terminal_row(
+                row.get("original_name") or row.get("name"),
+                row.get("suggested_mode") or row.get("mode"),
+                row.get("suggested_exposed_name") or row.get("exposed_name"),
+                row.get("schedule"),
+                rationale,
+            )
         )
     _console.print(table)
 
@@ -228,9 +329,20 @@ def _print_proposals(rows: list[dict]) -> None:
 # ---------------------------------------------------------------------------
 
 
-@source_app.command("add")
+@source_app.command("add", rich_help_panel=_SECTION_SOURCES)
 def source_add(
-    name: str = typer.Argument(..., help="Human-friendly source name (e.g. 'crm-internal')"),
+    name: Optional[str] = typer.Argument(
+        None,
+        help=(
+            "Source technical name: letters, digits and underscores, not starting with a digit, max 64 chars "
+            "(e.g. 'crm_internal'). Optional with --display-name: the server makes it from the display name."
+        ),
+    ),
+    display_name: Optional[str] = typer.Option(
+        None,
+        "--display-name",
+        help="Name people see, free text up to 120 characters (e.g. 'Keboola CRM')",
+    ),
     transport: str = typer.Option(
         ...,
         "--transport",
@@ -282,6 +394,17 @@ def source_add(
     verbatim to the server. The actual secret value never leaves the agnes
     box — the CLI only passes the env-var name to dereference.
     """
+    if name is None and not (display_name or "").strip():
+        typer.echo("give the source identifier or --display-name", err=True)
+        raise typer.Exit(2)
+    if name is not None and not is_safe_identifier(name.strip()):
+        typer.echo(
+            "source name must be a safe SQL identifier — letters, digits and underscores, "
+            "not starting with a digit, max 64 chars (the sync engine refuses to attach "
+            f"anything else); got {name!r}",
+            err=True,
+        )
+        raise typer.Exit(2)
     if transport not in ("stdio", "sse", "http"):
         typer.echo(
             f"--transport must be one of stdio | sse | http (got {transport!r})",
@@ -304,7 +427,11 @@ def source_add(
         typer.echo("--url is only valid for --transport=sse|http", err=True)
         raise typer.Exit(2)
 
-    payload: dict = {"name": name, "transport": transport}
+    payload: dict = {"transport": transport}
+    if name is not None:
+        payload["name"] = name
+    if display_name:
+        payload["display_name"] = display_name
     if command:
         payload["command"] = command
     if args:
@@ -326,10 +453,10 @@ def source_add(
         _fail(resp)
     body = resp.json() or {}
     src_id = body.get("id") or body.get("source_id") or "?"
-    typer.echo(f"Registered MCP source: {name} (id={src_id})")
+    typer.echo(f"Registered MCP source: {body.get('name') or name} (id={src_id})")
 
 
-@source_app.command("list")
+@source_app.command("list", rich_help_panel=_SECTION_SOURCES)
 def source_list(
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
 ):
@@ -348,7 +475,7 @@ def source_list(
     _print_source_table(rows)
 
 
-@source_app.command("show")
+@source_app.command("show", rich_help_panel=_SECTION_SOURCES)
 def source_show(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
@@ -364,6 +491,7 @@ def source_show(
         return
     typer.echo(f"MCP source: {body.get('name', '?')} (id={body.get('id', src_id)})")
     for key in (
+        "display_name",
         "transport",
         "command",
         "args",
@@ -378,9 +506,11 @@ def source_show(
             if isinstance(val, (list, dict)):
                 val = json.dumps(val)
             typer.echo(f"  {key:18s} {val}")
+    typer.echo(f"  {'created_by':18s} {_creator_cell(body)}")
+    _print_last_check(body)
 
 
-@source_app.command("delete")
+@source_app.command("delete", rich_help_panel=_SECTION_SOURCES)
 def source_delete(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
@@ -397,7 +527,7 @@ def source_delete(
     typer.echo(f"Deleted MCP source {name_or_id} (id={src_id})")
 
 
-@source_app.command("grant")
+@source_app.command("grant", rich_help_panel=_SECTION_ACCESS)
 def source_grant(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     group: str = typer.Option(..., "--group", help="User group id to grant (or revoke with --revoke)"),
@@ -444,7 +574,9 @@ def _print_member_access(access: dict) -> None:
         typer.echo(f"Member access is off for {access.get('source_id')}")
         return
     writes = "on" if access.get("allow_writes") else "off"
-    typer.echo(f"Member access for {access.get('source_id')}: groups {', '.join(access.get('group_ids') or [])}; write tools {writes}")
+    typer.echo(
+        f"Member access for {access.get('source_id')}: groups {', '.join(access.get('group_ids') or [])}; write tools {writes}"
+    )
 
 
 @member_access_app.command("show")
@@ -470,7 +602,9 @@ def member_access_set(
     allow_writes: bool = typer.Option(False, "--allow-writes", help="Also grant the tools that change data"),
     as_json: bool = typer.Option(False, "--json", help="Print the raw JSON response"),
 ):
-    """Enable an MCP source for exactly these groups. They get every tool it offers now and every tool found when a member connects; write tools only with --allow-writes."""
+    """Enable an MCP source for exactly these groups.
+
+    They get every tool it offers now and every tool found when a member connects; write tools only with --allow-writes."""
     src_id = _resolve_source_id(name_or_id)
     resp = api_put(
         f"/api/admin/mcp-sources/{src_id}/member-access",
@@ -501,12 +635,79 @@ def member_access_set(
 def member_access_clear(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
 ):
-    """Stop granting the source's future tools automatically. Grants already written stay."""
+    """Stop granting the source's future tools automatically.
+
+    Grants already written stay."""
     src_id = _resolve_source_id(name_or_id)
     resp = api_delete(f"/api/admin/mcp-sources/{src_id}/member-access")
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo(f"Member access cleared for {name_or_id}; existing grants were kept")
+
+
+def _print_instructions(view: dict) -> None:
+    if not view.get("received"):
+        typer.echo("This source has not sent instructions since the feature was turned on; run `test` to connect.")
+        return
+    text = view.get("received_text") or ""
+    if not text:
+        typer.echo(f"The source sends no instructions (last connection {view.get('received_at')}).")
+    else:
+        size = f"{view.get('received_chars')} characters"
+        if view.get("truncated"):
+            size += f", kept the first {view.get('limit_chars')}"
+        typer.echo(f"Received {view.get('received_at')} ({size}), sha {view.get('received_sha')}:")
+        typer.echo(text)
+    if view.get("approved_is_current"):
+        typer.echo(f"Approved by {view.get('approved_by')} at {view.get('approved_at')}; delivered to the model.")
+    elif view.get("approved"):
+        typer.echo(
+            f"An earlier text approved by {view.get('approved_by')} at {view.get('approved_at')} is still delivered; "
+            "the text above is new and waits for approval."
+        )
+    else:
+        typer.echo("Not approved; the model does not receive it.")
+
+
+@instructions_app.command("show")
+def instructions_show(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+    as_json: bool = typer.Option(False, "--json", help="Print the raw JSON response"),
+):
+    """Show the instructions the source sent and whether the model receives them."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_get(f"/api/admin/mcp-sources/{src_id}/instructions")
+    if resp.status_code != 200:
+        _fail(resp)
+    if as_json:
+        typer.echo(json.dumps(resp.json(), indent=2))
+        return
+    _print_instructions(resp.json())
+
+
+@instructions_app.command("approve")
+def instructions_approve(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+    sha: str = typer.Option(..., "--sha", help="The received sha that `show` printed, naming the text you reviewed"),
+):
+    """Approve the text the source sent, so the model receives it."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_put(f"/api/admin/mcp-sources/{src_id}/instructions", json={"received_sha": sha})
+    if resp.status_code != 200:
+        _fail(resp)
+    _print_instructions(resp.json())
+
+
+@instructions_app.command("revoke")
+def instructions_revoke(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+):
+    """Stop delivering the source's instructions to the model."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_delete(f"/api/admin/mcp-sources/{src_id}/instructions")
+    if resp.status_code not in (200, 204):
+        _fail(resp)
+    typer.echo(f"The model no longer receives instructions from {name_or_id}")
 
 
 @tool_app.command("grant")
@@ -547,12 +748,10 @@ def tool_grant(
     if allow_mutating is None:
         typer.echo(f"Granted tool {tool_id} to {group} (mutating setting unchanged; new grants are read-only)")
     else:
-        typer.echo(
-            f"Granted tool {tool_id} to {group}" + (" (mutating allowed)" if allow_mutating else " (read-only)")
-        )
+        typer.echo(f"Granted tool {tool_id} to {group}" + (" (mutating allowed)" if allow_mutating else " (read-only)"))
 
 
-@source_app.command("set-secret")
+@source_app.command("set-secret", rich_help_panel=_SECTION_CREDENTIALS)
 def source_set_secret(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     value: Optional[str] = typer.Option(
@@ -561,7 +760,7 @@ def source_set_secret(
         help="Secret value. If omitted, read one line from stdin (recommended — keeps the value out of shell history).",
     ),
 ):
-    """Store the server-wide vault secret for a source (RFC #461 §4).
+    """Store the server-wide vault secret for a source.
 
     ``connectors/mcp/client.py`` consults the vault first, then falls
     back to the legacy ``auth_secret_env`` env-var, so flipping a source
@@ -583,12 +782,14 @@ def source_set_secret(
     typer.echo(f"Stored vault secret for source {name_or_id} (id={src_id}).")
 
 
-@source_app.command("clear-secret")
+@source_app.command("clear-secret", rich_help_panel=_SECTION_CREDENTIALS)
 def source_clear_secret(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
 ):
-    """Drop the vault row for a source — falls back to ``auth_secret_env`` (if any) or anonymous."""
+    """Remove the vault secret for a source.
+
+    Falls back to ``auth_secret_env`` (if any) or anonymous."""
     src_id = _resolve_source_id(name_or_id)
     if not yes:
         if not typer.confirm(
@@ -602,7 +803,7 @@ def source_clear_secret(
     typer.echo(f"Cleared vault secret for source {name_or_id} (id={src_id}).")
 
 
-@source_app.command("oauth-register")
+@source_app.command("oauth-register", rich_help_panel=_SECTION_CREDENTIALS)
 def source_oauth_register(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     scopes: Optional[str] = typer.Option(
@@ -612,10 +813,11 @@ def source_oauth_register(
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
 ):
-    """RFC 9728/8414 discovery + RFC 7591 dynamic client registration for an
-    ``auth_method='oauth'`` source (2026-07-30 outbound MCP OAuth sources
-    spec §2). Idempotent — re-running replaces the registration, best-effort
-    revoking the old one first.
+    """Discover and register an OAuth client for an OAuth source.
+
+    RFC 9728/8414 discovery + RFC 7591 dynamic client registration for an
+    ``auth_method='oauth'`` source. Idempotent — re-running replaces the
+    registration, best-effort revoking the old one first.
     """
     src_id = _resolve_source_id(name_or_id)
     payload: dict = {}
@@ -634,7 +836,7 @@ def source_oauth_register(
             typer.echo(f"  {key:24s} {body[key]}")
 
 
-@source_app.command("oauth-client")
+@source_app.command("oauth-client", rich_help_panel=_SECTION_CREDENTIALS)
 def source_oauth_client(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     client_id: str = typer.Option(..., "--client-id", help="OAuth client_id at the upstream authorization server"),
@@ -670,9 +872,10 @@ def source_oauth_client(
         ),
     ),
 ):
-    """Manually configure the OAuth client for an ``auth_method='oauth'``
-    source — the escape hatch for an authorization server without dynamic
-    client registration (spec §2).
+    """Configure the OAuth client for an OAuth source by hand.
+
+    For an ``auth_method='oauth'`` source — the escape hatch for an
+    authorization server without dynamic client registration.
     """
     if public_client and keep_secret:
         typer.echo(
@@ -711,7 +914,7 @@ def source_oauth_client(
     typer.echo(f"Configured OAuth client for source {name_or_id} (id={src_id}): client_id={body.get('client_id')}")
 
 
-@source_app.command("test")
+@source_app.command("test", rich_help_panel=_SECTION_TOOLS)
 def source_test(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
@@ -726,13 +929,16 @@ def source_test(
         typer.echo(json.dumps(body, indent=2))
         return
     ok = bool(body.get("ok"))
-    typer.echo(f"Source {name_or_id}: {'OK' if ok else 'FAILED'}")
-    for key, val in body.items():
-        if key == "ok":
-            continue
-        if isinstance(val, (list, dict)):
-            val = json.dumps(val)
-        typer.echo(f"  {key:18s} {val}")
+    checked = body.get("checked", True)
+    status = "OK" if ok else ("NOT CHECKED" if not checked else "FAILED")
+    typer.echo(f"Source {name_or_id}: {status}")
+    if not checked:
+        typer.echo(f"  {'blocked_reason':18s} {body.get('blocked_reason')}")
+    for key in ("tool_count", "error"):
+        if body.get(key) is not None:
+            typer.echo(f"  {key:18s} {body[key]}")
+    if checked:
+        _print_last_check(body)
     if not ok:
         raise typer.Exit(1)
 
@@ -742,12 +948,14 @@ def source_test(
 # ---------------------------------------------------------------------------
 
 
-@source_app.command("introspect")
+@source_app.command("introspect", rich_help_panel=_SECTION_TOOLS)
 def source_introspect(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
 ):
-    """Run ``tools/list`` against the upstream MCP server and print what it exposes."""
+    """List the tools the upstream MCP server exposes.
+
+    Runs ``tools/list`` against the upstream MCP server."""
     src_id = _resolve_source_id(name_or_id)
     resp = api_post(f"/api/admin/mcp-sources/{src_id}/introspect")
     if resp.status_code != 200:
@@ -763,7 +971,7 @@ def source_introspect(
     _print_discovered_tools(rows)
 
 
-@source_app.command("classify")
+@source_app.command("classify", rich_help_panel=_SECTION_TOOLS)
 def source_classify(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
@@ -784,7 +992,7 @@ def source_classify(
     _print_proposals(rows)
 
 
-@source_app.command("register-suggested")
+@source_app.command("register-suggested", rich_help_panel=_SECTION_TOOLS)
 def source_register_suggested(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     dry_run: bool = typer.Option(
@@ -943,7 +1151,15 @@ def source_register_suggested(
     typer.echo(f"Registered {registered} tool(s) on source {name_or_id}.")
 
 
-@source_app.command("materialize")
+def _materialize_problems(body: dict) -> list[str]:
+    problems = [body["note"]] if body.get("note") else []
+    for entry in body.get("errors") or []:
+        if isinstance(entry, dict) and entry.get("code") != "empty_upstream":
+            problems.append(f"{entry.get('tool', '?')}: {entry.get('error') or entry.get('code')}")
+    return problems
+
+
+@source_app.command("materialize", rich_help_panel=_SECTION_TOOLS)
 def source_materialize(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     tool_id: Optional[str] = typer.Option(
@@ -968,8 +1184,16 @@ def source_materialize(
     if resp.status_code not in (200, 202):
         _fail(resp)
     body = resp.json() or {}
+    problems = _materialize_problems(body)
     if as_json:
         typer.echo(json.dumps(body, indent=2))
+    elif problems:
+        typer.echo(f"Materialize did not complete for {name_or_id}:", err=True)
+        for problem in problems:
+            typer.echo(f"  {problem}", err=True)
+    if problems:
+        raise typer.Exit(1)
+    if as_json:
         return
     typer.echo(f"Materialize triggered for {name_or_id}{f' (tool {tool_id})' if tool_id else ''}.")
     for key, val in body.items():
@@ -992,7 +1216,9 @@ def tool_list(
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
 ):
-    """List registered tool entries (the rows in ``tool_registry``)."""
+    """List registered tool entries.
+
+    The rows in ``tool_registry``."""
     params: dict = {}
     if source:
         params["source_id"] = _resolve_source_id(source)
@@ -1008,6 +1234,26 @@ def tool_list(
         typer.echo(f"No MCP tools registered{' for source ' + source if source else ''}.")
         return
     _print_tool_table(rows, title=f"MCP tools{' for ' + source if source else ''}")
+
+
+def _parse_input_schema(value: str) -> dict:
+    text = value
+    if value.startswith("@"):
+        try:
+            text = decode_user_text(Path(value[1:]).expanduser())
+        except (OSError, UnicodeError) as exc:
+            typer.echo(f"--input-schema: cannot read {value[1:]!r}: {exc}", err=True)
+            raise typer.Exit(2) from exc
+    try:
+        parsed = json.loads(text)
+    except ValueError as exc:
+        typer.echo(f"--input-schema is not valid JSON: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    problem = input_schema_problem(parsed)
+    if problem:
+        typer.echo(f"--input-schema: {problem}", err=True)
+        raise typer.Exit(2)
+    return parsed
 
 
 @tool_app.command("register")
@@ -1067,6 +1313,14 @@ def tool_register(
         "--rate-limit-pm",
         help="Per-minute, per-user cap on invocations of this tool (omit for no limit)",
     ),
+    input_schema: str | None = typer.Option(
+        None,
+        "--input-schema",
+        help=(
+            "The tool's JSON Schema for its arguments, as a JSON object or @path to a JSON file. "
+            "Without it a passthrough tool is exposed with no arguments."
+        ),
+    ),
 ):
     """Register a single tool entry directly (no classifier).
 
@@ -1085,6 +1339,7 @@ def tool_register(
             err=True,
         )
         raise typer.Exit(2)
+    schema = _parse_input_schema(input_schema) if input_schema is not None else None
     src_id = _resolve_source_id(source)
     payload: dict = {
         "source_id": src_id,
@@ -1111,6 +1366,8 @@ def tool_register(
             typer.echo("--rate-limit-pm must be >= 0 (0 = no limit)", err=True)
             raise typer.Exit(2)
         payload["rate_limit_pm"] = rate_limit_pm
+    if schema is not None:
+        payload["input_schema"] = schema
 
     resp = api_post("/api/admin/mcp-tools", json=payload)
     if resp.status_code not in (200, 201):
@@ -1120,12 +1377,81 @@ def tool_register(
     typer.echo(f"Registered tool: {exposed_name} (tool_id={tid}, mode={mode})")
 
 
+@tool_app.command("update")
+def tool_update(
+    tool_id: str = typer.Argument(..., help="Full tool_id (e.g. 'src_abc.accounts')"),
+    mutating: bool | None = typer.Option(
+        None,
+        "--mutating/--no-mutating",
+        help="Mark the tool as write/mutating, or clear the flag. Omit to leave it unchanged.",
+    ),
+    enabled: bool | None = typer.Option(
+        None,
+        "--enabled/--disabled",
+        help="Enable or disable the tool. Omit to leave it unchanged.",
+    ),
+    description: str | None = typer.Option(
+        None,
+        "--description",
+        help="Replace the tool description",
+    ),
+    description_file: Path | None = typer.Option(
+        None,
+        "--description-file",
+        help="Replace the tool description with the contents of a file",
+    ),
+    input_schema: str | None = typer.Option(
+        None,
+        "--input-schema",
+        help="Replace the tool's JSON Schema for its arguments, as a JSON object or @path to a JSON file",
+    ),
+):
+    """Change fields of a registered tool without re-registering it.
+
+    Only the fields you pass are sent; grants, the stored input schema and
+    every other field stay as they are. Maps to ``PUT /api/admin/mcp-tools/{tool_id}``.
+    """
+    if description is not None and description_file is not None:
+        typer.echo("--description and --description-file are mutually exclusive", err=True)
+        raise typer.Exit(2)
+    payload: dict = {}
+    if mutating is not None:
+        payload["mutating"] = mutating
+    if enabled is not None:
+        payload["enabled"] = enabled
+    if description is not None:
+        payload["description"] = description
+    if description_file is not None:
+        try:
+            payload["description"] = decode_user_text(description_file.expanduser())
+        except (OSError, UnicodeError) as exc:
+            typer.echo(f"--description-file: cannot read {str(description_file)!r}: {exc}", err=True)
+            raise typer.Exit(2) from exc
+    if input_schema is not None:
+        payload["input_schema"] = _parse_input_schema(input_schema)
+    if not payload:
+        typer.echo(
+            "Nothing to update: pass at least one of --mutating/--no-mutating, --enabled/--disabled, "
+            "--description, --description-file or --input-schema",
+            err=True,
+        )
+        raise typer.Exit(2)
+    from urllib.parse import quote
+
+    resp = api_put(f"/api/admin/mcp-tools/{quote(tool_id, safe='.')}", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"Updated tool {tool_id}: {', '.join(sorted(payload))}")
+
+
 @tool_app.command("delete")
 def tool_delete(
     tool_id: str = typer.Argument(..., help="Full tool_id (e.g. 'src_abc.accounts')"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
 ):
-    """Delete one tool entry from ``tool_registry``."""
+    """Delete one tool entry from the tool registry.
+
+    Removes its row from ``tool_registry``."""
     if not yes:
         confirm = typer.confirm(f"Delete tool {tool_id}?")
         if not confirm:
@@ -1134,3 +1460,30 @@ def tool_delete(
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo(f"Deleted tool {tool_id}")
+
+
+@mcp_app.command("effective-tools")
+def effective_tools(
+    agent_id: str = typer.Argument(..., help="Agent id"),
+    user: str = typer.Option(..., "--user", help="Email or id of the person to inspect"),
+    surface: str = typer.Option("interactive", "--surface", help="interactive or api"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
+):
+    """Show which passthrough tools a named person would have on an agent, read-only.
+
+    Maps to `GET /api/admin/agents/{agent_id}/tools`. It starts no run and
+    uses no token or upstream call; the lookup is audited.
+    """
+    if surface not in ("interactive", "api"):
+        typer.echo("--surface must be interactive or api", err=True)
+        raise typer.Exit(2)
+    from urllib.parse import quote
+
+    resp = api_get(
+        f"/api/admin/agents/{quote(agent_id.strip(), safe='')}/tools",
+        params={"user": user, "surface": surface},
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    render_toolset(body, as_json=as_json, heading=f"Tools for {body.get('evaluated_user_id') or user}")

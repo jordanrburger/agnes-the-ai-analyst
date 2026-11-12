@@ -1,0 +1,16 @@
+{
+  "path": "/admin/adoption/users/{user_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Adoption · user",
+    "chrome": "admin",
+    "admin": true,
+    "entity": "user"
+  },
+  "gate": {
+    "seed": "user"
+  }
+}

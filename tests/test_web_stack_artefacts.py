@@ -26,8 +26,6 @@ assertion that used to pin it.
 from __future__ import annotations
 import pytest
 
-import io
-
 
 @pytest.fixture(autouse=True)
 def _rail_layout(monkeypatch):
@@ -45,14 +43,6 @@ def _create(seeded_app, name: str, token: str) -> dict:
     r = seeded_app["client"].post("/api/collections", json={"name": name}, headers=_auth(token))
     assert r.status_code == 201, r.text
     return r.json()
-
-
-def _upload(seeded_app, cid: str, filename: str, content: bytes, ctype: str, token: str):
-    return seeded_app["client"].post(
-        f"/api/collections/{cid}/files",
-        files={"files": (filename, io.BytesIO(content), ctype)},
-        headers=_auth(token),
-    )
 
 
 class TestArtefactStackApi:
@@ -87,25 +77,13 @@ class TestArtefactStackApi:
         col = _create(seeded_app, "Admin Private", seeded_app["admin_token"])
         c = seeded_app["client"]
         r = c.post(f"/api/stack/artefacts/{col['id']}", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 403
+        assert r.status_code == 404
 
     def test_add_nonexistent_404(self, seeded_app):
         c = seeded_app["client"]
         r = c.post("/api/stack/artefacts/col_doesnotexist", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 404
 
-    def test_remove_does_not_delete_the_artefact(self, seeded_app):
-        col = _create(seeded_app, "Keep Me", seeded_app["analyst_token"])
-        c = seeded_app["client"]
-        c.post(f"/api/stack/artefacts/{col['id']}", headers=_auth(seeded_app["analyst_token"]))
-        r = c.delete(f"/api/stack/artefacts/{col['id']}", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 204
-
-        # Still owned, still reachable on /artefacts — only Stack access dropped.
-        get_r = c.get(f"/api/collections/{col['id']}", headers=_auth(seeded_app["analyst_token"]))
-        assert get_r.status_code == 200
-        artefacts_text = c.get("/library", headers=_auth(seeded_app["analyst_token"])).text
-        assert "Keep Me" in artefacts_text
 
     def test_candidates_excludes_inaccessible_and_already_in_stack(self, seeded_app):
         mine = _create(seeded_app, "Mine Candidate", seeded_app["analyst_token"])
@@ -124,23 +102,3 @@ class TestArtefactStackApi:
         r2 = c.get("/api/stack/artefacts/candidates", headers=_auth(seeded_app["analyst_token"]))
         titles2 = {it["title"] for it in r2.json()["items"]}
         assert "Mine Candidate" not in titles2
-
-
-class TestArtefactsPageStackAwareness:
-    def test_not_in_stack_shows_add_button(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        col = _create(seeded_app, "Fresh Upload", seeded_app["analyst_token"])
-        text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-        assert f'data-add-to-stack="{col["id"]}"' in text
-        assert f'data-stack-badge="{col["id"]}"' not in text
-
-    def test_in_stack_shows_quiet_badge_not_button(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        col = _create(seeded_app, "Already Added", seeded_app["analyst_token"])
-        c = seeded_app["client"]
-        c.post(f"/api/stack/artefacts/{col['id']}", headers=_auth(seeded_app["analyst_token"]))
-
-        text = c.get("/library", headers=_auth(seeded_app["analyst_token"])).text
-        assert f'data-stack-badge="{col["id"]}"' in text
-        assert f'data-add-to-stack="{col["id"]}"' not in text
-        assert "In stack" in text

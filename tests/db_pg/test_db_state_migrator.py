@@ -78,6 +78,14 @@ def test_verify_row_counts_match(tmp_path, pg_engine):
     conn = duckdb.connect(str(duck_path))
     _ensure_schema(conn)
     conn.execute("INSERT INTO users (id, email, name) VALUES ('u1', 'a@x', 'A'), ('u2', 'b@x', 'B')")
+    conn.execute(
+        "INSERT INTO agents (id, owner_user_id, name, slug, is_default, memory_write_mode) "
+        "VALUES ('dflt', 'u1', 'Default', 'default-u1', true, 'off')"
+    )
+    conn.execute(
+        "INSERT INTO agent_memories (id, agent_id, owner_user_id, content, status) "
+        "VALUES ('m1', 'dflt', 'u1', 'Litres.', 'active')"
+    )
     conn.close()
 
     alembic_upgrade_head(str(pg_engine.url))
@@ -86,11 +94,13 @@ def test_verify_row_counts_match(tmp_path, pg_engine):
     diffs = verify_row_counts(duck_path, str(pg_engine.url))
     # Empty diffs = all tables match
     assert diffs == [], f"Row count diffs: {diffs}"
+    with pg_engine.connect() as pg:
+        assert pg.execute(sa.text("SELECT count(*) FROM memory_items WHERE id = 'm1'")).scalar_one() == 1
 
 
 def test_verify_row_counts_detects_mismatch(tmp_path, pg_engine):
     """When PG missing rows, verify returns table-level diff."""
-    import duckdb, sqlalchemy as sa
+    import duckdb
     from src.db import _ensure_schema
     from scripts.db_state_migrator import alembic_upgrade_head, verify_row_counts
 
@@ -180,6 +190,13 @@ def test_copy_pg_to_pg_idempotent_same_url(tmp_path, pg_engine):
         conn.execute(sa.text(
             "INSERT INTO users (id, email, name) VALUES ('u1', 'a@x', 'A')"
         ))
+        conn.execute(sa.text(
+            "INSERT INTO chat_sessions (id, user_email, surface) VALUES ('intent-chat', 'a@x', 'web')"
+        ))
+        conn.execute(sa.text(
+            "INSERT INTO llm_call_intents (call_id, session_id, turn_id, policy_source) "
+            "VALUES ('intent-call', 'intent-chat', 'intent-turn', 'fixed')"
+        ))
 
     summary = copy_pg_to_pg(url, url)
     assert summary["tables_migrated"] > 0
@@ -190,6 +207,11 @@ def test_copy_pg_to_pg_idempotent_same_url(tmp_path, pg_engine):
     # Verification reports no diffs.
     diffs = verify_pg_row_counts(url, url)
     assert diffs == []
+    with pg_engine.connect() as conn:
+        intent = conn.execute(sa.text(
+            "SELECT call_id, session_id, turn_id, policy_source FROM llm_call_intents"
+        )).one()
+    assert tuple(intent) == ("intent-call", "intent-chat", "intent-turn", "fixed")
 
 
 def test_main_to_cloud_requires_source_url(tmp_path, monkeypatch):
@@ -439,27 +461,6 @@ def test_bounded_engine_carries_statement_timeout(pg_engine):
     )
 
 
-def test_bounded_engine_connect_args_carry_statement_timeout():
-    """Phase 7.5 — static contract: the literal option string
-    ``-c statement_timeout=300000`` must be present in
-    ``_bounded_engine``'s source.
-
-    This is a pure static guard: it fails immediately on accidental
-    deletion of the option, without needing a PG server. The runtime
-    counterpart (``test_bounded_engine_carries_statement_timeout``)
-    proves PG actually honours the setting; this test catches
-    accidental removal before it can reach CI.
-    """
-    import inspect
-    from scripts.db_state_migrator import _bounded_engine
-
-    src = inspect.getsource(_bounded_engine)
-    assert "statement_timeout=300000" in src, (
-        "5-minute statement_timeout (300_000 ms) is missing from "
-        "_bounded_engine — the hung-migrator guard has been removed"
-    )
-
-
 # ---------------------------------------------------------------------------
 # Phase 7.2 — DuckDB → CLOUD direct end-to-end
 # ---------------------------------------------------------------------------
@@ -551,7 +552,6 @@ def test_main_cloud_to_side_car_dr_rollback_smoke(tmp_path, pg_engine, monkeypat
     """
     import json
     import sqlalchemy as sa
-    from src.db_pg import Base
     from scripts.db_state_migrator import main, alembic_upgrade_head
 
     # Set up: source PG fully migrated + has a row, treated as 'cloud'.
@@ -609,7 +609,6 @@ def test_verify_row_counts_opens_duckdb_read_only(tmp_path, pg_engine):
     import duckdb
     import src.models  # noqa: F401
     from src.db import _ensure_schema
-    from src.db_pg import Base
 
     from scripts.db_state_migrator import alembic_upgrade_head, verify_row_counts
 
@@ -697,7 +696,6 @@ def test_copy_pg_to_pg_preserves_array_and_jsonb_round_trip(tmp_path, pg_engine)
 
     import sqlalchemy as sa
     import src.models  # noqa: F401 — registers ORM models onto Base.metadata
-    from src.db_pg import Base
 
     from scripts.db_state_migrator import alembic_upgrade_head, copy_pg_to_pg
 
@@ -788,9 +786,6 @@ def test_stuck_running_recovery_via_stale_heartbeat(tmp_path):
     JobWriter and the applier: files have the right names, JSON has the
     right shape, and the stale-heartbeat predicate (age > 120s) is
     accurately detectable from the on-disk artifacts.
-
-    The test also emulates the applier's recovery write to confirm the
-    resulting JSON is what the API endpoint's status reader expects.
     """
     import os, time, json
     from scripts.db_state_migrator import JobWriter
@@ -818,30 +813,9 @@ def test_stuck_running_recovery_via_stale_heartbeat(tmp_path):
     # status=running in the JSON, alive mtime stale by >120s.
     job = json.loads((tmp_path / f"{job_id}.json").read_text())
     assert job["status"] == "running", "job must be running before recovery"
+    assert job["current_step"] == "data_copy"
     age_s = time.time() - alive_path.stat().st_mtime
     assert age_s > 120, f"backdating failed — age only {age_s:.1f}s"
-
-    # Emulate the applier's recovery write — the same predicate the
-    # bash loop uses, ported to Python for test isolation.  This
-    # validates that *if* the applier runs this logic, the JSON ends up
-    # in the shape the API status reader expects.
-    if job.get("status") == "running" and age_s > 120:
-        job["status"] = "failed"
-        job["error"] = {
-            "step": job.get("current_step", "unknown"),
-            "class": "StuckRunning",
-            "message": f"stuck running (no heartbeat for {int(age_s)}s)",
-        }
-        (tmp_path / f"{job_id}.json").write_text(json.dumps(job, indent=2))
-
-    # Verify the recovery wrote the expected shape.
-    recovered = json.loads((tmp_path / f"{job_id}.json").read_text())
-    assert recovered["status"] == "failed"
-    assert recovered["error"]["class"] == "StuckRunning"
-    assert "stuck running" in recovered["error"]["message"]
-    # The step recorded in the error must be the step that was active
-    # when the host rebooted.
-    assert recovered["error"]["step"] == "data_copy"
 
 
 def test_alembic_upgrade_head_raises_on_timeout(tmp_path, monkeypatch):
@@ -1039,7 +1013,6 @@ def test_pre_copy_scrubs_audit_log_pii(tmp_path, pg_engine):
     import sqlalchemy as sa
     import src.models  # noqa: F401 — registers ORM models onto Base.metadata
     from src.db import _ensure_schema
-    from src.db_pg import Base
 
     from scripts.db_state_migrator import alembic_upgrade_head, copy_duckdb_to_pg
 

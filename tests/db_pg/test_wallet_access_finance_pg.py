@@ -293,7 +293,7 @@ def test_failed_unpaid_access_shows_failed_status(env):
     cred, _ = repo.open_operation(
         adapter="apify",
         buying_agent_id="ag_x",
-        funding_user_id="ua",
+        manager_user_id="ua",
         idempotency_key="k-unpaid",
         fingerprint="f",
         amount_atomic=1_000_000,
@@ -444,7 +444,7 @@ def _finance_caller(user_id: str = "admin1", kind: str = "admin_test"):
     return WalletCaller(
         user_id=user_id,
         agent_id=None,
-        funding_user_id=user_id,
+        spender_user_id=user_id,
         human=True,
         session_id=None,
         turn_id=None,

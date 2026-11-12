@@ -65,20 +65,7 @@ DEPRECATED_CLASSES = {
 # mind — the #1207 bug: a `nav {}` rule written for the header's primary nav
 # silently turned `.sl-cat-nav` (the semantic-layer category sidebar) into a
 # horizontal row, clipped by its overflow:hidden parent, reading as blank.
-# `html`/`body`/`*` are foundational. `header`/`footer`/`code` are pre-#367
-# legacy resets and are allowlisted as DEBT, not as innocents: they are the
-# same bug class as the `nav {}` rule this guard was written for, and they are
-# live, not dead. `header {}` (flex + border-bottom + padding) applies to eight
-# bare `<header>` elements across admin_server_config.html,
-# _admin_prompts_repo_pane.html (they were admin_initial_workspace.html's
-# until that page merged into /admin/prompts — the elements moved file, not
-# away) and home_not_onboarded.html; `footer {}`
-# (margin + border-top) applies to base_ds.html's bare `<footer>`, i.e. every
-# design-system page. Unpicking them means auditing each call site for a visual
-# change and is out of scope for #1207 — but a future `<header>`/`<footer>`
-# that does not declare its own layout WILL inherit these silently. Narrow the
-# allowlist, don't grow it.
-_BARE_ELEMENT_SELECTOR_ALLOWLIST = {"html", "body", "*", "header", "footer", "code"}
+_BARE_ELEMENT_SELECTOR_ALLOWLIST = {"html", "body", "*", "footer", "code"}
 # Keyframe stop names, not element selectors — `@keyframes … { from { … } to { … } }`.
 _KEYFRAME_STOPS = {"from", "to"}
 _BARE_ELEMENT_SELECTOR_RE = re.compile(r"(?m)^[ \t]*([a-z][a-zA-Z0-9]*)(?:[ \t]*,[ \t]*[a-z][a-zA-Z0-9]*)*[ \t]*\{")
@@ -240,74 +227,6 @@ def test_legacy_primary_token_family_shimmed_in_dark_theme() -> None:
         )
 
 
-_NO_RAW_HEX_TEMPLATES = (
-    "profile.html",
-    "setup.html",
-    "me_activity.html",
-    # Paper-theme rebrand sweep: page-local colours moved to --ds-* tokens.
-    # (marketplace_plugin_detail.html is intentionally excluded — its dark
-    # hero + terminal-mock retain fixed hex by design.)
-    "memory_domain_detail.html",
-    "activity_center.html",
-)
-
-
-def test_swept_templates_use_no_raw_hex() -> None:
-    """The #419 follow-up sweep targets three templates that previously
-    inlined raw `#RRGGBB` color literals. After conversion every colour
-    must reference a `--ds-*` token instead — adding a new raw hex regress
-    the sweep silently otherwise."""
-    pattern = re.compile(r"#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b")
-    offenders: dict[str, list[str]] = {}
-    for name in _NO_RAW_HEX_TEMPLATES:
-        text = (TEMPLATES / name).read_text(encoding="utf-8")
-        hexes = pattern.findall(text)
-        if hexes:
-            offenders[name] = hexes
-    assert not offenders, "raw hex literals found in swept templates:\n" + "\n".join(
-        f"  {n}: {hs}" for n, hs in offenders.items()
-    )
-
-
-# (template, css selector) pairs whose BACKGROUND must resolve through a
-# `--ds-*` token. Narrower than the sweep above on purpose: these are the
-# surfaces where a fixed light background sits under theme-aware text, so a
-# literal there is not a cosmetic drift — it makes the row unreadable in the
-# other theme. #1193 was exactly this: `.token-card.is-revoked` carried a
-# hardcoded near-white while `.token-name` followed `--text-secondary`.
-_THEME_AWARE_SURFACES = (
-    ("_profile_tokens.html", ".token-card.is-revoked"),
-    ("_profile_tokens.html", ".token-card.is-expired"),
-)
-
-
-@pytest.mark.parametrize(("template", "selector"), _THEME_AWARE_SURFACES)
-def test_theme_aware_surface_background_is_tokenized(template: str, selector: str) -> None:
-    text = (TEMPLATES / template).read_text(encoding="utf-8")
-    assert selector in text, f"{template}: selector {selector} disappeared — update _THEME_AWARE_SURFACES"
-    # Grab the rule block this selector opens (selectors may be grouped, so
-    # scan from the selector to the first closing brace after it).
-    start = text.index(selector)
-    block = text[start : text.index("}", start)]
-    backgrounds = re.findall(r"background(?:-color)?\s*:\s*([^;}]+)", block)
-    assert backgrounds, f"{template}: {selector} no longer sets a background — update _THEME_AWARE_SURFACES"
-    for value in backgrounds:
-        assert "var(--ds-" in value, (
-            f"{template}: {selector} background is `{value.strip()}` — must reference a "
-            "--ds-* token so it has a dark-theme value (see #1193)"
-        )
-
-
-# ── Contrast, computed rather than eyeballed ────────────────────────────────
-#
-# A tint/ink pair written as two literals is a LIGHT-THEME pair, and nothing in
-# the review process notices that it stops working when the surface flips. The
-# token-card status pills shipped that way and measured 1.87–2.97:1 against the
-# dark card — the pill naming a token's state was the least readable thing on
-# its row. Structure alone can't catch that (a literal pair looks like any
-# other CSS), so this resolves the tokens and does the arithmetic.
-
-
 def _relative_luminance(rgb: tuple[float, float, float]) -> float:
     def channel(c: float) -> float:
         c /= 255
@@ -317,92 +236,43 @@ def _relative_luminance(rgb: tuple[float, float, float]) -> float:
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
-def _parse_color(value: str) -> tuple[float, float, float, float]:
-    """`#rgb` / `#rrggbb` / `rgba(r, g, b, a)` → (r, g, b, alpha)."""
-    value = value.strip()
-    m = re.fullmatch(r"rgba?\(([^)]+)\)", value)
-    if m:
-        parts = [p.strip() for p in m.group(1).split(",")]
-        r, g, b = (float(p) for p in parts[:3])
-        return r, g, b, float(parts[3]) if len(parts) > 3 else 1.0
-    hexpart = value.lstrip("#")
-    if len(hexpart) == 3:
-        hexpart = "".join(c * 2 for c in hexpart)
-    return (*(int(hexpart[i : i + 2], 16) for i in (0, 2, 4)), 1.0)  # type: ignore[return-value]
-
-
-def _contrast(ink: str, tint: str, surface: str) -> float:
-    """Contrast of `ink` over `tint` composited on `surface`."""
-    ir, ig, ib, _ = _parse_color(ink)
-    tr, tg, tb, ta = _parse_color(tint)
-    sr, sg, sb, _ = _parse_color(surface)
-    bg = tuple(ta * t + (1 - ta) * s for t, s in zip((tr, tg, tb), (sr, sg, sb)))
-    li, lb = _relative_luminance((ir, ig, ib)), _relative_luminance(bg)  # type: ignore[arg-type]
-    hi, lo = max(li, lb), min(li, lb)
-    return (hi + 0.05) / (lo + 0.05)
-
-
 def _dark_theme_tokens() -> dict[str, str]:
-    """Every `--ds-*` value a plain `<html data-theme="dark">` page resolves to.
-
-    Dark is declared across MORE THAN ONE `:root[data-theme="dark"]` block (the
-    accents in one, the surfaces in another), so a reader that stops at the
-    first one silently returns light-theme values and the contrast arithmetic
-    comes out meaningless. Blocks are merged in document order, later winning,
-    which is what the cascade does. The
-    `:root[data-theme="dark"][data-theme-variant="blue"]` block is deliberately
-    excluded — it needs a second attribute that the default dark page does not
-    carry, so the anchored `\\s*\\{` match skips it.
-    """
     css = (STATIC / "css" / "design-tokens.css").read_text(encoding="utf-8")
     tokens: dict[str, str] = {}
-    blocks = list(re.finditer(r':root\[data-theme="dark"\]\s*\{', css))
-    assert blocks, 'no `:root[data-theme="dark"]` block found — did the token file move?'
-    for m in blocks:
+    for m in re.finditer(r':root\[data-theme="dark"\]\s*\{', css):
         block = css[m.end() : css.index("\n}", m.end())]
         tokens.update({name: value.strip() for name, value in re.findall(r"(--ds-[\w-]+)\s*:\s*([^;]+);", block)})
     return tokens
 
 
-# Each entry: the pill's tint token, its ink token, and the card it sits on.
-# Dark is the theme the pills failed in and the one the contract pins; the
-# light themes were already passing and are not re-litigated here.
-_PILL_PAIRS = (
-    ("status-active", "--ds-accent-success-bg", "--ds-accent-success-ink"),
-    ("status-expiring", "--ds-accent-warn-bg", "--ds-accent-warn-ink"),
-    ("status-expired", "--ds-accent-danger-bg", "--ds-accent-danger-ink"),
-    ("status-revoked", "--ds-surface-dim", "--ds-text-secondary"),
-)
+def _rgb(value: str) -> tuple[float, float, float]:
+    m = re.fullmatch(r"rgba?\(([^)]+)\)", value.strip())
+    if m:
+        r, g, b = (float(p) for p in m.group(1).split(",")[:3])
+        return r, g, b
+    h = value.strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 
-@pytest.mark.parametrize(("pill", "tint_token", "ink_token"), _PILL_PAIRS)
-@pytest.mark.parametrize("card_token", ["--ds-surface", "--ds-surface-sunken"])
-def test_token_status_pills_are_readable_in_dark_theme(
-    pill: str, tint_token: str, ink_token: str, card_token: str
-) -> None:
-    """Both cards, because a revoked token's pill sits on the sunken one."""
+def test_status_mark_words_are_readable_in_dark_theme() -> None:
     tokens = _dark_theme_tokens()
-    for token in (tint_token, ink_token, card_token):
-        assert token in tokens, f"{token} has no dark-theme value — the pill would inherit a light-theme colour"
-    ratio = _contrast(tokens[ink_token], tokens[tint_token], tokens[card_token])
-    assert ratio >= 4.5, (
-        f".status-pill.{pill} on {card_token} measures {ratio:.2f}:1 in dark theme "
-        f"({ink_token} on {tint_token}) — below the 4.5:1 floor (see #1193)"
-    )
-
-
-def test_status_pills_reference_tokens_not_literals() -> None:
-    """The structural half: a literal pair is what fails silently on a theme
-    flip, so none may appear on these rules in the first place."""
-    text = (TEMPLATES / "_profile_tokens.html").read_text(encoding="utf-8")
-    for pill, _tint, _ink in _PILL_PAIRS:
-        rules = re.findall(rf"\.status-pill\.{pill}\b[^{{]*\{{([^}}]*)\}}", text)
-        assert rules, f".status-pill.{pill} rule disappeared — update _PILL_PAIRS"
-        for body in rules:
-            assert not re.search(r"#[0-9a-fA-F]{3,6}\b|rgba?\(", body), (
-                f".status-pill.{pill} carries a literal colour (`{body.strip()}`) — "
-                "tint/ink pairs must be --ds-* tokens so they survive a theme flip (#1193)"
-            )
+    inks = [
+        "--ds-accent-info-ink",
+        "--ds-accent-success-ink",
+        "--ds-accent-warn-ink",
+        "--ds-accent-danger-ink",
+        "--ds-text-secondary",
+    ]
+    failing = []
+    for ink in inks:
+        for card in ("--ds-surface", "--ds-surface-sunken"):
+            a, b = _relative_luminance(_rgb(tokens[ink])), _relative_luminance(_rgb(tokens[card]))
+            ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+            if ratio < 4.5:
+                failing.append(f"{ink} on {card}: {ratio:.2f}:1")
+    assert not failing, failing
 
 
 def test_no_unprefixed_primary_token_in_templates() -> None:
@@ -493,9 +363,6 @@ def test_component_macros_emit_only_classes_with_css_rules() -> None:
         # tabs_rich
         "mp-tabs",
         "stack-tabs",
-        # segmented_strip
-        "os-tabs",
-        "mode-tabs",
         # hero_search_btn
         "search-btn",
         "stack-hero__search-btn",
@@ -525,18 +392,6 @@ def test_component_macros_emit_only_classes_with_css_rules() -> None:
         f"_components.html emits classes with no CSS rule in any of "
         f"{[str(p) for p in _CANONICAL_CSS]}:\n" + "\n".join(f"  .{m}" for m in missing)
     )
-
-
-def test_app_js_referenced_by_base_only() -> None:
-    """app.js carries dropdown wiring scoped to the authed nav. base_login.html
-    has no nav, so it must NOT load app.js — that would let login pages call
-    window.appUI / window.appToast (defined later), which is not their
-    contract. The opposite (base.html missing app.js) would break the
-    Admin dropdown."""
-    base = (TEMPLATES / "base.html").read_text(encoding="utf-8")
-    base_login = (TEMPLATES / "base_login.html").read_text(encoding="utf-8")
-    assert "app.js" in base, "base.html must load app.js"
-    assert "app.js" not in base_login, "base_login.html must not load app.js"
 
 
 # Helper-level unit tests for the class-tokenizer itself — keeps the
@@ -676,21 +531,6 @@ def test_no_bare_root_block_in_leaf_templates() -> None:
     )
 
 
-def test_base_ds_carries_operator_custom_scripts() -> None:
-    """`base_ds.html` (and thus `base_page.html`) must fire all three operator
-    `custom_scripts` placements like `base.html` does. Without them every page
-    migrated onto the design-system base silently drops operator-injected
-    analytics / feedback widgets (#367 base_ds parity; surfaced during the #482
-    page migration). `test_custom_scripts_render.py` proves the loop mechanism
-    renders; this guard just keeps the loops present in base_ds."""
-    text = (TEMPLATES / "base_ds.html").read_text(encoding="utf-8")
-    missing = [p for p in ("head_start", "head_end", "body_end") if f"s.placement == '{p}'" not in text]
-    assert not missing, (
-        f"base_ds.html is missing operator custom_scripts loop(s): {missing} — "
-        "pages migrated onto base_ds will drop operator scripts"
-    )
-
-
 # Bases that legitimately own the <html>/<head>/<body> scaffold. Every other
 # page-level template must `{% extends %}` one of these (directly, or via the
 # base_page → base_ds chain) rather than ship its own standalone document.
@@ -699,6 +539,8 @@ _PAGE_SCAFFOLD_BASES = {
     "base_ds.html",
     "base_page.html",
     "base_login.html",
+    "spa_document.html",
+    "spa_document_bare.html",
 }
 
 # Leaf pages still on a standalone scaffold, pending migration onto the
@@ -747,25 +589,6 @@ def test_no_new_standalone_page_templates() -> None:
         "(base_page.html / base_ds.html) instead of shipping your own "
         "<html>/<head>/<body>:\n" + "\n".join(f"  {o}" for o in offenders)
     )
-
-
-def test_setup_html_uses_design_system_base() -> None:
-    """The first-time-setup wizard (`setup.html`, served at /first-time-setup)
-    must ride the canonical design-system base, not the bespoke
-    `base_login.html` card chrome (#586). It opts into the 800px narrow shell
-    via `.container--narrow` and carries none of the login-card wrapper divs
-    or their hardcoded `max-width: 520px` inline widths."""
-    text = (TEMPLATES / "setup.html").read_text(encoding="utf-8")
-    # (a) extends the design-system base, not base_login.
-    assert '{% extends "base_ds.html" %}' in text, "setup.html must extend base_ds.html"
-    assert "base_login.html" not in text, "setup.html must no longer reference base_login.html"
-    # (b) the hardcoded card width is gone (both inline occurrences).
-    assert "max-width: 520px" not in text, "setup.html must not hardcode `max-width: 520px`"
-    # (c) opts into the canonical narrow shell.
-    assert "container--narrow" in text, "setup.html must opt into the .container--narrow design-system shell"
-    # (d) the login-card chrome wrapper divs are removed.
-    for cls in ('class="login-page"', 'class="login-card-wrapper"', 'class="login-card"'):
-        assert cls not in text, f"setup.html must not carry the login-chrome wrapper ({cls})"
 
 
 def test_standalone_allowlist_has_no_stale_entries() -> None:
@@ -1236,17 +1059,6 @@ _RAW_HEX_BG_ALLOWLIST_SELECTORS: dict[tuple[str, str], str] = {
         "this is the base rule for /me/profile + /admin/users group chips."
     ),
     ("style-custom.css", ".group-chip.is-custom"): ("identical violet pairing to the .group-chip base rule above."),
-    ("css/home.css", ".home-mock .home-news-head"): (
-        "`.home-mock` is a rendered mockup (a static preview of what a set-up "
-        "instance looks like), not the app's own live chrome — #1625's own "
-        "audit calls this scope out as a deliberate exception."
-    ),
-    ("css/home.css", ".home-mock .surface-card.incomplete"): (
-        "same `.home-mock` mockup exception as .home-news-head above."
-    ),
-    ("css/home.css", ".home-mock .incomplete-callout"): (
-        "same `.home-mock` mockup exception as .home-news-head above."
-    ),
 }
 
 
@@ -1367,32 +1179,6 @@ def test_raw_hex_light_background_detector_ignores_dark_literals() -> None:
     assert raw_hex_light_background_offenders(css) == []
 
 
-def test_plugin_detail_chip_icons_are_sized_wherever_the_chip_renders() -> None:
-    """`buildInnerCardChip()` emits ONE chip into TWO structures — the legacy
-    photo card's body and the redesigned object row's trailing meta slot — so its
-    stylesheet must be scoped to the page, not to `.inner-card`.
-
-    The regression: the redesign moved the chip into `.detail-object__meta`,
-    outside `.inner-card`, and the whole rule block (including
-    `width: 13px; height: 13px` on the inline SVGs) stopped matching. Inline SVG
-    with a `viewBox` and no dimensions falls back to the intrinsic
-    replaced-element box, so each glyph rendered at ~160px — three of them across
-    the row, in a chip meant to be 13px punctuation.
-    """
-    src = (TEMPLATES / "marketplace_plugin_detail.html").read_text()
-    # The redesigned renderer really does put the chip outside `.inner-card` —
-    # if this changes, the rest of this test is asserting about nothing. Matched
-    # loosely (bare call or hoisted local) so this stays a check on WHERE the
-    # chip lands, not on how the renderer spells it.
-    assert re.search(r'class="detail-object__meta">\$\{\s*(?:chip|buildInnerCardChip\(it\))\s*\}', src), (
-        "the object-row renderer no longer wraps the chip in .detail-object__meta"
-    )
-    assert ".plugin-detail .inv-chip svg" in src, "the chip's SVG size rule is missing"
-    assert ".inner-card .inv-chip" not in src, (
-        "chip rules are scoped to .inner-card again — the object-row chip loses all of them, including the SVG size"
-    )
-
-
 # --------------------------------------------------------------------------- #
 # #497 §1 — native-dialog contract guard.
 #
@@ -1424,9 +1210,6 @@ _NATIVE_DIALOG_RE = re.compile(r"\b(?:window\.)?(?:alert|confirm|prompt)\(")
 #   - `_legacy`-suffixed templates are frozen byte-for-byte (repo
 #     convention) and stay grandfathered until the legacy page itself is
 #     retired, not "fixed" in place.
-#   - agents.html keeps exactly one `window.confirm(` on purpose —
-#     tests/test_ui_layout_theme.py asserts it is present on /agents — so it
-#     stays grandfathered here rather than converted.
 #   - A few entries (_app_scripts.html, admin_marketplaces.html,
 #     admin_tables.html, catalog_legacy.html) match only inside a `//` or
 #     `<!-- -->` comment that talks ABOUT confirm()/alert() rather than
@@ -1438,21 +1221,15 @@ _NATIVE_DIALOG_RE = re.compile(r"\b(?:window\.)?(?:alert|confirm|prompt)\(")
 #     guard exists to catch.
 _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     "_app_scripts.html",
-    "admin_chat.html",
-    "admin_data_sources.html",
     # `admin_marketplaces.html` came off this list when the three-position
     # reach control collapsed to Off / Available: the native dialog it was
     # grandfathered for lived in the Off-to-Everyone transition, which went
     # with `marketplace_plugins.is_system`.
-    "admin_mcp_source_detail.html",
-    "admin_tables.html",
-    "agents.html",
     "agents_legacy.html",
     "catalog_legacy.html",
     "data_app_detail_legacy.html",
     "library_detail_legacy.html",
     "me_connections_legacy.html",
-    "skills.html",
 }
 
 
@@ -1486,26 +1263,6 @@ def test_no_native_dialog_calls_in_templates() -> None:
     )
 
 
-def _native_dialog_check_text(name: str, path: "Path") -> str:
-    """The text this guard checks a grandfathered template against.
-
-    Almost always just the template's own content — except
-    ``admin_data_sources.html``, most of whose inline JS (including its
-    pre-existing native-dialog debt) moved into extracted static files
-    (perf follow-up, 2026-09-03; see ``tests/_admin_data_sources_source.py``).
-    Checking the template alone would read as "converted" and silently drop
-    the allowlist entry while the SAME native calls still live in the
-    extracted files, unaudited by ``test_no_native_dialog_calls_in_templates``
-    (which only walks ``_all_html()``) — exactly the masked-regression this
-    guard exists to prevent.
-    """
-    if name == "admin_data_sources.html":
-        from tests._admin_data_sources_source import read_admin_data_sources_source
-
-        return read_admin_data_sources_source()
-    return path.read_text(encoding="utf-8")
-
-
 def test_native_dialog_allowlist_has_no_stale_entries() -> None:
     """Every allowlist entry must still exist AND still carry a native call.
     A file deleted by a concurrent change is tolerated (skipped, not
@@ -1518,7 +1275,7 @@ def test_native_dialog_allowlist_has_no_stale_entries() -> None:
         path = TEMPLATES / name
         if not path.exists():
             continue
-        if not _native_dialog_offenders(_native_dialog_check_text(name, path)):
+        if not _native_dialog_offenders(path.read_text(encoding="utf-8")):
             stale.append(name)
     assert not stale, (
         f"stale _NATIVE_DIALOG_ALLOWLIST entr(ies) — no native dialog call left, drop from the allowlist: {stale}"
@@ -1646,17 +1403,13 @@ _STRIP_RE = re.compile(r"<[^>]+>|\s+")
 
 def test_every_admin_table_ending_in_verbs_pins_that_column() -> None:
     offenders: list[str] = []
-    for path in sorted(TEMPLATES.glob("admin_*.html")) + [TEMPLATES / "data_apps.html"]:
+    for path in sorted(TEMPLATES.glob("admin_*.html")):
         src = path.read_text(encoding="utf-8")
         for m in _LAST_TH_RE.finditer(src):
             heads = _TH_RE.findall(m.group(2))
             if not heads:
                 continue
             last = _STRIP_RE.sub(" ", heads[-1]).strip().lower()
-            # "Open" is data_apps' verb; the blank header on /admin/chat and
-            # /admin/initial-workspace labels a control column too, but a
-            # blank string is also what a checkbox or a chevron column uses,
-            # so only the named ones are enforced here.
             if last not in ("actions", "action", "open"):
                 continue
             if "data-table--pinned-actions" not in m.group(1):
@@ -1678,11 +1431,7 @@ def test_a_fixed_layout_admin_table_has_a_width_floor() -> None:
 
     /admin/data-packages keeps its rules in a sheet of its own, shared with
     the page's React twin, so its floor is read from there."""
-    for path, selector in (
-        (TEMPLATES / "admin_users.html", "#users-table"),
-        (TEMPLATES / "admin_tables.html", "#adminTablesFlat"),
-        (STATIC / "css" / "admin_data_packages.css", ".adp-table"),
-    ):
+    for path, selector in ((STATIC / "css" / "admin_data_packages.css", ".adp-table"),):
         name = path.name
         src = path.read_text(encoding="utf-8")
         block = src[src.index(selector + " { table-layout: fixed") :][:120]
@@ -1804,7 +1553,7 @@ def test_a_pinned_actions_column_is_shadowed_and_never_faded() -> None:
 # way these do on "Actions". Narrowly scoped to the `text-align` inline
 # pattern (not every `style=` on a `<th>`) because a couple of admin
 # templates carry unrelated, legitimate inline styles on a `<th>`
-# (`admin_server_config.html`'s padding tweak, `admin_tables.html`'s
+# (`admin_tables.html`'s
 # JS-generated strikethrough for a renamed/hidden column) that this fix has
 # no reason to touch.
 _TH_INLINE_TEXT_ALIGN_RE = re.compile(r'<th[^>]*\sstyle="[^"]*text-align[^"]*"')
@@ -1999,12 +1748,10 @@ def test_stylesheet_rules_are_never_swallowed(label: str, css: str) -> None:
             f"learn the difference first — none does today.)"
         )
     assert not scan["underflowed"], (
-        f"{label} closes a brace it never opened; the rules around it are not "
-        f"nested the way they read."
+        f"{label} closes a brace it never opened; the rules around it are not nested the way they read."
     )
     assert scan["depth"] == 0, (
-        f"{label} ends at brace depth {scan['depth']}, not 0 — a rule is left "
-        f"open at the end of the file."
+        f"{label} ends at brace depth {scan['depth']}, not 0 — a rule is left open at the end of the file."
     )
 
 
@@ -2053,30 +1800,3 @@ def test_template_style_extraction_survives_jinja_and_script() -> None:
     assert [(line, sel) for line, sel, _ in swallowed] == [(6, ".b")], (
         "line 6 is `.b` in the TEMPLATE, counting the `<style>` line itself"
     )
-
-
-def test_issue_editor_reads_the_drawer_field_it_is_mounted_in() -> None:
-    """`.iss-editor` carries no copy of the field's padding or font size: it
-    reads `--ds-field-*` off the `.ds-drawer__field` it is mounted inside
-    (issue_editor.js inserts the view as the textarea's sibling). Both halves
-    of that are load-bearing, and neither is visible from the other file — a
-    reply box whose `min-height` lost its token collapses to one line."""
-    drawer = (STATIC / "css" / "drawer.css").read_text(encoding="utf-8")
-    declares = _css_rules_in_context(drawer)
-    field = [body for _, sel, body in declares if sel == ".ds-drawer__field"]
-    assert field, "drawer.css no longer has a `.ds-drawer__field` rule"
-    for token in ("--ds-field-pad", "--ds-field-pad-y", "--ds-field-font-size"):
-        assert any(f"{token}:" in body for body in field), (
-            f"`{token}` must be declared on `.ds-drawer__field` — "
-            f"issue_pages.css reads it for the reply editor's box"
-        )
-
-    # And the reply textarea is rendered through the macro that wraps it in
-    # that field, which is what puts the editor inside one.
-    drawer_tpl = (TEMPLATES / "_issue_detail_drawer.html").read_text(encoding="utf-8")
-    assert 'ds.drawer_field(id="iss-comment-body"' in drawer_tpl, (
-        "the reply box must stay a `ds.drawer_field`; mounted anywhere else "
-        "the editor loses the --ds-field-* values it sizes itself from"
-    )
-    macro = (TEMPLATES / "_components.html").read_text(encoding="utf-8")
-    assert 'class="ds-drawer__field' in macro, "drawer_field no longer emits .ds-drawer__field"

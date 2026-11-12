@@ -1,0 +1,13 @@
+{
+  "path": "/admin/ontology",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Ontology builder",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
+}

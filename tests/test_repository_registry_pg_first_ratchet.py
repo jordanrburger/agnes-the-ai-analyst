@@ -28,7 +28,6 @@ _FROZEN_DUCKDB_REGISTRY_KEYS: frozenset[str] = frozenset(
     {
         "access_token",
         "agent_artifacts",
-        "agent_memories",
         "agent_schedules",
         "agent_webhooks",
         "agents",
@@ -49,7 +48,6 @@ _FROZEN_DUCKDB_REGISTRY_KEYS: frozenset[str] = frozenset(
         "glossary",
         "idempotency",
         "jobs",
-        "knowledge",
         "knowledge_digests",
         "llm_usage",
         "marketplace_plugins",
@@ -60,7 +58,6 @@ _FROZEN_DUCKDB_REGISTRY_KEYS: frozenset[str] = frozenset(
         "mcp_user_oauth_tokens",
         "memory_domain_suggestions",
         "memory_domains",
-        "memory_mining_consent",
         "metric",
         "news_template",
         "notifications_pending_code",

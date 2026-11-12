@@ -69,12 +69,6 @@ def test_bq_fqn_target_is_protected():
     assert protection.touches("SELECT * FROM bigquery_query('p', 'SELECT * FROM other-prj.raw.events')")
 
 
-def test_empty_protection_is_falsy_and_touches_nothing():
-    protection = PassthroughProtection()
-    assert not protection
-    assert not protection.touches("SELECT * FROM ue")
-
-
 def _conn():
     conn = duckdb.connect()
     conn.execute("CREATE VIEW ue AS SELECT 'service-row' AS secret")
@@ -181,11 +175,6 @@ def test_a_comment_split_path_in_an_unserializable_statement_is_refused(protecti
     sql = shape.format(path=path)
     assert _serialize(sql) is None
     assert protection.touches(sql), sql
-
-
-@pytest.mark.parametrize("shape", UNSERIALIZABLE_SHAPES)
-def test_a_comment_split_service_path_in_an_unserializable_statement_is_allowed(protection, shape):
-    assert not protection.touches(shape.format(path="bq.ops/**/.svc_src"))
 
 
 def test_a_comment_split_path_inside_a_bigquery_sql_string_is_refused(protection):

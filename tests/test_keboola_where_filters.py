@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 
 import pytest
 
+from connectors.keboola.where_filters import SUPPORTED_PLACEHOLDERS
+
 
 NOW = datetime(2026, 5, 7, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -15,39 +17,6 @@ def test_resolve_today():
     filters = [{"column": "date", "operator": "ge", "values": ["{{today}}"]}]
     out = resolve_placeholders(filters, NOW)
     assert out == [{"column": "date", "operator": "ge", "values": ["2026-05-07"]}]
-
-
-def test_resolve_last_week():
-    from connectors.keboola.where_filters import resolve_placeholders
-    out = resolve_placeholders(
-        [{"column": "date", "operator": "ge", "values": ["{{last_week}}"]}], NOW
-    )
-    assert out[0]["values"] == ["2026-04-30"]
-
-
-def test_resolve_last_month():
-    from connectors.keboola.where_filters import resolve_placeholders
-    out = resolve_placeholders(
-        [{"column": "date", "operator": "ge", "values": ["{{last_month}}"]}], NOW
-    )
-    assert out[0]["values"] == ["2026-04-07"]
-
-
-def test_resolve_last_3_months():
-    from connectors.keboola.where_filters import resolve_placeholders
-    out = resolve_placeholders(
-        [{"column": "date", "operator": "ge", "values": ["{{last_3_months}}"]}], NOW
-    )
-    assert out[0]["values"] == ["2026-02-06"]
-
-
-def test_resolve_start_of_3_months_ago():
-    """First day of the calendar month 3 months prior. NOW=2026-05-07 → 2026-02-01."""
-    from connectors.keboola.where_filters import resolve_placeholders
-    out = resolve_placeholders(
-        [{"column": "date", "operator": "ge", "values": ["{{start_of_3_months_ago}}"]}], NOW
-    )
-    assert out[0]["values"] == ["2026-02-01"]
 
 
 def test_literal_values_pass_through_unchanged():
@@ -72,14 +41,24 @@ def test_unknown_placeholder_raises():
         resolve_placeholders(filters, NOW)
 
 
-def test_supported_placeholders_complete():
-    """The advertised set must match what `_placeholder_value` handles."""
-    from connectors.keboola.where_filters import SUPPORTED_PLACEHOLDERS
-    assert SUPPORTED_PLACEHOLDERS == frozenset({
-        "{{today}}", "{{last_week}}", "{{last_month}}", "{{last_2_months}}",
-        "{{last_3_months}}", "{{last_6_months}}", "{{last_year}}",
-        "{{last_2_years}}", "{{start_of_3_months_ago}}",
-    })
+_RESOLVED_AT_NOW = {
+    "{{today}}": "2026-05-07",
+    "{{last_week}}": "2026-04-30",
+    "{{last_month}}": "2026-04-07",
+    "{{last_2_months}}": "2026-03-08",
+    "{{last_3_months}}": "2026-02-06",
+    "{{last_6_months}}": "2025-11-08",
+    "{{last_year}}": "2025-05-07",
+    "{{last_2_years}}": "2024-05-07",
+    "{{start_of_3_months_ago}}": "2026-02-01",
+}
+
+
+@pytest.mark.parametrize("token", sorted(SUPPORTED_PLACEHOLDERS), ids=lambda t: t.strip("{}"))
+def test_every_supported_placeholder_resolves_to_its_date(token):
+    from connectors.keboola.where_filters import resolve_placeholders
+    out = resolve_placeholders([{"column": "date", "operator": "ge", "values": [token]}], NOW)
+    assert out[0]["values"] == [_RESOLVED_AT_NOW[token]]
 
 
 def test_resolve_year_month_boundary():
@@ -114,34 +93,20 @@ def test_parse_empty_returns_empty_list():
     assert parse_filters([]) == []
 
 
-def test_parse_invalid_json_raises():
+@pytest.mark.parametrize(
+    ("raw", "match"),
+    [
+        pytest.param("not-json", "JSON", id="invalid_json"),
+        pytest.param('{"column": "x"}', "array", id="not_an_array"),
+        pytest.param('[{"operator": "eq", "values": ["x"]}]', "column", id="missing_column"),
+        pytest.param('[{"column": "x", "operator": "like", "values": ["%foo"]}]', "operator", id="invalid_operator"),
+        pytest.param('[{"column": "x", "operator": "eq", "values": []}]', "values", id="empty_values"),
+    ],
+)
+def test_parse_rejects_a_malformed_payload(raw, match):
     from connectors.keboola.where_filters import parse_filters, InvalidFilterError
-    with pytest.raises(InvalidFilterError, match="JSON"):
-        parse_filters("not-json")
-
-
-def test_parse_not_an_array_raises():
-    from connectors.keboola.where_filters import parse_filters, InvalidFilterError
-    with pytest.raises(InvalidFilterError, match="array"):
-        parse_filters('{"column": "x"}')
-
-
-def test_parse_missing_column_raises():
-    from connectors.keboola.where_filters import parse_filters, InvalidFilterError
-    with pytest.raises(InvalidFilterError, match="column"):
-        parse_filters('[{"operator": "eq", "values": ["x"]}]')
-
-
-def test_parse_invalid_operator_raises():
-    from connectors.keboola.where_filters import parse_filters, InvalidFilterError
-    with pytest.raises(InvalidFilterError, match="operator"):
-        parse_filters('[{"column": "x", "operator": "like", "values": ["%foo"]}]')
-
-
-def test_parse_empty_values_raises():
-    from connectors.keboola.where_filters import parse_filters, InvalidFilterError
-    with pytest.raises(InvalidFilterError, match="values"):
-        parse_filters('[{"column": "x", "operator": "eq", "values": []}]')
+    with pytest.raises(InvalidFilterError, match=match):
+        parse_filters(raw)
 
 
 def test_parse_non_string_value_coerced_to_string():

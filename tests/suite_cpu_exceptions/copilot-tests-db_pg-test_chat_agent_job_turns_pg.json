@@ -1,0 +1,4 @@
+{
+  "file": "tests/db_pg/test_chat_agent_job_turns_pg.py",
+  "exception": "security"
+}

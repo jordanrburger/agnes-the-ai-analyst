@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.process_env import restore_env_after_test
+
 # ---------------------------------------------------------------------------
 # Helpers: local bare repo as a fake "remote"
 # ---------------------------------------------------------------------------
@@ -260,15 +262,97 @@ def test_sync_one_failure_redacts_token(clean_env, tmp_path, monkeypatch):
         conn.close()
 
 
+@pytest.fixture
+def rejecting_remote():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Reject(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="git"')
+            self.end_headers()
+
+        do_POST = do_GET
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Reject)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}/private.git"
+    server.shutdown()
+
+
+def test_sync_one_names_the_rejected_token(clean_env, tmp_path, monkeypatch, rejecting_remote):
+    from src.db import get_system_db
+    from src.marketplace import MarketplaceCredentialRejected, sync_one
+    from src.repositories.marketplace_registry import MarketplaceRegistryRepository
+
+    token = "ghp_rejected_secret_0987654321"
+    monkeypatch.setenv("AGNES_MARKETPLACE_REJECTED_TOKEN", token)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "no-global-config"))
+
+    conn = get_system_db()
+    try:
+        MarketplaceRegistryRepository(conn).register(
+            id="rejected",
+            name="Rejected",
+            url=rejecting_remote,
+            token_env="AGNES_MARKETPLACE_REJECTED_TOKEN",
+        )
+    finally:
+        conn.close()
+
+    with pytest.raises(MarketplaceCredentialRejected) as ei:
+        sync_one("rejected")
+
+    message = str(ei.value)
+    assert message.startswith("credential rejected: check the marketplace token (")
+    assert "expiry not recorded" in message
+    assert token not in message
+
+    conn = get_system_db()
+    try:
+        row = MarketplaceRegistryRepository(conn).get("rejected")
+        assert row["last_error"].startswith("credential rejected:")
+        assert token not in row["last_error"]
+    finally:
+        conn.close()
+
+
+def test_token_expiry_states():
+    from datetime import datetime, timedelta
+
+    from src.marketplace import TOKEN_EXPIRY_WARNING_DAYS, describe_token, token_expiry, token_warning
+
+    now = datetime(2026, 10, 11, 12, 0, tzinfo=UTC)
+    assert token_expiry({"token_expires_at": None}, now) == {"expires_at": None, "days_left": None, "status": None}
+
+    far = now + timedelta(days=TOKEN_EXPIRY_WARNING_DAYS + 30)
+    assert token_expiry({"token_expires_at": far}, now)["status"] == "ok"
+    assert token_warning({"token_expires_at": far.isoformat()}, now) is None
+
+    soon = now + timedelta(days=TOKEN_EXPIRY_WARNING_DAYS, hours=-1)
+    state = token_expiry({"token_expires_at": soon.isoformat()}, now)
+    assert state["status"] == "expiring"
+    assert state["days_left"] == TOKEN_EXPIRY_WARNING_DAYS - 1
+
+    gone = now - timedelta(hours=1)
+    assert token_expiry({"token_expires_at": gone}, now)["status"] == "expired"
+    assert "expired on" in token_warning({"token_expires_at": gone}, now)
+
+    row = {"id": "m", "token_env": "AGNES_MARKETPLACE_M_TOKEN", "token_expires_at": gone}
+    assert describe_token(row, {"set_by": "ops@example.com", "set_at": "2026-09-01T00:00:00+00:00"}) == (
+        "set by ops@example.com on 2026-09-01, expired on 2026-10-11"
+    )
+    assert describe_token({"id": "m", "token_env": None}) == "no token is set for this marketplace"
+
+
 # ---------------------------------------------------------------------------
 # sync_marketplaces — collects errors per entry, empty registry = no-op
 # ---------------------------------------------------------------------------
-
-
-def test_sync_marketplaces_empty(clean_env):
-    from src.marketplace import sync_marketplaces
-
-    assert sync_marketplaces() == {"synced": [], "errors": []}
 
 
 def test_sync_marketplaces_mixed(clean_env, fake_remote, monkeypatch):
@@ -846,7 +930,8 @@ def test_is_valid_slug():
 # ---------------------------------------------------------------------------
 
 
-def test_api_create_with_token_persists_to_overlay(seeded_app, fake_remote):
+def test_api_create_with_token_persists_to_overlay(seeded_app, fake_remote, monkeypatch):
+    restore_env_after_test(monkeypatch, "AGNES_MARKETPLACE_HELLO_TOKEN")
     client = seeded_app["client"]
     token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
     data_dir = Path(seeded_app["env"]["data_dir"])
@@ -1462,9 +1547,21 @@ def test_api_sync_endpoint(seeded_app, fake_remote):
     assert isinstance(body["plugin_count"], int)
 
 
-def test_api_sync_bad_input_returns_400(seeded_app, monkeypatch):
-    """A ValueError from sync_one is bad-input-shaped and should be a 400,
-    not the generic 500 RuntimeError gets."""
+@pytest.mark.parametrize(
+    ("error", "status", "shown", "hidden"),
+    [
+        (ValueError("bad config value"), 400, "bad config value", "/data/"),
+        (
+            RuntimeError("git clone failed: could not create work tree dir '/data/marketplaces/bad-input-row'"),
+            502,
+            "https://example.invalid/repo.git",
+            "/data/",
+        ),
+    ],
+)
+def test_api_sync_failure_status(seeded_app, monkeypatch, error, status, shown, hidden):
+    """A ValueError from sync_one is bad-input-shaped (400); a git failure is a
+    502 that names the repository and never echoes the server's own paths."""
     client = seeded_app["client"]
     token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
 
@@ -1481,14 +1578,16 @@ def test_api_sync_bad_input_returns_400(seeded_app, monkeypatch):
 
     import app.api.marketplaces as marketplaces_mod
 
-    def _raise_value_error(marketplace_id):
-        raise ValueError("bad config value")
+    def _raise(marketplace_id):
+        raise error
 
-    monkeypatch.setattr(marketplaces_mod, "sync_one", _raise_value_error)
+    monkeypatch.setattr(marketplaces_mod, "sync_one", _raise)
 
     r = client.post("/api/marketplaces/bad-input-row/sync", headers=token_headers)
-    assert r.status_code == 400, r.text
-    assert "bad config value" in r.json()["detail"]
+    assert r.status_code == status, r.text
+    detail = r.json()["detail"]
+    assert shown in detail
+    assert hidden not in detail
 
 
 def test_api_sync_nonexistent_returns_404(seeded_app):
@@ -1689,27 +1788,6 @@ class TestReadPluginsRemoteStringSource:
         assert names == ["url-plug", "scp-plug"]
         # Kept, so nothing is warned about — and certainly not as "unsafe".
         assert [r.getMessage() for r in caplog.records] == []
-
-    def test_escaping_path_is_still_dropped_with_an_accurate_reason(self, clean_env, caplog):
-        from src.marketplace import read_plugins
-
-        self._write_manifest(
-            [
-                {"name": "evil", "source": "../../etc"},
-                {"name": "evil2", "source": "/etc"},
-                {"name": "ok", "source": "./"},
-            ]
-        )
-        with caplog.at_level(logging.WARNING):
-            assert [p["name"] for p in read_plugins("shapemkt")] == ["ok"]
-        msg = " ".join(r.getMessage() for r in caplog.records)
-        assert "escapes the marketplace clone" in msg
-
-    def test_dict_source_survives_ingest(self, clean_env):
-        from src.marketplace import read_plugins
-
-        self._write_manifest([{"name": "ext", "source": {"source": "github", "repo": "acme/ext"}}])
-        assert [p["name"] for p in read_plugins("shapemkt")] == ["ext"]
 
 
 class TestExternalPluginSourceClassifier:

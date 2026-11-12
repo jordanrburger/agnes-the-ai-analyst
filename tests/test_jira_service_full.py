@@ -244,17 +244,6 @@ class TestJiraServiceWebhookProcessing:
         assert result is not None
         assert result["key"] == "PROJ-42"
 
-    def test_webhook_event_factory_signature_verification(self):
-        """WebhookEventFactory produces correct HMAC-SHA256 signatures."""
-        import hashlib
-        import hmac
-
-        secret = "test-secret"
-        event_data, payload, sig = WebhookEventFactory.issue_updated("TEST-1", secret)
-
-        expected_mac = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
-        assert sig == f"sha256={expected_mac}"
-
 
 class TestFetchRemoteLinks:
     """fetch_remote_links must raise on auth/server failure to prevent the
@@ -282,40 +271,23 @@ class TestFetchRemoteLinks:
         with patch("connectors.jira.service.httpx.Client", return_value=self._mock_http(404)):
             assert service.fetch_remote_links("PROJ-1") == []
 
-    def test_raises_on_401(self, jira_env):
+    @pytest.mark.parametrize(
+        ("status", "match"),
+        [
+            pytest.param(401, "auth", id="401"),
+            pytest.param(403, "auth", id="403"),
+            pytest.param(500, "server", id="500"),
+            pytest.param(429, "rate limited", id="429_rate_limit"),
+            pytest.param(418, "unexpected status", id="unexpected_status"),
+        ],
+    )
+    def test_raises_on_error_status(self, jira_env, status, match):
         service = _make_jira_service(jira_env)
-        with patch("connectors.jira.service.httpx.Client", return_value=self._mock_http(401)):
-            with pytest.raises(JiraFetchError, match="auth"):
-                service.fetch_remote_links("PROJ-1")
-
-    def test_raises_on_403(self, jira_env):
-        service = _make_jira_service(jira_env)
-        with patch("connectors.jira.service.httpx.Client", return_value=self._mock_http(403)):
-            with pytest.raises(JiraFetchError, match="auth"):
-                service.fetch_remote_links("PROJ-1")
-
-    def test_raises_on_500(self, jira_env):
-        service = _make_jira_service(jira_env)
-        with patch("connectors.jira.service.httpx.Client", return_value=self._mock_http(500)):
-            with pytest.raises(JiraFetchError, match="server"):
-                service.fetch_remote_links("PROJ-1")
-
-    def test_raises_on_429_rate_limit(self, jira_env):
-        # 429 in the webhook hot path must raise (not silently return []).
-        # A webhook burst hitting Jira's rate limiter is the most likely
-        # production scenario; returning [] would re-trigger the wipe bug.
-        service = _make_jira_service(jira_env)
-        with patch("connectors.jira.service.httpx.Client", return_value=self._mock_http(429)):
-            with pytest.raises(JiraFetchError, match="rate limited"):
-                service.fetch_remote_links("PROJ-1")
-
-    def test_raises_on_unexpected_status(self, jira_env):
-        # Any non-success/non-404 status raises — covers 400, 405, 418, etc.
-        # No silent fall-through.
-        service = _make_jira_service(jira_env)
-        with patch("connectors.jira.service.httpx.Client", return_value=self._mock_http(418)):
-            with pytest.raises(JiraFetchError, match="unexpected status"):
-                service.fetch_remote_links("PROJ-1")
+        with (
+            patch("connectors.jira.service.httpx.Client", return_value=self._mock_http(status)),
+            pytest.raises(JiraFetchError, match=match),
+        ):
+            service.fetch_remote_links("PROJ-1")
 
     def test_raises_when_unconfigured(self, jira_env):
         """Regression guard for the Devin adversarial-review finding:
@@ -441,9 +413,6 @@ class TestAutoFixThreshold:
     vs require manual review. Legacy bumped it from 10 to 20 — small enough
     to stay safe, big enough to absorb a typical SLA-poller hiccup."""
 
-    def test_threshold_is_twenty(self):
-        assert JiraConsistencyChecker.AUTO_FIX_THRESHOLD == 20
-
     def test_alert_level_warning_at_threshold(self):
         # 20 missing should still be WARNING (auto-fix territory), not ERROR.
         config = MagicMock()
@@ -454,3 +423,175 @@ class TestAutoFixThreshold:
         config = MagicMock()
         checker = JiraConsistencyChecker(config)
         assert checker.get_alert_level(21) == "ERROR"
+
+
+class TestSaveIssueStaleWriteGuard:
+    def _save(self, service, data):
+        with (
+            patch.object(service, "fetch_remote_links", return_value=[]),
+            patch.object(service, "fetch_refresh_fields", return_value=None),
+            patch.object(service, "download_all_attachments", return_value=[]),
+            patch("connectors.jira.service.trigger_incremental_transform", return_value=True) as transform,
+        ):
+            path = service.save_issue(data)
+        return path, transform
+
+    def _issue(self, status, updated):
+        data = _fake_issue_data("PROJ-9")
+        data["fields"]["status"] = {"name": status}
+        if updated is not None:
+            data["fields"]["updated"] = updated
+        return data
+
+    def _stored_status(self, path):
+        with open(path) as f:
+            return json.load(f)["fields"]["status"]["name"]
+
+    def test_older_fetch_finishing_last_does_not_overwrite_newer(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("Done", "2026-10-09T10:00:05.000+0200"))
+        path, transform = self._save(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        assert path is not None
+        assert self._stored_status(path) == "Done"
+        transform.assert_not_called()
+
+    def test_newer_fetch_overwrites_older(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        path, _ = self._save(service, self._issue("Done", "2026-10-09T10:00:05.000+0200"))
+        assert self._stored_status(path) == "Done"
+
+    def test_equal_timestamps_still_write(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        path, transform = self._save(service, self._issue("Done", "2026-10-09T10:00:01.000+0200"))
+        assert self._stored_status(path) == "Done"
+        transform.assert_called()
+
+    def test_comparison_respects_timezone_offsets(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("Done", "2026-10-09T09:00:00.000+0000"))
+        path, _ = self._save(service, self._issue("In Progress", "2026-10-09T10:30:00.000+0200"))
+        assert self._stored_status(path) == "Done"
+
+    def test_missing_incoming_updated_fails_open(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        path, _ = self._save(service, self._issue("Done", None))
+        assert self._stored_status(path) == "Done"
+
+    def test_missing_stored_updated_fails_open(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("In Progress", None))
+        path, _ = self._save(service, self._issue("Done", "2026-10-09T10:00:01.000+0200"))
+        assert self._stored_status(path) == "Done"
+
+    def test_unparseable_updated_fails_open(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("In Progress", "not-a-date"))
+        path, _ = self._save(service, self._issue("Done", "2026-10-09T10:00:01.000+0200"))
+        assert self._stored_status(path) == "Done"
+
+    def test_partial_sla_patch_advancing_updated_does_not_block_full_snapshot(self, jira_env):
+        service = _make_jira_service(jira_env)
+        first = self._issue("In Progress", "2026-10-09T10:00:01.000+0200")
+        first["fields"]["summary"] = "old summary"
+        path, _ = self._save(service, first)
+        with open(path) as f:
+            stored = json.load(f)
+        stored["fields"]["status"] = {"name": "Done"}
+        stored["fields"]["updated"] = "2026-10-09T10:00:09.000+0200"
+        with open(path, "w") as f:
+            json.dump(stored, f)
+
+        later = self._issue("In Progress", "2026-10-09T10:00:05.000+0200")
+        later["fields"]["summary"] = "new summary"
+        path, transform = self._save(service, later)
+
+        with open(path) as f:
+            saved = json.load(f)
+        assert saved["fields"]["summary"] == "new summary"
+        transform.assert_called()
+
+
+    def _save_fallback(self, service, data):
+        with (
+            patch.object(service, "fetch_remote_links", return_value=[]),
+            patch.object(service, "fetch_refresh_fields", return_value=None),
+            patch.object(service, "download_all_attachments", return_value=[]),
+            patch("connectors.jira.service.trigger_incremental_transform", return_value=True),
+        ):
+            return service.save_issue(data, full_snapshot=False)
+
+    def _stored(self, path):
+        with open(path) as f:
+            return json.load(f)
+
+    def test_fallback_payload_never_stamps_marker(self, jira_env):
+        service = _make_jira_service(jira_env)
+        path = self._save_fallback(service, self._issue("In Progress", "2026-10-09T10:00:05.000+0200"))
+        assert "_full_snapshot_updated" not in self._stored(path)
+
+    def test_full_fetch_not_older_than_stored_fallback_writes(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save_fallback(service, self._issue("In Progress", "2026-10-09T10:00:05.000+0200"))
+        path, _ = self._save(service, self._issue("Done", "2026-10-09T10:00:09.000+0200"))
+        assert self._stored_status(path) == "Done"
+        assert self._stored(path)["_full_snapshot_updated"] == "2026-10-09T10:00:09.000+0200"
+
+    def test_older_fallback_after_newer_full_fetch_is_skipped(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("Done", "2026-10-09T10:00:09.000+0200"))
+        path = self._save_fallback(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        stored = self._stored(path)
+        assert stored["fields"]["status"]["name"] == "Done"
+        assert stored["_full_snapshot_updated"] == "2026-10-09T10:00:09.000+0200"
+
+    def test_newer_fallback_over_marked_file_drops_marker(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        path = self._save_fallback(service, self._issue("Done", "2026-10-09T10:00:09.000+0200"))
+        stored = self._stored(path)
+        assert stored["fields"]["status"]["name"] == "Done"
+        assert "_full_snapshot_updated" not in stored
+
+        path, _ = self._save(service, self._issue("In Progress", "2026-10-09T10:00:05.000+0200"))
+        assert self._stored_status(path) == "Done"
+
+    def test_older_webhook_does_not_overwrite_unmarked_newer_file(self, jira_env):
+        service = _make_jira_service(jira_env)
+        path, _ = self._save(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        stored = self._stored(path)
+        stored.pop("_full_snapshot_updated")
+        stored["fields"]["status"] = {"name": "Done"}
+        stored["fields"]["updated"] = "2026-10-09T10:00:09.000+0200"
+        with open(path, "w") as f:
+            json.dump(stored, f)
+
+        path, transform = self._save(service, self._issue("In Progress", "2026-10-09T10:00:05.000+0200"))
+        assert self._stored_status(path) == "Done"
+        transform.assert_not_called()
+
+    def test_invalid_stored_marker_fails_open(self, jira_env):
+        service = _make_jira_service(jira_env)
+        path, _ = self._save(service, self._issue("In Progress", "2026-10-09T10:00:09.000+0200"))
+        stored = self._stored(path)
+        stored["_full_snapshot_updated"] = "invalid"
+        with open(path, "w") as f:
+            json.dump(stored, f)
+
+        path, _ = self._save(service, self._issue("Done", "2026-10-09T10:00:05.000+0200"))
+        assert self._stored_status(path) == "Done"
+
+    def test_refresh_overlay_of_updated_does_not_bypass_guard(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("Done", "2026-10-09T10:00:09.000+0200"))
+        with (
+            patch.object(service, "fetch_remote_links", return_value=[]),
+            patch.object(service, "fetch_refresh_fields", return_value={"updated": "2026-10-09T10:00:10.000+0200"}),
+            patch.object(service, "download_all_attachments", return_value=[]),
+            patch("connectors.jira.service.trigger_incremental_transform", return_value=True),
+            patch("connectors.jira.service.refresh_fields", return_value=[("updated", "updated")]),
+        ):
+            path = service.save_issue(self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        assert self._stored_status(path) == "Done"

@@ -26,11 +26,12 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _MUTES = "/api/admin/semantic-layer/mutes"
+
+
+PG_ONLY = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 
 
 def _auth(token: str) -> dict:
@@ -42,17 +43,10 @@ def _iso(delta: timedelta) -> str:
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.semantic_health_mutes_pg import SemanticHealthMutesPgRepository
 
-    return SemanticHealthMutesPgRepository(pg_engine)
+    return SemanticHealthMutesPgRepository(pg_engine_at_head)
 
 
 class TestTheScopeGrammar:
@@ -171,6 +165,7 @@ class TestTheRepository:
         assert repo.get("shm_nope") is None
 
 
+@PG_ONLY
 class TestTheEndpointsOnPostgres:
     def _mute(self, client, admin, **body):
         return client.post(_MUTES, json=body, headers=admin)
@@ -377,6 +372,7 @@ class TestTheEndpointsOnPostgres:
         assert client.delete(f"{_MUTES}/shm_x", headers=analyst).status_code == 403
 
 
+@PG_ONLY
 class TestTheCli:
     """`agnes admin semantic mute|unmute|mutes` — the same three verbs the API
     and the MCP tools carry, so an admin working from a terminal is not the one

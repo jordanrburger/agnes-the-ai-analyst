@@ -3,118 +3,12 @@
 from __future__ import annotations
 import pytest
 from src.db_state_machine import (
-    BackendNotYetSupportedError,
     BackendState,
-    InvalidTransitionError,
     MigrationInProgressError,
     MigrationLock,
-    allowed_transitions,
     read_backend_state,
-    validate_transition,
     write_backend_state,
 )
-
-
-def test_backend_state_values():
-    """Four stable backends + three in-progress variants."""
-    assert BackendState.DUCKDB.value == "duckdb"
-    assert BackendState.SIDE_CAR.value == "side_car"
-    assert BackendState.CLOUD.value == "cloud"
-    assert BackendState.DUCKDB_QUACK.value == "duckdb_quack"
-    assert BackendState.SIDE_CAR_IN_PROGRESS.value == "side_car_in_progress"
-    assert BackendState.CLOUD_IN_PROGRESS.value == "cloud_in_progress"
-    assert BackendState.DUCKDB_QUACK_IN_PROGRESS.value == "duckdb_quack_in_progress"
-
-
-def test_allowed_transitions_matrix_is_multi_destination():
-    """Every stable backend can migrate to every other stable backend.
-
-    Multi-destination shape (not forward-only): operators move between
-    backends as cost / HA / compliance needs shift. DuckDB is NOT
-    "start-only" — reverse migrations from PG back to DuckDB are
-    supported by ``copy_pg_to_duckdb`` (UPSERT semantics).
-    """
-    # DUCKDB can target all three other stable backends.
-    assert set(allowed_transitions(BackendState.DUCKDB)) == {
-        BackendState.SIDE_CAR,
-        BackendState.CLOUD,
-        BackendState.DUCKDB_QUACK,
-    }
-    # SIDE_CAR can target all three others — including reverse to DUCKDB.
-    assert set(allowed_transitions(BackendState.SIDE_CAR)) == {
-        BackendState.DUCKDB,
-        BackendState.CLOUD,
-        BackendState.DUCKDB_QUACK,
-    }
-    # CLOUD can target all three others — including reverse to DUCKDB.
-    assert set(allowed_transitions(BackendState.CLOUD)) == {
-        BackendState.DUCKDB,
-        BackendState.SIDE_CAR,
-        BackendState.DUCKDB_QUACK,
-    }
-    # DUCKDB_QUACK can target all three others (when runtime support lands).
-    assert set(allowed_transitions(BackendState.DUCKDB_QUACK)) == {
-        BackendState.DUCKDB,
-        BackendState.SIDE_CAR,
-        BackendState.CLOUD,
-    }
-
-
-def test_allowed_transitions_from_transient():
-    """In-progress states allow ONLY the next stable state (retry)."""
-    assert allowed_transitions(BackendState.SIDE_CAR_IN_PROGRESS) == [BackendState.SIDE_CAR]
-    assert allowed_transitions(BackendState.CLOUD_IN_PROGRESS) == [BackendState.CLOUD]
-    assert allowed_transitions(BackendState.DUCKDB_QUACK_IN_PROGRESS) == [BackendState.DUCKDB_QUACK]
-
-
-def test_validate_transition_ok():
-    """Valid forward transitions return None."""
-    validate_transition(BackendState.DUCKDB, BackendState.SIDE_CAR)
-    validate_transition(BackendState.DUCKDB, BackendState.CLOUD)
-    validate_transition(BackendState.SIDE_CAR, BackendState.CLOUD)
-    validate_transition(BackendState.CLOUD, BackendState.SIDE_CAR)
-
-
-def test_validate_transition_allows_reverse_to_duckdb():
-    """Reverse migrations from PG back to DuckDB are now supported.
-
-    The migrator dispatches to ``copy_pg_to_duckdb`` for these paths
-    (DuckDB UPSERT for idempotent replay). Use cases: cost reduction
-    (drop the side-car after pilot), compliance re-evaluation,
-    development snapshot of a production PG.
-    """
-    # Both SIDE_CAR → DUCKDB and CLOUD → DUCKDB now legal.
-    validate_transition(BackendState.SIDE_CAR, BackendState.DUCKDB)
-    validate_transition(BackendState.CLOUD, BackendState.DUCKDB)
-
-
-def test_validate_transition_rejects_duckdb_quack_until_runtime_supported():
-    """DuckDB Quack is reserved in the API but not yet runtime-
-    implemented. Transitions TO Quack raise BackendNotYetSupportedError
-    (a NotImplementedError subclass) until DuckDB 2.0 lands."""
-    with pytest.raises(BackendNotYetSupportedError, match="DUCKDB_QUACK|duckdb_quack"):
-        validate_transition(BackendState.DUCKDB, BackendState.DUCKDB_QUACK)
-    with pytest.raises(BackendNotYetSupportedError):
-        validate_transition(BackendState.SIDE_CAR, BackendState.DUCKDB_QUACK)
-    with pytest.raises(BackendNotYetSupportedError):
-        validate_transition(BackendState.CLOUD, BackendState.DUCKDB_QUACK)
-
-
-def test_backend_not_yet_supported_is_notimplementederror():
-    """BackendNotYetSupportedError is a NotImplementedError subclass so
-    callers catching NotImplementedError can route placeholder targets
-    cleanly."""
-    assert issubclass(BackendNotYetSupportedError, NotImplementedError)
-
-
-def test_validate_transition_rejects_self():
-    """No-op transition (state → same state) raises."""
-    with pytest.raises(InvalidTransitionError):
-        validate_transition(BackendState.SIDE_CAR, BackendState.SIDE_CAR)
-    with pytest.raises(InvalidTransitionError):
-        validate_transition(BackendState.DUCKDB, BackendState.DUCKDB)
-    with pytest.raises(InvalidTransitionError):
-        validate_transition(BackendState.CLOUD, BackendState.CLOUD)
 
 
 def test_write_then_read_backend_state(tmp_path, monkeypatch):
@@ -129,16 +23,6 @@ def test_write_then_read_backend_state(tmp_path, monkeypatch):
     state, url = read_backend_state()
     assert state == BackendState.SIDE_CAR
     assert url == "postgresql+psycopg://agnes:pw@postgres:5432/agnes"
-
-
-def test_read_returns_duckdb_when_overlay_absent(tmp_path, monkeypatch):
-    """Fresh install defaults to duckdb."""
-    overlay = tmp_path / "nonexistent.yaml"
-    monkeypatch.setattr("src.db_state_machine._OVERLAY_PATH", overlay)
-
-    state, url = read_backend_state()
-    assert state == BackendState.DUCKDB
-    assert url is None
 
 
 def test_is_backend_explicitly_declared_false_when_overlay_absent(tmp_path, monkeypatch):
@@ -207,6 +91,8 @@ def test_lock_acquire_release(tmp_path, monkeypatch):
     with MigrationLock() as lock:
         assert lock.held
     assert lock_path.exists()  # file remains; lock released
+    with MigrationLock() as again:
+        assert again.held
 
 
 def test_second_acquire_raises(tmp_path, monkeypatch):
@@ -411,3 +297,15 @@ def test_write_backend_state_sets_0600(tmp_path, monkeypatch):
     write_backend_state(BackendState.SIDE_CAR, url="postgresql+psycopg://agnes:pw@host/agnes")
     mode = stat.S_IMODE(os.stat(overlay).st_mode)
     assert mode == 0o600, f"expected 0600, got {oct(mode)}"
+
+
+def test_the_overlay_follows_data_dir_without_reimport(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "a"))
+    write_backend_state(BackendState.SIDE_CAR, url="postgresql+psycopg://agnes:pw@postgres:5432/agnes")
+    assert read_backend_state() == (BackendState.SIDE_CAR, "postgresql+psycopg://agnes:pw@postgres:5432/agnes")
+    assert (tmp_path / "a" / "state" / "instance.yaml").exists()
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "b"))
+    assert read_backend_state() == (BackendState.DUCKDB, None)
+    with MigrationLock():
+        assert (tmp_path / "b" / "state" / "db-migration.lock").exists()

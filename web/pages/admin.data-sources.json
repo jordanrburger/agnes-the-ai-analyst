@@ -1,0 +1,14 @@
+{
+  "path": "/admin/data-sources",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Data",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {}
+}

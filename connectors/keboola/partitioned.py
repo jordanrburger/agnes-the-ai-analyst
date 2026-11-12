@@ -15,7 +15,10 @@ table reads identically to a single-file table.
 
 from __future__ import annotations
 
+import json
 import logging
+import os
+import shutil
 import tempfile
 from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
@@ -26,6 +29,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from connectors.keboola.parquet_io import (
+    mark_timestamp_checked,
+    timestamp_reload_columns,
     apply_schema_to_table,
     convert_date_columns_to_date32,
     _convert_column,
@@ -133,10 +138,6 @@ def merge_partition(
     if pyarrow_schema is not None:
         table = apply_schema_to_table(table, pyarrow_schema)
 
-    # Published atomically (#1359) via `atomic_publish` — per-process temp,
-    # chmod 0644, os.replace. The previous shared (non-per-process) temp name
-    # raced two writers (#1274) and skipped the chmod a restrictive umask
-    # needs (#203); see that module's docstring for the full mechanism.
     with atomic_publish(partition_path) as tmp_path:
         pq.write_table(table, tmp_path, compression="snappy")
 
@@ -251,7 +252,39 @@ def compute_chunk_windows(
 # ───────────────────────────── orchestrator ───────────────────────────────────
 
 
-def extract_partitioned(
+PRECISION_NOTICE_FILE = "precision_notice.json"
+
+
+def write_precision_notice(output_dir: Path, columns: List[str]) -> None:
+    path = Path(output_dir) / PRECISION_NOTICE_FILE
+    if not columns:
+        path.unlink(missing_ok=True)
+        return
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({"columns": sorted(columns)}), encoding="utf-8")
+    tmp.replace(path)
+
+
+def read_precision_notice(table_dir: Path) -> List[str]:
+    try:
+        raw = json.loads((Path(table_dir) / PRECISION_NOTICE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    columns = raw.get("columns") if isinstance(raw, dict) else None
+    return [c for c in columns if isinstance(c, str)] if isinstance(columns, list) else []
+
+
+TIMESTAMP_MARKER_FILE = ".timestamp_checked"
+RELOAD_PENDING_FILE = ".reload_pending"
+
+
+def extract_partitioned(*args, **kwargs):
+    result = _extract_partitioned(*args, **kwargs)
+    mark_timestamp_checked(Path(kwargs["output_dir"]) / TIMESTAMP_MARKER_FILE)
+    return result
+
+
+def _extract_partitioned(
     *,
     table_config: Dict[str, Any],
     output_dir: Path,
@@ -309,7 +342,18 @@ def extract_partitioned(
     client = KeboolaClient(token=keboola_token, url=keboola_url)
 
     try:
-        pyarrow_schema = client.get_pyarrow_schema(table_id)
+        decimal_columns = client.numeric_columns(table_id)
+    except Exception:
+        decimal_columns = None
+    if decimal_columns:
+        logger.warning(
+            "Keboola table %s is partitioned: numeric column(s) %s keep floating-point storage (issue 5723)",
+            table_id,
+            decimal_columns,
+        )
+
+    try:
+        pyarrow_schema = client.get_pyarrow_schema(table_id, exact=False)
     except Exception as e:
         logger.warning("Schema unavailable for %s: %s", table_id, e)
         pyarrow_schema = None
@@ -322,8 +366,37 @@ def extract_partitioned(
     except Exception:
         date_columns = []
 
+    pending = output_dir / RELOAD_PENDING_FILE
+    if last_sync is not None and pyarrow_schema is not None:
+        stale = timestamp_reload_columns(
+            output_dir / TIMESTAMP_MARKER_FILE, sorted(output_dir.glob("*.parquet")), pyarrow_schema
+        )
+        if stale or pending.exists():
+            logger.info(
+                "partitioned: %s has timestamp column(s) %s without values; reloading the whole history",
+                table_id,
+                stale,
+            )
+            result = _reload_history_into_staging(
+                client=client,
+                table_id=table_id,
+                output_dir=output_dir,
+                partition_by=partition_by,
+                granularity=granularity,
+                primary_key=primary_key,
+                dtypes=dtypes,
+                date_columns=date_columns,
+                pyarrow_schema=pyarrow_schema,
+                chunk_days=table_config.get("initial_load_chunk_days") or DEFAULT_INITIAL_LOAD_CHUNK_DAYS,
+                max_history_days=table_config.get("max_history_days"),
+                now=now,
+            )
+            if decimal_columns is not None:
+                write_precision_notice(output_dir, decimal_columns)
+            return result
+
     if last_sync is None:
-        return _first_sync_chunked(
+        result = _first_sync_chunked(
             client=client,
             table_id=table_id,
             output_dir=output_dir,
@@ -337,21 +410,43 @@ def extract_partitioned(
             max_history_days=table_config.get("max_history_days"),
             now=now,
         )
-    return _incremental_sync(
-        client=client,
-        table_id=table_id,
-        output_dir=output_dir,
-        partition_by=partition_by,
-        granularity=granularity,
-        primary_key=primary_key,
-        dtypes=dtypes,
-        date_columns=date_columns,
-        pyarrow_schema=pyarrow_schema,
-        last_sync=last_sync,
-        window_days=table_config.get("incremental_window_days"),
-        max_history_days=table_config.get("max_history_days"),
-        now=now,
-    )
+    else:
+        result = _incremental_sync(
+            client=client,
+            table_id=table_id,
+            output_dir=output_dir,
+            partition_by=partition_by,
+            granularity=granularity,
+            primary_key=primary_key,
+            dtypes=dtypes,
+            date_columns=date_columns,
+            pyarrow_schema=pyarrow_schema,
+            last_sync=last_sync,
+            window_days=table_config.get("incremental_window_days"),
+            max_history_days=table_config.get("max_history_days"),
+            now=now,
+        )
+    if decimal_columns is not None:
+        write_precision_notice(output_dir, decimal_columns)
+    return result
+
+
+def _reload_history_into_staging(*, output_dir: Path, **kwargs) -> Dict[str, Any]:
+    staging = output_dir.parent.parent / f".reload-{output_dir.name}"
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True)
+    try:
+        result = _first_sync_chunked(output_dir=staging, stop_on_empty=False, **kwargs)
+        pending = output_dir / RELOAD_PENDING_FILE
+        pending.write_text("1", encoding="utf-8")
+        for path in sorted(staging.glob("*.parquet")):
+            os.replace(path, output_dir / path.name)
+        pending.unlink()
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    result["rows"] = _count_total_rows(output_dir)
+    result["partitions_written"] = len(list(output_dir.glob("*.parquet")))
+    return result
 
 
 def _first_sync_chunked(
@@ -368,6 +463,7 @@ def _first_sync_chunked(
     chunk_days: int,
     max_history_days: Optional[int],
     now: datetime,
+    stop_on_empty: bool = True,
 ) -> Dict[str, Any]:
     windows = compute_chunk_windows(
         now=now,
@@ -393,7 +489,11 @@ def _first_sync_chunked(
             rows_in_chunk = export_info.get("exported_rows", 0)
             if rows_in_chunk == 0:
                 consecutive_empty += 1
-                if max_history_days is None and consecutive_empty >= INITIAL_LOAD_EMPTY_CHUNKS_TO_STOP:
+                if (
+                    stop_on_empty
+                    and max_history_days is None
+                    and consecutive_empty >= INITIAL_LOAD_EMPTY_CHUNKS_TO_STOP
+                ):
                     logger.info(
                         "Initial load: %d consecutive empty chunks, stopping (table_id=%s)",
                         consecutive_empty,

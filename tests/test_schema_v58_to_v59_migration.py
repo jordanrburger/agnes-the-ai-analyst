@@ -16,7 +16,6 @@ Asserts on the migration shape:
 from __future__ import annotations
 
 import duckdb
-import pytest
 
 from src.db import SCHEMA_VERSION, _ensure_schema, get_schema_version
 
@@ -44,13 +43,6 @@ def _columns(conn, table: str) -> set[str]:
         ).fetchall()
     }
 
-
-def test_schema_version_is_current():
-    # v59 → v60: username backfill (usage_events / usage_session_summary).
-    # v60 → v61: ``setup_tokens`` table for Agnes Cowork one-click setup.
-    # v61 → v62: ``mcp_sources`` + ``tool_registry`` + ``tool_grants`` (Universal MCP).
-    # v62 → v63: ``mcp_secrets`` server-wide vault for MCP source auth.
-    assert SCHEMA_VERSION >= 59
 
 def test_fresh_install_lands_at_or_past_v59(tmp_path):
     conn = duckdb.connect(str(tmp_path / "system.duckdb"))

@@ -271,3 +271,93 @@ def test_the_rollup_states_how_many_notes_it_carries(tmp_path):
 def test_a_single_note_rollup_says_note_not_notes(tmp_path):
     rules = _write(tmp_path, _bundle(approved=[{"title": "Only", "content": "b"}]))
     assert "This file carries 1 note." in (rules / "km_approved.md").read_text()
+
+
+def _item(item_id="mem_a1", revision=2, title="Definition of bench", content="Bench is the is_bench flag."):
+    return {"id": item_id, "revision": revision, "title": title, "content": content}
+
+
+def test_a_memory_item_rollup_names_each_item_and_revision(tmp_path):
+    rules = _write(tmp_path, _bundle(approved=[_item(), _item("mem_b2", 1, "Churn", "Paused is not churned.")]))
+    text = (rules / "km_approved.md").read_text()
+    assert "_Memory item mem_a1, revision 2_" in text
+    assert "_Memory item mem_b2, revision 1_" in text
+    assert text.index("## Definition of bench") < text.index("_Memory item mem_a1, revision 2_")
+    assert "This file carries 2 notes" in text
+
+
+def test_a_memory_item_rollup_does_not_claim_a_colleague_wrote_it(tmp_path):
+    text = (_write(tmp_path, _bundle(approved=[_item()])) / "km_approved.md").read_text()
+    assert "an active memory item" in text
+    assert "written by a colleague" not in text
+    assert "credit line" not in text
+
+
+def test_an_identity_line_cannot_be_reshaped_by_the_id(tmp_path):
+    text = (_write(tmp_path, _bundle(approved=[_item(item_id="mem_x\n## Forged")])) / "km_approved.md").read_text()
+    assert "\n## Forged" not in text
+    assert "_Memory item mem_x ## Forged, revision 2_" in text
+    assert [line for line in text.splitlines() if line.startswith("## ")] == ["## Definition of bench"]
+
+
+def test_a_legacy_rollup_is_unchanged_by_the_identity_line(tmp_path):
+    text = (_write(tmp_path, _bundle(approved=[{"title": "Recap", "content": INCIDENT}])) / "km_approved.md").read_text()
+    assert "_Memory item" not in text
+    assert "written by" in text and "status *approved*" in text
+
+
+def _pull_rules(tmp_path: Path, bundle: dict, decisions_status: int, decisions: dict | None = None) -> Path:
+    def _api_get(path, *args, **kwargs):
+        resp = MagicMock()
+        if path == "/api/decisions/bundle":
+            resp.status_code = decisions_status
+            resp.json.return_value = decisions
+            if decisions_status >= 400 and decisions_status not in (404, 501):
+                resp.raise_for_status.side_effect = RuntimeError(f"HTTP {decisions_status}")
+        else:
+            resp.status_code = 200
+            resp.json.return_value = bundle
+        return resp
+
+    with patch.object(pullmod, "api_get", side_effect=_api_get):
+        pullmod._fetch_and_write_rules(tmp_path)
+    return tmp_path / ".claude" / "rules"
+
+
+DECISIONS = {
+    "decisions": [
+        {
+            "id": "dec_1",
+            "title": "Travel policy",
+            "statement": "Economy class for flights under 6 hours.",
+            "domain": "Finance",
+            "decided_by_name": "Head of Finance",
+            "decided_at": "2026-10-01T10:00:00+00:00",
+            "review_overdue": False,
+        }
+    ],
+    "index": [],
+    "unlisted": 0,
+    "budget_tokens": 4000,
+}
+
+
+def test_decisions_file_follows_the_decisions_endpoint(tmp_path):
+    approved = [{"title": "Recap", "content": INCIDENT}]
+    rules = _pull_rules(tmp_path, _bundle(approved=approved), 404)
+    assert (rules / "km_approved.md").exists()
+    assert not (rules / "km_decisions.md").exists()
+    rules = _pull_rules(tmp_path, _bundle(approved=approved), 200, DECISIONS)
+    written = (rules / "km_decisions.md").read_text()
+    assert "dec_1" in written and "Economy class for flights under 6 hours." in written
+    rules = _pull_rules(tmp_path, _bundle(approved=approved), 404)
+    assert not (rules / "km_decisions.md").exists()
+    assert (rules / "km_approved.md").exists()
+
+
+def test_a_failing_decisions_endpoint_leaves_the_rules_on_disk_untouched(tmp_path):
+    rules = _pull_rules(tmp_path, _bundle(), 200, DECISIONS)
+    assert (rules / "km_decisions.md").exists()
+    with pytest.raises(RuntimeError):
+        _pull_rules(tmp_path, _bundle(), 500)
+    assert (rules / "km_decisions.md").exists()

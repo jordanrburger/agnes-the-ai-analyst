@@ -18,9 +18,6 @@ Key responsibilities:
   are listed because their decorator declares HTML, but they render nothing, and each is
   skipped in the manifest for that reason. ``--write`` records the fact as ``redirectOnly``
   so the skip's premise stops being unfalsifiable prose.
-- ``--write``: merge those paths into ``web/gates/pages.json``, keeping each
-  surviving page's tuning (``maxDiffRatio``, ``masks``, ``skip``, ``skipParity``, ``reason``,
-  ``settleMs``, ``waitFor``, ``seed``) and dropping pages that no longer exist.
 - Default mode: report drift and exit 1 so a stale manifest is a visible
   failure, never a silently un-gated page.
 
@@ -28,8 +25,6 @@ Design constraints:
 - Filters on the endpoint's module prefix, not on router tags: the data-apps
   web router and the SPA shell router (``app/web/spa.py``, a later plan) are
   ``app.web.*`` too and must be gated the same way.
-- ``/_legacy/`` mirrors are excluded — they are the *reference* side of the
-  legacy comparison, not pages of their own.
 - A ``DefaultPlaceholder`` wraps ``response_class`` when the route did not set
   one; unwrap via ``.value`` before the ``issubclass`` check.
 - Same env bootstrap as ``scripts/generate_openapi.py`` so the app builds
@@ -40,7 +35,6 @@ from __future__ import annotations
 
 import argparse
 import inspect
-import json
 import os
 import re
 import sys
@@ -52,24 +46,29 @@ sys.path.insert(0, str(REPO_ROOT))
 os.environ.setdefault("TESTING", "1")
 os.environ.setdefault("JWT_SECRET_KEY", "pages-manifest-generation-key-32-chars-min!!")
 
-PAGES_JSON = REPO_ROOT / "web" / "gates" / "pages.json"
-DEFAULT_MAX_DIFF_RATIO = 0.001
 DEFAULT_VIEWPORT = {"width": 1280, "height": 800}
-DEFAULT_GLOBAL_MASKS = ["#toast-stack"]
 WEB_MODULE_PREFIX = "app.web."
-EXCLUDED_PREFIXES = ("/_legacy/",)
+
+
+def _listed_pages(app: Any) -> set[str]:
+    from app.web.spa import SPA_ROUTES, server_path, spa_catch_all
+
+    if not any(getattr(route, "endpoint", None) is spa_catch_all for route in app.routes):
+        return set()
+    return {server_path(route.path) for route in SPA_ROUTES if route.spa}
 
 
 def html_page_paths(app: Any) -> list[str]:
-    """Sorted paths of parameter-free GET routes rendering HTML under ``app.web.*``."""
+    """Sorted paths of parameter-free GET routes rendering HTML under ``app.web.*``, and of the
+    listed pages the shell catch-all serves."""
     from fastapi.responses import HTMLResponse
     from fastapi.routing import APIRoute
 
-    paths: set[str] = set()
+    paths: set[str] = {path for path in _listed_pages(app) if "{" not in path}
     for route in app.routes:
         if not isinstance(route, APIRoute) or "GET" not in route.methods:
             continue
-        if "{" in route.path or route.path.startswith(EXCLUDED_PREFIXES):
+        if "{" in route.path:
             continue
         if not getattr(route.endpoint, "__module__", "").startswith(WEB_MODULE_PREFIX):
             continue
@@ -90,11 +89,11 @@ def html_param_page_paths(app: Any) -> list[str]:
     from fastapi.responses import HTMLResponse
     from fastapi.routing import APIRoute
 
-    paths: set[str] = set()
+    paths: set[str] = {path for path in _listed_pages(app) if "{" in path}
     for route in app.routes:
         if not isinstance(route, APIRoute) or "GET" not in route.methods:
             continue
-        if "{" not in route.path or route.path.startswith(EXCLUDED_PREFIXES):
+        if "{" not in route.path:
             continue
         if not getattr(route.endpoint, "__module__", "").startswith(WEB_MODULE_PREFIX):
             continue
@@ -168,7 +167,7 @@ def undeclared_html_routes(app: Any) -> list[str]:
     for route in app.routes:
         if not isinstance(route, APIRoute) or "GET" not in route.methods:
             continue
-        if "{" in route.path or route.path.startswith(EXCLUDED_PREFIXES):
+        if "{" in route.path:
             continue
         if not getattr(route.endpoint, "__module__", "").startswith(WEB_MODULE_PREFIX):
             continue
@@ -220,7 +219,7 @@ def redirect_only_paths(app: Any) -> list[str]:
 
 
 def _default_entry(path: str) -> dict[str, Any]:
-    return {"path": path, "maxDiffRatio": DEFAULT_MAX_DIFF_RATIO, "masks": []}
+    return {"path": path}
 
 
 def merged_manifest(
@@ -260,7 +259,6 @@ def merged_manifest(
             pages.append(dict(entry))
     return {
         "viewport": current.get("viewport", DEFAULT_VIEWPORT),
-        "globalMasks": current.get("globalMasks", DEFAULT_GLOBAL_MASKS),
         "pages": pages,
     }
 
@@ -315,7 +313,7 @@ def report_undeclared(app: Any) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--write", action="store_true", help="rewrite web/gates/pages.json")
+    parser.add_argument("--write", action="store_true", help="rewrite the gate records in web/pages/*.json")
     args = parser.parse_args(argv)
 
     from app.main import create_app
@@ -324,22 +322,24 @@ def main(argv: list[str] | None = None) -> int:
     paths = html_page_paths(app)
     param_routes = html_param_page_paths(app)
     aliases = redirect_only_paths(app)
-    current = json.loads(PAGES_JSON.read_text(encoding="utf-8")) if PAGES_JSON.exists() else None
+    from app.web import page_registry
+
+    current = page_registry.gate_document(page_registry.PAGES_DIR, page_registry.GATE_CONFIG)
 
     if args.write:
-        PAGES_JSON.parent.mkdir(parents=True, exist_ok=True)
-        PAGES_JSON.write_text(
-            json.dumps(merged_manifest(current, paths, aliases, param_routes), indent=2) + "\n",
-            encoding="utf-8",
+        page_registry.write_gate_document(
+            merged_manifest(current, paths, aliases, param_routes),
+            page_registry.PAGES_DIR,
+            page_registry.GATE_CONFIG,
         )
-        print(f"wrote {len(paths)} pages to {_shown(PAGES_JSON)}")
+        print(f"wrote {len(paths)} pages to {_shown(page_registry.PAGES_DIR)}")
         # An undeclared HTML route is the one page --write cannot fix: it never reaches the
         # manifest, so stopping here would report a count and a clean exit about a page no
         # gate covers — to the author who just added it, at the moment they would act on it.
         return report_undeclared(app)
 
     if current is None:
-        print(f"{_shown(PAGES_JSON)} is missing; run with --write", file=sys.stderr)
+        print(f"{_shown(page_registry.GATE_CONFIG)} is missing; run with --write", file=sys.stderr)
         return 1
     added, removed = drift(current, paths, param_routes)
     if added or removed:
@@ -363,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if report_undeclared(app):
         return 1
-    print(f"{_shown(PAGES_JSON)} is in step ({len(paths)} pages)")
+    print(f"{_shown(page_registry.PAGES_DIR)} is in step ({len(paths)} pages)")
     return 0
 
 

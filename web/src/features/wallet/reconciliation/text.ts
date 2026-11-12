@@ -42,6 +42,8 @@ const SCAN_FAILURE_TEXT: Record<string, string> = {
   provider_capacity_insufficient:
     'the blockchain data provider accepts queries too small for Agnes to catch up',
   provider_unavailable: "the blockchain data provider is not answering Agnes's requests",
+  provider_rate_limited:
+    "the blockchain data provider is limiting Agnes's requests; Agnes retries automatically",
   not_configured: 'no blockchain data provider is configured for this network',
   other: SCAN_FAILURE_OTHER,
 }

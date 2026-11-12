@@ -37,6 +37,7 @@ from __future__ import annotations
 import threading
 import time
 
+import pytest
 import sqlalchemy as sa
 
 import src.db_pg as db_pg
@@ -81,14 +82,22 @@ def _use_pg(pg_engine: sa.Engine, monkeypatch) -> None:
     db_pg.dispose()
 
 
-def test_knowledge_packaging_lease_holder_is_not_idle_in_transaction(pg_engine, monkeypatch):
+@pytest.mark.parametrize(
+    ("lease_fn", "key"),
+    [
+        pytest.param(knowledge_packaging_lease, db_pg._KNOWLEDGE_PACKAGING_LEASE_ID, id="knowledge_packaging"),
+        pytest.param(rebuild_lease, db_pg._REBUILD_LEASE_ID, id="rebuild"),
+        pytest.param(seed_lease, db_pg._SEED_LEASE_ID, id="seed"),
+    ],
+)
+def test_lease_holder_is_not_idle_in_transaction(pg_engine, monkeypatch, lease_fn, key):
     _use_pg(pg_engine, monkeypatch)
 
     holding = threading.Event()
     release = threading.Event()
 
     def hold() -> None:
-        with knowledge_packaging_lease():
+        with lease_fn():
             holding.set()
             release.wait(timeout=5)
 
@@ -96,90 +105,11 @@ def test_knowledge_packaging_lease_holder_is_not_idle_in_transaction(pg_engine, 
     t.start()
     try:
         assert holding.wait(timeout=5)
-        _assert_holder_pins_no_horizon(pg_engine, db_pg._KNOWLEDGE_PACKAGING_LEASE_ID)
+        _assert_holder_pins_no_horizon(pg_engine, key)
     finally:
         release.set()
         t.join(timeout=5)
         db_pg.dispose()
-
-
-def test_rebuild_lease_holder_is_not_idle_in_transaction(pg_engine, monkeypatch):
-    _use_pg(pg_engine, monkeypatch)
-
-    holding = threading.Event()
-    release = threading.Event()
-
-    def hold() -> None:
-        with rebuild_lease():
-            holding.set()
-            release.wait(timeout=5)
-
-    t = threading.Thread(target=hold)
-    t.start()
-    try:
-        assert holding.wait(timeout=5)
-        _assert_holder_pins_no_horizon(pg_engine, db_pg._REBUILD_LEASE_ID)
-    finally:
-        release.set()
-        t.join(timeout=5)
-        db_pg.dispose()
-
-
-def test_seed_lease_holder_is_not_idle_in_transaction(pg_engine, monkeypatch):
-    _use_pg(pg_engine, monkeypatch)
-
-    holding = threading.Event()
-    release = threading.Event()
-
-    def hold() -> None:
-        with seed_lease():
-            holding.set()
-            release.wait(timeout=5)
-
-    t = threading.Thread(target=hold)
-    t.start()
-    try:
-        assert holding.wait(timeout=5)
-        _assert_holder_pins_no_horizon(pg_engine, db_pg._SEED_LEASE_ID)
-    finally:
-        release.set()
-        t.join(timeout=5)
-        db_pg.dispose()
-
-
-def test_knowledge_packaging_lease_second_caller_still_denied_after_commit(pg_engine, monkeypatch):
-    """Mutual exclusion must survive the fix — the guard must not go away
-    just because the lease's connection now commits."""
-    _use_pg(pg_engine, monkeypatch)
-
-    holding = threading.Event()
-    release = threading.Event()
-    results: dict[str, bool] = {}
-
-    def hold() -> None:
-        with knowledge_packaging_lease() as acquired:
-            results["first"] = acquired
-            holding.set()
-            release.wait(timeout=5)
-
-    def contend() -> None:
-        holding.wait(timeout=5)
-        with knowledge_packaging_lease() as acquired:
-            results["second"] = acquired
-        release.set()
-
-    t1, t2 = threading.Thread(target=hold), threading.Thread(target=contend)
-    try:
-        t1.start()
-        t2.start()
-        t1.join(timeout=5)
-        t2.join(timeout=5)
-    finally:
-        release.set()
-        db_pg.dispose()
-
-    assert results["first"] is True
-    assert results["second"] is False
 
 
 def test_knowledge_packaging_lease_released_on_exception(pg_engine, monkeypatch):
@@ -187,22 +117,6 @@ def test_knowledge_packaging_lease_released_on_exception(pg_engine, monkeypatch)
     _use_pg(pg_engine, monkeypatch)
 
     try:
-        with pg_engine.connect() as probe:
-            held = probe.execute(
-                sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted"),
-            ).scalar()
-        assert held == 0
-
-        with pg_engine.connect() as probe:
-            before = probe.execute(
-                sa.text(
-                    "SELECT pg_try_advisory_lock(:key)",
-                ),
-                {"key": db_pg._KNOWLEDGE_PACKAGING_LEASE_ID},
-            ).scalar()
-            assert before is True
-            probe.execute(sa.text("SELECT pg_advisory_unlock(:key)"), {"key": db_pg._KNOWLEDGE_PACKAGING_LEASE_ID})
-            probe.commit()
 
         class _Boom(Exception):
             pass

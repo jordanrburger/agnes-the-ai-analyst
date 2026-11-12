@@ -1,0 +1,10 @@
+conversation: staffing-minutes-gap-cleo
+cases:
+- source_gap
+seed_items: []
+expected:
+- kind: source_gap
+  lesson: staffing-hours-in-minutes
+  rubric: 3
+  failure_tags: []
+  action: create

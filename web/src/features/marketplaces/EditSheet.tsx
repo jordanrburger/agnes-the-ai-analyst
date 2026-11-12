@@ -1,194 +1,203 @@
-import { Button, Checkbox, FormGroup, Label, PasswordInput } from '@keboola/design'
-import { useEffect, useState } from 'react'
-import { syncScheduleFacts } from './format'
+import { FormGroup, Label, useAppForm } from '@keboola/design'
+import { dateInputValue, syncScheduleFacts } from './format'
+import { BRANCH_REF_EXCLUSIVE, reportSubmitError, requiredText } from './formErrors'
 import type { Marketplace, UpdateMarketplaceRequest } from './types'
 
 export interface EditSheetProps {
   marketplace: Marketplace
-  submitting: boolean
-  onSubmit: (payload: UpdateMarketplaceRequest) => void
-  onValidationError: (message: string) => void
+  onSubmit: (payload: UpdateMarketplaceRequest) => Promise<unknown>
 }
 
-export function EditSheetBody({
-  marketplace,
-  submitting,
-  onSubmit,
-  onValidationError,
-}: EditSheetProps) {
-  const [name, setName] = useState(marketplace.name || '')
-  const [url, setUrl] = useState(marketplace.url || '')
-  const [branch, setBranch] = useState(marketplace.branch || '')
-  const [ref, setRef] = useState(marketplace.ref || '')
-  const [description, setDescription] = useState(marketplace.description || '')
-  const [curatorName, setCuratorName] = useState(marketplace.curator_name || '')
-  const [curatorEmail, setCuratorEmail] = useState(marketplace.curator_email || '')
-  const [token, setToken] = useState('')
-  const [clearToken, setClearToken] = useState(false)
+const FIELDS = new Set([
+  'name',
+  'url',
+  'branch',
+  'ref',
+  'description',
+  'curator_name',
+  'curator_email',
+  'token',
+  'token_expires_at',
+])
 
-  useEffect(() => {
-    setName(marketplace.name || '')
-    setUrl(marketplace.url || '')
-    setBranch(marketplace.branch || '')
-    setRef(marketplace.ref || '')
-    setDescription(marketplace.description || '')
-    setCuratorName(marketplace.curator_name || '')
-    setCuratorEmail(marketplace.curator_email || '')
-    setToken('')
-    setClearToken(false)
-  }, [marketplace])
+export function EditSheetBody({ marketplace, onSubmit }: EditSheetProps) {
+  const form = useAppForm({
+    defaultValues: {
+      name: marketplace.name || '',
+      url: marketplace.url || '',
+      branch: marketplace.branch || '',
+      ref: marketplace.ref || '',
+      description: marketplace.description || '',
+      curator_name: marketplace.curator_name || '',
+      curator_email: marketplace.curator_email || '',
+      token: '',
+      token_expires_at: dateInputValue(marketplace.token_expires_at),
+      clear_token: false,
+    },
+    canSubmitWhenInvalid: true,
+    onSubmit: async ({ value, formApi }) => {
+      const payload: UpdateMarketplaceRequest = {
+        name: value.name.trim(),
+        url: value.url.trim(),
+        branch: value.branch.trim(),
+        ref: value.ref.trim(),
+        description: value.description,
+        curator_name: value.curator_name.trim(),
+        curator_email: value.curator_email.trim(),
+      }
+      const expiry = value.token_expires_at.trim()
+      const storedDay = dateInputValue(marketplace.token_expires_at)
+      const expiryChanged = expiry !== storedDay
+      if (value.clear_token) {
+        payload.token = ''
+      } else if (value.token) {
+        payload.token = value.token
+        payload.token_expires_at = expiryChanged ? expiry || null : marketplace.token_expires_at
+      } else if (expiryChanged) {
+        payload.token_expires_at = expiry
+      }
+      try {
+        await onSubmit(payload)
+      } catch (error) {
+        reportSubmitError(formApi, FIELDS, error)
+      }
+    },
+  })
 
   const facts = syncScheduleFacts(marketplace)
 
-  const handleSubmit = () => {
-    const trimmedName = name.trim()
-    const trimmedUrl = url.trim()
-    const trimmedCuratorName = curatorName.trim()
-    const trimmedCuratorEmail = curatorEmail.trim()
-    if (!trimmedName || !trimmedUrl) {
-      onValidationError('Name and URL cannot be empty')
-      return
-    }
-    if (branch.trim() && ref.trim()) {
-      onValidationError('Branch and ref are mutually exclusive — set only one')
-      return
-    }
-    if (!trimmedCuratorName || !trimmedCuratorEmail) {
-      onValidationError('Curator full name and email are required')
-      return
-    }
-    const payload: UpdateMarketplaceRequest = {
-      name: trimmedName,
-      url: trimmedUrl,
-      branch: branch.trim(),
-      ref: ref.trim(),
-      description,
-      curator_name: trimmedCuratorName,
-      curator_email: trimmedCuratorEmail,
-    }
-    if (clearToken) {
-      payload.token = ''
-    } else if (token) {
-      payload.token = token
-    }
-    onSubmit(payload)
-  }
-
   return (
-    <>
-      <FormGroup>
-        <Label htmlFor="edit-name">Display name</Label>
-        <FormGroup.TextInput
-          id="edit-name"
-          autoComplete="off"
-          value={name}
-          onValueChange={setName}
-        />
-      </FormGroup>
+    <form.AppForm>
+      <form.FormBody aria-label="Edit marketplace">
+        <form.AppField
+          name="name"
+          validators={{ onSubmit: requiredText('Display name is required') }}
+        >
+          {(field) => <field.TextField label="Display name" autoComplete="off" />}
+        </form.AppField>
 
-      <FormGroup>
-        <Label htmlFor="edit-url">Git URL (https://)</Label>
-        <FormGroup.TextInput id="edit-url" autoComplete="off" value={url} onValueChange={setUrl} />
-      </FormGroup>
+        <form.AppField name="url" validators={{ onSubmit: requiredText('Git URL is required') }}>
+          {(field) => <field.TextField label="Git URL (https://)" autoComplete="off" />}
+        </form.AppField>
 
-      <FormGroup>
-        <Label htmlFor="edit-branch">Branch</Label>
-        <FormGroup.TextInput
-          id="edit-branch"
-          placeholder="leave empty for remote HEAD"
-          autoComplete="off"
-          value={branch}
-          onValueChange={setBranch}
-        />
-      </FormGroup>
+        <form.AppField name="branch">
+          {(field) => (
+            <field.TextField
+              label="Branch"
+              placeholder="leave empty for remote HEAD"
+              autoComplete="off"
+            />
+          )}
+        </form.AppField>
 
-      <FormGroup>
-        <Label htmlFor="edit-ref">Pin to tag or commit SHA</Label>
-        <FormGroup.TextInput
-          id="edit-ref"
-          placeholder="e.g. v1.2.3 or a 40-char commit SHA"
-          autoComplete="off"
-          value={ref}
-          onValueChange={setRef}
-        />
-        <FormGroup.Help>Mutually exclusive with Branch.</FormGroup.Help>
-      </FormGroup>
+        <form.AppField
+          name="ref"
+          validators={{
+            onSubmit: ({ value, fieldApi }) =>
+              value.trim() && fieldApi.form.getFieldValue('branch').trim()
+                ? BRANCH_REF_EXCLUSIVE
+                : undefined,
+          }}
+        >
+          {(field) => (
+            <field.TextField
+              label="Pin to tag or commit SHA"
+              placeholder="e.g. v1.2.3 or a 40-char commit SHA"
+              autoComplete="off"
+              help="Mutually exclusive with Branch."
+            />
+          )}
+        </form.AppField>
 
-      <FormGroup>
-        <Label htmlFor="edit-description">Description</Label>
-        <FormGroup.Textarea
-          id="edit-description"
-          autoComplete="off"
-          value={description}
-          onValueChange={setDescription}
-        />
-      </FormGroup>
+        <form.AppField name="description">
+          {(field) => <field.TextareaField label="Description" autoComplete="off" />}
+        </form.AppField>
 
-      <FormGroup>
-        <Label htmlFor="edit-curator-name">
-          Curator full name <Label.Required />
-        </Label>
-        <FormGroup.TextInput
-          id="edit-curator-name"
-          autoComplete="off"
-          value={curatorName}
-          onValueChange={setCuratorName}
-        />
-      </FormGroup>
+        <form.AppField
+          name="curator_name"
+          validators={{ onSubmit: requiredText('Curator full name is required') }}
+        >
+          {(field) => <field.TextField label="Curator full name" required autoComplete="off" />}
+        </form.AppField>
 
-      <FormGroup>
-        <Label htmlFor="edit-curator-email">
-          Curator email <Label.Required />
-        </Label>
-        <FormGroup.TextInput
-          id="edit-curator-email"
-          type="email"
-          autoComplete="off"
-          value={curatorEmail}
-          onValueChange={setCuratorEmail}
-        />
-      </FormGroup>
+        <form.AppField
+          name="curator_email"
+          validators={{ onSubmit: requiredText('Curator email is required') }}
+        >
+          {(field) => (
+            <field.TextField label="Curator email" required type="email" autoComplete="off" />
+          )}
+        </form.AppField>
 
-      <FormGroup>
-        <Label htmlFor="edit-token">Access token (leave empty to keep current)</Label>
-        <PasswordInput
-          id="edit-token"
-          autoComplete="off"
-          allowPasswordToggle
-          disabled={clearToken}
-          value={token}
-          onValueChange={setToken}
-        />
-      </FormGroup>
+        <form.Subscribe selector={(state) => state.values.clear_token}>
+          {(clearToken) => (
+            <form.AppField name="token">
+              {(field) => (
+                <field.PasswordField
+                  label="Access token (leave empty to keep current)"
+                  autoComplete="off"
+                  allowPasswordToggle
+                  disabled={clearToken}
+                />
+              )}
+            </form.AppField>
+          )}
+        </form.Subscribe>
 
-      <Checkbox
-        id="edit-clear-token"
-        checked={clearToken}
-        onCheckedChange={(checked) => {
-          setClearToken(checked === true)
-          if (checked) setToken('')
-        }}
-        description="Clear the stored token (this marketplace becomes public / unauthenticated)"
-      />
+        <form.Subscribe selector={(state) => state.values.clear_token}>
+          {(clearToken) => (
+            <form.AppField name="token_expires_at">
+              {(field) => (
+                <field.TextField
+                  label="Token expires on"
+                  type="date"
+                  autoComplete="off"
+                  disabled={clearToken}
+                  help="Record the credential's expiry so this page, the CLI and the nightly sync warn 7 days before it stops working. The date counts from the start of that day (UTC). Leave empty if the token never expires."
+                />
+              )}
+            </form.AppField>
+          )}
+        </form.Subscribe>
 
-      <FormGroup>
-        <Label htmlFor="edit-sync-schedule">Sync schedule</Label>
-        <FormGroup.TextInput
-          id="edit-sync-schedule"
-          disabled
-          value={facts.cadence}
-          onValueChange={() => {}}
-        />
-        <FormGroup.Help>
-          {facts.syncable
-            ? `Next run ${facts.next}. ${facts.status} Instance-wide — not editable per marketplace yet.`
-            : 'Bundled content ships with Agnes and is re-seeded on boot; there is no git remote to pull from, so nothing is scheduled.'}
-        </FormGroup.Help>
-      </FormGroup>
+        <form.AppField
+          name="clear_token"
+          listeners={{
+            onChange: ({ value }) => {
+              if (value) {
+                form.setFieldValue('token', '')
+                form.setFieldValue('token_expires_at', '')
+              }
+            },
+          }}
+        >
+          {(field) => (
+            <field.CheckboxField>
+              Clear the stored token (this marketplace becomes public / unauthenticated)
+            </field.CheckboxField>
+          )}
+        </form.AppField>
 
-      <Button type="button" variant="primary" disabled={submitting} onClick={handleSubmit}>
-        {submitting ? 'Saving…' : 'Save changes'}
-      </Button>
-    </>
+        <FormGroup>
+          <Label htmlFor="edit-sync-schedule">Sync schedule</Label>
+          <FormGroup.TextInput
+            id="edit-sync-schedule"
+            disabled
+            value={facts.cadence}
+            onValueChange={() => {}}
+          />
+          <FormGroup.Help>
+            {facts.syncable
+              ? `Next run ${facts.next}. ${facts.status} Instance-wide — not editable per marketplace yet.`
+              : 'Bundled content ships with Agnes and is re-seeded on boot; there is no git remote to pull from, so nothing is scheduled.'}
+          </FormGroup.Help>
+        </FormGroup>
+
+        <form.SubmitErrorAlert />
+        <div>
+          <form.SubmitButton variant="primary">Save changes</form.SubmitButton>
+        </div>
+      </form.FormBody>
+    </form.AppForm>
   )
 }

@@ -1,16 +1,15 @@
 """Telegram integration endpoints — verify, unlink, status."""
 
+from typing import Literal
+
+import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-import duckdb
 
-from app.auth.dependencies import get_current_user, _get_db
-
+from app.auth.dependencies import _get_db, get_current_user
+from services.telegram_bot.storage import ChatLinkedElsewhere, PairingThrottled, link_account
 from src.audit_helpers import log_safe
-from src.repositories import (
-    notifications_pending_code_repo,
-    notifications_telegram_repo,
-)
+from src.repositories import notifications_telegram_repo
 
 router = APIRouter(prefix="/api/telegram", tags=["telegram"])
 
@@ -19,26 +18,49 @@ class VerifyRequest(BaseModel):
     code: str
 
 
-@router.post("/verify")
-async def telegram_verify(
+class TelegramVerifyResponse(BaseModel):
+    status: Literal["linked"]
+    chat_id: int | str
+
+
+class TelegramUnlinkResponse(BaseModel):
+    status: Literal["unlinked"]
+
+
+class TelegramStatusResponse(BaseModel):
+    linked: bool
+    chat_id: int | str | None = None
+    linked_at: str | None = None
+
+
+@router.post("/verify", response_model=TelegramVerifyResponse)
+def telegram_verify(
     request: VerifyRequest,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Verify a code to link Telegram account."""
-    code_repo = notifications_pending_code_repo()
-    code_data = code_repo.verify_code(request.code)
-    if not code_data:
+    try:
+        chat_id = link_account(user["id"], request.code)
+    except PairingThrottled:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed code attempts; wait a few minutes and try again",
+        )
+    except ChatLinkedElsewhere:
+        raise HTTPException(
+            status_code=409,
+            detail="This Telegram chat is linked to another account; unlink it there, then send /start for a new code",
+        )
+    if chat_id is None:
         raise HTTPException(status_code=400, detail="Invalid or expired code")
 
-    tg_repo = notifications_telegram_repo()
-    tg_repo.link_user(user["id"], chat_id=code_data["chat_id"])
-    log_safe(user_id=user["id"], action="telegram.bind", params={"chat_id": code_data["chat_id"]})
-    return {"status": "linked", "chat_id": code_data["chat_id"]}
+    log_safe(user_id=user["id"], action="telegram.bind", params={"chat_id": chat_id})
+    return {"status": "linked", "chat_id": chat_id}
 
 
-@router.post("/unlink")
-async def telegram_unlink(
+@router.post("/unlink", response_model=TelegramUnlinkResponse)
+def telegram_unlink(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -48,8 +70,8 @@ async def telegram_unlink(
     return {"status": "unlinked"}
 
 
-@router.get("/status")
-async def telegram_status(
+@router.get("/status", response_model=TelegramStatusResponse, response_model_exclude_unset=True)
+def telegram_status(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):

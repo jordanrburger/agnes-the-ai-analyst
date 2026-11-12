@@ -139,3 +139,17 @@ class TestListItems:
 
         assert "secrettoken123" not in str(exc_info.value)
         assert "<redacted-storage-token>" in str(exc_info.value)
+
+    def test_non_json_response_redacts_token_in_error_message(self):
+        sess = MagicMock()
+        response = _mock_response(200, {})
+        response.json.side_effect = ValueError("not json")
+        response.text = "proxy echoed secret-token"
+        sess.get.return_value = response
+        c = MetastoreClient(url="https://connection.keboola.com", token="secret-token", session=sess)
+
+        with pytest.raises(MetastoreApiError) as exc_info:
+            c.list_items("semantic-model")
+
+        assert "secret-token" not in str(exc_info.value)
+        assert "<redacted-storage-token>" in str(exc_info.value)

@@ -1,0 +1,14 @@
+{
+  "path": "/settings/notifications",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Notifications",
+    "chrome": "app",
+    "full_width": true,
+    "admin": false
+  },
+  "gate": {}
+}

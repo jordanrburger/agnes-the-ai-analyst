@@ -18,8 +18,7 @@ So the honest equivalents ship under ``digests.llm.*`` instead:
 wall-clock deadline, default 300), ``max_generations_per_pass`` (LLM-call
 cap per pass, default 3). ``0`` disables either budget. Provider/API
 key/model ride the existing ``ai:`` block via
-``connectors.llm.create_extractor_from_env_or_config`` (the
-``services/corporate_memory/collector.py`` precedent).
+``connectors.llm.create_extractor_from_env_or_config``.
 
 Never-half-written / never-silent invariant: a successful regeneration is
 committed via ONE :meth:`KnowledgeDigestsRepository.set_generated` call
@@ -79,7 +78,9 @@ import hashlib
 import logging
 import secrets
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, FrozenSet, List, Tuple
+
+from src.sharepoint_access.dependencies import FileSet, SubjectKind
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +120,7 @@ _UNTRUSTED_DATA_NOTICE = (
 )
 _FENCE_BEGIN = "<<<UNTRUSTED_SOURCE_DATA"
 _FENCE_END = "<<<END_UNTRUSTED_SOURCE_DATA"
+_DOCUMENT_MODE_MARK = "sharepoint-document-mode"
 
 
 # ── seams ────────────────────────────────────────────────────────────────
@@ -145,8 +147,7 @@ def _list_chunks(corpus_id: str) -> List[Dict[str, Any]]:
 def _make_extractor():
     """Build a StructuredExtractor from the ``ai:`` config, env fallback.
 
-    Mirrors the ``services/corporate_memory/collector.py`` idiom: use the
-    overlay-aware ``load_instance_config`` (so an ``ai:`` block written by
+    Uses the overlay-aware ``load_instance_config`` (so an ``ai:`` block written by
     ``/api/admin/configure`` to the writable overlay is honored), extract
     the ``ai`` section, and delegate to
     ``create_extractor_from_env_or_config`` — it raises ``ValueError`` with
@@ -155,14 +156,14 @@ def _make_extractor():
     it explicitly (fail-visible, not fail-silent, #176 precedent).
     """
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
     ai_config = (instance_config or {}).get("ai")
-    return create_extractor_from_env_or_config(ai_config)
+    return create_routed_extractor("knowledge", purpose="digest", ai_config=ai_config)
 
 
 # ── fingerprint ──────────────────────────────────────────────────────────
@@ -180,13 +181,40 @@ def digest_fingerprint(digest: Dict[str, Any]) -> str:
     parts = [instructions_md5]
     for cid in sorted(digest.get("source_corpus_ids") or []):
         parts.append(f"{cid}:{_corpus_fingerprint(cid)}")
+    if _sp_enforced():
+        parts.append(_DOCUMENT_MODE_MARK)
     return hashlib.md5("|".join(parts).encode()).hexdigest()
+
+
+def _sp_enforced() -> bool:
+    from src.sharepoint_access.scope import sp_enforced_now
+
+    return sp_enforced_now()
+
+
+def _digest_plan(
+    previous_output: str | None, previous: FileSet, inputs: FrozenSet[Tuple[str, str]], enforced: bool
+) -> Tuple[bool, FileSet]:
+    if not previous_output:
+        return False, FileSet(inputs)
+    if enforced and (previous.unknown or previous.files - inputs):
+        return False, FileSet(inputs)
+    input_ids = {file_id for file_id, _sha256 in inputs}
+    carried = frozenset((file_id, sha256) for file_id, sha256 in previous.files if file_id not in input_ids)
+    return True, FileSet(inputs | carried, previous.unknown)
+
+
+def _input_files(chunks_by_corpus: Dict[str, List[Dict[str, Any]]]) -> FrozenSet[Tuple[str, str]]:
+    from src.sharepoint_access.dependencies import sharepoint_files
+
+    file_ids = {c["file_id"] for chunks in chunks_by_corpus.values() for c in chunks if c.get("file_id")}
+    return sharepoint_files(file_ids)
 
 
 # ── prompt building ──────────────────────────────────────────────────────
 
 
-def _build_prompt(digest: Dict[str, Any]) -> str:
+def _build_prompt(digest: Dict[str, Any], chunks_by_corpus: Dict[str, List[Dict[str, Any]]], feed_previous: bool) -> str:
     """Standing instructions + previous output + capped source chunks.
 
     Security (llm-rag-resources-digest-rule-injection-1): the concatenated
@@ -198,12 +226,12 @@ def _build_prompt(digest: Dict[str, Any]) -> str:
     """
     parts = [digest.get("instructions") or ""]
     prev = digest.get("output_md")
-    if prev:
+    if prev and feed_previous:
         parts.append("## Previous digest output\n\n" + prev)
 
     source_sections = []
     for cid in sorted(digest.get("source_corpus_ids") or []):
-        chunks = _list_chunks(cid)
+        chunks = chunks_by_corpus[cid]
         chunk_text = "\n\n".join((c.get("text") or "") for c in sorted(chunks, key=lambda c: str(c.get("id") or "")))
         source_sections.append(f"### Source: {cid}\n\n{chunk_text}")
     source_text = "\n\n".join(source_sections)
@@ -230,6 +258,10 @@ def run_digest_pass() -> Dict[str, Any]:
     """
     from app.instance_config import get_value
 
+    from src.sharepoint_access.dependencies import files_for, forget, record
+    from src.sharepoint_access.manifest import digest_subject_id
+
+    pass_start = time.monotonic()
     summary: Dict[str, Any] = {"generated": [], "skipped": [], "stale": [], "errors": []}
     repo = _repo()
     digests = repo.list()
@@ -270,8 +302,12 @@ def run_digest_pass() -> Dict[str, Any]:
     timeout_seconds = get_value("digests", "llm", "timeout_seconds", default=_DEFAULT_TIMEOUT_SECONDS)
     max_tokens = get_value("digests", "llm", "max_tokens", default=_DEFAULT_MAX_TOKENS)
 
-    pass_start = time.monotonic()
     generations_this_pass = 0
+
+    def pass_budget_left() -> float | None:
+        if not timeout_seconds:
+            return None
+        return timeout_seconds - (time.monotonic() - pass_start)
 
     for d in needs_generation:
         slug = d.get("slug") or d["id"]
@@ -282,14 +318,28 @@ def run_digest_pass() -> Dict[str, Any]:
                 summary["stale"].append({"slug": slug, "reason": reason})
                 continue
 
-            if timeout_seconds and (time.monotonic() - pass_start) > timeout_seconds:
+            remaining = pass_budget_left()
+            if remaining is not None and remaining <= 0:
                 reason = "deferred: pass deadline exceeded"
                 repo.mark_stale(d["id"], reason=reason)
                 summary["stale"].append({"slug": slug, "reason": reason})
                 continue
 
             fp = fingerprints[d["id"]]
-            prompt = _build_prompt(d)
+            chunks_by_corpus = {cid: _list_chunks(cid) for cid in sorted(d.get("source_corpus_ids") or [])}
+            feed_previous, files = _digest_plan(
+                d.get("output_md"),
+                files_for(SubjectKind.DIGEST_VERSION, [digest_subject_id(d)]),
+                _input_files(chunks_by_corpus),
+                _sp_enforced(),
+            )
+            prompt = _build_prompt(d, chunks_by_corpus, feed_previous)
+            remaining = pass_budget_left()
+            if remaining is not None and remaining <= 0:
+                reason = "deferred: pass deadline exceeded"
+                repo.mark_stale(d["id"], reason=reason)
+                summary["stale"].append({"slug": slug, "reason": reason})
+                continue
             generations_this_pass += 1
             from src.observability.llm_context import llm_context
 
@@ -299,6 +349,7 @@ def run_digest_pass() -> Dict[str, Any]:
                     max_tokens=max_tokens,
                     json_schema=_JSON_SCHEMA,
                     schema_name="knowledge_digest",
+                    timeout_s=remaining,
                 )
             markdown = (result or {}).get("markdown") or ""
             if not markdown.strip():
@@ -308,7 +359,12 @@ def run_digest_pass() -> Dict[str, Any]:
                 continue
 
             model = getattr(extractor, "_model", None)
+            version = digest_subject_id({"id": d["id"], "source_fingerprint": fp})
+            if not files.unknown:
+                record(SubjectKind.DIGEST_VERSION, version, files.files)
             repo.set_generated(d["id"], output_md=markdown, source_fingerprint=fp, model=model)
+            if digest_subject_id(d) != version:
+                forget(SubjectKind.DIGEST_VERSION, digest_subject_id(d))
             summary["generated"].append(slug)
         except Exception as exc:
             reason = f"{type(exc).__name__}: {exc}"[:500]

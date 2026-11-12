@@ -189,6 +189,10 @@ class UnsupportedDocument(Exception):
     """Raised when no available extractor can read the document."""
 
 
+class ScannedPdf(UnsupportedDocument):
+    pass
+
+
 def _ext_of(path: str, file_type: str | None) -> str:
     if file_type and "/" not in file_type:
         return file_type.lower().lstrip(".")
@@ -267,7 +271,8 @@ def _extract_office(path: str, ext: str) -> ExtractResult:
     except ConversionError as exc:
         raise UnsupportedDocument(
             f"this '.{ext}' could not be read ({exc}). The file was stored; the archive itself is "
-            "the problem, and no extra or image variant changes this."
+            "the problem, and no extra or image variant changes this. Saving it as a PDF and "
+            "uploading that instead usually works."
         ) from exc
     return ExtractResult(full_text=converted.markdown, image_count=converted.image_count)
 
@@ -642,7 +647,7 @@ def extract_text(path: str, file_type: str | None = None) -> ExtractResult:
     """
     ext = _ext_of(path, file_type)
 
-    if ext in _OFFICE_EXTS:
+    if ext in _OFFICE_EXTS or ext == "vsdx":
         return _extract_office(path, ext)
 
     doc = _try_docling(path)
@@ -680,10 +685,9 @@ def extract_text(path: str, file_type: str | None = None) -> ExtractResult:
         if text is None:
             raise UnsupportedDocument("PDF text extraction needs the 'docling' extra or pypdf; neither is available")
         if not text.strip():
-            raise UnsupportedDocument(
+            raise ScannedPdf(
                 "this PDF has no extractable text: it looks like a scan (page images only). The file was "
-                "stored. Reading scanned pages needs OCR, which is off unless an admin enables "
-                "extraction.scan_ocr.enabled."
+                "stored. Add a text layer with OCR (most scanners and PDF tools can) and upload it again."
             )
         return ExtractResult(full_text=text)
 

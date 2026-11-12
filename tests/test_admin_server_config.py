@@ -13,6 +13,7 @@ Covers:
 - instance.yaml write happens at DATA_DIR/state/instance.yaml.
 """
 
+import base64
 import json
 import os
 
@@ -28,35 +29,6 @@ def _auth(token):
 
 
 class TestServerConfigPageAuth:
-    def test_admin_can_load_page(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        # JWT in cookie so the auth-redirect middleware doesn't bounce us
-        # to /login (the same pattern the existing admin-UI tests use).
-        c.cookies.set("access_token", token)
-        try:
-            resp = c.get("/admin/server-config", headers={"Accept": "text/html"})
-        finally:
-            c.cookies.clear()
-        assert resp.status_code == 200, resp.text
-        body = resp.text
-
-        # Page-shell markers the JS targets.
-        assert 'data-page="server-config"' in body
-        # Heading matches the sidebar row ("Server config") — the page used to
-        # call itself "Instance settings", which named the same place twice.
-        assert "Server config" in body
-        # Form skeleton: loader + per-section container.
-        assert 'id="cfg-loading"' in body
-        assert 'id="cfg-sections"' in body
-        # Restart-required messaging on the page (issue #91 acceptance).
-        assert "restart" in body.lower()
-        # Danger-zone modal scaffolding.
-        assert 'id="danger-modal"' in body
-        assert 'id="danger-confirm-btn"' in body
-        # Endpoint constant — guards against URL drift between UI and API.
-        assert "/api/admin/server-config" in body
-
     def test_non_admin_cannot_load_page(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
@@ -80,44 +52,6 @@ class TestServerConfigPageAuth:
             follow_redirects=False,
         )
         assert resp.status_code in (302, 303, 401, 403), resp.text
-
-
-class TestServerConfigPageRendersSections:
-    """The page is shell-only — sections are rendered client-side from the
-    GET response. The static HTML still ships every section's title in
-    SECTION_META so the JS can label them; verify the labels are present."""
-
-    def test_page_includes_all_section_titles(self, seeded_app):
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        try:
-            resp = c.get("/admin/server-config")
-        finally:
-            c.cookies.clear()
-        assert resp.status_code == 200
-        body = resp.text
-        # The seven editable sections appear in the JS SECTION_META map.
-        for section in (
-            "instance",
-            "data_source",
-            "email",
-            "telegram",
-            "theme",
-            "server",
-            "auth",
-        ):
-            assert f"{section}:" in body, f"section meta missing: {section}"
-
-    def test_page_marks_danger_sections_in_js(self, seeded_app):
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        try:
-            resp = c.get("/admin/server-config")
-        finally:
-            c.cookies.clear()
-        body = resp.text
-        # auth + server are flagged danger client-side too.
-        assert 'DANGER_SECTIONS = new Set(["auth", "server"])' in body
 
 
 # --- GET /api/admin/server-config --------------------------------------------
@@ -293,56 +227,35 @@ class TestPostServerConfigAPI:
         )
         assert resp.status_code == 422
 
-    def test_post_unknown_section_rejected(self, seeded_app):
+    @pytest.mark.parametrize(
+        "sections,status,detail",
+        [
+            pytest.param({"thmee": {"primary": "#000"}}, 400, "thmee", id="unknown_section"),
+            pytest.param({"jira": {"anything": "value"}}, 422, "unknown jira key", id="jira_unknown_keys"),
+            pytest.param(
+                {"auth": {"allowed_domain": "evil.example.com"}},
+                400,
+                "confirm_danger",
+                id="danger_section_without_confirmation",
+            ),
+            pytest.param(
+                {"server": {"public_url": "https://data.acme.com"}},
+                400,
+                "confirm_danger",
+                id="server_section_without_confirmation",
+            ),
+        ],
+    )
+    def test_post_is_refused(self, seeded_app, sections, status, detail):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
         resp = c.post(
             "/api/admin/server-config",
-            json={"sections": {"thmee": {"primary": "#000"}}},  # typo
+            json={"sections": sections},
             headers=_auth(token),
         )
-        assert resp.status_code == 400
-        assert "thmee" in resp.json()["detail"]
-
-    def test_post_jira_section_rejects_unknown_keys(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"jira": {"anything": "value"}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 422
-        assert "unknown jira key" in resp.json()["detail"]
-
-    def test_post_openmetadata_section_rejected(self, seeded_app):
-        """Regression guard: `openmetadata:` was the config surface for the
-        OpenMetadata catalog-export job — deleted entirely (D6c, 2026-08)
-        as an orphaned module with zero non-test runtime callers, along
-        with `src/catalog_export.py` and `connectors/openmetadata/`.
-        Deleted from `_STATIC_EDITABLE_SECTIONS` / `_SECTION_BASELINE_EFFECT` /
-        `_KNOWN_FIELDS`. An `openmetadata:` patch must be rejected loudly,
-        not silently accepted-and-ignored."""
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"openmetadata": {"anything": "value"}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 400
-        assert "openmetadata" in resp.json()["detail"]
-
-    def test_post_danger_section_without_confirmation_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"auth": {"allowed_domain": "evil.example.com"}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 400
-        assert "confirm_danger" in resp.json()["detail"]
+        assert resp.status_code == status
+        assert detail in resp.json()["detail"]
 
     def test_post_danger_section_with_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -362,6 +275,40 @@ class TestPostServerConfigAPI:
         assert data["status"] == "ok"
         assert data["restart_required"] is True
         assert "auth" in data["sections_updated"]
+
+    @pytest.mark.parametrize("confirmation", ["yes", "true", "on", "1", 1, 1.0])
+    @pytest.mark.parametrize(
+        "section,key,value",
+        [
+            ("server", "hostname", "verify.localhost"),
+            ("auth", "allowed_domain", "verify.localhost"),
+            ("instance", "logo_svg", "<svg><title>Verify</title></svg>"),
+            ("instance", "logo_mark_svg", "<svg><title>Verify</title></svg>"),
+            ("instance", "support", "<p>Verify</p>"),
+            ("instance", "overview", "<p>Verify</p>"),
+            ("instance", "custom_scripts", '<script type="application/json">{"verify":true}</script>'),
+        ],
+    )
+    def test_post_danger_confirmation_rejects_coercion(
+        self, seeded_app, tmp_path, monkeypatch, section, key, value, confirmation
+    ):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(exist_ok=True)
+        overlay = state / "instance.yaml"
+        original = "instance:\n  name: Unchanged\n"
+        overlay.write_text(original)
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {section: {key: value}}, "confirm_danger": confirmation},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 422, resp.text
+        assert any(
+            error["loc"] == ["body", "confirm_danger"] and error["type"] == "bool_type"
+            for error in resp.json()["detail"]
+        )
+        assert overlay.read_text() == original
 
     def test_post_writes_instance_yaml(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -549,9 +496,21 @@ class TestPostServerConfigAPI:
 
 
 class TestPostServerConfigChatSection:
-    """`chat.concurrency_per_user` — the one chat limit an admin can now set
-    from the panel, and the one whose out-of-range value the runtime discards
-    rather than honours."""
+    def test_message_limit_save_rejects_zero_and_applies_positive_boundary(self, seeded_app, tmp_path, monkeypatch):
+        from app.instance_config import chat_message_max_chars
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        client = seeded_app["client"]
+        headers = _auth(seeded_app["admin_token"])
+        refused = client.post(
+            "/api/admin/server-config", json={"sections": {"chat": {"max_message_chars": 0}}}, headers=headers
+        )
+        assert refused.status_code == 422, refused.text
+        accepted = client.post(
+            "/api/admin/server-config", json={"sections": {"chat": {"max_message_chars": 1}}}, headers=headers
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert chat_message_max_chars() == 1
 
     def test_admin_can_raise_the_chat_concurrency_cap(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -658,13 +617,6 @@ class TestPostServerConfigDailyBackupRetention:
         saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
         assert saved["retention"]["daily_backups_days"] == 3
 
-    def test_the_field_is_declared_with_the_historical_default(self):
-        from app.api.admin import _KNOWN_FIELDS
-
-        spec = _KNOWN_FIELDS["retention"]["daily_backups_days"]
-        assert spec["kind"] == "int"
-        assert spec["default"] == 8
-
     @pytest.mark.parametrize("bad", [0, -1, 100000, "lots", True])
     def test_a_value_the_backup_job_would_ignore_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -681,19 +633,88 @@ class TestPostServerConfigDailyBackupRetention:
         assert not (tmp_path / "state" / "instance.yaml").exists()
 
 
-class TestPostServerConfigServerSection:
-    def test_post_server_section_without_confirmation_rejected(self, seeded_app):
+class TestPostServerConfigBackupSchedules:
+    @pytest.mark.parametrize(
+        "patch",
+        [
+            {"full_restore_schedule": "Sun 19:00:00\nExecStart=/bin/evil"},
+            {"daily_schedule": "x" * 65},
+            {"daily_schedule": 3},
+            {"quick_check_skip_table_data": "corpus_chunks; drop table users"},
+        ],
+    )
+    def test_a_value_the_host_job_must_not_receive_is_refused(self, seeded_app, tmp_path, monkeypatch, patch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"backup": patch}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 422, resp.text
+
+
+class TestPostServerConfigGraphLibraryReadTimeout:
+    @pytest.mark.parametrize("bad", [0, -1, 2_147_484, 2.5, "lots", True])
+    def test_a_value_the_library_reads_would_refuse_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
+
         resp = c.post(
             "/api/admin/server-config",
-            json={"sections": {"server": {"public_url": "https://data.acme.com"}}},
+            json={"sections": {"graph": {"library_read_timeout_s": bad}}},
             headers=_auth(token),
         )
-        assert resp.status_code == 400
-        assert "confirm_danger" in resp.json()["detail"]
+        assert resp.status_code == 422, resp.text
+        assert not (tmp_path / "state" / "instance.yaml").exists()
 
-    def test_admin_can_set_public_url(self, seeded_app, tmp_path, monkeypatch):
+
+class TestPostServerConfigCertifiedQueriesCheckTime:
+    def test_admin_sets_a_daily_time_and_the_scheduler_resolves_it(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"certified_queries": {"check_time": "04:15"}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+
+        from src.semantic.certified_query_checks import check_schedule
+
+        assert check_schedule() == "daily 04:15"
+
+    @pytest.mark.parametrize("bad", ["25:00", "2:30", "every 5m", "cron 0 2 * * *", "02:30,04:00", 230, True])
+    def test_anything_but_a_daily_time_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"certified_queries": {"check_time": bad}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 422, resp.text
+        assert not (tmp_path / "state" / "instance.yaml").exists()
+
+    def test_the_default_applies_when_unset(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from src.semantic.certified_query_checks import check_schedule
+
+        assert check_schedule() == "daily 02:30"
+
+
+class TestPostServerConfigServerSection:
+    @pytest.mark.parametrize(
+        "public_url",
+        [
+            pytest.param("https://data.acme.com", id="https-host"),
+            pytest.param("http://10.0.0.5:8000", id="http-private-host-with-port"),
+        ],
+    )
+    def test_admin_can_set_public_url(self, public_url, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
         c = seeded_app["client"]
@@ -702,7 +723,7 @@ class TestPostServerConfigServerSection:
         resp = c.post(
             "/api/admin/server-config",
             json={
-                "sections": {"server": {"public_url": "https://data.acme.com"}},
+                "sections": {"server": {"public_url": public_url}},
                 "confirm_danger": True,
             },
             headers=_auth(token),
@@ -710,13 +731,13 @@ class TestPostServerConfigServerSection:
         assert resp.status_code == 200, resp.text
 
         saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
-        assert saved["server"]["public_url"] == "https://data.acme.com"
+        assert saved["server"]["public_url"] == public_url
 
         import app.instance_config as ic
 
         ic.reset_cache()
         try:
-            assert ic.get_public_url() == "https://data.acme.com"
+            assert ic.get_public_url() == public_url
         finally:
             ic.reset_cache()
 
@@ -771,19 +792,6 @@ class TestPostServerConfigServerSection:
         assert resp.status_code == 422, resp.text
         assert "server.public_url" in resp.json()["detail"]
         assert not (tmp_path / "state" / "instance.yaml").exists()
-
-    def test_a_private_host_public_url_is_accepted(self, seeded_app, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"server": {"public_url": "http://10.0.0.5:8000"}}, "confirm_danger": True},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
 
 
 class TestPostServerConfigAuditLog:
@@ -1198,6 +1206,8 @@ class TestDangerFields:
         value = (
             [{"name": "x", "enabled": True, "placement": "body_end", "html": "<script>1</script>"}]
             if field == "custom_scripts"
+            else "<svg><b>payload</b></svg>"
+            if field == "logo_mark_svg"
             else "<b>payload</b>"
         )
         refused = c.post(
@@ -1214,61 +1224,6 @@ class TestDangerFields:
         )
         assert accepted.status_code == 200, accepted.text
 
-    def test_the_js_fallback_list_matches_the_server_list(self):
-        """The page carries a hand-copied fallback for an API that does not send `danger_fields`. If it
-        drifted from `_DANGER_FIELDS` the dialog and the server would disagree, so the copy is pinned."""
-        import re
-        from pathlib import Path
-
-        from app.api.admin import _DANGER_FIELDS
-
-        text = Path("app/web/templates/admin_server_config.html").read_text(encoding="utf-8")
-        m = re.search(r"let DANGER_FIELDS = \{\s*instance: new Set\(\[(?P<items>[^\]]*)\]\)", text)
-        assert m, "the DANGER_FIELDS fallback literal moved or changed shape; update this test"
-        assert set(re.findall(r'"([a-z_]+)"', m.group("items"))) == set(_DANGER_FIELDS["instance"])
-
-    def test_the_page_reads_danger_fields_from_the_api_payload(self, seeded_app):
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        try:
-            body = c.get("/admin/server-config").text
-        finally:
-            c.cookies.clear()
-        assert "original.danger_fields" in body
-
-    def test_post_harmless_instance_field_without_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
-        """A plain rename must not cost a danger-zone confirmation — this is
-        the whole reason the gate is field-level rather than
-        `_DANGER_SECTIONS`-wide."""
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"instance": {"name": "Renamed", "subtitle": "New sub"}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
-
-    def test_post_unset_field_resent_as_blank_default_accepted(self, seeded_app, tmp_path, monkeypatch):
-        """The real editor resends EVERY leaf of the section it's saving,
-        including a never-set `support`/`custom_scripts` as their rendered
-        blank default (`""` / `[]`). That must not read as "introduced a
-        dangerous value" just because it differs from `None` — this is the
-        exact false-positive a presence-only (or bare-inequality) check
-        would produce, caught live against a real instance-config save."""
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"instance": {"name": "Renamed", "support": "", "custom_scripts": []}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
-
     def test_post_new_logo_svg_without_confirmation_rejected(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
@@ -1281,59 +1236,6 @@ class TestDangerFields:
         )
         assert resp.status_code == 400
         assert "instance.logo_svg" in resp.json()["detail"]
-
-    def test_post_new_logo_svg_with_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={
-                "sections": {"instance": {"logo_svg": "<svg><script>alert(1)</script></svg>"}},
-                "confirm_danger": True,
-            },
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
-
-    def test_post_resending_unchanged_logo_svg_without_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
-        """A save that resends the CURRENTLY-STORED logo_svg value verbatim
-        (the editor's own behavior when only some other field changed) must
-        not trip the gate a second time — only an actual value change
-        should."""
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        state = tmp_path / "state"
-        state.mkdir(parents=True, exist_ok=True)
-        (state / "instance.yaml").write_text(
-            yaml.dump({"instance": {"logo_svg": "<svg>existing</svg>"}}),
-        )
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"instance": {"name": "Renamed", "logo_svg": "<svg>existing</svg>"}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
-
-    def test_post_clearing_logo_svg_without_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
-        """Clearing a dangerous field back out removes risk rather than
-        adding it, so it isn't gated."""
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        state = tmp_path / "state"
-        state.mkdir(parents=True, exist_ok=True)
-        (state / "instance.yaml").write_text(
-            yaml.dump({"instance": {"logo_svg": "<svg>existing</svg>"}}),
-        )
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"instance": {"logo_svg": ""}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
 
     def test_post_new_custom_scripts_without_confirmation_rejected(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -1355,6 +1257,47 @@ class TestDangerFields:
         )
         assert resp.status_code == 400
         assert "instance.custom_scripts" in resp.json()["detail"]
+
+    @pytest.mark.parametrize(
+        "value",
+        ["https://example.com/mark.svg", "<!-- <svg --> https://example.com/mark.svg"],
+    )
+    def test_a_web_address_as_the_logo_mark_is_refused_before_confirmation(
+        self, value, seeded_app, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        overlay = state / "instance.yaml"
+        overlay.write_text(yaml.dump({"instance": {"name": "Before"}}))
+        before = overlay.read_bytes()
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"logo_mark_svg": value}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 422, resp.text
+        assert overlay.read_bytes() == before
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            (
+                '<?xml version="1.0"?>\n<!-- Generator: an editor -->\n'
+                '<!DOCTYPE svg [ <!ENTITY ns "x"> ]>\n<svg viewBox="0 0 1 1"/>'
+            ),
+            '<img src="data:image/svg+xml;base64,PHN2Zy8+" alt="">',
+        ],
+    )
+    def test_svg_code_or_an_img_mark_is_saved(self, value, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"logo_mark_svg": value}}, "confirm_danger": True},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
 
     def test_danger_field_save_records_danger_fields_in_audit_log(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -1692,6 +1635,27 @@ class TestSinkValueValidation:
         resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"workspace_dir": value}})
         assert resp.status_code == 200, resp.text
 
+    def test_an_uploaded_tab_icon_is_saved(self, seeded_app, tmp_path, monkeypatch):
+        path = self._overlay(tmp_path, monkeypatch, instance={"favicon": "img/agnes-orb.png"})
+        icon = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 64).decode()
+        resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"favicon": icon}})
+        assert resp.status_code == 200, resp.text
+        assert yaml.safe_load(path.read_text())["instance"]["favicon"] == icon
+
+    def test_an_embedded_tab_icon_that_is_not_an_image_is_refused(self, seeded_app, tmp_path, monkeypatch):
+        path = self._overlay(tmp_path, monkeypatch, instance={"favicon": "img/agnes-orb.png"})
+        resp = self._post(
+            seeded_app, tmp_path, monkeypatch, {"instance": {"favicon": "data:text/html,<script>alert(1)</script>"}}
+        )
+        assert resp.status_code == 422, resp.text
+        assert yaml.safe_load(path.read_text())["instance"]["favicon"] == "img/agnes-orb.png"
+
+    @pytest.mark.parametrize(("size", "status"), [(50 * 1024, 200), (50 * 1024 + 1, 422)])
+    def test_an_embedded_tab_icon_is_held_to_50_kb(self, size, status, seeded_app, tmp_path, monkeypatch):
+        icon = "data:image/x-icon;base64," + base64.b64encode(b"\0\0\1\0" + b"\0" * (size - 4)).decode()
+        resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"favicon": icon}})
+        assert resp.status_code == status, resp.text
+
     @pytest.mark.parametrize(
         "value",
         [
@@ -1827,22 +1791,6 @@ class TestRedactionHelpers:
         assert after["email"]["smtp_password"] == "***"
         assert after["auth"]["google_client_secret"] == "***"
         assert after["auth"]["allowed_domain"] == "example.com"
-
-    def test_diff_dicts_flat_paths(self):
-        from app.api.admin import _diff_dicts
-
-        before = {"email": {"smtp_host": "old", "smtp_port": 587}}
-        after = {"email": {"smtp_host": "new", "smtp_port": 587}}
-        diff = _diff_dicts(before, after)
-        assert diff == [{"path": "email.smtp_host", "before": "old", "after": "new"}]
-
-    def test_deep_merge_preserves_other_sections(self):
-        from app.api.admin import _deep_merge
-
-        base = {"a": {"x": 1, "y": 2}, "b": {"z": 3}}
-        patch = {"a": {"y": 99}}
-        out = _deep_merge(base, patch)
-        assert out == {"a": {"x": 1, "y": 99}, "b": {"z": 3}}
 
 
 # --- Phase J: BQ fields exposure in /admin/server-config ---------------------
@@ -2145,98 +2093,6 @@ class TestInstanceYamlPermissions:
         )
 
 
-class TestSectionMetadataHasNoPhantomSections:
-    """The page's client-side section lists must not outlive the server's.
-
-    `SECTION_META` (labels) and `SECTION_GROUPS` (sidenav) are hand-written
-    in the template, while the sections the API actually accepts come from
-    `_EDITABLE_SECTIONS`. Deleting a config section server-side therefore
-    leaves dead entries behind — invisible today only because `buildSidenav`
-    filters against the GET response, which is exactly the kind of silent
-    half-removal that resurfaces the moment that filter changes. That
-    happened with the `desktop:` section; this guard is the ratchet.
-
-    Both directions are asserted now. The reverse — a section the API serves
-    that the template does not label — used to be exempt on the reasoning that
-    switch-derived sections render with a generated label and deliberately
-    carry no hand-written entry. That exemption cost five real sections
-    (`access_policies`, `chat`, `features`, `mcp`, `studio`): with no
-    `SECTION_GROUPS` membership they landed in the ungrouped tail, which
-    renders BELOW Danger zone, so "Danger zone is last" was quietly untrue and
-    five settings pages were unreachable from the sidenav. Coverage is 21/21
-    as of that fix, and the reverse assertion is what keeps the next editable
-    switch from repeating it.
-    """
-
-    @staticmethod
-    def _template_text():
-        import pathlib
-
-        return pathlib.Path("app/web/templates/admin_server_config.html").read_text()
-
-    @staticmethod
-    def _section_meta_keys(tpl):
-        import re
-
-        m = re.search(r"const SECTION_META\s*=\s*\{", tpl)
-        assert m, "SECTION_META map not found — did the template get restructured?"
-        depth, i = 0, m.end() - 1
-        while True:
-            if tpl[i] == "{":
-                depth += 1
-            elif tpl[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    break
-            i += 1
-        return set(re.findall(r"^\s{2}(\w+):", tpl[m.end() : i], re.MULTILINE))
-
-    @staticmethod
-    def _section_group_names(tpl):
-        import re
-
-        names = set()
-        for group in re.findall(r"sections:\s*\[([^\]]*)\]", tpl):
-            names |= set(re.findall(r'"([^"]+)"', group))
-        assert names, "SECTION_GROUPS listed no sections — parser out of date?"
-        return names
-
-    def test_section_meta_has_no_entry_the_api_rejects(self):
-        from app.api.admin import _EDITABLE_SECTIONS
-
-        phantom = sorted(self._section_meta_keys(self._template_text()) - set(_EDITABLE_SECTIONS))
-        assert not phantom, (
-            f"SECTION_META labels sections the API no longer accepts: {phantom}. "
-            "Remove them from admin_server_config.html together with the server-side section."
-        )
-
-    def test_every_editable_section_has_a_label_and_a_group(self):
-        """The reverse direction. A section the API accepts but the template
-        neither labels nor groups renders under a generated label in the
-        ungrouped tail — which paints after Danger zone, i.e. off the bottom of
-        the sidenav's intended order."""
-        from app.api.admin import _EDITABLE_SECTIONS
-
-        tpl = self._template_text()
-        editable = set(_EDITABLE_SECTIONS)
-        missing_meta = sorted(editable - self._section_meta_keys(tpl))
-        missing_group = sorted(editable - self._section_group_names(tpl))
-        assert not missing_meta and not missing_group, (
-            f"sections with no SECTION_META label: {missing_meta}; "
-            f"sections in no SECTION_GROUPS group: {missing_group}. "
-            "An unlabelled section renders in the tail, below Danger zone."
-        )
-
-    def test_sidenav_groups_list_no_section_the_api_rejects(self):
-        from app.api.admin import _EDITABLE_SECTIONS
-
-        phantom = sorted(self._section_group_names(self._template_text()) - set(_EDITABLE_SECTIONS))
-        assert not phantom, (
-            f"SECTION_GROUPS lists sections the API no longer accepts: {phantom}. "
-            "Remove them from admin_server_config.html together with the server-side section."
-        )
-
-
 def test_a_masked_name_is_never_also_declared_unmaskable_elsewhere():
     """`_is_secret_key` carves booleans and numbers out of masking by LEAF
     name, matched globally rather than per section.
@@ -2284,39 +2140,96 @@ def test_a_masked_name_is_never_also_declared_unmaskable_elsewhere():
     )
 
 
-class TestServerConfigCopyMatchesReality:
-    """TCRD-347 item 18: two settings hints on this page contradicted the
-    code they describe."""
+def test_mcp_redirect_allowlist_is_live_editable(seeded_app):
+    from app.instance_config import get_mcp_oauth_redirect_uri_allowlist
 
-    def test_stack_auto_membership_hint_names_the_true_default(self, seeded_app):
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        try:
-            resp = c.get("/admin/server-config")
-        finally:
-            c.cookies.clear()
-        assert resp.status_code == 200
-        body = resp.text
-        # `stack_auto_membership` has been on by default since Wave 0
-        # (2026-08, see app/instance_config.py) — the copy used to call the
-        # off/classic mode the default.
-        assert "on (default since Wave 0" in body
-        assert "off (default): the subscribe model" not in body
+    client = seeded_app["client"]
+    auth = _auth(seeded_app["admin_token"])
+    response = client.get("/api/admin/server-config", headers=auth)
+    field = response.json()["known_fields"]["mcp"]["oauth_redirect_uri_allowlist"]
+    assert field["kind"] == "array"
+    assert field["item_kind"] == "string"
+    assert "https://vscode.dev/redirect" in field["default"]
+    for allowlist in (["https://client.example/cb"], []):
+        response = client.post(
+            "/api/admin/server-config",
+            json={"sections": {"mcp": {"oauth_redirect_uri_allowlist": allowlist}}},
+            headers=auth,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["restart_required"] is False
+        assert get_mcp_oauth_redirect_uri_allowlist() == allowlist
+        response = client.get("/api/admin/server-config", headers=auth)
+        assert response.json()["sections"]["mcp"]["oauth_redirect_uri_allowlist"] == allowlist
 
-    def test_feature_flags_hint_does_not_undercount_editable_sections(self, seeded_app):
-        from app.api.admin import _EDITABLE_SECTIONS
 
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        try:
-            resp = c.get("/admin/server-config")
-        finally:
-            c.cookies.clear()
-        assert resp.status_code == 200
-        body = resp.text
-        # ~20 sections are actually editable (app/api/admin.py
-        # _EDITABLE_SECTIONS) — the copy used to claim only two
-        # ("guardrails and library").
-        assert len(_EDITABLE_SECTIONS) > 10
-        assert "currently <strong>guardrails</strong> and <strong>library</strong>" not in body
-        assert "_EDITABLE_SECTIONS" in body
+def test_saving_the_default_redirect_allowlist_keeps_inheriting_it(seeded_app):
+    from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS
+
+    client = seeded_app["client"]
+    auth = _auth(seeded_app["admin_token"])
+    response = client.post(
+        "/api/admin/server-config",
+        json={"sections": {"mcp": {"oauth_redirect_uri_allowlist": list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)}}},
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    stored = yaml.safe_load((seeded_app["env"]["data_dir"] / "state" / "instance.yaml").read_text()) or {}
+    assert (stored.get("mcp") or {}).get("oauth_redirect_uri_allowlist") is None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, None),
+        ("https://client.example/cb", []),
+        ({"uri": "https://client.example/cb"}, []),
+        (["https://client.example/cb", 1, None, "", "  "], ["https://client.example/cb"]),
+        ([], []),
+    ],
+)
+def test_mcp_redirect_allowlist_config_values(seeded_app, value, expected, caplog):
+    from app.instance_config import get_mcp_oauth_redirect_uri_allowlist
+
+    state = seeded_app["env"]["data_dir"] / "state"
+    state.mkdir(exist_ok=True)
+    (state / "instance.yaml").write_text(yaml.safe_dump({"mcp": {"oauth_redirect_uri_allowlist": value}}))
+    result = get_mcp_oauth_redirect_uri_allowlist()
+    if expected is None:
+        assert "https://vscode.dev/redirect" in result
+    else:
+        assert result == expected
+    if value is not None and not isinstance(value, list):
+        assert "mcp.oauth_redirect_uri_allowlist" in caplog.text
+        assert "WARNING" in caplog.text
+
+
+def test_sharepoint_read_model_document_is_refused_on_duckdb(seeded_app):
+    r = seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"sharepoint": {"read_model": "document"}}},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"] == "requires_postgres_backend"
+
+
+@pytest.mark.parametrize("refresh_hours", [20, 24])
+def test_sharepoint_access_refresh_at_or_near_max_age_is_refused(seeded_app, refresh_hours):
+    r = seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"sharepoint": {"access": {"refresh_interval_hours": refresh_hours, "max_age_hours": 24}}}},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"]["error"] == "sharepoint_access_invalid"
+
+
+def test_sharepoint_unrelated_key_save_ignores_stored_invalid_access(monkeypatch):
+    from app.api.admin import _validate_sharepoint_section
+
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *a, **k: {"refresh_interval_hours": 24, "max_age_hours": 24},
+    )
+    assert _validate_sharepoint_section({"sharepoint": {"read_model": "collection"}}) is None

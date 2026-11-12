@@ -1,0 +1,16 @@
+{
+  "path": "/admin/store/submissions",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Submissions",
+    "chrome": "admin",
+    "admin": true,
+    "stylesheets": [
+      "css/admin_store_submissions.css"
+    ]
+  },
+  "gate": {}
+}

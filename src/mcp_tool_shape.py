@@ -73,3 +73,57 @@ def tool_name(tool: Optional[Dict[str, Any]]) -> str:
     if not tool:
         return ""
     return str(tool.get("original_name") or tool.get("exposed_name") or "")
+
+
+def input_schema_problem(schema: Any) -> Optional[str]:
+    if not isinstance(schema, dict):
+        return "input_schema must be a JSON object"
+    properties = schema.get("properties", {})
+    if not isinstance(properties, dict):
+        return "input_schema `properties` must be an object"
+    for name, spec in properties.items():
+        if name.startswith("__"):
+            return f"input_schema property {name!r} is reserved: names starting with '__' are not allowed"
+        if not isinstance(spec, (dict, bool)):
+            return f"input_schema property {name!r} must be an object"
+    required = schema.get("required", [])
+    if not isinstance(required, list) or not all(isinstance(r, str) for r in required):
+        return "input_schema `required` must be a list of strings"
+    missing = [r for r in required if r not in properties]
+    if missing:
+        return f"input_schema `required` names {', '.join(map(repr, missing))}, which is not in `properties`"
+    return None
+
+
+def passthrough_schema_problem(schema: Any) -> Optional[str]:
+    if schema is None:
+        return None
+    return input_schema_problem(schema)
+
+
+def transport_schema_problem(schema: Any) -> Optional[str]:
+    if schema is None:
+        return None
+    if not isinstance(schema, dict):
+        return "input_schema must be a JSON object"
+    properties = schema.get("properties")
+    if properties is not None and not isinstance(properties, dict):
+        return "input_schema `properties` must be an object"
+    required = schema.get("required")
+    if required is not None and not (isinstance(required, list) and all(isinstance(n, str) for n in required)):
+        return "input_schema `required` must be a list of strings"
+    return None
+
+
+def transport_schema_code(schema: Any) -> Optional[str]:
+    if transport_schema_problem(schema):
+        return "schema_invalid"
+    if not isinstance(schema, dict):
+        return None
+    properties = schema.get("properties") or {}
+    required = schema.get("required") or []
+    if any(str(name).startswith("_") for name in properties):
+        return "schema_unsupported"
+    if any(name not in properties for name in required):
+        return "schema_unsupported"
+    return None

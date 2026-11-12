@@ -234,6 +234,44 @@ def test_group_mode_follows_the_bound_user_through_an_email_change(group_org, al
     assert len(_groups(alice["id"])) == 2
 
 
+@pytest.mark.parametrize("status", ["DEPROVISIONED", "SUSPENDED"])
+def test_group_mode_deactivated_member_loses_every_group(group_org, alice, pg_instance, fast_refresh, status):
+    from app.auth.group_sources import okta
+    from src.repositories import google_group_sync_state_repo, users_repo
+
+    _refresh(alice)
+    group_org.users["00u1"]["status"] = status
+    group_org.forbidden_groups = {"00gB"}
+    assert _refresh(alice) == "user_gone"
+    assert _groups(alice["id"]) == {}
+
+    users_repo().create(id="u-bob", email="bob@example.com", name="Bob")
+    google_group_sync_state_repo().mark_google_sign_in("u-bob")
+    group_org.add_user("00u2", "bob@example.com", status=status)
+    group_org.group_members["00gA"].append("00u2")
+    bob = {"id": "u-bob", "email": "bob@example.com", "kind": "human"}
+    assert _refresh(bob) == "applied"
+    assert _groups("u-bob") == {}
+    assert _state("u-bob").get("external_id") is None
+    report = okta.probe("bob@example.com")
+    assert [(r.id, r.member_count) for r in report.group_reports if r.id == "00gA"] == [("00gA", 0)]
+    assert report.groups == ()
+
+
+def test_group_mode_status_follows_the_latest_successful_group_read(group_org, alice, fast_refresh):
+    _refresh(alice)
+    group_org.users["00u1"]["status"] = "SUSPENDED"
+    group_org.failing_groups = {"00gB"}
+    assert _refresh(alice) == "user_gone"
+    group_org.failing_groups = {"00gA", "00gB"}
+    assert _refresh(alice) == "user_gone"
+    assert _groups(alice["id"]) == {}
+    group_org.users["00u1"]["status"] = "ACTIVE"
+    group_org.failing_groups = {"00gA"}
+    assert _refresh(alice) == "applied"
+    assert _groups(alice["id"]) == {"okta:00gB": "grp_sales_editor"}
+
+
 def test_group_mode_unbound_account_cannot_take_an_already_bound_okta_user(group_org, alice, pg_instance, fast_refresh):
     from src.repositories import google_group_sync_state_repo, users_repo
 
@@ -332,6 +370,54 @@ def test_okta_admin_group_grants_no_admin(okta_org, alice):
     _refresh(alice)
     names = {r["name"] for r in user_group_members_repo().list_groups_with_meta_for_user(alice["id"])}
     assert "okta:00gA" in names and "Admin" not in names
+
+
+ADMIN_GROUP = "00gADM"
+
+
+@pytest.fixture
+def admin_org(okta_org, settings, pg_instance):
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_groups_repo
+
+    user_groups_repo().ensure_system(SYSTEM_ADMIN_GROUP, "System: full access to all data and admin actions")
+    settings["admin_group"] = ADMIN_GROUP
+    okta_org.set_groups("00u1", [("00g1", "agnes-finance", "OKTA_GROUP"), (ADMIN_GROUP, "agnes-admins", "OKTA_GROUP")])
+    return okta_org
+
+
+def _held(user_id: str) -> set[tuple[str, str]]:
+    from src.repositories import user_group_members_repo
+
+    return {(r["name"], r["source"]) for r in user_group_members_repo().list_groups_with_meta_for_user(user_id)}
+
+
+def test_member_of_the_admin_group_gets_admin_until_the_source_is_turned_off(admin_org, alice):
+    from src.repositories import group_sync_state_repo
+
+    assert _refresh(alice) == "applied"
+    assert _held(alice["id"]) == {
+        ("okta:00g1", SOURCE),
+        (f"okta:{ADMIN_GROUP}", SOURCE),
+        ("Admin", SOURCE),
+    }
+    assert group_sync_state_repo().purge_source(SOURCE) == 3
+    assert _held(alice["id"]) == set()
+
+
+def test_only_the_configured_group_id_maps_to_admin(admin_org, alice, settings):
+    admin_org.set_groups("00u1", [("00g1", "agnes-finance", "OKTA_GROUP")])
+    _refresh(alice)
+    assert ("Admin", SOURCE) not in _held(alice["id"])
+
+    admin_org.set_groups("00u1", [("00gX", "Admin", "OKTA_GROUP")])
+    _refresh(alice)
+    assert _held(alice["id"]) == {("okta:00gX", SOURCE)}
+
+    admin_org.set_groups("00u1", [(ADMIN_GROUP, "agnes-admins", "OKTA_GROUP")])
+    settings["admin_group"] = ""
+    _refresh(alice)
+    assert _held(alice["id"]) == {(f"okta:{ADMIN_GROUP}", SOURCE)}
 
 
 def test_foreign_group_with_same_key_is_not_adopted(okta_org, alice):

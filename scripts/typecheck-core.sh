@@ -40,7 +40,7 @@ elif command -v uv >/dev/null 2>&1; then
     MYPY=(uv run --frozen --quiet mypy)
 else
     echo "typecheck-core: mypy not found. Install the dev extra:" >&2
-    echo "    uv pip install '.[dev]'" >&2
+    echo "    uv sync --frozen --extra dev" >&2
     exit 127
 fi
 

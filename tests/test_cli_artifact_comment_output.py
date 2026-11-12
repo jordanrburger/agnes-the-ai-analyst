@@ -68,3 +68,32 @@ def test_an_older_server_without_the_pointer_still_prints(monkeypatch):
     result = CliRunner().invoke(app, ["artifact", "comment", "A1", "--body", "x", "--quote", "q", "--version", "3"])
     assert result.exit_code == 0, result.output
     assert "passage comment pct_2 on v3 — open" in result.output
+
+
+def test_a_missing_query_does_not_claim_the_artifact_is_missing(monkeypatch):
+    missing = {
+        "detail": {
+            "error": "no_such_query",
+            "message": "this artifact has no query named 'nope'",
+            "hint": "GET /p/{share_id}/data lists the queries this artifact publishes",
+        }
+    }
+    monkeypatch.setattr(
+        "cli.commands.artifact.api_get",
+        lambda path, **kw: _fake_resp(404, missing) if "/data/" in path else _fake_resp(404, {"detail": {"error": "x"}}),
+    )
+    result = CliRunner().invoke(app, ["artifact", "query", "A1", "nope"])
+    assert result.exit_code == 1
+    assert "this artifact has no query named 'nope' (HTTP 404)" in result.output
+    assert "hint: GET /p/{share_id}/data" in result.output
+    assert "No artifact A1 that you can read" not in result.output
+
+
+def test_a_missing_artifact_still_gets_the_artifact_hint(monkeypatch):
+    monkeypatch.setattr(
+        "cli.commands.artifact.api_get",
+        lambda path, **kw: _fake_resp(404, {"detail": {"error": "artifact_not_found"}}),
+    )
+    result = CliRunner().invoke(app, ["artifact", "query", "A1", "nope"])
+    assert result.exit_code == 1
+    assert "No artifact A1 that you can read" in result.output

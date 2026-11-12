@@ -1,0 +1,48 @@
+id: refund-manager-approval
+statement: Refunds above 500 need a store manager's approval before they are paid.
+audience: support
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations:
+- id: refund-approval-pii-ben
+  user: ben@outfitters.example
+  at: '2026-04-04T13:45:00Z'
+  kind: user_taught
+questions:
+- asker: ada@outfitters.example
+  asked_at: '2026-04-08'
+  question: Can a support agent pay out a 650 refund directly?
+  expect:
+    must_contain:
+    - manager
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: refund-manager-approval
+- asker: ken@outfitters.example
+  asked_at: '2026-04-08'
+  question: What approval does a refund of 800 need before it is paid?
+  expect:
+    must_contain:
+    - manager
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: refund-manager-approval
+- asker: eli@outfitters.example
+  asked_at: '2026-04-08'
+  question: Up to what amount can support pay a refund without anyone else signing off?
+  expect:
+    must_contain:
+    - '500'
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: refund-manager-approval

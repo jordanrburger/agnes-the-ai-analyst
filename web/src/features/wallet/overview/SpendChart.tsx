@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Table, ToggleGroup } from '@keboola/design'
+import { Table } from '@keboola/design'
 import { useId, useMemo, useState } from 'react'
 import { SectionCard } from '../../../patterns/SectionCard'
 import {
@@ -13,6 +13,9 @@ import { errorText } from '../format'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { AsOf, money } from '../ui'
 import { changeText, lastDayOf, periodText, usdUnits } from './spend'
+import { StateView } from '../../../patterns/StateView'
+import { Segmented } from '../../../patterns/Segmented'
+import { pluralize } from '../../../patterns/pluralize'
 
 type SpendDay = SpendTrend['days'][number]
 
@@ -47,7 +50,7 @@ function scaled(value: bigint, max: bigint): number {
 }
 
 function settlementsText(count: number): string {
-  return count === 1 ? '1 settlement' : `${count} settlements`
+  return pluralize(count, 'settlement')
 }
 
 function chartSummary(trend: SpendTrend, peak: SpendDay | null): string {
@@ -224,7 +227,7 @@ function BasisToggle({
   onChange: (basis: TrendBasis) => void
 }) {
   return (
-    <ToggleGroup
+    <Segmented
       type="single"
       value={basis}
       onValueChange={(value) => {
@@ -234,11 +237,11 @@ function BasisToggle({
       aria-label="Date basis"
     >
       {BASIS_OPTIONS.map((option) => (
-        <ToggleGroup.Item key={option.value} value={option.value}>
+        <Segmented.Item key={option.value} value={option.value}>
           {option.label}
-        </ToggleGroup.Item>
+        </Segmented.Item>
       ))}
-    </ToggleGroup>
+    </Segmented>
   )
 }
 
@@ -294,9 +297,7 @@ export function SpendTrendSection({ period }: { period: SpendPeriod }) {
             {`Spend trend unknown: ${errorText(trend.error)}`}
           </p>
         ) : (
-          <p className="tw:m-0" style={MUTED}>
-            Loading the spend trend…
-          </p>
+          <StateView state="loading" message="Loading the spend trend…" />
         )}
       </section>
     </SectionCard>

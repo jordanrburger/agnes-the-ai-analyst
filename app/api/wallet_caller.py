@@ -20,7 +20,7 @@ from src.wallet.refusals import Refusal
 class WalletCaller:
     user_id: str
     agent_id: str | None
-    funding_user_id: str | None
+    spender_user_id: str | None
     human: bool
     session_id: str | None
     turn_id: str | None
@@ -64,7 +64,7 @@ def _agent_pat(request: Request, user: Any, agent_id: str) -> WalletCaller:
     return WalletCaller(
         user_id=user["id"],
         agent_id=agent_id,
-        funding_user_id=owner["id"],
+        spender_user_id=owner["id"],
         human=False,
         session_id=None,
         turn_id=None,
@@ -115,7 +115,7 @@ def _mcp_bridge(session_id: str, user: dict) -> WalletCaller:
     return WalletCaller(
         user_id=user["id"],
         agent_id=agent_id,
-        funding_user_id=_session_funding_user(session_id),
+        spender_user_id=_session_funding_user(session_id),
         human=False,
         session_id=session_id,
         turn_id=_turn_id(session_id),
@@ -135,13 +135,13 @@ def _agent_session(request: Request, user: Any) -> WalletCaller:
     agent_id = user.agent_id if isinstance(user, AgentPrincipal) else getattr(session, "agent_id", None)
     if not agent_id:
         raise CallerNotResolved("wallet_requires_agent")
-    funding_user_id = _session_funding_user(session_id)
-    if funding_user_id != caller_user_id:
+    spender_user_id = _session_funding_user(session_id)
+    if spender_user_id != caller_user_id:
         raise CallerNotResolved("wallet_requires_agent")
     return WalletCaller(
         user_id=caller_user_id,
         agent_id=agent_id,
-        funding_user_id=funding_user_id,
+        spender_user_id=spender_user_id,
         human=False,
         session_id=session_id,
         turn_id=_turn_id(session_id),
@@ -165,7 +165,7 @@ def _person(request: Request, user: dict) -> WalletCaller:
     return WalletCaller(
         user_id=user["id"],
         agent_id=None,
-        funding_user_id=user["id"],
+        spender_user_id=user["id"],
         human=_is_human(request, user),
         session_id=None,
         turn_id=None,

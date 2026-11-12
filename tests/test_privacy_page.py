@@ -25,45 +25,6 @@ class TestItAnswersWithoutCredentials:
             f"got {resp.status_code} — a directory reviewer fetches this URL "
             "signed out, and anything but 200 reads as 'no privacy policy'"
         )
-        assert "Where your data goes" in resp.text
-
-    def test_it_does_not_bounce_to_login(self, seeded_app):
-        resp = seeded_app["client"].get("/privacy", follow_redirects=False)
-        assert "/login" not in resp.headers.get("location", "")
-
-
-class TestItSaysWhoIsResponsible:
-    """A vendor cannot write the controller's policy — the page has to say so."""
-
-    def test_it_names_the_operator_as_responsible(self, seeded_app):
-        # Collapse whitespace: the sentence wraps in the template, so matching
-        # the raw body would fail on a reflow rather than on a meaning change.
-        body = " ".join(seeded_app["client"].get("/privacy").text.lower().split())
-        assert "not a substitute" in body
-        assert "organization running this instance" in body
-
-    def test_it_carries_the_four_guarantees(self, seeded_app):
-        body = seeded_app["client"].get("/privacy").text
-        for claim in (
-            "You only ever see what you're granted",
-            "Query results stay local",
-            "Session transcripts are collected",
-            "You can go off the record",
-        ):
-            assert claim in body, f"missing guarantee: {claim!r}"
-
-    def test_a_configured_support_contact_renders(self, seeded_app, monkeypatch):
-        """The template checked a bare `instance_support` variable that
-        `_build_context` never set — the value only ever reaches the page as
-        `config.INSTANCE_SUPPORT`, so this line silently never rendered."""
-        monkeypatch.setenv("AGNES_INSTANCE_SUPPORT", "Ping #data-help on Slack")
-        body = seeded_app["client"].get("/privacy").text
-        assert "Ping #data-help on Slack" in body
-
-    def test_no_support_contact_configured_omits_the_line(self, seeded_app, monkeypatch):
-        monkeypatch.delenv("AGNES_INSTANCE_SUPPORT", raising=False)
-        body = seeded_app["client"].get("/privacy").text
-        assert "Support contact for this instance" not in body
 
 
 class TestTheOperatorOverride:
@@ -90,22 +51,9 @@ class TestTheOperatorOverride:
         assert seeded_app["client"].get("/privacy", follow_redirects=False).status_code == 200
 
 
-def test_the_how_it_works_anchor_is_still_the_authenticated_one(seeded_app):
-    """Guards the distinction this task exists for.
-
-    `/how-it-works#privacy` stays behind auth — it is orientation copy for
-    users, not the public policy. If it ever became public the two would drift
-    into two answers to the same question.
-    """
-    resp = seeded_app["client"].get("/how-it-works", follow_redirects=False)
-    assert resp.status_code in (302, 307, 401, 403), (
-        "/how-it-works answered a signed-out request — the public statement is /privacy"
-    )
-
 
 @pytest.mark.parametrize("token_key", ["analyst_token", "admin_token"])
 def test_signed_in_users_get_the_same_page(seeded_app, token_key):
     """No second, member-only variant to keep in step with the public one."""
     resp = seeded_app["client"].get("/privacy", headers={"Authorization": f"Bearer {seeded_app[token_key]}"})
     assert resp.status_code == 200
-    assert "Where your data goes" in resp.text

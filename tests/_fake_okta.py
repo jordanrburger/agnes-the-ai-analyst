@@ -43,6 +43,7 @@ class FakeOkta:
     group_names: dict[str, str] = field(default_factory=dict)
     group_members: dict[str, list[str]] = field(default_factory=dict)
     forbidden_groups: set[str] = field(default_factory=set)
+    failing_groups: set[str] = field(default_factory=set)
     hide_group_names: bool = False
     forbid_listing: bool = False
 
@@ -188,6 +189,8 @@ class FakeOkta:
         group_id = parts[3]
         if group_id in self.forbidden_groups:
             return forbidden
+        if group_id in self.failing_groups:
+            return httpx.Response(503, json={"errorCode": "E0000009"})
         if group_id not in self.group_names:
             return httpx.Response(404, json={"errorCode": "E0000007"})
         if len(parts) == 4:

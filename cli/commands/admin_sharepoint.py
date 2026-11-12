@@ -88,11 +88,6 @@ Thirteen surfaces:
     reasons applied before calling a gap unexplained. CLI counterpart to
     ``GET /api/admin/sharepoint/connections/{connection_id}/extraction/
     completeness``.
-  - ``scope set-mode`` — flip ``access_mode`` (manual/mirrored) on many of a
-    connection's EXISTING scopes in one call (``--scope`` repeatable or
-    ``--all``) — the fast path for turning ACL mirroring on across a site
-    split across hundreds of bulk-added scopes. CLI counterpart to
-    ``PATCH /api/admin/sharepoint/connections/{connection_id}/scopes/bulk``.
   - ``acl map-site-group`` — map (or ``--unmap``) ONE SharePoint site group
     (Owners/Members/Visitors, or custom — not enumerable through the
     app-only Graph surface this connector uses) to one or more Agnes
@@ -137,21 +132,32 @@ from typing import Any, Dict, List, Optional
 import typer
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 from cli.client import api_get, api_patch, api_post
+from cli.commands.admin_sharepoint_access import access_app, webhook_secret_app
+from cli.lib.terminal_text import terminal_plain, terminal_row, terminal_text
+from cli.lib.user_input import decode_user_text
 from cli.query_hints import sharepoint_connection_not_found_hint
 
-admin_sharepoint_app = typer.Typer(help="Admin: SharePoint connector maintenance triggers")
-scope_app = typer.Typer(help="SharePoint connect wizard scope management")
-connection_app = typer.Typer(help="SharePoint connection management")
-collections_app = typer.Typer(help="SharePoint per-scope collection management")
-acl_app = typer.Typer(help="SharePoint ACL-mirroring configuration")
-graph_app = typer.Typer(help="SharePoint facts-extraction ledger maintenance")
-admin_sharepoint_app.add_typer(scope_app, name="scope")
-admin_sharepoint_app.add_typer(connection_app, name="connection")
-admin_sharepoint_app.add_typer(collections_app, name="collections")
-admin_sharepoint_app.add_typer(acl_app, name="acl")
-admin_sharepoint_app.add_typer(graph_app, name="facts")
+admin_sharepoint_app = typer.Typer(help="Maintain SharePoint connections: crawls, facts, splits and permissions.")
+_SECTION_CRAWLS = "Crawls & facts"
+_SECTION_REPORTS = "Extraction reports"
+_SECTION_SPLITS = "Splitting large sites"
+_SECTION_SETTINGS = "Connections & settings"
+_SECTION_PERMISSIONS = "Document permissions"
+scope_app = typer.Typer(help="Manage the scopes a SharePoint connection crawls.")
+connection_app = typer.Typer(help="Manage SharePoint connections.")
+collections_app = typer.Typer(help="Manage a connection's per-scope collections.")
+acl_app = typer.Typer(help="Configure ACL mirroring for SharePoint connections.")
+graph_app = typer.Typer(help="Maintain the Claim Extraction ledger.")
+admin_sharepoint_app.add_typer(scope_app, name="scope", rich_help_panel=_SECTION_SETTINGS)
+admin_sharepoint_app.add_typer(connection_app, name="connection", rich_help_panel=_SECTION_SETTINGS)
+admin_sharepoint_app.add_typer(collections_app, name="collections", rich_help_panel=_SECTION_SETTINGS)
+admin_sharepoint_app.add_typer(acl_app, name="acl", rich_help_panel=_SECTION_PERMISSIONS)
+admin_sharepoint_app.add_typer(graph_app, name="facts", rich_help_panel=_SECTION_CRAWLS)
+admin_sharepoint_app.add_typer(access_app, name="access", rich_help_panel=_SECTION_PERMISSIONS)
+admin_sharepoint_app.add_typer(webhook_secret_app, name="webhook-secret", rich_help_panel=_SECTION_SETTINGS)
 
 # `runs` renders a nine-column table (connection through error). A default,
 # terminal-detected width truncates every cell to a few characters when
@@ -182,8 +188,10 @@ def _fail(resp, hint: str | None = None) -> None:
     else:
         msg = resp.text or f"HTTP {resp.status_code}"
     typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
-    if hint:
-        typer.echo(hint, err=True)
+    server_hint = detail.get("hint") if isinstance(detail, dict) else None
+    for line in (hint, server_hint):
+        if isinstance(line, str) and line:
+            typer.echo(line, err=True)
     raise typer.Exit(1)
 
 
@@ -255,7 +263,7 @@ def _invalid_group_ids_hint(resp, mapping: dict[str, list[str]], edited: str | N
     return "\n".join(lines) or None
 
 
-@admin_sharepoint_app.command("extract")
+@admin_sharepoint_app.command("extract", rich_help_panel=_SECTION_CRAWLS)
 def extract(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     concurrency: Optional[int] = typer.Option(
@@ -367,12 +375,14 @@ def extract(
     typer.echo(f"Enqueued corpus-extraction job {body.get('job_id')} (status: {body.get('status')}{suffix})")
 
 
-@admin_sharepoint_app.command("retry-empty")
+@admin_sharepoint_app.command("retry-empty", rich_help_panel=_SECTION_CRAWLS)
 def retry_empty(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Re-queue this connection's ``convert_empty`` backlog — documents that
+    """Re-queue documents that converted with no text for another pass.
+
+    Re-queue this connection's ``convert_empty`` backlog — documents that
     converted fine but carried no text (a scan with no text layer, most
     commonly) — for another conversion pass.
 
@@ -409,7 +419,16 @@ def retry_empty(
     )
 
 
-@admin_sharepoint_app.command("facts-extract")
+def _reread_conflict_detail(resp: Any) -> Dict[str, Any]:
+    try:
+        body = resp.json()
+    except ValueError:
+        return {}
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return detail if isinstance(detail, dict) else {}
+
+
+@admin_sharepoint_app.command("facts-extract", rich_help_panel=_SECTION_CRAWLS)
 def facts_extract(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     doc_id: List[str] = typer.Option(
@@ -421,9 +440,18 @@ def facts_extract(
         help="Hard ceiling for this one run, seconds (0 = unbounded). Default: the configured "
         "extraction.facts.run_timeout_s.",
     ),
+    reread: bool = typer.Option(
+        False,
+        "--reread",
+        help="Read again every document extracted under an older model, prompt or ontology. Shows the document "
+        "count and estimated cost, then asks before starting.",
+    ),
+    yes: bool = typer.Option(False, "--yes", help="With --reread: start without asking, after showing the count."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Build the fact graph over this connection's ALREADY-INDEXED corpus,
+    """Build the Knowledge Graph over the already-indexed corpus, without a crawl.
+
+    Build the fact graph over this connection's ALREADY-INDEXED corpus,
     without running a crawl first.
 
     Enqueues the ``sharepoint-facts-extraction`` job — the same job a "run
@@ -438,6 +466,9 @@ def facts_extract(
     ``graph.enabled`` is off), ``409 facts_extraction_already_running`` (one
     is already queued/running for this connection), ``404`` (unknown or
     non-SharePoint connection id).
+
+    With ``--doc-id`` it runs while ``extraction.facts.enabled`` is off, and
+    reads only those documents. With ``--reread`` it needs the switch on.
     """
     payload: dict = {}
     if doc_id:
@@ -445,10 +476,24 @@ def facts_extract(
     if timeout_s is not None:
         payload["timeout_s"] = timeout_s
 
-    resp = api_post(
-        f"/api/admin/sharepoint/connections/{connection_id}/facts-extract",
-        json=payload or None,
-    )
+    if reread:
+        payload["reread"] = True
+    resp = api_post(f"/api/admin/sharepoint/connections/{connection_id}/facts-extract", json=payload or None)
+    if reread and resp.status_code == 409:
+        detail = _reread_conflict_detail(resp)
+        if detail.get("error") == "facts_reread_confirmation_required":
+            documents = int(detail.get("documents") or 0)
+            typer.echo(detail.get("message"))
+            if not documents:
+                return
+            cost = detail.get("estimated_cost_usd")
+            typer.echo(f"Estimated cost: {'unknown, no cost history yet' if cost is None else f'${cost:.2f}'}")
+            if not yes and not typer.confirm(f"Read {documents} documents?"):
+                raise typer.Exit(1)
+            resp = api_post(
+                f"/api/admin/sharepoint/connections/{connection_id}/facts-extract",
+                json={**payload, "confirm_documents": documents},
+            )
     if resp.status_code != 202:
         _fail(resp)
     body = resp.json()
@@ -456,6 +501,82 @@ def facts_extract(
         typer.echo(json.dumps(body, indent=2))
         return
     typer.echo(f"Enqueued sharepoint-facts-extraction job {body.get('job_id')} (status: {body.get('status')})")
+
+
+@admin_sharepoint_app.command("facts-prune-excluded", rich_help_panel=_SECTION_CRAWLS)
+def facts_prune_excluded(
+    connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Count the excluded files and their claims; write nothing."),
+    batch: int = typer.Option(2000, "--batch", min=1, max=20000, help="Files whose claims one request deletes."),
+    sweep_limit: int = typer.Option(
+        20000, "--sweep-limit", min=1, max=200000, help="Orphaned edges and nodes one request removes."
+    ),
+    once: bool = typer.Option(False, "--once", help="Send one request instead of repeating until done."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Remove fact-graph evidence from documents the exclude paths keep out.
+
+    Deletes the claims of every document matching the connection's
+    ``exclude_paths`` (set with ``facts-config --exclude-path``), then removes
+    the nodes and edges left with no evidence, in bounded requests until none
+    are left; it can be stopped and run again. ``--dry-run`` only counts. In a
+    collection other connections route into, only what all exclude goes. A file
+    whose claims a kept identical copy relies on stays, as files_kept_for_copy.
+
+    Needs the ``facts_exclude_paths`` switch (``404`` while it is off) and at
+    least one exclude path (``409 facts_exclude_paths_empty``). Refuses while
+    a facts-extraction pass runs or a submitted batch is still being
+    collected for any connection feeding a pruned collection.
+    """
+    totals = {"files_pruned": 0, "claims_deleted": 0, "edges_swept": 0, "nodes_swept": 0}
+    while True:
+        resp = api_post(
+            f"/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded",
+            json={"dry_run": dry_run, "max_files": batch, "sweep_limit": sweep_limit},
+            timeout=600.0,
+        )
+        if resp.status_code != 200:
+            _fail(resp)
+        body = resp.json()
+        if dry_run:
+            if as_json:
+                typer.echo(json.dumps(body, indent=2))
+                return
+            skipped = body.get("shared_collections_skipped")
+            why = " (another connection has no exclude paths, so nothing there can match)" if skipped else ""
+            typer.echo(
+                f"[dry run] patterns={body.get('patterns')} files_excluded={body.get('files_excluded')} "
+                f"files_with_claims={body.get('files_with_claims')} claims={body.get('claims')} "
+                f"files_kept_for_copy={body.get('files_kept_for_copy')} "
+                f"claims_kept_for_copy={body.get('claims_kept_for_copy')} "
+                f"shared_collections_skipped={skipped}{why}"
+            )
+            return
+        for key in totals:
+            totals[key] += int(body.get(key) or 0)
+        if as_json:
+            typer.echo(json.dumps(body))
+        else:
+            typer.echo(
+                f"pruned_files={body.get('files_pruned')} claims_deleted={body.get('claims_deleted')} "
+                f"more_files={body.get('more_files')} "
+                f"edges_swept={body.get('edges_swept')} nodes_swept={body.get('nodes_swept')}"
+            )
+        if once or body.get("done"):
+            break
+        if body.get("sweep_skipped"):
+            time.sleep(5)
+    if not as_json:
+        state = "done" if body.get("done") else "stopped after one request"
+        kept = (
+            f" files_kept_for_copy={body.get('files_kept_for_copy')} claims_kept_for_copy={body.get('claims_kept_for_copy')}"
+            if body.get("done")
+            else ""
+        )
+        typer.echo(
+            f"{state}: files_pruned={totals['files_pruned']} claims_deleted={totals['claims_deleted']} "
+            f"edges_swept={totals['edges_swept']} nodes_swept={totals['nodes_swept']}{kept}"
+        )
 
 
 @graph_app.command("reset")
@@ -472,7 +593,9 @@ def facts_reset(
     dry_run: bool = typer.Option(False, "--dry-run", help="Compute and report without writing anything back."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Recovery surface for a facts-ledger entry a PRE-fix pass wrote as
+    """Reset a facts-ledger entry wrongly marked done so it is extracted again.
+
+    Recovery surface for a facts-ledger entry a PRE-fix pass wrote as
     ``done`` despite never landing a single claim in the fact graph — an
     ingest refusal, or a rejected/deferred citation, that happened AFTER the
     ledger's optimistic write. Left alone, the ledger's ``is_up_to_date``
@@ -532,7 +655,9 @@ def scope_bulk_add(
         help='JSON file: a list of folder paths, or {"paths": [...]}. Combined with any --path.',
     ),
     path: List[str] = typer.Option(
-        [], "--path", help="One folder path to add, admin-typed (e.g. 'Folder A/Sub') — repeatable"
+        [],
+        "--path",
+        help="One folder path to add, admin-typed (e.g. 'Folder A/Sub'; '/' adds the whole library) — repeatable",
     ),
     drive_id: Optional[str] = typer.Option(
         None,
@@ -566,7 +691,9 @@ def scope_bulk_add(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Confirm many folder paths as scopes in one call — the fast path for
+    """Confirm many folder paths as scopes in one call.
+
+    Confirm many folder paths as scopes in one call — the fast path for
     splitting one large SharePoint site across several connections, each
     with its own crawl and facts jobs, so they run in parallel (pair with
     ``agnes admin sharepoint connection clone`` above).
@@ -584,6 +711,10 @@ def scope_bulk_add(
     call creates to ONE shared collection instead; the SAME
     ``--collection-id`` across several bulk-add calls (one per connection
     in the split) grows one collection for the whole site.
+
+    When three or more, and at least half, of one folder's subfolders are
+    scopes after the call, a suggestion line names the parent folder: a
+    scope on it also covers subfolders created later.
     """
     if collection_id and collection_name:
         typer.echo("Error: --collection-id and --collection-name are mutually exclusive", err=True)
@@ -599,7 +730,7 @@ def scope_bulk_add(
     paths: List[str] = list(path)
     if paths_file is not None:
         try:
-            raw = json.loads(paths_file.read_text(encoding="utf-8"))
+            raw = json.loads(decode_user_text(paths_file))
         except (OSError, ValueError) as exc:
             typer.echo(f"Error: could not read {paths_file}: {exc}", err=True)
             raise typer.Exit(1) from exc
@@ -636,6 +767,14 @@ def scope_bulk_add(
         typer.echo(f"  failed: {entry['path']} ({entry['reason']})")
     for entry in result["skipped"]:
         typer.echo(f"  skipped: {entry['path']} (already present as {entry['source_scope_id']})")
+    for proposal in result.get("parent_scope_proposals") or []:
+        parent = proposal["parent_path"] or "the whole library"
+        typer.echo(
+            f"Suggestion: {proposal['scoped_folders']:,} of the {proposal['folders']:,} folders in {parent} are "
+            "scopes. A scope on the parent folder covers all of them and folders created later; "
+            f'add it with --path "{proposal["parent_path"] or "/"}" and remove the subfolder scopes, unless they need '
+            "different groups."
+        )
 
 
 @scope_app.command("list")
@@ -643,7 +782,9 @@ def scope_list(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Every confirmed scope on this connection — path, collection, and its
+    """List this connection's confirmed scopes with their crawl filters.
+
+    Every confirmed scope on this connection — path, collection, and its
     "modified since" crawl filter (TCRD-296 gap #80): the scope's OWN
     override when it has one, else the connection-wide default it inherits
     (``(default)``), else ``-`` for no filter at all. CLI counterpart to
@@ -675,10 +816,12 @@ def scope_list(
             mm_cell = f"since {value} (default)"
         collection = item.get("collection") or {}
         table.add_row(
-            str(item.get("source_scope_id")),
-            str(item.get("display_path")),
-            str(collection.get("name") or "-"),
-            mm_cell,
+            *terminal_row(
+                item.get("source_scope_id"),
+                item.get("display_path"),
+                collection.get("name") or "-",
+                mm_cell,
+            )
         )
     _console.print(table)
 
@@ -689,7 +832,9 @@ def connection_clone(
     name: str = typer.Option(..., "--name", help="Name for the new sibling connection"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Create a sibling SharePoint connection wired to the SAME credential
+    """Create a sibling connection with the same credentials and no scopes.
+
+    Create a sibling SharePoint connection wired to the SAME credential
     material as ``connection_id`` (tenant/client identity, and the
     certificate/client-secret — a vault-stored one is copied verbatim,
     never decrypted; an env-var-sourced one resolves on its own, nothing to
@@ -741,7 +886,9 @@ def collections_consolidate(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Fold this connection's own per-scope collections into ONE target —
+    """Fold this connection's per-scope collections into one.
+
+    Fold this connection's own per-scope collections into ONE target —
     the after-the-fact fix for a large site split across many bulk-added
     scopes that ended up one collection per scope (CLI counterpart to
     ``POST /api/admin/sharepoint/connections/{connection_id}/collections/
@@ -839,7 +986,9 @@ def _print_shard_plan(body: Dict[str, Any]) -> None:
         )
         return
 
-    table = Table(title=f"Shard plan — {body.get('signal')} signal, target {body.get('target_docs')} docs/shard")
+    table = Table(
+        title=terminal_text(f"Shard plan — {body.get('signal')} signal, target {body.get('target_docs')} docs/shard")
+    )
     table.add_column("DRIVE", style="bold")
     table.add_column("#", justify="right")
     table.add_column("LABEL")
@@ -847,11 +996,13 @@ def _print_shard_plan(body: Dict[str, Any]) -> None:
     table.add_column("UNITS", justify="right")
     for shard in body.get("shards") or []:
         table.add_row(
-            str(shard.get("drive_id")),
-            str(shard.get("index")),
-            str(shard.get("label")),
-            str(shard.get("expected")),
-            str(shard.get("targets_count")),
+            *terminal_row(
+                shard.get("drive_id"),
+                shard.get("index"),
+                shard.get("label"),
+                shard.get("expected"),
+                shard.get("targets_count"),
+            )
         )
     _console.print(table)
     total_expected = sum(int(s.get("expected") or 0) for s in (body.get("shards") or []))
@@ -868,7 +1019,7 @@ def _print_shard_plan(body: Dict[str, Any]) -> None:
             typer.echo(f"  ... and {len(loose) - 20} more")
 
 
-@admin_sharepoint_app.command("shard-plan")
+@admin_sharepoint_app.command("shard-plan", rich_help_panel=_SECTION_CRAWLS)
 def shard_plan_cmd(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     min_modified: Optional[str] = typer.Option(
@@ -878,7 +1029,9 @@ def shard_plan_cmd(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Preview what ``agnes admin sharepoint extract`` would plan on its
+    """Preview the automatic parallel crawl plan without creating anything.
+
+    Preview what ``agnes admin sharepoint extract`` would plan on its
     own for this connection's site — the AUTOMATIC parallel crawl, no
     ``--n`` to choose, nothing created. CLI counterpart to
     ``GET /api/admin/sharepoint/connections/{connection_id}/shard-plan``.
@@ -911,13 +1064,15 @@ def shard_plan_cmd(
 # ---------------------------------------------------------------------------
 
 
-@admin_sharepoint_app.command("acl-snapshot")
+@admin_sharepoint_app.command("acl-snapshot", rich_help_panel=_SECTION_PERMISSIONS)
 def acl_snapshot_cmd(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     show_scopes: bool = typer.Option(False, "--scopes", help="Also print every captured scope's own principal list"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Who SharePoint itself says can see this connection's scopes —
+    """Show who SharePoint says can see this connection's scopes.
+
+    Who SharePoint itself says can see this connection's scopes —
     captured periodically by the ``sharepoint-acl-sync`` job for EVERY
     scope, regardless of ``access_mode``. Informational only: this never
     changes what Agnes grants — only a scope confirmed with ``access_mode
@@ -1004,12 +1159,12 @@ def _split_collection_flags_checked(
 
 
 def _print_split_plan(body: Dict[str, Any]) -> None:
-    table = Table(title=f"Split plan — drive {body.get('drive_id')}")
+    table = Table(title=terminal_text(f"Split plan — drive {body.get('drive_id')}"))
     table.add_column("GROUP", style="bold")
     table.add_column("FOLDERS", justify="right")
     table.add_column("DOCUMENTS", justify="right")
     for group in body.get("groups") or []:
-        table.add_row(group["name"], str(len(group.get("folders") or [])), str(group.get("documents", 0)))
+        table.add_row(*terminal_row(group["name"], len(group.get("folders") or []), group.get("documents", 0)))
     _console.print(table)
     _console.print(f"Total documents across all folders: {body.get('total_documents', 0)}")
     collection = body.get("collection")
@@ -1030,7 +1185,7 @@ def _print_split_plan(body: Dict[str, Any]) -> None:
             typer.echo(f"  ... and {len(loose) - 20} more")
 
 
-@admin_sharepoint_app.command("split-plan")
+@admin_sharepoint_app.command("split-plan", rich_help_panel=_SECTION_SPLITS)
 def split_plan_cmd(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     n: int = typer.Option(..., "--n", help="Number of sibling connections to divide the site's top-level folders into"),
@@ -1061,7 +1216,9 @@ def split_plan_cmd(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Preview how ``agnes admin sharepoint split`` would divide this
+    """Preview how split would divide this connection's site.
+
+    Preview how ``agnes admin sharepoint split`` would divide this
     connection's site — greedy-packs the drive root's top-level folders into
     ``--n`` groups of roughly equal document count, WITHOUT creating
     anything. CLI counterpart to
@@ -1097,7 +1254,7 @@ def split_plan_cmd(
     _print_split_plan(body)
 
 
-@admin_sharepoint_app.command("split")
+@admin_sharepoint_app.command("split", rich_help_panel=_SECTION_SPLITS)
 def split_cmd(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id to split"),
     n: int = typer.Option(..., "--n", help="Number of sibling connections to create"),
@@ -1137,7 +1294,9 @@ def split_cmd(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Create ``--n`` sibling SharePoint connections, each wired to the same
+    """Split a connection's site across several sibling connections.
+
+    Create ``--n`` sibling SharePoint connections, each wired to the same
     credential material as ``connection_id`` and given its own slice of the
     site's top-level folders as confirmed scopes — the fast path this
     automates being ``agnes admin sharepoint connection clone`` +
@@ -1203,7 +1362,7 @@ def split_cmd(
         typer.echo("Crawl enqueued for each connection (skipped silently if extraction is not currently usable).")
 
 
-@admin_sharepoint_app.command("split-merge")
+@admin_sharepoint_app.command("split-merge", rich_help_panel=_SECTION_SPLITS)
 def split_merge_cmd(
     target_id: str = typer.Argument(..., help="SharePoint source_connections id to merge the siblings INTO"),
     sibling: List[str] = typer.Option(
@@ -1237,7 +1396,9 @@ def split_merge_cmd(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Fold several sibling SharePoint connections — a large site manually
+    """Merge the sibling connections of a split site back into one.
+
+    Fold several sibling SharePoint connections — a large site manually
     split across them (``agnes admin sharepoint split``, or a hand-built
     ``connection clone`` + ``scope bulk-add`` split) — back into ONE,
     carrying over every sibling's crawl/facts progress so the merged
@@ -1327,9 +1488,9 @@ _COMPLETENESS_STATUS_STYLE = {
 
 def _print_completeness_table(body: Dict[str, Any]) -> None:
     rows = sorted(body.get("rows") or [], key=lambda r: r.get("gap") if r.get("gap") is not None else -1, reverse=True)
-    title = f"SharePoint completeness — connection {body.get('connection_id')}"
+    title = Text(terminal_plain(f"SharePoint completeness — connection {body.get('connection_id')}"))
     if body.get("provisional"):
-        title += " [yellow](provisional — a crawl is running)[/yellow]"
+        title.append(" (provisional — a crawl is running)", style="yellow")
     table = Table(title=title)
     table.add_column("SCOPE / FOLDER", style="bold")
     table.add_column("EXPECTED", justify="right")
@@ -1344,19 +1505,21 @@ def _print_completeness_table(body: Dict[str, Any]) -> None:
 
     def _add(row: Dict[str, Any], *, indent: bool = False) -> None:
         style = _COMPLETENESS_STATUS_STYLE.get(row.get("status") or "", "")
-        status = f"[{style}]{row.get('status')}[/{style}]" if style else str(row.get("status"))
+        status = Text(terminal_plain(row.get("status")), style=style)
         label = f"  {row['label']}" if indent else row["label"]
         table.add_row(
-            label,
-            _fmt_count(row.get("expected")),
-            _fmt_count(row.get("indexed")),
-            _fmt_count(row.get("rejected")),
-            _fmt_count(row.get("failed")),
-            _fmt_count(row.get("empty")),
-            _fmt_count(row.get("skipped_unsupported")),
-            _fmt_count(row.get("oversize")),
-            _fmt_count(row.get("gap")),
-            status,
+            *terminal_row(
+                label,
+                _fmt_count(row.get("expected")),
+                _fmt_count(row.get("indexed")),
+                _fmt_count(row.get("rejected")),
+                _fmt_count(row.get("failed")),
+                _fmt_count(row.get("empty")),
+                _fmt_count(row.get("skipped_unsupported")),
+                _fmt_count(row.get("oversize")),
+                _fmt_count(row.get("gap")),
+                status,
+            )
         )
 
     for row in rows:
@@ -1371,11 +1534,29 @@ def _print_completeness_table(body: Dict[str, Any]) -> None:
         f"Total — expected: {_fmt_count(total.get('expected'))}, indexed: {_fmt_count(total.get('indexed'))}, "
         f"gap: {_fmt_count(total.get('gap'))}, status: {total.get('status')}"
     )
+    uncovered = body.get("uncovered_folders") or []
+    if uncovered:
+        noun = "uncovered folder" if len(uncovered) == 1 else "uncovered folders"
+        folders = Table(title=Text(f"{len(uncovered):,} {noun} — no scope covers them, so they are never crawled"))
+        folders.add_column("FOLDER", style="bold yellow")
+        folders.add_column("SCOPED SIBLINGS", justify="right")
+        folders.add_column("SCOPES INSIDE", justify="right")
+        folders.add_column("ITEM ID", style="dim")
+        for folder in uncovered:
+            folders.add_row(
+                *terminal_row(
+                    folder.get("path"),
+                    _fmt_count(folder.get("scoped_siblings")),
+                    _fmt_count(folder.get("nested_scopes")),
+                    folder.get("item_id"),
+                )
+            )
+        _console.print(folders)
     for caveat in body.get("caveats") or []:
         _console.print(f"[dim]note: {caveat}[/dim]")
 
 
-@admin_sharepoint_app.command("completeness")
+@admin_sharepoint_app.command("completeness", rich_help_panel=_SECTION_REPORTS)
 def completeness_cmd(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     min_modified: Optional[str] = typer.Option(
@@ -1386,7 +1567,9 @@ def completeness_cmd(
     refresh: bool = typer.Option(False, "--refresh", help="Bypass the 10-minute cache and recompute"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """ "Did we really get everything?" — Graph Search's own document count
+    """Compare SharePoint's document count per scope with what was indexed.
+
+    "Did we really get everything?" — Graph Search's own document count
     per scope (and, for a single whole-drive scope, per top-level folder)
     against what actually landed in the corpus, with the crawl's own
     failed/empty/skipped/oversize reasons applied before calling a gap
@@ -1396,6 +1579,10 @@ def completeness_cmd(
     Rows are sorted by ``gap`` descending — the ones most worth a look come
     first. ``provisional`` in the title means a crawl is running right now;
     the numbers are still shown, just labeled as a snapshot mid-crawl.
+
+    A second table lists uncovered folders: for a parent holding two or
+    more folder scopes, each of its other child folders. They are never
+    crawled.
     """
     params: Dict[str, Any] = {}
     if min_modified:
@@ -1500,14 +1687,16 @@ def _print_breakdown(
     ext_table.add_column("EMPTY TEXT", justify="right")
     for row in body.get("by_extension") or []:
         ext_table.add_row(
-            row.get("extension") or "(none)",
-            _fmt_count_bytes(row.get("indexed")),
-            _fmt_count_bytes(row.get("rejected")),
-            _fmt_count_bytes(row.get("processing")),
-            _fmt_count_bytes(row.get("pending")),
-            _fmt_count_bytes(row.get("needs_review")),
-            _fmt_count(row.get("failed")),
-            _fmt_count(row.get("empty_text")),
+            *terminal_row(
+                row.get("extension") or "(none)",
+                _fmt_count_bytes(row.get("indexed")),
+                _fmt_count_bytes(row.get("rejected")),
+                _fmt_count_bytes(row.get("processing")),
+                _fmt_count_bytes(row.get("pending")),
+                _fmt_count_bytes(row.get("needs_review")),
+                _fmt_count(row.get("failed")),
+                _fmt_count(row.get("empty_text")),
+            )
         )
     _console.print(ext_table)
 
@@ -1523,11 +1712,11 @@ def _print_breakdown(
             f"{ext or '(none)'}: {n}"
             for ext, n in sorted((row.get("by_extension") or {}).items(), key=lambda kv: -kv[1])
         )
-        reason_table.add_row(row.get("reason") or "", _fmt_count(row.get("count")), exts)
+        reason_table.add_row(*terminal_row(row.get("reason") or "", _fmt_count(row.get("count")), exts))
     _console.print(reason_table)
 
 
-@admin_sharepoint_app.command("breakdown")
+@admin_sharepoint_app.command("breakdown", rich_help_panel=_SECTION_REPORTS)
 def breakdown_cmd(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     since: Optional[str] = typer.Option(None, "--since", help="Only runs started on/after this ISO date/datetime"),
@@ -1535,7 +1724,9 @@ def breakdown_cmd(
     limit: int = typer.Option(20, "--limit", min=0, help="Cap failure-reason rows shown (0 = no cap)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """ "How many documents did we get, how many did we not, broken down by
+    """Count indexed and missing documents by file type and failure reason.
+
+    "How many documents did we get, how many did we not, broken down by
     file type and by reason" — documents grouped by REAL file extension
     (parsed from ``corpus_files.path``, never ``filename``/``file_type``)
     against the crawl's own recorded failures (grouped by NORMALIZED reason,
@@ -1639,6 +1830,11 @@ def _fmt_facts_backlog_suffix(facts: Dict[str, Any]) -> str:
     n = facts.get("facts_pending_documents")
     if not n:
         return ""
+    if facts.get("facts_stop"):
+        return f" · [bold yellow]{n} left, limit reached[/bold yellow]"
+    skipped = facts.get("facts_pass_skipped")
+    if skipped:
+        return f" · [bold yellow]{n} waiting, pass skipped during a {skipped.get('by')}[/bold yellow]"
     state = "continuing" if facts.get("facts_pass_running") else "not running"
     return f" · {n} backlog, {state}"
 
@@ -1756,17 +1952,25 @@ def _print_provider_limit_conditions(conditions: Optional[List[Dict[str, Any]]])
         retry_after = condition.get("retry_after_s")
         retry_hint = f"retrying in {max(1, round(retry_after / 60))}m" if retry_after else "retrying automatically"
         _console.print(
-            f"[bold yellow]{_condition_label(condition)}:[/bold yellow] {condition.get('provider')}{scope} — "
-            f"{condition.get('message') or condition.get('reason')}; {retry_hint}."
+            Text.assemble(
+                (terminal_plain(f"{_condition_label(condition)}:"), "bold yellow"),
+                terminal_plain(
+                    f" {condition.get('provider')}{scope} — "
+                    f"{condition.get('message') or condition.get('reason')}; {retry_hint}."
+                ),
+            )
         )
 
 
 def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
     _print_provider_limit_conditions(body.get("conditions"))
+    spend_cap = body.get("facts_spend_cap") or {}
+    if spend_cap.get("status") not in (None, "off"):
+        _console.print(terminal_text(spend_cap.get("message")))
     rows = body.get("connections") or []
     totals = body.get("totals") or {}
     scope = "all connections" if show_all else "active"
-    table = Table(title=f"SharePoint extraction fleet ({len(rows)} {scope}, as of {body.get('as_of', '')})")
+    table = Table(title=terminal_text(f"SharePoint extraction fleet ({len(rows)} {scope}, as of {body.get('as_of', '')})"))
     table.add_column("CONNECTION", style="bold")
     table.add_column("PHASE")
     table.add_column("FILES DONE/SEEN", justify="right")
@@ -1782,20 +1986,21 @@ def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
         files_done = run.get("files_done") if run else None
         files_seen = run.get("files_seen") if run else None
         files_cell = "—" if files_done is None else f"{files_done:,} / {files_seen:,}"
-        phase = _fmt_phase(run)
-        if row.get("stuck"):
-            phase = f"[bold red]{phase} STUCK?[/bold red]"
+        phase_text = terminal_plain(_fmt_phase(run))
+        phase = Text(f"{phase_text} STUCK?", style="bold red") if row.get("stuck") else Text(phase_text)
         error = _fmt_error_cell(run)
         table.add_row(
-            str(row.get("connection_name") or row.get("connection_id")),
-            phase,
-            files_cell,
-            _fmt_rate(row.get("files_per_min")),
-            _fmt_facts(row.get("facts")),
-            _fmt_tokens((run or {}).get("usage") or {}),
-            _fmt_cost(row.get("estimated_cost_usd")),
-            _fmt_ago(row.get("checkpoint_age_s")),
-            error[:60],
+            *terminal_row(
+                row.get("connection_name") or row.get("connection_id"),
+                phase,
+                files_cell,
+                _fmt_rate(row.get("files_per_min")),
+                _fmt_facts(row.get("facts")),
+                _fmt_tokens((run or {}).get("usage") or {}),
+                _fmt_cost(row.get("estimated_cost_usd")),
+                _fmt_ago(row.get("checkpoint_age_s")),
+                error[:60],
+            )
         )
     _console.print(table)
     doomed = totals.get("skipped_doomed") or 0
@@ -1813,8 +2018,8 @@ def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
 # bare-invocation fleet dashboard (`agnes admin sharepoint runs`) AND a
 # `cancel` subcommand (`agnes admin sharepoint runs cancel <run_id>`) —
 # same shape as `activity_app` (`cli/commands/admin_activity.py`).
-runs_app = typer.Typer(help="Extraction fleet dashboard + run cancellation")
-admin_sharepoint_app.add_typer(runs_app, name="runs")
+runs_app = typer.Typer(help="Show the extraction fleet dashboard and cancel runs.")
+admin_sharepoint_app.add_typer(runs_app, name="runs", rich_help_panel=_SECTION_CRAWLS)
 
 
 @runs_app.callback(invoke_without_command=True)
@@ -1877,7 +2082,9 @@ def runs_cancel(
     run_id: str = typer.Argument(..., help="The run id (see `agnes admin sharepoint runs --json`)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Force-close a run Stop alone cannot reach — a crawl whose loop is
+    """Force-close a run that Stop cannot reach.
+
+    Force-close a run Stop alone cannot reach — a crawl whose loop is
     genuinely stuck never observes the cooperative stop flag either (the
     2026-09-02 incident this command answers: an hour of `running` with no
     checkpoint, ended by hand via two SQL updates and a re-trigger).
@@ -1903,7 +2110,7 @@ def runs_cancel(
         )
 
 
-@admin_sharepoint_app.command("facts-config")
+@admin_sharepoint_app.command("facts-config", rich_help_panel=_SECTION_SETTINGS)
 def facts_config(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     retry_mode: Optional[str] = typer.Option(
@@ -1968,9 +2175,35 @@ def facts_config(
         "--clear-cache-user-turn",
         help="Remove the cache_user_turn override — falls back to extraction.facts.cache_user_turn.",
     ),
+    exclude_path: List[str] = typer.Option(
+        [],
+        "--exclude-path",
+        help="A glob, matched case-insensitively against each document's whole stored path ('*' is any "
+        "run of characters, '/' included; '?' is one character), whose documents never reach fact "
+        "extraction — e.g. '*/data room/*'. Repeatable; the "
+        "given list REPLACES the stored one. Needs the facts_exclude_paths switch. Left untouched when not "
+        "given.",
+    ),
+    clear_exclude_paths: bool = typer.Option(
+        False, "--clear-exclude-paths", help="Remove every exclude path — all documents are extracted again."
+    ),
+    extract_since: Optional[str] = typer.Option(
+        None,
+        "--extract-since",
+        help="A date (YYYY-MM-DD): fact extraction reads only documents last changed in SharePoint on or "
+        "after it, so older documents are neither read nor counted as pending. Needs the "
+        "facts_extract_since switch. Left untouched when not given.",
+    ),
+    clear_extract_since: bool = typer.Option(
+        False,
+        "--clear-extract-since",
+        help="Remove the start date — documents changed before it become pending again.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Set (or clear) this connection's own ``extraction.facts.retry_mode``,
+    """Set or clear this connection's Claim Extraction settings.
+
+    Set (or clear) this connection's own ``extraction.facts.retry_mode``,
     ``extraction.facts.transport``, ``extraction.facts.provider``,
     ``extraction.facts.vertex_region`` and/or
     ``extraction.facts.cache_user_turn``, overriding the instance-level
@@ -2016,6 +2249,14 @@ def facts_config(
     touching_provider = clear_provider or provider is not None
     touching_vertex_region = clear_vertex_region or vertex_region is not None
     touching_cache_user_turn = clear_cache_user_turn or cache_user_turn is not None
+    if clear_exclude_paths and exclude_path:
+        typer.echo("Error: pass either --exclude-path or --clear-exclude-paths, not both", err=True)
+        raise typer.Exit(1)
+    touching_exclude_paths = clear_exclude_paths or bool(exclude_path)
+    if clear_extract_since and extract_since is not None:
+        typer.echo("Error: pass either --extract-since or --clear-extract-since, not both", err=True)
+        raise typer.Exit(1)
+    touching_extract_since = clear_extract_since or extract_since is not None
     if (
         not clear
         and retry_mode is None
@@ -2023,12 +2264,15 @@ def facts_config(
         and not touching_provider
         and not touching_vertex_region
         and not touching_cache_user_turn
+        and not touching_exclude_paths
+        and not touching_extract_since
     ):
         typer.echo(
             "Error: one of --retry-mode or --clear is required "
             "(or --transport / --clear-transport / --provider / --clear-provider / "
             "--vertex-region / --clear-vertex-region / --cache-user-turn / "
-            "--clear-cache-user-turn)",
+            "--clear-cache-user-turn / --exclude-path / --clear-exclude-paths / "
+            "--extract-since / --clear-extract-since)",
             err=True,
         )
         raise typer.Exit(1)
@@ -2052,7 +2296,14 @@ def facts_config(
     if (
         not clear
         and retry_mode is None
-        and (touching_transport or touching_provider or touching_vertex_region or touching_cache_user_turn)
+        and (
+            touching_transport
+            or touching_provider
+            or touching_vertex_region
+            or touching_cache_user_turn
+            or touching_exclude_paths
+            or touching_extract_since
+        )
     ):
         current = api_get(f"/api/admin/source-connections/{connection_id}")
         if current.status_code != 200:
@@ -2072,6 +2323,10 @@ def facts_config(
         payload["vertex_region"] = None if clear_vertex_region else vertex_region
     if touching_cache_user_turn:
         payload["cache_user_turn"] = None if clear_cache_user_turn else cache_user_turn
+    if touching_exclude_paths:
+        payload["exclude_paths"] = None if clear_exclude_paths else list(exclude_path)
+    if touching_extract_since:
+        payload["extract_since"] = None if clear_extract_since else extract_since
 
     resp = api_patch(
         f"/api/admin/sharepoint/connections/{connection_id}/extraction/facts-config",
@@ -2100,9 +2355,14 @@ def facts_config(
     resolved_cut = body.get("cache_user_turn") or {}
     if resolved_cut:
         typer.echo(f"cache_user_turn: {resolved_cut.get('value')} (source: {resolved_cut.get('source')})")
+    if "exclude_paths" in body:
+        patterns = body.get("exclude_paths") or []
+        typer.echo(f"exclude_paths: {', '.join(patterns) if patterns else '(none)'}")
+    if "extract_since" in body:
+        typer.echo(f"extract_since: {body.get('extract_since') or '(none)'}")
 
 
-@admin_sharepoint_app.command("crawl-config")
+@admin_sharepoint_app.command("crawl-config", rich_help_panel=_SECTION_SETTINGS)
 def crawl_config(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     min_modified: Optional[str] = typer.Option(
@@ -2126,7 +2386,9 @@ def crawl_config(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Set (or clear) this connection's own ``extraction.crawl.min_modified``
+    """Set or clear this connection's crawl age filter and schedule.
+
+    Set (or clear) this connection's own ``extraction.crawl.min_modified``
     age filter — the DEFAULT for any scope that does not set its own
     (TCRD-296 gap #80; see ``agnes admin sharepoint scope list``) — and/or
     its own ``extraction.crawl.schedule`` cadence (D.16).
@@ -2204,20 +2466,30 @@ def scope_set_mode(
     all_scopes: bool = typer.Option(
         False, "--all", help="Switch every scope on this connection — mutually exclusive with --scope."
     ),
-    mode: str = typer.Option(..., "--mode", help="manual or mirrored"),
+    mode: str = typer.Option(
+        ...,
+        "--mode",
+        help="manual, or mirrored for scopes that are already mirrored (mirrored mode is retired for new scopes)",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Flip ``access_mode`` (manual/mirrored) on many of this connection's
-    EXISTING scopes in one call — the fast path for turning ACL mirroring
-    on (or off) across a site split across hundreds of bulk-added scopes,
-    without a per-scope ``POST …/scopes`` round trip. CLI counterpart to
+    """Change the Read Model of many existing scopes in one call.
+
+    Flip ``access_mode`` on many of this connection's EXISTING scopes in
+    one call — the fast path for turning ACL mirroring off across a site
+    split across hundreds of bulk-added scopes, without a per-scope
+    ``POST …/scopes`` round trip. CLI counterpart to
     ``PATCH /api/admin/sharepoint/connections/{connection_id}/scopes/bulk``.
 
-    Never all-or-nothing: every targeted scope is switched or reported
-    failed independently (``--json`` for the full ``updated``/``failed``
-    breakdown) — switching TO ``mirrored`` a scope with no ``drive_id`` set
-    (confirmed before it existed) fails with ``missing_drive_id`` rather
-    than aborting the batch.
+    Mirrored mode is retired: switching a scope to it removed the scope's
+    documents. ``--mode mirrored`` is refused (``mirrored_mode_retired``)
+    when any selected scope is not already mirrored; already mirrored scopes
+    keep working and can be switched to ``manual``. SharePoint permissions
+    will be enforced per document by the document access model instead.
+
+    ``--mode manual`` is never all-or-nothing: every targeted scope is
+    switched or reported failed independently (``--json`` for the full
+    ``updated``/``failed`` breakdown).
     """
     if scope and all_scopes:
         typer.echo("Error: --scope and --all are mutually exclusive", err=True)
@@ -2261,7 +2533,9 @@ def acl_map_site_group(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Map (or unmap) ONE SharePoint site group to one or more Agnes groups
+    """Map or unmap one SharePoint site group to Agnes groups.
+
+    Map (or unmap) ONE SharePoint site group to one or more Agnes groups
     in this connection's ACL-mirroring site-group map.
 
     SharePoint site groups (Owners/Members/Visitors, or a custom one) are

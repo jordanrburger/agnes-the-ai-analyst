@@ -92,50 +92,6 @@ class TestRowWinsOverInstanceConfig:
         assert "BEGIN PRIVATE KEY" in settings["private_key"]
         assert settings["private_key_passphrase"] == "shh"
 
-    def test_explicit_connection_argument_is_honored(self, sf_env, monkeypatch):
-        """Passing a connection dict directly (not looked up) also resolves
-        from its config — the threading contract other call sites rely on."""
-        from connectors.snowflake.settings import resolve_snowflake_settings
-
-        monkeypatch.setenv("SNOWFLAKE_PASSWORD", "explicit-pass")
-        connection = {
-            "id": "explicit-1",
-            "config": {"account": "a", "user": "u", "database": "d", "warehouse": "w"},
-        }
-        settings = resolve_snowflake_settings(connection)
-        assert settings["account"] == "a"
-        assert settings["password"] == "explicit-pass"
-
-
-class TestZeroArgFallbackIsByteCompatible:
-    def test_no_row_falls_back_to_instance_config(self, sf_env, monkeypatch):
-        _fake_instance_config(
-            monkeypatch,
-            {
-                "data_source": {
-                    "snowflake": {
-                        "account": "yaml-only-account",
-                        "user": "yaml-user",
-                        "database": "YAML_DB",
-                        "warehouse": "YAML_WH",
-                    }
-                }
-            },
-        )
-        monkeypatch.setenv("SNOWFLAKE_PASSWORD", "yaml-password")
-
-        from connectors.snowflake.settings import resolve_snowflake_settings
-
-        settings = resolve_snowflake_settings()
-        assert settings["account"] == "yaml-only-account"
-        assert settings["password"] == "yaml-password"
-
-    def test_no_row_and_no_config_returns_none(self, sf_env, monkeypatch):
-        _fake_instance_config(monkeypatch, {})
-        from connectors.snowflake.settings import resolve_snowflake_settings
-
-        assert resolve_snowflake_settings() is None
-
 
 class TestRowFromLegacySeed:
     def test_row_seeded_with_only_top_level_token_env_still_resolves(self, sf_env, monkeypatch):

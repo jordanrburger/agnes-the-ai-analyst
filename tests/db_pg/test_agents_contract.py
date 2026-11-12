@@ -2,35 +2,27 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import duckdb
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.agents import AgentsRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return AgentsRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -42,26 +34,24 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         r, conn = _make_duckdb_repo(tmp_path)
         yield r
         conn.close()
     else:
-        r, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        r, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield r
 
 
 def _make_duckdb_stack(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.agents import AgentsRepository
     from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.user_groups import UserGroupsRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return (
         AgentsRepository(conn),
         UserGroupsRepository(conn),
@@ -71,15 +61,8 @@ def _make_duckdb_stack(tmp_path):
     )
 
 
-def _make_pg_stack(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_stack(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -100,7 +83,7 @@ def _make_pg_stack(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def stack(request, tmp_path, pg_engine, monkeypatch):
+def stack(request, tmp_path, monkeypatch):
     """``(agents_repo, user_groups_repo, user_group_members_repo,
     resource_grants_repo)`` sharing one connection/engine — for tests that
     need to seed groups + grants alongside agent rows (C2.3
@@ -110,7 +93,8 @@ def stack(request, tmp_path, pg_engine, monkeypatch):
         yield agents, groups, members, grants
         conn.close()
     else:
-        agents, groups, members, grants, _ = _make_pg_stack(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        agents, groups, members, grants, _ = _make_pg_stack(pg_engine_at_head, monkeypatch)
         yield agents, groups, members, grants
 
 
@@ -186,9 +170,26 @@ def test_create_get_roundtrip(repo):
     assert row["memory_write_mode"] == "propose"
 
 
+def test_a_revision_note_is_accepted_on_both_backends_and_leaves_the_row_as_written(repo):
+    from src.agent_instruction_history import RevisionMeta
+
+    repo.create(id="rv1", owner_user_id="u1", name="R", slug="r", system_prompt="v1", revision=RevisionMeta(by="u1"))
+    repo.update("rv1", system_prompt="v2", revision=RevisionMeta(source="rollback", by="u1", restored_from_id="x"))
+    assert repo.get_by_id("rv1")["system_prompt"] == "v2"
+
+
+def test_get_by_ids_returns_present_rows_only(repo):
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="a")
+    repo.create(id="a2", owner_user_id="u1", name="B", slug="b")
+    found = repo.get_by_ids(["a1", "a2", "missing", "a1"])
+    assert sorted(found) == ["a1", "a2"]
+    assert found["a2"]["slug"] == "b"
+    assert repo.get_by_ids([]) == {}
+
+
 def test_slug_unique_per_owner(repo):
     repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
-    with pytest.raises(Exception):
+    with pytest.raises((duckdb.ConstraintException, IntegrityError)):
         repo.create(id="a2", owner_user_id="u1", name="B", slug="x")
     repo.create(id="a3", owner_user_id="u2", name="C", slug="x")  # other owner OK
 
@@ -198,14 +199,90 @@ def test_soft_delete_tombstones_slug(repo):
     repo.soft_delete("a1")
     assert repo.get_by_slug("u1", "x") is None  # invisible to runtime
     assert repo.get_by_id("a1")["deleted_at"] is not None
-    with pytest.raises(Exception):  # slug never reused
+    with pytest.raises((duckdb.ConstraintException, IntegrityError)):
         repo.create(id="a2", owner_user_id="u1", name="B", slug="x")
+
+
+def test_transfer_owner_moves_the_agent_and_its_address(repo):
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
+    assert repo.transfer_owner("a1", from_user_id="u1", to_user_id="u2", slug="x-2") is True
+    row = repo.get_by_id("a1")
+    assert (row["owner_user_id"], row["slug"]) == ("u2", "x-2")
+    assert repo.get_by_slug("u2", "x-2")["id"] == "a1"
+    assert repo.get_by_slug("u1", "x") is None
+
+
+def test_transfer_owner_refuses_a_stale_owner_or_a_deleted_agent(repo):
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
+    assert repo.transfer_owner("a1", from_user_id="u9", to_user_id="u2", slug="x") is False
+    assert repo.get_by_id("a1")["owner_user_id"] == "u1"
+    repo.soft_delete("a1")
+    assert repo.transfer_owner("a1", from_user_id="u1", to_user_id="u2", slug="x") is False
+
+
+def _transfer_neighbours(repo):
+    if hasattr(repo, "conn"):
+        from src.repositories.access_tokens import AccessTokenRepository
+        from src.repositories.agent_webhooks import AgentWebhooksRepository
+
+        return AgentWebhooksRepository(repo.conn), AccessTokenRepository(repo.conn)
+    from src.repositories.access_tokens_pg import AccessTokenPgRepository
+    from src.repositories.agent_webhooks_pg import AgentWebhooksPgRepository
+
+    return AgentWebhooksPgRepository(repo._engine), AccessTokenPgRepository(repo._engine)
+
+
+def _break_token_revocation(repo, broken: bool) -> None:
+    if hasattr(repo, "conn"):
+        if broken:
+            repo.conn.execute("ALTER TABLE personal_access_tokens RENAME TO pat_hidden")
+        else:
+            repo.conn.execute("ALTER TABLE pat_hidden RENAME TO personal_access_tokens")
+        return
+    import sqlalchemy as sa
+
+    with repo._engine.begin() as conn:
+        if broken:
+            conn.execute(
+                sa.text(
+                    "CREATE FUNCTION pat_fail() RETURNS trigger LANGUAGE plpgsql AS "
+                    "$$ BEGIN RAISE EXCEPTION 'injected'; END $$"
+                )
+            )
+            conn.execute(
+                sa.text(
+                    "CREATE TRIGGER pat_fail BEFORE UPDATE ON personal_access_tokens "
+                    "FOR EACH ROW EXECUTE FUNCTION pat_fail()"
+                )
+            )
+        else:
+            conn.execute(sa.text("DROP TRIGGER pat_fail ON personal_access_tokens"))
+
+
+def test_transfer_owner_drops_webhooks_and_agent_tokens_or_nothing(repo):
+    webhooks, tokens = _transfer_neighbours(repo)
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
+    webhooks.create(id="wh1", agent_id="a1", owner_user_id="u1", url="https://example.com/h", secret="s", events="[]")
+    tokens.create(id="t1", user_id="u1", name="t", token_hash="h", prefix="p", agent_id="a1")
+
+    _break_token_revocation(repo, True)
+    with pytest.raises((duckdb.Error, DBAPIError)):
+        repo.transfer_owner("a1", from_user_id="u1", to_user_id="u2", slug="x")
+    _break_token_revocation(repo, False)
+    assert repo.get_by_id("a1")["owner_user_id"] == "u1"
+    assert [w["id"] for w in webhooks.list_for_agent("a1")] == ["wh1"]
+    assert [t["id"] for t in tokens.list_for_agent("a1", include_revoked=False)] == ["t1"]
+
+    assert repo.transfer_owner("a1", from_user_id="u1", to_user_id="u2", slug="x") is True
+    assert repo.get_by_id("a1")["owner_user_id"] == "u2"
+    assert webhooks.list_for_agent("a1") == []
+    assert tokens.list_for_agent("a1", include_revoked=False) == []
 
 
 def test_get_or_create_default_idempotent(repo):
     d1 = repo.get_or_create_default("u1")
     d2 = repo.get_or_create_default("u1")
-    assert d1["id"] == d2["id"] and d1["is_default"] is True
+    assert d1["id"] == d2["id"] and d1["is_default"] is True and d1["memory_write_mode"] == "auto"
     assert len(repo.list_for_user("u1")) == 1
 
 
@@ -219,6 +296,22 @@ def test_the_seeded_default_is_ready_not_a_draft(repo):
     dropped it entirely, making a switch away from it one-way.
     """
     assert repo.get_or_create_default("u1")["status"] == "ready"
+
+
+def test_concurrent_first_touches_seed_one_default(repo):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    barrier = threading.Barrier(6, timeout=10)
+
+    def touch():
+        barrier.wait()
+        return repo.get_or_create_default("u1")["id"]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        ids = set(pool.map(lambda _: touch(), range(6)))
+    assert len(ids) == 1
+    assert [a["id"] for a in repo.list_for_user("u1") if a.get("is_default")] == list(ids)
 
 
 def test_a_pre_existing_draft_default_is_promoted_on_first_touch(repo):
@@ -315,6 +408,17 @@ def test_scope_replace_all(repo):
     # pass one (C2.1) — see test_granted_by_* below for the PG-persists /
     # DuckDB-drops split.
     assert repo.get_scope("a1") == [{"item_type": "plugin", "item_id": "p2", "granted_by": None}]
+
+
+def test_a_single_scope_row_is_added_and_removed_without_touching_the_rest(repo):
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
+    repo.set_scope("a1", [("plugin", "p1")])
+    assert repo.add_scope_item("a1", "connection", "c1") is True
+    assert repo.add_scope_item("a1", "connection", "c1") is False
+    assert {(r["item_type"], r["item_id"]) for r in repo.get_scope("a1")} == {("plugin", "p1"), ("connection", "c1")}
+    assert repo.remove_scope_item("a1", "connection", "c1") is True
+    assert repo.remove_scope_item("a1", "connection", "c1") is False
+    assert [(r["item_type"], r["item_id"]) for r in repo.get_scope("a1")] == [("plugin", "p1")]
 
 
 def test_get_scope_for_agents_batches_the_same_rows(repo):
@@ -435,6 +539,24 @@ def test_scope_snapshot_roundtrip(repo):
     assert len(snaps) == 1 and snaps[0]["effective_scope"] == '{"tables": ["t1"]}'
 
 
+def test_scrub_scope_snapshot_forgets_only_the_named_caller_or_sessions(repo):
+    repo.record_scope_snapshot(
+        id="s1", session_id="c1", agent_id="a1", effective_scope='{"caller_user_id": "u1", "caller_authority": {}}'
+    )
+    repo.record_scope_snapshot(id="s2", session_id="c2", agent_id="a1", effective_scope='{"caller_user_id": "u10"}')
+    repo.record_scope_snapshot(id="s3", session_id="c3", agent_id="a1", effective_scope="not json u1")
+
+    assert repo.scrub_scope_snapshot_caller("u1") == 1
+
+    assert json.loads(repo.list_scope_snapshots("c1")[0]["effective_scope"]) == {}
+    assert json.loads(repo.list_scope_snapshots("c2")[0]["effective_scope"]) == {"caller_user_id": "u10"}
+    assert repo.list_scope_snapshots("c3")[0]["effective_scope"] == "not json u1"
+
+    assert repo.scrub_scope_snapshot_sessions(["c2", "c3"]) == 1
+    assert json.loads(repo.list_scope_snapshots("c2")[0]["effective_scope"]) == {}
+    assert repo.list_scope_snapshots("c3")[0]["effective_scope"] == "not json u1"
+
+
 def test_agent_for_scope_item_finds_the_binding_holder(repo):
     repo.create(id="a-route", owner_user_id="u1", name="Router", slug="router")
     repo.set_scope("a-route", [("slack_channel", "C123"), ("plugin", "p1")])
@@ -506,8 +628,8 @@ def test_list_for_admin_spans_owners_and_hides_scratch_and_deleted(repo):
 # ---------------------------------------------------------------------------
 
 
-def test_granted_by_persists_on_postgres(pg_engine, monkeypatch):
-    repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+def test_granted_by_persists_on_postgres(pg_engine_at_head, monkeypatch):
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
     repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
     repo.set_scope("a1", [("table", "t1"), ("plugin", "p1")], granted_by="admin1")
     assert repo.get_scope("a1") == [
@@ -522,7 +644,7 @@ def test_granted_by_persists_on_postgres(pg_engine, monkeypatch):
     assert repo.get_scope("a1") == [{"item_type": "plugin", "item_id": "p2", "granted_by": "owner1"}]
 
 
-def test_granted_by_is_preserved_across_a_replace_for_unchanged_rows(pg_engine, monkeypatch):
+def test_granted_by_is_preserved_across_a_replace_for_unchanged_rows(pg_engine_at_head, monkeypatch):
     """C2.2 must-handle: a full-replace `set_scope` call that re-declares a
     row UNCHANGED must not re-attribute it to the new writer.
 
@@ -537,7 +659,7 @@ def test_granted_by_is_preserved_across_a_replace_for_unchanged_rows(pg_engine, 
     `docs/superpowers/plans/2026-08-26-one-agent-model.md` C2.2's
     must-handle note.
     """
-    repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
     repo.create(id="a1", owner_user_id="owner1", name="A", slug="x")
 
     # Admin grants a data_package.
@@ -552,6 +674,16 @@ def test_granted_by_is_preserved_across_a_replace_for_unchanged_rows(pg_engine, 
     scope = {(r["item_type"], r["item_id"]): r["granted_by"] for r in repo.get_scope("a1")}
     assert scope[("data_package", "pkg1")] == "admin1"  # UNCHANGED — still admin-granted
     assert scope[("plugin", "p1")] == "owner1"  # genuinely new -> attributed to this writer
+
+
+def test_transfer_owner_hands_the_old_owners_scope_rows_to_the_new_owner(pg_engine_at_head, monkeypatch):
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
+    repo.set_scope("a1", [("data_package", "pkg1")], granted_by="admin1")
+    repo.set_scope("a1", [("data_package", "pkg1"), ("plugin", "p1")], granted_by="u1")
+    assert repo.transfer_owner("a1", from_user_id="u1", to_user_id="u2", slug="x") is True
+    scope = {(r["item_type"], r["item_id"]): r["granted_by"] for r in repo.get_scope("a1")}
+    assert scope == {("data_package", "pkg1"): "admin1", ("plugin", "p1"): "u2"}
 
 
 def test_granted_by_is_dropped_on_duckdb(tmp_path):

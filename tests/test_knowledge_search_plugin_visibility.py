@@ -106,3 +106,22 @@ def test_the_ungranted_plugin_is_findable_for_someone(seeded_app, monkeypatch, t
     assert {GRANTED, UNGRANTED} <= names, (
         f"admin (god-mode) must see both, proving the query reaches them; got {names}"
     )
+
+
+def test_a_paused_admin_sees_only_granted_plugins_once_the_switch_is_on(seeded_app, monkeypatch, tmp_path):
+    from app import switches
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    _seed_two_plugins_grant_one()
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
+    )
+    c = seeded_app["client"]
+    c.cookies.set("agnes_elevation", "paused")
+    try:
+        paused = _plugin_names(seeded_app, seeded_app["admin_token"])
+    finally:
+        c.cookies.delete("agnes_elevation")
+    assert UNGRANTED not in paused, f"a paused admin still reached an ungranted plugin; got {paused}"
+    assert UNGRANTED in _plugin_names(seeded_app, seeded_app["admin_token"])

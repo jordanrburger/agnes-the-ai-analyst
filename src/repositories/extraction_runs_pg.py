@@ -37,6 +37,7 @@ DONE = "done"
 INTERRUPTED = "interrupted"
 FAILED = "failed"
 STATUSES = (RUNNING, DONE, INTERRUPTED, FAILED)
+PARTIAL_SHARD_RERUN_KEY = "partial_shard_rerun"
 
 #: JSONB columns — decoded back to dicts on read so a caller never has to
 #: care whether the driver handed back a string or a mapping.
@@ -450,10 +451,7 @@ class ExtractionRunsPgRepository:
         ``running_only`` narrows to ``status = 'running'`` rows only — the
         fleet view's default "what is on pace right now" scope, as opposed
         to its ``?all=1`` mode which wants the last run regardless of
-        outcome. One query for the whole fleet (``DISTINCT ON``, Postgres-
-        specific — this table has no DuckDB sibling) rather than one round
-        trip per connection, so an operator's 8-connection dashboard costs
-        the same as a 1-connection one.
+        outcome.
 
         ``report`` comes back with ``failed_items``/``skipped_items``
         stripped (see :data:`_RUN_LIST_COLUMNS`) — this is a LIST view, and
@@ -461,15 +459,16 @@ class ExtractionRunsPgRepository:
         """
         if not connection_ids:
             return {}
+        status_filter = " AND e.status = :running" if running_only else ""
         sql = (
-            f"SELECT DISTINCT ON (connection_id) {_RUN_LIST_COLUMNS} FROM extraction_runs "
-            "WHERE connection_id = ANY(:ids) AND parent_run_id IS NULL"
+            f"SELECT {_RUN_LIST_COLUMNS} FROM unnest(CAST(:ids AS text[])) AS wanted(cid) "
+            "CROSS JOIN LATERAL (SELECT * FROM extraction_runs e "
+            f"WHERE e.connection_id = wanted.cid AND e.parent_run_id IS NULL{status_filter} "
+            "ORDER BY e.started_at DESC LIMIT 1) AS latest"
         )
-        params: Dict[str, Any] = {"ids": list(connection_ids)}
+        params: Dict[str, Any] = {"ids": sorted({str(c) for c in connection_ids})}
         if running_only:
-            sql += " AND status = :running"
             params["running"] = RUNNING
-        sql += " ORDER BY connection_id, started_at DESC"
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return {str(r["connection_id"]): _decode_row(dict(r)) for r in rows}
@@ -778,6 +777,31 @@ class ExtractionRunsPgRepository:
                 .first()
             )
         return _decode_row(dict(row)) if row else None
+
+    def mark_partial_shard_rerun(self, run_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE extraction_runs SET report = report || CAST(:marker AS jsonb) WHERE id = :id"),
+                {"id": run_id, "marker": json.dumps({PARTIAL_SHARD_RERUN_KEY: True})},
+            )
+
+    def latest_covering_start(self, connection_id: str, source_scope_id: str) -> Optional[datetime]:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT started_at FROM extraction_runs "
+                    "WHERE connection_id = :cid AND status = :done AND parent_run_id IS NULL "
+                    "AND NOT COALESCE((report->>:partial)::boolean, false) "
+                    "AND NOT EXISTS ("
+                    "  SELECT 1 FROM jsonb_array_elements("
+                    "    CASE WHEN jsonb_typeof(report->'scope_errors') = 'array' "
+                    "    THEN report->'scope_errors' ELSE '[]'::jsonb END"
+                    "  ) AS scope_error WHERE scope_error->>'scope' = :scope"
+                    ") "
+                    "ORDER BY started_at DESC LIMIT 1"
+                ),
+                {"cid": connection_id, "done": DONE, "partial": PARTIAL_SHARD_RERUN_KEY, "scope": source_scope_id},
+            ).scalar_one_or_none()
 
     def last_completed(self, connection_id: str) -> Optional[Dict[str, Any]]:
         """The newest TOP-LEVEL run that actually ended (``done`` or

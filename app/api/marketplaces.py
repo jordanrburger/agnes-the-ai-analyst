@@ -13,20 +13,29 @@ from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import require_super_admin
 from app.resource_types import ResourceType
 from app.secrets import persist_overlay_token
+from app.switches import switch_value
 from src.marketplace import (
+    MANIFEST_DIR_SWITCH,
     MarketplaceNotFound,
     MarketplaceNotSyncable,
+    _strip_userinfo,
     delete_marketplace_dir,
     is_valid_ref,
     is_valid_slug,
+    normalize_manifest_dir,
+    parse_token_expiry,
     sync_marketplaces,
     sync_one,
+    token_expiry,
+    token_provenance,
     validate_clone_url,
 )
 from src.repositories import (
@@ -34,8 +43,10 @@ from src.repositories import (
     marketplace_plugins_repo,
     marketplace_registry_repo,
     resource_grants_repo,
+    use_pg,
     user_curated_subscriptions_repo,
 )
+from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/marketplaces", tags=["marketplaces"])
@@ -85,8 +96,10 @@ class CreateMarketplaceRequest(BaseModel):
     # v87: pin to a fixed tag name or full 40-char commit SHA (#781).
     # Mutually exclusive with `branch` — validated in create_marketplace.
     ref: str | None = None
+    manifest_dir: str | None = None
     description: str | None = None
     token: str | None = None
+    token_expires_at: str | None = None
     # v32: required at create time. Surfaced on /marketplace cards + plugin
     # detail in place of the historical owner_todo placeholder. The plan
     # decision was to validate at the application layer (no DB NOT NULL)
@@ -103,9 +116,11 @@ class UpdateMarketplaceRequest(BaseModel):
     # None = leave untouched; empty string = clear the pin; non-empty = set.
     # Mutually exclusive with `branch` — validated in update_marketplace.
     ref: str | None = None
+    manifest_dir: str | None = None
     description: str | None = None
     # None = leave untouched; empty string = clear token; non-empty = rotate
     token: str | None = None
+    token_expires_at: str | None = None
     # Either field None = leave untouched; non-empty string = update.
     # Empty string is treated the same as None on update so admins can't
     # accidentally null out a curator by submitting an empty form input.
@@ -120,6 +135,7 @@ class MarketplaceResponse(BaseModel):
     branch: str | None = None
     # v87: currently-pinned tag/commit ref, if any (#781).
     ref: str | None = None
+    manifest_dir: str | None = None
     description: str | None = None
     registered_by: str | None = None
     registered_at: str | None = None
@@ -135,6 +151,9 @@ class MarketplaceResponse(BaseModel):
     token_env: str | None = None
     token_set_by: str | None = None
     token_set_at: str | None = None
+    token_expires_at: str | None = None
+    token_expires_in_days: int | None = None
+    token_expiry_status: Literal["ok", "expiring", "expired"] | None = None
     plugin_count: int = 0
     curator_name: str | None = None
     curator_email: str | None = None
@@ -170,6 +189,21 @@ def _validate_branch_ref_pair(branch: str | None, ref: str | None) -> None:
         )
 
 
+def _manifest_dir_or_400(value: str | None) -> str | None:
+    try:
+        manifest_dir = normalize_manifest_dir(value)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    if manifest_dir is not None and not switch_value(MANIFEST_DIR_SWITCH):
+        raise HTTPException(
+            status_code=400,
+            detail=f"manifest_dir needs the {MANIFEST_DIR_SWITCH} switch, which is off on this instance",
+        )
+    if manifest_dir is not None and not use_pg():
+        raise RequiresPostgresBackend("marketplace.manifest_dir")
+    return manifest_dir
+
+
 def _validate_clone_userinfo(url: str) -> None:
     """400 when the clone URL's ``user[:pass]@`` part is unusable.
 
@@ -186,62 +220,33 @@ def _validate_clone_userinfo(url: str) -> None:
         raise HTTPException(status_code=400, detail=str(e)) from None
 
 
-def _token_provenance(marketplace_ids: list[str]) -> dict[str, dict]:
-    """``{id: {"set_by": email|None, "set_at": iso|None}}`` from the audit
-    trail, for rows that currently hold a token.
-
-    The newest token-writing row per marketplace wins: ``marketplace.create``
-    with ``has_token`` truthy, or ``marketplace.update`` with ``token`` in
-    (``rotated``, ``cleared``). A ``cleared`` newest-write yields no
-    provenance (whatever is in the env now was not saved through this API).
-    Best-effort by design — a pruned trail degrades to no attribution, and
-    an audit read must never break the marketplaces list.
-    """
-    out: dict[str, dict] = {}
+def _parse_expiry_or_400(value: str | None) -> datetime | None:
     try:
-        from src.repositories import audit_repo, users_repo
+        expires_at = parse_token_expiry(value)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    if expires_at is not None and expires_at <= datetime.now(expires_at.tzinfo):
+        raise HTTPException(status_code=400, detail="token_expires_at must be in the future")
+    return expires_at
 
-        rows = audit_repo().query_for_resources([f"marketplace:{i}" for i in marketplace_ids], limit=500)
-        emails: dict[str, str | None] = {}
-        for r in rows:  # newest first
-            resource = r.get("resource") or ""
-            mid = resource.split(":", 1)[1] if ":" in resource else ""
-            if not mid or mid in out:
-                continue
-            params = r.get("params") or {}
-            action = r.get("action")
-            wrote = (action == "marketplace.create" and params.get("has_token")) or (
-                action == "marketplace.update" and params.get("token") in ("rotated", "cleared")
-            )
-            if not wrote:
-                continue
-            if params.get("token") == "cleared":
-                out[mid] = {"set_by": None, "set_at": None}
-                continue
-            actor = r.get("user_id")
-            if actor not in emails:
-                u = users_repo().get_by_id(actor) if actor else None
-                emails[actor] = (u or {}).get("email")
-            ts = r.get("timestamp")
-            out[mid] = {
-                "set_by": emails[actor],
-                "set_at": ts.isoformat() if hasattr(ts, "isoformat") else (str(ts) if ts else None),
-            }
-    except Exception:
-        logger.exception("marketplace token provenance lookup failed; continuing without it")
-    return out
+
+def _require_expiry_storage() -> None:
+    if not use_pg():
+        raise RequiresPostgresBackend("marketplace.token_expires_at")
 
 
 def _to_response(row: dict, plugin_count: int = 0, provenance: dict | None = None) -> MarketplaceResponse:
     token_env = row.get("token_env") or ""
     has_token = bool(token_env) and bool(os.environ.get(token_env, ""))
     prov = (provenance or {}) if has_token else {}
+    expiry = token_expiry(row) if has_token else {"expires_at": None, "days_left": None, "status": None}
     return MarketplaceResponse(
         id=row["id"],
         name=row["name"],
         url=row["url"],
         branch=row.get("branch"),
         ref=row.get("ref"),
+        manifest_dir=row.get("manifest_dir"),
         description=row.get("description"),
         registered_by=row.get("registered_by"),
         registered_at=str(row["registered_at"]) if row.get("registered_at") else None,
@@ -252,6 +257,9 @@ def _to_response(row: dict, plugin_count: int = 0, provenance: dict | None = Non
         token_env=token_env or None,
         token_set_by=prov.get("set_by"),
         token_set_at=prov.get("set_at"),
+        token_expires_at=expiry["expires_at"],
+        token_expires_in_days=expiry["days_left"],
+        token_expiry_status=expiry["status"],
         plugin_count=plugin_count,
         curator_name=row.get("curator_name"),
         curator_email=row.get("curator_email"),
@@ -310,19 +318,19 @@ def _token_env_name(slug: str) -> str:
 
 
 @router.get("", response_model=list[MarketplaceResponse])
-async def list_marketplaces(
+def list_marketplaces(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     counts = marketplace_plugins_repo().count_by_marketplace()
     rows = marketplace_registry_repo().list_all()
     # One audit read for the whole table, not one per row (TCRD-230).
-    provenance = _token_provenance([r["id"] for r in rows])
+    provenance = token_provenance([r["id"] for r in rows])
     return [_to_response(row, counts.get(row["id"], 0), provenance.get(row["id"])) for row in rows]
 
 
 @router.get("/{marketplace_id}/plugins", response_model=list[PluginResponse])
-async def list_plugins(
+def list_plugins(
     marketplace_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -377,6 +385,8 @@ async def create_marketplace(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    if payload.token:
+        await run_in_threadpool(require_super_admin, user, conn)
     slug = (payload.slug or "").strip().lower()
     if not is_valid_slug(slug):
         raise HTTPException(
@@ -398,6 +408,7 @@ async def create_marketplace(
     branch = (payload.branch or "").strip() or None
     ref = (payload.ref or "").strip() or None
     _validate_branch_ref_pair(branch, ref)
+    manifest_dir = _manifest_dir_or_400(payload.manifest_dir)
 
     # v32: curator is mandatory at create time. Validation lives here (not in
     # DB schema) so legacy rows that pre-date the column survive — admins
@@ -424,6 +435,12 @@ async def create_marketplace(
     if repo.get(slug):
         raise HTTPException(status_code=409, detail=f"marketplace '{slug}' already exists")
 
+    expires_at = _parse_expiry_or_400(payload.token_expires_at)
+    if expires_at is not None:
+        if not payload.token:
+            raise HTTPException(status_code=400, detail="token_expires_at requires token")
+        _require_expiry_storage()
+
     token_env: str | None = None
     if payload.token:
         token_env = _token_env_name(slug)
@@ -441,14 +458,23 @@ async def create_marketplace(
         curator_name=curator_name,
         curator_email=curator_email,
     )
+    if expires_at is not None:
+        repo.set_token_expiry(slug, expires_at)
+    if manifest_dir is not None:
+        repo.set_manifest_dir(slug, manifest_dir)
     _audit(
         conn,
         user["id"],
         "marketplace.create",
         slug,
-        {"url": payload.url, "has_token": bool(payload.token)},
+        {
+            "url": payload.url,
+            "has_token": bool(payload.token),
+            "token_expires_at": expires_at.isoformat() if expires_at else None,
+            "manifest_dir": manifest_dir,
+        },
     )
-    return _to_response(repo.get(slug))
+    return _to_response(repo.get(slug), provenance=token_provenance([slug]).get(slug))
 
 
 @router.patch("/{marketplace_id}", response_model=MarketplaceResponse)
@@ -462,6 +488,12 @@ async def update_marketplace(
     existing = repo.get(marketplace_id)
     if not existing:
         raise HTTPException(status_code=404, detail="marketplace not found")
+
+    repoints_bound_token = bool(
+        existing.get("token_env") and payload.url is not None and payload.url.strip() != existing["url"]
+    )
+    if payload.token is not None or repoints_bound_token:
+        await run_in_threadpool(require_super_admin, user, conn)
 
     # Start with the existing row; override fields the caller provided.
     updated = {
@@ -502,6 +534,9 @@ async def update_marketplace(
     # just touched) — an admin who only PATCHes `branch` while a `ref` pin
     # from an earlier request is still on the row must also be caught here.
     _validate_branch_ref_pair(updated["branch"], updated["ref"])
+    manifest_dir_change: tuple[str | None] | None = None
+    if payload.manifest_dir is not None:
+        manifest_dir_change = (_manifest_dir_or_400(payload.manifest_dir),)
     if payload.description is not None:
         updated["description"] = payload.description
         changed["description"] = payload.description
@@ -520,6 +555,7 @@ async def update_marketplace(
         updated["curator_email"] = payload.curator_email.strip()
         changed["curator_email"] = updated["curator_email"]
 
+    expiry_change: tuple[datetime | None] | None = None
     if payload.token is not None:
         # None = untouched; "" = clear token_env binding; non-empty = rotate.
         if payload.token == "":
@@ -527,11 +563,23 @@ async def update_marketplace(
                 persist_overlay_token(updated["token_env"], "")
             updated["token_env"] = None
             changed["token"] = "cleared"
+            expiry_change = (None,)
         else:
+            expires_at = _parse_expiry_or_400(payload.token_expires_at)
+            if expires_at is not None:
+                _require_expiry_storage()
             env_name = _token_env_name(marketplace_id)
             persist_overlay_token(env_name, payload.token)
             updated["token_env"] = env_name
             changed["token"] = "rotated"
+            expiry_change = (expires_at,)
+    elif payload.token_expires_at is not None:
+        expires_at = _parse_expiry_or_400(payload.token_expires_at)
+        if expires_at is not None:
+            if not updated["token_env"]:
+                raise HTTPException(status_code=400, detail="token_expires_at requires a stored token")
+            _require_expiry_storage()
+        expiry_change = (expires_at,)
 
     # Mandatory curator on UPDATE too — legacy rows that pre-date v32 have
     # NULL curator and survive the migration, but the moment an admin opens
@@ -562,9 +610,19 @@ async def update_marketplace(
         curator_name=updated["curator_name"],
         curator_email=updated["curator_email"],
     )
+    if expiry_change is not None and (expiry_change[0] is not None or existing.get("token_expires_at") is not None):
+        repo.set_token_expiry(marketplace_id, expiry_change[0])
+        changed["token_expires_at"] = expiry_change[0].isoformat() if expiry_change[0] else None
+    if manifest_dir_change is not None and manifest_dir_change[0] != existing.get("manifest_dir"):
+        repo.set_manifest_dir(marketplace_id, manifest_dir_change[0])
+        changed["manifest_dir"] = manifest_dir_change[0]
     _audit(conn, user["id"], "marketplace.update", marketplace_id, changed)
     counts = marketplace_plugins_repo().count_by_marketplace()
-    return _to_response(repo.get(marketplace_id), counts.get(marketplace_id, 0))
+    return _to_response(
+        repo.get(marketplace_id),
+        counts.get(marketplace_id, 0),
+        token_provenance([marketplace_id]).get(marketplace_id),
+    )
 
 
 @router.delete("/{marketplace_id}", status_code=204)
@@ -645,6 +703,7 @@ class MarketplaceSyncResponse(BaseModel):
     commit: str
     path: str
     plugin_count: int
+    token_warning: str | None = None
 
 
 @router.post("/{marketplace_id}/sync", response_model=MarketplaceSyncResponse)
@@ -679,7 +738,9 @@ def trigger_sync(
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
         _audit(conn, user["id"], "marketplace.sync_failed", marketplace_id, {"error": str(e)})
-        raise HTTPException(status_code=500, detail=str(e))
+        row = marketplace_registry_repo().get(marketplace_id)
+        repo_url = _strip_userinfo(row["url"]) if row else marketplace_id
+        raise HTTPException(status_code=502, detail=f"marketplace repository {repo_url} could not be synced")
     _audit(
         conn,
         user["id"],

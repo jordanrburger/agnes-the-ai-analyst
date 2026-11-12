@@ -21,11 +21,6 @@ the worker pool rather than the event loop:
     an admin: soft-delete, revoke its PATs, cascade its webhooks / artifacts /
     memories / schedules, drop its sharing grants. Refuses the seeded default
     agent exactly as the owner route does — it is the plain chat's identity.
-
-No transfer-of-ownership verb here on purpose: `agents.slug` is unique PER
-OWNER and `agent_scope.granted_by` records who authorised each row, so moving
-an agent to another person is a design question (slug collisions, whose
-authority the scope now runs on), not a column update. The page says so.
 """
 
 from __future__ import annotations
@@ -33,13 +28,23 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from typing import Literal
 
-from app.auth.access import require_admin
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.auth.access import can_access, require_admin
 from app.auth.pat_resolver import pat_is_expired
+from app.auth.super_admin import guard_protected_account, require_super_admin_not_agent_token
 from app.resource_types import ResourceType
-from app.services.admin_agents_inventory import AdminAgentsInventory, build_inventory
+from app.services.agent_share_preview import SharePreview, build_share_preview
+from app.services.admin_agents_inventory import (
+    AdminAgentsInventory,
+    AgentShareHistory,
+    build_inventory,
+    build_share_history,
+)
+from src.agent_tool_preflight import ToolsetOut, resolve_agent_toolset
 from src.audit_helpers import log_safe
 from src.repositories import access_token_repo, agents_repo, resource_grants_repo, users_repo
 from src.service_accounts import is_system_identity
@@ -54,11 +59,64 @@ class AdminAgentTokensRevoked(BaseModel):
     revoked: int
 
 
+class AdminAgentTransferRequest(BaseModel):
+    new_owner_user_id: str = Field(min_length=1)
+
+
+class AdminAgentTransferred(BaseModel):
+    agent_id: str
+    owner_id: str
+    owner_name: str | None = None
+    slug: str
+    previous_owner_id: str
+    revoked_tokens: int
+    shared_groups: int
+
+
 @router.get("", response_model=AdminAgentsInventory)
 def admin_list_agents(user: dict = Depends(require_admin)) -> Dict[str, Any]:
     """Every agent on the instance, whoever owns it, with its owner's state,
     reach, sharing and live token count — the inventory /admin/agents renders."""
     return build_inventory()
+
+
+@router.get("/{agent_id}/sharing-history", response_model=AgentShareHistory)
+def admin_agent_sharing_history(agent_id: str, user: dict = Depends(require_admin)) -> Dict[str, Any]:
+    """Who asked to share this agent with which group, who approved, declined
+    or removed it, and why — newest first. Backs the agent panel on
+    /admin/agents."""
+    if agents_repo().get_by_id(agent_id) is None:
+        raise HTTPException(status_code=404, detail="agent_not_found")
+    return build_share_history(agent_id)
+
+
+@router.get("/{agent_id}/share-preview", response_model=SharePreview)
+def admin_agent_share_preview(
+    agent_id: str,
+    group_id: str = Query(..., min_length=1),
+    show_all: bool = Query(False, alias="all", description="List every row of an open-ended area, not the first 50."),
+    user: dict = Depends(require_admin),
+) -> Dict[str, Any]:
+    """What an admin approves by letting one group use this agent: the data
+    packages, collections, memory domains, skills and connections the group
+    would reach through the owner's access, with what is inside them, what
+    the group already holds, and what acts as the owner or can change data.
+    `group_id` is a group id, or the Everyone carrier / `everyone` sentinel."""
+    from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL, carrier_group_id
+    from src.repositories import user_groups_repo
+
+    agent = agents_repo().get_by_id(agent_id)
+    if not agent or agent.get("deleted_at") is not None:
+        raise HTTPException(status_code=404, detail="agent_not_found")
+    is_everyone = group_id == EVERYONE_TARGET_ID or group_id == carrier_group_id()
+    if is_everyone:
+        group_name = EVERYONE_TARGET_LABEL
+    else:
+        group = user_groups_repo().get(group_id)
+        if not group:
+            raise HTTPException(status_code=404, detail="group_not_found")
+        group_name = group.get("name") or group_id
+    return build_share_preview(agent, group_id, group_name, is_everyone, show_all)
 
 
 def _load_live_agent(agent_id: str) -> Dict[str, Any]:
@@ -78,6 +136,71 @@ def _load_agent_for_delete(agent_id: str) -> Dict[str, Any]:
     if not row:
         raise HTTPException(status_code=404, detail={"code": "agent_not_found", "message": "no such agent"})
     return row
+
+
+def _audit_tools_inspection(
+    admin_id: str, agent_id: str, person_id: str | None, surface: str, engine: str | None, result: str
+) -> None:
+    log_safe(
+        user_id=admin_id,
+        action="admin.agent_tools_inspect",
+        resource=f"agent:{agent_id}",
+        params={"agent_id": agent_id, "evaluated_user_id": person_id, "surface": surface, "engine": engine},
+        result=result,
+    )
+
+
+def _inspected_person(identifier: str) -> Dict[str, Any] | None:
+    users = users_repo()
+    return users.get_by_id(identifier) or users.get_by_email(identifier)
+
+
+@router.get("/{agent_id}/tools", response_model=ToolsetOut)
+def admin_agent_tools(
+    agent_id: str,
+    person: str = Query(..., alias="user", description="User id or email whose tools are inspected"),
+    surface: Literal["interactive", "api"] = "interactive",
+    admin: dict = Depends(require_admin),
+) -> ToolsetOut:
+    """The passthrough tools a named person would have on this agent, each with a reason when one is missing.
+
+    Read-only diagnostic for an admin. It evaluates the named person's
+    identity the way a run starts for them, and has no execution path: no
+    token, session, upstream call or rate-limit allowance is used. The result
+    is the same sanitized shape the person gets from
+    `GET /api/v1/agents/{slug}/tools`, plus `evaluated_user_id`. Audited as
+    `admin.agent_tools_inspect`.
+    """
+    try:
+        agent = _load_live_agent(agent_id)
+    except HTTPException:
+        _audit_tools_inspection(admin["id"], agent_id, None, surface, None, "agent_not_found")
+        raise
+    row = _inspected_person(person)
+    if row is None:
+        _audit_tools_inspection(admin["id"], agent_id, None, surface, None, "user_not_found")
+        raise HTTPException(status_code=404, detail={"code": "user_not_found", "message": "no such user"})
+    person_id = str(row["id"])
+    if not bool(row.get("active", True)):
+        _audit_tools_inspection(admin["id"], agent_id, person_id, surface, None, "user_inactive")
+        raise HTTPException(status_code=409, detail={"code": "user_inactive", "message": "that user is deactivated"})
+    if agents_repo().get_runnable_by_slug(person_id, agent_id) is None or not can_access(
+        person_id, ResourceType.CHAT.value, "chat"
+    ):
+        _audit_tools_inspection(admin["id"], agent_id, person_id, surface, None, "agent_not_runnable_by_user")
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "agent_not_runnable_by_user", "message": "that user cannot run this agent"},
+        )
+    toolset = resolve_agent_toolset(
+        agent,
+        evaluated_user_id=person_id,
+        surface=surface,
+        viewer="admin",
+        include_evaluated_user=True,
+    )
+    _audit_tools_inspection(admin["id"], agent_id, person_id, surface, toolset.engine, toolset.check)
+    return toolset
 
 
 @router.post("/{agent_id}/revoke-tokens", response_model=AdminAgentTokensRevoked)
@@ -137,6 +260,9 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
     # half-finished delete the row is already a tombstone and this is a no-op.
     if row.get("deleted_at") is None:
         agents_repo().soft_delete(agent_id)
+    from app.services.agent_share_notify import sync_owner_declines
+
+    sync_owner_declines(agent_id)
     # The cleanup steps are independent writes and each is idempotent (revoke
     # of already-revoked rows, deletes of already-deleted rows). If one fails,
     # the audit row says so and the caller gets a retryable 500 — and because
@@ -166,3 +292,126 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
         resource=f"agent:{agent_id}",
         params={"owner_id": row.get("owner_user_id"), "name": row.get("name"), "cleanup_complete": True},
     )
+
+
+def _transfer_refusal(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code, "message": message})
+
+
+def _notify_new_owner(agent: dict[str, Any], new_owner_id: str, admin_id: str) -> None:
+    try:
+        from datetime import UTC, datetime
+
+        from app.notifications import publish_notification
+        from src.notification_wording import person_name, row_body
+
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
+        publish_notification(
+            new_owner_id,
+            {
+                "kind": "agent_transferred",
+                "title": " ".join((agent.get("name") or "An agent").split()),
+                "body": row_body("Now yours", person_name(users_repo().get_by_id(admin_id), "An admin")),
+                "url": f"/agents?open={agent['id']}",
+                "event_key": f"agent_transferred:{agent['id']}:{new_owner_id}:{stamp}",
+                "target_type": "agent",
+                "target_id": agent["id"],
+            },
+        )
+    except Exception:
+        logger.warning("admin agents: new-owner notice failed for %s", agent.get("id"), exc_info=True)
+
+
+@router.post("/{agent_id}/transfer-ownership", response_model=AdminAgentTransferred)
+def admin_transfer_agent(
+    agent_id: str, body: AdminAgentTransferRequest, user: dict = Depends(require_super_admin_not_agent_token)
+) -> dict[str, Any]:
+    """Hand an agent to another active person.
+
+    The agent keeps its configuration, schedules, memories and the groups it
+    is shared with, and its run history moves to the new owner. Its address (slug) is kept unless the new owner already
+    uses it, in which case it gets the next free one. Its webhooks are removed,
+    since they post to addresses the old owner chose. Every scope row the old
+    owner authorised is re-attributed to the new owner, so the agent reaches
+    only what the new owner can; rows an admin granted it directly stay. Its
+    live agent PATs are revoked, since they were issued by the old owner. The
+    new owner gets an Inbox notice. Audited as ``agent.admin_transfer``.
+    Refuses the seeded default agent, platform agents, an unknown or
+    deactivated person, and the current owner.
+    """
+    from app.api.agents_builder_shared import _DEFAULT_AGENT_SLUG, _looks_like_agent_id, _unique_slug
+
+    row = _load_live_agent(agent_id)
+    if row.get("is_default"):
+        raise _transfer_refusal(
+            400, "default_agent_untransferable", "the built-in agent stays with its account and cannot be transferred"
+        )
+    users = users_repo()
+    old_owner_id = str(row.get("owner_user_id") or "")
+    if is_system_identity(users.get_by_id(old_owner_id)):
+        raise _transfer_refusal(
+            400, "system_agent_untransferable", "this agent is part of the platform, not a person's"
+        )
+    guard_protected_account(old_owner_id, user)
+    new_owner = users.get_by_id(body.new_owner_user_id)
+    if new_owner is None:
+        raise _transfer_refusal(404, "user_not_found", "no such user")
+    if is_system_identity(new_owner):
+        raise _transfer_refusal(400, "system_user_cannot_own", "a platform account cannot own a person's agent")
+    new_owner_id = str(new_owner["id"])
+    if new_owner_id == old_owner_id:
+        raise _transfer_refusal(409, "already_owner", "that person already owns this agent")
+    if not bool(new_owner.get("active", True)):
+        raise _transfer_refusal(409, "user_inactive", "that user is deactivated")
+
+    import duckdb
+    from sqlalchemy import exc as sa_exc
+
+    slug = str(row.get("slug") or "agent")
+    if (
+        slug == _DEFAULT_AGENT_SLUG
+        or _looks_like_agent_id(slug)
+        or agents_repo().get_by_slug(new_owner_id, slug, include_deleted=True) is not None
+    ):
+        slug = _unique_slug(slug, new_owner_id)
+    live = [
+        t for t in access_token_repo().list_for_agent(agent_id, include_revoked=False) or [] if not pat_is_expired(t)
+    ]
+    try:
+        moved = agents_repo().transfer_owner(agent_id, from_user_id=old_owner_id, to_user_id=new_owner_id, slug=slug)
+    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+        moved = False
+    if not moved:
+        raise _transfer_refusal(409, "agent_changed", "the agent changed while it was being transferred — try again")
+    shared_groups = {
+        str(g["group_id"])
+        for g in resource_grants_repo().list_all(resource_type=ResourceType.AGENT.value)
+        if str(g.get("resource_id")) == agent_id
+    }
+
+    from app.services.agent_share_notify import sync_owner_declines
+
+    sync_owner_declines(agent_id)
+    _notify_new_owner(row, new_owner_id, user["id"])
+    log_safe(
+        user_id=user["id"],
+        action="agent.admin_transfer",
+        resource=f"agent:{agent_id}",
+        params={
+            "from_owner_id": old_owner_id,
+            "to_owner_id": new_owner_id,
+            "previous_slug": row.get("slug"),
+            "slug": slug,
+            "revoked_tokens": len(live),
+            "shared_groups": len(shared_groups),
+        },
+    )
+    return {
+        "agent_id": agent_id,
+        "owner_id": new_owner_id,
+        "owner_name": new_owner.get("name") or new_owner.get("email"),
+        "slug": slug,
+        "previous_owner_id": old_owner_id,
+        "revoked_tokens": len(live),
+        "shared_groups": len(shared_groups),
+    }

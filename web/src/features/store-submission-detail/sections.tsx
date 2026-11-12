@@ -1,23 +1,26 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge } from '@keboola/design'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import {
   FactList,
   IndexBody,
   Note,
   RowActions,
   StateView,
+  StatusMark,
+  Timestamp,
   type Column,
   type DetailSection,
   type Fact,
 } from '../../patterns'
-import { fmtSize } from '../store-submissions/columns'
-import { fmtUtc, relativeTime } from './format'
-import { useNow } from './hooks'
 import type {
   StoreSubmissionAdminItem,
   StoreSubmissionAuditRow,
   StoreSubmissionDetailResponse,
 } from './types'
+import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
+import { submissionStatus } from '../store-submissions/columns'
+import { pluralWord } from '../../patterns/pluralize'
 
 interface ManifestCheck {
   status?: string
@@ -73,36 +76,49 @@ interface LlmFindingsShape {
   reused_from_submission_id?: string
 }
 
-type VerdictColor = 'green-inverse' | 'orange-inverse' | 'red' | 'blue-inverse' | 'gray-inverse'
-
-function verdictColor(value: string | null | undefined): VerdictColor {
-  if (!value) return 'gray-inverse'
+function verdictTone(value: string): StatusTone {
   const v = value.toLowerCase()
-  if (['pass', 'safe', 'low', 'approved'].includes(v)) return 'green-inverse'
-  if (['warn', 'medium', 'pending_inline', 'pending_llm'].includes(v)) return 'orange-inverse'
-  if (['fail', 'high', 'critical', 'blocked_inline', 'blocked_llm', 'review_error'].includes(v))
-    return 'red'
-  if (v === 'overridden') return 'blue-inverse'
-  return 'gray-inverse'
+  if (['pass', 'safe'].includes(v)) return 'ready'
+  if (v === 'warn') return 'needs-you'
+  if (v === 'fail') return 'failed'
+  return submissionStatus(v).tone
+}
+
+function verdictWord(value: string): string {
+  const v = value.toLowerCase()
+  return ['pass', 'safe', 'warn', 'fail'].includes(v) ? sentenceWord(v) : submissionStatus(v).label
 }
 
 function Verdict({ value, label }: { value: string; label?: string }) {
+  return <StatusMark tone={verdictTone(value)} label={label ?? verdictWord(value)} />
+}
+
+function Severity({ value }: { value: string }) {
+  const v = value.toLowerCase()
+  const color =
+    v === 'high' || v === 'critical'
+      ? 'orange-inverse'
+      : v === 'medium'
+        ? 'amber-inverse'
+        : 'gray-inverse'
   return (
-    <Badge variant="pill" color={verdictColor(value)}>
-      {label ?? value}
+    <Badge variant="pill" color={color}>
+      {sentenceWord(value)}
+    </Badge>
+  )
+}
+
+function Version({ label, current }: { label: string; current?: boolean }) {
+  return (
+    <Badge variant="pill" color={current ? 'blue-inverse' : 'gray-inverse'}>
+      {label}
     </Badge>
   )
 }
 
 function Vchip({ n }: { n?: number | null }) {
   if (!n) return null
-  return <Verdict value="approved" label={`v${n}`} />
-}
-
-function RelativeTime({ iso }: { iso: string | null | undefined }) {
-  const now = useNow(10000)
-  if (!iso) return null
-  return <span>{relativeTime(iso, now)}</span>
+  return <Version label={`v${n}`} />
 }
 
 function Records<T>({
@@ -160,8 +176,7 @@ const AUDIT_COLUMNS: Column<StoreSubmissionAuditRow>[] = [
   {
     id: 'when',
     header: 'When',
-    cell: (row) =>
-      row.timestamp ? <time dateTime={row.timestamp}>{fmtUtc(row.timestamp)}</time> : null,
+    cell: (row) => (row.timestamp ? <Timestamp value={row.timestamp} /> : null),
   },
   {
     id: 'action',
@@ -172,14 +187,13 @@ const AUDIT_COLUMNS: Column<StoreSubmissionAuditRow>[] = [
         <>
           <strong>{row.action}</strong>{' '}
           {typeof params.version_no !== 'undefined' && (
-            <Verdict value="approved" label={`v${String(params.version_no)}`} />
+            <Version label={`v${String(params.version_no)}`} />
           )}
         </>
       )
     },
   },
   { id: 'details', header: 'Details', cell: auditDetails },
-  { id: 'ago', header: 'Ago', cell: (row) => <RelativeTime iso={row.timestamp} /> },
 ]
 
 function Timeline({ rows }: { rows: StoreSubmissionAuditRow[] }) {
@@ -210,8 +224,8 @@ function deleteScopeHelp(d: StoreSubmissionDetailResponse): ReactNode {
         No delete here — people depend on this {type}: {d.delete_blocked_reason}. A rejected version
         never goes live on its own (the last approved one keeps serving), so nothing needs removing
         to keep users safe. Removing the whole {type} is an item-level decision: do it from{' '}
-        <a href={d.entity_manage_url}>its own page</a>, where the confirm covers every version and
-        install.
+        <AppLink href={d.entity_manage_url}>its own page</AppLink>, where the confirm covers every
+        version and install.
       </p>
     )
   }
@@ -219,14 +233,6 @@ function deleteScopeHelp(d: StoreSubmissionDetailResponse): ReactNode {
 }
 
 function overrideAvailabilityHelp(sub: StoreSubmissionAdminItem): ReactNode {
-  if (sub.status === 'approved') {
-    return (
-      <p>
-        Already approved — no override needed. Use <strong>Rescan</strong> to re-evaluate against
-        current rules; it may flip the verdict.
-      </p>
-    )
-  }
   if (sub.status === 'overridden') {
     return <p>Already admin-overridden. Rescan to clear the override and re-evaluate.</p>
   }
@@ -241,107 +247,63 @@ function overrideAvailabilityHelp(sub: StoreSubmissionAdminItem): ReactNode {
   return null
 }
 
-function versionFact(d: StoreSubmissionDetailResponse): ReactNode {
-  if (!d.submission_version_no) return '— (legacy or hash not in history)'
-  return (
-    <>
-      <strong>v{d.submission_version_no}</strong>{' '}
-      {d.entity_version_no && d.entity_version_no === d.submission_version_no ? (
-        <Verdict value="approved" label="current" />
-      ) : d.entity_version_no ? (
-        `superseded — current is v${d.entity_version_no}`
-      ) : null}
-    </>
-  )
-}
-
-function reviewedByFact(sub: StoreSubmissionAdminItem): ReactNode {
-  if (sub.reviewed_by_model) return <code>{sub.reviewed_by_model}</code>
-  if (sub.status === 'pending_llm' || sub.status === 'pending_inline') return '⟳ in flight'
-  if (sub.status === 'blocked_inline') return '— (inline-blocked, LLM skipped)'
-  if (sub.status === 'approved') return '— (guardrails disabled or no API key)'
-  return '—'
-}
-
 function bundleStatusFact(sub: StoreSubmissionAdminItem): ReactNode {
   if (sub.bundle_purged_at) {
     return (
       <>
-        <Verdict value="blocked_inline" label="purged" /> on{' '}
-        <time dateTime={sub.bundle_purged_at}>{fmtUtc(sub.bundle_purged_at)}</time>
+        <StatusMark tone="stopped" label="Purged" /> on <Timestamp value={sub.bundle_purged_at} />
       </>
     )
   }
-  if (sub.entity_id) return <Verdict value="approved" label="on disk" />
+  if (sub.entity_id) return <StatusMark tone="ready" label="On disk" />
   return 'no bundle (legacy row)'
 }
 
-function overviewFacts(d: StoreSubmissionDetailResponse): Fact[] {
+function referenceFacts(d: StoreSubmissionDetailResponse): Fact[] {
   const sub = d.sub
   return [
-    { label: 'Status (verdict)', value: <Verdict value={sub.status} /> },
-    {
-      label: 'Entity lifecycle',
-      value: d.entity_visibility_status ? (
-        <>
-          <Verdict value={d.entity_visibility_status} />
-          {d.entity_visibility_status !== sub.status && ' live state — verdict immutable'}
-        </>
-      ) : (
-        'entity gone'
-      ),
-    },
-    { label: 'Version', value: versionFact(d) },
-    { label: 'Bundle hash', value: sub.version ? <code>{sub.version}</code> : '—' },
-    {
-      label: 'Submitter',
-      value: (
-        <a href={`/admin/store/submissions?submitter=${encodeURIComponent(sub.submitter_id)}`}>
-          {sub.submitter_email || sub.submitter_id}
-        </a>
-      ),
-    },
-    {
-      label: 'Created',
-      value: sub.created_at ? (
-        <time dateTime={sub.created_at}>{fmtUtc(sub.created_at)}</time>
-      ) : null,
-    },
-    {
-      label: 'Last update',
-      value: sub.updated_at ? (
-        <>
-          <time dateTime={sub.updated_at}>{fmtUtc(sub.updated_at)}</time> ·{' '}
-          <RelativeTime iso={sub.updated_at} />
-        </>
-      ) : null,
-    },
-    { label: 'Reviewed by model', value: reviewedByFact(sub) },
+    { label: 'Submission ID', value: <code>{sub.id}</code> },
     {
       label: 'Entity ID',
       value: sub.entity_id ? <code>{sub.entity_id}</code> : 'none — bundle purged or legacy row',
     },
-    { label: 'Bundle size', value: fmtSize(sub.file_size) },
+    { label: 'Bundle hash', value: sub.version ? <code>{sub.version}</code> : '—' },
     {
       label: 'Bundle SHA256',
-      value: sub.bundle_sha256 ? <code className="tw:break-all">{sub.bundle_sha256}</code> : '—',
+      value: sub.bundle_sha256 ? <code>{sub.bundle_sha256}</code> : '—',
     },
     { label: 'Bundle status', value: bundleStatusFact(sub) },
+    {
+      label: 'Entity lifecycle',
+      value: d.entity_visibility_status ? (
+        <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-x-2">
+          <Verdict value={d.entity_visibility_status} />
+          {d.entity_visibility_status !== sub.status && (
+            <span className="tw:text-muted-foreground">
+              Live state; the verdict stays as it was
+            </span>
+          )}
+        </span>
+      ) : (
+        'entity gone'
+      ),
+    },
+    {
+      label: 'Created',
+      value: sub.created_at ? <Timestamp value={sub.created_at} /> : null,
+    },
   ]
 }
 
-function overviewSection(d: StoreSubmissionDetailResponse): DetailSection {
-  return {
-    id: 'subdet-overview',
-    title: 'Overview',
-    body: (
-      <>
-        <FactList layout="grid" facts={overviewFacts(d)} />
-        {deleteScopeHelp(d)}
-        {overrideAvailabilityHelp(d.sub)}
-      </>
-    ),
-  }
+export function asideSections(d: StoreSubmissionDetailResponse): DetailSection[] {
+  return [
+    {
+      id: 'subdet-reference',
+      title: 'Reference',
+      frame: true,
+      body: <FactList facts={referenceFacts(d)} />,
+    },
+  ]
 }
 
 type Sibling = StoreSubmissionDetailResponse['sibling_submissions'][number]
@@ -356,7 +318,7 @@ function versionsSection(d: StoreSubmissionDetailResponse): DetailSection | null
         <>
           {s.version_no ? <strong>v{s.version_no}</strong> : '—'}{' '}
           {s.version_no && s.version_no === d.entity_version_no && (
-            <Verdict value="approved" label="current" />
+            <Version label="Current" current />
           )}
         </>
       ),
@@ -371,8 +333,7 @@ function versionsSection(d: StoreSubmissionDetailResponse): DetailSection | null
     {
       id: 'created',
       header: 'Created',
-      cell: (s) =>
-        s.created_at ? <time dateTime={s.created_at}>{fmtUtc(s.created_at)}</time> : null,
+      cell: (s) => (s.created_at ? <Timestamp value={s.created_at} /> : null),
     },
   ]
   return {
@@ -412,7 +373,7 @@ function overrideHistorySection(d: StoreSubmissionDetailResponse): DetailSection
             ? [
                 {
                   label: 'On',
-                  value: <time dateTime={d.sub.updated_at}>{fmtUtc(d.sub.updated_at)}</time>,
+                  value: <Timestamp value={d.sub.updated_at} />,
                 },
               ]
             : []),
@@ -487,7 +448,7 @@ function manifestSection(d: StoreSubmissionDetailResponse): DetailSection {
 }
 
 const SECURITY_COLUMNS: Column<Indexed<SecurityFinding>>[] = [
-  { id: 'severity', header: 'Severity', cell: ({ item }) => <Verdict value={item.severity} /> },
+  { id: 'severity', header: 'Severity', cell: ({ item }) => <Severity value={item.severity} /> },
   { id: 'category', header: 'Category', cell: ({ item }) => item.category },
   {
     id: 'location',
@@ -564,7 +525,7 @@ function qualitySection(d: StoreSubmissionDetailResponse): DetailSection {
 }
 
 const LLM_FINDING_COLUMNS: Column<Indexed<LlmFinding>>[] = [
-  { id: 'severity', header: 'Severity', cell: ({ item }) => <Verdict value={item.severity} /> },
+  { id: 'severity', header: 'Severity', cell: ({ item }) => <Severity value={item.severity} /> },
   { id: 'category', header: 'Category', cell: ({ item }) => item.category },
   { id: 'file', header: 'File', cell: ({ item }) => <code>{item.file}</code> },
   { id: 'explanation', header: 'Explanation', cell: ({ item }) => item.explanation },
@@ -582,7 +543,12 @@ function llmBody(sub: StoreSubmissionAdminItem): ReactNode {
   const llm = sub.llm_findings as LlmFindingsShape | null | undefined
   if (!llm) {
     if (sub.status === 'pending_inline' || sub.status === 'pending_llm') {
-      return <StateView state="loading" message="Review still in progress…" />
+      return (
+        <StateView
+          state="empty"
+          message="The review is still running. Its verdict appears here when it lands."
+        />
+      )
     }
     return <StateView state="empty" message="No LLM verdict (review skipped or not yet run)." />
   }
@@ -603,36 +569,6 @@ function llmBody(sub: StoreSubmissionAdminItem): ReactNode {
   return (
     <>
       {llm.summary && <p>{llm.summary}</p>}
-      {findings.length > 0 && (
-        <>
-          <h3 className="tw:mt-5 tw:mb-2 tw:text-xs tw:font-semibold tw:uppercase tw:tracking-wide tw:text-neutral-500">
-            Security findings
-          </h3>
-          <Records
-            rows={findings}
-            columns={LLM_FINDING_COLUMNS}
-            rowKey={indexKey}
-            empty="No security findings."
-          />
-        </>
-      )}
-      {qualityIssues.length > 0 && (
-        <>
-          <h3 className="tw:mt-5 tw:mb-2 tw:text-xs tw:font-semibold tw:uppercase tw:tracking-wide tw:text-neutral-500">
-            Content quality issues{' '}
-            <Verdict
-              value={llm.content_quality?.verdict === 'fail' ? 'fail' : 'safe'}
-              label={llm.content_quality?.verdict}
-            />
-          </h3>
-          <Records
-            rows={qualityIssues}
-            columns={CONTENT_ISSUE_COLUMNS}
-            rowKey={indexKey}
-            empty="No content quality issues."
-          />
-        </>
-      )}
       {findings.length === 0 &&
         qualityIssues.length === 0 &&
         (sub.status === 'blocked_llm' || sub.status === 'review_error' ? (
@@ -653,9 +589,9 @@ function llmBody(sub: StoreSubmissionAdminItem): ReactNode {
       {llm.reused_from_submission_id && (
         <p>
           ✓ Verdict reused from prior approved submission{' '}
-          <a href={`/admin/store/submissions/${llm.reused_from_submission_id}`}>
+          <AppLink href={`/admin/store/submissions/${llm.reused_from_submission_id}`}>
             {llm.reused_from_submission_id.slice(0, 8)}
-          </a>{' '}
+          </AppLink>{' '}
           (byte-identical bundle — LLM was not re-called).
         </p>
       )}
@@ -663,19 +599,56 @@ function llmBody(sub: StoreSubmissionAdminItem): ReactNode {
   )
 }
 
-function llmReviewSection(d: StoreSubmissionDetailResponse): DetailSection {
+function llmReviewSections(d: StoreSubmissionDetailResponse): DetailSection[] {
   const llm = d.sub.llm_findings as LlmFindingsShape | null | undefined
-  return {
-    id: 'subdet-llm',
-    title: 'LLM security review',
-    badges: (
-      <>
-        <Vchip n={d.submission_version_no} />
-        {llm?.risk_level && <Verdict value={llm.risk_level} />}
-      </>
-    ),
-    body: llmBody(d.sub),
+  const findings = indexed(llm?.findings)
+  const qualityIssues = indexed(llm?.content_quality?.issues)
+  const sections: DetailSection[] = [
+    {
+      id: 'subdet-llm',
+      title: 'LLM security review',
+      badges: (
+        <>
+          <Vchip n={d.submission_version_no} />
+          {llm?.risk_level && <Severity value={llm.risk_level} />}
+        </>
+      ),
+      body: llmBody(d.sub),
+    },
+  ]
+  if (!llm || llm.error) return sections
+  if (findings.length > 0) {
+    sections.push({
+      id: 'subdet-llm-findings',
+      title: 'Security findings',
+      frame: false,
+      body: (
+        <Records
+          rows={findings}
+          columns={LLM_FINDING_COLUMNS}
+          rowKey={indexKey}
+          empty="No security findings."
+        />
+      ),
+    })
   }
+  if (qualityIssues.length > 0) {
+    sections.push({
+      id: 'subdet-llm-quality',
+      title: 'Content quality issues',
+      frame: false,
+      badges: <Verdict value={llm.content_quality?.verdict ?? 'safe'} />,
+      body: (
+        <Records
+          rows={qualityIssues}
+          columns={CONTENT_ISSUE_COLUMNS}
+          rowKey={indexKey}
+          empty="No content quality issues."
+        />
+      ),
+    })
+  }
+  return sections
 }
 
 function otherAttemptsSection(d: StoreSubmissionDetailResponse): DetailSection | null {
@@ -684,17 +657,18 @@ function otherAttemptsSection(d: StoreSubmissionDetailResponse): DetailSection |
     id: 'subdet-other-attempts',
     title: 'Other attempts',
     body: (
-      <a href={`/admin/store/submissions?submitter=${encodeURIComponent(d.sub.submitter_id)}`}>
-        View {d.other_count} other submission{d.other_count === 1 ? '' : 's'} by{' '}
+      <AppLink
+        href={`/admin/store/submissions?submitter=${encodeURIComponent(d.sub.submitter_id)}`}
+      >
+        View {d.other_count} other {pluralWord(d.other_count, 'submission')} by{' '}
         {d.sub.submitter_email || d.sub.submitter_id} →
-      </a>
+      </AppLink>
     ),
   }
 }
 
 export function mainSections(d: StoreSubmissionDetailResponse): DetailSection[] {
   return [
-    overviewSection(d),
     versionsSection(d),
     overrideHistorySection(d),
     submissionActivitySection(d),
@@ -702,7 +676,21 @@ export function mainSections(d: StoreSubmissionDetailResponse): DetailSection[] 
     manifestSection(d),
     staticSecuritySection(d),
     qualitySection(d),
-    llmReviewSection(d),
+    ...llmReviewSections(d),
     otherAttemptsSection(d),
-  ].filter((s): s is DetailSection => s !== null)
+  ]
+    .flat()
+    .filter((s): s is DetailSection => s !== null)
+}
+
+export function helpNotes(d: StoreSubmissionDetailResponse): ReactNode {
+  const items = [deleteScopeHelp(d), overrideAvailabilityHelp(d.sub)].filter(Boolean)
+  if (items.length === 0) return null
+  return (
+    <Note tone="neutral" id="subdet-help">
+      {items.map((item, i) => (
+        <Fragment key={i}>{item}</Fragment>
+      ))}
+    </Note>
+  )
 }

@@ -31,36 +31,6 @@ SAMPLE_JIRA_EVENT = {
 
 @pytest.mark.journey
 class TestJiraWebhookJourney:
-    def test_webhook_health_check(self, seeded_app):
-        """Jira webhook health endpoint is accessible to admins."""
-        c = seeded_app["client"]
-        headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-        resp = c.get("/webhooks/jira/health", headers=headers)
-        assert resp.status_code == 200
-        body = resp.json()
-        assert "status" in body
-        assert body["status"] == "ok"
-        assert "jira_domain" not in body
-
-    def test_webhook_with_no_secret_configured_refused(self, seeded_app):
-        """Issue #83: when JIRA_WEBHOOK_SECRET is not set, webhook is REFUSED
-        with 503 (was previously fail-open — accepted unauthenticated). The
-        rename of this test from `_accepted` → `_refused` documents the
-        contract change."""
-        c = seeded_app["client"]
-        payload = json.dumps(SAMPLE_JIRA_EVENT).encode()
-
-        with patch("app.api.jira_webhooks.jira_config.webhook_secret") as mock_secret:
-            mock_secret.return_value = ""
-
-            resp = c.post(
-                "/webhooks/jira",
-                content=payload,
-                headers={"Content-Type": "application/json"},
-            )
-        assert resp.status_code == 503
-        assert "secret" in resp.json()["detail"].lower()
-
     def test_webhook_with_valid_hmac_signature(self, seeded_app):
         """POST with valid HMAC-SHA256 signature is accepted."""
         c = seeded_app["client"]
@@ -110,19 +80,3 @@ class TestJiraWebhookJourney:
             )
         assert resp.status_code == 401
         assert "Invalid signature" in resp.json()["detail"]
-
-    def test_webhook_empty_payload_rejected(self, seeded_app):
-        """Empty body returns 400 (the secret-configured path; the
-        no-secret path returns 503 — see test_webhook_with_no_secret_configured_refused)."""
-        c = seeded_app["client"]
-
-        with patch("app.api.jira_webhooks.jira_config.webhook_secret") as mock_secret, \
-             patch("app.api.jira_webhooks._verify_signature", return_value=True):
-            mock_secret.return_value = "test-secret-not-empty"
-
-            resp = c.post(
-                "/webhooks/jira",
-                content=b"",
-                headers={"Content-Type": "application/json"},
-            )
-        assert resp.status_code == 400

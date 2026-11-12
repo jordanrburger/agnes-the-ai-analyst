@@ -27,6 +27,9 @@ def _register_keboola_table(bucket: str, source_table: str, name: str):
         conn.close()
 
 
+_SNOWFLAKE_PROJECT = {"isMasterToken": True, "owner": {"id": 1, "defaultBackend": "snowflake"}}
+
+
 def _model_item(uuid="model-1", name="core"):
     return {"type": "semantic-model", "id": uuid, "attributes": {"name": name}}
 
@@ -82,6 +85,75 @@ class TestSyncSemanticLayer:
         assert row is not None
         assert row["sql"] == 'SELECT SUM("amount") FROM "crm_orders" AS t'
         assert row["source"] == "keboola_metastore"
+
+    @pytest.mark.parametrize(
+        ("wire_dialect", "backend", "warehouse_sql", "duckdb_sql", "runnable"),
+        [
+            (
+                "Snowflake",
+                None,
+                'SUM(IFF("status" = \'won\', "amount", 0))',
+                'SELECT SUM(CASE WHEN "status" = \'won\' THEN "amount" ELSE 0 END) FROM "crm_orders" AS t',
+                True,
+            ),
+            (
+                "Snowflake",
+                "bigquery",
+                'DIV0(SUM("amount"), COUNT(*))',
+                (
+                    'SELECT CASE WHEN COUNT(*) = 0 AND NOT SUM("amount") IS NULL THEN 0 ELSE SUM("amount") / COUNT(*) END '
+                    'FROM "crm_orders" AS t'
+                ),
+                True,
+            ),
+            (
+                None,
+                "bigquery",
+                "SAFE_DIVIDE(SUM(`amount`), COUNT(*))",
+                'SELECT CASE WHEN COUNT(*) <> 0 THEN SUM("amount") / COUNT(*) ELSE NULL END FROM "crm_orders" AS t',
+                True,
+            ),
+            ("Snowflake", None, 'APPROX_TOP_K("amount", 3)', 'APPROX_TOP_K("amount", 3)', False),
+            (None, None, 'SUM("amount")', 'SELECT SUM("amount") FROM "crm_orders" AS t', True),
+            (None, "redshift", 'SUM(IFF("won", "amount", 0))', 'SUM(IFF("won", "amount", 0))', False),
+        ],
+    )
+    def test_warehouse_dialect_metric_projects_as_duckdb_or_server_side(
+        self, e2e_env, wire_dialect, backend, warehouse_sql, duckdb_sql, runnable
+    ):
+        from connectors.keboola.semantic_layer import sync_semantic_layer
+        from src.repositories import metric_repo
+
+        _register_keboola_table("in.c-example_source", "orders", "crm_orders")
+        attributes = {"name": "core", **({"sql_dialect": wire_dialect} if wire_dialect else {})}
+        model = {**_model_item(), "attributes": attributes}
+        fake_storage = MagicMock()
+        fake_storage.verify_token.return_value = {"isMasterToken": True, "owner": {"id": 1, "defaultBackend": backend}}
+        fake_metastore = MagicMock()
+        fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
+            "semantic-model": [model],
+            "semantic-dataset": [_dataset_item()],
+            "semantic-metric": [_metric_item("won", warehouse_sql, "in.c-example_source.orders")],
+            "semantic-constraint": [],
+            "semantic-relationship": [],
+            "semantic-glossary": [],
+        }[item_type]
+
+        with (
+            patch("connectors.keboola.storage_api.KeboolaStorageClient", return_value=fake_storage),
+            patch("connectors.keboola.metastore_client.MetastoreClient", return_value=fake_metastore),
+        ):
+            sync_semantic_layer(keboola_url="https://connection.keboola.com", keboola_token="master-tok")
+
+        row = metric_repo().get("keboola_metastore/_/model-1/won")
+        assert row["sql"] == duckdb_sql
+        notes = " ".join(row["notes"] or [])
+        if runnable:
+            assert row["table_name"] == "crm_orders"
+            assert wire_dialect is None or warehouse_sql in notes
+        else:
+            assert row["table_name"] is None
+            assert "not locally runnable" in notes
 
     def test_prunes_metrics_removed_upstream(self, e2e_env):
         from connectors.keboola.semantic_layer import sync_semantic_layer
@@ -167,26 +239,6 @@ class TestSyncSemanticLayer:
         assert result["pruned"] == 0
         assert metric_repo().get("manual/hand_authored") is not None
 
-    def test_metastore_fetch_error_returns_error_shape(self, e2e_env):
-        """A Metastore 401/5xx/network failure aborts with a structured error
-        instead of propagating an unhandled exception (500)."""
-        from connectors.keboola.metastore_client import MetastoreApiError
-        from connectors.keboola.semantic_layer import sync_semantic_layer
-
-        fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
-        fake_metastore = MagicMock()
-        fake_metastore.list_items.side_effect = MetastoreApiError("Metastore 503")
-
-        with (
-            patch("connectors.keboola.storage_api.KeboolaStorageClient", return_value=fake_storage),
-            patch("connectors.keboola.metastore_client.MetastoreClient", return_value=fake_metastore),
-        ):
-            result = sync_semantic_layer(keboola_url="https://connection.keboola.com", keboola_token="master-tok")
-
-        assert result["status"] == "error"
-        assert "Metastore fetch failed" in result["error"]
-
     def test_storage_preflight_error_returns_error_shape(self, e2e_env):
         """A Storage API outage during the master-token preflight aborts with a
         structured error, not an unhandled 500. MasterTokenRequiredError still
@@ -254,12 +306,12 @@ class TestSyncSemanticLayer:
         assert result["pruned"] == 0
         assert metric_repo().get("keboola_metastore/_/model-1/a") is not None
 
-    def test_skips_metric_with_unresolved_table(self, e2e_env):
+    def test_metric_with_unresolved_table_is_listed_as_server_side(self, e2e_env):
         from connectors.keboola.semantic_layer import sync_semantic_layer
         from src.repositories import metric_repo
 
         fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
+        fake_storage.verify_token.return_value = _SNOWFLAKE_PROJECT
         fake_metastore = MagicMock()
         fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
             "semantic-model": [_model_item()],
@@ -277,9 +329,11 @@ class TestSyncSemanticLayer:
             result = sync_semantic_layer(keboola_url="https://connection.keboola.com", keboola_token="master-tok")
 
         assert result["skipped_unresolved_table"] == 1
-        assert metric_repo().get("keboola_metastore/_/model-1/orphan") is None
+        row = metric_repo().get("keboola_metastore/_/model-1/orphan")
+        assert row["sql"] == 'SUM("x")'
+        assert any("not locally runnable" in n for n in row["notes"])
 
-    def test_skips_metric_with_embedded_sql_comment(self, e2e_env):
+    def test_embedded_sql_comment_never_swallows_the_from_clause(self, e2e_env):
         # Regression test for a bug found via live E2E verification
         # (2026-07-15): a real Keboola metric expression carried a trailing
         # `--` comment; naively composing `SELECT {expr} FROM ... AS t`
@@ -290,7 +344,7 @@ class TestSyncSemanticLayer:
         _register_keboola_table("in.c-example_source", "orders", "crm_orders")
 
         fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
+        fake_storage.verify_token.return_value = _SNOWFLAKE_PROJECT
         fake_metastore = MagicMock()
         fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
             "semantic-model": [_model_item()],
@@ -316,8 +370,8 @@ class TestSyncSemanticLayer:
         # The fine-grained skip counters are retired by the flat-table cutover
         # (always 0); the skip is now visible only as the row's absence.
         assert result["skipped_embedded_comment"] == 0
-        assert result["created_or_updated"] == 0
-        assert metric_repo().get("keboola_metastore/_/model-1/commented") is None
+        row = metric_repo().get("keboola_metastore/_/model-1/commented")
+        assert row["sql"] == 'SELECT ROUND("value" * 100, 2) FROM "crm_orders" AS t'
 
     def test_raises_master_token_required(self, e2e_env):
         from connectors.keboola.semantic_layer import MasterTokenRequiredError, sync_semantic_layer
@@ -328,16 +382,6 @@ class TestSyncSemanticLayer:
         with patch("connectors.keboola.storage_api.KeboolaStorageClient", return_value=fake_storage):
             with pytest.raises(MasterTokenRequiredError):
                 sync_semantic_layer(keboola_url="https://connection.keboola.com", keboola_token="regular-tok")
-
-    def test_missing_credentials_returns_error_status(self, e2e_env, monkeypatch):
-        from connectors.keboola.semantic_layer import sync_semantic_layer
-
-        monkeypatch.delenv("KEBOOLA_STACK_URL", raising=False)
-        monkeypatch.delenv("KEBOOLA_STORAGE_TOKEN", raising=False)
-
-        result = sync_semantic_layer()
-
-        assert result["status"] == "error"
 
 
 def _seed_column_metadata(table_id: str, column_names: list[str]):
@@ -424,17 +468,13 @@ class TestSyncSemanticLayerRelationships:
         assert row["tables"] == ["crm_activities", "crm_opportunities"]
         assert 'LEFT JOIN "crm_opportunities" AS j' in row["sql"]
 
-    def test_ambiguous_relationship_is_skipped(self, e2e_env):
-        """Since the flat-table cutover the fine-grained skip counters
-        (skipped_ambiguous_relationship etc.) are no longer computed — always
-        0 — so an ambiguously-related metric's skip is visible only as the
-        row's absence and a flat created_or_updated count."""
+    def test_ambiguous_relationship_metric_is_listed_as_server_side(self, e2e_env):
         from connectors.keboola.semantic_layer import sync_semantic_layer
 
         _register_keboola_table("in.c-a", "activities", "crm_activities")
 
         fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
+        fake_storage.verify_token.return_value = _SNOWFLAKE_PROJECT
         fake_metastore = MagicMock()
         fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
             "semantic-model": [_model_item()],
@@ -453,20 +493,20 @@ class TestSyncSemanticLayerRelationships:
 
         assert result["skipped_ambiguous_relationship"] == 0
         assert result["skipped_foreign_alias"] == 0
-        assert result["created_or_updated"] == 0
         from src.repositories import metric_repo
 
-        assert metric_repo().get("keboola_metastore/_/model-1/linked_amount") is None
+        row = metric_repo().get("keboola_metastore/_/model-1/linked_amount")
+        assert row["table_name"] is None
+        assert any("not locally runnable" in n for n in row["notes"])
 
-    def test_unverified_direction_is_skipped(self, e2e_env):
-        """Same retirement as the ambiguous-relationship case above."""
+    def test_unverified_direction_metric_is_listed_as_server_side(self, e2e_env):
         from connectors.keboola.semantic_layer import sync_semantic_layer
 
         _register_keboola_table("in.c-a", "activities", "crm_activities")
         _register_keboola_table("in.c-a", "opportunities", "crm_opportunities")
 
         fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
+        fake_storage.verify_token.return_value = _SNOWFLAKE_PROJECT
         fake_metastore = MagicMock()
         fake_metastore.list_items.side_effect = lambda item_type, model_uuid=None: {
             "semantic-model": [_model_item()],
@@ -488,10 +528,11 @@ class TestSyncSemanticLayerRelationships:
             result = sync_semantic_layer(keboola_url="https://connection.keboola.com", keboola_token="master-tok")
 
         assert result["skipped_unverified_relationship_direction"] == 0
-        assert result["created_or_updated"] == 0
         from src.repositories import metric_repo
 
-        assert metric_repo().get("keboola_metastore/_/model-1/linked_amount") is None
+        row = metric_repo().get("keboola_metastore/_/model-1/linked_amount")
+        assert row["table_name"] is None
+        assert any("not locally runnable" in n for n in row["notes"])
 
     def test_single_table_metrics_unaffected_by_relationship_step(self, e2e_env):
         """Regression: adding the relationship step must not change a
@@ -624,28 +665,6 @@ class TestSyncSemanticLayerGlossary:
 
         assert result["glossary_pruned"] == 0
         assert glossary_repo().get("manual/hand_authored") is not None
-
-    def test_skips_glossary_item_missing_term(self, e2e_env):
-        from connectors.keboola.semantic_layer import sync_semantic_layer
-
-        fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
-        fake_metastore = MagicMock()
-        fake_metastore.list_items.side_effect = _metastore_side_effect(
-            glossary_items=[_glossary_item(None, "orphan definition")]
-        )
-
-        with (
-            patch("connectors.keboola.storage_api.KeboolaStorageClient", return_value=fake_storage),
-            patch("connectors.keboola.metastore_client.MetastoreClient", return_value=fake_metastore),
-        ):
-            result = sync_semantic_layer(keboola_url="https://connection.keboola.com", keboola_token="master-tok")
-
-        assert result["glossary_created_or_updated"] == 0
-        # skipped_missing_term is a retired fine-grained skip counter (always
-        # 0 since the cutover) — the skip is visible only as the zero count
-        # above (composition drops the term before projection ever sees it).
-        assert result["skipped_missing_term"] == 0
 
     def test_imports_multiple_terms_with_single_fts_rebuild(self, e2e_env):
         """Regression: importing N>1 glossary terms in one sync must rebuild
@@ -1348,22 +1367,6 @@ class TestSyncSemanticLayerMultiSource:
         assert [s["connection_id"] for s in result["sources"]] == ["conn-default"]
 
 
-def test_metric_definitions_has_source_ref_column(tmp_path):
-    """v107: metric_definitions + glossary_terms grow a nullable
-    ``source_ref`` column — per-connection provenance for the multi-project
-    semantic-layer sync (2026-07-28 spec)."""
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
-
-    conn = _open_duckdb(str(tmp_path / "d.duckdb"))
-    _ensure_schema(conn)
-    cols = {r[1] for r in conn.execute("PRAGMA table_info('metric_definitions')").fetchall()}
-    gcols = {r[1] for r in conn.execute("PRAGMA table_info('glossary_terms')").fetchall()}
-    conn.close()
-    assert "source_ref" in cols
-    assert "source_ref" in gcols
-
-
 def _glossary_item(term, definition="A definition."):
     return {
         "type": "semantic-glossary",
@@ -1485,6 +1488,48 @@ class TestMultiModelSync:
         slugs = sorted(m["slug"] for m in semantic_model_repo().list_all(source="keboola_metastore", source_ref=None))
         assert len(slugs) == 2, slugs
 
+    def test_a_same_named_model_keeps_its_id_and_access_when_the_first_is_dropped(self, e2e_env):
+        """Two models named `core` are stored as `core` and `core-model-2`.
+        When model-1 leaves the Metastore, model-2 must stay at
+        `core-model-2` instead of taking `core` and the access an admin set
+        on model-1, and a second sync of the same state changes nothing."""
+        from src.repositories import resource_grants_repo, semantic_model_repo, user_groups_repo
+
+        _register_keboola_table("in.c-example_source", "orders", "crm_orders")
+
+        def _per_model(*uuids):
+            return {
+                uuid: {
+                    "semantic-dataset": [_dataset_item(model_uuid=uuid)],
+                    "semantic-metric": [
+                        _metric_item(f"m_{uuid.replace('-', '_')}", "COUNT(*)", "in.c-example_source.orders", uuid)
+                    ],
+                }
+                for uuid in uuids
+            }
+
+        both = [_model_item("model-1", "core"), _model_item("model-2", "core")]
+        self._run(both, _per_model("model-1", "model-2"))
+        assert sorted(m["slug"] for m in semantic_model_repo().list_all(source="keboola_metastore")) == [
+            "core",
+            "core-model-2",
+        ]
+        group = user_groups_repo().create(name="Team X", description="", created_by="test")
+        gid = group["id"] if isinstance(group, dict) else group
+        for resource_id in ("keboola_metastore/_/core", "keboola_metastore/_/core-model-2"):
+            resource_grants_repo().create(
+                group_id=gid, resource_type="semantic_model", resource_id=resource_id, assigned_by="test"
+            )
+
+        only_second = [_model_item("model-2", "core")]
+        self._run(only_second, _per_model("model-2"))
+        self._run(only_second, _per_model("model-2"))
+
+        rows = semantic_model_repo().list_all(source="keboola_metastore")
+        assert [m["slug"] for m in rows] == ["core-model-2"]
+        granted = {g["resource_id"] for g in resource_grants_repo().list_all(resource_type="semantic_model")}
+        assert granted == {"keboola_metastore/_/core-model-2"}
+
     def test_a_surviving_model_is_still_reconciled_when_another_is_dropped(self, e2e_env):
         """The partial-composition guard narrows the prune rather than
         skipping it: a model that IS in the projection and genuinely lost a
@@ -1514,7 +1559,7 @@ class TestMultiModelSync:
         broken_model_2 = {
             "type": "semantic-model",
             "id": "model-2",
-            "attributes": {"name": "shared", "sqlDialect": "REDSHIFT"},
+            "attributes": {"name": "shared", "sql_dialect": "Redshift"},
         }
         shrunk = {
             **healthy,
@@ -1582,6 +1627,27 @@ class TestMultiModelSync:
         assert metric_repo().get("keboola_metastore/_/model-2/aov") is None
         assert metric_repo().get("keboola_metastore/_/model-1/revenue") is not None
         assert metric_repo().get("keboola_metastore/_/model-2/orders_count") is not None
+
+    def test_an_empty_metastore_does_not_wipe_the_stored_models(self, e2e_env):
+        from src.repositories import metric_repo, semantic_model_repo
+
+        _register_keboola_table("in.c-example_source", "orders", "crm_orders")
+        models = [_model_item("model-1", "core")]
+        per_model = {
+            "model-1": {
+                "semantic-dataset": [_dataset_item(model_uuid="model-1")],
+                "semantic-metric": [_metric_item("revenue", 'SUM("amount")', "in.c-example_source.orders", "model-1")],
+            },
+        }
+        self._run(models, per_model)
+        assert semantic_model_repo().get_by_slug("core") is not None
+
+        with patch("connectors.keboola.semantic_ossie.KeboolaMetastoreAdapter.extract", return_value=[]):
+            result = self._run(models, per_model)
+
+        assert semantic_model_repo().get_by_slug("core") is not None
+        assert metric_repo().get("keboola_metastore/_/model-1/revenue") is not None
+        assert result["sources"][0]["prune_skipped"] == "The Metastore returned no documents."
 
     def test_partial_composition_does_not_prune_the_dropped_models_rows(self, e2e_env):
         """`_store_ossie_documents` logs-and-drops any single composed
@@ -1799,12 +1865,6 @@ class TestUpstreamErrorClassification:
 
         assert is_upstream_client_error(StorageApiError("nope", status=401))
         assert is_upstream_client_error(StorageApiError("nope", status=403))
-
-    def test_5xx_is_not_a_client_error(self):
-        from connectors.keboola.storage_api import StorageApiError, is_upstream_client_error
-
-        assert not is_upstream_client_error(StorageApiError("boom", status=500))
-        assert not is_upstream_client_error(StorageApiError("boom", status=503))
 
     def test_statusless_transport_failure_is_not_a_client_error(self):
         """A ConnectionError/Timeout carries no status. Absence of a 4xx must

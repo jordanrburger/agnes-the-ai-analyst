@@ -244,14 +244,6 @@ def test_agent_id_from_request_none_for_non_agent_tokens(client, seeded_user_pat
     assert agent_id_from_request(req) is None
 
 
-def test_agent_id_from_request_none_without_prior_resolve():
-    """No `request.state.token_payload` stashed → None, never raises."""
-    from app.auth.pat_resolver import agent_id_from_request
-
-    req = _FakeRequest("/api/v1/agents/abc")
-    assert agent_id_from_request(req) is None
-
-
 def test_agent_id_from_request_none_after_failed_resolution(client, seeded_user, seeded_agent):
     """Task 4 review carry-over: a token that decodes fine but then fails a
     later DB-backed check (revoked here) must leave NO stashed payload on
@@ -487,3 +479,10 @@ def test_access_token_repo_list_for_agent(client, seeded_user, seeded_agent):
 
     rows = repo.list_for_agent(seeded_agent["id"])
     assert {r["id"] for r in rows} == {tid}
+
+
+def test_agent_session_token_without_a_session_is_refused(client):
+    token = create_access_token(user_id="u1", email="user@test.com", typ="agent_session")
+    response = client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 401
+

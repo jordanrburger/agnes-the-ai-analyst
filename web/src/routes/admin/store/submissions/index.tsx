@@ -1,18 +1,24 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../../../components/Toaster'
+import { toast } from '../../../../patterns/toast'
 import { IndexPage } from '../../../../patterns'
 import { storeSubmissionsApi } from '../../../../features/store-submissions/api'
 import { submissionColumns, type SortKey } from '../../../../features/store-submissions/columns'
-import { SubmissionsFilterBar } from '../../../../features/store-submissions/FilterBar'
+import {
+  filtersFromSelection,
+  selectionOf,
+  submissionFacets,
+} from '../../../../features/store-submissions/facets'
 import { SubmissionsPagination } from '../../../../features/store-submissions/Pagination'
 import {
   DEFAULT_FILTERS,
   type SubmissionsFilters,
 } from '../../../../features/store-submissions/types'
+import { humanError } from '../../../../api/errorMessages'
 
-const SUBTITLE = 'Plugin / skill / agent submissions awaiting review.'
+const SUBTITLE =
+  'Plugins, skills and agent templates awaiting review. Requests to share an agent are under Agents → Requests.'
 
 type SubmissionsSearch = Partial<SubmissionsFilters>
 
@@ -31,6 +37,7 @@ function validateSearch(raw: Record<string, unknown>): SubmissionsSearch {
   const status = str(raw.status)
   const submitter = str(raw.submitter)
   const type = str(raw.type)
+  const q = str(raw.q)
   const name = str(raw.name)
   const version = str(raw.version)
   const sort = str(raw.sort)
@@ -39,6 +46,7 @@ function validateSearch(raw: Record<string, unknown>): SubmissionsSearch {
   if (status !== undefined) out.status = status
   if (submitter !== undefined) out.submitter = submitter
   if (type !== undefined) out.type = type
+  if (q !== undefined) out.q = q
   if (name !== undefined) out.name = name
   if (version !== undefined) out.version = version
   if (sort !== undefined) out.sort = sort
@@ -56,7 +64,6 @@ export const Route = createFileRoute('/admin/store/submissions/')({
 function StoreSubmissionsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => storeSubmissionsApi(api), [api])
-  const { toasts, toast } = useToasts()
   const navigate = Route.useNavigate()
   const filters: SubmissionsFilters = { ...DEFAULT_FILTERS, ...validateSearch(Route.useSearch()) }
 
@@ -66,12 +73,13 @@ function StoreSubmissionsRoute() {
   })
 
   useEffect(() => {
-    if (submissions.error) toast('Failed to load: ' + submissions.error.message, 'error')
-  }, [submissions.error, toast])
+    if (submissions.error) toast('Failed to load: ' + humanError(submissions.error), 'error')
+  }, [submissions.error])
 
   const setFilters = (patch: Partial<SubmissionsFilters>, resetPage = true) => {
     void navigate({
       search: { ...filters, ...patch, skip: resetPage ? 0 : (patch.skip ?? filters.skip) },
+      resetScroll: patch.skip !== undefined,
     })
   }
 
@@ -89,36 +97,30 @@ function StoreSubmissionsRoute() {
 
   const items = submissions.data?.items ?? []
   const total = submissions.data?.total ?? 0
-  const submitterLabel =
-    items.find((i) => i.submitter_id === filters.submitter)?.submitter_email ?? undefined
+  const submitters = submissions.data?.submitters ?? []
 
   return (
     <IndexPage
       header={{
-        eyebrow: 'Agent Experience',
+        eyebrow: 'Agent experience',
         title: 'Submissions',
         subtitle: SUBTITLE,
-        actions: (
-          <a className="btn btn-secondary" href="/admin/store/lint">
-            Store lint
-          </a>
-        ),
       }}
-      filter={
-        <SubmissionsFilterBar
-          status={filters.status}
-          type={filters.type}
-          name={filters.name}
-          version={filters.version}
-          submitter={filters.submitter}
-          submitterLabel={submitterLabel}
-          onStatusChange={(status) => setFilters({ status })}
-          onTypeChange={(type) => setFilters({ type })}
-          onNameChange={(name) => setFilters({ name })}
-          onVersionChange={(version) => setFilters({ version })}
-          onClearSubmitter={() => setFilters({ submitter: '' })}
-        />
-      }
+      secondaryAction={{ label: 'Store lint', href: '/admin/store/lint' }}
+      search={{
+        label: 'Search',
+        placeholder: 'Name, version or submitter…',
+        value: filters.q,
+        onChange: (q) => setFilters({ q, name: '', version: '' }),
+        server: true,
+      }}
+      facets={{
+        label: 'Filter submissions',
+        list: submissionFacets(submitters, filters),
+        selection: selectionOf(filters, submitters),
+        onChange: (next) => setFilters(filtersFromSelection(next, submitters, filters)),
+        noun: 'submission',
+      }}
       query={{
         data: submissions.data?.items,
         isPending: submissions.isPending,
@@ -145,8 +147,6 @@ function StoreSubmissionsRoute() {
           failed: submissions.error ? 'Failed to load: ' + submissions.error.message : undefined,
         },
       }}
-    >
-      <ToastStack toasts={toasts} />
-    </IndexPage>
+    ></IndexPage>
   )
 }

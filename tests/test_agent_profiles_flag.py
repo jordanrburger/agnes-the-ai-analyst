@@ -23,6 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
+from tests._page_refusal import closed_guard
 
 
 def _auth(token: str) -> dict:
@@ -69,71 +70,27 @@ def test_flag_defaults_on_out_of_the_box(flag_env):
 class TestRouterLevelGuard:
     """`AGNES_AGENT_PROFILES_ENABLED=0` closes every agent router at once."""
 
-    def test_agents_admin_router(self, flag_env, monkeypatch):
+    @pytest.mark.parametrize(
+        ("method", "path_template", "body"),
+        [
+            pytest.param("GET", "/api/v1/agents", None, id="agents_admin_router"),
+            pytest.param("POST", "/api/v1/agents/{slug}/responses", {"input": "hi"}, id="agent_runtime_router"),
+            pytest.param("GET", "/api/v1/agents/{slug}/usage", None, id="agent_runtime_usage_route"),
+            pytest.param("POST", "/api/v1/agents/{slug}/sessions", {}, id="agent_sessions_router"),
+            pytest.param("GET", "/api/v1/sessions/{session_id}", None, id="agent_sessions_router_session_scoped_route"),
+            pytest.param("GET", "/api/v1/agents/{slug}/webhooks", None, id="agent_webhooks_router"),
+            pytest.param(
+                "POST", "/api/v1/sessions/{session_id}/memories", {"content": "remember this"}, id="agent_memory_router"
+            ),
+        ],
+    )
+    def test_router_is_closed_by_the_kill_switch(self, flag_env, monkeypatch, method, path_template, body):
         monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
         c = flag_env["client"]
-        resp = c.get("/api/v1/agents", headers=_auth(flag_env["owner_token"]))
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == {"kind": "agent_profiles_disabled"}
-
-    def test_agent_runtime_router(self, flag_env, monkeypatch):
-        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
-        c = flag_env["client"]
-        resp = c.post(
-            f"/api/v1/agents/{flag_env['slug']}/responses",
-            json={"input": "hi"},
-            headers=_auth(flag_env["owner_token"]),
-        )
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == {"kind": "agent_profiles_disabled"}
-
-    def test_agent_runtime_usage_route(self, flag_env, monkeypatch):
-        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
-        c = flag_env["client"]
-        resp = c.get(
-            f"/api/v1/agents/{flag_env['slug']}/usage",
-            headers=_auth(flag_env["owner_token"]),
-        )
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == {"kind": "agent_profiles_disabled"}
-
-    def test_agent_sessions_router(self, flag_env, monkeypatch):
-        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
-        c = flag_env["client"]
-        resp = c.post(
-            f"/api/v1/agents/{flag_env['slug']}/sessions",
-            json={},
-            headers=_auth(flag_env["owner_token"]),
-        )
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == {"kind": "agent_profiles_disabled"}
-
-    def test_agent_sessions_router_session_scoped_route(self, flag_env, monkeypatch):
-        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
-        c = flag_env["client"]
-        resp = c.get(
-            f"/api/v1/sessions/{flag_env['session_id']}",
-            headers=_auth(flag_env["owner_token"]),
-        )
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == {"kind": "agent_profiles_disabled"}
-
-    def test_agent_webhooks_router(self, flag_env, monkeypatch):
-        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
-        c = flag_env["client"]
-        resp = c.get(
-            f"/api/v1/agents/{flag_env['slug']}/webhooks",
-            headers=_auth(flag_env["owner_token"]),
-        )
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == {"kind": "agent_profiles_disabled"}
-
-    def test_agent_memory_router(self, flag_env, monkeypatch):
-        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
-        c = flag_env["client"]
-        resp = c.post(
-            f"/api/v1/sessions/{flag_env['session_id']}/memories",
-            json={"content": "remember this"},
+        resp = c.request(
+            method,
+            path_template.format(slug=flag_env["slug"], session_id=flag_env["session_id"]),
+            json=body,
             headers=_auth(flag_env["owner_token"]),
         )
         assert resp.status_code == 403
@@ -163,44 +120,16 @@ class TestRouterLevelGuard:
 
 class TestWebRedirect:
     def test_agents_page_redirects_home_when_disabled(self, flag_env, monkeypatch):
+        from app.web import spa
+
         monkeypatch.setattr("app.web.router.get_agent_profiles_enabled", lambda: False)
+        monkeypatch.setitem(spa.GUARDS, "agent_profiles", lambda: False)
         c = flag_env["client"]
-        resp = c.get("/agents", headers=_auth(flag_env["owner_token"]), follow_redirects=False)
-        assert resp.status_code in (302, 307)
-        assert resp.headers.get("location", "") == "/"
+        for path in ("/agents", "/agents/build"):
+            assert closed_guard(c, path, headers=_auth(flag_env["owner_token"])) == "agent_profiles", path
 
     def test_agents_page_renders_when_enabled(self, flag_env):
         c = flag_env["client"]
         resp = c.get("/agents", headers=_auth(flag_env["owner_token"]))
         assert resp.status_code == 200
-
-
-class TestNavVisibility:
-    def test_nav_hidden_when_disabled(self, flag_env, monkeypatch):
-        c = flag_env["client"]
-        # Sanity: entry present by default.
-        resp = c.get("/dashboard", headers=_auth(flag_env["owner_token"]))
-        assert resp.status_code == 200
-        assert 'href="/agents"' in resp.text
-        assert '"href": "/agents"' in resp.text
-
-        monkeypatch.setattr("app.web.router.get_agent_profiles_enabled", lambda: False)
-        resp = c.get("/dashboard", headers=_auth(flag_env["owner_token"]))
-        assert resp.status_code == 200
-        assert 'href="/agents"' not in resp.text
-        assert '"href": "/agents"' not in resp.text
-
-    def test_rail_nav_hidden_when_disabled(self, flag_env, monkeypatch):
-        """The rail chrome (`AGNES_UI_LAYOUT=rail`) has its own Agents
-        destination row (`_app_rail.html`) — it must honor the flag like the
-        topnav dropdown and the palette."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        c = flag_env["client"]
-        resp = c.get("/dashboard", headers=_auth(flag_env["owner_token"]))
-        assert resp.status_code == 200
-        assert 'href="/agents"' in resp.text
-
-        monkeypatch.setattr("app.web.router.get_agent_profiles_enabled", lambda: False)
-        resp = c.get("/dashboard", headers=_auth(flag_env["owner_token"]))
-        assert resp.status_code == 200
-        assert 'href="/agents"' not in resp.text
+        assert 'id="agnes-spa"' in resp.text

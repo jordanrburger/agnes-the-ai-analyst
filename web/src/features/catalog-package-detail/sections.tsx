@@ -1,118 +1,318 @@
-import { Badge } from '@keboola/design'
+import { Badge, Button, ButtonInline, Tooltip, TooltipProvider } from '@keboola/design'
+import { ArrowRightIcon, ChevronRightIcon } from '@keboola/design/icons'
+import { useState, type ReactNode } from 'react'
 import {
-  FactList,
+  AppLink,
+  CollapsibleList,
+  FitGuide,
+  ResourceChip,
+  ResourceGroup,
   IndexBody,
+  KindTile,
+  ListSearch,
+  LongList,
+  matchesAllTerms,
   Note,
+  PromptList,
+  ReadMore,
+  SidePanel,
   type Column,
+  type PageHeaderFact,
+  type PageHeaderStatus,
+  type StatusTone,
   type DetailSection,
-  type Fact,
+  useNarrow,
+  Timestamp,
+  formatExact,
+  formatTimestamp,
 } from '../../patterns'
-import { dateOnly, formatBytes, latestSync, queryModes } from './format'
+import { ProseBlock } from '../../patterns/ProseView'
+import { StateView } from '../../patterns/StateView'
+import { formatBytes, formatRows } from '../catalog-common/format'
+import { TableDocs } from '../catalog-common/TableDocs'
+import { latestSync, queryModes, tableLabel } from './format'
 import type { DataPackageDetail, DataPackageDetailTable } from './types'
+import { pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
-function tableFacts(table: DataPackageDetailTable): Fact[] {
-  return [
-    ...(table.grain ? [{ label: 'Grain', value: table.grain }] : []),
-    ...(table.platforms.length > 0
-      ? [{ label: 'Platforms', value: table.platforms.join(' · ') }]
-      : []),
-    ...(table.partition_col
-      ? [{ label: 'Partition', value: <code>{table.partition_col}</code> }]
-      : []),
-    ...(table.history ? [{ label: 'History', value: table.history }] : []),
-  ]
+function keyGotchas(t: DataPackageDetailTable): string[] {
+  return t.gotchas.filter((g) => g.key).map((g) => g.body)
 }
 
-function TableDocs({ table }: { table: DataPackageDetailTable }) {
-  const facts = tableFacts(table)
-  const hasDocs = facts.length > 0 || table.gotchas.length > 0 || table.sample_questions.length > 0
-  if (!hasDocs) return <p>No extended documentation yet for this table.</p>
+function modeBadge(t: DataPackageDetailTable) {
   return (
-    <>
-      {facts.length > 0 && <FactList facts={facts} />}
-      {table.sample_questions.length > 0 && (
-        <>
-          <p>Try one of these</p>
-          <ul>
-            {table.sample_questions.map((q, i) => (
-              <li key={i}>{q}</li>
-            ))}
-          </ul>
-        </>
-      )}
-      {table.gotchas.map((g, i) => {
-        const isKey = g.key === true
-        const body = typeof g.body === 'string' ? g.body : ''
-        return (
-          <Note key={i} tone={isKey ? 'warn' : 'neutral'}>
-            {isKey && <b>Key gotcha</b>} {body}
-          </Note>
-        )
-      })}
-    </>
+    <span className="tw:inline-flex tw:items-center tw:rounded tw:border tw:border-border tw:px-1.5 tw:text-xs tw:font-medium tw:text-muted-foreground">
+      {t.query_mode || 'local'}
+    </span>
   )
 }
 
-function syncedText(table: DataPackageDetailTable): string {
-  const size = formatBytes(table.size_bytes)
-  return `${dateOnly(table.last_sync) || '—'}${size ? ` · ${size}` : ''}`
+function gotchaBadge(t: DataPackageDetailTable) {
+  const keys = keyGotchas(t)
+  if (keys.length === 0) return null
+  return (
+    <Tooltip
+      tooltip={
+        <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
+          {keys.map((body, i) => (
+            <li key={i}>{body}</li>
+          ))}
+        </ul>
+      }
+      placement="top"
+    >
+      <span tabIndex={0} className="tw:inline-flex" data-row-activate-ignore>
+        <Badge color="amber-inverse">{pluralize(keys.length, 'key gotcha')}</Badge>
+      </span>
+    </Tooltip>
+  )
 }
 
-const TABLE_COLUMNS: Column<DataPackageDetailTable>[] = [
-  {
-    id: 'name',
-    header: 'Table',
-    cell: (t) => <a href={`/catalog/t/${encodeURIComponent(t.id)}`}>{t.name}</a>,
-  },
-  {
-    id: 'mode',
-    header: 'Query mode',
-    cell: (t) => <Badge color="gray-inverse">{t.query_mode || 'local'}</Badge>,
-  },
-  { id: 'description', header: 'Description', cell: (t) => t.description || '' },
-  { id: 'synced', header: 'Last sync', cell: syncedText },
-  {
-    id: 'docs',
-    header: 'Documentation',
-    cell: (t) => (
-      <details>
-        <summary>Details</summary>
-        <TableDocs table={t} />
-      </details>
-    ),
-  },
-]
+function TableName({ table }: { table: DataPackageDetailTable }) {
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-1">
+      <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+        <AppLink
+          className="tw:min-w-0 tw:font-semibold tw:break-words tw:text-foreground tw:no-underline tw:hover:underline"
+          href={`/catalog/t/${encodeURIComponent(table.id)}`}
+        >
+          {tableLabel(table)}
+        </AppLink>
+        {modeBadge(table)}
+        {gotchaBadge(table)}
+      </span>
+      {table.description && (
+        <span
+          className="tw:line-clamp-2 tw:text-sm tw:text-muted-foreground"
+          title={table.description}
+        >
+          {table.description}
+        </span>
+      )}
+    </div>
+  )
+}
 
-export function mainSections(pkg: DataPackageDetail): DetailSection[] {
+function Updated({ table }: { table: DataPackageDetailTable }) {
+  if (!table.last_sync)
+    return <span className="tw:whitespace-nowrap tw:text-muted-foreground">Not synced</span>
+  return (
+    <span className="tw:whitespace-nowrap" data-row-activate-ignore>
+      <Timestamp value={table.last_sync} />
+    </span>
+  )
+}
+
+function cardMeta(table: DataPackageDetailTable): string {
+  if (!table.last_sync) return 'Not synced yet'
+  const rows = formatRows(table.rows)
+  const parts = [
+    rows && `${rows} rows`,
+    formatBytes(table.size_bytes),
+    `Updated ${formatTimestamp(table.last_sync)}`,
+  ]
+  return parts.filter(Boolean).join(' · ')
+}
+
+function OpenDetails({ table, onOpen }: { table: DataPackageDetailTable; onOpen: () => void }) {
+  return (
+    <ButtonInline color="muted" onClick={onOpen} aria-label={`Details for ${tableLabel(table)}`}>
+      <ChevronRightIcon className="tw:size-4" aria-hidden="true" />
+    </ButtonInline>
+  )
+}
+
+const CARDS_QUERY = '(max-width: 767px)'
+
+function PackageTables({
+  tables,
+  canChat,
+  term,
+}: {
+  tables: DataPackageDetailTable[]
+  canChat: boolean
+  term: string
+}) {
+  const narrow = useNarrow(CARDS_QUERY)
+  const [openId, setOpenId] = useState<string | null>(null)
+  const open = tables.find((t) => t.id === openId) ?? null
+  const columns: Column<DataPackageDetailTable>[] = [
+    { id: 'name', header: 'Table', cell: (t) => <TableName table={t} /> },
+    {
+      id: 'rows',
+      header: 'Rows',
+      className: 'num',
+      headClassName: 'num',
+      cell: (t) => <span className="tw:whitespace-nowrap">{formatRows(t.rows) ?? '—'}</span>,
+    },
+    {
+      id: 'size',
+      header: 'Size',
+      className: 'num',
+      headClassName: 'num',
+      cell: (t) => <span className="tw:whitespace-nowrap">{formatBytes(t.size_bytes) ?? '—'}</span>,
+    },
+    { id: 'updated', header: 'Updated', cell: (t) => <Updated table={t} /> },
+    {
+      id: 'open',
+      header: <span className="tw:sr-only">Details</span>,
+      cell: (t) => <OpenDetails table={t} onOpen={() => setOpenId(t.id)} />,
+    },
+  ]
+  if (tables.length === 0)
+    return (
+      <StateView
+        state="empty"
+        message="No tables in this package yet. They appear here once an admin adds them."
+      />
+    )
+  return (
+    <TooltipProvider>
+      <LongList
+        rows={tables}
+        term={term}
+        noun={{ one: 'table', other: 'tables' }}
+        matches={(t, term) => matchesAllTerms([tableLabel(t), t.name, t.description ?? ''], term)}
+      >
+        {(visible, state) => (
+          <IndexBody<DataPackageDetailTable>
+            columns={columns}
+            rows={visible}
+            rowKey={(t) => t.id}
+            state={state}
+            tableClassName="ds-table"
+            messages={{
+              loading: null,
+              empty: 'No tables in this package yet. They appear here once an admin adds them.',
+              nothingFound: 'No tables match your search.',
+            }}
+            view={narrow ? 'cards' : 'table'}
+            onRowActivate={(t) => setOpenId(t.id)}
+            card={(t) => (
+              <div className="tw:flex tw:flex-col tw:gap-2">
+                <TableName table={t} />
+                <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
+                  <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{cardMeta(t)}</p>
+                  <OpenDetails table={t} onOpen={() => setOpenId(t.id)} />
+                </div>
+              </div>
+            )}
+          />
+        )}
+      </LongList>
+      <SidePanel
+        open={open !== null}
+        onOpenChange={(next) => !next && setOpenId(null)}
+        title={open ? tableLabel(open) : ''}
+        subtitle={open?.description ?? undefined}
+        lead={<KindTile kind="table" size={40} />}
+        footer={
+          open && (
+            <Button asChild variant="secondary">
+              <AppLink href={`/catalog/t/${encodeURIComponent(open.id)}`}>
+                Open table page
+                <ArrowRightIcon className="tw:size-4" aria-hidden="true" />
+              </AppLink>
+            </Button>
+          )
+        }
+      >
+        {open && <TableDocs table={open} canChat={canChat} />}
+      </SidePanel>
+    </TooltipProvider>
+  )
+}
+
+export function WatchOut({ pkg }: { pkg: DataPackageDetail }) {
+  const items = pkg.tables.flatMap((t) => keyGotchas(t).map((body) => ({ table: t, body })))
+  if (items.length === 0) return null
+  return (
+    <Note tone="warn" heading="Watch out for">
+      <CollapsibleList
+        label="Key gotchas in this package"
+        initialCount={3}
+        wrap
+        items={items.map(({ table, body }, i) => ({
+          id: String(i),
+          summary: (
+            <>
+              <AppLink href={`/catalog/t/${encodeURIComponent(table.id)}`}>
+                {tableLabel(table)}
+              </AppLink>
+              : {body}
+            </>
+          ),
+        }))}
+      />
+    </Note>
+  )
+}
+
+export interface ListSearchState {
+  term: string
+  setTerm: (term: string) => void
+}
+
+const TABLES_NOUN = { one: 'table', other: 'tables' }
+
+export function mainSections(
+  pkg: DataPackageDetail,
+  canChat: boolean,
+  search: ListSearchState,
+): DetailSection[] {
   const sections: DetailSection[] = []
 
-  if (pkg.when_to_use.length > 0 || pkg.when_not_to_use.length > 0) {
+  const hasFit = pkg.when_to_use.length > 0 || pkg.when_not_to_use.length > 0
+  if (pkg.long_description || hasFit) {
     sections.push({
-      id: 'pkg-use-skip',
-      title: 'When to reach for it',
+      id: 'pkg-about',
+      frame: false,
+      title: 'About this package',
       body: (
-        <>
-          {pkg.when_to_use.length > 0 && (
-            <div>
-              <h4>Use it when</h4>
-              <ul>
-                {pkg.when_to_use.map((b, i) => (
-                  <li key={i}>{b}</li>
-                ))}
-              </ul>
-            </div>
+        <div className="tw:flex tw:flex-col tw:gap-6">
+          {pkg.long_description && (
+            <ReadMore>
+              <ProseBlock source={pkg.long_description} />
+            </ReadMore>
           )}
-          {pkg.when_not_to_use.length > 0 && (
-            <div>
-              <h4>Skip it when</h4>
-              <ul>
-                {pkg.when_not_to_use.map((b, i) => (
-                  <li key={i}>{b}</li>
-                ))}
-              </ul>
-            </div>
+          {hasFit && <FitGuide fits={pkg.when_to_use} misfits={pkg.when_not_to_use} />}
+        </div>
+      ),
+    })
+  }
+
+  const definitions = pkg.definitions ?? []
+  if (definitions.length > 0) {
+    const metrics = definitions.filter((d) => d.kind === 'metric')
+    const terms = definitions.filter((d) => d.kind === 'term')
+    const chip = (d: (typeof definitions)[number], glyph: 'metric' | 'bulb') => (
+      <ResourceChip
+        key={`${d.kind}:${d.id}`}
+        kind="metric"
+        glyph={glyph}
+        name={d.name}
+        title={d.summary}
+        href={`/knowledge/definitions?sel=${encodeURIComponent(`def:${d.kind}:${d.id}`)}`}
+        neutral
+      />
+    )
+    sections.push({
+      id: 'pkg-definitions',
+      frame: false,
+      title: 'Definitions used here',
+      meta: `What ${pkg.name} means by these words when Agnes answers from it`,
+      actions: <AppLink href="/knowledge/definitions">All definitions →</AppLink>,
+      body: (
+        <div className="tw:flex tw:flex-col tw:gap-3">
+          {metrics.length > 0 && (
+            <ResourceGroup label="Metrics">{metrics.map((d) => chip(d, 'metric'))}</ResourceGroup>
           )}
-        </>
+          {terms.length > 0 && (
+            <ResourceGroup label="Glossary terms">
+              {terms.map((d) => chip(d, 'bulb'))}
+            </ResourceGroup>
+          )}
+        </div>
       ),
     })
   }
@@ -120,110 +320,107 @@ export function mainSections(pkg: DataPackageDetail): DetailSection[] {
   sections.push({
     id: 'pkg-tables',
     title: 'Tables in this package',
-    body: (
-      <IndexBody<DataPackageDetailTable>
-        columns={TABLE_COLUMNS}
-        rows={pkg.tables}
-        rowKey={(t) => t.id}
-        state={pkg.tables.length === 0 ? 'empty' : 'ready'}
-        tableClassName="ds-table"
-        messages={{ loading: null, empty: 'No tables in this package yet.' }}
-      />
-    ),
+    meta: pkg.tables.length > 0 ? `${formatNumber(pkg.tables.length)} tables` : undefined,
+    actions:
+      pkg.tables.length > 10 ? (
+        <ListSearch
+          count={pkg.tables.length}
+          noun={TABLES_NOUN}
+          value={search.term}
+          onChange={search.setTerm}
+        />
+      ) : undefined,
+    body: <PackageTables tables={pkg.tables} canChat={canChat} term={search.term} />,
   })
 
   if (pkg.example_questions.length > 0) {
     sections.push({
       id: 'pkg-example-questions',
+      frame: false,
       title: 'Example questions you can ask',
-      body: (
-        <ul>
-          {pkg.example_questions.map((q, i) => (
-            <li key={i}>{q}</li>
-          ))}
-        </ul>
-      ),
+      body: <PromptList prompts={pkg.example_questions} canChat={canChat} />,
     })
   }
 
   return sections
 }
 
-export function asideSections(pkg: DataPackageDetail, isAdmin: boolean): DetailSection[] {
-  const sections: DetailSection[] = []
-
-  if (pkg.long_description) {
-    sections.push({
-      id: 'pkg-about',
-      title: 'About this package',
-      body: <p>{pkg.long_description}</p>,
-    })
+export function availabilityState(pkg: DataPackageDetail): {
+  label: string
+  tone: StatusTone
+  text: ReactNode
+} {
+  if (!pkg.deliverable)
+    return {
+      label: 'Coming soon',
+      tone: 'unavailable',
+      text: 'This package cannot be downloaded yet. It becomes available once an admin publishes it.',
+    }
+  if (pkg.effective_requirement === 'required')
+    return {
+      label: 'Automatic',
+      tone: 'ready',
+      text: (
+        <>
+          Set to Automatic for your groups, so <code>agnes pull</code> always keeps a local copy.
+        </>
+      ),
+    }
+  if (pkg.materialized)
+    return {
+      label: 'Downloaded locally',
+      tone: 'ready',
+      text: (
+        <>
+          <code>agnes pull</code> keeps these tables on your laptop.
+        </>
+      ),
+    }
+  return {
+    label: 'Not downloaded',
+    tone: 'draft',
+    text: 'You have access to this package. Download it to query the tables locally.',
   }
+}
 
+function showsAvailabilityNote(pkg: DataPackageDetail): boolean {
+  return !pkg.deliverable || pkg.effective_requirement === 'required'
+}
+
+export function AvailabilityNote({ pkg }: { pkg: DataPackageDetail }) {
+  if (!showsAvailabilityNote(pkg)) return null
+  return <Note tone="neutral">{availabilityState(pkg).text}</Note>
+}
+
+export function availabilityStatus(pkg: DataPackageDetail): PageHeaderStatus {
+  const availability = availabilityState(pkg)
+  return {
+    label: availability.label,
+    tone: availability.tone,
+    hint: showsAvailabilityNote(pkg) ? undefined : availability.text,
+  }
+}
+
+export function headerFacts(pkg: DataPackageDetail): PageHeaderFact[] {
   const totalSize = formatBytes(pkg.total_size_bytes)
   const lastUpdated = latestSync(pkg.tables)
   const modes = queryModes(pkg.tables)
-  sections.push({
-    id: 'pkg-facts',
-    title: '',
-    body: (
-      <FactList
-        facts={[
-          { label: 'Tables', value: String(pkg.tables.length) },
-          ...(totalSize ? [{ label: 'Local size', value: totalSize }] : []),
-          ...(lastUpdated ? [{ label: 'Last updated', value: lastUpdated }] : []),
-          ...(pkg.category ? [{ label: 'Category', value: pkg.category }] : []),
-          ...(modes.length > 0 ? [{ label: 'Query modes', value: modes.join(' · ') }] : []),
-        ]}
-      />
-    ),
-  })
-
-  if (pkg.owner_name) {
-    sections.push({
-      id: 'pkg-owner',
-      title: 'Owner',
-      body: (
-        <>
-          <p>{pkg.owner_name}</p>
-          {pkg.owner_team && <p>{pkg.owner_team}</p>}
-        </>
-      ),
-    })
-  }
-
-  sections.push({
-    id: 'pkg-availability',
-    title: 'Availability',
-    body: !pkg.deliverable ? (
-      <Note tone="neutral">
-        <b>Coming soon.</b> This package cannot be downloaded yet. It becomes available once an
-        admin publishes it.
-      </Note>
-    ) : pkg.effective_requirement === 'required' ? (
-      <Note tone="neutral">
-        <b>Automatic — always downloaded.</b> Set to Automatic for your groups, so{' '}
-        <code>agnes pull</code> always keeps a local copy.
-      </Note>
-    ) : pkg.materialized ? (
-      <Note tone="neutral">
-        <b>Downloaded locally.</b> <code>agnes pull</code> keeps these tables on your laptop.
-      </Note>
-    ) : (
-      <Note tone="warn">
-        <b>Not downloaded.</b> You have access to this package. Download it to query the tables
-        locally.
-      </Note>
-    ),
-  })
-
-  if (isAdmin) {
-    sections.push({
-      id: 'pkg-manage',
-      title: 'Managing it',
-      body: <a href={`/admin/data-packages/${encodeURIComponent(pkg.id)}`}>Manage this package</a>,
-    })
-  }
-
-  return sections
+  return [
+    ...(pkg.tables.length > 0 ? [{ label: 'Tables', value: String(pkg.tables.length) }] : []),
+    ...(totalSize ? [{ label: 'Size', value: totalSize }] : []),
+    ...(lastUpdated
+      ? [
+          {
+            label: 'Updated',
+            value: formatTimestamp(lastUpdated),
+            hint: formatExact(lastUpdated),
+          },
+        ]
+      : []),
+    ...(pkg.owner_name
+      ? [{ label: 'Owner', value: pkg.owner_name, hint: pkg.owner_team ?? undefined }]
+      : []),
+    ...(pkg.category ? [{ label: 'Category', value: pkg.category }] : []),
+    ...(modes.length > 0 ? [{ label: 'Query modes', value: modes.join(' · ') }] : []),
+  ]
 }

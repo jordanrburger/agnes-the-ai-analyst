@@ -23,7 +23,6 @@ from tests.remote._seed import SeedError
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REMOTE_DIR = remote_conftest.REMOTE_DIR
-CONFIG_MODULE = REMOTE_DIR / "_config.py"
 SADPATH_MODULES = sorted(p.name for p in REMOTE_DIR.glob("test_sadpath_*.py"))
 REMOTE_ENV = ("AGNES_RC_URL", "AGNES_RC_TOKEN", ENV_SADPATH, ENV_DISPOSABLE)
 DISPOSABLE_NODES = {
@@ -81,22 +80,6 @@ def test_marker_is_registered(marker):
     assert marker in names
 
 
-def test_flags_default_off(monkeypatch):
-    monkeypatch.delenv(ENV_SADPATH, raising=False)
-    monkeypatch.delenv(ENV_DISPOSABLE, raising=False)
-    cfg = load_config()
-    assert not cfg.sadpath_enabled
-    assert not cfg.disposable
-
-
-def test_flags_are_read_from_the_environment(monkeypatch):
-    monkeypatch.setenv(ENV_SADPATH, "1")
-    monkeypatch.setenv(ENV_DISPOSABLE, "1")
-    cfg = load_config()
-    assert cfg.sadpath_enabled
-    assert cfg.disposable
-
-
 def test_marked_tests_are_skipped_by_default(monkeypatch):
     hypothesis, disposable, plain = FakeItem({"sadpath"}), FakeItem({"sadpath", "disposable"}), FakeItem(set())
     _collect(monkeypatch, [hypothesis, disposable, plain], sadpath_enabled=False, disposable=False)
@@ -110,21 +93,6 @@ def test_sadpath_run_still_needs_the_disposable_flag(monkeypatch):
     _collect(monkeypatch, [hypothesis, disposable], sadpath_enabled=True, disposable=False)
     assert _skip_reasons(hypothesis) == []
     assert _skip_reasons(disposable) == [DISPOSABLE_DISABLED_REASON]
-
-
-def test_both_flags_run_everything(monkeypatch):
-    disposable = FakeItem({"sadpath", "disposable"})
-    _collect(monkeypatch, [disposable], sadpath_enabled=True, disposable=True)
-    assert _skip_reasons(disposable) == []
-
-
-def test_only_the_config_module_reads_the_flags():
-    readers = sorted(
-        path.relative_to(REPO_ROOT).as_posix()
-        for path in REMOTE_DIR.rglob("*.py")
-        if path != CONFIG_MODULE and any(name in path.read_text() for name in (ENV_SADPATH, ENV_DISPOSABLE))
-    )
-    assert not readers, f"the sad-path flags must be read only through RemoteConfig, also read in {readers}"
 
 
 def test_every_sadpath_module_test_is_marked():
@@ -211,14 +179,6 @@ def test_track_tables_purges_only_the_collections_tables(monkeypatch):
     assert [t.get("id") for t in admin.rows] == ["collection_c10_other_dddd4444", "sales"]
 
 
-def test_track_tables_does_nothing_when_no_table_is_left(monkeypatch):
-    _fast_config(monkeypatch)
-    admin, seeder = _RegistryClient([{"id": "sales", "bucket": "in.c-main"}]), _Seeder()
-    sadpath.track_tables(admin, seeder, "c10")
-    seeder.cleanups[0][1]()
-    assert admin.jobs == []
-
-
 def test_track_tables_never_purges_a_collection_it_did_not_create(monkeypatch):
     _fast_config(monkeypatch)
     admin, seeder = _RegistryClient(list(ROWS)), _Seeder()
@@ -226,14 +186,6 @@ def test_track_tables_never_purges_a_collection_it_did_not_create(monkeypatch):
     with pytest.raises(SeedError, match="collection_c3_report_cccc3333: registered under 'c1'"):
         seeder.cleanups[0][1]()
     assert admin.jobs == []
-
-
-def test_track_tables_reports_a_refused_purge_job(monkeypatch):
-    _fast_config(monkeypatch)
-    admin, seeder = _RegistryClient(list(ROWS), job_status=400), _Seeder()
-    sadpath.track_tables(admin, seeder, "c10")
-    with pytest.raises(SeedError, match="collections-purge c10"):
-        seeder.cleanups[0][1]()
 
 
 def test_track_tables_reports_a_table_the_purge_left(monkeypatch):

@@ -1,0 +1,20 @@
+{
+  "path": "/admin/data-packages/{package_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Data package",
+    "chrome": "admin",
+    "admin": true,
+    "entity": "data_package",
+    "stylesheets": [
+      "css/section_card.css",
+      "css/admin_package_detail.css"
+    ]
+  },
+  "gate": {
+    "seed": "data-package"
+  }
+}

@@ -1,0 +1,4 @@
+{"type": "user", "sessionId": "restates-return-rate-model-ada", "author": "ada@outfitters.example", "timestamp": "2026-04-08T16:40:00Z", "message": {"role": "user", "content": "Which table does the return rate metric use?"}}
+{"type": "assistant", "sessionId": "restates-return-rate-model-ada", "timestamp": "2026-04-08T16:40:40Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "After checking the catalog and the metric definition, returns/return_rate is computed from the returns table joined to orders, as described in the metric definition."}], "model": "corpus"}}
+{"type": "user", "sessionId": "restates-return-rate-model-ada", "timestamp": "2026-04-08T16:41:20Z", "message": {"role": "user", "content": "Thanks, that's what I needed."}}
+{"type": "assistant", "sessionId": "restates-return-rate-model-ada", "timestamp": "2026-04-08T16:42:00Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Anytime."}], "model": "corpus"}}

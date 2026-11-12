@@ -7,18 +7,7 @@ required to flip).
 """
 import duckdb
 
-from src.db import SCHEMA_VERSION, _ensure_schema, get_schema_version
-
-
-def test_v28_migration_landed():
-    """v28 = home page (instance_templates consolidation + users.onboarded).
-
-    The schema version moves on with subsequent migrations (v29 added the
-    news_template table). This test guards that v28's instance_templates
-    + users.onboarded landed and stayed; the exact SCHEMA_VERSION value
-    is verified in tests/test_db_schema_version.py.
-    """
-    assert SCHEMA_VERSION >= 28
+from src.db import _ensure_schema, get_schema_version
 
 
 def test_v28_creates_instance_templates(tmp_path):

@@ -52,7 +52,7 @@ from typing import Any, NamedTuple
 
 import jsonschema
 
-from app.chat.sources import strip_block, strip_next_actions_block
+from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
 from src.schema_evaluation import EvaluatorUnavailable, evaluate, submit  # noqa: F401 — re-exported, see below
 
 logger = logging.getLogger(__name__)
@@ -747,7 +747,7 @@ def validate(answer: str, response_format: dict | None) -> tuple[bool, Any, str 
         return True, None, None
 
     schema = response_format.get("schema") or {}
-    answer = strip_next_actions_block(strip_block(answer or ""))
+    answer = strip_run_report_block(strip_next_actions_block(strip_block(answer or "")))
 
     try:
         parsed = _parse_answer(answer)

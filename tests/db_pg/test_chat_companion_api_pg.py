@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -11,19 +11,8 @@ READER = {"id": "pgreader1", "email": "pg-reader@test.com", "is_admin": False}
 
 
 @pytest.fixture
-def engine(pg_engine):
-    from pathlib import Path
-
-    from alembic.config import Config
-
-    from tests.db_pg._schema_replay import migrate_to_head
-
-    root = Path(__file__).resolve().parents[2]
-    cfg = Config(str(root / "alembic.ini"))
-    cfg.set_main_option("script_location", str(root / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    return pg_engine
+def engine(pg_engine_at_head):
+    return pg_engine_at_head
 
 
 @pytest.fixture
@@ -54,7 +43,10 @@ def api(engine, monkeypatch):
     app.include_router(chat_router)
     app.state.chat_repo = repo
     app.state.chat_manager = ChatManager(
-        provider=provider, workdir_mgr=workdirs, repo=repo, config=ChatConfig(enabled=True, concurrency_per_user=3)
+        provider=provider,
+        workdir_mgr=workdirs,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=3, provider="docker"),
     )
 
     async def _granted(u: dict = Depends(get_current_user)) -> dict:
@@ -406,7 +398,9 @@ def test_open_in_full_chat_trusts_the_published_session_status_over_the_local_ma
     monkeypatch.setattr(mgr, "is_turn_in_flight", lambda chat_id: False)
     for state in ("running", "awaiting_approval", "awaiting_answer"):
         monkeypatch.setattr(
-            chat_mod, "read_session_status", lambda chat_id, _s=state: {"chat_id": chat_id, "state": _s}
+            chat_mod,
+            "read_session_status",
+            lambda chat_id, _s=state: {"chat_id": chat_id, "state": _s, "at": datetime.now(UTC).isoformat()},
         )
         resp = _open_full(api, companion_id)
         assert resp.status_code == 409, (state, resp.text)

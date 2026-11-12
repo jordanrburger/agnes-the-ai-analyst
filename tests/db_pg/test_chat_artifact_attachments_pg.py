@@ -11,21 +11,14 @@ from __future__ import annotations
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-from tests.db_pg.test_issue_reports_pg import REPO_ROOT
 
 
 @pytest.fixture
-def world(pg_engine, monkeypatch):
+def world(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    monkeypatch.setenv("DATABASE_URL", str(pg_engine.url))
-    with pg_engine.begin() as conn:
+    monkeypatch.setenv("DATABASE_URL", str(pg_engine_at_head.url))
+    with pg_engine_at_head.begin() as conn:
         for uid, email in (
             ("owner1", "owner@example.com"),
             ("reader1", "reader@example.com"),

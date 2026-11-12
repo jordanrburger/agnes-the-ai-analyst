@@ -24,10 +24,7 @@ projection reads, unreviewed.
 sandbox and runs no chat turn. It exists purely so the ``memory-curator``
 agent profile (issue #1971 — corporate-memory detection as an editable,
 observable "agent") has an OWNER, because ``agents.owner_user_id`` is
-NOT NULL and the profile is config/identity for the EXISTING direct LLM
-calls the verification detector already makes, never a spawned agent
-runtime. See ``app/services/memory_curator_profile.py`` for the profile
-itself and the policy-text accessor.
+NOT NULL.
 """
 
 from __future__ import annotations
@@ -73,12 +70,6 @@ def ensure_semantic_drafter_user(conn: Optional[object] = None) -> dict:
     return user
 
 
-# Identity of the synthetic user that owns the seeded ``memory-curator``
-# agent profile (see ``app/services/memory_curator_profile.py``). Never
-# added to the Admin group — it needs no authority of its own, since nothing
-# ever authenticates AS it; ``agents.owner_user_id`` is simply NOT NULL and
-# this row is what satisfies that constraint for a profile nobody personally
-# owns.
 MEMORY_CURATOR_USER_EMAIL = "memory-curator@system.local"
 
 
@@ -109,4 +100,63 @@ def ensure_memory_curator_user(conn: Optional[object] = None) -> dict:
         user = users.get_by_email(MEMORY_CURATOR_USER_EMAIL)
         logger.info("Seeded memory-curator service user: %s", MEMORY_CURATOR_USER_EMAIL)
 
+    return user
+
+
+AGNES_INSTANCE_USER_EMAIL = "agnes@system.local"
+AGNES_INSTANCE_USER_NAME = "Agnes"
+
+
+def ensure_agnes_instance_user() -> dict:
+    from src.repositories import users_repo
+    from src.service_accounts import SYSTEM_IDENTITY_KIND
+
+    users = users_repo()
+    user = users.get_by_email(AGNES_INSTANCE_USER_EMAIL)
+    if not user:
+        try:
+            users.create(
+                id=str(uuid.uuid4()),
+                email=AGNES_INSTANCE_USER_EMAIL,
+                name=AGNES_INSTANCE_USER_NAME,
+                password_hash=None,
+            )
+        except Exception:
+            if users.get_by_email(AGNES_INSTANCE_USER_EMAIL) is None:
+                raise
+        user = users.get_by_email(AGNES_INSTANCE_USER_EMAIL)
+        logger.info("Seeded the Agnes instance identity: %s", AGNES_INSTANCE_USER_EMAIL)
+    if user.get("kind") != SYSTEM_IDENTITY_KIND:
+        users.mark_system_identity(user["id"])
+        user = users.get_by_email(AGNES_INSTANCE_USER_EMAIL)
+    return user
+
+MEMORY_CHECK_RUNNER_USER_EMAIL = "memory-check-runner@system.local"
+MEMORY_CHECK_RUNNER_USER_NAME = "Memory Check Runner"
+
+
+def is_check_runner(email: Optional[str]) -> bool:
+    return (email or "").strip().lower() == MEMORY_CHECK_RUNNER_USER_EMAIL
+
+
+def ensure_memory_check_runner_user(conn: Optional[object] = None) -> dict:
+    from src.repositories import users_repo
+
+    users = users_repo()
+    user = users.get_by_email(MEMORY_CHECK_RUNNER_USER_EMAIL)
+    if not user:
+        user_id = str(uuid.uuid4())
+        users.create(
+            id=user_id,
+            email=MEMORY_CHECK_RUNNER_USER_EMAIL,
+            name=MEMORY_CHECK_RUNNER_USER_NAME,
+            password_hash=None,
+        )
+        users.mark_system_identity(user_id)
+        user = users.get_by_email(MEMORY_CHECK_RUNNER_USER_EMAIL)
+        logger.info("Seeded memory-check-runner service user: %s", MEMORY_CHECK_RUNNER_USER_EMAIL)
+
+    from app.auth.group_sync import ensure_everyone_membership
+
+    ensure_everyone_membership(user["id"], added_by="app.auth.system_users:ensure_memory_check_runner_user")
     return user

@@ -1,0 +1,17 @@
+{
+  "path": "/admin/sessions/{username}/{session_file}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Session transcript",
+    "chrome": "admin",
+    "admin": true,
+    "requires": "transcript_access",
+    "entity": "session_transcript"
+  },
+  "gate": {
+    "seed": "session-transcript"
+  }
+}

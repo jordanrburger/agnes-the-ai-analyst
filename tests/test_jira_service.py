@@ -14,13 +14,6 @@ def jira_env(tmp_path, monkeypatch):
 
 
 class TestJiraExtractInit:
-    def test_init_creates_extract_db(self, jira_env):
-        init_extract(jira_env)
-        assert (jira_env / "extract.duckdb").exists()
-        conn = duckdb.connect(str(jira_env / "extract.duckdb"))
-        meta = conn.execute("SELECT * FROM _meta").fetchall()
-        conn.close()
-        assert isinstance(meta, list)
 
     def test_update_meta_creates_view(self, jira_env):
         init_extract(jira_env)

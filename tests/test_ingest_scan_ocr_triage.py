@@ -272,10 +272,18 @@ class TestPreviewAndVerdict:
             {"doc_type": "x", "language": "en", "scan_quality": "excellent!!1", "continue": False, "reason": "r"},
         )
         settings = _enable(monkeypatch, client, triage_enabled=True, preview_pages=1)
+        verdicts = []
+        parse = scan_ocr._parse_triage_verdict
+
+        def _spy(response):
+            verdicts.append(parse(response))
+            return verdicts[-1]
+
+        monkeypatch.setattr(scan_ocr, "_parse_triage_verdict", _spy)
 
         ScanTranscriber(settings, client=client).transcribe(_scan_pdf(tmp_path, pages=2))
-        # No assertion on scan_quality directly (not surfaced in the marker) —
-        # the call must simply not raise on an out-of-vocabulary value.
+
+        assert [v.scan_quality for v in verdicts] == ["unknown"]
 
     def test_a_stage0_skip_decision_forces_the_verdict_without_a_classify_call(self, tmp_path, monkeypatch):
         client = _FakeClient("page one", "page two")

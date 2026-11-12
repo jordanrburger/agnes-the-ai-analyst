@@ -13,7 +13,6 @@ import base64
 import hashlib
 import hmac
 import json
-import os
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +21,8 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+from app.chat.runtime_handoff import engine_chat_key
 
 TEST_USER = {"id": "user_stub_files", "email": "stub-files@test.com", "is_admin": False}
 CHAT_ID = "7f0e6d5c-4b3a-2918-8765-43210fedcba9"
@@ -92,7 +93,7 @@ def _agnes_client(
 ) -> TestClient:
     """The real Agnes routes, engine transport bound to the real stub app,
     mint stubbed to a locally signed (but contract-true) session JWT."""
-    os.environ["DATA_DIR"] = str(tmp_path / "data")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
 
     import app.api.chat_session_files as mod
     from app.api import kai
@@ -101,7 +102,7 @@ def _agnes_client(
     monkeypatch.setattr(
         kai,
         "mint_engine_session_token",
-        lambda email, chat_id: (_sign_jwt(_claims(chat_id)), int(time.time()) + 3600),
+        lambda email, chat_id: (_sign_jwt(_claims(engine_chat_key(chat_id))), int(time.time()) + 3600),
     )
 
     agnes = FastAPI()
@@ -161,24 +162,26 @@ def test_unknown_chat_degrades_to_unsupported(tmp_path: Path, monkeypatch: pytes
     assert body == {"files": [], "truncated": False, "source": "engine", "supported": False}
 
 
-def test_pre_provider_switch_chat_id_degrades_to_unsupported_not_502(
+def test_a_docker_born_chat_id_reaches_the_engine_under_its_alias(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stub_env
 ) -> None:
-    """A session minted before this instance's ``chat.provider`` was
-    switched TO kai-agent keeps its older ``chat_<hex>`` id, which cannot
-    key the engine's uuid-typed chat table — the stub (mirroring the real
-    engine) 400s it rather than 404ing it. This must read exactly like the
-    unknown-chat 404 above, not like an outage, over the real wire contract
-    end to end."""
+    """A conversation born on the docker provider keeps its ``chat_<hex>`` id
+    after the instance switches to kai-agent. The engine keys chats by uuid
+    and binds the session token to the chat it names, so Agnes addresses the
+    engine — path AND token scope — under the id's stable alias
+    (``runtime_handoff.engine_chat_key``), over the real wire contract."""
+    from app.chat.runtime_handoff import engine_chat_key
+
     legacy_chat_id = "chat_legacy0123456789ab"
+    stub_env._session_files[engine_chat_key(legacy_chat_id)] = {"a.txt": b"a"}
     client = _agnes_client(tmp_path, monkeypatch, stub_env, chat_id=legacy_chat_id)
 
-    resp = client.get(f"/api/chat/sessions/{legacy_chat_id}/files")
-    assert resp.status_code == 200
-    assert resp.json() == {"files": [], "truncated": False, "source": "engine", "supported": False}
-
+    body = client.get(f"/api/chat/sessions/{legacy_chat_id}/files").json()
+    assert body["source"] == "engine" and body["supported"] is True
+    assert [f["name"] for f in body["files"]] == ["a.txt"]
     dl = client.get(f"/api/chat/sessions/{legacy_chat_id}/files/download", params={"path": "a.txt"})
-    assert dl.status_code == 404
+    assert dl.status_code == 200
+    assert dl.content == b"a"
 
 
 def test_files_routes_knob_simulates_old_engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stub_env) -> None:

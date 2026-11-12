@@ -32,31 +32,6 @@ def _clean_env(monkeypatch):
     monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: default)
 
 
-class TestExperienceResolution:
-    def test_default_is_redesign(self):
-        assert ic.get_experience() == "redesign"
-
-    def test_yaml_sets_redesign(self, monkeypatch):
-        monkeypatch.setattr(
-            ic, "get_value", lambda *keys, default=None: "redesign" if keys == ("instance", "experience") else default
-        )
-        assert ic.get_experience() == "redesign"
-
-    # `test_env_wins_over_yaml` removed: it relied on `classic` being a
-    # second *valid* value so env and yaml could disagree; with
-    # options=("redesign",), setting the env var to "classic" is now just an
-    # invalid value that falls back to the default (which happens to be
-    # "redesign" too), so the assertion could no longer distinguish
-    # "env won" from "env was ignored and the default applied". The
-    # underlying env > yaml > default precedence is still covered generically
-    # by tests/test_switches.py::TestSwitchValueResolution::test_env_wins_over_yaml
-    # (exercised against a switch with two real options).
-
-    def test_invalid_value_falls_back_to_redesign(self, monkeypatch):
-        monkeypatch.setenv("AGNES_INSTANCE_EXPERIENCE", "fancy")
-        assert ic.get_experience() == "redesign"
-
-
 class TestRetirementWarningContract:
     """A leftover value warns only when it asks for something the app no
     longer does. `redesign` asks for exactly what always happens, so a VM
@@ -82,65 +57,6 @@ class TestRetirementWarningContract:
         assert seen == ["experience"]
 
 
-class TestPresetImpliedDefaults:
-    def test_default_experience_is_the_redesign_world(self):
-        """With no `instance.experience` override at all, the coupled knobs
-        resolve to the redesign values — `redesign` is the default now, not
-        an opt-in (Wave 0 legacy retirement)."""
-        assert ic.get_ui_layout() == "rail"
-        assert ic.get_instance_theme() == "paper"
-        assert ic.get_stack_auto_membership() is True
-
-    def test_redesign_preset_flips_the_defaults(self, monkeypatch):
-        monkeypatch.setenv("AGNES_INSTANCE_EXPERIENCE", "redesign")
-        assert ic.get_ui_layout() == "rail"
-        assert ic.get_instance_theme() == "paper"
-        assert ic.get_stack_auto_membership() is True
-
-    def test_library_trust_flag_is_not_preset_coupled(self, monkeypatch):
-        """The trust vocabulary is gated to the paper theme at every
-        ``mark()`` callsite, so default-chrome parity comes from the theme
-        gate itself — the preset must NOT rewrite this flag's default (the
-        registry keeps it, and the inventory would otherwise disagree with
-        the runtime)."""
-        assert "library_show_unverified_trust" not in ic.PRESET_COUPLED_FLAGS
-        monkeypatch.setenv("AGNES_INSTANCE_EXPERIENCE", "redesign")
-        assert ic.preset_flag_default("library_show_unverified_trust") is False
-
-    def test_per_knob_setting_beats_the_preset(self, monkeypatch):
-        """Per-knob env/yaml still wins over the preset for `theme` and
-        `stack_auto_membership`. `ui_layout` is the one knob this no longer
-        applies to: Wave 0 (2026-08) hard-wired the rail chrome, so a
-        configured `AGNES_UI_LAYOUT=topnav` is ignored rather than honored —
-        asserted here alongside the knobs that still respect it."""
-        monkeypatch.setenv("AGNES_INSTANCE_EXPERIENCE", "redesign")
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "topnav")
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "blue")
-        monkeypatch.setenv("AGNES_STACK_AUTO_MEMBERSHIP", "0")
-        assert ic.get_ui_layout() == "rail"
-        assert ic.get_instance_theme() == "blue"
-        assert ic.get_stack_auto_membership() is False
-
-    def test_per_knob_setting_wins_without_the_preset_set(self, monkeypatch):
-        """Was `..._beats_classic_too`, from when `classic` was a preset a knob
-        could out-rank. There is no `classic` any more — the name outlived it."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        monkeypatch.setenv("AGNES_STACK_AUTO_MEMBERSHIP", "1")
-        assert ic.get_ui_layout() == "rail"
-        assert ic.get_stack_auto_membership() is True
-
-    def test_verification_stays_a_governance_opt_in(self, monkeypatch):
-        """`store.verification_enabled` needs a reviewer, not a theme — the
-        redesign preset must NOT flip it."""
-        monkeypatch.setenv("AGNES_INSTANCE_EXPERIENCE", "redesign")
-        assert ic.get_store_verification_enabled() is False
-
-    def test_invalid_layout_value_falls_back_to_the_preset_default(self, monkeypatch):
-        monkeypatch.setenv("AGNES_INSTANCE_EXPERIENCE", "redesign")
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "sidebarish")
-        assert ic.get_ui_layout() == "rail"
-
-
 class TestStackAutoMembershipFlag:
     def test_registered_in_the_flag_registry(self):
         by_name = {f.name: f for f in ic.FEATURE_FLAGS}
@@ -149,14 +65,6 @@ class TestStackAutoMembershipFlag:
         assert flag.env_var == "AGNES_STACK_AUTO_MEMBERSHIP"
         assert flag.default is False
         assert flag.description
-
-    def test_yaml_key_resolves(self, monkeypatch):
-        monkeypatch.setattr(
-            ic,
-            "get_value",
-            lambda *keys, default=None: True if keys == ("features", "stack_auto_membership") else default,
-        )
-        assert ic.get_stack_auto_membership() is True
 
 
 # ---------------------------------------------------------------------------

@@ -1,30 +1,3 @@
-"""The words the product uses for one concept, in one place.
-
-Two nouns used to name the same thing — the set of resources a group or a
-person can reach. ``bundle`` on the admin Access page, ``stack`` everywhere
-else, roughly a hundred and thirty member-facing strings between them. Neither
-named an entity in the system: there is no bundle table and no stack table,
-only grants and subscriptions. A first-time reader had to infer both words
-from the shape of the rows around them, and the page that used ``bundle``
-said so in its own comments.
-
-Both are retired in favour of saying what the thing does. A lens on the admin
-page is **By resource**, the mirror of By group. A row in the Library says
-what the caller's agents can do with it, which is the question they opened the
-page to ask:
-
-    Add to my agents   →   Agents can use this   →   Remove
-
-The verbs live here rather than as literals at each site because this column
-had already collected four spellings of one state, and every extra literal is
-how a fifth arrives. ``tests/test_vocabulary_contract.py`` fails on a
-retired phrase reaching a template.
-
-The CLI keeps ``agnes stack add|browse|remove|list``: a command name is a
-stable interface with its own compatibility promise, and the people typing it
-have read the docs the words come from. That split is deliberate, not drift.
-"""
-
 from __future__ import annotations
 
 #: The action, its resting state, and its undo — per what the row can DO.
@@ -43,6 +16,13 @@ HAS = "Agents can use this"
 CAN_QUERY = "Agents can query this"
 
 ADD_TOOLTIP = "You can reach this, but your agents cannot use it until you add it."
+NOT_GRANTED = "Not granted to your groups"
+WRITES_NOT_ALLOWED = "Writes not allowed"
+NOT_GRANTED_TOOLTIP = (
+    "You can call these tools as an admin, in your own chats too, but agents you create cannot: an agent gets "
+    "only the tools, and the permission to change data, granted to its owner's groups. Grant them to one of "
+    "your groups in MCP sources."
+)
 HAS_TOOLTIP = (
     "Your agents can use this — click to remove it. An agent with a narrowed scope still only "
     "sees what that scope allows."
@@ -164,3 +144,21 @@ def install(env) -> None:
     render these templates" a thing you can ask for in one call.
     """
     env.globals["words"] = WORDS
+
+SHARING_FIELD = "Sharing"
+SHARING_PRIVATE = "Private"
+SHARING_GROUPS = "Groups"
+SHARING_EVERYONE = "Everyone"
+SHARING_PUBLIC = "Public link"
+SHARING_LABELS = (SHARING_PRIVATE, SHARING_GROUPS, SHARING_EVERYONE, SHARING_PUBLIC)
+SHARING_PENDING = "Waiting for approval"
+SHARING_PENDING_HELP = "An admin reviews it"
+
+
+def sharing_tooltip(label: str, instance_name: str) -> str:
+    return {
+        SHARING_PRIVATE: "Only the owner can open it.",
+        SHARING_GROUPS: "Only the groups it is shared with can open it.",
+        SHARING_EVERYONE: f"Everyone signed in to {instance_name}.",
+        SHARING_PUBLIC: "Anyone with the link.",
+    }[label]

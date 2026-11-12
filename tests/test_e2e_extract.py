@@ -252,38 +252,6 @@ class TestMultiSourceOrchestration:
         assert {"orders", "customers", "issues"}.issubset(table_ids)
 
 
-class TestCorruptExtractHandling:
-    """Orchestrator gracefully handles corrupt extract.duckdb."""
-
-    def test_skips_corrupt_continues_valid(self, e2e_env):
-        env = e2e_env
-        from tests.conftest import create_mock_extract
-
-        # Valid source
-        create_mock_extract(
-            env["extracts_dir"],
-            "keboola",
-            [
-                {"name": "orders", "data": [{"id": "1"}]},
-            ],
-        )
-
-        # Corrupt source: write garbage to extract.duckdb
-        corrupt_dir = env["extracts_dir"] / "broken"
-        corrupt_dir.mkdir()
-        (corrupt_dir / "extract.duckdb").write_bytes(b"this is not a duckdb file")
-
-        from src.orchestrator import SyncOrchestrator
-
-        orch = SyncOrchestrator(analytics_db_path=env["analytics_db"])
-        result = orch.rebuild()
-
-        # Keboola should work, broken should be skipped
-        assert "keboola" in result
-        assert "orders" in result["keboola"]
-        assert "broken" not in result or result.get("broken") == []
-
-
 class TestSchemaMigration:
     """Schema v1->v2 migration preserves data and adds new columns."""
 

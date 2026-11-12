@@ -5,32 +5,21 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.glossary import GlossaryRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return GlossaryRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -41,13 +30,14 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         r, conn = _make_duckdb_repo(tmp_path)
         yield r
         conn.close()
     else:
-        r, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        r, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield r
 
 
@@ -101,6 +91,19 @@ def test_list_orders_by_term(repo):
     assert terms == ["Alpha", "Zeta"]
 
 
+def test_list_and_search_page_through_offset(repo):
+    for i in range(5):
+        repo.create(id=f"t{i}", term=f"Churn {i}", definition="d")
+    first = [r["id"] for r in repo.list(limit=2, offset=0)]
+    second = [r["id"] for r in repo.list(limit=2, offset=2)]
+    rest = [r["id"] for r in repo.list(limit=2, offset=4)]
+    assert first + second + rest == ["t0", "t1", "t2", "t3", "t4"]
+    searched = [r["id"] for r in repo.search("churn", limit=2, offset=0)]
+    searched += [r["id"] for r in repo.search("churn", limit=2, offset=2)]
+    searched += [r["id"] for r in repo.search("churn", limit=2, offset=4)]
+    assert sorted(searched) == ["t0", "t1", "t2", "t3", "t4"]
+
+
 def test_delete_removes_row(repo):
     repo.create(id="kb/m/x", term="X", definition="d")
     assert repo.delete("kb/m/x") is True
@@ -135,12 +138,9 @@ def test_glossary_source_ref_roundtrip(repo):
 def test_search_ranks_by_bm25_when_fts_available(tmp_path):
     """DuckDB-only: BM25 should rank an exact-term match above a
     definition-only mention, even when alphabetical order disagrees."""
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.glossary import GlossaryRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     repo = GlossaryRepository(conn)
 
     repo.create(id="a", term="Aardvark Metric", definition="Mentions churn in passing.")
@@ -152,11 +152,11 @@ def test_search_ranks_by_bm25_when_fts_available(tmp_path):
     conn.close()
 
 
-def test_search_ranks_by_ts_rank_on_pg(pg_engine, monkeypatch):
+def test_search_ranks_by_ts_rank_on_pg(pg_engine_at_head, monkeypatch):
     """PG-only counterpart to test_search_ranks_by_bm25_when_fts_available:
     ``ts_rank`` should rank an exact-term match above a definition-only
     mention, even when alphabetical order disagrees."""
-    repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
 
     repo.create(id="a", term="Aardvark Metric", definition="Mentions churn in passing.")
     repo.create(id="b", term="Churn Rate", definition="The core definition of churn.")

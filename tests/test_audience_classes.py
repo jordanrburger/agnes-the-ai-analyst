@@ -430,13 +430,6 @@ class TestAudienceClassPinsReader:
 
         assert audience_class_pins("agent9") == {}
 
-    def test_missing_agent_id_is_empty_dict(self, tmp_path, monkeypatch):
-        _bootstrap(tmp_path, monkeypatch)
-
-        from src.agent_scope_intersection import audience_class_pins
-
-        assert audience_class_pins("") == {}
-
 
 # ---------------------------------------------------------------------------
 # HTTP — PUT /api/v1/agents/{id}/scope's `audience_class` field

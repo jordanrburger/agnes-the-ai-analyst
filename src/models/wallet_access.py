@@ -53,7 +53,7 @@ class PurchasedAccess(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     adapter: Mapped[str] = mapped_column(String, nullable=False)
     buying_agent_id: Mapped[str] = mapped_column(String, nullable=False)
-    funding_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    manager_user_id: Mapped[str] = mapped_column(String, nullable=False)
     mcp_source_id: Mapped[str] = mapped_column(String, nullable=False)
     projection_enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     status: Mapped[str] = mapped_column(String, server_default=text("'provisioning'"), nullable=False)
@@ -73,8 +73,8 @@ class PurchasedAccess(Base):
             name="ck_purchased_access_status",
         ),
         UniqueConstraint("mcp_source_id", name="uq_purchased_access_mcp_source"),
-        Index("ix_purchased_access_owner", "buying_agent_id", "funding_user_id"),
-        Index("ix_purchased_access_funder", "funding_user_id", "status"),
+        Index("ix_purchased_access_owner", "buying_agent_id", "manager_user_id"),
+        Index("ix_purchased_access_funder", "manager_user_id", "status"),
         Index("ix_purchased_access_status_expires", "status", "expires_at"),
     )
 
@@ -99,7 +99,9 @@ class AccessCredential(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     access_id: Mapped[str] = mapped_column(String, nullable=False)
     generation: Mapped[int] = mapped_column(Integer, nullable=False)
-    funding_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    payer_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    spent_by_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    mandate_id: Mapped[str | None] = mapped_column(String, nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String, nullable=False)
     fingerprint: Mapped[str] = mapped_column(String, nullable=False)
     amount_atomic: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -137,7 +139,7 @@ class AccessCredential(Base):
         CheckConstraint("generation >= 1", name="ck_access_credentials_generation"),
         CheckConstraint("amount_atomic > 0", name="ck_access_credentials_amount"),
         UniqueConstraint("access_id", "generation", name="uq_access_credentials_generation"),
-        UniqueConstraint("funding_user_id", "idempotency_key", name="uq_access_credentials_idempotency"),
+        UniqueConstraint("spent_by_user_id", "idempotency_key", name="uq_access_credentials_idempotency"),
         Index(
             "uq_access_credentials_one_active",
             "access_id",
@@ -152,6 +154,7 @@ class AccessCredential(Base):
         ),
         Index("ix_access_credentials_status_lease", "status", "operation_expires_at"),
         Index("ix_access_credentials_cleanup", "cleanup_after"),
+        Index("ix_access_credentials_payer", "payer_user_id"),
         Index(
             "ix_access_credentials_recovery_expiry",
             "recovery_expires_at",

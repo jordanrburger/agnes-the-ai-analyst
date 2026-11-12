@@ -1,0 +1,7 @@
+{
+  "path": "/me/profile",
+  "gate": {
+    "skip": "Redirects to /settings/profile; no page of its own. /settings/profile is gated directly.",
+    "redirectOnly": true
+  }
+}

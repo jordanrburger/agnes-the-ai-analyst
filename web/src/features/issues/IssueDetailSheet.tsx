@@ -1,14 +1,76 @@
-import { Badge, Button, Label, Link, Markdown, Textarea, TooltipProvider } from '@keboola/design'
-import { FactList, StateView, type Fact } from '../../patterns'
-import { fmtTime, issueRef, statusBadge } from './columns'
-import type { IssueComment, IssueDetail } from './types'
+import { hostedIn } from '../../patterns/leaveGuard'
+import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  Alert,
+  Badge,
+  Button,
+  ButtonInline,
+  FileUpload,
+  Link,
+  Skeleton,
+  TooltipProvider,
+} from '@keboola/design'
+import {
+  AppLink,
+  ConfirmAction,
+  ExpandableImage,
+  FactList,
+  Note,
+  StateView,
+  StatusMark,
+  Timestamp,
+  formatTimestamp,
+  type Fact,
+} from '../../patterns'
+import { issueRef, statusBadge, type IssueViewer } from './columns'
+import type { IssueComment, IssueCommentUpload, IssueDetail } from './types'
+import type { CommentComposer, PendingFile } from './useCommentComposer'
+import { IssueMarkdown } from './IssueMarkdown'
+import { REMOVED_NOTE, useAttachmentPlaceholders } from './attachmentPlaceholders'
+import {
+  CHIP,
+  CHIP_ERROR,
+  CHIP_NAME,
+  COMMENT,
+  COMMENT_AUTHOR,
+  COMMENT_BODY,
+  COMMENT_META,
+  COMMENT_SUPPORT,
+  FILE_REMOVED,
+  FILE_REMOVED_NOTE,
+  REPORTER,
+  UPLOAD_DELETE,
+  UPLOAD_IMG,
+  UPLOAD_LINK,
+} from './styles'
+import { isInlineImage, uploadUrl } from './uploads'
+import { useReplyFileDrop } from './useReplyFileDrop'
+
+hostedIn('SidePanel')
+
+const IssueCommentEditor = lazy(() =>
+  import('./IssueCommentEditor').then((module) => ({ default: module.IssueCommentEditor })),
+)
 
 export const COMMENT_MAX_LENGTH = 8000
 
-const AUTHOR_KIND_LABELS: Record<string, string> = {
-  reporter: 'Reporter',
-  admin: 'Admin',
-  support: 'Support',
+interface CommentFacet {
+  label: string
+  align: 'tw:self-start' | 'tw:self-end'
+  style: CSSProperties
+}
+
+const COMMENT_FACETS = new Map<string, CommentFacet>([
+  ['reporter', { label: 'Reporter', align: 'tw:self-start', style: COMMENT }],
+  ['participant', { label: 'Participant', align: 'tw:self-start', style: COMMENT }],
+  ['admin', { label: 'Admin', align: 'tw:self-end', style: COMMENT }],
+  ['support', { label: 'Support', align: 'tw:self-end', style: COMMENT_SUPPORT }],
+])
+
+const UNKNOWN_FACET: CommentFacet = { label: 'Other', align: 'tw:self-end', style: COMMENT }
+
+function commentFacet(kind: string): CommentFacet {
+  return COMMENT_FACETS.get(kind) ?? UNKNOWN_FACET
 }
 
 export function issueDetailTitle(detail: IssueDetail | undefined): string {
@@ -17,11 +79,17 @@ export function issueDetailTitle(detail: IssueDetail | undefined): string {
 
 export function issueDetailSubtitle(detail: IssueDetail | undefined): string | undefined {
   if (!detail) return undefined
-  const parts = ['Reported ' + fmtTime(detail.created_at)]
+  const parts = ['Reported ' + formatTimestamp(detail.created_at)]
   if (detail.source_surface) parts.push(detail.source_surface)
-  if (detail.last_activity_at) parts.push('last activity ' + fmtTime(detail.last_activity_at))
-  const prefix = detail.external_key ? '#' + detail.number + ' · ' : ''
-  return prefix + parts.join(' · ')
+  if (detail.last_activity_at)
+    parts.push('last activity ' + formatTimestamp(detail.last_activity_at))
+  const prefix: string[] = []
+  if (detail.external_key) {
+    prefix.push('#' + detail.number)
+    const history = detail.external_key_history ?? []
+    if (history.length > 0) prefix.push('follows ' + [...history].reverse().join(', '))
+  }
+  return [...prefix, ...parts].join(' · ')
 }
 
 function text(value: unknown): string | null {
@@ -62,13 +130,18 @@ function contextFacts(detail: IssueDetail): Fact[] {
   if (session) {
     facts.push({
       label: 'Chat session',
-      value: <Link href={'/chat?session=' + encodeURIComponent(session)}>{session}</Link>,
+      value: <AppLink href={'/chat?session=' + encodeURIComponent(session)}>{session}</AppLink>,
     })
   }
   if (detail.resolved_at) {
     facts.push({
       label: 'Resolved',
-      value: [detail.resolved_by, fmtTime(detail.resolved_at)].filter(Boolean).join(' · '),
+      value: (
+        <>
+          {detail.resolved_by ? detail.resolved_by + ' · ' : ''}
+          <Timestamp value={detail.resolved_at} />
+        </>
+      ),
     })
   }
   return facts
@@ -92,16 +165,219 @@ function authorName(comment: IssueComment): string {
   return comment.author_display_name || comment.author_email || comment.author_id || '—'
 }
 
-function CommentItem({ comment }: { comment: IssueComment }) {
+function RemovedFile({ name }: { name: string }) {
   return (
-    <li className="tw:flex tw:flex-col tw:gap-1">
-      <div className="tw:flex tw:items-center tw:gap-2 tw:text-sm">
-        <strong>{authorName(comment)}</strong>
-        <Badge variant="tag">{AUTHOR_KIND_LABELS[comment.author_kind] ?? 'Other'}</Badge>
-        <span className="tw:text-neutral-500">{fmtTime(comment.created_at)}</span>
+    <span className="iss-file-removed tw:inline-flex tw:items-center tw:gap-2" style={FILE_REMOVED}>
+      <span className="iss-file-removed-name tw:line-through">{name || 'attachment'}</span>
+      <span className="iss-file-removed-note" style={FILE_REMOVED_NOTE}>
+        {REMOVED_NOTE}
+      </span>
+    </span>
+  )
+}
+
+function UploadItem({
+  issueId,
+  upload,
+  onAskDelete,
+}: {
+  issueId: string
+  upload: IssueCommentUpload
+  onAskDelete: (upload: IssueCommentUpload) => void
+}) {
+  if (upload.removed) return <RemovedFile name={upload.filename} />
+  const href = uploadUrl(issueId, upload.id)
+  const file = isInlineImage(upload.media_type) ? (
+    <ExpandableImage src={href} alt={upload.filename} style={UPLOAD_IMG} />
+  ) : (
+    <Link href={href} download={upload.filename} style={UPLOAD_LINK}>
+      {upload.filename}
+    </Link>
+  )
+  if (!upload.deletable) return file
+  return (
+    <span className="iss-upload tw:inline-flex tw:items-start tw:gap-1">
+      {file}
+      <ButtonInline
+        type="button"
+        className="iss-upload-delete"
+        style={UPLOAD_DELETE}
+        aria-label={'Delete ' + upload.filename}
+        title="Delete this file"
+        onClick={() => onAskDelete(upload)}
+      >
+        ×
+      </ButtonInline>
+    </span>
+  )
+}
+
+function CommentItem({
+  comment,
+  onAskDelete,
+}: {
+  comment: IssueComment
+  onAskDelete: (upload: IssueCommentUpload) => void
+}) {
+  const uploads = comment.uploads ?? []
+  const components = useAttachmentPlaceholders(comment.issue_id, {
+    removed: comment.removed_attachments,
+    unavailable: comment.unavailable_attachments,
+    pending: comment.pending_attachments,
+  })
+
+  const facet = commentFacet(comment.author_kind)
+
+  return (
+    <li className={'tw:flex tw:flex-col tw:gap-1 ' + facet.align} style={facet.style}>
+      <div className="tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
+        <span style={COMMENT_AUTHOR}>{authorName(comment)}</span>
+        <Badge variant="pill">{comment.author_team ?? facet.label}</Badge>
+        <Timestamp value={comment.created_at} />
       </div>
-      <Markdown>{comment.body}</Markdown>
+      {comment.body ? (
+        <div style={COMMENT_BODY}>
+          <IssueMarkdown components={components}>{comment.body}</IssueMarkdown>
+        </div>
+      ) : null}
+      {uploads.length > 0 && (
+        <div className="iss-uploads tw:flex tw:flex-wrap tw:items-start tw:gap-3">
+          {uploads.map((upload) => (
+            <UploadItem
+              key={upload.id}
+              issueId={comment.issue_id}
+              upload={upload}
+              onAskDelete={onAskDelete}
+            />
+          ))}
+        </div>
+      )}
     </li>
+  )
+}
+
+function PendingChip({
+  entry,
+  onRemove,
+  onRetry,
+}: {
+  entry: PendingFile
+  onRemove: (key: string) => void
+  onRetry?: (key: string) => void
+}) {
+  return (
+    <li
+      className={
+        'iss-chip tw:flex tw:flex-col tw:gap-1' +
+        (entry.state === 'error' ? ' iss-chip--error' : '')
+      }
+      style={entry.state === 'error' ? CHIP_ERROR : CHIP}
+    >
+      {entry.previewUrl && (
+        <ExpandableImage
+          src={entry.previewUrl}
+          alt={entry.file.name}
+          className="tw:rounded"
+          style={{ maxHeight: 128, maxWidth: '100%' }}
+        />
+      )}
+      <div className="tw:flex tw:items-center tw:gap-2 tw:text-sm">
+        <span style={CHIP_NAME}>{entry.file.name}</span>
+        {entry.state === 'uploading' && <span>uploading…</span>}
+        {entry.state === 'error' && <span>{entry.error || 'upload failed'}</span>}
+        {onRetry && entry.state === 'error' && entry.commentId && (
+          <Button
+            type="button"
+            variant="secondary"
+            aria-label={'Retry ' + entry.file.name}
+            onClick={() => onRetry(entry.key)}
+          >
+            Retry
+          </Button>
+        )}
+        {entry.posting ? (
+          <span>sending…</span>
+        ) : (
+          <ButtonInline
+            type="button"
+            className="iss-chip-drop"
+            aria-label={'Remove ' + entry.file.name}
+            onClick={() => onRemove(entry.key)}
+          >
+            ×
+          </ButtonInline>
+        )}
+      </div>
+    </li>
+  )
+}
+
+function PendingChips({
+  attachments,
+  closed = false,
+}: {
+  attachments: CommentComposer['attachments']
+  closed?: boolean
+}) {
+  if (attachments.entries.length === 0) return null
+  return (
+    <ul className="iss-chips tw:flex tw:flex-col tw:gap-2" id="iss-attach-chips">
+      {attachments.entries.map((entry) => (
+        <PendingChip
+          key={entry.key}
+          entry={entry}
+          onRemove={attachments.onRemove}
+          onRetry={closed ? undefined : attachments.onRetry}
+        />
+      ))}
+    </ul>
+  )
+}
+
+function RepliesClosed({ admin, onReportNew }: { admin: boolean; onReportNew?: () => void }) {
+  return (
+    <Alert>
+      <div className="tw:flex tw:flex-col tw:items-start tw:gap-3">
+        <p>
+          {admin
+            ? 'This report is closed in the support tracker, so replies are turned off.'
+            : 'This report is closed. If you still need help, report a new problem.'}
+        </p>
+        {!admin && onReportNew && (
+          <Button type="button" onClick={onReportNew}>
+            Report a new problem
+          </Button>
+        )}
+      </div>
+    </Alert>
+  )
+}
+
+function TrackedElsewhere({
+  original,
+  onOpenReport,
+}: {
+  original: NonNullable<IssueDetail['duplicate_of']>
+  onOpenReport?: (id: string) => void
+}) {
+  const id = original.can_open ? original.id : null
+  return (
+    <Note
+      tone="neutral"
+      id="iss-tracked-in"
+      actions={
+        onOpenReport && id
+          ? [{ label: 'Open #' + original.number, onClick: () => onOpenReport(id) }]
+          : undefined
+      }
+    >
+      {'This report is a duplicate of #' +
+        original.number +
+        ', where it is tracked.' +
+        (id
+          ? ' Reply there.'
+          : ' You were not added to it: report a new problem if you still need help.')}
+    </Note>
   )
 }
 
@@ -109,40 +385,69 @@ export interface IssueDetailSheetBodyProps {
   detail: IssueDetail | undefined
   loading: boolean
   error: string | null
-  draft: string
-  onDraftChange: (value: string) => void
-  onSubmitComment: () => void
-  posting: boolean
+  composer: CommentComposer
+  viewer?: IssueViewer
+  adminPanel?: ReactNode
+  participantsPanel?: ReactNode
+  onReportNew?: () => void
+  onOpenReport?: (id: string) => void
 }
 
 export function IssueDetailSheetBody({
   detail,
   loading,
   error,
-  draft,
-  onDraftChange,
-  onSubmitComment,
-  posting,
+  composer,
+  viewer = 'reporter',
+  adminPanel,
+  participantsPanel,
+  onReportNew,
+  onOpenReport,
 }: IssueDetailSheetBodyProps) {
-  if (error) return <StateView state="failed" message={'Failed to load: ' + error} />
+  const [deleting, setDeleting] = useState<IssueCommentUpload | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const dropZone = useRef<HTMLDivElement>(null)
+  const replyDrop = useReplyFileDrop(composer.attachments.onPick, dropZone)
+
+  if (error && !detail) return <StateView state="failed" message={'Failed to load: ' + error} />
   if (loading || !detail) return <StateView state="loading" message="Loading…" />
 
   const facts = contextFacts(detail)
   const errors = recentErrors(detail)
-  const canPost = draft.trim() !== '' && !posting
+  const { attachments } = composer
+  const reply = viewer === 'admin'
+  const canSend = composer.canPost && composer.draft.length <= COMMENT_MAX_LENGTH
+
+  const confirmDelete = async () => {
+    if (!deleting) return
+    setDeleteBusy(true)
+    try {
+      await attachments.onDeleteUpload(deleting)
+    } finally {
+      setDeleteBusy(false)
+      setDeleting(null)
+    }
+  }
 
   return (
     <TooltipProvider>
-      <div className="tw:flex tw:flex-col tw:gap-6">
+      <div className="tw:flex tw:flex-col tw:gap-6" {...replyDrop.sheet}>
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
-          {statusBadge(detail, 'reporter')}
+          {statusBadge(detail, viewer)}
+          {detail.replies_open === false && <StatusMark tone="stopped" label="Replies closed" />}
         </div>
 
+        {reply && (
+          <p id="iss-detail-reporter" style={REPORTER}>
+            {'Reported by ' + (detail.created_by_email || detail.created_by || '—')}
+          </p>
+        )}
+
         {detail.body ? (
-          <Markdown>{detail.body}</Markdown>
+          <IssueMarkdown>{detail.body}</IssueMarkdown>
         ) : (
-          <p className="tw:text-neutral-500">No description.</p>
+          <p className="tw:text-muted-foreground">No description.</p>
         )}
 
         {facts.length > 0 && (
@@ -155,7 +460,7 @@ export function IssueDetailSheetBody({
         {errors.length > 0 && (
           <section className="tw:flex tw:flex-col tw:gap-2">
             <h3 className="tw:text-sm tw:font-semibold">Recent errors</h3>
-            <ul className="tw:flex tw:flex-col tw:gap-1 tw:font-mono tw:text-xs">
+            <ul className="tw:flex tw:flex-col tw:gap-1 tw:font-mono tw:text-xs tw:wrap-anywhere">
               {errors.map((line, index) => (
                 <li key={index}>{line}</li>
               ))}
@@ -166,7 +471,7 @@ export function IssueDetailSheetBody({
         {detail.screenshot_path && (
           <section className="tw:flex tw:flex-col tw:gap-2">
             <h3 className="tw:text-sm tw:font-semibold">Screenshot</h3>
-            <img
+            <ExpandableImage
               src={'/api/issues/' + encodeURIComponent(detail.id) + '/screenshot'}
               alt={'Screenshot attached to ' + issueRef(detail)}
               className="tw:max-w-full tw:rounded"
@@ -174,43 +479,104 @@ export function IssueDetailSheetBody({
           </section>
         )}
 
+        {adminPanel}
+
+        {participantsPanel}
+
         <section className="tw:flex tw:flex-col tw:gap-3">
           <h3 className="tw:text-sm tw:font-semibold">
             Comments{detail.comments.length > 0 ? ' (' + detail.comments.length + ')' : ''}
           </h3>
           {detail.comments.length === 0 ? (
-            <p className="tw:text-neutral-500">No comments yet.</p>
+            <StateView state="empty" message="No comments yet." />
           ) : (
-            <ul className="tw:flex tw:flex-col tw:gap-4">
+            <ul className="tw:flex tw:flex-col tw:gap-3">
               {detail.comments.map((comment) => (
-                <CommentItem key={comment.id} comment={comment} />
+                <CommentItem key={comment.id} comment={comment} onAskDelete={setDeleting} />
               ))}
             </ul>
           )}
         </section>
 
-        <form
-          className="tw:flex tw:flex-col tw:gap-2"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (canPost) onSubmitComment()
-          }}
-        >
-          <Label htmlFor="issue-comment-draft">Add a comment</Label>
-          <Textarea
-            id="issue-comment-draft"
-            value={draft}
-            onValueChange={onDraftChange}
-            placeholder="Add more detail, or answer a question…"
-            maxLength={COMMENT_MAX_LENGTH}
-          />
-          <div>
-            <Button type="submit" disabled={!canPost}>
-              {posting ? 'Posting…' : 'Post comment'}
-            </Button>
+        {detail.replies_open === false ? (
+          <div className="tw:flex tw:flex-col tw:gap-2">
+            {detail.duplicate_of ? (
+              <TrackedElsewhere original={detail.duplicate_of} onOpenReport={onOpenReport} />
+            ) : (
+              <RepliesClosed admin={reply} onReportNew={onReportNew} />
+            )}
+            <PendingChips attachments={attachments} closed />
           </div>
-        </form>
+        ) : (
+          <form
+            className={
+              'tw:flex tw:flex-col tw:gap-2' +
+              (replyDrop.dragging ? ' tw:rounded-md tw:ring-2 tw:ring-primary' : '')
+            }
+            data-dropping={replyDrop.dragging || undefined}
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (canSend) composer.submit()
+            }}
+            {...replyDrop.form}
+          >
+            <Suspense fallback={<Skeleton height="2xl" count={2} />}>
+              <IssueCommentEditor
+                id="issue-comment-draft"
+                label={reply ? 'Reply' : 'Add a comment'}
+                value={composer.draft}
+                onChange={composer.setDraft}
+                onSubmit={() => {
+                  if (canSend) composer.submit()
+                }}
+                placeholder={
+                  detail.external_replies_closed
+                    ? 'Support closed this ticket. A reply opens a follow-up ticket.'
+                    : reply
+                      ? 'Reply to the reporter…'
+                      : 'Add more detail, or answer a question…'
+                }
+                maxLength={COMMENT_MAX_LENGTH}
+              />
+            </Suspense>
+            <PendingChips attachments={attachments} />
+            <div ref={dropZone}>
+              <FileUpload multiple onFilesChange={attachments.onPick}>
+                <FileUpload.DropZone inputId="iss-attach-input">
+                  Attach files — click to browse, drop them here, or paste a screenshot
+                </FileUpload.DropZone>
+              </FileUpload>
+            </div>
+            <div>
+              <Button
+                type="submit"
+                disabled={composer.posting}
+                disabledReason={
+                  canSend || composer.posting
+                    ? undefined
+                    : composer.draft.length > COMMENT_MAX_LENGTH
+                      ? `Keep it under ${COMMENT_MAX_LENGTH} characters.`
+                      : 'Write a comment first.'
+                }
+              >
+                {composer.posting ? 'Posting…' : reply ? 'Send reply' : 'Post comment'}
+              </Button>
+            </div>
+          </form>
+        )}
       </div>
+      {deleting && (
+        <ConfirmAction
+          open
+          title={'Delete ' + deleting.filename + '?'}
+          body="It has not been sent to support yet, so it is removed for good."
+          confirmLabel="Delete"
+          busyLabel="Deleting…"
+          busy={deleteBusy}
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => void confirmDelete()}
+        />
+      )}
     </TooltipProvider>
   )
 }

@@ -28,14 +28,19 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime
-from typing import Any, Dict, Optional
+from functools import partial
+from typing import Any, Dict, Literal, Optional
 
+import duckdb
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
+from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
 from app.instance_config import get_studio_enabled
+from app.services.admin_queue_notify import refreshes_admin_queue
 from app.web.studio import STUDIO_DOMAINS, get_domain
 
 
@@ -75,9 +80,13 @@ logger = logging.getLogger(__name__)
 # moderation UI renders the COMPLETE payload before the admin clicks approve:
 # approval is informed consent, not a silent replay.
 def _replay_data_package(payload: dict, by: str, submitted_by: Optional[str] = None) -> str:
+    name = (payload["name"] or "").strip()
+    slug = (payload["slug"] or "").strip()
+    if not name or not slug:
+        raise KeyError("name" if not name else "slug")
     return data_packages_repo().create(
-        name=payload["name"],
-        slug=payload["slug"],
+        name=name,
+        slug=slug,
         description=payload.get("description"),
         icon=None,
         color=None,
@@ -86,30 +95,11 @@ def _replay_data_package(payload: dict, by: str, submitted_by: Optional[str] = N
 
 
 def _replay_corporate_memory(payload: dict, by: str, submitted_by: Optional[str] = None) -> str:
-    """Create the domain AND the knowledge the author wrote.
-
-    Copying only name/slug/description silently dropped the whole point of a
-    corporate-memory submission: the author filled in the knowledge, saw
-    "Submitted for approval", and approval produced an empty domain. The
-    seeding is shared with the admin endpoint so the two creation paths cannot
-    diverge again. (Devin Review on #1263.)
-    """
-    from app.api.memory_domains import seed_domain_item
-
-    # Normalize ONCE, and use the same values for both writes: the domain was
-    # being created with the slug exactly as submitted while the item was
-    # filed under a trimmed copy, so a submission whose slug carried a stray
-    # space failed every approval attempt — the seeding raises on a slug it
-    # cannot resolve, which rolls the whole approval back, forever.
-    # (Devin Review on #1263.)
     name = (payload["name"] or "").strip()
     slug = (payload["slug"] or "").strip()
     if not name or not slug:
-        # Present-but-empty is as unusable as absent, and the caller maps a
-        # KeyError to 400 invalid_payload — creating a nameless, slugless
-        # domain instead would be the worst of both. (Devin Review on #1263.)
         raise KeyError("name" if not name else "slug")
-    domain_id = memory_domains_repo().create(
+    return memory_domains_repo().create(
         name=name,
         slug=slug,
         description=payload.get("description"),
@@ -117,37 +107,6 @@ def _replay_corporate_memory(payload: dict, by: str, submitted_by: Optional[str]
         color=None,
         created_by=by,
     )
-    try:
-        seed_domain_item(
-            slug=slug,
-            name=name,
-            content=payload.get("content"),
-            content_title=payload.get("content_title"),
-            # The SUBMITTER, not the approver — `by` is the admin who approved,
-            # and attributing someone else's knowledge to them would be wrong in
-            # the one field corporate memory uses to say who knows this.
-            source_user=submitted_by or by,
-        )
-    except Exception:
-        # The caller reopens the suggestion on failure so the admin can retry —
-        # but the domain is already created, and a retry then dies on the
-        # duplicate slug, leaving the submission impossible to approve and an
-        # empty domain nobody asked for. Undo our own half before letting the
-        # error out. (Devin Review on #1263.)
-        try:
-            # HARD delete: the soft one only stamps `deleted_at`, and the slug
-            # stays unique-constrained — a retry would still collide, which is
-            # the whole failure being undone. Nothing was ever published under
-            # this domain; it was created moments ago in this same request.
-            memory_domains_repo().hard_delete(domain_id)
-        except Exception:
-            logger.exception(
-                "authoring: seeding failed for domain %s and the rollback failed too — "
-                "the domain must be deleted by hand before this suggestion can be approved",
-                domain_id,
-            )
-        raise
-    return domain_id
 
 
 def _replay_mcp(payload: dict, by: str, submitted_by: Optional[str] = None) -> str:
@@ -259,6 +218,8 @@ _SAFE_REPLAY = {
     "semantic-layer": _replay_semantic_model,
 }
 
+_THREADPOOL_REPLAY_DOMAINS = frozenset({"semantic-layer"})
+
 # Generic per-domain side effect run from `_resolve()` after ANY successful
 # state write (approve or reject alike) — unlike `_SAFE_REPLAY`, which only
 # ever runs on approve. Currently only `_resolve()` itself calls this (i.e.
@@ -327,6 +288,52 @@ async def list_studio_domains(
     ]
 
 
+class StudioFieldSpec(BaseModel):
+    key: str
+    label: str
+    type: Literal["text", "textarea", "select"]
+    placeholder: str
+    required: bool
+    options: list[str]
+
+
+class StudioDomainDetail(StudioDomainSummary):
+    profile: str
+    endpoint: str
+    submit_directly: bool
+    fields: list[StudioFieldSpec]
+
+
+@public_router.get("/domains/{slug}", response_model=StudioDomainDetail)
+async def get_studio_domain(
+    slug: str,
+    user: dict = Depends(get_current_user),
+):
+    _require_studio_enabled()
+    spec = get_domain(slug)
+    if spec is None:
+        raise HTTPException(status_code=404, detail="unknown studio domain")
+    return StudioDomainDetail(
+        slug=spec.slug,
+        title=spec.title,
+        subtitle=spec.subtitle,
+        profile=spec.profile,
+        endpoint=spec.endpoint,
+        submit_directly=spec.submit_directly,
+        fields=[
+            StudioFieldSpec(
+                key=f.key,
+                label=f.label,
+                type=f.type,
+                placeholder=f.placeholder,
+                required=f.required,
+                options=list(f.options),
+            )
+            for f in spec.fields
+        ],
+    )
+
+
 @public_router.post("/suggestions", status_code=201)
 async def submit_suggestion(
     body: CreateSuggestionBody,
@@ -372,6 +379,7 @@ async def list_suggestions(
 
 
 @admin_router.post("/authoring-suggestions/{sid}/approve", response_model=ResolveResult)
+@refreshes_admin_queue
 async def approve_suggestion(
     sid: str,
     body: ResolveBody,
@@ -382,6 +390,19 @@ async def approve_suggestion(
     sug = repo.get(sid)
     if sug is None:
         raise HTTPException(status_code=404, detail={"kind": "not_found"})
+    if sug["domain"] == "mcp":
+        from app.api.admin_mcp import require_new_source_authority
+
+        proposed = sug.get("payload") or {}
+        await run_in_threadpool(
+            partial(
+                require_new_source_authority,
+                admin,
+                None,
+                transport=proposed.get("transport"),
+                auth_secret_env=proposed.get("auth_secret_env"),
+            )
+        )
     # Atomically CLAIM the suggestion (pending -> approved) BEFORE the
     # side-effecting replay. On a concurrent approve (e.g. PG multi-worker) only
     # the admin who wins the flip runs replay(); the loser gets 409 and never
@@ -393,10 +414,21 @@ async def approve_suggestion(
     replay = _SAFE_REPLAY.get(sug["domain"])
     if replay is not None:
         try:
-            created_resource_id = replay(sug.get("payload") or {}, admin["email"], sug.get("created_by"))
+            replay_args = (sug.get("payload") or {}, admin["email"], sug.get("created_by"))
+            if sug["domain"] in _THREADPOOL_REPLAY_DOMAINS:
+                created_resource_id = await run_in_threadpool(replay, *replay_args)
+            else:
+                created_resource_id = replay(*replay_args)
         except KeyError as exc:
             repo.reopen(sid)
             raise HTTPException(status_code=400, detail={"kind": "invalid_payload", "hint": str(exc)})
+        except (duckdb.ConstraintException, sa_exc.IntegrityError):
+            repo.reopen(sid)
+            raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": "already_exists"}) from None
+        except (duckdb.Error, sa_exc.SQLAlchemyError):
+            logger.exception("authoring: replay of suggestion %s failed in the database", sid)
+            repo.reopen(sid)
+            raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": "database_error"}) from None
         except Exception as exc:  # validation / UNIQUE collision — roll the claim back
             repo.reopen(sid)
             raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": str(exc)})
@@ -411,6 +443,7 @@ async def approve_suggestion(
 
 
 @admin_router.post("/authoring-suggestions/{sid}/reject", response_model=ResolveResult)
+@refreshes_admin_queue
 async def reject_suggestion(
     sid: str,
     body: ResolveBody,

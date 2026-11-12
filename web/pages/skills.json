@@ -1,0 +1,16 @@
+{
+  "path": "/skills",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Builder",
+    "chrome": "app",
+    "admin": false,
+    "redirect": "skill_builder"
+  },
+  "gate": {
+    "seed": "skill-builder"
+  }
+}

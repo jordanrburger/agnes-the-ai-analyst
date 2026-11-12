@@ -21,13 +21,6 @@ def make_tracker(max_concurrent=5, max_daily_bytes=100, max_daily_estimates=500)
 
 
 class TestConcurrent:
-    def test_acquire_within_cap_succeeds(self):
-        q = make_tracker(max_concurrent=3)
-        with q.acquire(user="alice"):
-            with q.acquire(user="alice"):
-                with q.acquire(user="alice"):
-                    pass
-
     def test_acquire_above_cap_raises(self):
         q = make_tracker(max_concurrent=2)
         with q.acquire(user="alice"):
@@ -43,25 +36,26 @@ class TestConcurrent:
         q = make_tracker(max_concurrent=1)
         with q.acquire(user="alice"):
             pass
-        # Counter dropped on exit; new acquire works
-        with q.acquire(user="alice"):
+        with q.acquire(user="alice"), pytest.raises(QuotaExceededError) as e, q.acquire(user="alice"):
             pass
+        assert e.value.current == 1
 
     def test_release_on_exception(self):
         q = make_tracker(max_concurrent=1)
-        try:
-            with q.acquire(user="alice"):
-                raise RuntimeError("boom")
-        except RuntimeError:
+        with pytest.raises(RuntimeError, match="boom"), q.acquire(user="alice"):
+            raise RuntimeError("boom")
+        with q.acquire(user="alice"), pytest.raises(QuotaExceededError) as e, q.acquire(user="alice"):
             pass
-        with q.acquire(user="alice"):
-            pass
+        assert e.value.current == 1
 
     def test_per_user_isolation(self):
         q = make_tracker(max_concurrent=1)
-        with q.acquire(user="alice"):
-            with q.acquire(user="bob"):
+        with q.acquire(user="alice"), q.acquire(user="bob"):
+            with pytest.raises(QuotaExceededError) as alice_refused, q.acquire(user="alice"):
                 pass
+            with pytest.raises(QuotaExceededError) as bob_refused, q.acquire(user="bob"):
+                pass
+        assert (alice_refused.value.current, bob_refused.value.current) == (1, 1)
 
 
 class TestDailyBytes:

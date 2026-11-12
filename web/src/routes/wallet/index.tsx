@@ -19,8 +19,6 @@ function WalletOverviewRoute() {
       sections={
         <OverviewPanel overview={shell.overview} canChat={bootstrap.user.can_chat === true} />
       }
-    >
-      {shell.toasts}
-    </IndexPage>
+    ></IndexPage>
   )
 }

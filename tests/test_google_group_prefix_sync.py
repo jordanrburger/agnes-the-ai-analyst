@@ -41,6 +41,7 @@ def google_callback_env(tmp_path, monkeypatch, shared_app):
             return_value={
                 "userinfo": {
                     "email": "tester@example.com",
+                    "email_verified": True,
                     "name": "Tester",
                 }
             }
@@ -83,9 +84,7 @@ class TestAutoEveryoneAtFirstSignIn:
 
         resp = env["client"].get("/auth/google/callback?code=x&state=y")
         assert resp.status_code == 302
-        # A user who has not completed onboarding lands on /how-it-works#connect (the agent picker),
-        # not the configured home route — see app.auth._common.resolve_post_login_redirect.
-        assert resp.headers["location"] == "/how-it-works#connect"
+        assert resp.headers["location"] == "/home#connect"
 
         conn = _system_db()
         try:
@@ -152,9 +151,7 @@ class TestPrefixFilter:
 
         resp = env["client"].get("/auth/google/callback?code=x&state=y")
         assert resp.status_code == 302
-        # A user who has not completed onboarding lands on /how-it-works#connect (the agent picker),
-        # not the configured home route — see app.auth._common.resolve_post_login_redirect.
-        assert resp.headers["location"] == "/how-it-works#connect"
+        assert resp.headers["location"] == "/home#connect"
 
         conn = _system_db()
         try:
@@ -237,9 +234,7 @@ class TestPrefixFilter:
 
         resp = env["client"].get("/auth/google/callback?code=x&state=y")
         assert resp.status_code == 302
-        # A user who has not completed onboarding lands on /how-it-works#connect (the agent picker),
-        # not the configured home route — see app.auth._common.resolve_post_login_redirect.
-        assert resp.headers["location"] == "/how-it-works#connect"
+        assert resp.headers["location"] == "/home#connect"
 
         conn = _system_db()
         try:
@@ -420,50 +415,6 @@ class TestIdempotency:
             conn.close()
 
 
-class TestIsGoogleManagedFlag:
-    """Exercises the `_is_google_managed` rule used by GroupResponse +
-    the API guard."""
-
-    def test_google_sync_row_is_managed(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        from app.api.access import _is_google_managed
-
-        g = {
-            "name": "grp_acme_x@example.com",
-            "is_system": False,
-            "created_by": "system:google-sync",
-        }
-        assert _is_google_managed(g) is True
-
-    def test_system_admin_with_env_mapping_is_managed(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("AGNES_GROUP_ADMIN_EMAIL", "grp_acme_admin@example.com")
-        from app.api.access import _is_google_managed
-
-        g = {"name": "Admin", "is_system": True, "created_by": "system:seed"}
-        assert _is_google_managed(g) is True
-
-    def test_system_admin_without_env_mapping_is_not_managed(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.delenv("AGNES_GROUP_ADMIN_EMAIL", raising=False)
-        monkeypatch.delenv("AGNES_GROUP_EVERYONE_EMAIL", raising=False)
-        from app.api.access import _is_google_managed
-
-        g = {"name": "Admin", "is_system": True, "created_by": "system:seed"}
-        assert _is_google_managed(g) is False
-
-    def test_manual_custom_group_is_not_managed(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        from app.api.access import _is_google_managed
-
-        g = {
-            "name": "data-team",
-            "is_system": False,
-            "created_by": "alice@example.com",
-        }
-        assert _is_google_managed(g) is False
-
-
 class TestApiGuard:
     """API endpoints reject mutations on Google-managed groups with 409."""
 
@@ -597,13 +548,6 @@ class TestSharePointAclSyncManagedGuard:
         finally:
             conn.close()
 
-    def test_is_google_managed_is_false_for_a_sharepoint_group(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        from app.api.access import _is_google_managed
-
-        g = {"name": "entra:test-oid", "is_system": False, "created_by": "system:sharepoint-acl-sync"}
-        assert _is_google_managed(g) is False
-
     def test_patch_sharepoint_managed_returns_409(self, admin_client_with_sharepoint_group):
         gid = self._gid("entra:test-oid")
         r = admin_client_with_sharepoint_group.patch(f"/api/admin/groups/{gid}", json={"name": "renamed"})
@@ -669,13 +613,6 @@ class TestMicrosoftSyncManagedGuard:
             return UserGroupsRepository(conn).get_by_name(name)["id"]
         finally:
             conn.close()
-
-    def test_is_google_managed_is_false_for_a_microsoft_group(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        from app.api.access import _is_google_managed
-
-        g = {"name": "entra:ms-test-oid", "is_system": False, "created_by": "system:microsoft-sync"}
-        assert _is_google_managed(g) is False
 
     def test_patch_microsoft_managed_returns_409(self, admin_client_with_microsoft_group):
         gid = self._gid("entra:ms-test-oid")

@@ -10,23 +10,10 @@ from __future__ import annotations
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
-
-
-def _upgrade(pg_engine) -> None:
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
 
 @pytest.fixture
-def repo(pg_engine):
-    _upgrade(pg_engine)
-    with pg_engine.begin() as conn:
+def repo(pg_engine_at_head):
+    with pg_engine_at_head.begin() as conn:
         for uid, email, name in (
             ("u1", "a@example.com", "Alice"),
             ("u2", "b@example.com", "Bob"),
@@ -42,7 +29,7 @@ def repo(pg_engine):
 
     from src.repositories.artifacts_pg import ArtifactsPgRepository
 
-    return ArtifactsPgRepository(pg_engine)
+    return ArtifactsPgRepository(pg_engine_at_head)
 
 
 def _mk(repo, **over):
@@ -139,7 +126,7 @@ def test_expires_at_roundtrip(repo):
     fetched = repo.get(pid)
     assert fetched["expires_at"] == datetime(2026, 12, 1, tzinfo=UTC)
 
-    listed, _total = repo.list_view("u1", group_ids=[])
+    listed, _total = repo.list_view("u1", group_ids=[], include_everyone=True)
     row_listed = next(r for r in listed if r["id"] == pid)
     assert row_listed["expires_at"] == datetime(2026, 12, 1, tzinfo=UTC)
 
@@ -157,14 +144,14 @@ def test_direct_only_artifact_listed_under_shared_with_me(repo):
     with repo.engine.begin() as conn:
         repo.replace_user_grants(conn, pid, {"u2": "read"}, actor_id="u1")
 
-    rows, total = repo.list_view("u2", group_ids=[], view="shared")
+    rows, total = repo.list_view("u2", group_ids=[], view="shared", include_everyone=True)
     assert total == 1
     assert rows[0]["id"] == pid
     assert rows[0]["shared_directly"] is True
     # No group carries this reach, so it must not be mistaken for one.
     assert rows[0]["via_group_ids"] == []
 
-    assert repo.list_view("u3", group_ids=[], view="shared")[1] == 0
+    assert repo.list_view("u3", group_ids=[], view="shared", include_everyone=True)[1] == 0
 
 
 def test_new_badge_clears_after_seen_not_after_a_read_row(repo):
@@ -177,7 +164,7 @@ def test_new_badge_clears_after_seen_not_after_a_read_row(repo):
     with repo.engine.begin() as conn:
         repo.replace_user_grants(conn, pid, {"u2": "read"}, actor_id="u1")
 
-    rows, _total = repo.list_view("u2", group_ids=[], view="shared")
+    rows, _total = repo.list_view("u2", group_ids=[], view="shared", include_everyone=True)
     assert rows[0]["new_for_me"] is True
 
     # A read row alone (readership on, or a stray backfill) must NOT clear
@@ -190,14 +177,14 @@ def test_new_badge_clears_after_seen_not_after_a_read_row(repo):
             ),
             {"pid": pid},
         )
-    rows, _total = repo.list_view("u2", group_ids=[], view="shared")
+    rows, _total = repo.list_view("u2", group_ids=[], view="shared", include_everyone=True)
     assert rows[0]["new_for_me"] is True
 
     assert repo.mark_user_grant_seen(pid, "u2") is True
     # Idempotent: seeing it again reports "already seen", not another clear.
     assert repo.mark_user_grant_seen(pid, "u2") is False
 
-    rows, _total = repo.list_view("u2", group_ids=[], view="shared")
+    rows, _total = repo.list_view("u2", group_ids=[], view="shared", include_everyone=True)
     assert rows[0]["new_for_me"] is False
 
 
@@ -213,7 +200,7 @@ def test_seen_at_survives_a_level_change(repo):
     with repo.engine.begin() as conn:
         repo.replace_user_grants(conn, pid, {"u2": "manage"}, actor_id="u1")
 
-    rows, _total = repo.list_view("u2", group_ids=[], view="shared")
+    rows, _total = repo.list_view("u2", group_ids=[], view="shared", include_everyone=True)
     assert rows[0]["new_for_me"] is False
 
 
@@ -238,8 +225,8 @@ def test_direct_manage_counts_open_comments_like_editor(repo):
         )
         repo.replace_user_grants(conn, pid, {"u2": "manage", "u3": "read"}, actor_id="u1")
 
-    manage_rows, _ = repo.list_view("u2", group_ids=[], view="shared")
-    read_rows, _ = repo.list_view("u3", group_ids=[], view="shared")
+    manage_rows, _ = repo.list_view("u2", group_ids=[], view="shared", include_everyone=True)
+    read_rows, _ = repo.list_view("u3", group_ids=[], view="shared", include_everyone=True)
     assert manage_rows[0]["open_comments"] == 1
     assert read_rows[0]["open_comments"] == 0
 
@@ -267,7 +254,7 @@ def test_direct_and_group_reach_is_one_row(repo):
         repo.replace_user_grants(conn, pid, {"u2": "read"}, actor_id="u1")
 
     for view in ("shared", "all"):
-        rows, total = repo.list_view("u2", group_ids=["g1"], view=view)
+        rows, total = repo.list_view("u2", group_ids=["g1"], view=view, include_everyone=True)
         matches = [r for r in rows if r["id"] == pid]
         assert len(matches) == 1, f"view={view!r} returned {len(matches)} rows for the same artifact"
         assert total == 1, f"view={view!r} total should count the artifact once, not per reach path"

@@ -13,29 +13,20 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 from ._parity_sweep_util import build_seeded_client
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.process_restart_requests_pg import ProcessRestartRequestsPgRepository
 
-    return ProcessRestartRequestsPgRepository(pg_engine)
+    return ProcessRestartRequestsPgRepository(pg_engine_at_head)
 
 
-def _age(pg_engine, request_id: int, seconds: int) -> None:
-    with pg_engine.begin() as conn:
+def _age(pg_engine_at_head, request_id: int, seconds: int) -> None:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text(
                 "UPDATE process_restart_requests "
@@ -56,7 +47,7 @@ def test_create_and_read_back(repo):
     assert repo.get(row["id"] + 1000) is None
 
 
-def test_cooldown_per_target_and_lane(repo, pg_engine):
+def test_cooldown_per_target_and_lane(repo, pg_engine_at_head):
     first, _ = repo.create(target="worker", lane=None, requested_by="a", cooldown_seconds=120)
     again, retry = repo.create(target="worker", lane=None, requested_by="a", cooldown_seconds=120)
     assert again is None and 1 <= retry <= 120
@@ -65,7 +56,7 @@ def test_cooldown_per_target_and_lane(repo, pg_engine):
     other, _ = repo.create(target="scheduler", lane=None, requested_by="a", cooldown_seconds=120)
     assert lane_row is not None and other is not None
     # Once the window has passed, the same target is accepted again.
-    _age(pg_engine, first["id"], 121)
+    _age(pg_engine_at_head, first["id"], 121)
     later, retry = repo.create(target="worker", lane=None, requested_by="a", cooldown_seconds=120)
     assert later is not None and retry == 0
 
@@ -95,8 +86,8 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_routes_round_trip(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+def test_routes_round_trip(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
     h = _auth(admin_token)
 
     r = client.get("/api/admin/processes/restart-signal", params={"target": "scheduler"}, headers=h)

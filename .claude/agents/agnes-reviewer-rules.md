@@ -1,6 +1,6 @@
 ---
 name: agnes-reviewer-rules
-description: Use at the end of PR work to enforce Agnes conventions — CHANGELOG fragment (smart, not blind), no customer-specific content in shipped files, no AI authorship outside the accepted trailer/footer, no comments in code, no unapproved cloud-provider dependency, config/secrets through the overlay and vault, issue economy, clean commits. Fast, runs on every PR.
+description: Use at the end of PR work to enforce Agnes conventions — CHANGELOG fragment (smart, not blind), no customer-specific content in shipped files, no AI authorship outside the accepted trailer/footer, no comments in code, no unapproved cloud-provider dependency, config/secrets through the overlay and vault, the test policy, issue economy, clean commits, the C4 model following the code (with the architecture delta of the PR). Fast, runs on every PR.
 tools: Read, Bash
 model: haiku
 ---
@@ -43,14 +43,17 @@ apply to this diff and say so.
 
 ### 2. Customer-specific content in shipped files
 
-Per `CLAUDE.md § Project conventions > Customer-specific content stays out of
-what ships`, the repository is private: references to Keboola's own private
+Per `CONTRIBUTING.md` → [Shipped content](../../CONTRIBUTING.md#shipped-content),
+the repository is private: references to Keboola's own private
 repositories (`keboola/agnes-fleet`, the infra repos) and to Linear issues are
 fine anywhere — never flag them. What must stay clean is everything the Docker
 image carries to every customer: every path `.dockerignore` does not exclude —
 code, comments, config defaults, templates, and root files such as `README.md`,
-`CLAUDE.md`, `CHANGELOG.md` and `changelog.d/` fragments. `docs/`, `dev_docs/`,
-`.claude/`, `infra/`, `tests/` and `.github/` do not ship, so the greps below skip them;
+`CLAUDE.md`, `CHANGELOG.md` and `changelog.d/` fragments, plus the three
+`docs/` paths `.dockerignore` re-includes (`docs/api-reference.md`,
+`docs/curated-marketplace-format.md`, `docs/examples/design-systems/`). The rest
+of `docs/`, and `dev_docs/`, `.claude/`, `infra/`, `tests/` and `.github/`, do
+not ship, so the greps below skip them;
 read their diff instead and flag only a secret or a real customer instance slug
 (it should read `<instance>`).
 
@@ -59,8 +62,8 @@ operator's `CLAUDE.local.md`** (gitignored, never shipped):
 
     # Both greps below scan only ADDED lines (`-U0` plus a plain-BRE `^+` filter), so a
     # PR that removes a token is not flagged for the line it deleted; and only
-    # shipped paths — the pathspec excludes every tracked path .dockerignore
-    # excludes. Keep it literal: an unquoted variable would not word-split
+    # shipped paths — the first pathspec excludes every tracked path
+    # .dockerignore excludes, the second adds back the docs it re-includes. Keep it literal: an unquoted variable would not word-split
     # under zsh.
 
     # 1. Extract the token alternation from CLAUDE.local.md if present.
@@ -72,7 +75,8 @@ operator's `CLAUDE.local.md`** (gitignored, never shipped):
     # 2. Pattern-match the added lines. This agent file, which lists the
     #    regex literal, is already outside the pathspec (.claude/ does not ship).
     if [ -n "$tokens" ]; then
-        git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
+        { git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github'
+          git diff -U0 <base>...HEAD -- docs/api-reference.md docs/curated-marketplace-format.md docs/examples/design-systems; } \
             | grep '^+' | grep -v '^+++' \
             | grep -i -E "$tokens"
     fi
@@ -81,7 +85,8 @@ operator's `CLAUDE.local.md`** (gitignored, never shipped):
     #    operator's list — these are always wrong in a shipped file:
     #    cloud project IDs (`prj-…`, `gcp-…`), internal hostnames
     #    (`*.corp`, `*.internal`), specific SA emails.
-    git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
+    { git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github'
+          git diff -U0 <base>...HEAD -- docs/api-reference.md docs/curated-marketplace-format.md docs/examples/design-systems; } \
         | grep '^+' | grep -v '^+++' \
         | grep -i -E 'prj-[a-z0-9-]+|gcp-[a-z0-9-]+|\.internal[: /]|\.corp[: /]|[a-z0-9._-]+\.iam\.gserviceaccount\.com'
 
@@ -93,8 +98,8 @@ gitignored `CLAUDE.local.md` instead of inlining it here.
 
 ### 3. AI attribution
 
-Two forms are ACCEPTED anywhere (`CLAUDE.md` → *Git commits & pull
-requests*) — the agent tooling appends them and `main` already carries
+Two forms are ACCEPTED anywhere (`CONTRIBUTING.md` →
+[Commits and attribution](../../CONTRIBUTING.md#commits-and-attribution)) — the agent tooling appends them and `main` already carries
 them, so never report them:
 
 - the `Co-Authored-By: Claude …` commit trailer,
@@ -139,7 +144,17 @@ They are aids, not the verdict: read the PR title and body yourself too.
 The footer is fine there; an "AI-generated" claim in the title or prose is
 Missing — main agent must remove it before opening the PR.
 
-### 4. Issue economy
+### 4. PR ticket and issue economy
+
+For an agent-created PR, read the body (or proposed body) against `CONTRIBUTING.md` →
+[PR ticket requirement](../../CONTRIBUTING.md#pr-ticket-requirement).
+Its `## Ticket` section must contain the full Linear ticket link or
+`No ticket — <specific reason for the exception>` in place of the link.
+Missing sections, template instructions, `N/A`, bare "no ticket" or "hotfix"
+labels, and an exception reason located only elsewhere are Missing and
+blocking. A GitHub issue-closing reference alone is insufficient. If no body
+is available, report this check as unverified; do not infer that the agent
+asked the user or invent an exception reason.
 
 Read the PR body. Red flag: filing a follow-up issue for something that is
 either fixable in this PR (≤30 min, ≤1 file) or moot on current `main`. If
@@ -182,18 +197,18 @@ say so if the diff touches none of these surfaces.
 ### 7. Release-cut implication
 
 Invoke `Skill(agnes-release-process)`. The version bump + CHANGELOG rename
-are no longer a feature PR's job — they are cut once a day by
+are no longer a feature PR's job — they are cut on demand by
 `.github/workflows/daily-cut.yml` into a dedicated PR labeled `release-cut`.
 Check: does this diff touch `pyproject.toml`'s `version`, `server.json`'s
 `version`, or rename `## [Unreleased]` to a version heading? If yes AND this
 PR is not itself the `release-cut` PR, that is Missing — the `changelog.d/`
 fragment is enough; drop the version-bump/rename hunks and let the
-daily cut PR pick them up. If the PR IS the `release-cut` PR (or an
+cut PR pick them up. If the PR IS the `release-cut` PR (or an
 explicit emergency/milestone cut a human asked for), Done.
 
 ### 8. No comments in code
 
-`CLAUDE.md` → *No comments in code*. Added or changed lines carry no
+`CONTRIBUTING.md` → *No comments in code*. Added or changed lines carry no
 comments in any language, tests included; the why belongs in the PR body.
 
     git diff -U0 <base>...HEAD -- '*.py' '*.ts' '*.tsx' '*.js' '*.mjs' '*.sh' '*.sql' '*.tf' '*.yml' '*.yaml' '*.toml' '*.css' '*.html' 'Dockerfile*' \
@@ -213,7 +228,7 @@ reworded.
 
 ### 9. Cloud-provider dependency (on-prem parity)
 
-`CLAUDE.md` → *Cloud-agnostic by default — on-prem parity*.
+`CONTRIBUTING.md` → *Cloud-agnostic by default — on-prem parity*.
 
     git diff -U0 <base>...HEAD -- . ':(exclude)connectors' ':(exclude)infra' ':(exclude)tests' ':(exclude)docs' ':(exclude).claude' \
         | grep '^+' | grep -v '^+++' \
@@ -230,7 +245,7 @@ document's Appendix A is a Warning.
 
 ### 10. Configuration values and secrets
 
-`CLAUDE.md` → *New configuration values and secrets*.
+`docs/CONFIGURATION.md` → *Adding a configuration value or secret*.
 
     git diff -U0 <base>...HEAD -- app src services connectors config infra \
         | grep '^+' | grep -v '^+++' \
@@ -278,6 +293,108 @@ config keys, `app/user_docs/`, `CHANGELOG` fragments.
 
 A purely internal identifier is not a domain term; don't flag it.
 
+### 12. C4 architecture model (`docs/c4/`)
+
+Run `python3 scripts/c4.py check` and `python3 scripts/c4.py diff --base <base>`,
+and judge the model from that full delta. Then run
+`python3 scripts/c4.py diff --base <base> --max-chars 30000` and put its output,
+verbatim, at the top of this section: it is the architecture delta of the PR,
+and the consolidator carries it into the review. The cap keeps the report
+within GitHub's 65,536-character review body; a shortened delta keeps every
+count, says how many entries each section left out and names the command that
+prints the full delta.
+If `check` fails, report Missing with its output. Then judge whether the model
+still matches the code — `docs/c4/MODEL.md` lists every component with what it
+does, and `python3 scripts/c4.py show <id>` prints one:
+
+- **Missing:** the diff adds a process, sidecar, compose service or datastore
+  (a `docker-compose*.yml` service, a `services/<name>/` package with its own
+  entry point, a new state directory or store) and `docs/c4/l2/containers.dsl`
+  has no container for it.
+- **Missing:** the diff adds an outside system or outbound destination — a new
+  host, SDK, webhook target or inbound caller, or a row in
+  `docs/on-prem-deployment.md` Appendix A — and
+  `docs/c4/model/external-systems.dsl` has no element for it, or no
+  relationship reaches it.
+- **Missing (advisory):** the diff makes a component call a component,
+  datastore or outside system — a new import of another component's module, a
+  new table family, a new HTTP client, a new job kind it queues — and the
+  resulting model has no relationship from that source to that target,
+  whichever files the diff changed. Name the source and target ids.
+- **Missing (advisory):** a new capability with its own entry point (a
+  connector, a router family, a job family) has no component.
+- **Warning:** a component whose code the diff changes keeps a description or
+  relationship label that the change made untrue.
+- **Done:** the delta matches the change, or the diff touches nothing
+  architectural — say which.
+
+### 13. Test policy
+
+`CONTRIBUTING.md` → *Tests are the exception, not the default*. A missing test is
+never a finding.
+
+    git diff --name-only --diff-filter=A <base>...HEAD -- tests connectors web \
+        | grep -E '^tests/|/tests/|\.test\.tsx?$|\.spec\.ts$'
+    git diff -U0 <base>...HEAD -- tests connectors web \
+        | grep -E '^\+\+\+ b/|^\+' \
+        | grep -nE '^\+[[:space:]]*(async )?def test_|^\+[[:space:]]*(it|test)\(|subprocess.*node|"node"|app/web/(templates|static)|web/src/|perf_counter|monotonic\(|\.read_text\(|patch\("(app|src|cli|connectors)\.'
+
+- **Recommend:** a new test file or function whose PR body names no exception,
+  or one it does not fit; a banned kind (markup/copy/CSS assertion, source-text
+  read, JS under `node`, timing, hardcoded list, existence-only, mock of our
+  own code, one test per field or variant, a docstring narrating the test's
+  history); an unprotected test rewritten for a non-bug change.
+- **Recommend:** more than a handful of new tests for one feature, or a test
+  per line, field or variant; a second test beside an existing one for the
+  same use case.
+- **Done:** no new tests, or each is basic coverage of a new or uncovered
+  feature or fits a named exception.
+
+Not a finding: a missing test, a deleted test, a test updated because its use
+case's expected outcome changed on purpose, a new case in an existing
+contract or parametrized test that fits an exception, a `tests/remote` test for
+a confirmed RC finding, a detector test for `scripts/verify_syncmap.py`.
+
+### 14. UX principles
+
+Applies only when the diff touches `web/**` or `app/web/**`. Read
+`.claude/rules/ux-principles.md`, then the entry in `docs/ux-principles/` for
+each principle the diff's UI touches.
+
+- **Missing (blocking):** an added or changed list, picker or other surface
+  violates an accepted principle and its entry's Enforcement names a test or
+  guard for that surface.
+- **Warning (advisory):** it violates an accepted principle on a surface the
+  entry marks `review only`.
+- **Suggestion (advisory, never required):** the diff fixes a UX problem on one
+  page that would plausibly recur on others, the way a quick filter was added
+  to one picker, and no principle covers it. Suggest `Skill(agnes-ux-principles)`.
+- **Done:** the diff honours every accepted principle it touches, or touches no UI.
+
+### 15. New features ship behind a rollout switch (BLOCKING)
+
+`CONTRIBUTING.md` → *New features ship behind a rollout switch*. A feature is
+something a user, admin or agent can newly see or use, or a changed behaviour
+of an existing capability; bug and security fixes, copy, refactors, tooling,
+tests, docs and behaviour-neutral performance changes are not, nor is an
+additive low-risk improvement to an existing capability (adds a field, link or
+clearer message, removes or changes nothing callers rely on) whose PR
+description says why it needs no switch. Otherwise, when in doubt it is a
+feature.
+
+    git diff -U0 <base>...HEAD -- app src cli connectors services web/pages web/src/routes \
+        | grep '^+' | grep -v '^+++' \
+        | grep -nE '@router\.(get|post|put|patch|delete)\(|@app\.(get|post|put|patch|delete)\(|@mcp\.tool|FOUNDATION_TOOL_NAMES|@app\.command|typer\.Typer\(|"spa": true|Switch\(|switch_value\('
+
+Report as Missing, severity BLOCKING, when the diff adds a route, page record,
+CLI command, MCP tool, agent behaviour, integration or user-visible job and
+adds no `Switch` and references no existing one through `switch_value(...)` on
+that path. Also Missing: a new `Switch` with `purpose="rollout"` that has no
+`issue` or no `introduced`, is `default=True` without `default_on_since`, or
+gates only the UI while the API, CLI or MCP path stays reachable. Done when the
+diff is not a feature (say which not-a-feature kind; for the additive
+exemption, quote the PR description's reason) or the path is gated.
+
 ## Output format
 
 Markdown, one section per check, three-line max per finding:
@@ -295,4 +412,4 @@ End with a one-line verdict: `OVERALL: ready / needs fixes`.
 - Do not edit files.
 - Do not run tests.
 - Do not call `gh pr merge` or push branches.
-- Do not invent rules that are not in `CLAUDE.md` or the `agnes-release-process` skill.
+- Do not invent rules that are not in `CLAUDE.md`, `CONTRIBUTING.md` or the `agnes-release-process` skill.

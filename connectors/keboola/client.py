@@ -22,9 +22,17 @@ import pyarrow as pa
 import requests
 from kbcstorage.client import Client
 
-from connectors.keboola.storage_api import _coerce_rows_count, check_empty_sliced_manifest
+from connectors.keboola.storage_api import (
+    _coerce_rows_count,
+    check_empty_sliced_manifest,
+    native_definition_enabled,
+    storage_path_segment,
+    validate_storage_id,
+)
 
 from dataclasses import dataclass, field
+
+from connectors.keboola.exact_decimals import DECIMAL_KBC_TYPES, decimal_target
 
 
 @dataclass
@@ -76,6 +84,33 @@ KEBOOLA_TO_PYARROW_TYPES = {
     "TIMESTAMP_NTZ": pa.timestamp("us"),
     "TIMESTAMP_TZ": pa.timestamp("us", tz="UTC"),
 }
+
+
+def _typed_column_metadata(table_detail: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
+    definition = table_detail.get("definition")
+    if not (isinstance(definition, dict) and definition) and table_detail.get("isAlias"):
+        definition = (table_detail.get("sourceTable") or {}).get("definition")
+    if not isinstance(definition, dict):
+        return {}
+    column_metadata: Dict[str, List[Dict[str, Any]]] = {}
+    for column in definition.get("columns") or []:
+        if not isinstance(column, dict) or not column.get("name"):
+            continue
+        column_definition = column.get("definition")
+        if not isinstance(column_definition, dict):
+            column_definition = {}
+        entries = []
+        if column.get("basetype"):
+            entries.append({"provider": "storage", "key": "KBC.datatype.basetype", "value": column["basetype"]})
+        if column_definition.get("type"):
+            entries.append({"provider": "storage", "key": "KBC.datatype.type", "value": column_definition["type"]})
+        if column_definition.get("length") is not None:
+            entries.append({"provider": "storage", "key": "KBC.datatype.length", "value": column_definition["length"]})
+        column_metadata[column["name"]] = entries
+    return column_metadata
+
+
+_METADATA_FILE_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
 
 
 class KeboolaClient:
@@ -137,9 +172,16 @@ class KeboolaClient:
         """
         if self.metadata_cache_path.exists():
             try:
-                with open(self.metadata_cache_path, "r") as f:
-                    self.metadata_cache = json.load(f)
-                logger.info(f"Metadata cache loaded: {len(self.metadata_cache)} tables")
+                stat = self.metadata_cache_path.stat()
+                key = (str(self.metadata_cache_path), stat.st_mtime_ns, stat.st_size)
+                cached = _METADATA_FILE_CACHE.get(key)
+                if cached is None:
+                    with open(self.metadata_cache_path, "r") as f:
+                        cached = json.load(f)
+                    _METADATA_FILE_CACHE.clear()
+                    _METADATA_FILE_CACHE[key] = cached
+                    logger.info(f"Metadata cache loaded: {len(cached)} tables")
+                self.metadata_cache = dict(cached)
             except Exception as e:
                 logger.warning(f"Error loading metadata cache: {e}")
                 self.metadata_cache = {}
@@ -180,13 +222,15 @@ class KeboolaClient:
         Raises:
             Exception: If unable to get metadata from API
         """
+        native_definition = native_definition_enabled()
+
         # Check cache
         if use_cache and table_id in self.metadata_cache:
             cached = self.metadata_cache[table_id]
             cached_time = datetime.fromisoformat(cached.get("_cached_at", "2000-01-01"))
             cache_age = datetime.now() - cached_time
 
-            if cache_age < timedelta(hours=cache_ttl_hours):
+            if cache_age < timedelta(hours=cache_ttl_hours) and cached.get("native_definition") == native_definition:
                 logger.debug(f"Using metadata cache for {table_id}")
                 return cached
 
@@ -195,14 +239,15 @@ class KeboolaClient:
 
         try:
             # Keboola API call
-            table_detail = self.client.tables.detail(table_id)
+            table_detail = self.client.tables.detail(validate_storage_id(table_id))
 
-            # Get column metadata - for alias tables it's in sourceTable.columnMetadata
-            column_metadata = table_detail.get("columnMetadata", {})
-            if not column_metadata and table_detail.get("isAlias"):
-                # For alias tables, get metadata from source table
-                source_table = table_detail.get("sourceTable", {})
-                column_metadata = source_table.get("columnMetadata", {})
+            if native_definition and table_detail.get("isTyped"):
+                column_metadata = _typed_column_metadata(table_detail)
+            else:
+                column_metadata = table_detail.get("columnMetadata", {})
+                if not column_metadata and table_detail.get("isAlias"):
+                    source_table = table_detail.get("sourceTable", {})
+                    column_metadata = source_table.get("columnMetadata", {})
 
             # Extract relevant metadata
             metadata = {
@@ -211,6 +256,8 @@ class KeboolaClient:
                 "bucket": table_detail.get("bucket", {}).get("id"),
                 "columns": table_detail.get("columns", []),
                 "column_metadata": column_metadata,
+                "is_typed": bool(table_detail.get("isTyped")),
+                "native_definition": native_definition,
                 "primary_key": table_detail.get("primaryKey", []),
                 "row_count": table_detail.get("rowsCount", 0),
                 "data_size_bytes": table_detail.get("dataSizeBytes", 0),
@@ -240,7 +287,7 @@ class KeboolaClient:
         `_coerce_rows_count` classify it.
         """
         try:
-            return _coerce_rows_count(self.client.tables.detail(table_id).get("rowsCount"))
+            return _coerce_rows_count(self.client.tables.detail(validate_storage_id(table_id)).get("rowsCount"))
         except Exception as e:
             logger.warning(f"Could not read rowsCount for {table_id}: {e}")
             return None
@@ -258,14 +305,17 @@ class KeboolaClient:
         Returns:
             Keboola type (STRING, INTEGER, DATE, etc.)
         """
-        # Provider priority: user > ai-metadata-enrichment > snowflake-transformation > storage
+        return self._resolve_keboola_column(col_meta_list)[0]
+
+    def _resolve_keboola_column(self, col_meta_list: Any) -> tuple[str, Optional[str]]:
         PROVIDER_PRIORITY = ["user", "ai-metadata-enrichment", "keboola.snowflake-transformation", "storage"]
 
-        kbc_type = "STRING"  # default
+        kbc_type = "STRING"
+        length: Optional[str] = None
 
         if isinstance(col_meta_list, list):
-            # Group basetype by provider
             basetype_by_provider = {}
+            length_by_provider: Dict[str, Optional[str]] = {}
             for meta_entry in col_meta_list:
                 provider = meta_entry.get("provider", "")
                 key = meta_entry.get("key", "")
@@ -275,20 +325,21 @@ class KeboolaClient:
                     basetype_by_provider[provider] = value.upper()
                 elif key == "KBC.datatype.type" and provider not in basetype_by_provider:
                     basetype_by_provider[provider] = value.upper()
+                elif key == "KBC.datatype.length":
+                    length_by_provider[provider] = None if value is None else str(value)
 
-            # Apply cascade: first matching provider wins
             for provider in PROVIDER_PRIORITY:
                 if provider in basetype_by_provider:
                     kbc_type = basetype_by_provider[provider]
+                    length = length_by_provider.get(provider)
                     break
 
         elif isinstance(col_meta_list, dict):
-            # Fallback for old format (dict with direct type key)
             kbc_type = col_meta_list.get("type", "STRING")
 
-        return kbc_type
+        return kbc_type, length
 
-    def get_pandas_dtypes(self, table_id: str) -> Dict[str, str]:
+    def get_pandas_dtypes(self, table_id: str, *, pyarrow_schema: Optional[pa.Schema] = None) -> Dict[str, str]:
         """
         Get column to pandas dtype mapping for given table.
 
@@ -312,6 +363,11 @@ class KeboolaClient:
             # Convert to pandas dtype
             pandas_type = KEBOOLA_TO_PANDAS_TYPES.get(kbc_type, "object")
             dtypes[col_name] = pandas_type
+
+        if pyarrow_schema is not None:
+            for schema_field in pyarrow_schema:
+                if pa.types.is_decimal(schema_field.type) and schema_field.name in dtypes:
+                    dtypes[schema_field.name] = "object"
 
         # If metadata not available, default to object for all columns
         if not dtypes:
@@ -347,7 +403,7 @@ class KeboolaClient:
 
         return date_columns
 
-    def get_pyarrow_schema(self, table_id: str) -> Optional[pa.Schema]:
+    def get_pyarrow_schema(self, table_id: str, *, exact: bool = True) -> Optional[pa.Schema]:
         """
         Get PyArrow schema for given table from Keboola metadata.
 
@@ -369,15 +425,46 @@ class KeboolaClient:
             return None
 
         fields = []
+        lossy: List[str] = []
         for col_name, col_meta_list in column_metadata.items():
-            # Resolve Keboola type using provider cascade
-            kbc_type = self._resolve_keboola_type(col_meta_list)
+            kbc_type, length = self._resolve_keboola_column(col_meta_list)
 
-            # Convert to PyArrow type
             pa_type = KEBOOLA_TO_PYARROW_TYPES.get(kbc_type, pa.string())
+            if exact and kbc_type in DECIMAL_KBC_TYPES:
+                decimal_type, reason = decimal_target(kbc_type, length)
+                if decimal_type is not None:
+                    pa_type = decimal_type
+                else:
+                    lossy.append(f"{col_name} ({kbc_type}: {reason})")
             fields.append(pa.field(col_name, pa_type))
 
+        if lossy:
+            logger.warning(
+                "Keboola table %s: %d numeric column(s) keep their non-exact mapping: %s",
+                table_id,
+                len(lossy),
+                "; ".join(lossy),
+            )
+
         return pa.schema(fields)
+
+    def numeric_columns(self, table_id: str) -> List[str]:
+        column_metadata = self.get_table_metadata(table_id).get("column_metadata", {})
+        columns = []
+        for col_name, col_meta_list in column_metadata.items():
+            kbc_type = self._resolve_keboola_column(col_meta_list)[0]
+            if kbc_type in DECIMAL_KBC_TYPES and pa.types.is_floating(KEBOOLA_TO_PYARROW_TYPES.get(kbc_type, pa.string())):
+                columns.append(col_name)
+        return columns
+
+    def exact_decimal_columns(self, table_id: str) -> List[str]:
+        column_metadata = self.get_table_metadata(table_id).get("column_metadata", {})
+        columns = []
+        for col_name, col_meta_list in column_metadata.items():
+            kbc_type, length = self._resolve_keboola_column(col_meta_list)
+            if kbc_type in DECIMAL_KBC_TYPES and decimal_target(kbc_type, length)[0] is not None:
+                columns.append(col_name)
+        return columns
 
     def _convert_to_unix_timestamp(self, timestamp_str: str) -> str:
         """
@@ -477,7 +564,7 @@ class KeboolaClient:
             try:
                 # API: export_to_file(table_id, path_name, limit, file_format, changed_since, changed_until, columns, ...)
                 self.client.tables.export_to_file(
-                    table_id=table_id,
+                    table_id=validate_storage_id(table_id),
                     path_name=str(temp_dir),
                     changed_since=changed_since,  # For incremental sync
                     changed_until=changed_until,  # For chunked initial load
@@ -577,7 +664,7 @@ class KeboolaClient:
 
         try:
             # 1. Start async export job
-            export_url = f"{self.url}/v2/storage/tables/{table_id}/export-async"
+            export_url = f"{self.url}/v2/storage/tables/{storage_path_segment(table_id)}/export-async"
             logger.debug(f"Starting async export: {export_url}")
 
             response = requests.post(export_url, headers=headers, data=payload)
@@ -592,7 +679,7 @@ class KeboolaClient:
             logger.debug(f"Export job started: {job_id}")
 
             # 2. Poll for job completion
-            job_url = f"{self.url}/v2/storage/jobs/{job_id}"
+            job_url = f"{self.url}/v2/storage/jobs/{storage_path_segment(str(job_id))}"
             max_wait = 600  # 10 minutes
             poll_interval = 2  # seconds
             elapsed = 0
@@ -625,17 +712,17 @@ class KeboolaClient:
             file_id = file_info.get("id")
 
             if not file_id:
-                raise ValueError(f"No file ID in job results: {job_status}")
+                raise ValueError(f"No file ID in results of Storage API job {job_id}")
 
             # Get file download URL with federation token for GCS credentials
-            file_url = f"{self.url}/v2/storage/files/{file_id}?federationToken=1"
+            file_url = f"{self.url}/v2/storage/files/{storage_path_segment(str(file_id))}?federationToken=1"
             file_response = requests.get(file_url, headers=headers)
             file_response.raise_for_status()
             file_data = file_response.json()
 
             download_url = file_data.get("url")
             if not download_url:
-                raise ValueError(f"No download URL in file data: {file_data}")
+                raise ValueError(f"No download URL for Storage API file {file_id}")
 
             # Extract GCS credentials if available (for sliced files)
             gcs_credentials = file_data.get("gcsCredentials", {})
@@ -743,7 +830,7 @@ class KeboolaClient:
                             outfile.write(b"\n")
             else:
                 # Single file download
-                logger.debug(f"Downloading from: {download_url}")
+                logger.debug(f"Downloading Storage API file {file_id}")
                 download_response = requests.get(download_url, stream=True)
                 download_response.raise_for_status()
 
@@ -811,7 +898,7 @@ class KeboolaClient:
             for bucket in self.client.buckets.list():
                 bucket_id = bucket["id"]
                 try:
-                    bucket_tables = self.client.buckets.list_tables(bucket_id, include="columns")
+                    bucket_tables = self.client.buckets.list_tables(validate_storage_id(bucket_id), include="columns")
                     for t in bucket_tables:
                         t.setdefault("bucket", bucket)
                     raw_tables.extend(bucket_tables)

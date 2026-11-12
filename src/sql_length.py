@@ -32,3 +32,17 @@ def check_sql_length(sql: str | None) -> None:
     size = len(sql.encode("utf-8", "surrogatepass"))
     if size > limit:
         raise SqlTooLongError(size, limit)
+
+
+DEFAULT_MAX_INSPECTED_SQL_BYTES = 262_144
+
+
+def max_inspected_sql_bytes() -> int:
+    from app.instance_config import get_value
+
+    raw = get_value("query", "max_inspected_sql_bytes", default=DEFAULT_MAX_INSPECTED_SQL_BYTES)
+    try:
+        limit = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_INSPECTED_SQL_BYTES
+    return limit if limit > 0 else DEFAULT_MAX_INSPECTED_SQL_BYTES

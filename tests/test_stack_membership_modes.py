@@ -148,8 +148,9 @@ class TestAutoMembershipMode:
         assert by_id["pkg_sub"].materialized is True
 
     def test_browse_marks_everything_in_stack(self, seeded):
-        entries = StackResolver(seeded).browse("u1", ResourceType.DATA_PACKAGE)
-        assert all(e.in_stack for e in entries)
+        by_id = {e.id: e for e in StackResolver(seeded).browse("u1", ResourceType.DATA_PACKAGE)}
+        assert set(by_id) == {"pkg_req", "pkg_avail", "pkg_sub"}
+        assert all(e.in_stack for e in by_id.values())
 
     def test_browse_admin_counts_available_grants_as_in_stack(self, seeded):
         """The other half of the fork: auto-membership additionally counts the

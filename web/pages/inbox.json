@@ -1,0 +1,20 @@
+{
+  "path": "/inbox",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Inbox",
+    "chrome": "app",
+    "admin": false,
+    "private": true,
+    "full_width": true,
+    "app_screen": true,
+    "sheet": true,
+    "stylesheets": [
+      "css/filter_toolbar.css"
+    ]
+  },
+  "gate": {}
+}

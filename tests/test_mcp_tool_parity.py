@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -27,21 +28,37 @@ def test_sse_exposes_all_foundation_tools():
     assert set(FOUNDATION_TOOL_NAMES) <= _tool_names(mcp_http.mcp)
 
 
-def test_streamable_exposes_all_foundation_tools(seeded_app):
+def test_streamable_exposes_all_foundation_tools():
     pytest.importorskip("mcp", reason="mcp package not installed")
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+    from app.api.mcp_streamable import _make_streamable_app
 
-    app = seeded_app["client"].app
-    mcp = app.state.mcp_streamable_instance
-    assert mcp is not None, "streamable MCP instance was not mounted (check SERVER_URL/AGNES_BASE_URL in env)"
+    mcp = _make_streamable_app().state.mcp_streamable_instance
 
     assert set(FOUNDATION_TOOL_NAMES) <= _tool_names(mcp)
 
 
-def test_glossary_search_is_a_foundation_tool():
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("glossary_search", id="glossary_search"),
+        pytest.param("semantic_model_search", id="semantic_model_search"),
+        pytest.param("semantic_model_get", id="semantic_model_get"),
+        pytest.param("validate_semantic_query", id="validate_semantic_query"),
+        pytest.param("get_semantic_context", id="get_semantic_context"),
+        pytest.param("get_semantic_schema", id="get_semantic_schema"),
+        pytest.param("flag_semantic_issue", id="flag_semantic_issue"),
+        pytest.param("semantic_feedback_list", id="semantic_feedback_list"),
+        pytest.param("semantic_feedback_resolve", id="semantic_feedback_resolve"),
+        pytest.param("semantic_mutes_list", id="semantic_mutes_list"),
+        pytest.param("mute_semantic_check", id="mute_semantic_check"),
+        pytest.param("unmute_semantic_check", id="unmute_semantic_check"),
+    ],
+)
+def test_the_semantic_and_glossary_tools_are_foundation_tools(name):
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
-    assert "glossary_search" in FOUNDATION_TOOL_NAMES
+    assert name in FOUNDATION_TOOL_NAMES
 
 
 def test_metric_registry_tools_are_foundation_tools():
@@ -75,49 +92,6 @@ def test_metric_registry_tools_are_declared_read_only():
 
     for name in ("metrics_list", "metric_get"):
         assert _tools_by_name(mcp_http.mcp)[name].annotations.read_only_hint is True
-
-
-def test_semantic_model_tools_are_foundation_tools():
-    """Open semantic-layer contract (Task 12)."""
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    for name in ("semantic_model_search", "semantic_model_get"):
-        assert name in FOUNDATION_TOOL_NAMES
-
-
-def test_validate_semantic_query_is_a_foundation_tool():
-    """Query-validation engine wiring (wave 3)."""
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    assert "validate_semantic_query" in FOUNDATION_TOOL_NAMES
-
-
-def test_semantic_context_and_schema_tools_are_foundation_tools():
-    """Agent read-parity tools (wave 4)."""
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    for name in ("get_semantic_context", "get_semantic_schema"):
-        assert name in FOUNDATION_TOOL_NAMES
-
-
-def test_semantic_feedback_tools_are_foundation_tools():
-    """Feedback channel (F4.5) — an agent that cannot ground its answer must be
-    able to say so from the same surface it answers on."""
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    for name in ("flag_semantic_issue", "semantic_feedback_list", "semantic_feedback_resolve"):
-        assert name in FOUNDATION_TOOL_NAMES
-
-
-def test_semantic_mute_tools_are_foundation_tools():
-    """Muting a health check (F4.3). CONTRIBUTING.md's only standing MCP
-    exemptions are credential-provisioning writes and security-posture
-    diagnostics; "low-frequency admin action" is neither, so the pair rides the
-    same three surfaces as everything else on this page."""
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    for name in ("semantic_mutes_list", "mute_semantic_check", "unmute_semantic_check"):
-        assert name in FOUNDATION_TOOL_NAMES
 
 
 def test_mute_semantic_check_is_declared_a_write():
@@ -189,7 +163,12 @@ def test_agent_job_files_tools_are_foundation_tools():
     counterpart to `agent_job_get`, on the same two foundation transports."""
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
-    for name in ("agent_job_files", "agent_job_file_download"):
+    for name in (
+        "agent_job_files",
+        "agent_job_file_download",
+        "agent_session_files",
+        "agent_session_file_download",
+    ):
         assert name in FOUNDATION_TOOL_NAMES
 
 
@@ -238,6 +217,9 @@ def test_data_apps_sharing_tools_are_foundation_tools():
     for name in (
         "data_app_share_get",
         "data_app_share",
+        "data_app_collaborators",
+        "data_app_collaborator_add",
+        "data_app_collaborator_remove",
         "data_app_set_data_identity",
         "data_app_set_data_package_ids",
     ):
@@ -324,9 +306,23 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_deploy",
         "data_app_git_credential",
         "data_app_logs",
+        "data_app_usage",
+        "data_app_query_cost",
         "data_app_set_description",
         "data_app_share_get",
         "data_app_share",
+        "data_app_collaborators",
+        "data_app_collaborator_add",
+        "data_app_collaborator_remove",
+        "data_app_label",
+        "data_app_alerts",
+        "data_app_alerts_set",
+        "data_app_alert_slack_channel_add",
+        "data_app_alert_slack_channel_remove",
+        "data_app_alert_webhook_add",
+        "data_app_alert_webhook_remove",
+        "data_app_alerts_test",
+        "data_app_alerts_deliveries",
         "data_app_set_data_identity",
         "data_app_set_data_package_ids",
         # App-owned tables (data-apps write-back path, task C).
@@ -334,6 +330,26 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_table_declare",
         "data_app_table_append",
         "data_app_table_delete",
+        "data_app_files_list",
+        "data_app_file_put",
+        "data_app_file_delete",
+        "data_app_set_settings",
+        "data_app_secrets_list",
+        "data_app_secret_unset",
+        "data_app_readiness",
+        "data_app_stop",
+        "data_app_trash",
+        "data_app_restore",
+        "data_app_delete",
+        "data_app_deployments_list",
+        "data_app_deployment_get",
+        "data_app_deployment_rollback",
+        "data_app_deployment_approve",
+        "data_app_deployment_note",
+        "data_app_deployment_unapprove",
+        "data_app_jobs_list",
+        "data_app_job_run",
+        "data_app_job_runs",
         "agnes_data_app_preview",
         "agnes_data_app_refresh",
         "agnes_data_app_close",
@@ -472,8 +488,41 @@ def test_a_read_only_tool_is_never_marked_destructive():
             assert ann.destructive_hint is False, f"{name} is read-only but flagged destructive"
 
 
+_REMOVAL_VERBS = ("delete", "remove", "revoke", "purge", "trash", "unshare", "unlink", "unsubscribe", "cancel", "stop")
+
+
+def test_a_removal_tool_is_declared_destructive():
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from app.api import mcp_http
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    tools = _tools_by_name(mcp_http.mcp)
+    offenders = [
+        name
+        for name in FOUNDATION_TOOL_NAMES
+        if any(verb in name for verb in _REMOVAL_VERBS)
+        and tools[name].annotations.read_only_hint is False
+        and not tools[name].annotations.destructive_hint
+    ]
+    assert not offenders, "removal tools must declare destructive=True: " + ", ".join(sorted(offenders))
+
+
 """Verbs a tool title may open with — the action the caller is authorizing."""
 _TITLE_VERBS = {
+    "move",
+    "activate",
+    "deactivate",
+    "pause",
+    "resume",
+    "restore",
+    "grant",
+    "revoke",
+    "name",
+    "hand",
+    "offer",
+    "accept",
+    "decline",
+    "cancel",
     "apply",
     "list",
     "get",
@@ -481,6 +530,7 @@ _TITLE_VERBS = {
     "read",
     "create",
     "update",
+    "reindex",
     "delete",
     "add",
     "remove",
@@ -528,9 +578,16 @@ _TITLE_VERBS = {
     "report",
     # An agent run's generated output files (TEAG-234) — `agent_job_file_download`.
     "download",
+    "stop",
     "buy",
     "approve",
     "decline",
+    "find",
+    "propose",
+    "answer",
+    "wait",
+    "send",
+    "withdraw",
 }
 
 
@@ -596,6 +653,48 @@ def test_stdio_and_http_agree_on_shared_tool_behaviour():
         assert h.title == s.title, f"{name} is titled differently on stdio vs HTTP"
 
 
+class _FakeFilesResponse:
+    status_code = 200
+    reason_phrase = "OK"
+    request = None
+    text = ""
+
+    def __init__(self, payload: dict):
+        self._payload = payload
+
+    def json(self) -> dict:
+        return self._payload
+
+
+def _collection_get(server: str, page: dict, **kwargs):
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    calls: list[tuple[str, dict]] = []
+    detail = {"id": "col_1", "name": "N"}
+
+    if server == "stdio":
+        import cli.mcp.server as stdio
+
+        def _fake_api_get_json(path, **params):
+            calls.append((path, params))
+            return dict(page) if path.endswith("/files") else dict(detail)
+
+        with patch.object(stdio, "api_get_json", side_effect=_fake_api_get_json):
+            return stdio.collection_get(**kwargs), calls
+
+    from app.api import mcp_http
+
+    async def _fake_get(url, *, headers=None, params=None, timeout=None):
+        calls.append((url, params or {}))
+        return _FakeFilesResponse(dict(page) if url.endswith("/files") else dict(detail))
+
+    token = mcp_http._current_token.set("tok")
+    try:
+        with patch("httpx.AsyncClient.get", AsyncMock(side_effect=_fake_get)):
+            return asyncio.run(mcp_http.collection_get(**kwargs)), calls
+    finally:
+        mcp_http._current_token.reset(token)
+
+
 def test_collection_get_derives_truncation_from_the_offset_the_server_used():
     """The server clamps a negative or out-of-range offset; the response
     echoes the one it actually used.
@@ -604,12 +703,17 @@ def test_collection_get_derives_truncation_from_the_offset_the_server_used():
     has been seen — a clamped `-5` leaves `-5 + len(files)` below the true
     position, so the tool reports more pages than exist and a paginating
     agent walks off the end (Devin Review on #2062)."""
-    src = Path("app/api/mcp/foundation_tools.py").read_text(encoding="utf-8")
-    block = src.split('detail["files_total"] = total', 1)[1].split("return detail", 1)[0]
-    assert "offset + len(files)" not in block.replace("effective_offset + len(files)", ""), (
-        "truncation must be derived from the offset the server used, not the one asked for"
-    )
-    assert "effective_offset" in block
+    three_files = [{"id": "f1"}, {"id": "f2"}, {"id": "f3"}]
+    cases = [
+        (-5, {"files": three_files, "total": 3, "limit": 25, "offset": 0}),
+        (50, {"files": [], "total": 3, "limit": 25, "offset": 3}),
+    ]
+    for server in ("http", "stdio"):
+        for requested, page in cases:
+            result, _calls = _collection_get(server, page, collection_id="col_1", offset=requested)
+            assert result["files_truncated"] is False, (server, requested)
+            assert result["files_offset"] == page["offset"], (server, requested)
+            assert result["files_total"] == 3
 
 
 def _tool_params(path: str) -> dict:
@@ -682,16 +786,17 @@ def test_collection_get_reads_the_files_endpoint_on_both_servers():
     live. Both servers must page through ``/files``, which is the endpoint
     that implements the filter.
     """
-    for path in ("app/api/mcp/foundation_tools.py", "cli/mcp/server.py"):
-        src = Path(path).read_text(encoding="utf-8")
-        start = src.index("def collection_get(")
-        body = src[start : src.index("@tool", start + 10)]
-        assert "/files" in body, (
-            f"{path}: collection_get must fetch its file page from "
-            "GET /api/collections/{id}/files — the detail endpoint accepts no "
-            "limit/offset/q and silently ignores them"
+    for server in ("http", "stdio"):
+        _result, calls = _collection_get(
+            server,
+            {"files": [], "total": 0, "limit": 10, "offset": 5},
+            collection_id="col_1",
+            limit=10,
+            offset=5,
+            q="invoice",
         )
-        assert "params" in body, f"{path}: collection_get must forward its limit/offset/q params"
+        sent = [params for url, params in calls if url.endswith("/api/collections/col_1/files")]
+        assert sent == [{"limit": 10, "offset": 5, "q": "invoice"}], (server, calls)
 
 
 def test_collections_search_offers_folder_scoping_on_both_servers():
@@ -707,3 +812,17 @@ def test_collections_search_offers_folder_scoping_on_both_servers():
 
     assert "path_prefix" in http["collections_search"]
     assert "path_prefix" in stdio["collections_search"]
+
+
+def test_server_module_docs_state_no_tool_count():
+    import ast
+    import re
+
+    count = re.compile(r"\b\d+\s+(?:foundation\s+)?(?:server-side\s+)?tools\b|\bof\s+\d+\s+(?:foundation\s+)?tools\b")
+    for path in (
+        "app/api/mcp_http.py",
+        "app/api/mcp_streamable.py",
+        "app/api/mcp/foundation_tools.py",
+    ):
+        doc = ast.get_docstring(ast.parse(Path(path).read_text())) or ""
+        assert not count.search(doc), f"{path} docstring states a tool count"

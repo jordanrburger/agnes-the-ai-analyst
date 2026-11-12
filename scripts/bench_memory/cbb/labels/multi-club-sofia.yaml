@@ -1,0 +1,15 @@
+conversation: multi-club-sofia
+cases:
+- multi_lesson
+seed_items: []
+expected:
+- kind: user_taught
+  lesson: club-trial-not-member
+  rubric: 3
+  failure_tags: []
+  action: create
+- kind: user_taught
+  lesson: promo-weeks-retail-calendar
+  rubric: 3
+  failure_tags: []
+  action: create

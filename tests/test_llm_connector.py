@@ -1,16 +1,17 @@
 """
-Tests for LLM connector module and Corporate Memory collector integration.
+Tests for LLM connector module.
 
 Covers:
 - Factory (create_extractor) with various configs
 - AnthropicExtractor (mock anthropic SDK)
 - OpenAICompatExtractor (mock openai SDK) with fallback strategies
 - Security (no secrets in logs)
-- Corporate Memory collector using the LLM connector
 """
 
 import json
 import logging
+import threading
+from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
@@ -22,6 +23,8 @@ from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
     LLMFormatError,
+    LLMModelNotFoundError,
+    LLMQuotaExhaustedError,
     LLMRateLimitError,
     LLMRefusalError,
     LLMTimeoutError,
@@ -70,12 +73,16 @@ def _openai_response(content: str | None, finish_reason: str = "stop"):
 class TestCreateExtractor:
     """Tests for connectors.llm.factory.create_extractor."""
 
+    @pytest.mark.parametrize(
+        "config",
+        [
+            pytest.param({"provider": "anthropic", "api_key": "sk-ant-test123"}, id="provider-anthropic"),
+            pytest.param({"anthropic_api_key": "sk-ant-legacy"}, id="legacy-anthropic-api-key"),
+        ],
+    )
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
-    def test_anthropic_config(self, mock_client_cls):
-        """Anthropic provider config returns AnthropicExtractor."""
-        config = {"provider": "anthropic", "api_key": "sk-ant-test123"}
-        ext = create_extractor(config)
-        assert isinstance(ext, AnthropicExtractor)
+    def test_anthropic_config(self, mock_client_cls, config):
+        assert isinstance(create_extractor(config), AnthropicExtractor)
 
     @patch("connectors.llm.openai_compat.openai.OpenAI")
     def test_openai_compat_config(self, mock_client_cls, monkeypatch):
@@ -91,13 +98,6 @@ class TestCreateExtractor:
         }
         ext = create_extractor(config)
         assert isinstance(ext, OpenAICompatExtractor)
-
-    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
-    def test_legacy_config(self, mock_client_cls):
-        """Legacy config with anthropic_api_key returns AnthropicExtractor."""
-        config = {"anthropic_api_key": "sk-ant-legacy"}
-        ext = create_extractor(config)
-        assert isinstance(ext, AnthropicExtractor)
 
     def test_empty_config_raises(self):
         """Empty config dict raises ValueError."""
@@ -141,11 +141,11 @@ class TestCreateExtractor:
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_default_model(self, mock_client_cls):
-        """Default model is claude-haiku-4-5-20251001."""
+        """Default model is claude-haiku-5-5."""
         config = {"provider": "anthropic", "api_key": "sk-ant-test"}
         ext = create_extractor(config)
         assert ext._model == DEFAULT_MODEL
-        assert ext._model == "claude-haiku-4-5-20251001"
+        assert ext._model == "claude-haiku-5-5"
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_custom_model(self, mock_client_cls):
@@ -229,6 +229,28 @@ class TestStrictJsonSchema:
         _strict_json_schema(schema)
         assert "additionalProperties" not in schema
 
+    def test_drops_the_constraints_anthropic_rejects_and_keeps_property_names(self):
+        from connectors.llm.anthropic_provider import _strict_json_schema
+        from src.corporate_memory.check_drafting import DRAFT_SCHEMA
+
+        out = _strict_json_schema(DRAFT_SCHEMA)
+        assert "maxItems" not in out["properties"]["checks"]
+        assert (
+            out["properties"]["checks"]["items"]["required"]
+            == DRAFT_SCHEMA["properties"]["checks"]["items"]["required"]
+        )
+        named = _strict_json_schema(
+            {
+                "type": "object",
+                "properties": {"maximum": {"type": "integer", "minimum": 1}, "tags": {"type": "array", "minItems": 1}},
+            }
+        )
+        assert named["properties"]["maximum"] == {"type": "integer"}
+        assert named["properties"]["tags"]["minItems"] == 1
+        literal = {"maximum": 5, "type": "object", "properties": {}}
+        kept = _strict_json_schema({"type": "object", "properties": {}, "const": literal, "enum": [literal]})
+        assert kept["const"] == literal and kept["enum"] == [literal]
+
     def test_non_object_schemas_untouched(self):
         from connectors.llm.anthropic_provider import _strict_json_schema
 
@@ -260,6 +282,40 @@ class TestAnthropicExtractor:
 
         assert result == payload
         mock_client.messages.create.assert_called_once()
+
+    @pytest.mark.parametrize("timeout_s", [None, 30.0], ids=["direct", "deadline-helper-thread"])
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_overlapping_calls_keep_their_own_usage(self, mock_client_cls, timeout_s):
+        first_sent, second_done = threading.Event(), threading.Event()
+
+        def create(**kwargs):
+            tokens = 10 if kwargs["messages"][0]["content"] == "first" else 30
+            if tokens == 10:
+                first_sent.set()
+                second_done.wait(5)
+            response = _anthropic_response(json.dumps({"items": []}))
+            response.usage = SimpleNamespace(input_tokens=tokens, output_tokens=1)
+            return response
+
+        client = mock_client_cls.return_value
+        client.with_options.return_value = client
+        client.messages.create.side_effect = create
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        seen = {}
+
+        def run(prompt):
+            ext.extract_json(
+                prompt=prompt, max_tokens=64, json_schema=self.SCHEMA, schema_name="test_schema", timeout_s=timeout_s
+            )
+            seen[prompt] = ext.last_usage["input_tokens"]
+
+        first = threading.Thread(target=run, args=("first",))
+        first.start()
+        first_sent.wait(5)
+        run("second")
+        second_done.set()
+        first.join(5)
+        assert seen == {"first": 10, "second": 30}
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_auth_error_raises_immediately(self, mock_client_cls):
@@ -341,7 +397,7 @@ class TestAnthropicExtractor:
         mock_sleep.assert_called_once_with(2)  # INITIAL_BACKOFF_SECONDS
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
-    def test_truncation_retries_with_doubled_budget(self, mock_client_cls):
+    def test_truncation_retries_with_doubled_budget(self, mock_client_cls, caplog):
         """stop_reason='max_tokens' on first attempt retries with 2x budget."""
         mock_client = MagicMock()
         mock_client_cls.return_value = mock_client
@@ -351,7 +407,14 @@ class TestAnthropicExtractor:
         mock_client.messages.create.side_effect = [truncated, success]
 
         ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
-        result = ext.extract_json("test", 1024, self.SCHEMA, "test_schema")
+        with caplog.at_level(logging.INFO):
+            result = ext.extract_json("test", 1024, self.SCHEMA, "test_schema")
+
+        attempts = [r for r in caplog.records if getattr(r, "event", None) == "llm_generation"]
+        assert [(r.is_error, getattr(r, "error_type", None)) for r in attempts] == [
+            (True, "LLMTruncatedError"),
+            (False, None),
+        ]
 
         assert result == {"items": ["ok"]}
         assert mock_client.messages.create.call_count == 2
@@ -380,6 +443,32 @@ class TestAnthropicExtractor:
         # Final call hit the 4x cap.
         last_kwargs = mock_client.messages.create.call_args_list[-1].kwargs
         assert last_kwargs["max_tokens"] == 4096
+
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_a_bounded_call_does_not_escalate_a_truncated_response(self, mock_client_cls):
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.messages.create.return_value = _anthropic_response('{"items": [', stop_reason="max_tokens")
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMFormatError, match="truncated"):
+            ext.extract_json("test", 1024, self.SCHEMA, "test_schema", max_attempts=2)
+
+        assert mock_client.messages.create.call_count == 1
+        assert mock_client.messages.create.call_args.kwargs["max_tokens"] == 1024
+
+    @patch("connectors.llm.anthropic_provider.time.sleep")
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_a_bounded_call_makes_at_most_the_given_attempts_on_transient_errors(self, mock_client_cls, _sleep):
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.messages.create.side_effect = anthropic.APITimeoutError(request=MagicMock())
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMTimeoutError):
+            ext.extract_json("test", 1024, self.SCHEMA, "test_schema", max_attempts=2)
+
+        assert mock_client.messages.create.call_count == 2
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_invalid_json_raises_format_error(self, mock_client_cls):
@@ -1008,20 +1097,16 @@ class TestOpenAICompatExtractor:
 class TestURLSanitization:
     """Tests for URL sanitization in logging."""
 
-    def test_sanitize_url_removes_path(self):
-        """Sanitized URL has no path component."""
-        result = _sanitize_url("https://api.example.com/v1/chat/completions")
-        assert result == "https://api.example.com"
-
-    def test_sanitize_url_removes_query(self):
-        """Sanitized URL has no query params."""
-        result = _sanitize_url("https://api.example.com/v1?token=secret123")
-        assert result == "https://api.example.com"
-
-    def test_sanitize_url_preserves_port(self):
-        """Sanitized URL preserves port number."""
-        result = _sanitize_url("http://localhost:8080/v1")
-        assert result == "http://localhost:8080"
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            pytest.param("https://api.example.com/v1/chat/completions", "https://api.example.com", id="path"),
+            pytest.param("https://api.example.com/v1?token=secret123", "https://api.example.com", id="query"),
+            pytest.param("http://localhost:8080/v1", "http://localhost:8080", id="port"),
+        ],
+    )
+    def test_sanitize_url(self, url, expected):
+        assert _sanitize_url(url) == expected
 
 
 # ===================================================================
@@ -1032,28 +1117,17 @@ class TestURLSanitization:
 class TestExtractJsonFromText:
     """Tests for the text-based JSON extraction helper."""
 
-    def test_direct_json(self):
-        """Plain JSON parses directly."""
-        result = _extract_json_from_text('{"key": "value"}')
-        assert result == {"key": "value"}
-
-    def test_markdown_fence_json(self):
-        """JSON wrapped in ```json fences is extracted."""
-        text = '```json\n{"key": "value"}\n```'
-        result = _extract_json_from_text(text)
-        assert result == {"key": "value"}
-
-    def test_markdown_fence_no_lang(self):
-        """JSON wrapped in ``` fences (no language) is extracted."""
-        text = '```\n{"key": "value"}\n```'
-        result = _extract_json_from_text(text)
-        assert result == {"key": "value"}
-
-    def test_brace_extraction_fallback(self):
-        """Fallback: extract JSON between first { and last }."""
-        text = 'Here is the result: {"key": "value"} -- done'
-        result = _extract_json_from_text(text)
-        assert result == {"key": "value"}
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param('{"key": "value"}', id="direct"),
+            pytest.param('```json\n{"key": "value"}\n```', id="fence-json"),
+            pytest.param('```\n{"key": "value"}\n```', id="fence-no-lang"),
+            pytest.param('Here is the result: {"key": "value"} -- done', id="brace"),
+        ],
+    )
+    def test_extracts(self, text):
+        assert _extract_json_from_text(text) == {"key": "value"}
 
     def test_no_json_raises_format_error(self):
         """No valid JSON raises LLMFormatError."""
@@ -1219,597 +1293,6 @@ class TestSecurity:
         assert "token=abc123" not in full_log
         # But the host SHOULD be present (safe to log)
         assert "api.example.com" in full_log
-
-
-# ===================================================================
-# Corporate Memory collector tests
-# ===================================================================
-
-
-class TestCorporateMemoryCollector:
-    """Tests for services.corporate_memory.collector integration with LLM connector."""
-
-    def test_collect_all_no_files_skips(self, tmp_path):
-        """collect_all skips when no CLAUDE.local.md files found."""
-        from services.corporate_memory.collector import collect_all
-
-        # Use an empty directory as HOME_BASE
-        empty_home = tmp_path / "empty_home"
-        empty_home.mkdir()
-
-        with patch("services.corporate_memory.collector.HOME_BASE", empty_home):
-            stats = collect_all(dry_run=True)
-
-        assert stats["skipped"] is True
-        assert stats["files_found"] == 0
-
-    def test_collect_all_no_changes_skips(self, tmp_path):
-        """collect_all skips when hashes match (no changes)."""
-        import hashlib as hl
-
-        from services.corporate_memory.collector import collect_all
-
-        # Set up a user directory with CLAUDE.local.md
-        home = tmp_path / "home"
-        home.mkdir()
-        user_dir = home / "alice"
-        user_dir.mkdir()
-        claude_file = user_dir / "CLAUDE.local.md"
-        claude_file.write_text("Some knowledge content")
-
-        content_hash = hl.md5(b"Some knowledge content").hexdigest()
-
-        # Stored hashes match current hashes -> no changes
-        with (
-            patch("services.corporate_memory.collector.HOME_BASE", home),
-            patch(
-                "services.corporate_memory.collector._read_json",
-                return_value={"hashes": {"alice": content_hash}},
-            ),
-        ):
-            stats = collect_all(dry_run=True)
-
-        assert stats["skipped"] is True
-        assert stats["files_found"] == 1
-
-    def test_collect_all_with_changes(self, tmp_path):
-        """collect_all processes files when changes detected."""
-        from services.corporate_memory.collector import collect_all
-
-        home = tmp_path / "home"
-        home.mkdir()
-        user_dir = home / "bob"
-        user_dir.mkdir()
-        claude_file = user_dir / "CLAUDE.local.md"
-        claude_file.write_text("## Useful DuckDB trick\nUse QUALIFY for window filters")
-
-        # Mock extractor
-        mock_extractor = MagicMock()
-        mock_extractor.extract_json.side_effect = [
-            # First call: catalog refresh
-            {
-                "items": [
-                    {
-                        "existing_id": None,
-                        "title": "DuckDB QUALIFY clause",
-                        "content": "Use QUALIFY for window function filtering",
-                        "category": "data_analysis",
-                        "tags": ["duckdb", "sql"],
-                        "source_users": ["bob"],
-                    },
-                ],
-            },
-            # Second call: sensitivity check
-            {"safe": True},
-        ]
-
-        with (
-            patch("services.corporate_memory.collector.HOME_BASE", home),
-            patch("services.corporate_memory.collector._read_json", return_value={}),
-            patch("services.corporate_memory.collector._write_json"),
-            patch(
-                "config.loader.load_instance_config",
-                return_value={"ai": {"provider": "anthropic", "api_key": "sk-test"}},
-            ),
-            patch(
-                "connectors.llm.create_extractor_from_env_or_config",
-                return_value=mock_extractor,
-            ),
-        ):
-            stats = collect_all(dry_run=True)
-
-        assert stats["skipped"] is False
-        assert stats["items_extracted"] == 1
-        assert stats["items_new"] == 1
-        assert stats["items_filtered"] == 0
-        assert stats["errors"] == []
-
-    def test_collect_all_filters_sensitive_items(self, tmp_path):
-        """collect_all filters items that fail sensitivity check."""
-        from services.corporate_memory.collector import collect_all
-
-        home = tmp_path / "home"
-        home.mkdir()
-        user_dir = home / "carol"
-        user_dir.mkdir()
-        (user_dir / "CLAUDE.local.md").write_text("API key: sk-secret-123")
-
-        mock_extractor = MagicMock()
-        mock_extractor.extract_json.side_effect = [
-            # Catalog refresh
-            {
-                "items": [
-                    {
-                        "existing_id": None,
-                        "title": "API credentials",
-                        "content": "Use sk-secret-123 for auth",
-                        "category": "api_integration",
-                        "tags": ["api", "auth"],
-                        "source_users": ["carol"],
-                    },
-                ],
-            },
-            # Sensitivity check: NOT safe
-            {"safe": False, "reason": "Contains API key"},
-        ]
-
-        with (
-            patch("services.corporate_memory.collector.HOME_BASE", home),
-            patch("services.corporate_memory.collector._read_json", return_value={}),
-            patch("services.corporate_memory.collector._write_json"),
-            patch(
-                "config.loader.load_instance_config",
-                return_value={"ai": {"provider": "anthropic", "api_key": "sk-test"}},
-            ),
-            patch(
-                "connectors.llm.create_extractor_from_env_or_config",
-                return_value=mock_extractor,
-            ),
-        ):
-            stats = collect_all(dry_run=True)
-
-        assert stats["items_extracted"] == 1
-        assert stats["items_new"] == 0
-        assert stats["items_filtered"] == 1
-
-    def test_collect_all_preserves_existing_items(self, tmp_path):
-        """Existing items (by ID) skip sensitivity check and are preserved."""
-        from services.corporate_memory.collector import collect_all
-
-        home = tmp_path / "home"
-        home.mkdir()
-        user_dir = home / "dave"
-        user_dir.mkdir()
-        (user_dir / "CLAUDE.local.md").write_text("Updated knowledge")
-
-        existing = {
-            "items": {
-                "km_abc123": {
-                    "id": "km_abc123",
-                    "title": "Existing item",
-                    "content": "This is already validated",
-                    "category": "workflow",
-                    "tags": ["existing"],
-                    "source_users": ["dave"],
-                    "extracted_at": "2026-01-01T00:00:00+00:00",
-                },
-            },
-            "metadata": {},
-        }
-
-        def read_json_side_effect(path):
-            path_str = str(path)
-            if "user_hashes" in path_str:
-                return {}  # No stored hashes -> force change detection
-            if "knowledge" in path_str:
-                return existing
-            return {}
-
-        mock_extractor = MagicMock()
-        # HAIKU returns the existing item (preserving ID)
-        mock_extractor.extract_json.return_value = {
-            "items": [
-                {
-                    "existing_id": "km_abc123",
-                    "title": "Existing item (updated)",
-                    "content": "This is already validated with updates",
-                    "category": "workflow",
-                    "tags": ["existing"],
-                    "source_users": ["dave"],
-                },
-            ],
-        }
-
-        with (
-            patch("services.corporate_memory.collector.HOME_BASE", home),
-            patch(
-                "services.corporate_memory.collector._read_json",
-                side_effect=read_json_side_effect,
-            ),
-            patch("services.corporate_memory.collector._write_json"),
-            patch(
-                "config.loader.load_instance_config",
-                return_value={"ai": {"provider": "anthropic", "api_key": "sk-test"}},
-            ),
-            patch(
-                "connectors.llm.create_extractor_from_env_or_config",
-                return_value=mock_extractor,
-            ),
-        ):
-            stats = collect_all(dry_run=True)
-
-        assert stats["items_preserved"] == 1
-        assert stats["items_new"] == 0
-        # extract_json called ONCE (catalog refresh only, no sensitivity for existing)
-        assert mock_extractor.extract_json.call_count == 1
-
-    def test_collect_all_handles_llm_error(self, tmp_path):
-        """collect_all captures LLMError and returns it in stats."""
-        from services.corporate_memory.collector import collect_all
-
-        home = tmp_path / "home"
-        home.mkdir()
-        user_dir = home / "eve"
-        user_dir.mkdir()
-        (user_dir / "CLAUDE.local.md").write_text("Some content")
-
-        mock_extractor = MagicMock()
-        mock_extractor.extract_json.side_effect = LLMRateLimitError("too many requests")
-
-        with (
-            patch("services.corporate_memory.collector.HOME_BASE", home),
-            patch("services.corporate_memory.collector._read_json", return_value={}),
-            patch(
-                "config.loader.load_instance_config",
-                return_value={"ai": {"provider": "anthropic", "api_key": "sk-test"}},
-            ),
-            patch(
-                "connectors.llm.create_extractor_from_env_or_config",
-                return_value=mock_extractor,
-            ),
-        ):
-            stats = collect_all(dry_run=True)
-
-        assert len(stats["errors"]) == 1
-        assert "LLM error" in stats["errors"][0]
-
-    def test_collect_all_no_ai_config_or_env_raises(self, tmp_path, monkeypatch):
-        """collect_all fails fast when neither ai: config nor LLM env keys exist (#176)."""
-        from services.corporate_memory.collector import collect_all
-
-        home = tmp_path / "home"
-        home.mkdir()
-        user_dir = home / "frank"
-        user_dir.mkdir()
-        (user_dir / "CLAUDE.local.md").write_text("Some content")
-
-        # Make sure no env-var fallback is available so the factory raises.
-        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-        monkeypatch.delenv("LLM_API_KEY", raising=False)
-
-        with (
-            patch("services.corporate_memory.collector.HOME_BASE", home),
-            patch("services.corporate_memory.collector._read_json", return_value={}),
-            patch(
-                "config.loader.load_instance_config",
-                return_value={"server": {"host": "example.com"}},
-            ),
-            pytest.raises(ValueError, match="LLM not configured"),
-        ):
-            collect_all(dry_run=True)
-
-    def test_main_returns_1_on_no_ai_config_instead_of_traceback(self, tmp_path, monkeypatch, capsys):
-        """CLI main() must catch the new fail-fast ValueError from collect_all() and exit cleanly.
-
-        Regression for Devin Review on #179: previously the CLI crashed with an
-        unhandled traceback when env + ai: config were both missing.
-        """
-        from services.corporate_memory import collector as cm
-
-        monkeypatch.setattr("sys.argv", ["corporate_memory"])
-        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-        monkeypatch.delenv("LLM_API_KEY", raising=False)
-        monkeypatch.setattr(cm, "CORPORATE_MEMORY_DIR", tmp_path / "cm")
-        monkeypatch.setattr(cm, "COLLECTION_LOG", tmp_path / "cm" / "log")
-        monkeypatch.setattr(
-            cm, "collect_all", lambda dry_run=False: (_ for _ in ()).throw(ValueError("LLM not configured"))
-        )
-
-        rc = cm.main()
-        assert rc == 1
-        err = capsys.readouterr().err
-        assert "Corporate Memory cannot run" in err
-        assert "LLM not configured" in err
-
-
-# ===================================================================
-# Corporate Memory collector - helper function tests
-# ===================================================================
-
-
-class TestCollectorHelpers:
-    """Tests for collector helper functions."""
-
-    def test_generate_id_deterministic(self):
-        """_generate_id returns consistent IDs for same content."""
-        from services.corporate_memory.collector import _generate_id
-
-        id1 = _generate_id("test content")
-        id2 = _generate_id("test content")
-        assert id1 == id2
-        assert id1.startswith("km_")
-        assert len(id1) == 15  # "km_" + 12 hex chars
-
-    def test_generate_id_different_for_different_content(self):
-        """_generate_id returns different IDs for different content."""
-        from services.corporate_memory.collector import _generate_id
-
-        id1 = _generate_id("content A")
-        id2 = _generate_id("content B")
-        assert id1 != id2
-
-    def test_format_existing_catalog_empty(self):
-        """Empty catalog formats as fresh message."""
-        from services.corporate_memory.collector import _format_existing_catalog
-
-        result = _format_existing_catalog({})
-        assert "fresh catalog" in result.lower() or "No existing items" in result
-
-    def test_format_existing_catalog_with_items(self):
-        """Catalog with items formats each item."""
-        from services.corporate_memory.collector import _format_existing_catalog
-
-        existing = {
-            "items": {
-                "km_abc": {
-                    "title": "Test Item",
-                    "content": "Test content",
-                    "category": "workflow",
-                    "tags": ["test"],
-                    "source_users": ["alice"],
-                },
-            },
-        }
-
-        result = _format_existing_catalog(existing)
-        assert "km_abc" in result
-        assert "Test Item" in result
-        assert "workflow" in result
-        assert "alice" in result
-
-    def test_format_user_files(self):
-        """User files are formatted with username headers."""
-        from services.corporate_memory.collector import _format_user_files
-
-        user_files = {
-            "alice": ("Knowledge from alice", "hash_a"),
-            "bob": ("Knowledge from bob", "hash_b"),
-        }
-
-        result = _format_user_files(user_files)
-        assert "### User: alice" in result
-        assert "### User: bob" in result
-        assert "Knowledge from alice" in result
-        assert "Knowledge from bob" in result
-
-    def test_process_catalog_response_new_items(self):
-        """New items get generated IDs."""
-        from services.corporate_memory.collector import _process_catalog_response
-
-        items = [
-            {
-                "existing_id": None,
-                "title": "New Knowledge",
-                "content": "Fresh insight",
-                "category": "data_analysis",
-                "tags": ["new"],
-                "source_users": ["alice"],
-            },
-        ]
-
-        result = _process_catalog_response(items, {"items": {}})
-
-        assert len(result) == 1
-        item_id = next(iter(result.keys()))
-        assert item_id.startswith("km_")
-        item = result[item_id]
-        assert item["title"] == "New Knowledge"
-        assert item["content"] == "Fresh insight"
-        assert "extracted_at" in item
-        assert "updated_at" in item
-
-    def test_process_catalog_response_preserves_existing(self):
-        """Existing items keep their original ID and extracted_at."""
-        from services.corporate_memory.collector import _process_catalog_response
-
-        existing = {
-            "items": {
-                "km_existing": {
-                    "title": "Old Title",
-                    "content": "Old content",
-                    "extracted_at": "2026-01-01T00:00:00+00:00",
-                },
-            },
-        }
-
-        items = [
-            {
-                "existing_id": "km_existing",
-                "title": "Updated Title",
-                "content": "Updated content",
-                "category": "workflow",
-                "tags": ["updated"],
-                "source_users": ["alice"],
-            },
-        ]
-
-        result = _process_catalog_response(items, existing)
-
-        assert "km_existing" in result
-        assert result["km_existing"]["title"] == "Updated Title"
-        assert result["km_existing"]["extracted_at"] == "2026-01-01T00:00:00+00:00"
-
-    def test_process_catalog_response_handles_collision(self):
-        """ID collision for new items is resolved."""
-        from services.corporate_memory.collector import _process_catalog_response
-
-        # Two items with identical title+content will produce same hash
-        items = [
-            {
-                "existing_id": None,
-                "title": "Same",
-                "content": "Same",
-                "category": "workflow",
-                "tags": [],
-                "source_users": ["a"],
-            },
-            {
-                "existing_id": None,
-                "title": "Same",
-                "content": "Same",
-                "category": "workflow",
-                "tags": [],
-                "source_users": ["b"],
-            },
-        ]
-
-        result = _process_catalog_response(items, {"items": {}})
-
-        # Both items should be present (collision resolved)
-        assert len(result) == 2
-
-
-# ===================================================================
-# Corporate Memory - check_sensitivity tests
-# ===================================================================
-
-
-class TestCheckSensitivity:
-    """Tests for the sensitivity check function."""
-
-    def test_safe_item_returns_true(self):
-        """Safe items return True."""
-        from services.corporate_memory.collector import check_sensitivity
-
-        mock_extractor = MagicMock()
-        mock_extractor.extract_json.return_value = {"safe": True}
-
-        item = {
-            "title": "SQL Tip",
-            "content": "Use GROUP BY for aggregation",
-            "tags": ["sql"],
-        }
-
-        assert check_sensitivity(mock_extractor, item) is True
-
-    def test_unsafe_item_returns_false(self):
-        """Unsafe items return False."""
-        from services.corporate_memory.collector import check_sensitivity
-
-        mock_extractor = MagicMock()
-        mock_extractor.extract_json.return_value = {
-            "safe": False,
-            "reason": "Contains API key",
-        }
-
-        item = {
-            "title": "Auth setup",
-            "content": "Use key sk-12345",
-            "tags": ["auth"],
-        }
-
-        assert check_sensitivity(mock_extractor, item) is False
-
-    def test_llm_error_assumes_unsafe(self):
-        """LLMError during sensitivity check assumes item is unsafe."""
-        from services.corporate_memory.collector import check_sensitivity
-
-        mock_extractor = MagicMock()
-        mock_extractor.extract_json.side_effect = LLMRateLimitError("rate limited")
-
-        item = {"title": "Test", "content": "Content", "tags": []}
-
-        assert check_sensitivity(mock_extractor, item) is False
-
-    def test_llm_format_error_assumes_unsafe(self):
-        """LLMFormatError during sensitivity check assumes item is unsafe."""
-        from services.corporate_memory.collector import check_sensitivity
-
-        mock_extractor = MagicMock()
-        mock_extractor.extract_json.side_effect = LLMFormatError("bad json")
-
-        item = {"title": "Test", "content": "Content", "tags": []}
-
-        assert check_sensitivity(mock_extractor, item) is False
-
-
-# ===================================================================
-# Integration: collector uses create_extractor
-# ===================================================================
-
-
-class TestCollectorExtractorIntegration:
-    """Verify collector properly initializes the LLM extractor."""
-
-    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
-    def test_collector_creates_anthropic_extractor(self, mock_client_cls, tmp_path):
-        """Collector creates AnthropicExtractor from instance.yaml config."""
-        from services.corporate_memory.collector import collect_all
-
-        home = tmp_path / "home"
-        home.mkdir()
-        user_dir = home / "alice"
-        user_dir.mkdir()
-        (user_dir / "CLAUDE.local.md").write_text("Some knowledge")
-
-        mock_client = MagicMock()
-        mock_client_cls.return_value = mock_client
-
-        catalog_response = _anthropic_response(json.dumps({"items": []}))
-        mock_client.messages.create.return_value = catalog_response
-
-        with (
-            patch("services.corporate_memory.collector.HOME_BASE", home),
-            patch("services.corporate_memory.collector._read_json", return_value={}),
-            patch("services.corporate_memory.collector._write_json"),
-            patch(
-                "config.loader.load_instance_config",
-                return_value={
-                    "ai": {
-                        "provider": "anthropic",
-                        "api_key": "sk-ant-integration-test",
-                        "model": "claude-haiku-4-5-20251001",
-                    },
-                },
-            ),
-        ):
-            stats = collect_all(dry_run=True)
-
-        # Verify Anthropic client was initialized
-        mock_client_cls.assert_called_once_with(api_key="sk-ant-integration-test")
-        assert stats["items_extracted"] == 0
-        assert stats["errors"] == []
-
-    def test_collector_raises_on_invalid_config(self, tmp_path):
-        """Collector fail-fasts (raises ValueError) when ai: config is invalid (#176)."""
-        from services.corporate_memory.collector import collect_all
-
-        home = tmp_path / "home"
-        home.mkdir()
-        user_dir = home / "alice"
-        user_dir.mkdir()
-        (user_dir / "CLAUDE.local.md").write_text("Some knowledge")
-
-        with (
-            patch("services.corporate_memory.collector.HOME_BASE", home),
-            patch("services.corporate_memory.collector._read_json", return_value={}),
-            patch(
-                "config.loader.load_instance_config",
-                return_value={"ai": {"provider": "anthropic", "api_key": ""}},
-            ),
-            pytest.raises(ValueError, match="must not be empty"),
-        ):
-            collect_all(dry_run=True)
 
 
 class TestVertexProvider:
@@ -2043,3 +1526,233 @@ class TestVertexConfigOrNone:
         # A static key wins — existing deployments are unchanged.
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-x")
         assert factory.vertex_config_or_none(None) is None
+
+
+def _runtime_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "inprocess_llm_runtime" else real(name))
+
+
+def _wire_anthropic(monkeypatch, steps):
+    import httpx2
+
+    requests = []
+
+    def answer(request):
+        requests.append(json.loads(request.content))
+        status, payload = steps.pop(0)
+        return httpx2.Response(status, json=payload)
+
+    class WiredAnthropic(anthropic.AsyncAnthropic):
+        def __init__(self, **kwargs):
+            transport = httpx2.MockTransport(answer)
+            super().__init__(**kwargs, http_client=anthropic.DefaultAsyncHttpxClient(transport=transport))
+
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", WiredAnthropic)
+    return requests
+
+
+def _wire_openai(monkeypatch, steps):
+    import httpx2
+
+    requests = []
+
+    def answer(request):
+        requests.append(json.loads(request.content))
+        status, payload = steps.pop(0)
+        return httpx2.Response(status, json=payload)
+
+    class WiredOpenAI(openai.AsyncOpenAI):
+        def __init__(self, **kwargs):
+            kwargs["http_client"] = openai.DefaultAsyncHttpxClient(transport=httpx2.MockTransport(answer))
+            super().__init__(**kwargs)
+
+    monkeypatch.setattr(openai, "AsyncOpenAI", WiredOpenAI)
+    return requests
+
+
+def _chat_completion(text):
+    return {
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "gateway-model",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+    }
+
+
+def _message(text, *, stop_reason="end_turn", cache_read=0, cache_write=0):
+    return {
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-haiku-5-5",
+        "content": [{"type": "text", "text": text}],
+        "stop_reason": stop_reason,
+        "stop_sequence": None,
+        "usage": {
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "cache_read_input_tokens": cache_read,
+            "cache_creation_input_tokens": cache_write,
+        },
+    }
+
+
+def _api_error(kind, message):
+    return {"type": "error", "error": {"type": kind, "message": message}}
+
+
+class TestInProcessRuntime:
+    SCHEMA: ClassVar[dict] = {"type": "object", "properties": {"answer": {"type": "integer"}}, "required": ["answer"]}
+    CONFIG: ClassVar[dict] = {"provider": "anthropic", "api_key": "sk-ant-test", "model": "claude-haiku-5-5"}
+
+    def test_extract_json_runs_on_the_runtime_with_native_output_and_uncached_input(self, monkeypatch, caplog):
+        _runtime_on(monkeypatch)
+        requests = _wire_anthropic(monkeypatch, [(200, _message('{"answer": 42}', cache_read=1000, cache_write=300))])
+        extractor = create_extractor(dict(self.CONFIG))
+
+        with caplog.at_level(logging.INFO, logger="src.observability.llm_tracing"):
+            result = extractor.extract_json("question", 256, self.SCHEMA, "probe", system="rules")
+
+        assert result == {"answer": 42}
+        assert requests[0]["output_config"]["format"]["type"] == "json_schema"
+        assert requests[0]["system"] == [{"type": "text", "text": "rules"}]
+        record = next(r for r in caplog.records if r.getMessage() == "llm generation")
+        tokens = (record.input_tokens, record.cache_read_tokens, record.cache_creation_tokens, record.output_tokens)
+        assert (record.provider, tokens) == ("anthropic", (100, 1000, 300, 20))
+        assert extractor.last_usage == {
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "cache_read_input_tokens": 1000,
+            "cache_creation_input_tokens": 300,
+        }
+
+    @pytest.mark.parametrize(
+        ("runtime", "config", "message"),
+        [
+            pytest.param(
+                False,
+                {"provider": "google", "api_key": "k", "model": "gemini-2.5-flash"},
+                "inprocess_llm_runtime",
+                id="google-needs-the-switch",
+            ),
+            pytest.param(
+                False,
+                {"provider": "openai", "api_key": "k", "model": "gpt-5-mini"},
+                "inprocess_llm_runtime",
+                id="openai-needs-the-switch",
+            ),
+            pytest.param(
+                True, {"provider": "google", "api_key": "k"}, "ai.model is required", id="google-needs-a-model"
+            ),
+        ],
+    )
+    def test_runtime_only_providers_are_refused(self, monkeypatch, runtime, config, message):
+        if runtime:
+            _runtime_on(monkeypatch)
+        with pytest.raises(ValueError, match=message):
+            create_extractor(config)
+
+    @pytest.mark.parametrize(
+        ("config", "provider", "model"),
+        [
+            pytest.param(
+                {
+                    "provider": "vertex",
+                    "model": "claude-haiku-4-5-20251001",
+                    "vertex": {"project_id": "p", "region": "global"},
+                },
+                "vertex",
+                "claude-haiku-4-5@20251001",
+                id="vertex-claude",
+            ),
+            pytest.param(
+                {"provider": "vertex", "model": "gemini-2.5-flash", "vertex": {"project_id": "p", "region": "global"}},
+                "vertex",
+                "gemini-2.5-flash",
+                id="vertex-gemini",
+            ),
+            pytest.param(
+                {"provider": "google", "api_key": "k", "model": "gemini-2.5-flash"},
+                "google",
+                "gemini-2.5-flash",
+                id="google",
+            ),
+            pytest.param(
+                {"provider": "openai", "api_key": "k", "model": "gpt-5-mini"}, "openai", "gpt-5-mini", id="openai"
+            ),
+        ],
+    )
+    def test_switch_routes_each_provider_to_its_model(self, monkeypatch, config, provider, model):
+        _runtime_on(monkeypatch)
+
+        extractor = create_extractor(config)
+
+        assert (extractor.provider_name, extractor._model) == (provider, model)
+
+    @pytest.mark.parametrize(
+        ("status", "payload", "error"),
+        [
+            pytest.param(401, _api_error("authentication_error", "invalid x-api-key"), LLMAuthError, id="401"),
+            pytest.param(
+                404, _api_error("not_found_error", "model: claude-haiku-5-5"), LLMModelNotFoundError, id="404"
+            ),
+            pytest.param(
+                400,
+                _api_error("invalid_request_error", "Your credit balance is too low to access the API"),
+                LLMQuotaExhaustedError,
+                id="400-quota",
+            ),
+            pytest.param(
+                400, _api_error("invalid_request_error", "output_config.format: invalid"), LLMUnsupportedError, id="400"
+            ),
+        ],
+    )
+    def test_provider_refusals_keep_their_error_types(self, monkeypatch, status, payload, error):
+        _runtime_on(monkeypatch)
+        requests = _wire_anthropic(monkeypatch, [(status, payload)])
+        extractor = create_extractor(dict(self.CONFIG))
+
+        with pytest.raises(error):
+            extractor.extract_json("question", 64, self.SCHEMA, "probe")
+        assert len(requests) == 1
+
+    @pytest.mark.parametrize(
+        ("mode", "statuses", "formats"),
+        [
+            pytest.param("json", [400, 200], ["json_schema", "json_object"], id="json-falls-back-to-json-object"),
+            pytest.param("auto", [400, 400, 200], ["json_schema", "json_object", None], id="auto-falls-back-to-prompt"),
+        ],
+    )
+    def test_gateway_without_json_schema_falls_back_layer_by_layer(self, monkeypatch, mode, statuses, formats):
+        _runtime_on(monkeypatch)
+        monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gateway.example.com")
+        refusal = {"error": {"message": "response_format is not supported", "type": "invalid_request_error"}}
+        steps = [(status, _chat_completion('{"answer": 7}') if status == 200 else refusal) for status in statuses]
+        requests = _wire_openai(monkeypatch, steps)
+        config = {
+            "provider": "openai_compat",
+            "api_key": "sk-gateway",
+            "base_url": "https://gateway.example.com/v1",
+            "model": "gateway-model",
+            "structured_output": mode,
+        }
+
+        result = create_extractor(config).extract_json("question", 64, self.SCHEMA, "probe")
+
+        assert result == {"answer": 7}
+        assert [(r.get("response_format") or {}).get("type") for r in requests] == formats
+
+    @patch("connectors.llm.anthropic_provider.time.sleep")
+    def test_truncated_answer_is_retried_with_a_doubled_budget(self, _sleep, monkeypatch):
+        _runtime_on(monkeypatch)
+        truncated = _message('{"answer": 4', stop_reason="max_tokens")
+        requests = _wire_anthropic(monkeypatch, [(200, truncated), (200, truncated), (200, _message('{"answer": 4}'))])
+        extractor = create_extractor(dict(self.CONFIG))
+
+        assert extractor.extract_json("question", 100, self.SCHEMA, "probe") == {"answer": 4}
+        assert [r["max_tokens"] for r in requests] == [100, 200, 400]

@@ -67,7 +67,7 @@ def _unwrap_typed_error(exc: V2ClientError) -> tuple[str, str, str | None]:
     return code, message, reason
 
 
-def _render_typed_error(
+def render_typed_error(
     exc: V2ClientError | AuthError,
     *,
     as_json: bool,
@@ -224,7 +224,7 @@ def library_list(
     try:
         body = api_get_json("/api/library", **params)
     except (V2ClientError, AuthError) as exc:
-        _render_typed_error(exc, as_json=as_json)
+        render_typed_error(exc, as_json=as_json)
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -271,7 +271,7 @@ def library_list(
 def library_show(
     kind: str = typer.Argument(
         ...,
-        help="data_package | memory_domain | files | data_app | recipe | skill | plugin | agent_template | mcp_source",
+        help="data_package | memory_domain | files | data_app | data_app_table | recipe | skill | plugin | mcp_source",
     ),
     item_id: str = typer.Argument(..., help="The row id from `agnes library list`"),
     as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
@@ -280,7 +280,7 @@ def library_show(
     try:
         body = api_get_json(f"/api/library/{encode_segment(kind)}/{encode_path_value(item_id)}")
     except (V2ClientError, AuthError) as exc:
-        _render_typed_error(exc, as_json=as_json)
+        render_typed_error(exc, as_json=as_json)
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -303,11 +303,24 @@ def library_show(
             typer.echo(f"{key:14s}: {value}")
         elif isinstance(value, list) and value:
             typer.echo(f"{key:14s}: {len(value)}")
+    if row.get("kind") == "data_app_table":
+        for column in detail.get("columns") or []:
+            typer.echo(f"  {column.get('name')}  {column.get('type')}")
+    if row.get("kind") == "data_package":
+        for table in detail.get("tables") or []:
+            name = table.get("display_name") or table.get("name") or table["id"]
+            label = name if name == table["id"] else f"{name}  {table['id']}"
+            state = table.get("sync_state")
+            typer.echo(f"  {label}  ({state})" if state else f"  {label}")
     if row.get("kind") == "mcp_source":
         for tool in detail.get("tools") or []:
             marker = "changes data" if tool.get("mutating") else "read-only"
             if not tool.get("allowed", True):
                 marker += ", not allowed for your groups"
+            elif tool.get("agents_refusal") == "mutating_not_allowed":
+                marker += ", writes not allowed for your groups: agents you create cannot call it"
+            elif not tool.get("agents_allowed", True):
+                marker += ", not granted to your groups: agents you create cannot call it"
             typer.echo(f"  {tool['name']}  ({marker})  {tool.get('description') or ''}".rstrip())
         connection = row.get("connection") or {}
         if connection.get("state") in ("sign_in_needed", "expired") and connection.get("connect_path"):
@@ -322,7 +335,7 @@ def _membership(kind: str, item_id: str, *, adding: bool, as_json: bool) -> None
     try:
         body = api_post_json(path, {}) if adding else api_delete(path)
     except (V2ClientError, AuthError) as exc:
-        _render_typed_error(exc, as_json=as_json)
+        render_typed_error(exc, as_json=as_json)
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -436,13 +449,12 @@ def library_upload(
         False, "--json", help="Emit the {row, detail, access} envelope `agnes library show` emits"
     ),
 ):
-    """Upload a file to your Library — yours alone, and your agents can search it.
+    """Upload a file to your Library. Your agents can search it, and a CSV or Excel file also becomes a table.
 
     This is NOT the chat composer's "Attach a file" (spec §5.10): that puts
-    a file into one conversation's workspace. This stores it as your own
-    artifact, visible in Library -> Artifacts (web's "+ Add -> Upload a
-    file" modal). No new endpoint: it composes the same two calls that
-    modal itself posts to (`POST /api/collections` then `POST
+    a file into one conversation's workspace. This stores it as a file in
+    your Library (the web's + Add, Upload a file). No new endpoint: it
+    composes the same two calls that modal itself posts to (`POST /api/collections` then `POST
     /api/collections/{id}/files`, already exercised by `agnes collections
     create`/`upload`) and reads the resulting row back through `GET
     /api/library/{kind}/{id}` (5.2), so `--json` prints the exact
@@ -483,12 +495,12 @@ def library_upload(
         except (V2ClientError, AuthError) as exc:
             slug = _collection_slug_conflict(exc) if isinstance(exc, V2ClientError) and exc.status_code == 409 else None
             if slug is not None:
-                _render_typed_error(
+                render_typed_error(
                     exc,
                     as_json=as_json,
                     override=("collection_name_conflict", collection_name_conflict_hint(title, slug), "slug_conflict"),
                 )
-            _render_typed_error(exc, as_json=as_json)
+            render_typed_error(exc, as_json=as_json)
 
         try:
             api_post_multipart(
@@ -498,7 +510,7 @@ def library_upload(
         except (V2ClientError, AuthError) as exc:
             if not (isinstance(exc, V2ClientError) and exc.status_code == 422):
                 cleanup_ok = _cleanup_orphan_collection(collection["id"])
-                _render_typed_error(exc, as_json=as_json, cleanup=(collection["id"], cleanup_ok))
+                render_typed_error(exc, as_json=as_json, cleanup=(collection["id"], cleanup_ok))
             # 422: one or more files were rejected but the collection exists —
             # same as the web modal. Fall through to the normal success path so
             # the caller sees the row (and, via `detail.files`, the rejected

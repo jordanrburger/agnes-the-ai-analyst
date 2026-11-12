@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from tests.remote._client import RemoteClient, brief, error_code, json_or_none
-from tests.remote._config import ENV_RUN_ID, MISSING_ENV_REASON, load_config
+from tests.remote._config import ENV_RUN_ID, ENV_TOKEN, MISSING_ENV_REASON, RUN_PREFIX_RE, load_config
 from tests.remote._seed import CLEANUP_OK_STATUSES
 
 EXIT_CLEAN = 0
@@ -26,11 +26,10 @@ SEMANTIC_SOURCES_PATH = "/api/admin/semantic-sources"
 SEMANTIC_MODELS_PATH = "/api/admin/semantic-models"
 METRICS_PATH = "/api/metrics"
 ADMIN_METRICS_PATH = "/api/admin/metrics"
-MEMORY_PATH = "/api/memory"
-MEMORY_REVOKE_PATH = "/api/memory/admin/revoke"
 MEMORY_DOMAINS_PATH = "/api/admin/memory-domains"
 PACKAGES_PATH = "/api/admin/data-packages"
 COLLECTIONS_PATH = "/api/collections"
+MCP_SOURCES_PATH = "/api/admin/mcp-sources"
 ADMIN_TOKENS_PATH = "/auth/admin/tokens"
 USERS_PATH = "/api/users"
 GROUPS_PATH = "/api/admin/groups"
@@ -43,13 +42,12 @@ ARTIFACTS_UNAVAILABLE = (
     (503, "storage_unavailable"),
     (501, "requires_postgres_backend"),
 )
+ADMIN_REQUIRED = "admin_required"
 KIND_UNAVAILABLE = ((503, "storage_unavailable"), (501, "requires_postgres_backend"))
 ROUTE_NOT_FOUND = 404
 DESIGN_SYSTEMS_LIMIT = 200
 MEMORY_DOMAINS_LIMIT = 200
 STORE_PAGE = 100
-MEMORY_PAGE = 500
-MEMORY_GONE_STATUSES = ("revoked", "rejected")
 MANUAL_SOURCE = "manual"
 DETACHED = "detached"
 ALREADY_DETACHED = "already_detached"
@@ -57,8 +55,6 @@ DETACH_BODY = {"confirm_detach": True}
 DETACH_UNAVAILABLE = ((501, "requires_postgres_backend"),)
 UPLOAD_KIND = "upload"
 UPLOAD_PROVENANCE = "ossie_upload"
-REVOKE_BODY = {"reason": "RC regression purge"}
-RUN_PREFIX_RE = re.compile(r"^rcqa-[A-Za-z0-9]+-$")
 
 
 class PurgeError(RuntimeError):
@@ -71,7 +67,6 @@ class Resource:
     delete_path: str
     trash_path: str | None = None
     detach_path: str | None = None
-    revoke: bool = False
     owner_path: str | None = None
 
 
@@ -144,6 +139,13 @@ def _all_artifacts(admin: RemoteClient) -> list[dict]:
         response = admin.get(ARTIFACTS_PATH, params=params)
         if _unavailable(response, ARTIFACTS_UNAVAILABLE):
             return []
+        if response.status_code == 403 and error_code(response) == ADMIN_REQUIRED:
+            raise PurgeError(
+                f"cannot list {ARTIFACTS_PATH}: {ENV_TOKEN} is refused the instance-wide view (403 admin_required), "
+                "so it is not a full-surface admin token; a narrowed CLI token (agnes init or agnes auth login) "
+                "cannot purge other people's artifacts. Mint one with scripts/rc/mint_admin_pat.py; "
+                f"{brief(response)}"
+            )
         if response.status_code != 200:
             raise PurgeError(f"cannot list {ARTIFACTS_PATH}: {brief(response)}")
         body = json_or_none(response)
@@ -185,7 +187,7 @@ def _design_systems(admin: RemoteClient, prefix: str) -> list[Resource]:
     return [
         Resource(f"design system {row.get('slug')} ({row['id']})", f"{DESIGN_SYSTEMS_PATH}/{row['id']}")
         for row in rows
-        if _prefixed(prefix, row.get("slug"), row.get("owner_email"))
+        if _prefixed(prefix, row.get("slug"), row.get("name"), row.get("owner_email"))
     ]
 
 
@@ -278,33 +280,6 @@ def _metrics(admin: RemoteClient, prefix: str) -> list[Resource]:
     ]
 
 
-def _all_memory_items(admin: RemoteClient) -> list[dict]:
-    rows: list[dict] = []
-    page = 1
-    while True:
-        params = {"exclude_personal": "false", "page": page, "per_page": MEMORY_PAGE}
-        response = admin.get(MEMORY_PATH, params=params)
-        if page == 1 and _unavailable(response, KIND_UNAVAILABLE):
-            return []
-        items = _parsed(response, MEMORY_PATH, "items")
-        rows += items
-        if not items or page >= int((json_or_none(response) or {}).get("total_pages") or 1):
-            return rows
-        page += 1
-
-
-def _memory_items(admin: RemoteClient, prefix: str) -> list[Resource]:
-    return [
-        Resource(
-            f"memory item {row.get('title')} ({row['id']})",
-            f"{MEMORY_REVOKE_PATH}?item_id={row['id']}",
-            revoke=True,
-        )
-        for row in _all_memory_items(admin)
-        if _prefixed(prefix, row.get("title")) and row.get("status") not in MEMORY_GONE_STATUSES
-    ]
-
-
 def _memory_domains(admin: RemoteClient, prefix: str) -> list[Resource]:
     rows = _capped(
         _kind_rows(admin, MEMORY_DOMAINS_PATH, {"search": prefix}), MEMORY_DOMAINS_LIMIT, MEMORY_DOMAINS_PATH
@@ -334,6 +309,14 @@ def _collections(admin: RemoteClient, prefix: str) -> list[Resource]:
     ]
 
 
+def _mcp_sources(admin: RemoteClient, prefix: str) -> list[Resource]:
+    return [
+        Resource(f"MCP source {row.get('name')} ({row['id']})", f"{MCP_SOURCES_PATH}/{row['id']}")
+        for row in _kind_rows(admin, MCP_SOURCES_PATH)
+        if _prefixed(prefix, row.get("name"))
+    ]
+
+
 def _all_tokens(admin: RemoteClient) -> list[dict]:
     rows: list[dict] = []
     while True:
@@ -356,6 +339,7 @@ def _users(admin: RemoteClient, prefix: str) -> list[Resource]:
         Resource(f"user {row['email']} ({row['id']})", f"{USERS_PATH}/{row['id']}?hard=true")
         for row in _capped(_rows(admin, USERS_PATH, {"search": prefix, "limit": USERS_LIMIT}), USERS_LIMIT, USERS_PATH)
         if _starts(row.get("email"), prefix)
+        or (_starts(row.get("name"), prefix) and str(row.get("email") or "").lower().endswith("@example.com"))
     ]
 
 
@@ -377,10 +361,10 @@ KINDS: tuple[Callable[[RemoteClient, str], list[Resource]], ...] = (
     _semantic_models,
     _semantic_sources,
     _metrics,
-    _memory_items,
     _memory_domains,
     _packages,
     _collections,
+    _mcp_sources,
     _tokens,
     _users,
     _groups,
@@ -414,16 +398,14 @@ def _source_kept(admin: RemoteClient, resource: Resource) -> str | None:
 
 
 def _remove(admin: RemoteClient, resource: Resource) -> httpx.Response:
-    if resource.revoke:
-        return admin.post(resource.delete_path, json=REVOKE_BODY)
     return admin.delete(resource.delete_path)
 
 
 def purge(admin: RemoteClient, prefix: str) -> PurgeResult:
     if not RUN_PREFIX_RE.match(prefix):
         raise PurgeError(
-            f"refusing to purge with prefix {prefix!r}: the run id must be letters and digits only, "
-            "so that no other run's prefix starts with it"
+            f"refusing to purge with prefix {prefix!r}: the run id must be letters and digits only, or a "
+            "workflow's gh-<run id>-<attempt>[-baseline|-<role>-<shard>] (never gh alone), so that no other run's prefix starts with it"
         )
     result = PurgeResult()
     deferred: dict[str, str] = {}
@@ -462,8 +444,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             "are revoked with them), design systems, knowledge digests, store entities (hard delete), "
             "contributed skills, semantic models and sources (every model an upload source owns is detached and "
             "deleted first, which prunes its metrics, glossary terms and column metadata), metrics, "
-            "memory items (revoked) and domains, "
-            "data packages, collections, PATs, users (hard delete) and groups (with their grants) whose name, "
+            "memory domains, "
+            "data packages, collections, MCP sources, PATs, users (hard delete, matched by email or display name) and "
+            "groups (with their grants) whose name, "
             f"slug, title or owner starts with rcqa-<{ENV_RUN_ID}>- or, for SQL-safe names such as metrics and "
             f"semantic models, with rcqa_<{ENV_RUN_ID}>_. Every kind is listed before anything is removed. "
             "Issue reports cannot be deleted, so they are not covered. "
@@ -471,7 +454,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "the prefix is left, 1 when something is, 2 when the instance cannot be listed."
         )
     )
-    parser.parse_args(argv)
+    parser.add_argument("--dry-run", action="store_true", help="list what would be removed and remove nothing")
+    args = parser.parse_args(argv)
     if not os.environ.get(ENV_RUN_ID, "").strip():
         print(f"purge: {ENV_RUN_ID} must name the run to remove", file=sys.stderr)
         return EXIT_UNUSABLE
@@ -480,10 +464,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"purge: {MISSING_ENV_REASON}", file=sys.stderr)
         return EXIT_UNUSABLE
     if not RUN_PREFIX_RE.match(cfg.prefix):
-        print(f"purge: {ENV_RUN_ID} must be letters and digits only, got {cfg.run_id!r}", file=sys.stderr)
+        print(
+            f"purge: {ENV_RUN_ID} must be letters and digits only, or "
+            f"gh-<run id>-<attempt>[-<role>-<shard>], got {cfg.run_id!r}",
+            file=sys.stderr,
+        )
         return EXIT_UNUSABLE
     with RemoteClient(cfg.base_url, cfg.admin_token, cfg.http_timeout_s, label="admin") as admin:
         try:
+            if args.dry_run:
+                found = find(admin, cfg.prefix)
+                for resource in found:
+                    print(f"would remove {resource.label}")
+                print(f"purge {cfg.prefix}: {len(found)} would be removed (dry run)")
+                return EXIT_CLEAN
             result = purge(admin, cfg.prefix)
         except PurgeError as exc:
             print(f"purge: {exc}", file=sys.stderr)

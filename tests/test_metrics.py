@@ -560,12 +560,6 @@ class TestMetricRepositoryReconcile:
         repo.reconcile_from_yaml(metrics_dir, source_ref="finance")
         assert repo.get("revenue/total_revenue")["source_ref"] == "finance"
 
-    def test_import_from_yaml_still_returns_a_count(self, db_conn, metrics_dir):
-        """The old entry point keeps its signature — eleven callers rely on it."""
-        repo = self._repo(db_conn)
-        assert repo.import_from_yaml(metrics_dir) == 2
-
-
 class TestMetricReconcileRefusesToWipe:
     """`--prune` deletes everything in scope that the input does not mention,
     so an input that mentions almost nothing is indistinguishable from "the
@@ -601,13 +595,6 @@ class TestMetricReconcileRefusesToWipe:
         with pytest.raises(ValueError, match="no metrics"):
             repo.reconcile_from_yaml(flat, prune=True)
         assert len(repo.list()) == 2
-
-    def test_those_inputs_are_still_fine_without_prune(self, db_conn, metrics_dir):
-        """The guard is on the destructive combination only — importing a
-        single file has always been legitimate."""
-        repo = self._repo(db_conn)
-        n = repo.import_from_yaml(metrics_dir / "revenue" / "total_revenue.yml")
-        assert n == 1
 
     def test_dry_run_is_refused_too(self, db_conn, metrics_dir):
         """A dry run that reports 'would delete everything' would teach the

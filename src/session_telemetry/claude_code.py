@@ -18,7 +18,12 @@ from src.session_telemetry.events import (
 from src.session_telemetry.otlp import LogRecord, Span
 
 SERVICE = "claude-code"
+SERVICES = frozenset({SERVICE, "claude-code-desktop"})
 CLIENT = "claude_code"
+
+
+def is_claude_code(service: str) -> bool:
+    return service in SERVICES
 
 
 def _failed(value: Any) -> bool:
@@ -135,7 +140,7 @@ def _event_from_log(record: LogRecord) -> SessionEvent | list[SessionEvent] | No
 def events_from_logs(records: Iterable[LogRecord]) -> list[SessionEvent]:
     out: list[SessionEvent] = []
     for record in records:
-        if record.service != SERVICE:
+        if not is_claude_code(record.service):
             continue
         result = _event_from_log(record)
         if result is None:
@@ -183,7 +188,7 @@ def _agent_names(spans: list[Span]) -> dict[str, str]:
 
 
 def events_from_spans(spans: Iterable[Span]) -> list[SessionEvent]:
-    spans = [s for s in spans if s.service == SERVICE]
+    spans = [s for s in spans if is_claude_code(s.service)]
     names = _agent_names(spans)
     verdicts: dict[str, bool] = {}
     for s in spans:

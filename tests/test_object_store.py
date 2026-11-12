@@ -467,19 +467,11 @@ def test_factory_returns_none_when_no_store_configured(monkeypatch):
     assert object_store() is None
 
 
-def test_factory_returns_store_when_auto_and_store_configured(monkeypatch):
+@pytest.mark.parametrize("mode", [pytest.param("auto", id="auto"), pytest.param("on", id="on")])
+def test_factory_returns_store_when_signed_urls_enabled_and_store_configured(monkeypatch, mode):
     _fake_client(monkeypatch)
     _no_yaml(monkeypatch)
-    monkeypatch.setenv("AGNES_DISTRIBUTION_SIGNED_URLS", "auto")
-    monkeypatch.setenv("AGNES_DISTRIBUTION_OBJECT_STORE_BUCKET", "b")
-    store = object_store()
-    assert isinstance(store, S3ObjectStore)
-
-
-def test_factory_returns_store_when_on_and_store_configured(monkeypatch):
-    _fake_client(monkeypatch)
-    _no_yaml(monkeypatch)
-    monkeypatch.setenv("AGNES_DISTRIBUTION_SIGNED_URLS", "on")
+    monkeypatch.setenv("AGNES_DISTRIBUTION_SIGNED_URLS", mode)
     monkeypatch.setenv("AGNES_DISTRIBUTION_OBJECT_STORE_BUCKET", "b")
     store = object_store()
     assert isinstance(store, S3ObjectStore)

@@ -26,7 +26,113 @@ from cli.v2_client import (
     api_post_multipart,
 )
 
-admin_store_app = typer.Typer(help="Admin: bulk Store ops (pull / push / info)")
+admin_store_app = typer.Typer(help="Pull, push, inspect and review the whole Store.")
+
+
+submissions_app = typer.Typer(help="Review Store submissions: list, retry and override them.")
+admin_store_app.add_typer(submissions_app, name="submissions")
+
+_OVERRIDE_REASON_MIN = 4
+_OVERRIDE_REASON_MAX = 2000
+
+
+def _override_reason(value: str) -> str:
+    if not _OVERRIDE_REASON_MIN <= len(value) <= _OVERRIDE_REASON_MAX:
+        raise typer.BadParameter(f"must be {_OVERRIDE_REASON_MIN}-{_OVERRIDE_REASON_MAX} characters (got {len(value)})")
+    return value
+
+
+@submissions_app.command("list")
+def submissions_list(
+    status: str | None = typer.Option(
+        None, "--status", help="Comma-separated: blocked_inline, blocked_llm, review_error, pending_llm, ..."
+    ),
+    submitter: str | None = typer.Option(None, "--submitter", help="Submitter user id (exact match)."),
+    type: str | None = typer.Option(None, "--type", help="skill | agent | plugin"),
+    name: str | None = typer.Option(None, "--name", help="Case-insensitive name substring."),
+    version: str | None = typer.Option(None, "--version", help="Case-insensitive version substring."),
+    limit: int = typer.Option(100, "--limit", help="Max rows (server clamps to 1-500)."),
+    skip: int = typer.Option(0, "--skip", help="Rows to skip."),
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON."),
+):
+    """List store submissions newest-first (admin only)."""
+    params: dict = {}
+    for key, value in (
+        ("status", status),
+        ("submitter", submitter),
+        ("type", type),
+        ("name", name),
+        ("version", version),
+    ):
+        if value:
+            params[key] = value
+    params["limit"] = limit
+    if skip:
+        params["skip"] = skip
+    try:
+        body = api_get_json("/api/admin/store/submissions", **params)
+    except V2ClientError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    if json_out:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    items = body.get("items", [])
+    if not items:
+        typer.echo("No submissions match.")
+        return
+    for item in items:
+        typer.echo(
+            f"{item.get('id')}  {item.get('status')}  {item.get('type')}  "
+            f"{item.get('name')}@{item.get('version') or '-'}  {item.get('submitter_email') or '-'}"
+        )
+    typer.echo(f"{len(items)} of {body.get('total', len(items))} shown.")
+
+
+@submissions_app.command("retry")
+def submissions_retry(
+    submission_id: str = typer.Argument(..., help="Submission id."),
+):
+    """Re-queue the LLM review of a submission (admin only).
+
+    Eligible: review_error, blocked_llm, pending_llm, unpublished. Refused with
+    409 review_in_flight while a review is already running, and with 409
+    review_would_serve_blocked_bundle when the blocked verdict is what keeps a
+    Private item's live bundle from being served.
+    """
+    try:
+        body = api_post_json(f"/api/admin/store/submissions/{submission_id}/retry", {})
+    except V2ClientError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    typer.echo(f"Retry queued for {submission_id}: status {body.get('status')}.")
+
+
+@submissions_app.command("override")
+def submissions_override(
+    submission_id: str = typer.Argument(..., help="Submission id."),
+    reason: str = typer.Option(
+        ...,
+        "--reason",
+        callback=_override_reason,
+        help="Why the verdict is overridden (4-2000 characters). Recorded in the audit trail.",
+    ),
+):
+    """Force-publish a blocked submission (admin only).
+
+    An override publishes the submission and notifies the submitter; there is
+    no way to override without publishing. An item its owner kept Private is
+    approved but stays Private.
+    """
+    try:
+        body = api_post_json(
+            f"/api/admin/store/submissions/{submission_id}/override",
+            {"reason": reason},
+        )
+    except V2ClientError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    typer.echo(f"Overridden and published: submission {submission_id}, entity {body.get('entity_id')}.")
 
 
 @admin_store_app.command("lint-findings")
@@ -176,7 +282,7 @@ def pull_bundle(
 def store_info(
     json_out: bool = typer.Option(False, "--json"),
 ):
-    """Summary of the Store: total entities, breakdown by type, total size.
+    """Summary of the Store Items visible to you: count, breakdown by type, total size.
 
     Assembled client-side from a paginated /entities sweep so it stays
     in sync with what `pull` would emit.
@@ -215,7 +321,8 @@ def store_info(
     if json_out:
         typer.echo(json.dumps(summary, indent=2))
         return
-    typer.echo(f"Store: {total_entities} entit, {total_size:,} bytes total")
+    noun = "Store Item" if total_entities == 1 else "Store Items"
+    typer.echo(f"{total_entities} {noun} visible to you, {total_size:,} bytes total")
     for t in sorted(by_type):
         typer.echo(f"  {t:8s} {by_type[t]}")
 

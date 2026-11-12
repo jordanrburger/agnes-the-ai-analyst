@@ -13,18 +13,12 @@ asserting the exact `docker`/`curl` command lines the topology
 detection + rolling-recreate + defer logic produces. This wrapper just
 makes it part of the ``pytest tests/`` run so CI enforces it automatically
 instead of requiring a manual invocation.
-
-Like ``tests/test_db_backup_pg_canary.py``, this needs a bash >=4
-interpreter on PATH — not because ``agnes-auto-upgrade.sh`` itself uses a
-bash-4-only construct (it doesn't), but for consistency with the sibling
-host-script harnesses in this wave, which do (``${STAGE^^}`` in
-``agnes-db-backup.sh`` / ``agnes-watchdog.sh``). Skips rather than fails
-when no bash >=4 is discoverable, so an unpatched macOS toolchain doesn't
-block a local run; install one (e.g. ``brew install bash``) to exercise it.
 """
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -32,6 +26,16 @@ from pathlib import Path
 import pytest
 
 HARNESS = Path("tests/test_auto_upgrade_role_split.sh")
+
+
+def _harness_groups() -> tuple[str, ...]:
+    match = re.search(r"^group_names=\(([^)]*)\)$", HARNESS.read_text(encoding="utf-8"), re.MULTILINE)
+    if match is None or not match.group(1).split():
+        raise RuntimeError(f"no group_names=(...) line in {HARNESS}; the harness groups cannot be collected")
+    return tuple(match.group(1).split())
+
+
+GROUPS = _harness_groups()
 
 # Host-side artifacts the VM runs: the ops scripts plus the boot startup
 # template that seeds them. Every one of these is refreshed from the pinned
@@ -64,7 +68,15 @@ def _find_bash4() -> str | None:
     return None
 
 
-def test_role_split_rolling_recreate_and_data_refresh_defer():
+def _tail(output: str | bytes | None, lines: int = 40) -> str:
+    if output is None:
+        return "<none>"
+    text = output.decode(errors="replace") if isinstance(output, bytes) else output
+    return "\n".join(text.splitlines()[-lines:]) or "<empty>"
+
+
+@pytest.mark.parametrize("group", GROUPS)
+def test_role_split_rolling_recreate_and_data_refresh_defer(group):
     bash4 = _find_bash4()
     if bash4 is None:
         pytest.skip(
@@ -73,17 +85,28 @@ def test_role_split_rolling_recreate_and_data_refresh_defer():
             "by default."
         )
 
-    proc = subprocess.run(
-        [bash4, str(HARNESS)],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    env = {**os.environ, "PATH": f"{Path(bash4).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+    try:
+        proc = subprocess.run(
+            [bash4, str(HARNESS), group],
+            capture_output=True,
+            text=True,
+            timeout=50,
+            env=env,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        partial_out = _tail(exc.stdout)
+        partial_err = _tail(exc.stderr)
+        pytest.fail(
+            f"role-split harness group {group} did not finish within {exc.timeout:.0f}s (bash={bash4}); the scenario after the last OK line "
+            f"never finished:\n--- stdout (tail) ---\n{partial_out}\n--- stderr (tail) ---\n{partial_err}"
+        )
     assert proc.returncode == 0, (
-        f"role-split rolling-recreate harness failed (bash={bash4}):\n"
+        f"role-split rolling-recreate harness group {group} failed (bash={bash4}):\n"
         f"--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}"
     )
-    assert "OK" in proc.stdout.splitlines()[-1]
+    assert proc.stdout.splitlines()[-1].startswith(f"OK: group {group} ")
 
 
 def test_host_scripts_never_fetch_the_source_repo():

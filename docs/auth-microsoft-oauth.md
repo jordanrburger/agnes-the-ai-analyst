@@ -72,15 +72,31 @@ at all — see that section for the extra app-registration step.
 
 ## Entra group sync (off by default)
 
+> **Memberships go stale between sign-ins.** The sync below runs only in the
+> sign-in callback, so a person moved out of an Entra group keeps the Agnes
+> group, and every grant and `$user_groups` policy on it, until they next sign
+> in — a long-lived session or PAT holds it for weeks. The Entra **group
+> source** ([`auth-group-sources.md`](auth-group-sources.md#microsoft-entra-id))
+> closes that gap: with an app registration's client credentials it re-reads
+> each active user's groups at most every 15 minutes and writes the same
+> `microsoft_sync` rows and `entra:<id>` groups this sync writes, so a removal
+> lands within 15 minutes whichever door the person used. It needs no change
+> to the sign-in provider and works with the runtime `sso` provider's Entra
+> preset too.
+
 Mirrors the signed-in user's Entra ID group memberships into
 `user_group_members` (`source='microsoft_sync'`) on every Microsoft
 sign-in — the same mechanism [`auth-groups.md`](auth-groups.md) documents
-for Google Workspace. **Only the `microsoft` provider does this** — the
-separate, runtime-configured `sso` (`entra_oidc`) provider
-([`auth-sso-entra.md`](auth-sso-entra.md)) never calls into this sync; see
-`app/auth/providers/sso.py`'s own docstring for why tying the same
-env-configured-tenant sync to a PG-only, admin-editable-at-any-moment config
-row is a different, unbuilt feature rather than a small wire-up.
+for Google Workspace. The runtime-configured `sso` provider's Entra preset
+([`auth-sso-entra.md`](auth-sso-entra.md#entra-group-sync-off-by-default))
+runs the same Graph walk and writes the same `entra:<id>` groups under the
+same `microsoft_sync` source, behind its own switch
+`auth.sso.group_sync_enabled`. The two switches are separate because the
+SSO tenant is usually a different organization, with its own admin consent:
+turning this one on must not change what a customer tenant's users are
+asked to consent to. A user who signs in through both gets the membership
+set of whichever sign-in ran last; with one tenant behind both, that is the
+same set.
 
 Agnes calls `GET https://graph.microsoft.com/v1.0/me/transitiveMemberOf/microsoft.graph.group`
 with the delegated access token from the sign-in itself (paged via
@@ -159,28 +175,37 @@ working the moment a user re-consents on their own:
    `apply_user_groups` calls Graph at all) is read live on every sign-in, so
    between "flip the switch" and "restart", nothing breaks — sign-in
    requests a Graph call with a token that doesn't carry the new scope yet,
-   Graph refuses it, and the fetch fails soft (see below) exactly as if the
-   feature were still off.
+   Graph refuses it, and the fetch fails soft (see below). With
+   `AGNES_MICROSOFT_GROUP_PREFIX` set, restart right after flipping the
+   switch: until then every fetch fails, so every Microsoft sign-in is
+   refused.
 
-**Fail-soft, never fails login.** Any error along the way — the feature
+**Fail-soft for the snapshot.** Any error along the way — the feature
 disabled, an expired/insufficiently-scoped token, a Graph outage, a
 malformed response — is logged and treated as "no data": the user's
-previous `microsoft_sync` membership snapshot (if any) is left untouched,
-and sign-in proceeds. Group sync can never be the reason a user is unable
-to log in, with one deliberate exception: the prefix-filter deny gate below.
+previous `microsoft_sync` membership snapshot (if any) is left untouched.
+Without `AGNES_MICROSOFT_GROUP_PREFIX`, sign-in then proceeds, and group
+sync is never the reason a user cannot log in; with a prefix, the gate
+below decides.
 
 **Prefix filter.** `AGNES_MICROSOFT_GROUP_PREFIX` (env-only, no
 `instance.yaml` key) mirrors Google's `AGNES_GOOGLE_GROUP_PREFIX`: when set,
 only fetched groups whose `mail` (or `displayName` when the group isn't
 mail-enabled) starts with the prefix (case-insensitive) are mirrored — the
 prefix is never matched against the group's Entra object id, only its
-mail/displayName — and if Graph returns at least one group but NONE match
-the prefix, the sign-in is refused
-(`/login?error=microsoft_not_in_allowed_group`) rather than silently landing
-the user with no synced groups. An empty/failed fetch does NOT trigger this
-gate (that is the fail-soft rule above) — only a non-empty fetch with zero
-prefix matches does, since that is the case where Entra actively told Agnes
-"this user has groups, and none of them are yours".
+mail/displayName — and signing in needs a group under the prefix. The
+check runs before an account is created, so a refused first sign-in leaves
+no account behind:
+
+- Graph returns no group under the prefix, including no groups at all →
+  `/login?error=microsoft_not_in_allowed_group`.
+- Graph cannot be asked (a token without the Graph scope, an outage, a
+  malformed response) → `/login?error=microsoft_group_check_unavailable`,
+  existing accounts included. A stored `microsoft_sync` membership cannot
+  stand in: the external SSO Entra sign-in and the Entra group source write
+  the same rows, possibly for another tenant or without the prefix.
+
+While the gate is on, the email magic link creates no new accounts.
 
 **Local dev / CI**: set `AGNES_MICROSOFT_GRAPH_MOCK_GROUPS` to a
 comma-separated list of `id|mail|displayName` entries (`mail`/`displayName`
@@ -277,7 +302,8 @@ behaviours exist, but read them for what they are:
 | `microsoft_oauth_failed` | Anything raised during the token exchange: expired client secret, redirect-URI mismatch, clock skew, unreachable discovery endpoint. | Check the app log — the exception is logged server-side; the browser only ever sees the code. |
 | `domain_not_allowed` | The resolved address's domain is not in `auth.allowed_domain`. | Add the domain (CSV), or sign in with an in-domain account. Shared with the other OAuth providers. |
 | `deactivated` | The address maps to a deactivated Agnes account. | Reactivate under `/admin/users`. |
-| `microsoft_not_in_allowed_group` | Entra group sync is enabled with `AGNES_MICROSOFT_GROUP_PREFIX` set, and the user's Graph `transitiveMemberOf` fetch was non-empty but matched none of it. | Add the user to a matching Entra group, or widen/clear the prefix. Never fires for a failed/empty fetch — see the fail-soft rule in [Entra group sync](#entra-group-sync-off-by-default). |
+| `microsoft_not_in_allowed_group` | Entra group sync is enabled with `AGNES_MICROSOFT_GROUP_PREFIX` set, and the user's Graph `transitiveMemberOf` fetch returned no group under it (or no groups at all). | Add the user to a matching Entra group, or widen/clear the prefix. |
+| `microsoft_group_check_unavailable` | The prefix gate is on and Graph could not be asked. | Retry later; if it persists, check the app log for the Graph error and that the app registration has admin consent for `GroupMember.Read.All`. |
 
 ## Common failure modes
 

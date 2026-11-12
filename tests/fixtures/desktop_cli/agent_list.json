@@ -1,0 +1,80 @@
+[
+  {
+    "id": "<agent_id>",
+    "owner_user_id": "admin1",
+    "name": "Support Bot",
+    "slug": "support-bot",
+    "description": null,
+    "system_prompt": null,
+    "model": null,
+    "token_budget_monthly": null,
+    "plugins_mode": "all",
+    "connections_mode": "all",
+    "tables_mode": "all",
+    "memory_mode": "all",
+    "memory_write_mode": "propose",
+    "is_default": false,
+    "created_at": "<timestamp>",
+    "updated_at": "<timestamp>",
+    "deleted_at": null,
+    "role": "",
+    "tone": "concise",
+    "greeting": "",
+    "knowledge": [],
+    "plugins": [],
+    "surfaces": {},
+    "status": "draft",
+    "graph_mode": "all",
+    "allow_in_channels": true,
+    "instructions": "",
+    "voice_enabled": false,
+    "sign_in_modes": {},
+    "action_policy": {},
+    "schedule_count": 0,
+    "prompt_binding": null,
+    "initials": "SB",
+    "connections": [],
+    "policied_tables": [],
+    "policied_tables_in_scope": [],
+    "instructions_artifact": null,
+    "mine": true,
+    "tools_unavailable": [],
+    "card": {
+      "status": "draft",
+      "role": "",
+      "counts": {
+        "knowledge": 0,
+        "tools": 0,
+        "surfaces": 0,
+        "schedules": 0
+      },
+      "slug": "support-bot",
+      "ownership": {
+        "kind": "mine",
+        "owner_name": null
+      },
+      "management": {
+        "edit": {
+          "available": true,
+          "location": "native",
+          "reason": null,
+          "path": "/agents?open=<agent_id>"
+        },
+        "delete": {
+          "available": true,
+          "location": "native",
+          "reason": null,
+          "path": "/agents?open=<agent_id>"
+        }
+      },
+      "sharing": {
+        "visibility": "private",
+        "groups": [],
+        "pending": [],
+        "rejected": [],
+        "rejected_notes": {},
+        "approval_required": false
+      }
+    }
+  }
+]

@@ -43,28 +43,26 @@ def mcp_env(e2e_env, monkeypatch):
     return call_tool
 
 
-def test_fact_search_flag_off_raises_404(mcp_env, monkeypatch):
+@pytest.mark.parametrize(
+    ("tool", "kwargs"),
+    [
+        pytest.param("graph_search", {}, id="search"),
+        pytest.param("graph_type_map", {}, id="type-map"),
+        pytest.param("graph_facets", {}, id="facets"),
+        pytest.param("graph_neighbors", {"subject_id": "f_1"}, id="neighbors"),
+        pytest.param("graph_claims", {"subject_id": "f_1"}, id="claims"),
+        pytest.param("graph_edges", {"edge_type": "owned_by"}, id="edges"),
+    ],
+)
+def test_graph_tool_flag_off_raises_404(mcp_env, monkeypatch, tool, kwargs):
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     with pytest.raises(HTTPException) as excinfo:
-        mcp_env("graph_search", "irrelevant-token")
+        mcp_env(tool, "irrelevant-token", **kwargs)
     assert excinfo.value.status_code == 404
-    assert excinfo.value.detail == "facts_disabled"
-
-
-def test_fact_neighbors_flag_off_raises_404(mcp_env, monkeypatch):
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
-    with pytest.raises(HTTPException) as excinfo:
-        mcp_env("graph_neighbors", "irrelevant-token", subject_id="f_1")
-    assert excinfo.value.status_code == 404
-    assert excinfo.value.detail == "facts_disabled"
-
-
-def test_fact_claims_flag_off_raises_404(mcp_env, monkeypatch):
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
-    with pytest.raises(HTTPException) as excinfo:
-        mcp_env("graph_claims", "irrelevant-token", subject_id="f_1")
-    assert excinfo.value.status_code == 404
-    assert excinfo.value.detail == "facts_disabled"
+    assert excinfo.value.detail == {
+        "error": "graph_disabled",
+        "hint": "Ask an administrator to enable graph.enabled.",
+    }
 
 
 def test_fact_search_bad_token_raises_permission_error_when_flag_on(mcp_env, monkeypatch):
@@ -74,23 +72,12 @@ def test_fact_search_bad_token_raises_permission_error_when_flag_on(mcp_env, mon
     assert "could not authenticate" in str(excinfo.value)
 
 
-def test_facts_disabled_is_checked_before_authentication(mcp_env, monkeypatch):
-    """Mirrors the REST router: `require_graph_enabled` is the FIRST gate,
-    so a caller with no credential at all still sees `facts_disabled`
-    rather than an auth error — same "close the whole surface" posture as
-    `require_agent_profiles_enabled` (app/auth/access.py)."""
+def test_mcp_graph_disabled_is_checked_before_tool_authentication(mcp_env, monkeypatch):
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     with pytest.raises(HTTPException) as excinfo:
         mcp_env("graph_claims", "", subject_id="f_1")
     assert excinfo.value.status_code == 404
-    assert excinfo.value.detail == "facts_disabled"
-
-
-def test_fact_edges_flag_off_raises_404(mcp_env, monkeypatch):
-    """The relationship-shaped read (TCRD-295) sits behind the same
-    router-level-equivalent gate as its four siblings."""
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
-    with pytest.raises(HTTPException) as excinfo:
-        mcp_env("graph_edges", "irrelevant-token", edge_type="owned_by")
-    assert excinfo.value.status_code == 404
-    assert excinfo.value.detail == "facts_disabled"
+    assert excinfo.value.detail == {
+        "error": "graph_disabled",
+        "hint": "Ask an administrator to enable graph.enabled.",
+    }

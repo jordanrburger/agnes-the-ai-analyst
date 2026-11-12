@@ -15,10 +15,7 @@ from src.repositories import use_pg
 
 router = APIRouter(tags=["ui-previews"])
 
-PREVIEW_SWITCHES: dict[str, str] = {
-    "artifacts-list": "artifacts_list_preview",
-    "artifacts-filters": "artifacts_list_preview",
-}
+PREVIEW_SWITCHES: dict[str, str] = {}
 MAX_COMMENT_LENGTH = 2000
 
 

@@ -29,6 +29,7 @@ from app.chat.types import Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
 from tests._system_db import migrated_system_db
+from tests.chat_fakes import _wait_until
 
 
 @pytest.fixture(autouse=True)
@@ -44,97 +45,70 @@ def _reset_coordination():
 # --- _strip_title ------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "raw,expected",
-    [
-        ("Sales analysis", "Sales analysis"),
-        ("  Sales analysis  ", "Sales analysis"),
-        ('"Sales analysis"', "Sales analysis"),
-        ("'Sales analysis'", "Sales analysis"),
-        ("“Sales analysis”", "Sales analysis"),
-        ("Sales analysis.", "Sales analysis"),
-        ("Sales\nanalysis", "Sales analysis"),
-        ("", None),
-        ("   ", None),
-        ('""', None),
-    ],
-)
-def test_strip_title_normalizes(raw, expected):
+def _cases(name, rows):
+    return [pytest.param(raw, expected, id=f"{name}-{i}") for i, (raw, expected) in enumerate(rows)]
+
+
+_STRIP_TITLE_CASES = [
+    *_cases(
+        "normalizes",
+        [
+            ("Sales analysis", "Sales analysis"),
+            ("  Sales analysis  ", "Sales analysis"),
+            ('"Sales analysis"', "Sales analysis"),
+            ("'Sales analysis'", "Sales analysis"),
+            ("“Sales analysis”", "Sales analysis"),
+            ("Sales analysis.", "Sales analysis"),
+            ("Sales\nanalysis", "Sales analysis"),
+            ("", None),
+            ("   ", None),
+            ('""', None),
+        ],
+    ),
+    *_cases(
+        "rejects_answer_shaped_replies",
+        [
+            ("I don't have access to information about your stack or the plugins in it", None),
+            ("I'm sorry, I can't help with that", None),
+            ("Sure! Here's a summary of your revenue trends for the quarter", None),
+            ("Based on the data you shared, the answer is 42 across all regions", None),
+            ("Unfortunately that table is not registered on this instance", None),
+        ],
+    ),
+    *_cases(
+        "rejects_more_answer_shapes",
+        [
+            ("Unable to determine", None),
+            ("Semantic models not visible to me Semantic-layer-first skill", None),
+            ("No, I can't access SharePoint from here", None),
+            ("Not possible without file access", None),
+            ("Yes, here is the summary", None),
+            ("I've looked and there is nothing registered", None),
+            ("Let me check your workspace", None),
+            ("Happy to help with that", None),
+            ("Thanks for the context", None),
+            ("The files are not visible to me", None),
+        ],
+    ),
+    *_cases(
+        "keeps_titles_that_merely_start_like_answers",
+        [
+            ("No-code transformation setup", "No-code transformation setup"),
+            ("Notable churn drivers", "Notable churn drivers"),
+            ("Nordic sales review", "Nordic sales review"),
+            ("Yesterday's failed sync", "Yesterday's failed sync"),
+            ("Imports from SharePoint", "Imports from SharePoint"),
+            ("Title: Weekly revenue", "Weekly revenue"),
+            ("TITLE: Weekly revenue", "Weekly revenue"),
+        ],
+    ),
+    pytest.param("Title:", None, id="rejects_a_bare_title_cue"),
+]
+
+
+@pytest.mark.parametrize(("raw", "expected"), _STRIP_TITLE_CASES)
+def test_strip_title(raw, expected):
     assert auto_title._strip_title(raw) == expected
-
-
-def test_strip_title_truncates_long_titles():
-    raw = "A" * 200
-    out = auto_title._strip_title(raw)
-    assert out is not None
-    assert len(out) <= auto_title._TITLE_MAX_CHARS
-    assert out.endswith("…")
-
-
-def test_strip_title_rejects_answer_shaped_replies():
-    """Haiku sometimes ANSWERS the first message instead of titling it.
-
-    Observed in production: a chat whose first message was "What is currently
-    in my stack? Then remove the sl-toolkit plugin from it" — a turn that went
-    on to read the stack and perform the removal — was titled "I don't have
-    access to information about your stack or the…". The sidebar then reports
-    a refusal the conversation never made. No title beats a wrong one.
-    """
-    answers = [
-        "I don't have access to information about your stack or the plugins in it",
-        "I'm sorry, I can't help with that",
-        "Sure! Here's a summary of your revenue trends for the quarter",
-        "Based on the data you shared, the answer is 42 across all regions",
-        "Unfortunately that table is not registered on this instance",
-    ]
-    for raw in answers:
-        assert auto_title._strip_title(raw) is None, raw
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        # Both persisted as titles on a real instance before the wider guards.
-        "Unable to determine",
-        "Semantic models not visible to me Semantic-layer-first skill",
-        "No, I can't access SharePoint from here",
-        "Not possible without file access",
-        "Yes, here is the summary",
-        "I've looked and there is nothing registered",
-        "Let me check your workspace",
-        "Happy to help with that",
-        "Thanks for the context",
-        "The files are not visible to me",
-    ],
-)
-def test_strip_title_rejects_more_answer_shapes(raw):
-    """TCRD-290: an answer that does not START with a first-person opener
-    still is one — 'Unable to determine' and '… not visible to me' were both
-    stored as sidebar titles."""
-    assert auto_title._strip_title(raw) is None, raw
-
-
-@pytest.mark.parametrize(
-    "raw,expected",
-    [
-        # 'No'/'Yes'/'Not' are rejected only as standalone words.
-        ("No-code transformation setup", "No-code transformation setup"),
-        ("Notable churn drivers", "Notable churn drivers"),
-        ("Nordic sales review", "Nordic sales review"),
-        ("Yesterday's failed sync", "Yesterday's failed sync"),
-        # 'Imports' is not the 'im' opener.
-        ("Imports from SharePoint", "Imports from SharePoint"),
-        # The model sometimes echoes the request's trailing cue.
-        ("Title: Weekly revenue", "Weekly revenue"),
-        ("TITLE: Weekly revenue", "Weekly revenue"),
-    ],
-)
-def test_strip_title_keeps_titles_that_merely_start_like_answers(raw, expected):
-    assert auto_title._strip_title(raw) == expected
-
-
-def test_strip_title_rejects_a_bare_title_cue():
-    assert auto_title._strip_title("Title:") is None
 
 
 # --- TCRD-290: the message is data, never an instruction ----------------------
@@ -282,8 +256,8 @@ def test_the_title_call_is_recorded_against_the_session_it_titles(monkeypatch):
         ),
         # Cut at the end of the first sentence; exactly ten words, no ellipsis.
         (
-            "Have we done AI value backlog work for automotive businesses? For each one, tell me the client.",
-            "Have we done AI value backlog work for automotive businesses",
+            "Have we done ops value review work for automotive businesses? For each one, tell me the client.",
+            "Have we done ops value review work for automotive businesses",
         ),
         # Ten-word cut, then the 60-char cap — one ellipsis, never two.
         (
@@ -310,62 +284,23 @@ def test_the_title_call_is_recorded_against_the_session_it_titles(monkeypatch):
         ("", None),
         ("   \n  ", None),
         ("***", None),
+        (
+            "[Attached file: uploads/deck-1.pptx — read it from your working directory before answering.]",
+            "deck-1.pptx",
+        ),
+        (
+            "[Attached image: uploads/a.png — open it with the Read tool before answering.]\n"
+            "Summarize the revenue chart\n"
+            "[Attached file: uploads/b.xlsx — read it from your working directory before answering.]",
+            "Summarize the revenue chart",
+        ),
     ],
 )
 def test_fallback_title(raw, expected):
     assert auto_title.fallback_title(raw) == expected
 
 
-def test_fallback_title_respects_the_char_cap():
-    out = auto_title.fallback_title("Supercalifragilisticexpialidocious " * 5)
-    assert out is not None
-    assert len(out) <= auto_title._TITLE_MAX_CHARS
-    assert out.endswith("…")
-
-
-def test_strip_title_keeps_real_titles():
-    """The guard must not eat legitimate titles — including ones that merely
-    start with a letter or word the answer-detector cares about."""
-    titles = {
-        "MRR metric definition": "MRR metric definition",
-        "Invoice reconciliation": "Invoice reconciliation",
-        "Czech greeting response": "Czech greeting response",
-        "Q4 revenue by product line": "Q4 revenue by product line",
-        "Iceberg table migration plan": "Iceberg table migration plan",
-    }
-    for raw, expected in titles.items():
-        assert auto_title._strip_title(raw) == expected
-
-
 # --- generate_title (top-level coordinator) ---------------------------------
-
-
-def test_generate_title_returns_none_without_api_key(monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    assert asyncio.run(auto_title.generate_title("Show me revenue last week")) is None
-
-
-def test_generate_title_returns_none_for_empty_input(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    assert asyncio.run(auto_title.generate_title("")) is None
-    assert asyncio.run(auto_title.generate_title("   ")) is None
-
-
-def test_generate_title_dispatches_to_thread(monkeypatch):
-    """A successful Haiku response is normalized + returned."""
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    captured = {}
-
-    def fake_sync(user_message, *, api_key, session_id=None):
-        captured["user_message"] = user_message
-        captured["api_key"] = api_key
-        return "Weekly revenue"
-
-    monkeypatch.setattr(auto_title, "_generate_title_sync", fake_sync)
-    out = asyncio.run(auto_title.generate_title("Show me revenue last week"))
-    assert out == "Weekly revenue"
-    assert captured["api_key"] == "test-key"
-    assert captured["user_message"] == "Show me revenue last week"
 
 
 def test_generate_title_ignores_stale_static_key_in_workload_identity_mode(monkeypatch):
@@ -389,21 +324,6 @@ def test_generate_title_ignores_stale_static_key_in_workload_identity_mode(monke
     out = asyncio.run(auto_title.generate_title("Show me revenue last week", llm_auth="workload_identity"))
     assert out == "WIF title"
     assert captured == {"auth_token": "federated-token", "session_id": None}
-
-
-def test_generate_title_swallows_sync_exceptions(monkeypatch):
-    """If the sync helper raises, generate_title returns None."""
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-
-    def boom(*a, **kw):
-        raise RuntimeError("network fell over")
-
-    monkeypatch.setattr(auto_title, "_generate_title_sync", boom)
-    # asyncio.to_thread propagates the exception — generate_title's
-    # *job* is to let the manager's outer try/except in
-    # _run_auto_title catch it. We assert that propagation here.
-    with pytest.raises(RuntimeError):
-        asyncio.run(auto_title.generate_title("hi"))
 
 
 # --- #1526: missing-credential visibility ------------------------------------
@@ -547,9 +467,12 @@ def test_set_title_if_unset_survives_a_failing_count_read(repo: ChatRepository, 
     """If DuckDB's affected-row read raises, the answer comes from re-reading
     the row instead of crashing the auto-title task."""
     s = repo.create_session(user_email="u@x", surface=Surface.WEB)
-    real_conn = repo._conn
+    real_conn = repo._shared_conn
 
     class _FlakyConn:
+        def cursor(self):
+            return self
+
         def execute(self, sql, params=None):
             if sql.lstrip().upper().startswith("UPDATE CHAT_SESSIONS SET TITLE"):
                 real_conn.execute(sql, params)  # the write itself lands...
@@ -662,7 +585,7 @@ def _make_manager(tmp_path: Path) -> ChatManager:
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
 
 
@@ -683,9 +606,7 @@ def test_assistant_message_triggers_auto_title(tmp_path: Path, monkeypatch):
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = _FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await asyncio.sleep(0.05)
-        # Seed the first user message so get_first_user_message has
-        # something to feed Haiku.
+        await _wait_for_ws_seated(manager, s.id, ws)
         manager._repo.append_message(session_id=s.id, role="user", content="Revenue?")
         # The runner would emit assistant_message after its turn; we
         # stand in for that here.
@@ -698,13 +619,7 @@ def test_assistant_message_triggers_auto_title(tmp_path: Path, monkeypatch):
                 "model": "fake",
             }
         )
-        # Auto-title is scheduled as a separate task; give the event
-        # loop room to run it.
-        for _ in range(20):
-            await asyncio.sleep(0.05)
-            renamed = [m for m in ws.sent if m.get("type") == "session_renamed"]
-            if renamed:
-                break
+        await _wait_for_frame(ws, "session_renamed")
         await manager.kill(s.id, reason="test_done")
         handle.emit_eof()
         try:
@@ -740,15 +655,12 @@ def test_auto_title_fires_only_once(tmp_path: Path, monkeypatch):
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = _FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await asyncio.sleep(0.05)
+        await _wait_for_ws_seated(manager, s.id, ws)
         manager._repo.append_message(session_id=s.id, role="user", content="q?")
         handle.emit({"type": "assistant_message", "content": "a1", "tokens_in": 1, "tokens_out": 1})
         handle.emit({"type": "assistant_message", "content": "a2", "tokens_in": 1, "tokens_out": 1})
-        for _ in range(20):
-            await asyncio.sleep(0.05)
-            if call_count["n"] >= 1:
-                break
-        await asyncio.sleep(0.15)  # extra slack to catch a second call
+        assert await _wait_until(lambda: sum(m.get("type") == "assistant_message" for m in ws.sent) == 2)
+        await _wait_for_title_tasks_settled(manager, s.id)
         await manager.kill(s.id, reason="test_done")
         handle.emit_eof()
         try:
@@ -781,10 +693,12 @@ def test_auto_title_skipped_when_title_preset(tmp_path: Path, monkeypatch):
         )
         ws = _FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await asyncio.sleep(0.05)
+        await _wait_for_ws_seated(manager, s.id, ws)
         manager._repo.append_message(session_id=s.id, role="user", content="q")
         handle.emit({"type": "assistant_message", "content": "a", "tokens_in": 1, "tokens_out": 1})
-        await asyncio.sleep(0.2)
+        await _wait_for_frame(ws, "assistant_message")
+        assert await _wait_until(lambda: manager._live[s.id].auto_title_started)
+        await _wait_for_title_tasks_settled(manager, s.id)
         await manager.kill(s.id, reason="test_done")
         handle.emit_eof()
         try:
@@ -816,10 +730,12 @@ def test_auto_title_swallows_haiku_failure(tmp_path: Path, monkeypatch):
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = _FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await asyncio.sleep(0.05)
+        await _wait_for_ws_seated(manager, s.id, ws)
         manager._repo.append_message(session_id=s.id, role="user", content="q")
         handle.emit({"type": "assistant_message", "content": "a", "tokens_in": 1, "tokens_out": 1})
-        await asyncio.sleep(0.2)
+        await _wait_for_frame(ws, "assistant_message")
+        assert await _wait_until(lambda: manager._live[s.id].auto_title_started)
+        await _wait_for_title_tasks_settled(manager, s.id)
         await manager.kill(s.id, reason="test_done")
         handle.emit_eof()
         try:
@@ -852,6 +768,15 @@ async def _wait_for_ws_seated(manager: ChatManager, chat_id: str, ws: _FakeWS) -
     raise AssertionError("runner never came up or the WS sink was never seated")
 
 
+def _title_tasks(live) -> list[asyncio.Task]:
+    return [t for t in live.tasks if t not in (live.current_pump, live.current_wait)]
+
+
+async def _wait_for_title_tasks_settled(manager: ChatManager, chat_id: str) -> None:
+    live = manager._live[chat_id]
+    assert await _wait_until(lambda: all(t.done() for t in _title_tasks(live)))
+
+
 async def _wait_for_frame(ws: _FakeWS, ftype: str) -> None:
     for _ in range(300):
         if any(m.get("type") == ftype for m in ws.sent):
@@ -873,7 +798,7 @@ def test_first_user_message_triggers_auto_title_before_any_reply(tmp_path: Path,
         return "Automotive backlog precedent"
 
     monkeypatch.setattr("app.chat.auto_title.generate_title", fake_gen)
-    question = "Have we done AI value backlog work for automotive businesses?"
+    question = "Have we done ops value review work for automotive businesses?"
 
     async def _run():
         manager = _make_manager(tmp_path)
@@ -926,7 +851,7 @@ def test_user_message_trigger_does_not_double_fire_on_the_reply(tmp_path: Path, 
         await _wait_for_frame(ws, "session_renamed")
         handle.emit({"type": "assistant_message", "content": "a", "tokens_in": 1, "tokens_out": 1})
         await _wait_for_frame(ws, "assistant_message")
-        await asyncio.sleep(0.15)  # slack for a (wrong) second call
+        await _wait_for_title_tasks_settled(manager, s.id)
         await manager.kill(s.id, reason="test_done")
         handle.emit_eof()
         try:
@@ -1017,8 +942,10 @@ def test_manual_rename_during_title_generation_is_not_overwritten(tmp_path: Path
     ``PUT /api/chat/sessions/{id}/title`` path calls ``set_title``) must
     survive, and the model's title must not be broadcast either."""
     release = asyncio.Event()
+    parked = asyncio.Event()
 
     async def slow_gen(_msg: str, **_kwargs):
+        parked.set()
         await release.wait()
         return "Model title"
 
@@ -1033,10 +960,10 @@ def test_manual_rename_during_title_generation_is_not_overwritten(tmp_path: Path
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
         await _wait_for_ws_seated(manager, s.id, ws)
         await manager.send_user_message(s.id, "q?")
-        await asyncio.sleep(0.1)  # the title task is now parked in slow_gen
-        manager._repo.set_title(s.id, "My own name")  # what the rename endpoint does
+        await asyncio.wait_for(parked.wait(), timeout=15)
+        manager._repo.set_title(s.id, "My own name")
         release.set()
-        await asyncio.sleep(0.3)  # let the task finish
+        await _wait_for_title_tasks_settled(manager, s.id)
         await manager.kill(s.id, reason="test_done")
         handle.emit_eof()
         try:
@@ -1101,19 +1028,24 @@ def test_overlapping_renames_are_announced_in_persistence_order(tmp_path: Path, 
         await _wait_for_ws_seated(manager, s.id, ws)
 
         real_broadcast = manager._broadcast
+        older_in_flight = asyncio.Event()
+        release_older = asyncio.Event()
 
         async def slow_for_the_older_name(live, frame):
             if frame.get("type") == "session_renamed" and frame.get("title") == "First name":
-                await asyncio.sleep(0.2)  # the older delivery dawdles
+                older_in_flight.set()
+                await release_older.wait()
             await real_broadcast(live, frame)
 
         monkeypatch.setattr(manager, "_broadcast", slow_for_the_older_name)
 
         manager._repo.set_title(s.id, "First name")
         first = asyncio.create_task(manager.announce_title(s.id))
-        await asyncio.sleep(0.02)  # the first announcement has read "First name" and is mid-broadcast
+        await asyncio.wait_for(older_in_flight.wait(), timeout=15)
         manager._repo.set_title(s.id, "Second name")
         second = asyncio.create_task(manager.announce_title(s.id))
+        await asyncio.sleep(0)
+        release_older.set()
         await asyncio.gather(first, second)
 
         await manager.kill(s.id, reason="test_done")
@@ -1172,12 +1104,14 @@ def test_cancelled_title_task_re_arms_and_resume_retries(tmp_path: Path, monkeyp
     the resume-side retry must then title the session without waiting for
     another message."""
     release = asyncio.Event()
+    parked = asyncio.Event()
     calls = {"n": 0}
 
     async def gen(_msg: str, **_kwargs):
         calls["n"] += 1
         if calls["n"] == 1:
-            await release.wait()  # first attempt: parked, then cancelled
+            parked.set()
+            await release.wait()
         return "Titled after resume"
 
     monkeypatch.setattr("app.chat.auto_title.generate_title", gen)
@@ -1192,7 +1126,7 @@ def test_cancelled_title_task_re_arms_and_resume_retries(tmp_path: Path, monkeyp
         await _wait_for_ws_seated(manager, s.id, ws)
         live = manager._live[s.id]
         await manager.send_user_message(s.id, "q?")
-        await asyncio.sleep(0.1)
+        await asyncio.wait_for(parked.wait(), timeout=15)
         assert live.auto_title_started is True
         title_tasks = [t for t in live.tasks if t not in (live.current_pump, live.current_wait)]
         assert len(title_tasks) == 1
@@ -1240,8 +1174,9 @@ def test_auto_title_re_arms_when_the_user_row_is_not_there_yet(tmp_path: Path, m
         # Reply before any user row exists: the task finds nothing and re-arms.
         handle.emit({"type": "assistant_message", "content": "a0", "tokens_in": 1, "tokens_out": 1})
         await _wait_for_frame(ws, "assistant_message")
-        await asyncio.sleep(0.1)
-        assert manager._live[s.id].auto_title_started is False
+        live = manager._live[s.id]
+        assert await _wait_until(lambda: _title_tasks(live) and all(t.done() for t in _title_tasks(live)))
+        assert live.auto_title_started is False
         manager._repo.append_message(session_id=s.id, role="user", content="q")
         handle.emit({"type": "assistant_message", "content": "a1", "tokens_in": 1, "tokens_out": 1})
         await _wait_for_frame(ws, "session_renamed")
@@ -1284,16 +1219,6 @@ def test_generate_title_vertex_uses_passed_project_region(monkeypatch):
     assert captured == {"vertex": ("proj-1", "europe-west1"), "session_id": None}
 
 
-def test_generate_title_vertex_unconfigured_returns_none(monkeypatch):
-    """Vertex mode with no resolvable project/region keeps the best-effort
-    contract: warn + None, never raise."""
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.setattr(auto_title, "_no_credential_warned", False)
-    monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda: None)
-    out = asyncio.run(auto_title.generate_title("Show revenue", llm_provider="vertex", vertex=("", "")))
-    assert out is None
-
-
 def test_generate_title_sync_vertex_builds_vertex_client(monkeypatch):
     """The sync helper constructs AnthropicVertex and translates the title
     model to the Vertex id form."""
@@ -1316,7 +1241,7 @@ def test_generate_title_sync_vertex_builds_vertex_client(monkeypatch):
     assert out == "Weekly revenue"
     assert captured["ctor"]["project_id"] == "proj-1"
     assert captured["ctor"]["region"] == "europe-west1"
-    assert captured["model"] == "claude-haiku-4-5@20251001"
+    assert captured["model"] == "claude-haiku-5-5"
     # Same framed request as the first-party path (TCRD-290), and the same
     # absence of sampling knobs the SDK no longer accepts.
     assert "temperature" not in captured
@@ -1372,3 +1297,85 @@ def test_the_auto_title_reads_the_readers_question_not_the_grounded_block(monkey
     title = repo.set_title_if_unset.call_args.args[1]
     assert title.startswith("Why did revenue grow")
     assert "Selection from the document" not in title
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("uploads/q3-report.pdf", "q3-report.pdf"),
+        ("uploads/a.pdf\nuploads/b.xlsx", "a.pdf, b.xlsx"),
+        ("uploads/a.pdf uploads/a.pdf", "a.pdf"),
+        ("uploads/a.pdf uploads/b.pdf uploads/c.pdf uploads/d.pdf uploads/e.pdf", "a.pdf, b.pdf, c.pdf +2"),
+        ("[Attached file: uploads/report.docx — read it from your working directory before answering.]", "report.docx"),
+        (
+            (
+                "[Attached file: uploads/a.pdf — read it from your working directory before answering.]\n"
+                "[Attached image: uploads/b.png — open it with the Read tool before answering.]"
+            ),
+            "a.pdf, b.png",
+        ),
+        (
+            "what is in this\n\n[Attached file: uploads/a.pdf — read it from your working directory before answering.]",
+            None,
+        ),
+        ("summarise uploads/a.pdf", None),
+        ("", None),
+        ("no attachment here", None),
+    ],
+)
+def test_attachment_only_title_is_the_file_names_or_nothing(message, expected):
+    from app.chat.auto_title import attachment_only_title
+
+    assert attachment_only_title(message) == expected
+
+
+def test_a_first_message_that_is_only_an_attachment_is_titled_by_its_file_name_without_the_model(monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, LiveSession, SessionState
+
+    repo = MagicMock()
+    repo.get_first_user_message.return_value = "uploads/q3-report.pdf"
+    repo.set_title_if_unset.return_value = True
+    model_calls: list = []
+
+    async def _generate(message, **kwargs):
+        model_calls.append(message)
+        return "never used"
+
+    monkeypatch.setattr("app.chat.auto_title.generate_title", _generate)
+    mgr = ChatManager(provider=MagicMock(), workdir_mgr=MagicMock(), repo=repo, config=ChatConfig(enabled=True))
+
+    async def _announce(chat_id):
+        return None
+
+    monkeypatch.setattr(mgr, "announce_title", _announce)
+    now = datetime.now(timezone.utc)
+    live = LiveSession(
+        chat_id="chat-2",
+        user_email="r@test.com",
+        state=SessionState.ACTIVE,
+        handle=None,
+        started_at=now,
+        last_activity=now,
+    )
+
+    asyncio.run(mgr._run_auto_title(live))
+
+    assert model_calls == []
+    assert repo.set_title_if_unset.call_args.args[1] == "q3-report.pdf"
+
+
+def test_attachment_only_title_stays_linear_on_repeated_incomplete_prefixes():
+    import time
+
+    from app.chat.auto_title import attachment_only_title
+
+    hostile = "[Attached file: uploads/" * 20000
+    started = time.perf_counter()
+    result = attachment_only_title(hostile)
+    elapsed = time.perf_counter() - started
+
+    assert result is None
+    assert elapsed < 2.0

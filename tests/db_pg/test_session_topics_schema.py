@@ -4,13 +4,15 @@ that would otherwise surface as a red CI run rather than as a design choice."""
 from src.db_pg import Base
 
 
-def test_all_four_tables_are_registered():
+def test_clustering_and_taxonomy_tables_are_registered():
     names = set(Base.metadata.tables)
     assert {
         "session_facet_embeddings",
         "session_topic_runs",
         "session_topics",
         "session_topic_assignments",
+        "session_taxonomy_nodes",
+        "session_taxonomy_events",
     } <= names
 
 
@@ -32,10 +34,3 @@ def test_embeddings_cascade_from_session_facets():
     fks = list(Base.metadata.tables["session_facet_embeddings"].foreign_key_constraints)
     assert fks, "session_facet_embeddings must cascade from session_facets"
     assert all(fk.ondelete == "CASCADE" for fk in fks)
-
-
-def test_revision_is_shipped():
-    from pathlib import Path
-
-    shipped = Path("migrations/shipped_revision_ids.txt").read_text().split()
-    assert "0146_session_topics" in shipped

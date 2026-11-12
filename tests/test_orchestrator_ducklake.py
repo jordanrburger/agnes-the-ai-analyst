@@ -668,30 +668,6 @@ class TestDucklakeRebuild:
             "via .to_arrow_reader(); see this test's docstring for measured reference numbers"
         )
 
-    def test_legacy_backend_default_untouched(self, tmp_path, monkeypatch):
-        """Zero-config default (no AGNES_ANALYTICS_BACKEND set) must still
-        route through the untouched legacy rebuild-and-swap path."""
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.delenv("AGNES_ANALYTICS_BACKEND", raising=False)
-        (tmp_path / "extracts").mkdir()
-        (tmp_path / "analytics").mkdir()
-
-        import src.analytics_backend as ab
-
-        ab.reset_analytics_backend_cache()
-        try:
-            from src.orchestrator import SyncOrchestrator
-
-            db_path = str(tmp_path / "analytics" / "server.duckdb")
-            orch = SyncOrchestrator(analytics_db_path=db_path)
-            result = orch.rebuild()
-            assert result == {}
-            # The legacy path's artifact — server.duckdb — must exist;
-            # nothing ducklake-related should have been touched.
-            assert Path(db_path).exists()
-        finally:
-            ab.reset_analytics_backend_cache()
-
 
 class TestMigrateToBackendDucklakeDirection:
     """``SyncOrchestrator.migrate_to_backend("ducklake")`` (wave-2G Task 6)

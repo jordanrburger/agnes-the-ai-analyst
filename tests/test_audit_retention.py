@@ -46,39 +46,30 @@ def _backdate(conn, entry_id: str, days_ago: int) -> None:
 # ---------------------------------------------------------------------------
 
 
+_UNSET = object()
+
+
 class TestAuditRetentionDaysConfig:
-    def test_default_is_365(self, monkeypatch):
-        import app.instance_config as ic
-
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: default)
-        assert ic.get_audit_retention_days() == 365
-
-    def test_reads_configured_value(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("configured", "expected"),
+        [
+            pytest.param(_UNSET, 365, id="default_is_365"),
+            pytest.param(30, 30, id="reads_configured_value"),
+            pytest.param(0, 0, id="zero_is_valid_keep_forever"),
+            pytest.param("garbage", 365, id="invalid_value_falls_back_to_default"),
+            pytest.param(-10, 0, id="negative_value_clamped_to_zero"),
+        ],
+    )
+    def test_retention_days(self, monkeypatch, configured, expected):
         import app.instance_config as ic
 
         def _get_value(*keys, default=None):
-            return 30 if keys == ("audit", "retention_days") else default
+            if configured is _UNSET or keys != ("audit", "retention_days"):
+                return default
+            return configured
 
         monkeypatch.setattr(ic, "get_value", _get_value)
-        assert ic.get_audit_retention_days() == 30
-
-    def test_zero_is_valid_keep_forever(self, monkeypatch):
-        import app.instance_config as ic
-
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: 0)
-        assert ic.get_audit_retention_days() == 0
-
-    def test_invalid_value_falls_back_to_default(self, monkeypatch):
-        import app.instance_config as ic
-
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: "garbage")
-        assert ic.get_audit_retention_days() == 365
-
-    def test_negative_value_clamped_to_zero(self, monkeypatch):
-        import app.instance_config as ic
-
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: -10)
-        assert ic.get_audit_retention_days() == 0
+        assert ic.get_audit_retention_days() == expected
 
 
 # ---------------------------------------------------------------------------
@@ -228,13 +219,6 @@ class TestRunAuditPruneEndpoint:
 
 
 class TestActivityCenterFanOutLinks:
-    def test_page_links_to_sessions_and_telemetry(self, seeded_app, admin_user):
-        c = seeded_app["client"]
-        resp = c.get("/admin/activity", headers=admin_user)
-        assert resp.status_code == 200
-        assert 'href="/admin/sessions"' in resp.text
-        assert 'href="/admin/telemetry"' in resp.text
-
     def test_admin_gate_non_admin_blocked(self, seeded_app, analyst_user):
         """Unchanged: a non-admin still gets 403 on the page."""
         c = seeded_app["client"]

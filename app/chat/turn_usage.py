@@ -14,35 +14,17 @@ DESTRUCTIVE (``kv_delete`` — Redis ``GETDEL``, the in-memory backend's pop),
 which is the design's safety property: no watermark state anywhere, so a
 process restart or gateway takeover cannot double-count.
 
-Precision, stated rather than implied: counters are conserved, not
-turn-perfect — a completion landing exactly at the drain boundary attributes
-to the adjacent turn; counters a session never drains again expire with the
-TTL; a multi-model turn keeps the LAST completion's model. Every function
-here swallows every failure: a measurement must never cost a turn or a
-forward.
-
 Completion TIMING rides the same seam as a second, independent pair
 (``add_turn_timing`` / ``drain_turn_timing``): the broker records each
 completion's wall time and time-to-first-byte, the manager drains them once
 per turn onto the assistant message. Kept apart from the token counters so a
 completion whose usage could not be parsed still keeps its timing, and so a
 timing-only turn can never hydrate a frame with zero tokens.
-
-The timing pair has the same precision contract as the token pair, and the
-same reason it holds in practice: the three counters are written and drained
-as separate keys (there is no multi-key atomic operation in the coordination
-backend), but the broker writes them in the stream's ``finally`` — BEFORE the
-sandbox can observe the response end, and therefore before the engine can
-emit the ``assistant_message`` whose persistence drains them. A write and a
-drain of the same session are causally ordered, not racing; the residual
-window (an engine acting on ``message_stop`` a few microseconds before the
-upstream EOF reaches the broker) moves a whole completion to the adjacent
-turn, the conservation property stated above, and would need that window to
-land between two of three back-to-back ``incr`` calls to split one.
 """
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import Any, Optional
 
@@ -65,11 +47,23 @@ _COUNTER_KINDS = (
 )
 
 
-def _key(session_id: str, kind: str) -> str:
-    return f"chat:turnusage:{session_id}:{kind}"
+_PROMPT_KINDS = ("input_tokens", "cache_read_tokens", "cache_creation_tokens")
 
 
-def add_turn_usage(session_id: str, usage: dict[str, Any]) -> None:
+def last_call_prompt_tokens(session_id: str) -> Optional[int]:
+    try:
+        raw = coordination().kv_get(_key(session_id, "last_call_prompt_tokens"))
+        return int(raw) if raw is not None else None
+    except Exception:
+        return None
+
+
+def _key(session_id: str, kind: str, *, turn_id: str | None = None) -> str:
+    scope = f"{session_id}:turn:{turn_id}" if turn_id else session_id
+    return f"chat:turnusage:{scope}:{kind}"
+
+
+def add_turn_usage(session_id: str, usage: dict[str, Any], *, turn_id: str | None = None) -> None:
     """Accumulate one completion's usage onto ``session_id``'s turn counters.
 
     ``usage`` is ``parse_usage``'s normalized shape (the four token kinds +
@@ -82,10 +76,15 @@ def add_turn_usage(session_id: str, usage: dict[str, Any]) -> None:
         for kind in _COUNTER_KINDS:
             amount = int(usage.get(kind) or 0)
             if amount:
-                coord.incr(_key(session_id, kind), amount=amount, ttl_s=_TTL_SECONDS)
+                coord.incr(_key(session_id, kind, turn_id=turn_id), amount=amount, ttl_s=_TTL_SECONDS)
         model = usage.get("model")
         if model:
-            coord.kv_set(_key(session_id, "model"), str(model), ttl_s=_TTL_SECONDS)
+            coord.kv_set(_key(session_id, "model", turn_id=turn_id), str(model), ttl_s=_TTL_SECONDS)
+        prompt_tokens = sum(int(usage.get(kind) or 0) for kind in _PROMPT_KINDS)
+        if prompt_tokens:
+            coord.kv_set(_key(session_id, "last_call_prompt_tokens"), str(prompt_tokens), ttl_s=_TTL_SECONDS)
+        else:
+            coord.kv_delete(_key(session_id, "last_call_prompt_tokens"))
     except CoordinationUnavailable:
         logger.warning(
             "turn-usage counters unavailable; completion not attributed for session %s",
@@ -95,7 +94,7 @@ def add_turn_usage(session_id: str, usage: dict[str, Any]) -> None:
         logger.warning("turn-usage accumulate failed for session %s", session_id, exc_info=True)
 
 
-def drain_turn_usage(session_id: str) -> Optional[dict[str, Any]]:
+def drain_turn_usage(session_id: str, *, turn_id: str | None = None) -> dict[str, Any] | None:
     """Atomically read-and-reset ``session_id``'s turn counters.
 
     Returns the four token kinds (ints) plus ``model`` (str | None), or
@@ -107,11 +106,13 @@ def drain_turn_usage(session_id: str) -> Optional[dict[str, Any]]:
     try:
         coord = coordination()
         for kind in _COUNTER_KINDS:
-            raw = coord.kv_delete(_key(session_id, kind))
+            raw = coord.kv_delete(_key(session_id, kind, turn_id=turn_id))
             if raw is not None:
                 any_counter = True
             totals[kind] = int(raw) if raw is not None else 0
-        totals["model"] = coord.kv_delete(_key(session_id, "model"))
+        totals["model"] = coord.kv_delete(_key(session_id, "model", turn_id=turn_id))
+        with contextlib.suppress(Exception):
+            coord.kv_delete(_key(session_id, "last_call_prompt_tokens"))
     except CoordinationUnavailable:
         logger.warning("turn-usage counters unavailable; turn not hydrated for session %s", session_id)
         return None
@@ -130,7 +131,7 @@ def drain_turn_usage(session_id: str) -> Optional[dict[str, Any]]:
 _TIMING_KINDS = ("llm_calls", "llm_duration_ms", "llm_ttfb_ms")
 
 
-def add_turn_timing(session_id: str, *, duration_ms: int, ttfb_ms: int) -> None:
+def add_turn_timing(session_id: str, *, duration_ms: int, ttfb_ms: int, turn_id: str | None = None) -> None:
     """Accumulate one completion's timing onto ``session_id``'s turn counters.
 
     ``duration_ms`` is request start → last upstream byte; ``ttfb_ms`` is
@@ -141,11 +142,11 @@ def add_turn_timing(session_id: str, *, duration_ms: int, ttfb_ms: int) -> None:
     """
     try:
         coord = coordination()
-        coord.incr(_key(session_id, "llm_calls"), amount=1, ttl_s=_TTL_SECONDS)
+        coord.incr(_key(session_id, "llm_calls", turn_id=turn_id), amount=1, ttl_s=_TTL_SECONDS)
         for kind, amount in (("llm_duration_ms", duration_ms), ("llm_ttfb_ms", ttfb_ms)):
             amount = int(amount or 0)
             if amount:
-                coord.incr(_key(session_id, kind), amount=amount, ttl_s=_TTL_SECONDS)
+                coord.incr(_key(session_id, kind, turn_id=turn_id), amount=amount, ttl_s=_TTL_SECONDS)
     except CoordinationUnavailable:
         logger.warning(
             "turn-timing counters unavailable; completion timing not attributed for session %s",
@@ -155,7 +156,7 @@ def add_turn_timing(session_id: str, *, duration_ms: int, ttfb_ms: int) -> None:
         logger.warning("turn-timing accumulate failed for session %s", session_id, exc_info=True)
 
 
-def drain_turn_timing(session_id: str) -> Optional[dict[str, int]]:
+def drain_turn_timing(session_id: str, *, turn_id: str | None = None) -> dict[str, int] | None:
     """Atomically read-and-reset ``session_id``'s completion-timing counters.
 
     Returns ``llm_calls`` / ``llm_duration_ms`` / ``llm_ttfb_ms`` (ints), or
@@ -167,7 +168,7 @@ def drain_turn_timing(session_id: str) -> Optional[dict[str, int]]:
     try:
         coord = coordination()
         for kind in _TIMING_KINDS:
-            raw = coord.kv_delete(_key(session_id, kind))
+            raw = coord.kv_delete(_key(session_id, kind, turn_id=turn_id))
             if raw is not None:
                 any_counter = True
             totals[kind] = int(raw) if raw is not None else 0

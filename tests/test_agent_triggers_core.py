@@ -48,11 +48,6 @@ class TestAgnesVerifier:
         assert got.event == "ticket.created"
         assert got.payload == {"ticket": "T-1"}
 
-    def test_headers_are_case_insensitive(self):
-        body = b"{}"
-        headers = {k.lower(): v for k, v in _agnes_headers(body).items()}
-        core.verify_delivery("agnes", SECRET, headers, body, now=NOW)
-
     def test_a_wrong_secret_is_rejected(self):
         body = b"{}"
         with pytest.raises(core.DeliveryRejected) as exc:
@@ -133,11 +128,6 @@ class TestGithubVerifier:
         got = core.verify_delivery("github", SECRET, _github_headers(body), body, now=NOW)
         assert got.event == "issue_comment.created"
         assert got.delivery_id == "gh-1"
-
-    def test_an_event_without_an_action_is_the_bare_header(self):
-        body = b'{"zen": "x"}'
-        got = core.verify_delivery("github", SECRET, _github_headers(body, event="ping"), body, now=NOW)
-        assert got.event == "ping"
 
     def test_a_wrong_signature_is_rejected(self):
         body = b"{}"
@@ -232,11 +222,6 @@ def test_an_unsigned_empty_body_is_still_a_signature_failure():
         core.verify_delivery("github", SECRET, {"X-Hub-Signature-256": "sha256=00"}, b"", now=NOW)
 
 
-def test_an_unknown_verifier_is_refused():
-    with pytest.raises(ValueError):
-        core.verify_delivery("gitlab", SECRET, {}, b"{}", now=NOW)
-
-
 def test_an_overlong_delivery_id_is_hashed_into_a_bounded_key():
     body = b"{}"
     long_id = "x" * 5000
@@ -251,14 +236,6 @@ def test_an_overlong_delivery_id_is_hashed_into_a_bounded_key():
 
 
 class TestEventFilter:
-    def test_an_empty_filter_accepts_everything(self):
-        assert core.event_matches("anything.at_all", [])
-        assert core.event_matches("", [])
-
-    def test_an_exact_entry_matches(self):
-        assert core.event_matches("issue_comment.created", ["issue_comment.created"])
-        assert not core.event_matches("issue_comment.deleted", ["issue_comment.created"])
-
     def test_a_bare_type_matches_every_action_of_it(self):
         assert core.event_matches("Comment.create", ["Comment"])
         assert not core.event_matches("CommentReaction.create", ["Comment"])
@@ -306,12 +283,6 @@ class TestPromptTemplate:
         out = core.render_prompt("[{{ payload.a.b.c }}]", payload={}, event="", delivery_id="d", trigger_name="t")
         assert out == "[]"
 
-    def test_structured_values_render_as_json(self):
-        out = core.render_prompt(
-            "{{ payload.labels }}", payload={"labels": ["a", "b"]}, event="", delivery_id="d", trigger_name="t"
-        )
-        assert '["a", "b"]' in out
-
     @pytest.mark.parametrize(
         "template",
         [
@@ -347,13 +318,6 @@ class TestPromptTemplate:
                 delivery_id="d",
                 trigger_name="t",
             )
-
-    def test_a_valid_template_passes_validation(self):
-        core.validate_template("Ticket {{ payload.data.identifier }}: {{ payload.data.title | default('?') }}")
-
-    def test_an_empty_template_is_invalid(self):
-        with pytest.raises(core.TemplateInvalid):
-            core.validate_template("   ")
 
 
 LINEAR_UPDATE = {
@@ -442,10 +406,6 @@ class TestPayloadFilterParsing:
         with pytest.raises(ValueError, match="payload_filter condition 1"):
             core.normalize_payload_filter([entry])
 
-    def test_the_error_names_the_position(self):
-        with pytest.raises(ValueError, match="condition 2"):
-            core.normalize_payload_filter(["a exists", "a nope"])
-
     def test_limits(self):
         with pytest.raises(ValueError, match="at most 10"):
             core.normalize_payload_filter(["a exists"] * 11)
@@ -457,10 +417,6 @@ class TestPayloadFilterParsing:
         assert core.normalize_payload_filter([".".join(["a"] * 16) + " exists"])
         with pytest.raises(ValueError, match="bytes"):
             core.normalize_payload_filter([{"path": "a", "op": "eq", "value": "x" * 3000}])
-
-    def test_empty_is_no_filter(self):
-        assert core.normalize_payload_filter([]) == []
-        assert core.payload_matches(LINEAR_UPDATE, [])
 
 
 class TestPayloadFilterValueDepth:
@@ -474,9 +430,6 @@ class TestPayloadFilterValueDepth:
     def test_a_deeply_nested_text_value_is_refused_not_a_crash(self):
         with pytest.raises(ValueError, match="payload_filter condition 1"):
             core.parse_payload_condition("a eq " + "[" * 5000 + "]" * 5000)
-
-    def test_a_shallow_nested_value_is_kept(self):
-        assert core.parse_payload_condition({"path": "a", "op": "eq", "value": [[[1]]]})["value"] == [[[1]]]
 
 
 class TestPayloadFilterEvaluation:

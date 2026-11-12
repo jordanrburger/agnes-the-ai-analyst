@@ -20,6 +20,8 @@ later as a confusing sync failure. This suite pins the new contract:
 
 from __future__ import annotations
 
+import pytest
+
 BASE = "/api/admin/source-connections"
 
 
@@ -39,139 +41,75 @@ class TestCreateRejectsGarbage:
         assert resp.status_code == 400, resp.text
         assert "oracle" in resp.json()["detail"]
 
-    def test_malformed_keboola_config_rejected(self, seeded_app):
+    @pytest.mark.parametrize(
+        ("name", "source_type", "config", "field"),
+        [
+            pytest.param("test-ftp-stack", "keboola", {"stack_url": "ftp://evil"}, "stack_url", id="keboola"),
+            pytest.param("test-bq-no-project", "bigquery", {"location": "us"}, "project", id="bigquery"),
+            pytest.param("test-dbx-no-host", "databricks", {"warehouse_id": "abc"}, "host", id="databricks"),
+            pytest.param(
+                "test-sf-no-warehouse",
+                "snowflake",
+                {"account": "xy12345", "user": "u", "database": "d"},
+                "warehouse",
+                id="snowflake",
+            ),
+            pytest.param("test-sp-no-client", "sharepoint", {"tenant_id": "t1"}, "client_id", id="sharepoint"),
+        ],
+    )
+    def test_malformed_config_rejected(self, seeded_app, name, source_type, config, field):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
         resp = c.post(
             BASE,
-            json={"name": "test-ftp-stack", "source_type": "keboola", "config": {"stack_url": "ftp://evil"}},
+            json={"name": name, "source_type": source_type, "config": config},
             headers=_auth(token),
         )
         assert resp.status_code == 400, resp.text
-        assert "stack_url" in resp.json()["detail"]
-
-    def test_malformed_bigquery_config_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            BASE,
-            json={"name": "test-bq-no-project", "source_type": "bigquery", "config": {"location": "us"}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 400, resp.text
-        assert "project" in resp.json()["detail"]
-
-    def test_malformed_databricks_config_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            BASE,
-            json={"name": "test-dbx-no-host", "source_type": "databricks", "config": {"warehouse_id": "abc"}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 400, resp.text
-        assert "host" in resp.json()["detail"]
-
-    def test_malformed_snowflake_config_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            BASE,
-            json={
-                "name": "test-sf-no-warehouse",
-                "source_type": "snowflake",
-                "config": {"account": "xy12345", "user": "u", "database": "d"},
-            },
-            headers=_auth(token),
-        )
-        assert resp.status_code == 400, resp.text
-        assert "warehouse" in resp.json()["detail"]
-
-    def test_malformed_sharepoint_config_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            BASE,
-            json={"name": "test-sp-no-client", "source_type": "sharepoint", "config": {"tenant_id": "t1"}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 400, resp.text
-        assert "client_id" in resp.json()["detail"]
+        assert field in resp.json()["detail"]
 
 
 class TestCreateAcceptsEachValidSpec:
-    def test_keboola(self, seeded_app):
+    @pytest.mark.parametrize(
+        ("name", "source_type", "config", "expected_config_subset"),
+        [
+            pytest.param("valid-keboola", "keboola", {"stack_url": "https://connection.example.com"}, {}, id="keboola"),
+            pytest.param(
+                "valid-bigquery", "bigquery", {"project": "my-gcp-project"}, {"location": "us"}, id="bigquery"
+            ),
+            pytest.param(
+                "valid-databricks",
+                "databricks",
+                {"host": "https://dbc-x.cloud.databricks.com", "warehouse_id": "abc123"},
+                {},
+                id="databricks",
+            ),
+            pytest.param(
+                "valid-snowflake",
+                "snowflake",
+                {"account": "xy12345", "user": "svc_agnes", "database": "ANALYTICS", "warehouse": "COMPUTE_WH"},
+                {"auth_type": "password"},
+                id="snowflake",
+            ),
+            pytest.param(
+                "valid-sharepoint",
+                "sharepoint",
+                {"tenant_id": "11111111-1111-1111-1111-111111111111", "client_id": "app-client-id"},
+                {},
+                id="sharepoint",
+            ),
+        ],
+    )
+    def test_valid_spec_accepted(self, seeded_app, name, source_type, config, expected_config_subset):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
         resp = c.post(
             BASE,
-            json={
-                "name": "valid-keboola",
-                "source_type": "keboola",
-                "config": {"stack_url": "https://connection.example.com"},
-            },
+            json={"name": name, "source_type": source_type, "config": config},
             headers=_auth(token),
         )
         assert resp.status_code == 201, resp.text
-
-    def test_bigquery(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            BASE,
-            json={"name": "valid-bigquery", "source_type": "bigquery", "config": {"project": "my-gcp-project"}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 201, resp.text
-        assert resp.json()["config"]["location"] == "us"  # normalized default
-
-    def test_databricks(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            BASE,
-            json={
-                "name": "valid-databricks",
-                "source_type": "databricks",
-                "config": {"host": "https://dbc-x.cloud.databricks.com", "warehouse_id": "abc123"},
-            },
-            headers=_auth(token),
-        )
-        assert resp.status_code == 201, resp.text
-
-    def test_snowflake(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            BASE,
-            json={
-                "name": "valid-snowflake",
-                "source_type": "snowflake",
-                "config": {
-                    "account": "xy12345",
-                    "user": "svc_agnes",
-                    "database": "ANALYTICS",
-                    "warehouse": "COMPUTE_WH",
-                },
-            },
-            headers=_auth(token),
-        )
-        assert resp.status_code == 201, resp.text
-        assert resp.json()["config"]["auth_type"] == "password"  # normalized default
-
-    def test_sharepoint(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            BASE,
-            json={
-                "name": "valid-sharepoint",
-                "source_type": "sharepoint",
-                "config": {"tenant_id": "11111111-1111-1111-1111-111111111111", "client_id": "app-client-id"},
-            },
-            headers=_auth(token),
-        )
-        assert resp.status_code == 201, resp.text
+        assert resp.json()["config"].items() >= expected_config_subset.items()
 
     def test_empty_config_still_allowed_for_wizard_multi_step_create(self, seeded_app):
         """Not a regression on the documented `_validate_stack_url`

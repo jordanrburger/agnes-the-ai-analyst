@@ -107,9 +107,9 @@ def _purchase(
     with engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, merchant_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, merchant_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic, state, reserved_at, signed_at)"
-                " VALUES (:i, :w, :md, :m, :u, :a, :i, 'GET', 'https://m1.example/x', 'sha', :amt, :st, :r, :sa)"
+                " VALUES (:i, :w, :md, :m, :u, :u, :a, :i, 'GET', 'https://m1.example/x', 'sha', :amt, :st, :r, :sa)"
             ),
             {
                 "i": pid,
@@ -297,9 +297,9 @@ def test_export_streams_all_rows_from_one_snapshot(repo, seeded):
     with seeded.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, merchant_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, merchant_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic, state, reserved_at)"
-                " SELECT 'p' || lpad(g::text, 5, '0'), :w, 'md1', 'm1', 'u1', 'a1', 'k' || g, 'GET', 'https://x',"
+                " SELECT 'p' || lpad(g::text, 5, '0'), :w, 'md1', 'm1', 'u1', 'u1', 'a1', 'k' || g, 'GET', 'https://x',"
                 " 'sha', g, 'signed', :r - make_interval(secs => g) FROM generate_series(1, 2500) AS g"
             ),
             {"w": WALLET, "r": NOW},
@@ -635,8 +635,8 @@ def test_monthly_mandate_usage_resets_at_month_boundary(repo, seeded):
     _purchase(seeded, amount=100, state="reserved", mandate="md3", reserved_at=NOW)
     row = _mandate_rows(repo, MandateFilter(mandate_id="md3"))["md3"]
     assert row["settled_atomic"] == 200
-    assert row["pending_atomic"] == 100
-    assert row["remaining_atomic"] == 10_000 - 300
+    assert row["pending_atomic"] == 400
+    assert row["remaining_atomic"] == 10_000 - 600
     assert row["usage_window_start"] == OCT
     assert row["usage_window_end"] == NOV
     assert row["funding_user_name"] == "Ann"
@@ -758,7 +758,7 @@ def test_allowance_usage_reservation_basis(repo, seeded):
             )
         )
     usage = repo.allowance_usage(NOW)
-    assert usage["u1"] == {"today_settled": 20, "today_pending": 50, "month_settled": 420, "month_pending": 50}
+    assert usage["u1"] == {"today_settled": 20, "today_pending": 59, "month_settled": 420, "month_pending": 59}
     assert usage["u2"] == {"today_settled": 0, "today_pending": 7, "month_settled": 0, "month_pending": 7}
     assert usage["u3"] == {"today_settled": 0, "today_pending": 0, "month_settled": 0, "month_pending": 0}
 
@@ -986,3 +986,34 @@ def test_reimported_wallet_carries_every_generation(repo, seeded):
     assert repo.exposure("wallet", "w2")["reserved"] == 500
     _reimport(seeded, "w3", network="base")
     assert repo.finance_snapshot("w3", NOW).ledger_balance is None
+
+
+def test_snapshot_carries_the_highest_scan_cursor_of_every_generation(repo, seeded):
+    assert repo.finance_snapshot(WALLET, NOW).generations_cursor_block == 77
+    with seeded.begin() as conn:
+        conn.execute(sa.text("UPDATE wallets SET scan_cursor_block = 90 WHERE id = :w"), {"w": WALLET})
+    _reimport(seeded, "w2")
+    assert repo.finance_snapshot("w2", NOW).generations_cursor_block == 90
+    _reimport(seeded, "w3", address="0xdef")
+    assert repo.finance_snapshot("w3", NOW).generations_cursor_block == 77
+    with seeded.begin() as conn:
+        conn.execute(sa.text("UPDATE wallets SET scan_cursor_hash = NULL WHERE id = 'w3'"))
+    assert repo.finance_snapshot("w3", NOW).generations_cursor_block is None
+
+
+def test_headroom_counts_exposure_reserved_before_the_window(repo, seeded):
+    _mandate(seeded, "md3", "u1", "a2", period="monthly", amount=10_000)
+    with seeded.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO wallet_allowances (id, user_id, daily_atomic, monthly_atomic, set_by)"
+                " VALUES ('al1', 'u1', 1000, 20000, 'u2')"
+            )
+        )
+    _purchase(seeded, amount=250, state="signed", mandate="md3", reserved_at=OCT - timedelta(days=2))
+    limits = repo.mandate_limits("md3", NOW)
+    assert limits["mandate"]["pending_atomic"] == 250
+    assert limits["mandate"]["remaining_atomic"] == 10_000 - 250
+    assert limits["allowance"]["today_pending"] == 250
+    assert limits["allowance"]["daily_remaining"] == 750
+    assert limits["allowance"]["monthly_remaining"] == 20_000 - 250

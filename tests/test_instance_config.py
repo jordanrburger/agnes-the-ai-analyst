@@ -2,16 +2,10 @@
 
 import pytest
 
+from tests._wait import wait_until
+
 
 class TestInstanceConfig:
-    def test_missing_config_returns_defaults(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("TESTING", "1")
-        monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
-        from app.instance_config import get_instance_name
-
-        name = get_instance_name()
-        assert isinstance(name, str)
 
     def test_reads_nested_instance_name(self, tmp_path, monkeypatch):
         """get_instance_name should read instance.name from YAML, not flat instance_name."""
@@ -469,9 +463,9 @@ class TestInstanceFavicon:
     def test_default_resolves_orb_via_static_url(self, tmp_path, monkeypatch):
         monkeypatch.delenv("AGNES_INSTANCE_FAVICON", raising=False)
         mod = self._reload(tmp_path, monkeypatch)
-        from app.web.router import _static_url
+        from app.web.static_assets import static_url
 
-        assert mod.get_instance_favicon() == _static_url("img/agnes-orb.png")
+        assert mod.get_instance_favicon() == static_url("img/agnes-orb.png")
         mod._instance_config = None
 
     def test_yaml_static_path_resolved_through_static_url(self, tmp_path, monkeypatch):
@@ -480,9 +474,9 @@ class TestInstanceFavicon:
         state_dir.mkdir(exist_ok=True)
         (state_dir / "instance.yaml").write_text("instance:\n  favicon: img/agnes-orb.png\n")
         mod = self._reload(tmp_path, monkeypatch)
-        from app.web.router import _static_url
+        from app.web.static_assets import static_url
 
-        assert mod.get_instance_favicon() == _static_url("img/agnes-orb.png")
+        assert mod.get_instance_favicon() == static_url("img/agnes-orb.png")
         mod._instance_config = None
 
     def test_env_overrides_yaml(self, tmp_path, monkeypatch):
@@ -511,9 +505,9 @@ class TestInstanceFavicon:
     def test_empty_env_falls_back_to_default(self, tmp_path, monkeypatch):
         monkeypatch.setenv("AGNES_INSTANCE_FAVICON", "   ")
         mod = self._reload(tmp_path, monkeypatch)
-        from app.web.router import _static_url
+        from app.web.static_assets import static_url
 
-        assert mod.get_instance_favicon() == _static_url("img/agnes-orb.png")
+        assert mod.get_instance_favicon() == static_url("img/agnes-orb.png")
         mod._instance_config = None
 
 
@@ -547,16 +541,12 @@ class TestHiddenLoginFeatures:
         assert mod.get_hidden_login_features() == frozenset()
         mod._instance_config = None
 
-    def test_returns_frozenset(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("AGNES_INSTANCE_HIDE_LOGIN_FEATURES", "mcp")
-        mod = self._reload(tmp_path, monkeypatch)
-        assert isinstance(mod.get_hidden_login_features(), frozenset)
-        mod._instance_config = None
-
     def test_env_comma_separated(self, tmp_path, monkeypatch):
         monkeypatch.setenv("AGNES_INSTANCE_HIDE_LOGIN_FEATURES", "mcp,memory")
         mod = self._reload(tmp_path, monkeypatch)
-        assert mod.get_hidden_login_features() == frozenset({"mcp", "memory"})
+        hidden = mod.get_hidden_login_features()
+        assert type(hidden) is frozenset
+        assert hidden == frozenset({"mcp", "memory"})
         mod._instance_config = None
 
     def test_env_whitespace_case_and_dedupe(self, tmp_path, monkeypatch):
@@ -1302,8 +1292,17 @@ class TestPersistedInstanceId:
         # A slow-but-LIVE holder: this test process's own pid, taken now.
         lock.write_text(f"{os_mod.getpid()} {time.time():.3f}")
 
-        monkeypatch.setattr(mod, "_REPAIR_WAIT_SECONDS", 0.05)
+        monkeypatch.setattr(mod, "_REPAIR_WAIT_SECONDS", 0.0)
         monkeypatch.setattr(mod, "_CREATE_GRACE_SECONDS", 0.05)
+        real_is_abandoned = mod._lock_is_abandoned
+        verdicts: list[bool] = []
+
+        def _recording_is_abandoned(candidate):
+            verdict = real_is_abandoned(candidate)
+            verdicts.append(verdict)
+            return verdict
+
+        monkeypatch.setattr(mod, "_lock_is_abandoned", _recording_is_abandoned)
 
         result: dict = {}
 
@@ -1312,8 +1311,8 @@ class TestPersistedInstanceId:
 
         t = threading.Thread(target=_waiter)
         t.start()
-        # The holder takes its time, then publishes and releases.
-        time.sleep(0.4)
+        wait_until(lambda: verdicts)
+        assert verdicts == [False]
         assert lock.exists(), "a live holder's lock must not be broken on a timer"
         path.write_text("holders-id")
         lock.unlink()

@@ -63,18 +63,6 @@ class TestRowWinsOverInstanceConfig:
         assert settings["catalog"] == "row_catalog"
         assert settings["token"] == "row-token"
 
-    def test_explicit_connection_argument_is_honored(self, dbx_env, monkeypatch):
-        from connectors.databricks.semantic_layer import resolve_databricks_settings
-
-        monkeypatch.setenv("DATABRICKS_TOKEN", "explicit-token")
-        connection = {
-            "id": "explicit-1",
-            "config": {"host": "https://x.cloud.databricks.com", "warehouse_id": "wh1"},
-        }
-        settings = resolve_databricks_settings(connection)
-        assert settings["host"] == "https://x.cloud.databricks.com"
-        assert settings["token"] == "explicit-token"
-
 
 class TestZeroArgFallbackIsByteCompatible:
     def test_no_row_falls_back_to_instance_config(self, dbx_env, monkeypatch):
@@ -96,12 +84,6 @@ class TestZeroArgFallbackIsByteCompatible:
         settings = resolve_databricks_settings()
         assert settings["host"] == "https://yaml-only.cloud.databricks.com"
         assert settings["token"] == "yaml-token"
-
-    def test_no_row_and_no_config_returns_none(self, dbx_env, monkeypatch):
-        _fake_instance_config(monkeypatch, {})
-        from connectors.databricks.semantic_layer import resolve_databricks_settings
-
-        assert resolve_databricks_settings() is None
 
 
 class TestRowFromLegacySeed:

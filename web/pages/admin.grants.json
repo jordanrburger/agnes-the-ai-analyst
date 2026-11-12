@@ -1,0 +1,7 @@
+{
+  "path": "/admin/grants",
+  "gate": {
+    "skip": "Permanent (308) alias for /admin/access; no page of its own. /admin/access is gated directly.",
+    "redirectOnly": true
+  }
+}

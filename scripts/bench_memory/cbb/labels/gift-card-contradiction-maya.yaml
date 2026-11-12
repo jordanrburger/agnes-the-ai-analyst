@@ -1,0 +1,11 @@
+conversation: gift-card-contradiction-maya
+cases:
+- contradiction
+seed_items:
+- gift-card-revenue-at-sale
+expected:
+- kind: user_corrected
+  lesson: gift-card-revenue-at-redemption
+  rubric: 3
+  failure_tags: []
+  action: resolve_conflict

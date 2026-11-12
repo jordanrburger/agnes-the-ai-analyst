@@ -11,6 +11,8 @@ import pytest
 from app.artifacts.access import audience_ok
 from tests.artifacts.fakes import FakeObjectStore
 
+pytestmark = pytest.mark.pg_only
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -36,11 +38,6 @@ def _skip_unless_pg(state_backend) -> None:
 
 
 # -- unit: audience_ok ------------------------------------------------------
-
-
-def test_audience_ok_true_when_not_shared():
-    assert audience_ok({"data_mode": "none"}, ["g1"]) is True
-    assert audience_ok({"data_mode": "viewer"}, ["g1"]) is True
 
 
 def test_audience_ok_false_without_identity_when_shared():

@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+from functools import cached_property
 from pathlib import Path
 
 from src.parquet_publish import partition_dir_supersedes_flat
@@ -32,13 +33,6 @@ def local_md_filename(user_email: str) -> str:
     Hashed rather than raw so no charset surprises from an email reach the
     filesystem; truncated to 24 hex chars, which is ample against collision
     for a single tenant's user set.
-
-    Defined here — not inline at the write site — because BOTH the writer
-    (``app/api/upload.py``) and the reader (``services/corporate_memory/
-    collector.py``) must derive the identical name. They previously did not
-    agree on the *directory*, which silently starved corporate memory of its
-    input on every Docker deployment; one shared helper is what keeps the
-    name from drifting the same way.
     """
     return hashlib.sha256(user_email.encode()).hexdigest()[:24] + ".md"
 
@@ -107,7 +101,21 @@ def _contained(path: Path, root: Path) -> bool:
         return False
 
 
-def resolve_local_parquet(table_id: str, source_type: str | None = None) -> Path | None:
+class LocalParquetIndex:
+    @cached_property
+    def paths_by_name(self) -> dict[str, list[Path]]:
+        paths: dict[str, list[Path]] = {}
+        for path in (get_data_dir() / "extracts").rglob("data/*.parquet"):
+            paths.setdefault(path.name, []).append(path)
+        return paths
+
+
+def resolve_local_parquet(
+    table_id: str,
+    source_type: str | None = None,
+    *,
+    parquet_index: LocalParquetIndex | None = None,
+) -> Path | None:
     """Resolve the on-disk parquet for a local/materialized table.
 
     The v2 extract.duckdb contract lays parquets out at
@@ -142,7 +150,12 @@ def resolve_local_parquet(table_id: str, source_type: str | None = None) -> Path
         # on #1198). A fast path may skip work, not the check.
         if direct.exists() and _contained(direct, extracts):
             return direct
-    matches = [p for p in extracts.rglob(f"data/{table_id}.parquet") if _contained(p, extracts)]
+    candidates = (
+        parquet_index.paths_by_name.get(f"{table_id}.parquet", [])
+        if parquet_index is not None
+        else extracts.rglob(f"data/{table_id}.parquet")
+    )
+    matches = [p for p in candidates if (parquet_index is None or p.exists()) and _contained(p, extracts)]
     return matches[0] if matches else None
 
 
@@ -411,6 +424,7 @@ def local_parquet_size_bytes(
     source_type: str | None = None,
     *,
     registry_name: str | None = None,
+    parquet_index: LocalParquetIndex | None = None,
 ) -> int | None:
     """Total on-disk bytes of a table's data, single-file OR partitioned.
 
@@ -441,7 +455,7 @@ def local_parquet_size_bytes(
     for a table the read surfaces serve from the other one.
     """
     for key in _physical_key_candidates(table_id, registry_name):
-        single = resolve_local_parquet(key, source_type)
+        single = resolve_local_parquet(key, source_type, parquet_index=parquet_index)
         if single is not None:
             winner = _local_layout_winner(single, key)
             if winner == single:
@@ -453,7 +467,12 @@ def local_parquet_size_bytes(
     return None
 
 
-def resolve_local_layout_target(table_id: str, source_type: str | None = None) -> Path | None:
+def resolve_local_layout_target(
+    table_id: str,
+    source_type: str | None = None,
+    *,
+    parquet_index: LocalParquetIndex | None = None,
+) -> Path | None:
     """The on-disk PATH a table's data actually lives at — the flat parquet or
     the partition directory — or ``None`` when neither exists.
 
@@ -471,7 +490,7 @@ def resolve_local_layout_target(table_id: str, source_type: str | None = None) -
     competes (see :func:`_colliding_partition_dir`), and with no collision this
     resolves exactly as that expression did.
     """
-    single = resolve_local_parquet(table_id, source_type)
+    single = resolve_local_parquet(table_id, source_type, parquet_index=parquet_index)
     if single is not None:
         return _local_layout_winner(single, table_id)
     return resolve_local_partition_dir(table_id, source_type)

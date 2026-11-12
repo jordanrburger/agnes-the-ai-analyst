@@ -105,7 +105,7 @@ function fakeClient(patch: Partial<McpSourcesApi> = {}): Client {
     adoptExistingTool: vi.fn(async () => undefined),
     groups: vi.fn(async () => GROUPS),
     grant: vi.fn(async () => ({ granted: 1, alreadyGranted: 0, total: 1, adminOnly: 1 })),
-    registerOAuthClient: vi.fn(async () => undefined),
+    registerOAuthClient: vi.fn(async () => ({ source_id: 'new-id' })),
     setOAuthClient: vi.fn(async () => undefined),
   } as unknown as McpSourcesApi
   return { ...base, ...patch } as unknown as Client
@@ -249,10 +249,9 @@ describe('connecting a server that needs no credentials', () => {
     const { onClose, onChanged } = mount(client)
     await openForm('Fetch')
     expect(screen.getByText(/No credentials needed/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Fetch docs' })).toHaveAttribute(
-      'href',
-      'https://linear.app/docs',
-    )
+    expect(
+      screen.getByRole('link', { name: /^Fetch docs\s?\(opens in a new tab\)$/ }),
+    ).toHaveAttribute('href', 'https://linear.app/docs')
     await click('Connect')
 
     await screen.findByText('Fetch: choose tools')
@@ -404,10 +403,9 @@ describe('connecting a server that needs no credentials', () => {
     await screen.findByText('Fetch: choose tools')
     await click('Continue')
     expect(await screen.findByText(/No groups exist yet/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Open Access' })).toHaveAttribute(
-      'href',
-      '/admin/access',
-    )
+    expect(
+      screen.getByRole('link', { name: /^Open Access\s?\(opens in a new tab\)$/ }),
+    ).toHaveAttribute('href', '/admin/access')
   })
 
   it('stays on the form with the reason when the connection test fails, and retries from there', async () => {
@@ -662,6 +660,24 @@ describe('connecting a server that signs each person in with OAuth', () => {
     expect(assign).toHaveBeenCalledWith('/api/mcp/sources/new-id/oauth/authorize?origin=admin')
   })
 
+  it("shows the redirect URL to add when people sign in with the instance's Google app", async () => {
+    const client = fakeClient({
+      registerOAuthClient: vi.fn(async () => ({
+        source_id: 'new-id',
+        has_client_secret: true,
+        google_sign_in_client: true,
+        redirect_uri: 'https://agnes.example/api/mcp/oauth-client/callback',
+      })),
+    })
+    mount(client)
+    await openForm('Linear')
+    await click('Set up sign-in')
+    await screen.findByText('Linear is set up')
+    expect(
+      screen.getByText('https://agnes.example/api/mcp/oauth-client/callback'),
+    ).toBeInTheDocument()
+  })
+
   it('can be left for later, keeping the registration', async () => {
     const client = fakeClient()
     const { notify, onClose } = mount(client)
@@ -699,11 +715,12 @@ describe('connecting a server that signs each person in with OAuth', () => {
       await click('Set up sign-in')
       await screen.findByText('Linear: enter OAuth client details')
 
-      expect(screen.getByLabelText('Redirect URL to give the app')).toHaveValue(
-        'https://agnes.example/api/mcp/oauth/callback',
-      )
-      expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: 'Linear docs' })).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Redirect URL to give the app' }),
+      ).toHaveTextContent('https://agnes.example/api/mcp/oauth/callback')
+      expect(
+        screen.getByRole('link', { name: /^Linear docs\s?\(opens in a new tab\)$/ }),
+      ).toBeInTheDocument()
       expect(screen.queryByText(/OAuthDiscoveryError|PUT \//)).toBeNull()
       expect(screen.getByLabelText('Authorization endpoint')).toHaveValue(
         'https://as.example/authorize',
@@ -738,24 +755,8 @@ describe('connecting a server that signs each person in with OAuth', () => {
       await openForm('Linear')
       await click('Set up sign-in')
       await screen.findByText('Linear: enter OAuth client details')
-      await click('Copy')
+      await click('Redirect URL to give the app')
       expect(writeText).toHaveBeenCalledWith('https://agnes.example/api/mcp/oauth/callback')
-      expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
-    })
-
-    it('says so when the browser refuses to copy the redirect URL', async () => {
-      const writeText = vi.fn(async () => {
-        throw new Error('denied')
-      })
-      vi.stubGlobal('navigator', { ...window.navigator, clipboard: { writeText } })
-      mount(failing())
-      await openForm('Linear')
-      await click('Set up sign-in')
-      await screen.findByText('Linear: enter OAuth client details')
-      await click('Copy')
-      expect(
-        await screen.findByRole('button', { name: 'Copy failed, select the URL and copy it' }),
-      ).toBeInTheDocument()
     })
 
     it('asks before throwing away what was typed when the panel is dismissed', async () => {
@@ -825,7 +826,11 @@ describe('connecting a server that signs each person in with OAuth', () => {
       registerOAuthClient: vi
         .fn()
         .mockRejectedValueOnce(new ApiError(JSON.stringify(detail), 409, [], detail))
-        .mockResolvedValue(undefined),
+        .mockResolvedValue({
+          source_id: 'new-id',
+          has_client_secret: true,
+          google_sign_in_client: false,
+        }),
     })
     const { onClose } = mount(client)
     await openForm('Linear')
@@ -833,17 +838,18 @@ describe('connecting a server that signs each person in with OAuth', () => {
     const alert = await screen.findByText(/OAuth client could not be created/)
     expect(alert.textContent).not.toContain('..')
     expect(alert.textContent).toContain('Remove and close to delete the incomplete source')
-    expect(screen.getByRole('link', { name: 'Open Server config' })).toHaveAttribute(
-      'href',
-      '/admin/server-config',
-    )
+    expect(
+      screen.getByRole('link', { name: /^Open Instance settings\s?\(opens in a new tab\)$/ }),
+    ).toHaveAttribute('href', '/admin/server-config')
     expect(screen.queryByRole('button', { name: '← All servers' })).toBeNull()
 
     await click('Set up sign-in')
     await screen.findByText('Linear is set up')
     expect(client.create).toHaveBeenCalledTimes(1)
     expect(onClose).not.toHaveBeenCalled()
-    expect(screen.queryByRole('link', { name: 'Open Server config' })).toBeNull()
+    expect(
+      screen.queryByRole('link', { name: /^Open Instance settings\s?\(opens in a new tab\)$/ }),
+    ).toBeNull()
   })
 
   it('removes the unusable source when the failure is closed', async () => {

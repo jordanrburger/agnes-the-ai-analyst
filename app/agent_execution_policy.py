@@ -37,6 +37,7 @@ never break chat on an instance that is not).
 from __future__ import annotations
 
 import fnmatch
+import ipaddress
 import logging
 import math
 import re
@@ -48,6 +49,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_MAX_TURNS_CEILING = 200
 DEFAULT_TOOL_TIMEOUT_S_CEILING = 3600
 DEFAULT_RUN_BUDGET_USD_CEILING = 50.0
+DEFAULT_MAX_RUN_MINUTES_CEILING = 30
+
+RUN_BUDGET_USD_MIN = 0.0001
 
 #: An egress list is a short allowlist, not a crawl target. Bounded so a JWT
 #: claim (every engine call carries it) stays small.
@@ -56,6 +60,7 @@ MAX_EGRESS_HOSTS = 50
 ENGINE_MAX_TURNS = 1000
 ENGINE_MAX_TOOL_TIMEOUT_MS = 7_200_000
 ENGINE_MAX_TURN_BUDGET_USD = 1000.0
+ENGINE_TURN_SPEND_FUSE_USD = 15.0
 ENGINE_MAX_HOST_LENGTH = 253
 
 #: One hostname, lowercase, optionally with a leading ``*.`` wildcard label,
@@ -68,7 +73,14 @@ _HOST_RE = re.compile(rf"^(?:\*|(?:\*\.)?{_LABEL}(?:\.{_LABEL})*)$")
 #: A template is a name the operator lists, not a path or an image ref.
 _TEMPLATE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
-PROFILE_FIELDS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd")
+PROFILE_FIELDS = (
+    "sandbox_template",
+    "egress_allow",
+    "max_turns",
+    "tool_timeout_s",
+    "run_budget_usd",
+    "max_run_minutes",
+)
 
 
 @dataclass(frozen=True)
@@ -80,12 +92,17 @@ class ExecutionPolicy:
     max_turns_ceiling: int = DEFAULT_MAX_TURNS_CEILING
     tool_timeout_s_ceiling: int = DEFAULT_TOOL_TIMEOUT_S_CEILING
     run_budget_usd_ceiling: float = DEFAULT_RUN_BUDGET_USD_CEILING
+    max_run_minutes_ceiling: int = DEFAULT_MAX_RUN_MINUTES_CEILING
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
         out["allowed_templates"] = list(self.allowed_templates)
         out["allowed_egress_hosts"] = list(self.allowed_egress_hosts)
+        out["egress_warnings"] = self.egress_warnings()
         return out
+
+    def egress_warnings(self) -> list[str]:
+        return [w for w in (_egress_pattern_warning(p) for p in self.allowed_egress_hosts) if w]
 
 
 class ProfileValidationError(ValueError):
@@ -117,7 +134,7 @@ def _positive_float(raw: Any, default: float) -> float:
         return default
     try:
         value = float(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return value if math.isfinite(value) and value > 0 else default
 
@@ -150,14 +167,48 @@ def policy_from_config(raw: Any) -> ExecutionPolicy:
         max_turns_ceiling=_positive_int(raw.get("max_turns_ceiling"), DEFAULT_MAX_TURNS_CEILING),
         tool_timeout_s_ceiling=_positive_int(raw.get("tool_timeout_s_ceiling"), DEFAULT_TOOL_TIMEOUT_S_CEILING),
         run_budget_usd_ceiling=_positive_float(raw.get("run_budget_usd_ceiling"), DEFAULT_RUN_BUDGET_USD_CEILING),
+        max_run_minutes_ceiling=_positive_int(raw.get("max_run_minutes_ceiling"), DEFAULT_MAX_RUN_MINUTES_CEILING),
     )
+
+
+def _egress_pattern_warning(pattern: str) -> str | None:
+    try:
+        ipaddress.ip_address(pattern)
+    except ValueError:
+        pass
+    else:
+        return (
+            f"allowed_egress_hosts entry {pattern!r} is an IP address; "
+            "agents can only request DNS names, so it never matches"
+        )
+    if any(c in pattern for c in ":/"):
+        return f"allowed_egress_hosts entry {pattern!r} carries a scheme, port or path; use a bare host pattern"
+    if _embeds_ipv4(pattern.removeprefix("*.").split(".")):
+        return (
+            f"allowed_egress_hosts entry {pattern!r} spells an IP address inside a DNS name; "
+            "agents can never request such a host, so it never matches"
+        )
+    if not _GLOB_CHARS & set(pattern) and (pattern.endswith(".") or "." not in pattern):
+        return (
+            f"allowed_egress_hosts entry {pattern!r} is a single label or ends with a dot; "
+            "agents can only request DNS names of at least two labels, so it never matches"
+        )
+    return None
+
+
+_LOGGED_EGRESS_WARNINGS: set[str] = set()
 
 
 def get_execution_policy() -> ExecutionPolicy:
     """The current instance's policy (cached config read — cheap per call)."""
     from app.instance_config import get_agent_execution_config
 
-    return policy_from_config(get_agent_execution_config())
+    policy = policy_from_config(get_agent_execution_config())
+    for warning in policy.egress_warnings():
+        if warning not in _LOGGED_EGRESS_WARNINGS:
+            _LOGGED_EGRESS_WARNINGS.add(warning)
+            logger.warning("agents.execution: %s", warning)
+    return policy
 
 
 # ---------------------------------------------------------------------------
@@ -241,6 +292,24 @@ def _validate_int(value: Any, *, ceiling: int, invalid: str, above: str, label: 
     return value
 
 
+def _egress_refusal_message(host: str, policy: ExecutionPolicy) -> str:
+    if policy.allowed_egress_hosts:
+        ceiling = (
+            "the instance ceiling agents.execution.allowed_egress_hosts allows only: "
+            f"{', '.join(policy.allowed_egress_hosts)}"
+        )
+    else:
+        ceiling = (
+            "the instance ceiling agents.execution.allowed_egress_hosts is empty, so no extra egress host is allowed"
+        )
+    return (
+        f"requested egress host {host!r} is refused: {ceiling}. "
+        "The ceiling is set by the operator in instance.yaml and is not editable in /admin/server-config today; "
+        "an agent can only request hosts the ceiling already admits "
+        "(kai engine on E2B only, DNS names, no IP addresses)"
+    )
+
+
 def validate_profile(body: dict[str, Any], policy: ExecutionPolicy) -> dict[str, Any]:
     """Normalize a PUT body against ``policy``; raise on anything outside it.
 
@@ -270,10 +339,7 @@ def validate_profile(body: dict[str, Any], policy: ExecutionPolicy) -> dict[str,
                 "'*.' prefix allowed before at least two labels)",
             )
         if not _host_allowed(host, policy):
-            raise ProfileValidationError(
-                "egress_host_not_allowed",
-                f"{host!r} does not match any of this instance's agents.execution.allowed_egress_hosts",
-            )
+            raise ProfileValidationError("egress_host_not_allowed", _egress_refusal_message(host, policy))
         if host not in hosts:
             hosts.append(host)
     if len(hosts) > MAX_EGRESS_HOSTS:
@@ -296,8 +362,18 @@ def validate_profile(body: dict[str, Any], policy: ExecutionPolicy) -> dict[str,
 
     budget = body.get("run_budget_usd")
     if budget is not None:
-        if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) or budget <= 0:
+        if (
+            isinstance(budget, bool)
+            or not isinstance(budget, (int, float))
+            or (isinstance(budget, float) and not math.isfinite(budget))
+            or budget <= 0
+        ):
             raise ProfileValidationError("invalid_run_budget", "run_budget_usd must be a positive number")
+        if budget < RUN_BUDGET_USD_MIN:
+            raise ProfileValidationError(
+                "invalid_run_budget",
+                f"run_budget_usd {budget} is below the smallest budget that can be stored, {RUN_BUDGET_USD_MIN} USD",
+            )
         if budget > policy.run_budget_usd_ceiling:
             raise ProfileValidationError(
                 "run_budget_above_ceiling",
@@ -305,12 +381,21 @@ def validate_profile(body: dict[str, Any], policy: ExecutionPolicy) -> dict[str,
             )
         budget = float(budget)
 
+    max_run_minutes = _validate_int(
+        body.get("max_run_minutes"),
+        ceiling=policy.max_run_minutes_ceiling,
+        invalid="invalid_max_run_minutes",
+        above="max_run_minutes_above_ceiling",
+        label="max_run_minutes",
+    )
+
     return {
         "sandbox_template": template,
         "egress_allow": hosts,
         "max_turns": max_turns,
         "tool_timeout_s": tool_timeout_s,
         "run_budget_usd": budget,
+        "max_run_minutes": max_run_minutes,
     }
 
 
@@ -318,7 +403,7 @@ def is_empty(profile: dict[str, Any] | None) -> bool:
     """True when a profile sets nothing — the same as having no profile."""
     if not profile:
         return True
-    return not any(profile.get(k) for k in PROFILE_FIELDS)
+    return all(profile.get(k) in (None, []) for k in PROFILE_FIELDS)
 
 
 # ---------------------------------------------------------------------------
@@ -352,12 +437,14 @@ def effective_profile(row: dict[str, Any] | None, policy: ExecutionPolicy) -> di
     tool_timeout_s = _clamp(row.get("tool_timeout_s"), policy.tool_timeout_s_ceiling)
     budget = row.get("run_budget_usd")
     budget = None if budget is None else float(min(float(budget), policy.run_budget_usd_ceiling))
+    max_run_minutes = _clamp(row.get("max_run_minutes"), policy.max_run_minutes_ceiling)
     eff = {
         "sandbox_template": template or None,
         "egress_allow": hosts,
         "max_turns": int(max_turns) if max_turns is not None else None,
         "tool_timeout_s": int(tool_timeout_s) if tool_timeout_s is not None else None,
         "run_budget_usd": budget,
+        "max_run_minutes": int(max_run_minutes) if max_run_minutes is not None else None,
     }
     return None if is_empty(eff) else eff
 
@@ -394,12 +481,13 @@ def runner_env_overrides(profile: dict[str, Any] | None) -> dict[str, str]:
     and a per-agent ``AGNES_PER_TOOL_CALL_SECONDS``. Empty without a profile,
     so the instance-wide ``chat.per_tool_call_seconds`` stays in force.
 
-    ``tool_timeout_s`` is NOT a per-tool-call limit on the native runner: the
-    Claude Agent SDK dispatches tools internally and exposes no per-call hook,
-    so the runner enforces it as a per-TURN wall-clock allowance —
-    ``tool_timeout_s × AGNES_TOOL_CALLS_PER_TURN`` — interrupting a turn that
-    runs past it. Only the kai engine (``engine_claim``'s ``tool_timeout_ms``)
-    times each tool call individually."""
+    ``tool_timeout_s`` reaches each runtime differently. The kai engine gets
+    it as ``engine_claim``'s ``tool_timeout_ms`` and times each tool call
+    itself. The native runner (docker provider) applies it as the Bash
+    execution deadline and the default MCP request timeout, stops a
+    foreground command the CLI moved to the background at that deadline, and
+    still keeps the per-TURN wall-clock allowance
+    (``tool_timeout_s × AGNES_TOOL_CALLS_PER_TURN``) as the outer bound."""
     if not profile:
         return {}
     env: dict[str, str] = {}

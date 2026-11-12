@@ -17,6 +17,8 @@ from typing import Callable, Optional
 
 from app.coordination.base import CoordinationBackend
 
+_SWEEP_STEP = 8
+
 
 class MemoryCoordinationBackend(CoordinationBackend):
     """See :class:`app.coordination.base.CoordinationBackend` for the contract."""
@@ -40,16 +42,35 @@ class MemoryCoordinationBackend(CoordinationBackend):
         # key -> next entry id to hand out (monotonic per key, independent
         # of any caller-supplied "seq" field inside the entry itself).
         self._stream_ids: dict[str, int] = {}
+        self._stream_expiry: dict[str, float] = {}
+        self._sweep_queue: deque[str] = deque()
 
     @staticmethod
     def _now() -> float:
         return time.monotonic()
 
+    def _sweep_locked(self, now: float) -> None:
+        refilled = False
+        for _ in range(_SWEEP_STEP):
+            if not self._sweep_queue:
+                if refilled:
+                    return
+                self._sweep_queue = deque(self._kv)
+                refilled = True
+                if not self._sweep_queue:
+                    return
+            key = self._sweep_queue.popleft()
+            entry = self._kv.get(key)
+            if entry is not None and entry[1] <= now:
+                del self._kv[key]
+
     # -- KV -------------------------------------------------------------------
 
     def kv_set(self, key: str, value: str, *, ttl_s: int) -> None:
         with self._lock:
-            self._kv[key] = (value, self._now() + ttl_s)
+            now = self._now()
+            self._sweep_locked(now)
+            self._kv[key] = (value, now + ttl_s)
 
     def kv_get(self, key: str) -> Optional[str]:
         with self._lock:
@@ -77,6 +98,7 @@ class MemoryCoordinationBackend(CoordinationBackend):
     def incr(self, key: str, *, amount: int = 1, ttl_s: int) -> int:
         with self._lock:
             now = self._now()
+            self._sweep_locked(now)
             entry = self._kv.get(key)
             if entry is not None and entry[1] <= now:
                 entry = None  # expired window — treat as absent
@@ -87,6 +109,35 @@ class MemoryCoordinationBackend(CoordinationBackend):
             value, expiry = entry
             new_value = int(value) + amount
             self._kv[key] = (str(new_value), expiry)  # TTL untouched
+            return new_value
+
+    def permit_add(self, key: str, *, ttl_s: int) -> int:
+        with self._lock:
+            entry = self._kv.get(key)
+            held = int(entry[0]) if entry is not None and entry[1] > self._now() else 0
+            self._kv[key] = (str(held + 1), self._now() + ttl_s)
+            return held + 1
+
+    def permit_take(self, key: str) -> bool:
+        with self._lock:
+            entry = self._kv.get(key)
+            if entry is None or entry[1] <= self._now() or int(entry[0]) <= 0:
+                return False
+            left = int(entry[0]) - 1
+            if left:
+                self._kv[key] = (str(left), entry[1])
+            else:
+                del self._kv[key]
+            return True
+
+    def incr_existing(self, key: str, *, amount: int) -> Optional[int]:
+        with self._lock:
+            entry = self._kv.get(key)
+            if entry is None or entry[1] <= self._now():
+                return None
+            value, expiry = entry
+            new_value = int(value) + amount
+            self._kv[key] = (str(new_value), expiry)
             return new_value
 
     # -- Leases -------------------------------------------------------------------
@@ -155,8 +206,17 @@ class MemoryCoordinationBackend(CoordinationBackend):
 
     # -- Streams ------------------------------------------------------------------
 
-    def stream_append(self, key: str, entry: dict, *, maxlen: int) -> str:
+    def _drop_expired_streams(self) -> None:
+        now = self._now()
+        for key in [k for k, expiry in self._stream_expiry.items() if expiry <= now]:
+            self._streams.pop(key, None)
+            self._stream_ids.pop(key, None)
+            del self._stream_expiry[key]
+
+    def stream_append(self, key: str, entry: dict, *, maxlen: int, ttl_s: int) -> str:
         with self._lock:
+            self._drop_expired_streams()
+            self._stream_expiry[key] = self._now() + ttl_s
             stream = self._streams.get(key)
             if stream is None:
                 stream = deque(maxlen=maxlen)
@@ -168,6 +228,7 @@ class MemoryCoordinationBackend(CoordinationBackend):
 
     def stream_read(self, key: str, after_seq: Optional[int] = None) -> list[dict]:
         with self._lock:
+            self._drop_expired_streams()
             stream = self._streams.get(key)
             if stream is None:
                 return []

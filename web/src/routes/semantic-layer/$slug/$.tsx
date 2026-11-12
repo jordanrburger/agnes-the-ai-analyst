@@ -1,11 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
+import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { DetailPage, StateView } from '../../../patterns'
 import { semanticObjectApi } from '../../../features/semantic-object-detail/api'
-import { modelHref } from '../../../features/semantic-object-detail/links'
+import { objectHeader } from '../../../features/semantic-object-detail/header'
 import { asideSections, mainSections } from '../../../features/semantic-object-detail/sections'
-import { objectSubtitle } from '../../../features/semantic-object-detail/subtitle'
 import type {
   ObjectDetailSearch,
   SemanticObjectDetail,
@@ -42,18 +42,11 @@ function SemanticObjectDetailRoute() {
   return (
     <DetailPage<SemanticObjectDetail>
       query={query}
-      header={(detail) => ({
-        eyebrow: detail.object_type_label,
-        title: detail.object_name,
-        subtitle: objectSubtitle(detail, search.model_id),
-        back: {
-          href: modelHref(detail.slug, detail.back_tab, search.model_id),
-          label: detail.model_name,
-        },
-      })}
+      nav={knowledgeNav(api, bootstrap)}
+      header={(detail) => objectHeader(detail, bootstrap.user.is_admin, search.model_id)}
       sections={mainSections(search.model_id)}
-      aside={asideSections(bootstrap.user.is_admin, search.model_id)}
-      loading={<StateView state="loading" message="Loading…" />}
+      aside={asideSections}
+      loading="Loading…"
       failed={<StateView state="failed" message="Failed to load this object." />}
       notFound={<StateView state="not_found" message="This object no longer exists." />}
     />

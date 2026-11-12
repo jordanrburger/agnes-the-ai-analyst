@@ -9,6 +9,7 @@ helper must speak the same typed credential vocabulary as every other verb.
 
 from __future__ import annotations
 
+import io
 from unittest.mock import patch
 
 import httpx
@@ -180,3 +181,52 @@ def test_a_new_file_gets_the_umask_derived_mode(tmp_path):
     with _stream(resp):
         v2.api_get_stream("/api/x", str(dest))
     assert stat.S_IMODE(dest.stat().st_mode) == 0o666 & ~umask
+
+
+def _arrow_response() -> httpx.Response:
+    import pyarrow as pa
+
+    sink = pa.BufferOutputStream()
+    table = pa.table({"n": [1]})
+    with pa.ipc.new_stream(sink, table.schema) as writer:
+        writer.write_table(table)
+    return httpx.Response(200, content=sink.getvalue().to_pybytes())
+
+
+@pytest.mark.parametrize(
+    ("target", "invoke", "response"),
+    [
+        ("post", lambda tmp: v2.api_post_arrow("/api/v2/scan", {}), _arrow_response()),
+        ("post", lambda tmp: v2.api_post_multipart("/api/x", data={"a": "b"}), httpx.Response(200, json={})),
+        ("put", lambda tmp: v2.api_put_multipart("/api/x", data={"a": "b"}), httpx.Response(200, json={})),
+        ("stream", lambda tmp: v2.api_get_stream("/api/x", str(tmp / "out.bin")), _FakeStream(_response(200))),
+    ],
+)
+@pytest.mark.parametrize(("env", "expected"), [("1800", 1800.0), (None, 600)])
+def test_long_calls_follow_agnes_query_timeout(target, invoke, response, env, expected, monkeypatch, tmp_path):
+    monkeypatch.delenv("AGNES_QUERY_TIMEOUT", raising=False)
+    if env:
+        monkeypatch.setenv("AGNES_QUERY_TIMEOUT", env)
+    with patch(f"cli.v2_client.httpx.{target}", return_value=response) as sent:
+        invoke(tmp_path)
+    assert sent.call_args.kwargs["timeout"] == expected
+
+
+def test_a_gzip_encoded_error_body_is_not_decoded_twice():
+    import gzip
+    import json
+
+    payload = json.dumps({"detail": {"error": "file_not_found", "hint": "x" * 2000}}).encode()
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            404,
+            content=gzip.compress(payload),
+            headers={"content-type": "application/json", "content-encoding": "gzip"},
+        )
+    )
+    client = httpx.Client(transport=transport)
+    with patch("cli.v2_client.httpx.stream", side_effect=lambda *a, **k: client.stream(*a, **k)):
+        with pytest.raises(V2ClientError) as exc:
+            v2.api_get_stream("/x", io.BytesIO())
+    assert exc.value.status_code == 404
+    assert "file_not_found" in str(exc.value.body)

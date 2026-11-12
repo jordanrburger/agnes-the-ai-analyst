@@ -144,6 +144,7 @@ export const TOURS = {
       interactive: true,
       page: NAMED ? '/marketplace' : '/library',
       selector: '[data-add-to-stack]',
+      awaitAnchor: true,
       // Every Library group ships collapsed, so the Add controls are all in the
       // DOM with a zero-size box; this opens the one group that has one.
       revealHost: { container: '[data-lib-sec]', toggle: '[data-sec-toggle]' },
@@ -182,7 +183,8 @@ export const TOURS = {
       key: 'add',
       interactive: true,
       page: '/library',
-      selector: '#lib-new-btn',
+      selector: '#lib-new-btn, [data-tour="lib-new"]',
+      awaitAnchor: true,
       title: 'Bring your own knowledge in',
       desc: NAMED
         ? 'Click + Add to upload a file only you have — a pricing deck, a spec, meeting notes — and I\'ll search it and cite it in my answers. No admin needed. Skills, plugins and agent templates are built from Marketplace, under + Build.'
@@ -207,6 +209,7 @@ export const TOURS = {
       interactive: true,
       page: '/library',
       selector: '[data-share], [data-card-share], [data-share-info]',
+      awaitAnchor: true,
       revealHost: { container: '[data-lib-sec]', toggle: '[data-sec-toggle]' },
       title: 'Share what turns out to be useful',
       desc: 'Every item shows who can see it. Click the sharing badge to open something up to a group — or your whole workspace — so colleagues, and their agents, can use it too.',
@@ -282,7 +285,7 @@ export const TOURS = {
   connect: [
     {
       key: 'connect',
-      page: '/how-it-works#connect',
+      page: '/home#connect',
       selector: '#connect summary, #connect',
       // Same length budget as the agents card: an anchor sitting mid-viewport
       // leaves the positioner roughly 270px, and the body scrolls its tail out
@@ -346,13 +349,14 @@ function markSeen(id) {
   } catch (_) { /* storage unavailable — non-fatal */ }
 }
 
-function stashPending(id, index, skipped) {
+function stashPending(id, index, skipped, direction) {
   try {
     // `skipped` rides along so steps dropped for a missing anchor stay dropped
     // across the tour's cross-page hops — otherwise the progress dots would
     // re-count them after every navigation.
     const rec = { id, index, ts: Date.now() };
     if (skipped && skipped.size) rec.skipped = Array.from(skipped);
+    if (direction === -1) rec.direction = -1;
     sessionStorage.setItem(PENDING_KEY, JSON.stringify(rec));
   } catch (_) { /* storage unavailable — non-fatal */ }
 }
@@ -408,11 +412,6 @@ async function markTourStepsDone() {
 // "Take Agnes to your tools" button navigates to the connect section.
 async function markUseAnywhereDone() {
   try {
-    // keepalive: the one call site fires this immediately before a full-page
-    // navigation (`window.location.href = '/how-it-works#connect'`); without it
-    // the browser cancels the in-flight PUT and the journey step stays
-    // unmarked (Devin Review on #1092). keepalive lets the write survive the
-    // page teardown while keeping the call fire-and-forget.
     await fetch('/api/chat/journey', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -443,6 +442,7 @@ let _active = null; // { id, steps, index, overlay, popover, spotlight }
 // an operator turning onboarding off. Only an explicit `false` disables, so
 // the switch can never be triggered by a missing global.
 function _onboardingEnabled() {
+  if (document.documentElement.dataset.embedded) return false;
   return window._agOnboardingEnabled !== false;
 }
 
@@ -528,18 +528,12 @@ export function tourIndexOf(id, key) {
 }
 
 function pathMatches(page, path) {
-  // Normalize both: drop hash + query, strip trailing slash, compare pathname.
-  // A step's `page` may carry a hash (`/how-it-works#connect`) because the
-  // destination page keys real behaviour off it — the connect fold opens itself
-  // on arrival. Navigation uses the value verbatim so that hash survives; only
-  // the COMPARISON strips it. Comparing the raw string instead is an infinite
-  // navigation loop: we'd arrive at /how-it-works, decide we still weren't
-  // there, and navigate again.
-  const norm = (p) => String(p).split('#')[0].split('?')[0].replace(/\/$/, '') || '/';
+  const norm = (p) =>
+    String(p).split('#')[0].split('?')[0].replace(/^\/_legacy(?=\/|$)/, '').replace(/\/$/, '') || '/';
   return norm(page) === norm(path);
 }
 
-function _startTour(id, steps, index, skipped) {
+function _startTour(id, steps, index, skipped, direction) {
   _endTour(false); // clean up any prior run
   // Wire Escape + resize/scroll reflow for EVERY launch path (direct
   // launchTour on the current page as well as resumePendingTour). Guarded by
@@ -562,6 +556,7 @@ function _startTour(id, steps, index, skipped) {
   _active = {
     id, steps, index: null, overlay, popover: null, spotlight: null,
     skipped: new Set(skipped || []),
+    direction: direction === -1 ? -1 : 1,
     liftedAncestor: null,
     returnFocus,
     // Additional elements ringed for the current step (`extraSpotlight`) —
@@ -866,7 +861,9 @@ function _showStep(index) {
       // recursing on the current page (which would blow through cross-page
       // steps to the final screen).
       _active.skipped.add(index);
-      _gotoStep(index + 1);
+      const direction = _active.direction;
+      if (direction === -1 && index > 0) _gotoStep(index - 1, -1);
+      else _gotoStep(index + 1);
       return;
     }
     _renderStep(index, anchor);
@@ -1081,7 +1078,7 @@ function _buildPopover(step, index, total) {
     backBtn.className = 'tour-btn tour-btn-back';
     backBtn.textContent = 'Back';
     if (index === 0) backBtn.disabled = true;
-    backBtn.addEventListener('click', () => _gotoStep(index - 1));
+    backBtn.addEventListener('click', () => _goBack());
 
     const finishBtn = document.createElement('button');
     finishBtn.type = 'button';
@@ -1113,14 +1110,7 @@ function _buildPopover(step, index, total) {
       // Fire-and-forget: the navigation below must not wait on it.
       markUseAnywhereDone();
       _endTour(true);
-      // /how-it-works#connect is the per-tool MCP guide (Claude Code · Cursor ·
-      // VS Code · …) that matches this button's intent — the same destination
-      // the chat landing's door, the rail's row and the onboarding checklist's
-      // step point at, under the same label. It was the standalone
-      // /me/ai-connector page until that was absorbed into the consolidated
-      // orientation page, which still 302s here. /setup is the narrower
-      // CLI-install page, reached from getting-started, not from here.
-      window.location.href = '/how-it-works#connect';
+      window.location.href = '/home#connect';
     });
 
     actions.appendChild(backBtn);
@@ -1139,7 +1129,7 @@ function _buildPopover(step, index, total) {
     backBtn.className = 'tour-btn tour-btn-back';
     backBtn.textContent = 'Back';
     if (index === 0) backBtn.disabled = true;
-    backBtn.addEventListener('click', () => _gotoStep(index - 1));
+    backBtn.addEventListener('click', () => _goBack());
 
     const isLastNonFinal = index === total - 2; // last before finalChoice
     const nextBtn = document.createElement('button');
@@ -1177,7 +1167,7 @@ function _buildPopover(step, index, total) {
 // page. Shared by _advanceStep (Next) and the missing-anchor auto-skip so both
 // handle cross-page steps identically — otherwise a missing anchor would blindly
 // recurse on the current page and blow through every cross-page step to the end.
-function _gotoStep(nextIndex) {
+function _gotoStep(nextIndex, direction = 1) {
   if (!_active) return;
   // A cross-page hop is already under way — the document is being replaced and
   // this card is a ghost. Ignore anything it emits. Without this, a second
@@ -1186,6 +1176,7 @@ function _gotoStep(nextIndex) {
   // three impatient presses on "Next" walked a reader from step 2 to step 5,
   // skipping the two steps in between. See _markPopoverPending.
   if (_active.navigating) return;
+  _active.direction = direction;
   const { id, steps } = _active;
   if (nextIndex >= steps.length) { _endTour(true); return; }
 
@@ -1209,7 +1200,7 @@ function _gotoStep(nextIndex) {
     // to be recoverable; the pending LOOK stays conditional on a live card.
     _active.navStuckTimer = setTimeout(_unmarkPopoverPending, NAV_STUCK_MS);
     _markPopoverPending();
-    stashPending(id, nextIndex, _active.skipped);
+    stashPending(id, nextIndex, _active.skipped, direction);
     window.location.href = nextStep.page;
     return;
   }
@@ -1276,6 +1267,14 @@ function _unmarkPopoverPending() {
 function _advanceStep() {
   if (!_active) return;
   _gotoStep(_active.index + 1);
+}
+
+function _goBack() {
+  if (!_active) return;
+  let target = _active.index - 1;
+  while (target > 0 && _active.skipped.has(target)) target--;
+  if (target < 0) return;
+  _gotoStep(target, -1);
 }
 
 // ── End tour ────────────────────────────────────────────────────────────────
@@ -1658,7 +1657,7 @@ export function resumePendingTour() {
     return false;
   }
 
-  const { id, index, skipped } = pending;
+  const { id, index, skipped, direction } = pending;
   const steps = TOURS[id];
   if (!steps) { clearPending(); return false; }
 
@@ -1668,6 +1667,6 @@ export function resumePendingTour() {
   if (!pathMatches(step.page, window.location.pathname)) return false;
 
   // Resume — don't clearPending yet; _endTour will. _startTour attaches listeners.
-  _startTour(id, steps, index, skipped);
+  _startTour(id, steps, index, skipped, direction);
   return true;
 }

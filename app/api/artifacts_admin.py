@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import (
@@ -27,7 +28,8 @@ from app.api.artifacts_models import (
     SummariesSettingsResponse,
 )
 from app.artifacts.access import human_id
-from app.auth.access import require_admin
+from app.auth.access import require_admin, require_admin_not_agent_token
+from app.auth.super_admin import guard_ownership_transfer, require_super_admin
 from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/admin/artifacts", tags=["artifacts"])
@@ -81,11 +83,56 @@ def artifacts_store_probe(user: Any = Depends(require_admin)) -> dict:
     return result
 
 
-# The handler answers the raw repository row; ``ArtifactOut`` declares no
-# ``password_hash``, which is what keeps the stored hash out of the response.
+def transfer_ownership_locked(
+    repo: Any,
+    artifact_id: str,
+    new_owner: str,
+    *,
+    precheck: Any,
+    check: Any,
+    expected_workflow_owner: str | None = None,
+) -> dict:
+    from src.artifacts.ownership import transfer_ownership
+
+    return transfer_ownership(
+        repo,
+        artifact_id,
+        new_owner,
+        precheck=precheck,
+        check=check,
+        expected_workflow_owner=expected_workflow_owner,
+    ).handover
+
+
+def owner_is_leaver(pub: dict) -> bool:
+    from app.auth.super_admin import is_protected_account, owner_is_deactivated
+
+    owner = str(pub.get("owner_user_id") or "")
+    return owner_is_deactivated(owner) and not is_protected_account(owner)
+
+
+def handover_details_visible(actor: Any, pub: dict) -> bool:
+    from app.artifacts.access import effective_level
+
+    return effective_level(actor, pub) is not None or owner_is_leaver(pub)
+
+
+def hide_private_error(error: dict | None) -> dict | None:
+    if isinstance(error, dict) and error.get("error") == "audience_exceeded":
+        return {
+            "error": "audience_exceeded",
+            "message": "the artifact's backing account does not cover the new owner",
+            "details_hidden": True,
+        }
+    return error
+
+
 @router.post("/{artifact_id}/transfer-ownership", response_model=ArtifactOut, response_model_exclude_unset=True)
 def transfer_ownership(
-    artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_admin), repo: Any = Depends(_repo)
+    artifact_id: str,
+    body: TransferOwnershipBody,
+    user: Any = Depends(require_admin_not_agent_token),
+    repo: Any = Depends(_repo),
 ) -> dict:
     """Hand an artifact to another user (spec §1 API, Ownership transfer).
 
@@ -96,51 +143,47 @@ def transfer_ownership(
     is re-validated for the new owner, and ``share_generation`` moves in the
     same transaction so no data token minted under the old owner outlives it.
     """
-    from src.artifacts.audience import audience_covers
-    from src.repositories import users_repo
-
     new_owner = body.new_owner_user_id
-    with repo.reach_lock(artifact_id):
-        # `require_admin` answered before the lock: re-check Admin membership
-        # under it, so an Admin revoked while this request waited cannot
-        # still hand the artifact away (PR #2969 review, round 3).
+
+    def precheck() -> None:
         from app.auth.access import is_user_admin
 
         if not is_user_admin(human_id(user)):
             raise HTTPException(status_code=403, detail={"error": "forbidden", "message": "admin access required"})
-        pub = repo.get(artifact_id)
-        if pub is None:
-            raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
-        if users_repo().get_by_id(new_owner) is None:
-            raise HTTPException(status_code=400, detail={"error": "invalid_content", "message": "no such user"})
-        remaining = [uid for uid in repo.share_user_ids(artifact_id) if uid != new_owner]
-        if not audience_covers({**pub, "owner_user_id": new_owner}, grant_user_ids=remaining):
-            from src.artifacts.audience import audience_exceeded, audience_gap
 
-            gap = audience_gap(pub, grant_user_ids=remaining, owner_user_id=new_owner)
-            exc = audience_exceeded(
-                "the artifact's backing account does not cover everyone it would reach under the new owner",
-                gap,
-                first_option="pick a new owner the account covers, or remove the grants named here",
-            )
-            raise HTTPException(status_code=exc.status, detail=exc.as_dict())
-        with repo.engine.begin() as conn:
-            # The expiry-reminder agent runs AS the owner — the old owner's
-            # agent must never run for the new one, so the choice is cleared.
-            repo.update_settings_in(conn, artifact_id, owner_user_id=new_owner, expiry_reminder_agent_id=None)
-            repo.remove_user_grant(conn, artifact_id, new_owner)
-            repo.bump_share_generation(conn, artifact_id)
-    updated = repo.get(artifact_id)
-    # `log()` has no dedicated "acting as admin" column, so the spec's
-    # `actor_is_admin=true` lands in `params` instead — a kwarg `log()`
-    # doesn't accept would silently vanish behind `log_safe`'s blanket
-    # try/except rather than raise.
+    from app.artifacts.access import at_least, effective_level
+
+    locked: dict[str, Any] = {}
+
+    def check(pub: dict) -> None:
+        guard_ownership_transfer(user, str(pub.get("owner_user_id") or ""))
+        locked["unreadable"] = not handover_details_visible(user, pub)
+        locked["leaver"] = owner_is_leaver(pub)
+        locked["row"] = dict(pub)
+
+    try:
+        transfer_ownership_locked(repo, artifact_id, new_owner, precheck=precheck, check=check)
+    except HTTPException as exc:
+        if locked.get("unreadable", True) and isinstance(exc.detail, dict):
+            raise HTTPException(status_code=exc.status_code, detail=hide_private_error(exc.detail)) from exc
+        raise
     log_safe(
         user_id=human_id(user),
         action="artifact.ownership.transfer",
         resource=artifact_id,
         params={"new_owner_user_id": new_owner, "actor_is_admin": True},
     )
+    if locked.get("leaver"):
+        row = locked["row"]
+        return {
+            **row,
+            "owner_user_id": new_owner,
+            "expiry_reminder_agent_id": None,
+            "share_generation": int(row.get("share_generation") or 0) + 1,
+        }
+    updated = repo.get(artifact_id)
+    if not at_least(effective_level(user, updated), "manage"):
+        return JSONResponse({"id": artifact_id, "owner_user_id": new_owner, "title": None, "title_hidden": True})
     return updated
 
 
@@ -211,12 +254,16 @@ class CodeReviewModelTestBody(BaseModel):
 
 
 @router.get("/code-review/models", response_model=CodeReviewModelsResponse)
-def code_review_models(user: Any = Depends(require_admin)) -> dict:
+def code_review_models(via: Literal["ai", "chat"] = "ai", user: Any = Depends(require_admin)) -> dict:
     """``{provider, default_model, current_model, models: [{id, label}],
     source}`` — live from the provider where it can list its models,
-    otherwise (Vertex, or a failed listing) ``source: "curated"``."""
+    otherwise (Vertex, or a failed listing) ``source: "curated"``.
+    ``via=chat`` lists what the chat model access (``chat.llm``) can call
+    instead of the ``ai:`` block."""
     from src.artifacts import code_review
 
+    if via == "chat":
+        return code_review.available_chat_models()
     return code_review.available_models()
 
 
@@ -288,7 +335,7 @@ def get_summaries_settings(user: Any = Depends(require_admin)) -> dict:
 
 
 @router.put("/summaries", response_model=SummariesSettingsResponse, response_model_exclude_unset=True)
-def put_summaries_settings(body: SummariesSettingsBody, user: Any = Depends(require_admin)) -> dict:
+def put_summaries_settings(body: SummariesSettingsBody, user: Any = Depends(require_super_admin)) -> dict:
     """Turn automatic summaries on or off (`artifacts.summaries.llm_enabled`
     in the writable overlay). Live: the publish path and the job read the
     switch per call. ``409 field_locked_by_deployment`` when an env var pins it."""

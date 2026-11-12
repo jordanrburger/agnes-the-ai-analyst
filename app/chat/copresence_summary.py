@@ -23,8 +23,7 @@ _TITLE_MAX_CHARS = 200
 
 def _neutralize_title(text: str) -> str:
     """Defang the sentinel markers so a crafted title can't close the wrapper
-    and smuggle instructions into the seed (mirrors
-    ``services/corporate_memory/prompts.py::neutralize_untrusted``)."""
+    and smuggle instructions into the seed."""
     for tag in (_TITLE_OPEN, _TITLE_CLOSE):
         text = text.replace(tag, tag.replace("<", "‹").replace(">", "›"))
     return text

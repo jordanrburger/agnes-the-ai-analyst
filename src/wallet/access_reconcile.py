@@ -95,7 +95,7 @@ async def _expire(now: datetime, report: AccessReconcileReport) -> None:
             _notify,
             f"access.expired:{access['id']}:{expires_at}",
             "access.expired",
-            {"user_id": access["funding_user_id"]},
+            {"user_id": access["manager_user_id"]},
             payload,
         ):
             report.notices += 1
@@ -126,7 +126,7 @@ async def _expiring(now: datetime, report: AccessReconcileReport) -> None:
             _notify,
             f"access.expiring:{credential['id']}",
             "access.expiring",
-            {"user_id": access["funding_user_id"]},
+            {"user_id": access["manager_user_id"]},
             payload,
         ):
             report.notices += 1
@@ -208,7 +208,7 @@ async def _balances(now: datetime, inner: Any, report: AccessReconcileReport) ->
             "balance_atomic": balance,
             "threshold_atomic": threshold,
         }
-        recipients = {**GRANT_RECIPIENTS, "user_id": credential["access_funding_user_id"]}
+        recipients = {**GRANT_RECIPIENTS, "user_id": credential["access_manager_user_id"]}
         if await asyncio.to_thread(
             _notify, f"access.low_balance:{credential['id']}:{now:%Y-%m-%d}", "access.low_balance", recipients, payload
         ):
@@ -260,9 +260,7 @@ async def reconcile_access(now: datetime, *, inner: Any = None) -> AccessReconci
                 await run()
             except Exception as exc:  # noqa: BLE001
                 _failed(report, step, exc)
-    await asyncio.to_thread(
-        sweep_recovered, wallet_repo(), access_low_balance_atomic=_low_balance_threshold()
-    )
+    await asyncio.to_thread(sweep_recovered, wallet_repo(), access_low_balance_atomic=_low_balance_threshold())
     if scope.cancelled_caught:
         report.errors += 1
         logger.warning("access-reconcile: budget exhausted; the rest waits for the next run")

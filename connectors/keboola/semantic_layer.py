@@ -692,37 +692,37 @@ def _enumerate_master_sources() -> list[dict]:
     return sources
 
 
-def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str | None) -> list[dict]:
-    """Validate and store composed Ossie documents into ``semantic_models``,
-    returning the parsed ``document_json`` of every document kept.
-
-    The full-fidelity document is the canon: it is stored whole (validate,
-    hash, upsert-if-changed, prune-scoped-to-this-source) and queryable via the
-    semantic-model REST/CLI/MCP surfaces. The returned parsed documents are
-    what the caller then projects into the flat query tables
-    (``metric_definitions`` / ``glossary_terms`` / ``column_metadata``) via
-    ``src.semantic.projection.project_document`` — the SINGLE writer of those
-    tables since the flat-table cutover. (Before the cutover this function
-    deliberately stored but did not project, because a legacy flat composer in
-    ``_sync_one_source`` still owned those tables and two writers raced for one
-    metric name; that composer is gone and the projector now owns them
-    outright — see ``tests/test_semantic_layer_cutover_parity.py``.)
-    """
+def _store_ossie_documents(
+    documents: list[str], *, source: str, source_ref: str | None
+) -> tuple[list[tuple[str, dict]], str | None]:
     import hashlib
     from datetime import datetime
 
     from src.repositories import semantic_model_repo
     from src.semantic.document_validation import validate_document
-    from src.semantic.projection import _model_key
+    from src.semantic.importer import (
+        allocate_model_slugs,
+        prune_orphan_model_grants,
+        release_repurposed_access,
+        stored_upstream_ids,
+        upstream_ids,
+    )
+    from src.semantic.prune_notice import notify_prune_skipped
 
     repo = semantic_model_repo()
-    existing_by_slug = {m["slug"]: m for m in repo.list_all(source=source, source_ref=source_ref)}
+    existing_rows = repo.list_all(source=source, source_ref=source_ref)
+    if source_ref is None:
+        existing_rows = [m for m in existing_rows if not m.get("source_ref")]
+    existing_by_slug = {m["slug"]: m for m in existing_rows}
     keep_slugs: list[str] = []
-    parsed_documents: list[dict] = []
+    parsed_documents: list[tuple[str, dict]] = []
+    any_invalid = False
+    valid: list[tuple[str, Any, str, str]] = []
 
     for text in documents:
         result = validate_document(text)
         if not result.ok:
+            any_invalid = True
             # No slug to key storage on or protect from prune — logged and
             # dropped, consistent with import_documents' own handling of an
             # invalid document.
@@ -733,37 +733,33 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
             )
             continue
         models = (result.parsed or {}).get("semantic_model") or []
-        slug = models[0].get("name") if models else None
-        if not slug:
+        name = models[0].get("name") if models else None
+        if not name:
+            any_invalid = True
             continue
-        if slug in keep_slugs:
-            # A model NAME is not unique upstream, and the slug is this
-            # table's storage key — two models named the same upserted onto
-            # ONE row, so the second document silently replaced the first (and
-            # `keep_slugs` listed the name twice, hiding it from the prune
-            # too). Disambiguate with the model's own stable Metastore id,
-            # which the adapter carries. The first model keeps the clean slug,
-            # so an existing install's export URL does not move.
-            disambiguator = _model_key(models[0]) or str(len(keep_slugs))
-            logger.warning(
-                "Keboola semantic layer: two composed models share the name %r for source %s; "
-                "storing the later one as %r so neither document is lost.",
-                slug,
-                source_ref,
-                f"{slug}-{disambiguator}",
-            )
-            slug = f"{slug}-{disambiguator}"
-        keep_slugs.append(slug)
-        if result.parsed is not None:
-            parsed_documents.append(result.parsed)
+        valid.append((text, result, name, hashlib.sha256(text.encode()).hexdigest()))
 
-        content_hash = hashlib.sha256(text.encode()).hexdigest()
+    slugs = allocate_model_slugs(
+        [(name, result.parsed, content_hash) for _text, result, name, content_hash in valid],
+        existing_rows,
+    )
+
+    stored_upstreams = stored_upstream_ids(existing_rows)
+    incoming_upstreams = upstream_ids(result.parsed for _text, result, _name, _hash in valid)
+
+    for (text, result, _name, content_hash), slug in zip(valid, slugs):
+        keep_slugs.append(slug)
+        model_id = "/".join([source, source_ref or "_", slug])
+        if result.parsed is not None:
+            parsed_documents.append((model_id, result.parsed))
+
         existing = existing_by_slug.get(slug)
         if existing is not None and existing.get("content_hash") == content_hash:
             continue
 
+        release_repurposed_access(existing, result.parsed, model_id, stored_upstreams, incoming_upstreams)
         repo.upsert(
-            id="/".join([source, source_ref or "_", slug]),
+            id=model_id,
             slug=slug,
             name=slug,
             description=None,
@@ -778,8 +774,34 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
             validated_at=datetime.now(UTC),
         )
 
-    repo.delete_missing(source=source, source_ref=source_ref, keep_slugs=keep_slugs)
-    return parsed_documents
+    skipped_reason: str | None = None
+    if any_invalid:
+        skipped_reason = "A composed document failed validation."
+        logger.warning(
+            "Keboola semantic layer: a composed document failed validation for source %s; "
+            "skipping the prune so the stored models keep their rows, package links and grants.",
+            source_ref,
+        )
+    elif not documents and existing_by_slug:
+        skipped_reason = "The Metastore returned no documents."
+        logger.warning(
+            "Keboola semantic layer: the Metastore returned no documents for source %s while %d stored "
+            "model(s) exist; skipping the prune to avoid a full wipe.",
+            source_ref,
+            len(existing_by_slug),
+        )
+    else:
+        repo.delete_missing(source=source, source_ref=source_ref, keep_slugs=keep_slugs)
+        if documents:
+            prune_orphan_model_grants(source, source_ref)
+    if skipped_reason:
+        notify_prune_skipped(
+            source,
+            source_ref,
+            reason=skipped_reason,
+            name=f"Keboola Metastore ({source_ref})" if source_ref else "Keboola Metastore",
+        )
+    return parsed_documents, skipped_reason
 
 
 def _sync_one_source(
@@ -936,9 +958,11 @@ def _sync_one_source(
     # connection config, get documents back" contract every semantic-source
     # adapter uses.
     try:
-        from connectors.keboola.semantic_ossie import KeboolaMetastoreAdapter
+        from connectors.keboola.semantic_ossie import KeboolaMetastoreAdapter, backend_dialect
 
-        ossie_documents = KeboolaMetastoreAdapter().extract({"url": url, "token": token})
+        ossie_documents = KeboolaMetastoreAdapter().extract(
+            {"url": url, "token": token, "fallback_dialect": backend_dialect(token_info)}
+        )
     except Exception as e:
         # Composition IS the write now — there is no separate flat sync to fall
         # back to — so a failure here is a hard, structured error, never
@@ -952,7 +976,9 @@ def _sync_one_source(
             "source_ref": source_ref,
         }
 
-    parsed_documents = _store_ossie_documents(ossie_documents, source="keboola_metastore", source_ref=source_ref)
+    parsed_documents, prune_skipped = _store_ossie_documents(
+        ossie_documents, source="keboola_metastore", source_ref=source_ref
+    )
 
     # `_store_ossie_documents` logs-and-drops any single composed document
     # that fails schema validation (no slug to key storage on or protect from
@@ -982,9 +1008,13 @@ def _sync_one_source(
     # wiping the whole registry — the full-wipe guard the retired flat loop
     # carried. Merge-then-project-once matches the golden regression fixture.
     from src.semantic.projection import _agnes_payload, project_document
+    from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
 
+    if ossie_documents and not partial_composition:
+        orphan_pruned("keboola_metastore", source_ref)
+    projected = effective_scope_documents(parsed_documents, reconcile=True)
     merged: dict[str, list] = {"semantic_model": []}
-    for doc in parsed_documents:
+    for doc in projected:
         merged["semantic_model"].extend(doc.get("semantic_model") or [])
     report = project_document(
         merged, source="keboola_metastore", source_ref=source_ref, safe_prune=True, partial=partial_composition
@@ -1007,7 +1037,7 @@ def _sync_one_source(
     if unresolved_tables:
         logger.warning(
             "Keboola semantic layer: %d dataset table(s) referenced by metrics are not registered "
-            "in Agnes; those metrics are skipped. Register them to pick the metrics up: %s",
+            "in Agnes; those metrics cannot run locally. Register them to run the metrics here: %s",
             len(unresolved_tables),
             ", ".join(unresolved_tables[:_MAX_REPORTED_UNRESOLVED_TABLES]),
         )
@@ -1040,6 +1070,11 @@ def _sync_one_source(
     if report.glossary_written and not partial_composition:
         purged_legacy_glossary = purge_legacy_glossary_rows(scope_refs=scope_refs, adopt_null=adopt_null)
 
+    if not prune_skipped:
+        from src.semantic.prune_notice import resolve_prune_skipped
+
+        resolve_prune_skipped("keboola_metastore", source_ref)
+
     return {
         "status": "ok",
         "created_or_updated": report.metrics_written,
@@ -1055,6 +1090,7 @@ def _sync_one_source(
         "unresolved_tables_total": len(unresolved_tables),
         "source_ref": source_ref,
         "project_key": project_key,
+        "prune_skipped": prune_skipped,
     }
 
 
@@ -1319,7 +1355,7 @@ def _connection_master_credentials(connection_id: str) -> tuple[str, str, tuple[
     return stack_url, token, expected
 
 
-def _semantic_preflight(url: str, token: str, expected_project: tuple[Any, str] | None) -> None:
+def _semantic_preflight(url: str, token: str, expected_project: tuple[Any, str] | None) -> dict:
     """The two checks the legacy sync ran before touching a row, preserved
     verbatim in meaning: the token must be a MASTER token (the Metastore
     rejects anything else with an opaque error), and it must open the project
@@ -1333,14 +1369,14 @@ def _semantic_preflight(url: str, token: str, expected_project: tuple[Any, str] 
     """
     from connectors.keboola.storage_api import KeboolaStorageClient
 
-    info = KeboolaStorageClient(url=url, token=token).verify_token()
+    info = KeboolaStorageClient(url=url, token=token).verify_token() or {}
     check_master_token(info)
     if expected_project is None:
-        return
+        return info
     expected_id, expected_name = expected_project
     actual_id = (info.get("owner") or {}).get("id")
     if expected_id is None or actual_id is None or str(actual_id) == str(expected_id):
-        return
+        return info
     actual_name = (info.get("owner") or {}).get("name") or "unnamed"
     raise RuntimeError(
         f"Master token belongs to Keboola project {actual_id} ({actual_name}), but this connection is "
@@ -1376,12 +1412,21 @@ def _semantic_source_credentials(config: dict) -> tuple[str, str, tuple[Any, str
     )
 
 
+def semantic_source_credentials(config: dict) -> tuple[str, str]:
+    url, token, _expected = _semantic_source_credentials(config)
+    return url, token
+
+
 def resolve_semantic_source_credentials(config: dict) -> tuple[str, str]:
     """``(stack_url, token)`` for a ``connection``-kind Keboola semantic
     source, preflighted (master token + project binding)."""
-    url, token, expected = _semantic_source_credentials(config)
-    _semantic_preflight(url, token, expected)
+    url, token, _token_info = resolve_semantic_source_scope(config)
     return url, token
+
+
+def resolve_semantic_source_scope(config: dict) -> tuple[str, str, dict]:
+    url, token, expected = _semantic_source_credentials(config)
+    return url, token, _semantic_preflight(url, token, expected)
 
 
 def sweep_project_identity(config: dict) -> tuple[str, Any] | None:

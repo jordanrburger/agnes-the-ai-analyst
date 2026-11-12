@@ -3,8 +3,11 @@ from __future__ import annotations
 import contextlib
 from types import SimpleNamespace
 
+import duckdb
+import pyarrow as pa
 import pytest
 
+from src.db import snapshot_local_views
 from src.source_access.bq_references import (
     DryRun,
     RegistryTargets,
@@ -15,7 +18,7 @@ from src.source_access.bq_references import (
 from src.source_access.refusals import SourceAccessRefusal
 from tests.helpers.bigquery_mode import set_bigquery_connection_mode
 from tests.helpers.bq_references import fake_service_dry_run
-from tests.source_access.passthrough_fixture import _auth, passthrough  # noqa: F401
+from tests.source_access.passthrough_fixture import DEFAULT_CAP, _auth, allow_service_jobs, passthrough  # noqa: F401
 
 PROJECT = "test-data-prj"
 SVC_REF = (PROJECT, "ops", "svc_src")
@@ -259,14 +262,52 @@ def _register(table_id, *, name, bucket, source_table, connection_id=None, query
         conn.close()
 
 
-def _service_bq():
+class _ServiceJob:
+    job_id = "job_service_1"
+
+    def __init__(self, *, bytes_processed=4096, failure=None):
+        self.total_bytes_processed = bytes_processed
+        self.total_bytes_billed = 10_485_760
+        self._failure = failure
+
+    def result(self, timeout=None):
+        if self._failure is not None:
+            raise self._failure
+        return self
+
+    def to_arrow(self, create_bqstorage_client=True):
+        if self._failure is not None:
+            raise self._failure
+        return pa.table({"c0": ["service-row"]})
+
+
+class _RecordingServiceClient:
+    def __init__(self, *, bytes_processed=4096, failure=None):
+        self.calls: list[dict] = []
+        self._bytes_processed = bytes_processed
+        self._failure = failure
+
+    def query(self, sql, job_config=None, **kwargs):
+        self.calls.append({"sql": sql, "job_config": job_config, **kwargs})
+        return _ServiceJob(bytes_processed=self._bytes_processed, failure=self._failure)
+
+
+class _NoClient:
+    def query(self, *a, **k):
+        raise AssertionError("the service BigQuery client executed a statement")
+
+
+def _service_bq(*, execute=True, bytes_processed=4096, failure=None):
     from connectors.bigquery.access import BqAccess, BqProjects
 
-    class _NoClient:
-        def query(self, *a, **k):
-            raise AssertionError("the service BigQuery client executed a statement")
+    client = _RecordingServiceClient(bytes_processed=bytes_processed, failure=failure) if execute else _NoClient()
+    return BqAccess(BqProjects(billing=PROJECT, data=PROJECT), client_factory=lambda p: client)
 
-    return BqAccess(BqProjects(billing=PROJECT, data=PROJECT), client_factory=lambda p: _NoClient())
+
+def _snapshotted_connection():
+    conn = duckdb.connect()
+    snapshot_local_views(conn)
+    return conn
 
 
 @pytest.fixture
@@ -277,12 +318,14 @@ def mixed(passthrough, monkeypatch):  # noqa: F811
     service = _service_bq()
     monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
     monkeypatch.setattr("app.api.query._bq_dry_run_bytes", lambda *a, **k: 1024, raising=False)
+    allow_service_jobs(monkeypatch)
     passthrough.service = service
     return passthrough
 
 
 def _no_service_bigquery(pt):
     assert not any("bigquery_query(" in s for s in pt.analytics.fetched), pt.analytics.fetched
+    assert pt.service.client().calls == []
     assert pt.runner.calls == []
 
 
@@ -356,7 +399,62 @@ def test_query_service_path_runs_a_service_view_over_unregistered_bases(with_pas
     )
 
     assert r.status_code == 200, r.text
-    assert any("bigquery_query(" in s for s in with_passthrough_view.analytics.fetched)
+    calls = with_passthrough_view.service.client().calls
+    assert len(calls) == 1 and "LIMIT" in calls[0]["sql"]
+    assert calls[0]["job_config"].maximum_bytes_billed == DEFAULT_CAP
+    assert calls[0]["job_config"].labels
+    assert not any("bigquery_query(" in s for s in with_passthrough_view.analytics.fetched)
+    body = r.json()
+    assert body["bytes_scanned"] == 4096 and body["bytes_scanned_basis"] == "job"
+
+
+def test_query_service_path_maps_bigquerys_bytes_billed_refusal_to_the_scan_cap(with_passthrough_view, monkeypatch):
+    from google.api_core import exceptions as gexc
+
+    fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "raw", "base_a")])
+    failure = gexc.BadRequest(
+        "Query exceeded limit for bytes billed", errors=[{"reason": "bytesBilledLimitExceeded", "message": "x"}]
+    )
+    service = _service_bq(failure=failure)
+    monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
+
+    r = with_passthrough_view.client.post(
+        "/api/query", json={"sql": "SELECT * FROM svc_view"}, headers=_auth(with_passthrough_view.token)
+    )
+
+    assert r.status_code == 400, r.text
+    detail = r.json()["detail"]
+    assert detail["reason"] == "remote_scan_too_large" and detail["limit_bytes"] == DEFAULT_CAP
+    assert not with_passthrough_view.analytics.fetched
+
+
+def test_query_service_path_does_not_charge_a_job_without_byte_statistics(with_passthrough_view, monkeypatch):
+    fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "raw", "base_a")])
+    service = _service_bq(bytes_processed=None)
+    monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
+    charged: list[int] = []
+
+    class _Quota:
+        def check_daily_budget(self, user_id):
+            return None
+
+        def acquire(self, user_id):
+            import contextlib
+
+            return contextlib.nullcontext()
+
+        def record_bytes(self, user_id, n):
+            charged.append(n)
+
+    monkeypatch.setattr("app.api.query._build_quota_tracker", lambda: _Quota(), raising=False)
+
+    r = with_passthrough_view.client.post(
+        "/api/query", json={"sql": "SELECT * FROM svc_view"}, headers=_auth(with_passthrough_view.token)
+    )
+
+    assert r.status_code == 200, r.text
+    assert r.json()["bytes_scanned"] is None and r.json()["bytes_scanned_basis"] == "job"
+    assert charged == []
 
 
 def test_query_service_path_runs_a_service_view_sharing_a_base_with_a_passthrough_view(
@@ -400,7 +498,8 @@ def test_query_service_path_runs_a_statement_bigquery_confirms(mixed, monkeypatc
     r = mixed.client.post("/api/query", json={"sql": "SELECT * FROM svc"}, headers=_auth(mixed.token))
 
     assert r.status_code == 200, r.text
-    assert any("bigquery_query(" in s for s in mixed.analytics.fetched)
+    assert len(mixed.service.client().calls) == 1
+    assert not any("bigquery_query(" in s for s in mixed.analytics.fetched)
 
 
 def test_query_service_path_reuses_the_cost_guard_dry_run(mixed, monkeypatch):
@@ -503,6 +602,69 @@ def test_policied_service_path_dry_runs_the_exact_transpiled_text(mixed, monkeyp
     assert seen == [sql]
 
 
+@pytest.fixture
+def mapped_policy(mixed, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from src.repositories import table_registry_repo
+    from tests.conftest import grant_table_via_package
+
+    monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+    _register("bq.ops.svc_map", name="svc_map", bucket="ops", source_table="map_src", connection_id="bq-service")
+    registry = table_registry_repo()
+    registry.set_policy_mapping("bq.ops.svc_map", True)
+    registry.set_access_policy(
+        "bq.ops.svc",
+        sql="SELECT * FROM svc WHERE id IN (SELECT id FROM svc_map WHERE email = $user_email)",
+        note="mapping",
+        updated_by="admin",
+    )
+    grant_table_via_package(None, "bq.ops.svc", "analyst1", group_name="SvcReaders")
+    fake_service_dry_run(monkeypatch)
+    mixed.analyst = create_access_token("analyst1", "analyst@test.com")
+    return mixed
+
+
+def test_a_policy_reading_a_mapping_table_runs_for_a_non_admin(mapped_policy):
+    r = mapped_policy.client.post(
+        "/api/query", json={"sql": "SELECT * FROM svc", "limit": 10}, headers=_auth(mapped_policy.analyst)
+    )
+
+    assert r.status_code == 200, r.text
+    [executed] = [c["sql"] for c in mapped_policy.service.client().calls]
+    assert f"`{PROJECT}.ops.map_src`" in executed
+    assert f"`{PROJECT}.ops.svc_src`" in executed
+    assert "analyst@test.com" not in executed
+
+
+@pytest.mark.parametrize(
+    "policy, marked",
+    [
+        ("SELECT * FROM svc WHERE id IN (SELECT id FROM nowhere WHERE email = $user_email)", True),
+        ("SELECT * FROM svc WHERE id IN (SELECT id FROM svc_map WHERE email = $user_email)", False),
+        (
+            (
+                "WITH svc_map AS (SELECT * FROM svc_map WHERE email = $user_email) "
+                "SELECT * FROM svc WHERE id IN (SELECT id FROM svc_map)"
+            ),
+            True,
+        ),
+    ],
+    ids=["unregistered", "unmarked", "cte-shadows-mapping"],
+)
+def test_a_policy_body_bigquery_cannot_resolve_safely_denies(mapped_policy, policy, marked):
+    from src.repositories import table_registry_repo
+
+    registry = table_registry_repo()
+    registry.set_policy_mapping("bq.ops.svc_map", marked)
+    registry.set_access_policy("bq.ops.svc", sql=policy, note="mapping", updated_by="admin")
+
+    r = mapped_policy.client.post("/api/query", json={"sql": "SELECT * FROM svc"}, headers=_auth(mapped_policy.analyst))
+
+    assert r.status_code == 500, r.text
+    assert r.json()["detail"] == {"reason": "policy_error", "table": "bq.ops.svc"}
+    assert mapped_policy.service.client().calls == []
+
+
 def test_hybrid_registration_refuses_a_script(mixed, monkeypatch):
     from src.remote_query import RemoteQueryEngine
 
@@ -531,7 +693,7 @@ def test_hybrid_registration_of_a_service_table_reaches_bigquery(mixed, monkeypa
     from src.remote_query import RemoteQueryEngine
 
     fake_service_dry_run(monkeypatch, referenced=[SVC_REF])
-    engine = RemoteQueryEngine(mixed.analytics, bq_access=mixed.service)
+    engine = RemoteQueryEngine(mixed.analytics, bq_access=_service_bq(execute=False))
 
     from src.remote_query import RemoteQueryError
 
@@ -589,8 +751,6 @@ def test_hybrid_registration_refuses_a_statement_layer_one_cannot_read(mixed, mo
     [("bq_bad_request", 400), ("bq_forbidden", 403), ("bq_upstream_error", 403)],
 )
 def test_hybrid_dry_run_failure_is_a_typed_refusal(mixed, monkeypatch, kind, status):
-    import duckdb
-
     from connectors.bigquery.access import BqAccessError
     from src.source_access import bq_references
 
@@ -599,7 +759,7 @@ def test_hybrid_dry_run_failure_is_a_typed_refusal(mixed, monkeypatch, kind, sta
 
     monkeypatch.setattr(bq_references, "service_dry_run", _failing_dry_run)
     monkeypatch.setattr("connectors.bigquery.access.get_bq_access", lambda: mixed.service)
-    monkeypatch.setattr("app.api.query_hybrid.get_analytics_db_readonly", lambda: duckdb.connect())
+    monkeypatch.setattr("app.api.query_hybrid.get_analytics_db_readonly", _snapshotted_connection)
 
     r = mixed.client.post(
         "/api/query/hybrid",
@@ -1169,3 +1329,253 @@ def test_dataset_metadata_tables_reported_by_the_dry_run_are_refused_when_strict
             object_type=_types(),
             refuse_information_schema=True,
         )
+
+
+def test_query_refuses_a_service_table_outside_the_stack_before_any_dry_run(mixed, analyst_with_svc, monkeypatch):
+    from src.rbac import table_not_in_stack_message
+
+    _register(
+        "bq.ops.vendor", name="vendor_master", bucket="ops", source_table="vendor_src", connection_id="bq-service"
+    )
+    seen = fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "ops", "vendor_src")])
+
+    r = mixed.client.post(
+        "/api/query", json={"sql": "SELECT COUNT(*) FROM vendor_master"}, headers=_auth(analyst_with_svc)
+    )
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == table_not_in_stack_message("vendor_master")
+    assert seen == []
+    _no_service_bigquery(mixed)
+
+
+@pytest.fixture
+def vendor_master(mixed):
+    _register(
+        "bq.ops.vendor", name="vendor_master", bucket="ops", source_table="vendor_src", connection_id="bq-service"
+    )
+    return mixed
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * EXCEPT (id) FROM vendor_master",
+        "SELECT STRUCT(1 AS a) FROM vendor_master",
+        "SELECT * EXCEPT (id) FROM svc JOIN vendor_master USING (id)",
+    ],
+)
+def test_query_refuses_a_bigquery_dialect_statement_over_a_table_outside_the_stack(
+    vendor_master, analyst_with_svc, monkeypatch, sql
+):
+    from src.rbac import table_not_in_stack_message
+
+    seen = fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "ops", "vendor_src")])
+
+    r = vendor_master.client.post("/api/query", json={"sql": sql}, headers=_auth(analyst_with_svc))
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == table_not_in_stack_message("vendor_master")
+    assert seen == []
+    _no_service_bigquery(vendor_master)
+
+
+def test_query_runs_a_bigquery_dialect_statement_over_a_granted_table(vendor_master, analyst_with_svc, monkeypatch):
+    fake_service_dry_run(monkeypatch, referenced=[SVC_REF])
+
+    r = vendor_master.client.post(
+        "/api/query", json={"sql": "SELECT * EXCEPT (id) FROM svc"}, headers=_auth(analyst_with_svc)
+    )
+
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize(
+    "sql", ["SELECT * EXCEPT (id) FROM svc WHERE x = 'unterminated", "SELECT * EXCEPT (id) FROM svc WHERE (x = 1"]
+)
+def test_query_refuses_an_unreadable_statement_for_an_analyst(vendor_master, analyst_with_svc, monkeypatch, sql):
+    seen = fake_service_dry_run(monkeypatch, referenced=[SVC_REF])
+
+    r = vendor_master.client.post("/api/query", json={"sql": sql}, headers=_auth(analyst_with_svc))
+
+    assert r.status_code in (400, 403), r.text
+    assert seen == []
+    _no_service_bigquery(vendor_master)
+
+
+def test_query_runs_a_bigquery_dialect_cte_named_like_a_table_outside_the_stack(
+    vendor_master, analyst_with_svc, monkeypatch
+):
+    from src.rbac import table_not_in_stack_message
+
+    fake_service_dry_run(monkeypatch, referenced=[SVC_REF])
+
+    r = vendor_master.client.post(
+        "/api/query",
+        json={"sql": "WITH vendor_master AS (SELECT * EXCEPT (id) FROM svc) SELECT * FROM vendor_master"},
+        headers=_auth(analyst_with_svc),
+    )
+
+    assert r.json().get("detail") != table_not_in_stack_message("vendor_master"), r.text
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH RECURSIVE vendor_master AS (SELECT * EXCEPT (id) FROM svc) SELECT * FROM vendor_master",
+        "SELECT 'with vendor_master as (' AS s, * EXCEPT (id) FROM vendor_master",
+        "SELECT * EXCEPT (id) FROM vendor_master -- , vendor_master AS (\n",
+    ],
+    ids=["recursive", "cte-text-in-a-string", "cte-text-in-a-comment"],
+)
+def test_query_refuses_a_bigquery_dialect_table_a_cte_name_does_not_define(
+    vendor_master, analyst_with_svc, monkeypatch, sql
+):
+    from src.rbac import table_not_in_stack_message
+
+    seen = fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "ops", "vendor_src")])
+
+    r = vendor_master.client.post("/api/query", json={"sql": sql}, headers=_auth(analyst_with_svc))
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == table_not_in_stack_message("vendor_master")
+    assert seen == []
+    _no_service_bigquery(vendor_master)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "403 Access Denied: Table p:ops.vendor_src: User does not have permission to query table p:ops.vendor_src.",
+        "403 Access Denied: Dataset p:ops: Permission bigquery.datasets.get denied on dataset p:ops",
+        "Permission bigquery.tables.getData denied on table p:ops.vendor_src",
+    ],
+)
+def test_a_dry_run_forbidden_to_read_a_table_names_the_service_account(message, caplog):
+    from connectors.bigquery.access import BqAccessError
+    from src.source_access.bq_references import SERVICE_ACCOUNT_FORBIDDEN_HINT, _dry_run_refusal
+
+    with caplog.at_level("WARNING", logger="src.source_access.bq_references"):
+        refusal = _dry_run_refusal(None, BqAccessError("bq_forbidden", message))
+
+    assert refusal.reason == "passthrough_path_unsupported"
+    assert refusal.status_code == 403
+    detail = refusal.to_detail()
+    assert detail["hint"] == SERVICE_ACCOUNT_FORBIDDEN_HINT
+    assert "bigquery_error" not in detail
+    assert "vendor_src" not in str(detail) and "p:ops" not in str(detail)
+    assert any(message in rec.getMessage() for rec in caplog.records)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "403 Access Denied: Project bill: User does not have bigquery.jobs.create permission in project bill.",
+        "403 Permission denied while creating a job in project bill",
+    ],
+)
+def test_a_dry_run_forbidden_to_create_a_job_names_the_billing_project_permission(message):
+    from connectors.bigquery.access import BqAccessError
+    from src.source_access.bq_references import SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT, _dry_run_refusal
+
+    refusal = _dry_run_refusal(None, BqAccessError("bq_forbidden", message))
+
+    detail = refusal.to_detail()
+    assert refusal.status_code == 403
+    assert detail["hint"] == SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT
+    assert "bigquery_error" not in detail
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "403 Access Denied: Routine p:ops.fn: Permission bigquery.routines.get denied",
+        "403 Permission bigquery.rowAccessPolicies.getFilteredData denied on table p:ops.t",
+    ],
+)
+def test_any_other_forbidden_dry_run_points_the_admin_at_the_server_log(message, caplog):
+    from connectors.bigquery.access import BqAccessError
+    from src.source_access.bq_references import (
+        SERVICE_ACCOUNT_FORBIDDEN_HINT,
+        SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT,
+        SERVICE_ACCOUNT_REFUSED_HINT,
+        _dry_run_refusal,
+    )
+
+    with caplog.at_level("WARNING", logger="src.source_access.bq_references"):
+        refusal = _dry_run_refusal(None, BqAccessError("bq_forbidden", message))
+
+    detail = refusal.to_detail()
+    assert refusal.status_code == 403
+    assert detail["hint"] == SERVICE_ACCOUNT_REFUSED_HINT
+    assert detail["hint"] not in (SERVICE_ACCOUNT_FORBIDDEN_HINT, SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT)
+    assert "bigquery_error" not in detail
+    assert "p:ops" not in str(detail)
+    assert any(message in rec.getMessage() for rec in caplog.records)
+
+
+@pytest.fixture
+def policied_svc(mixed, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from src.repositories import table_registry_repo, users_repo
+    from tests.conftest import grant_table_via_package
+
+    monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+    table_registry_repo().set_access_policy(
+        "bq.ops.svc",
+        sql="SELECT * FROM svc WHERE list_contains($user_groups, unit)",
+        note="unit filter",
+        updated_by="admin",
+    )
+    users_repo().create(id="u_team_a", email="team-a@example.com", name="Team A")
+    grant_table_via_package(None, "bq.ops.svc", "u_team_a", group_name="TeamA")
+    mixed.analyst_token = create_access_token("u_team_a", "team-a@example.com")
+    return mixed
+
+
+_SVC_POLICY = (
+    "(SELECT * FROM `test-data-prj.ops.svc_src` "
+    "WHERE EXISTS(SELECT 1 FROM UNNEST(@user_groups) AS _col WHERE _col = unit))"
+)
+
+
+def _policied_svc_statement(sql):
+    import re
+
+    rendered = re.sub(r"DATE '([^']*)'", r"CAST('\1' AS DATE)", sql)
+    spliced = re.sub(r"FROM svc(?: AS (\w+))?", lambda m: f"FROM {_SVC_POLICY} AS {m.group(1) or 'svc'}", rendered)
+    return f"SELECT * FROM ({spliced}\n) AS _bqq_policy_outer LIMIT 1001"
+
+
+def _anchors_statement(count):
+    structs = ", ".join(
+        f"STRUCT('anchor-slug-{i:05d}-abcdefghijkl' AS slug, DATE '2024-03-{1 + i % 28:02d}' AS anchor)"
+        for i in range(count)
+    )
+    return (
+        f"WITH anchors AS (SELECT * FROM UNNEST([{structs}])) "
+        "SELECT a.slug, a.anchor, s.c FROM svc AS s JOIN anchors AS a ON a.slug = s.slug"
+    )
+
+
+_BIGQUERY_ONLY_SHAPES = {
+    "cast-string": "SELECT CAST(c AS STRING) AS c FROM svc",
+    "rand": "SELECT c, RAND() AS r FROM svc",
+    "ignore-nulls-cte": "WITH firsts AS (SELECT id, ARRAY_AGG(x IGNORE NULLS ORDER BY a, b LIMIT 1)[SAFE_OFFSET(0)] AS x "
+    "FROM svc GROUP BY id), joined AS (SELECT s.id, f.x FROM svc AS s JOIN firsts AS f USING (id)) SELECT * FROM joined",
+    "pivot": "SELECT * FROM svc PIVOT(SUM(amount) FOR unit IN ('a', 'b'))",
+    "struct-unnest": _anchors_statement(2),
+    "struct-unnest-126kb": _anchors_statement(1600),
+}
+
+
+@pytest.mark.parametrize("sql", list(_BIGQUERY_ONLY_SHAPES.values()), ids=list(_BIGQUERY_ONLY_SHAPES))
+def test_policied_service_statement_reaches_bigquery_as_written(policied_svc, monkeypatch, sql):
+    seen = fake_service_dry_run(monkeypatch)
+
+    r = policied_svc.client.post("/api/query", json={"sql": sql}, headers=_auth(policied_svc.analyst_token))
+
+    assert r.status_code == 200, r.text
+    expected = _policied_svc_statement(sql)
+    assert seen == [expected]
+    assert [c["sql"] for c in policied_svc.service.client().calls] == [expected]

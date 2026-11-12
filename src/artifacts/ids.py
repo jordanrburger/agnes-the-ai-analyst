@@ -19,7 +19,10 @@ _TOKEN_BYTES = 18
 
 def new_id() -> str:
     """A fresh, unguessable id for an artifact or its ``share_id``."""
-    return secrets.token_urlsafe(_TOKEN_BYTES)
+    token = secrets.token_urlsafe(_TOKEN_BYTES)
+    while token.startswith("-"):
+        token = secrets.token_urlsafe(_TOKEN_BYTES)
+    return token
 
 
 def new_design_system_id() -> str:

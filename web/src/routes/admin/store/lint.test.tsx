@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { createAppRouter } from '../../../router'
+import { toastShown } from '../../../test-toasts'
 
 // Rendered at its real route so the recomposed page — hooks plus one
 // <IndexPage> — is exercised exactly as production mounts it (see
@@ -184,7 +185,9 @@ describe('StoreLintPage', () => {
     mount({ 'POST /api/admin/store/lint-dismiss': () => json({ detail: 'boom' }, 400) })
     await screen.findByText('This skill is unusually long for its purpose.')
     await userEvent.click(within(rowOf('bloat')).getByRole('button', { name: 'Dismiss' }))
-    await screen.findByText('Dismiss failed: boom')
+    await screen.findByText(
+      'Dismiss failed: The server did not accept that. Check what you entered and try again.',
+    )
   })
 
   it('runs an audit and reports the outcome, like the legacy page', async () => {
@@ -245,7 +248,9 @@ describe('StoreLintPage', () => {
     mount({ 'POST /api/admin/store/lint-audit': () => json({ detail: 'boom' }, 400) })
     await screen.findByText('This skill is unusually long for its purpose.')
     await userEvent.click(screen.getByRole('button', { name: 'Audit now' }))
-    await screen.findByText('Audit failed: boom')
+    await screen.findByText(
+      'Audit failed: The server did not accept that. Check what you entered and try again.',
+    )
   })
 
   it('toggles the dismissed filter and re-fetches with the new param', async () => {
@@ -270,10 +275,7 @@ describe('StoreLintPage', () => {
     })
     await screen.findByText('This skill is unusually long for its purpose.')
     await userEvent.click(screen.getByRole('button', { name: 'Audit now' }))
-    expect(await screen.findByText('Audit failed: failed_to_list_skills')).toHaveClass(
-      'toast',
-      'error',
-    )
+    await toastShown('Audit failed: failed_to_list_skills', 'error')
     expect(screen.queryByText(/^Audited /)).toBeNull()
   })
 
@@ -308,6 +310,9 @@ describe('StoreLintPage', () => {
   it('shows the legacy failure text and toast when the list request fails', async () => {
     mount({ 'GET /api/admin/store/lint-findings': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load: boom')
-    expect(await screen.findByText('Failed to load findings: boom')).toHaveClass('toast', 'error')
+    await toastShown(
+      'Failed to load findings: Something went wrong on the server. Reload the page and try again.',
+      'error',
+    )
   })
 })

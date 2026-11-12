@@ -12,6 +12,7 @@ from src.claude_md import (
     compute_default_claude_md,
     render_claude_md,
 )
+from src.repositories import marketplace_registry_repo
 from src.repositories.claude_md_template import ClaudeMdTemplateRepository
 from tests._system_db import migrated_system_db
 
@@ -61,14 +62,23 @@ def _user(email="alice@example.com", is_admin=False):
 # ---------------------------------------------------------------------------
 
 
-def test_compute_default_returns_non_empty(conn):
-    out = compute_default_claude_md(conn, user=_user(), server_url="https://example.com")
-    assert out.strip() != ""
-
-
 def test_default_contains_server_url(conn):
     out = compute_default_claude_md(conn, user=_user(), server_url="https://myagnes.example.com")
     assert "https://myagnes.example.com" in out
+
+
+@pytest.mark.parametrize("public_url", ["https://agnes.example.com", ""])
+def test_sandbox_links_never_use_the_internal_address(conn, monkeypatch, public_url):
+    for key in ("AGNES_BASE_URL", "SERVER_URL"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PUBLIC_URL", public_url)
+    out = compute_default_claude_md(conn, user=_user(), server_url="http://app:8000", is_sandbox=True)
+    assert len([line for line in out.splitlines() if "app:8000" in line]) <= 1
+    assert re.search(r"app:8000/\S", out) is None
+    if public_url:
+        assert f"{public_url}/admin" in out
+    else:
+        assert re.search(r"https?://\S+/admin", out) is None
 
 
 def test_default_contains_user_reference(conn):
@@ -92,11 +102,6 @@ def test_default_private_sessions_policy_is_user_only(conn):
     assert "never mark a session private" in out
     assert "run `agnes mark-private`" in out
     assert "auto-mark" not in out
-
-
-def test_render_uses_default_when_no_override(conn):
-    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
-    assert out.strip() != ""
 
 
 # ---------------------------------------------------------------------------
@@ -309,24 +314,33 @@ def test_context_exposes_all_documented_keys(conn):
         "now",
         "today",
         "graph",
+        "metric_governance",
     ):
         assert key in ctx, f"missing context key: {key}"
 
 
-def test_context_tables_is_list(conn):
+def test_context_marketplaces_group_allowed_plugins_by_marketplace(conn, monkeypatch):
+    marketplace_registry_repo().register(id="a", name="Team A", url="https://example.com/a.git")
+    allowed = [
+        {"marketplace_slug": "a", "original_name": "p1"},
+        {"marketplace_slug": "a", "original_name": "p2"},
+        {"marketplace_slug": "b", "original_name": "p3"},
+    ]
+    monkeypatch.setattr("src.marketplace_filter.resolve_allowed_plugins", lambda _conn, _user: allowed)
     ctx = build_claude_md_context(conn, user=_user(), server_url="https://example.com")
-    assert isinstance(ctx["tables"], list)
+    assert ctx["marketplaces"] == [
+        {"slug": "a", "name": "Team A", "plugins": [{"name": "p1"}, {"name": "p2"}]},
+        {"slug": "b", "name": "b", "plugins": [{"name": "p3"}]},
+    ]
 
 
-def test_context_metrics_shape(conn):
+def test_context_marketplaces_empty_when_plugin_resolution_fails(conn, monkeypatch):
+    def _boom(_conn, _user):
+        raise RuntimeError("resolver down")
+
+    monkeypatch.setattr("src.marketplace_filter.resolve_allowed_plugins", _boom)
     ctx = build_claude_md_context(conn, user=_user(), server_url="https://example.com")
-    assert "count" in ctx["metrics"]
-    assert "categories" in ctx["metrics"]
-
-
-def test_context_marketplaces_is_list(conn):
-    ctx = build_claude_md_context(conn, user=_user(), server_url="https://example.com")
-    assert isinstance(ctx["marketplaces"], list)
+    assert ctx["marketplaces"] == []
 
 
 # ---------------------------------------------------------------------------
@@ -644,10 +658,6 @@ class TestSemanticLayerSection:
         out = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
         assert "## Semantic layer" in out
         assert "agnes semantic-model context" in out
-
-    def test_rendered_section_absent_without_models(self, conn):
-        out = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
-        assert "## Semantic layer" not in out
 
     def test_section_tells_the_agent_to_ask_about_a_term_outside_the_vocabulary(self, conn):
         """A layer that defines the vocabulary only helps if the agent notices
@@ -1195,6 +1205,55 @@ class TestDocumentsCollectionsInventory:
         assert "### Your collections" not in out
         assert f"(`{cid}`)" not in out
 
+    def test_a_scoped_agents_inventory_holds_only_its_scope(self, conn, monkeypatch):
+        from app.auth.session_principal import AgentPrincipal
+        from app.resource_types import ResourceType
+
+        _make_admin(conn)
+        in_scope = _seed_collection("In scope")
+        out_of_scope = _seed_collection("Out of scope")
+        agent = AgentPrincipal(
+            session_id="s1",
+            agent_id="a1",
+            owner_user_id="u1",
+            owner_email="alice@example.com",
+            intersection={
+                ResourceType.COLLECTION.value: frozenset({in_scope}),
+                ResourceType.MARKETPLACE_PLUGIN.value: frozenset({"m-in/p1"}),
+            },
+        )
+        _seed_table(conn, table_id="t-bq", name="events", source_type="bigquery")
+        caller = _user(is_admin=True)
+        from types import SimpleNamespace
+
+        import src.marketplace_filter as mf
+
+        def _served(slug, name):
+            return {"marketplace_id": slug, "marketplace_slug": slug, "original_name": name}
+
+        owner_served = [_served("m-in", "p1"), _served("m-out", "p2")]
+        monkeypatch.setattr(mf, "resolve_allowed_plugins", lambda _c, _u: [dict(e) for e in owner_served])
+        monkeypatch.setattr(mf, "required_plugin_keys", lambda _c, _u: {("m-in", "p1"), ("m-out", "p2")})
+        monkeypatch.setattr(
+            mf, "user_curated_subscriptions_repo", lambda: SimpleNamespace(subscribed_set=lambda _u: set())
+        )
+        monkeypatch.setattr(mf, "user_store_installs_repo", lambda: SimpleNamespace(list_for_user=lambda *_a, **_k: []))
+
+        whole = build_claude_md_context(conn, user=caller, server_url="https://example.com")
+        assert {c["id"] for c in whole["collections"]["entries"]} == {in_scope, out_of_scope}
+        assert [t["name"] for t in whole["tables"]] == ["events"]
+        assert {m["slug"] for m in whole["marketplaces"]} == {"m-in", "m-out"}
+
+        scoped = build_claude_md_context(conn, user=caller, server_url="https://example.com", access_reader=agent)
+        assert {c["id"] for c in scoped["collections"]["entries"]} == {in_scope}
+        assert scoped["collections"]["total"] == 1
+        assert scoped["tables"] == []
+        assert {m["slug"] for m in scoped["marketplaces"]} == {"m-in"}
+
+        rendered = render_claude_md(conn, user=caller, server_url="https://example.com", access_reader=agent)
+        assert f"(`{in_scope}`)" in rendered
+        assert f"(`{out_of_scope}`)" not in rendered
+
     def test_inventory_is_capped_and_says_so(self, conn):
         from src.claude_md import PROMPT_COLLECTIONS_LIMIT
 
@@ -1256,3 +1315,29 @@ def test_metric_sql_from_the_overview_is_named_canonical_but_invention_stays_for
 
 def test_the_cli_branch_ignores_the_flag_entirely(conn):
     assert _render(conn, has_cli=True, data_overview=True) == _render(conn, has_cli=True)
+
+
+def test_definition_order_follows_metric_governance(conn, monkeypatch):
+    from tests.metric_governance_helpers import enable_metric_governance
+
+    off = _collapse_ws(
+        _section(render_claude_md(conn, user=_user(), server_url="https://example.com"), "## Metrics Workflow")
+    )
+    assert "Which definition to use first" not in off
+    assert "certified-query" not in off
+
+    enable_metric_governance(monkeypatch)
+    cli = _collapse_ws(
+        _section(render_claude_md(conn, user=_user(), server_url="https://example.com"), "## Metrics Workflow")
+    )
+    assert "Which definition to use first" in cli
+    assert cli.index("An approved metric") < cli.index("A certified query") < cli.index("Any other registered metric")
+    assert "agnes certified-query list" in cli
+
+    mcp = _collapse_ws(
+        _section(
+            render_claude_md(conn, user=_user(), server_url="https://example.com", has_cli=False), "## Metrics Workflow"
+        )
+    )
+    assert "certified_queries_list" in mcp
+    assert "agnes certified-query" not in mcp

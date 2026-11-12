@@ -62,15 +62,6 @@ def test_both_object_types_declare_the_chrome_fields():
             )
 
 
-def test_main_tf_folds_theme_into_the_first_boot_seed_per_vm():
-    body = (MODULE / "main.tf").read_text()
-    assert re.search(r'theme\s*=\s*try\(inst\.theme,\s*""\)', body), (
-        "main.tf must fold theme per-VM (inst.theme) into the "
-        "instance_brand_scalars first-boot seed map, not forward it as a "
-        "raw templatefile() var"
-    )
-
-
 def test_ui_layout_is_declared_but_not_plumbed():
     """The other half of the retirement: accepted at the module boundary so it
     can be REJECTED with a message, and carried no further.

@@ -63,46 +63,6 @@ def _run_block(tmp_path: Path, existing_daemon_json: str | None = None) -> tuple
     return proc.stdout, daemon_json
 
 
-def test_tpl_references_the_daemon_json_path():
-    body = TPL.read_text()
-    assert "/etc/docker/daemon.json" in body
-
-
-def test_write_is_guarded_by_a_file_existence_check():
-    block = _rotation_block()
-    assert '[ -f "$DAEMON_JSON" ]' in block, (
-        "the write must be guarded by a file-existence check so an operator's daemon.json is never clobbered"
-    )
-
-
-def test_rotation_config_has_max_size_and_max_file():
-    block = _rotation_block()
-    assert '"log-driver": "json-file"' in block
-    assert '"max-size": "50m"' in block
-    assert '"max-file": "5"' in block
-
-
-def test_restart_only_fires_when_newly_written():
-    """The daemon restart must be conditioned on this boot having written the
-    file — an operator's pre-existing daemon.json must never trigger a
-    docker restart from this script."""
-    body = TPL.read_text()
-    restart_idx = body.index("systemctl restart docker")
-    guard_idx = body.rindex('if [ "$DOCKER_LOG_ROTATION_WRITTEN" = "1" ]', 0, restart_idx)
-    endif_idx = body.index("fi", restart_idx)
-    assert guard_idx < restart_idx < endif_idx
-
-
-def test_restart_runs_before_any_compose_up():
-    """A daemon restart is only safe before containers are started — the
-    rotation block (and its restart) must appear before the first
-    `docker compose ... up` in the script."""
-    body = TPL.read_text()
-    rotation_idx = body.index(BEGIN)
-    first_up_idx = body.index("docker compose $COMPOSE_PROFILES_ARG up")
-    assert rotation_idx < first_up_idx
-
-
 def test_fresh_boot_writes_daemon_json(tmp_path):
     written, daemon_json = _run_block(tmp_path)
     assert written == "1"

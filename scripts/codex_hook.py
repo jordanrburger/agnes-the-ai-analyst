@@ -15,10 +15,14 @@ from pathlib import Path
 
 _PATCH_TARGETS = ("*** Add File: ", "*** Update File: ", "*** Move to: ")
 QUALITY_SCRIPT = os.path.join("scripts", "post-edit-quality.sh")
-MIRROR_SCRIPT = os.path.join("scripts", "frontend_mirror_notice.py")
+PR_NEXT_STEP_SCRIPT = os.path.join("scripts", "dev", "pr_next_step.py")
+PR_NEXT_STEP_TIMEOUT_SECONDS = 55
+PR_COMMAND_PATTERN = r"\b(?:git\s+push|gh\s+pr\s+(?:create|ready|merge))\b"
+VENV_PYTHON = os.path.join(".venv", "bin", "python")
 RULES_DIR = os.path.join(".claude", "rules")
+UI_GATE_SCRIPT = os.path.join("scripts", "dev", "ui_review_gate.py")
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-codex-rules"
-_EVENTS = ("post-tool-use", "pre-tool-use")
+_EVENTS = ("post-tool-use", "pre-tool-use", "stop", "subagent-stop")
 MAX_FEEDBACK_CHARS = 8000
 _MIN_CLIPPED_CHARS = 200
 _SEPARATOR = "\n\n"
@@ -109,21 +113,6 @@ def _pack(messages: list[str], budget: int, what: str) -> str:
     return note if len(note) <= budget else ""
 
 
-def mirror_notices(root: str, path: str) -> list[str]:
-    script = os.path.join(root, MIRROR_SCRIPT)
-    if not os.path.isfile(script):
-        return []
-    spec = importlib.util.spec_from_file_location("frontend_mirror_notice", script)
-    if spec is None or spec.loader is None:
-        return []
-    module = importlib.util.module_from_spec(spec)
-    try:
-        spec.loader.exec_module(module)
-        return list(module.notices_for(path))
-    except (OSError, ValueError, KeyError, AttributeError, SyntaxError, ImportError):
-        return []
-
-
 def post_tool_use(
     payload: dict, root: str, runner: Callable[[str, str], subprocess.CompletedProcess] = run_quality
 ) -> tuple[int, str]:
@@ -133,7 +122,6 @@ def post_tool_use(
     failures = []
     advisories = []
     for path in paths_from_patch(_patch_of(payload), _cwd_of(payload, root), root):
-        advisories.extend(mirror_notices(root, path))
         if not quality or not os.path.isfile(path):
             continue
         result = runner(script, path)
@@ -148,6 +136,36 @@ def post_tool_use(
     left = MAX_FEEDBACK_CHARS - len(blocking) - (len(_SEPARATOR) if blocking else 0)
     advisory = _pack(advisories, left, "advisory notes")
     return code, _SEPARATOR.join(part for part in (blocking, advisory) if part)
+
+
+def _python_for(root: str) -> str:
+    venv = os.path.join(root, VENV_PYTHON)
+    return venv if os.access(venv, os.X_OK) else sys.executable
+
+
+def pr_next_step_output(payload: dict, root: str) -> str:
+    try:
+        result = subprocess.run(
+            [_python_for(root), os.path.join(root, PR_NEXT_STEP_SCRIPT), "--hook"],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=PR_NEXT_STEP_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return ""
+    if result.returncode == 0:
+        return result.stdout
+    if not re.search(PR_COMMAND_PATTERN, _patch_of(payload)):
+        return ""
+    reason = (result.stderr.strip().splitlines() or ["no output"])[-1]
+    message = (
+        f"pr_next_step could not run ({reason}). It needs Python 3.11 or newer: run {PR_NEXT_STEP_SCRIPT} <N> "
+        "with such an interpreter (the repository's .venv/bin/python once the venv is set up) before you wait "
+        "on the PR."
+    )
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": message}}) + "\n"
 
 
 def parse_rule(text: str) -> tuple[list[str], str]:
@@ -212,9 +230,22 @@ def pre_tool_use(payload: dict, root: str, state_dir: Path = STATE_DIR) -> str |
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n\n".join(blocks)}})
 
 
+def ui_gate(root: str, event: str, payload: dict) -> str:
+    spec = importlib.util.spec_from_file_location("ui_review_gate", os.path.join(root, UI_GATE_SCRIPT))
+    if spec is None or spec.loader is None:
+        return ""
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+        decision = module.handle(event, payload)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return ""
+    return json.dumps(decision) + "\n" if decision else ""
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2 or argv[1] not in _EVENTS:
-        sys.stderr.write("usage: codex_hook.py post-tool-use|pre-tool-use < hook-input.json\n")
+        sys.stderr.write("usage: codex_hook.py post-tool-use|pre-tool-use|stop|subagent-stop < hook-input.json\n")
         return 1
     try:
         payload = json.load(sys.stdin)
@@ -225,6 +256,13 @@ def main(argv: list[str]) -> int:
     root = git_toplevel(_cwd_of(payload, os.getcwd()))
     if root is None:
         return 0
+    if argv[1] in ("stop", "subagent-stop"):
+        sys.stdout.write(ui_gate(root, argv[1], payload))
+        return 0
+    if argv[1] == "post-tool-use" and payload.get("tool_name") == "Bash":
+        ui_gate(root, "post-shell", payload)
+        sys.stdout.write(pr_next_step_output(payload, root))
+        return 0
     if argv[1] == "post-tool-use":
         code, message = post_tool_use(payload, root)
         if message and code == 0:
@@ -233,6 +271,10 @@ def main(argv: list[str]) -> int:
         elif message:
             sys.stderr.write(message + "\n")
         return code
+    denied = ui_gate(root, "codex-pre-edit", payload)
+    if denied:
+        sys.stdout.write(denied)
+        return 0
     output = pre_tool_use(payload, root)
     if output:
         sys.stdout.write(output + "\n")

@@ -1,52 +1,97 @@
-import { render, screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
+import { describe, expect, it, vi } from 'vitest'
 import { PanelSteps } from './PanelSteps'
 
-const STEPS = ['Connect', 'Choose tools', 'Who can use it', 'Done'] as const
+function Wizard({ onFinish }: { onFinish: () => void }) {
+  const [name, setName] = useState('')
+  return (
+    <PanelSteps
+      open
+      onOpenChange={() => {}}
+      title="Add"
+      label="Add steps"
+      steps={[
+        {
+          label: 'Name',
+          body: <input aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} />,
+          validate: () => (name ? null : 'A name is required.'),
+        },
+        {
+          label: 'Confirm',
+          body: (
+            <>
+              <p>Add {name}?</p>
+              <input aria-label="Note" />
+            </>
+          ),
+        },
+      ]}
+      finishLabel="Add it"
+      onFinish={onFinish}
+    />
+  )
+}
 
 describe('PanelSteps', () => {
-  it('renders a labelled, ordered list with one numbered entry per step', () => {
-    render(<PanelSteps label="Setup progress" steps={STEPS} current={1} />)
-    const list = screen.getByRole('list', { name: 'Setup progress' })
-    const items = within(list).getAllByRole('listitem')
-    expect(items).toHaveLength(4)
-    expect(items.map((item) => item.textContent)).toEqual([
-      expect.stringContaining('Connect'),
-      expect.stringContaining('Choose tools'),
-      expect.stringContaining('Who can use it'),
-      expect.stringContaining('Done'),
-    ])
+  it('keeps a step open until it validates, then walks to the finish', async () => {
+    const onFinish = vi.fn()
+    const user = userEvent.setup()
+    render(<Wizard onFinish={onFinish} />)
+
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(screen.getByText('A name is required.')).toBeTruthy()
+    expect(screen.queryByText(/Add .*\?/)).toBeNull()
+
+    await user.type(screen.getByLabelText('Name'), 'orders{Enter}')
+    expect(screen.getByText('Add orders?')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByLabelText('Name')).toHaveProperty('value', 'orders')
+
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await user.type(screen.getByLabelText('Note'), 'x{Enter}')
+    expect(onFinish).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Add it' }))
+    expect(onFinish).toHaveBeenCalledOnce()
   })
 
-  it('marks only the current step as the current one', () => {
-    const { container } = render(<PanelSteps label="Setup progress" steps={STEPS} current={2} />)
-    const current = container.querySelectorAll('[aria-current="step"]')
-    expect(current).toHaveLength(1)
-    expect(current[0]).toHaveTextContent('Who can use it')
-  })
-
-  it('keeps the final step current on the last screen', () => {
-    const { container } = render(
-      <PanelSteps label="Setup progress" steps={STEPS} current={STEPS.length - 1} />,
+  it('waits for an async check, finishes early on the alternative and shows the result', async () => {
+    let resolve: (value: string | null) => void = () => {}
+    const user = userEvent.setup()
+    render(
+      <PanelSteps
+        open
+        onOpenChange={() => {}}
+        title="Connect"
+        label="Connect steps"
+        steps={[
+          {
+            label: 'Connect',
+            body: <p>Token</p>,
+            submitLabel: 'Connect & validate',
+            busyLabel: 'Connecting…',
+            validate: () => new Promise<string | null>((r) => (resolve = r)),
+          },
+          { label: 'Tables', body: <p>Pick tables</p>, alternative: { label: 'Register only' } },
+          { label: 'Share', body: <p>Share</p> },
+        ]}
+        finishLabel="Share & finish"
+        onFinish={() => {}}
+        result={{ label: 'Done', body: <p>Source added.</p> }}
+      />,
     )
-    const current = container.querySelectorAll('[aria-current="step"]')
-    expect(current).toHaveLength(1)
-    expect(current[0]).toHaveTextContent('Done')
-  })
 
-  it('leaves a skipped step unmarked rather than complete', () => {
-    const { container } = render(
-      <PanelSteps label="Setup progress" steps={STEPS} current={3} skipped={[1, 2]} />,
-    )
-    expect(
-      Array.from(container.querySelectorAll('[data-status]')).map((step) =>
-        step.getAttribute('data-status'),
-      ),
-    ).toEqual(['complete', 'upcoming', 'upcoming', 'active'])
-  })
+    await user.click(screen.getByRole('button', { name: 'Connect & validate' }))
+    expect(screen.getByRole('button', { name: /Connecting/ })).toHaveProperty('disabled', true)
+    await act(async () => resolve('Token rejected.'))
+    expect(screen.getByText('Token rejected.')).toBeTruthy()
 
-  it('renders static steps, never buttons', () => {
-    render(<PanelSteps label="Setup progress" steps={STEPS} current={0} />)
-    expect(screen.queryByRole('button')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Connect & validate' }))
+    await act(async () => resolve(null))
+    await user.click(screen.getByRole('button', { name: 'Register only' }))
+    expect(screen.getByText('Source added.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy()
   })
 })

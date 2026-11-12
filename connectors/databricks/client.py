@@ -49,6 +49,7 @@ _TERMINAL_STATES = frozenset({"SUCCEEDED", "FAILED", "CANCELED", "CLOSED"})
 # polling. The API caps this parameter at 50s; 30s keeps a fast statement
 # synchronous without long-blocking a scheduler thread on a cold warehouse.
 _WAIT_TIMEOUT = "30s"
+_POLL_INTERVAL_S = 2.0
 
 
 class DatabricksApiError(RuntimeError):
@@ -116,7 +117,7 @@ class DatabricksStatementClient:
         token: str,
         warehouse_id: str,
         session: Optional[requests.Session] = None,
-        poll_interval_s: float = 2.0,
+        poll_interval_s: float | None = None,
         request_timeout_s: float = 60.0,
     ):
         self.host = validate_workspace_host(host)
@@ -131,7 +132,7 @@ class DatabricksStatementClient:
         if not warehouse_id:
             raise ValueError("Databricks warehouse_id is empty")
         self.warehouse_id = warehouse_id
-        self._poll_interval_s = poll_interval_s
+        self._poll_interval_s = _POLL_INTERVAL_S if poll_interval_s is None else poll_interval_s
         self._request_timeout_s = request_timeout_s
         if session is None:
             session = requests.Session()

@@ -14,13 +14,15 @@ Two halves:
 
 from __future__ import annotations
 
-import json
+import functools
 import re
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import pytest
 
 from app import documentation
+from app.web.page_registry import routes_document
 from tests.test_web_guide_skill_sync import ALLOWED_EXTRA_PATHS, _admin_nav_paths
 from tests.test_web_nav_user_parity import _user_facing_page_routes
 
@@ -37,17 +39,28 @@ _POSITIONAL_RE = re.compile(
 #: Live pages outside the signed-in sweep (`_user_facing_page_routes` only
 #: sees `get_current_user` routes). Each needs a reason.
 _PUBLIC_PAGES: dict[str, str] = {
-    "/privacy": "app/web/router.py::privacy_page — deliberately unauthenticated privacy statement",
+    "/privacy": "the /privacy SPA route — deliberately unauthenticated privacy statement",
 }
 
 
+@functools.cache
 def _spa_only_pages() -> set[str]:
-    manifest = json.loads(Path("web/spa-routes.json").read_text(encoding="utf-8"))
-    return {
-        r["path"]
-        for r in manifest["routes"]
-        if r.get("spa") and r.get("legacy") is False and not r.get("admin", True) and "{" not in r["path"]
-    }
+    manifest = routes_document()
+    return {r["path"] for r in manifest["routes"] if r.get("spa") and "{" not in r["path"]}
+
+
+@functools.cache
+def _settings_area_pages() -> set[str]:
+    from app.api.server_config_layout import AREAS
+
+    return {f"/admin/server-config/{area['id']}" for area in AREAS}
+
+
+@functools.cache
+def _setting_links() -> set[str]:
+    from app.api.server_config_layout import FIELDS, setting_path
+
+    return {setting_path(key) for key in FIELDS}
 
 
 def _auth(token: str) -> dict:
@@ -76,11 +89,23 @@ def test_the_docs_directory_ships_in_the_image():
 
 @pytest.mark.parametrize("page", documentation.all_pages(), ids=lambda p: p.slug)
 def test_in_app_links_point_at_live_pages(page):
-    live = _user_facing_page_routes() | _spa_only_pages() | _admin_nav_paths() | set(ALLOWED_EXTRA_PATHS) | set(_PUBLIC_PAGES)
+    live = (
+        _user_facing_page_routes()
+        | _spa_only_pages()
+        | _admin_nav_paths()
+        | _settings_area_pages()
+        | set(ALLOWED_EXTRA_PATHS)
+        | set(_PUBLIC_PAGES)
+    )
     slugs = {p.slug: p for p in documentation.all_pages()}
     for target in _LINK_RE.findall(page.prose()):
         path, _, anchor = target.partition("#")
-        path = path.split("?", 1)[0].rstrip("/") or "/"
+        path, _, query = path.partition("?")
+        path = path.rstrip("/") or "/"
+        gated = {k for k in documentation.GATED_PATHS if k.startswith(f"{path}?")}
+        for name, value in parse_qsl(query):
+            if any(k.startswith(f"{path}?{name}=") for k in gated):
+                assert f"{path}?{name}={value}" in gated, f"{page.slug}: {target!r} selects no gated tab"
         if path.startswith("/documentation/"):
             slug = path.removeprefix("/documentation/")
             assert slug in slugs or slug == "api", f"{page.slug}: links to unknown docs page {target!r}"
@@ -88,6 +113,8 @@ def test_in_app_links_point_at_live_pages(page):
                 anchors = {documentation._anchor(h) for h in slugs[slug].headings()}
                 assert anchor in anchors, f"{page.slug}: {target!r} — no heading with that anchor"
             continue
+        if anchor.startswith("setting-") and path in _settings_area_pages():
+            assert f"{path}#{anchor}" in _setting_links(), f"{page.slug}: {target!r} names no setting in that area"
         assert path == "/documentation" or path in live, (
             f"{page.slug}: links to {target!r}, which is not a live page. Link the page "
             "that replaced it (retired browse URLs redirect into /library), or drop the link."
@@ -177,15 +204,13 @@ def test_an_unreadable_gate_hides_its_page(docs_dir, monkeypatch):
     assert documentation.visible_pages() == []
 
 
-def test_substitute_and_render(docs_dir):
-    _write(docs_dir, "p", body="Use {{brand}} at {{ server_url }}.\n\n## Set up {{ brand }}\n\n<script>x</script>\n")
+def test_substitute(docs_dir):
+    _write(docs_dir, "p", body="Use {{brand}} at {{ server_url }}.\n\n## Set up {{ brand }}\n")
     page = documentation.get_page("p")
     assert page is not None
     md = documentation.substitute(page.body, brand="Acme AI", server_url="https://ai.example.com")
     assert "Use Acme AI at https://ai.example.com." in md
-    html = documentation.render_html(md)
-    assert '<h2 id="set-up-acme-ai">' in html
-    assert "<script>" not in html  # raw HTML is text, never markup
+    assert "## Set up Acme AI" in md
 
 
 def test_links_to_a_hidden_page_become_text(docs_dir, monkeypatch):
@@ -222,23 +247,32 @@ def test_api_page_urls_use_the_public_origin(seeded_app, two_pages, monkeypatch)
 
 
 def test_links_to_a_switched_off_product_page_become_text(docs_dir, monkeypatch):
-    _write(docs_dir, "p", body="Open [Agents](/agents) or the [Library](/library).\n")
-    state = {"on": False}
+    _write(
+        docs_dir,
+        "p",
+        body="Open [Agents](/agents) or the [Library](/library). [Shared](/me/issues?status=open&scope=shared).\n",
+    )
+    state = {"on": False, "reports": True}
     monkeypatch.setitem(documentation.FEATURE_GATES, "agent_profiles", lambda: state["on"])
+    monkeypatch.setitem(documentation.FEATURE_GATES, "issue_participants", lambda: state["on"])
+    monkeypatch.setitem(documentation.FEATURE_GATES, "issue_reports", lambda: state["reports"])
     page = documentation.get_page("p")
     assert page is not None
     assert documentation.page_markdown(page, brand="B", server_url="").startswith(
-        "Open Agents or the [Library](/library)."
+        "Open Agents or the [Library](/library). Shared."
     )
     state["on"] = True
-    assert "[Agents](/agents)" in documentation.page_markdown(page, brand="B", server_url="")
+    rendered = documentation.page_markdown(page, brand="B", server_url="")
+    assert "[Agents](/agents)" in rendered and "[Shared](/me/issues?status=open&scope=shared)" in rendered
+    state["reports"] = False
+    assert "[Shared]" not in documentation.page_markdown(page, brand="B", server_url="")
 
 
 def test_gated_paths_are_live_routes_with_known_gates():
     live = _user_facing_page_routes() | _spa_only_pages()
     for key, gate in documentation.GATED_PATHS.items():
         assert gate in documentation.FEATURE_GATES, f"{key}: unknown gate {gate!r}"
-        assert key.split("#", 1)[0] in live, f"{key} is not a live signed-in page"
+        assert re.split(r"[?#]", key, maxsplit=1)[0] in live, f"{key} is not a live signed-in page"
 
 
 def test_search_ranks_title_over_body(docs_dir):
@@ -266,52 +300,27 @@ def two_pages(docs_dir, monkeypatch):
 
 def test_web_index_and_page(seeded_app, two_pages):
     client, token = seeded_app["client"], seeded_app["analyst_token"]
-    index = client.get("/documentation", headers=_auth(token))
-    assert index.status_code == 200
-    assert 'href="/documentation/getting-started"' in index.text
-    assert "/documentation/apps" not in index.text  # feature off → not listed
+    for path in ("/documentation", "/documentation?q=first+steps"):
+        index = client.get(path, headers=_auth(token))
+        assert index.status_code == 200
+        assert 'id="agnes-spa"' in index.text and 'id="agnes-bootstrap"' in index.text
 
     page = client.get("/documentation/getting-started", headers=_auth(token))
     assert page.status_code == 200
-    assert '<h2 id="first-steps">' in page.text
-    assert 'href="/library"' in page.text
-    assert "{{" not in page.text
-
-    assert client.get("/documentation/apps", headers=_auth(token)).status_code == 404
-    assert client.get("/documentation/nope", headers=_auth(token)).status_code == 404
-
-
-def test_web_search(seeded_app, two_pages):
-    resp = seeded_app["client"].get("/documentation?q=first+steps", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    assert "1 result" in resp.text and 'href="/documentation/getting-started"' in resp.text
+    assert 'id="agnes-spa"' in page.text
 
 
 def test_documentation_api_stays_its_own_page(seeded_app, two_pages):
     """`/documentation/{slug}` is registered after `/documentation/api`."""
     resp = seeded_app["client"].get("/documentation/api", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
-    assert "docs-shell" not in resp.text
+    assert '"route":"/documentation/api"' in resp.text
 
 
-def test_web_requires_auth(seeded_app, two_pages):
-    resp = seeded_app["client"].get("/documentation", follow_redirects=False)
+@pytest.mark.parametrize("path", ["/documentation", "/documentation/getting-started"])
+def test_web_requires_auth(seeded_app, two_pages, path):
+    resp = seeded_app["client"].get(path, follow_redirects=False)
     assert resp.status_code in (302, 401, 403)
-
-
-def test_account_menu_links_the_documentation(seeded_app):
-    resp = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["analyst_token"]))
-    assert 'href="/documentation">' in resp.text and "<span>Documentation</span></a>" in resp.text
-
-
-def test_how_it_works_hands_off_to_the_documentation(seeded_app):
-    """The orientation page is where newcomers are sent; its closing row and
-    its table-of-contents foot both lead on to the user guide."""
-    page = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["analyst_token"])).text
-    nxt = page.split('id="next"', 1)[1].split("</section>", 1)[0]
-    assert 'href="/documentation">Read the user guide</a>' in nxt
-    toc = page.split('class="hiw-toc-foot"', 1)[1].split("</div>", 1)[0]
-    assert 'href="/documentation"' in toc
 
 
 def test_rest_list_search_and_get(seeded_app, two_pages):
@@ -330,6 +339,18 @@ def test_rest_list_search_and_get(seeded_app, two_pages):
 
     missing = client.get("/api/documentation/apps", headers=headers)
     assert missing.status_code == 404 and "GET /api/documentation" in missing.json()["detail"]
+
+
+def test_rest_api_reference(seeded_app, two_pages, monkeypatch):
+    client, headers = seeded_app["client"], _auth(seeded_app["analyst_token"])
+    page = client.get("/api/documentation/api-reference", headers=headers)
+    assert page.status_code == 200
+    body = page.json()
+    assert body["slug"] == "api-reference" and body["markdown"].startswith("#") and body["headings"]
+    assert "api-reference" not in [p["slug"] for p in client.get("/api/documentation", headers=headers).json()["pages"]]
+
+    monkeypatch.setattr(Path, "read_text", lambda *a, **k: (_ for _ in ()).throw(OSError()))
+    assert client.get("/api/documentation/api-reference", headers=headers).status_code == 404
 
 
 def test_rest_requires_auth(seeded_app, two_pages):
@@ -404,3 +425,26 @@ def test_every_shipped_page_fits_in_one_documentation_list_call():
 def test_purchased_access_page_follows_the_wallet_switch():
     pages = {p.slug: p for p in documentation.all_pages()}
     assert pages["purchased-access"].requires == "wallet"
+
+
+@pytest.mark.parametrize(
+    ("voice", "agents", "visible"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_the_voice_calls_gate_needs_the_switch_and_agents(monkeypatch, voice, agents, visible):
+    import app.switches
+
+    monkeypatch.setattr(app.switches, "switch_value", lambda name: voice if name == "voice_calls" else None)
+    monkeypatch.setattr(documentation, "_gate_agent_profiles", lambda: agents)
+    assert documentation.FEATURE_GATES["voice_calls"]() is visible
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_semantic_annotations_page_follows_its_switch(monkeypatch, on):
+    import app.switches
+
+    monkeypatch.setattr(app.switches, "switch_value", lambda name: on if name == "semantic_annotations" else None)
+    pages = {p.slug: p for p in documentation.all_pages()}
+    assert pages["semantic-annotations"].requires == "semantic_annotations"
+    assert documentation.FEATURE_GATES["semantic_annotations"]() is on
+    assert ("semantic-annotations" in [p.slug for p in documentation.visible_pages()]) is on

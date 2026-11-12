@@ -1,0 +1,14 @@
+{
+  "path": "/settings/access",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Access",
+    "chrome": "app",
+    "full_width": true,
+    "admin": false
+  },
+  "gate": {}
+}

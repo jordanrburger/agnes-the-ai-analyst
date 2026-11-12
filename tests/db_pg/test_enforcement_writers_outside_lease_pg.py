@@ -4,6 +4,8 @@ import threading
 
 import pytest
 
+pytestmark = pytest.mark.pg_only
+
 CONNECTIONS = "/api/admin/source-connections"
 
 

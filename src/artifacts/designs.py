@@ -35,6 +35,7 @@ from urllib.parse import urlsplit
 
 from src.artifacts.tokens import (
     EMITTED_TYPES,
+    TokenError,
     TokenLimits,
     TokenSet,
     TokenValidationError,
@@ -270,6 +271,45 @@ def _check_role(
             return
 
 
+def _declared_font_families(roles: dict, base: TokenSet | None) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    if base is None:
+        return found
+    for label, role in (("heading", "font_heading"), ("body", "font_body")):
+        ref = roles.get(role)
+        if not isinstance(ref, str) or not is_alias(ref):
+            continue
+        try:
+            value = base.resolved(alias_target(ref)).value
+        except (TokenError, KeyError, ValueError, RecursionError):
+            continue
+        first = value[0] if isinstance(value, list) and value else value
+        if isinstance(first, str):
+            name = first.split(",")[0].strip().strip("'\"")
+            if name:
+                found.append((label, name))
+    return found
+
+
+def _external_font_message(href: str, declared: list[tuple[str, str]]) -> str:
+    from src.artifacts.page_settings import bundled_family_names
+
+    host = urlsplit(href).hostname
+    bundled = {name.casefold() for name in bundled_family_names()}
+    prefix = f"{host} is never loaded on a published page or in the preview"
+    advice = (
+        f"use {BUNDLED_FONTS_HREF} for bundled fonts; Markdown pages fall back to Inter, "
+        "HTML artifacts to the next family in the font stack"
+    )
+    if not declared:
+        return f"{prefix}; {advice}"
+    notes = ", ".join(
+        f"the {label} font {name} is {'bundled' if name.casefold() in bundled else 'not bundled'}"
+        for label, name in declared
+    )
+    return f"{prefix}; {notes}; {advice}"
+
+
 def validate_bundle(raw: Any, *, limits: DesignLimits) -> tuple[dict, list[dict[str, str]]]:
     """Validate and normalise a submitted bundle. Returns ``(bundle, warnings)``."""
     findings: list[dict[str, str]] = []
@@ -434,7 +474,10 @@ def validate_bundle(raw: Any, *, limits: DesignLimits) -> tuple[dict, list[dict[
         elif parts.hostname not in limits.font_hosts:
             findings.append(_f(p, "host must be one of " + ", ".join(limits.font_hosts)))
         else:
-            norm_fonts.append({"href": href})
+            norm_fonts.append({"href": str(href)})
+            warnings.append(
+                {"path": p, "message": _external_font_message(str(href), _declared_font_families(roles, base))}
+            )
     out["fonts"] = norm_fonts
 
     if findings:

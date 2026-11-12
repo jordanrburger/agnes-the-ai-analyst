@@ -1,0 +1,14 @@
+{
+  "path": "/admin/sessions",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Analyst sessions",
+    "chrome": "admin",
+    "admin": true,
+    "requires": "transcript_access"
+  },
+  "gate": {}
+}

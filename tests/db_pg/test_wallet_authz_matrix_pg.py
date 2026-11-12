@@ -276,7 +276,7 @@ def test_access_usage_reads_for_finance_readers(env):
     cred, _ = wallet_access_repo().open_operation(
         adapter="apify",
         buying_agent_id="ag_other",
-        funding_user_id="plain1",
+        manager_user_id="plain1",
         idempotency_key=uuid.uuid4().hex,
         fingerprint="f",
         amount_atomic=USD,

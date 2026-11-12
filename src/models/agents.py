@@ -32,6 +32,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     Index,
     Integer,
@@ -42,6 +43,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -68,6 +70,11 @@ class Agent(Base):
     memory_mode: Mapped[str] = mapped_column(String, server_default=text("'all'"), nullable=False)
     memory_write_mode: Mapped[str] = mapped_column(String, server_default=text("'propose'"), nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
+    graph_mode: Mapped[str] = mapped_column(String, server_default=text("'all'"), nullable=False)
+    runtime: Mapped[str] = mapped_column(String, server_default=text("'sandbox'"), nullable=False)
+    run_review: Mapped[str] = mapped_column(String, server_default=text("'off'"), nullable=False)
+    allow_in_channels: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
+    memory_auto_notice_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # v110: paper-theme agent-builder superset. role/tone/greeting are authored
     # profile fields; knowledge/plugins/surfaces are opaque id-list JSON the
     # builder owns (never joined in SQL); status is the builder's draft|ready
@@ -88,7 +95,12 @@ class Agent(Base):
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    __table_args__ = (UniqueConstraint("owner_user_id", "slug", name="uq_agents_owner_slug"),)
+    __table_args__ = (
+        UniqueConstraint("owner_user_id", "slug", name="uq_agents_owner_slug"),
+        CheckConstraint("graph_mode IN ('all', 'none')", name="ck_agents_graph_mode"),
+        CheckConstraint("runtime IN ('sandbox', 'tools')", name="ck_agents_runtime"),
+        CheckConstraint("run_review IN ('off', 'background', 'always')", name="ck_agents_run_review"),
+    )
 
 
 class AgentScope(Base):
@@ -252,6 +264,10 @@ class AgentMemory(Base):
     )
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    written_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    shared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    client: Mapped[str | None] = mapped_column(String, nullable=True)
+    client_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class AgentSchedule(Base):
@@ -280,6 +296,8 @@ class AgentSchedule(Base):
     #: the DuckDB sibling has no column for it (A3 ratchet, see
     #: ``src/repositories/agent_schedules.py``'s module docstring).
     response_format: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    timezone: Mapped[str | None] = mapped_column(String, nullable=True)
+    config_revision: Mapped[int] = mapped_column(Integer, server_default=text("1"), nullable=False)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
     )
@@ -288,6 +306,41 @@ class AgentSchedule(Base):
     )
 
     __table_args__ = (UniqueConstraint("agent_id", "name", name="uq_agent_schedules_agent_name"),)
+
+
+class AgentScheduleProposal(Base):
+    __tablename__ = "agent_schedule_proposals"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    agent_id: Mapped[str] = mapped_column(String, nullable=False)
+    owner_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    session_id: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    schedule: Mapped[str] = mapped_column(String, nullable=False)
+    timezone: Mapped[str] = mapped_column(String, nullable=False)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String, server_default=text("'pending'"), nullable=False)
+    schedule_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    action: Mapped[str] = mapped_column(String, server_default=text("'create'"), nullable=False)
+    target_schedule_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    expected_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    before: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'applied', 'declined', 'expired', 'superseded')",
+            name="ck_agent_schedule_proposals_status",
+        ),
+        CheckConstraint(
+            "action IN ('create', 'update', 'pause', 'resume', 'delete')", name="ck_agent_schedule_proposals_action"
+        ),
+        Index("ix_agent_schedule_proposals_agent_owner", "agent_id", "owner_user_id", "status"),
+    )
 
 
 class AgentRun(Base):
@@ -337,6 +390,8 @@ class AgentRun(Base):
     attention_tool: Mapped[str | None] = mapped_column(String, nullable=True)
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     acknowledged_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    stuck_dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stuck_dismissed_by: Mapped[str | None] = mapped_column(String, nullable=True)
     error_code: Mapped[str | None] = mapped_column(String, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     tokens_input: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -347,6 +402,19 @@ class AgentRun(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancel_requested_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    cancel_signalled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancel_signal_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    cancel_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completion_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    compactions: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    report_kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    headline: Mapped[str | None] = mapped_column(String, nullable=True)
+    scrubbed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_agent_runs_agent_started", "agent_id", "started_at"),
@@ -358,4 +426,18 @@ class AgentRun(Base):
         # the one table in this feature with no natural ceiling.
         Index("ix_agent_runs_trigger", "trigger_kind", "trigger_ref", "started_at"),
         Index("ix_agent_runs_session", "session_id"),
+        Index(
+            "ix_agent_runs_cancel_unconfirmed",
+            "cancel_signalled_at",
+            postgresql_where=text("cancel_requested_at IS NOT NULL AND cancel_confirmed_at IS NULL"),
+        ),
+        Index(
+            "ix_agent_runs_active_started",
+            "started_at",
+            postgresql_where=text("status IN ('queued', 'running') AND stuck_dismissed_at IS NULL"),
+        ),
+        CheckConstraint(
+            "report_kind IS NULL OR report_kind IN ('none', 'findings', 'question', 'problem')",
+            name="ck_agent_runs_report_kind",
+        ),
     )

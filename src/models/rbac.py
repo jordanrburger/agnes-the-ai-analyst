@@ -52,7 +52,7 @@ class User(Base):
     onboarded: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("FALSE"))
     last_pull_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # v71: Slack identity binding (NULL until /agnes verification code redeemed).
-    slack_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    slack_user_id: Mapped[str | None] = mapped_column(String, unique=True, nullable=True)
     # v77: force a password change on first sign-in for accounts whose password
     # was set by someone else (seed admin from SEED_ADMIN_PASSWORD, admin-set
     # passwords). Cleared when the user sets their own password.
@@ -88,6 +88,15 @@ class User(Base):
     # admin names the groups explicitly. An empty list is a real, narrower
     # value meaning "serves no group", not the same thing as NULL.
     artifact_audience_group_ids: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    managed_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    owner_group_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("user_groups.id", ondelete="SET NULL"), nullable=True
+    )
+    purpose: Mapped[str | None] = mapped_column(Text, nullable=True)
+    own_group_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("user_groups.id", ondelete="SET NULL"), nullable=True
+    )
+    job_scopes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
 
 
 class UserGroup(Base):
@@ -103,6 +112,9 @@ class UserGroup(Base):
         server_default=text("CURRENT_TIMESTAMP"),
     )
     created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", name="fk_user_groups_owner_id"), nullable=True, index=True
+    )
 
 
 class UserGroupMember(Base):
@@ -218,6 +230,7 @@ class ResourceGrant(Base):
     # raise RequiresPostgresBackend there rather than silently answering
     # "this group only".
     scope: Mapped[str | None] = mapped_column(String, nullable=True)
+    access_level: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'read'"))
 
     # --- Per-type FK columns (migration 0013) ---
     # Exactly one of these is non-NULL for each of the 5 typed ResourceTypes;
@@ -241,7 +254,7 @@ class ResourceGrant(Base):
     )
     resource_id_memory_item: Mapped[str | None] = mapped_column(
         String,
-        ForeignKey("knowledge_items.id", ondelete="CASCADE"),
+        ForeignKey("memory_items.id", ondelete="CASCADE"),
         nullable=True,
     )
     resource_id_recipe: Mapped[str | None] = mapped_column(
@@ -307,6 +320,10 @@ class ResourceGrant(Base):
             AND resource_id_recipe          IS NULL)
         """,
             name="ck_resource_grants_per_type_fk",
+        ),
+        CheckConstraint(
+            "access_level = 'read' OR (access_level = 'edit' AND resource_type = 'collection')",
+            name="ck_resource_grants_access_level",
         ),
         Index("ix_resource_grants_group_id", "group_id"),
         Index("ix_resource_grants_resource_type", "resource_type"),

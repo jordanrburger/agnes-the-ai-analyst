@@ -29,15 +29,13 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
+from tests._page_refusal import page_bootstrap
+
 TOUR_JS = Path("app/web/static/js/tour.js")
-ONBOARDING_JS = Path("app/web/static/js/chat_onboarding.js")
 
 #: Every exported way into a tour. `tour.js` has no other one: `_startTour` is
 #: module-private and reached only from these.
 TOUR_ENTRY_POINTS = ("launchTour", "autoLaunchTour", "resumePendingTour")
-
-#: Every way the checklist gets painted or mounted.
-CHECKLIST_ENTRY_POINTS = ("renderJourneyPanel", "mountJourneyPanel")
 
 
 # ── fixtures ────────────────────────────────────────────────────────────────
@@ -97,10 +95,8 @@ def chat_rail(web_client, monkeypatch):
     return web_client
 
 
-def _rail(client, cookie, path="/library"):
-    resp = client.get(path, cookies=cookie)
-    assert resp.status_code == 200, resp.text[:500]
-    return resp.text
+def _nav(client, cookie, path="/library"):
+    return page_bootstrap(client, path, cookies=cookie)["nav"]
 
 
 def _js_body(source: str, name: str) -> str:
@@ -132,32 +128,7 @@ def test_the_switch_is_registered_and_defaults_to_on():
     assert sw.editable is True, "an operator has to be able to flip it in /admin/server-config"
 
 
-def test_the_switch_is_offered_in_the_admin_editor():
-    """`editable=True` is only half the write path: `POST /api/admin/server-config`
-    validates the SECTION, so the `features` section has to be writable for the
-    flag to be settable at all."""
-    from app.api.admin import _EDITABLE_SECTIONS
-
-    assert "features" in _EDITABLE_SECTIONS
-
-
 # ── resolution ──────────────────────────────────────────────────────────────
-
-
-def test_it_resolves_on_by_default_and_off_from_the_env(monkeypatch):
-    from app.web.router import _onboarding_enabled
-
-    monkeypatch.delenv("AGNES_ONBOARDING_ENABLED", raising=False)
-    assert _onboarding_enabled() is True
-
-    monkeypatch.setenv("AGNES_ONBOARDING_ENABLED", "0")
-    assert _onboarding_enabled() is False
-
-    monkeypatch.setenv("AGNES_ONBOARDING_ENABLED", "false")
-    assert _onboarding_enabled() is False
-
-    monkeypatch.setenv("AGNES_ONBOARDING_ENABLED", "1")
-    assert _onboarding_enabled() is True
 
 
 def test_an_unreadable_switch_leaves_onboarding_on(monkeypatch):
@@ -170,20 +141,19 @@ def test_an_unreadable_switch_leaves_onboarding_on(monkeypatch):
         raise RuntimeError("config unreadable")
 
     monkeypatch.setattr(switches, "switch_value", boom)
-    from app.web.router import _onboarding_enabled
+    from app.web.nav_availability import onboarding_enabled
 
-    assert _onboarding_enabled() is True
+    assert onboarding_enabled() is True
 
 
 # ── what the server renders ─────────────────────────────────────────────────
 
 
-def test_on_the_page_stamps_the_flag_true_and_renders_the_card(chat_rail, admin_cookie, monkeypatch):
+def test_on_the_rail_gets_the_onboarding_card(chat_rail, admin_cookie, monkeypatch):
     monkeypatch.delenv("AGNES_ONBOARDING_ENABLED", raising=False)
-    html = _rail(chat_rail, admin_cookie)
-    assert "window._agOnboardingEnabled = true;" in html
-    assert 'id="railGetStarted"' in html
-    assert 'id="rail-restart-onboarding"' in html
+    nav = _nav(chat_rail, admin_cookie)
+    assert nav["can"]["onboarding"] is True
+    assert nav["journey"] is not None
 
 
 def test_off_the_card_is_not_rendered_at_all(chat_rail, admin_cookie, monkeypatch):
@@ -191,28 +161,9 @@ def test_off_the_card_is_not_rendered_at_all(chat_rail, admin_cookie, monkeypatc
     rail foot's height positions every row above it, so an empty-but-present
     card would reserve space for a surface the operator turned off."""
     monkeypatch.setenv("AGNES_ONBOARDING_ENABLED", "0")
-    html = _rail(chat_rail, admin_cookie)
-    assert "window._agOnboardingEnabled = false;" in html
-    assert 'id="railGetStarted"' not in html
-    assert 'id="chat-journey"' not in html
-
-
-def test_off_the_restart_onboarding_menu_entry_goes_too(chat_rail, admin_cookie, monkeypatch):
-    """With no checklist there is nothing to start over: the entry would reset
-    journey state and show nothing, which is the dead control its existing
-    `can_chat and not _admin_page` gate exists to avoid."""
-    monkeypatch.setenv("AGNES_ONBOARDING_ENABLED", "0")
-    html = _rail(chat_rail, admin_cookie)
-    assert 'id="rail-restart-onboarding"' not in html
-    assert "Start over onboarding" not in html
-
-
-def test_off_the_checklist_module_is_not_even_imported(chat_rail, admin_cookie, monkeypatch):
-    """The card it mounts into is gone, so loading the module would fetch
-    /api/chat/journey to paint nothing."""
-    monkeypatch.setenv("AGNES_ONBOARDING_ENABLED", "0")
-    html = _rail(chat_rail, admin_cookie)
-    assert "mountJourneyPanel" not in html
+    nav = _nav(chat_rail, admin_cookie)
+    assert nav["can"]["onboarding"] is False
+    assert nav["journey"] is None
 
 
 def test_off_the_admin_setup_chain_is_untouched(web_client, admin_cookie, monkeypatch):
@@ -225,20 +176,18 @@ def test_off_the_admin_setup_chain_is_untouched(web_client, admin_cookie, monkey
     what is left on the Admin row. The scope line is unchanged; what this
     test looks for is.
     """
-    import app.web.router as _router
+    import app.web.rail_model as rail_model
     from app.auth import access
 
     monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
     web_client.app.state.chat_config = SimpleNamespace(enabled=True)
-    monkeypatch.setitem(
-        _router.templates.env.globals,
-        "admin_setup_rail",
-        lambda: SimpleNamespace(done=1, total=4, remaining=3, complete=False, steps=[]),
+    monkeypatch.setattr(
+        rail_model, "admin_setup_rail", lambda: {"done": 1, "total": 4, "remaining": 3, "complete": False, "steps": []}
     )
     monkeypatch.setenv("AGNES_ONBOARDING_ENABLED", "0")
-    html = _rail(web_client, admin_cookie)
-    assert "rail-setup" in html, "the admin setup prompt is not part of this switch"
-    assert "Finish setup — 3 steps left" in html, "the prompt lost its accessible name"
+    setup = _nav(web_client, admin_cookie)["setup"]
+    assert setup is not None, "the admin setup prompt is not part of this switch"
+    assert (setup["done"], setup["remaining"]) == (1, 3)
 
 
 def test_the_journey_api_keeps_recording_while_the_ui_is_off(chat_rail, admin_cookie, monkeypatch):
@@ -262,55 +211,6 @@ def test_every_tour_entry_point_consults_the_switch(name):
     launching tours on an instance whose operator turned onboarding off."""
     body = _js_body(TOUR_JS.read_text(encoding="utf-8"), name)
     assert "_onboardingEnabled()" in body, f"{name} does not check the onboarding switch"
-
-
-@pytest.mark.parametrize("name", CHECKLIST_ENTRY_POINTS)
-def test_every_checklist_entry_point_consults_the_switch(name):
-    body = _js_body(ONBOARDING_JS.read_text(encoding="utf-8"), name)
-    assert "onboardingEnabled()" in body, f"{name} does not check the onboarding switch"
-
-
-def test_a_refused_resume_clears_the_stashed_record():
-    """A cross-page hop stashed mid-tour outlives the switch being flipped.
-    Refusing without clearing would re-enter `resumePendingTour` on every page
-    load of that tab for the record's whole freshness window — and re-suppress
-    an unrelated coach-mark through `_pendingResumesHere` if the switch went
-    back on inside it."""
-    body = _js_body(TOUR_JS.read_text(encoding="utf-8"), "resumePendingTour")
-    gate = body[: body.index("\n", body.index("_onboardingEnabled()"))]
-    assert "clearPending()" in gate, "a refused resume must drop the stashed record, not just return"
-
-
-@pytest.mark.parametrize(
-    ("path", "helper"),
-    [(TOUR_JS, "_onboardingEnabled"), (ONBOARDING_JS, "onboardingEnabled")],
-)
-def test_undefined_means_on(path, helper):
-    """Only an explicit `false` disables. The flag is absent on a page rendered
-    before this switch existed, in a unit test that imports the module with no
-    chrome, and in any embedding that does not include `_app_scripts.html` —
-    none of which is an operator turning onboarding off. A truthiness check
-    (`if (!window._agOnboardingEnabled)`) would read all three as "off"."""
-    body = _js_body(path.read_text(encoding="utf-8"), helper)
-    assert "window._agOnboardingEnabled !== false" in body, (
-        "the gate must compare against false explicitly, so a missing flag means ON"
-    )
-
-
-def test_the_flag_is_stamped_from_the_shared_partial():
-    """`_app_scripts.html`, not a per-page block: `tour.js` is imported from
-    four places (chat_onboarding.js, agents.html, skills.html, base_ds.html's
-    resume boot), and this partial is the one thing both `base.html` and
-    `base_ds.html` include — so every page that can reach a tour carries the
-    flag."""
-    partial = Path("app/web/templates/_app_scripts.html").read_text(encoding="utf-8")
-    assert "window._agOnboardingEnabled" in partial
-    assert "onboarding_enabled()" in partial
-
-    for base in ("app/web/templates/base.html", "app/web/templates/base_ds.html"):
-        assert "_app_scripts.html" in Path(base).read_text(encoding="utf-8"), (
-            f"{base} must include the partial that stamps the flag"
-        )
 
 
 # ── the operator-facing inventory ───────────────────────────────────────────
@@ -367,14 +267,14 @@ def test_the_page_and_the_inventory_share_one_read(seeded_app):
     `get_onboarding_enabled`, which is the function the config surface
     resolves — so the pages and the operator inventory cannot disagree about
     whether onboarding is on."""
-    import app.web.router as _router
+    import app.web.nav_availability as nav
     from app.instance_config import get_onboarding_enabled
 
-    with patch.object(_router, "get_onboarding_enabled", lambda: False) as _:
-        assert _router._onboarding_enabled() is False
+    with patch.object(nav, "get_onboarding_enabled", lambda: False) as _:
+        assert nav.onboarding_enabled() is False
     with patch.dict("os.environ", {"AGNES_ONBOARDING_ENABLED": "0"}):
         assert get_onboarding_enabled() is False
-        assert _router._onboarding_enabled() is False
+        assert nav.onboarding_enabled() is False
 
 
 def test_an_empty_env_override_is_reported_as_env_not_yaml(seeded_app):

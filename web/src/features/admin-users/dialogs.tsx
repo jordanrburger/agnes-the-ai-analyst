@@ -1,0 +1,196 @@
+import { FormGroup, Checkbox, Label, PasswordInput } from '@keboola/design'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ConfirmAction, CopyValue, Note, ResultDialog, StateView } from '../../patterns'
+import type { AdminGroup, AdminUser, LinkResult, ServiceAccount } from './types'
+
+export const MIN_PASSWORD_LENGTH = 8
+
+interface FormDialogProps {
+  open: boolean
+  title: string
+  body?: ReactNode
+  children: ReactNode
+  busy: boolean
+  submitLabel: string
+  busyLabel: string
+  disabled?: boolean
+  initialFocusId?: string
+  onCancel: () => void
+  onSubmit: () => void
+}
+
+export function FormDialog({
+  submitLabel,
+  disabled,
+  onSubmit,
+  children,
+  ...rest
+}: FormDialogProps) {
+  return (
+    <ConfirmAction
+      {...rest}
+      tone="primary"
+      confirmLabel={submitLabel}
+      confirmDisabled={disabled}
+      onConfirm={onSubmit}
+    >
+      {children}
+    </ConfirmAction>
+  )
+}
+
+export function ErrorLine({ message }: { message: string | null }) {
+  return message ? <StateView state="failed" message={message} /> : null
+}
+
+export function SetPasswordDialog({
+  user,
+  busy,
+  onCancel,
+  onSubmit,
+  onInvalid,
+}: {
+  user: AdminUser | null
+  busy: boolean
+  onCancel: () => void
+  onSubmit: (user: AdminUser, password: string) => void
+  onInvalid: (message: string) => void
+}) {
+  const [password, setPassword] = useState('')
+  useEffect(() => {
+    if (user) setPassword('')
+  }, [user])
+  const submit = () => {
+    if (!user) return
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      onInvalid(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`)
+      return
+    }
+    onSubmit(user, password)
+  }
+  return (
+    <FormDialog
+      open={user !== null}
+      title="Set password"
+      body={user ? `For ${user.email}` : undefined}
+
+      initialFocusId="set-password-input"
+      busy={busy}
+      submitLabel="Set password"
+      busyLabel="Saving…"
+      onCancel={onCancel}
+      onSubmit={submit}
+    >
+      <FormGroup>
+        <Label htmlFor="set-password-input">{`New password (min ${MIN_PASSWORD_LENGTH} chars)`}</Label>
+        <PasswordInput
+          id="set-password-input"
+          value={password}
+          onValueChange={setPassword}
+          autoComplete="new-password"
+        />
+      </FormGroup>
+    </FormDialog>
+  )
+}
+
+export function LinkDialog({
+  result,
+  onClose,
+}: {
+  result: LinkResult | null
+  onClose: () => void
+}) {
+  if (!result) return null
+  const sentNote =
+    result.kind === 'reset'
+      ? 'Email sent. Copy the link below only if you need to deliver it manually.'
+      : 'Invitation email sent. Copy the link below only if you need to deliver it manually.'
+  return (
+    <ResultDialog title={result.title} onClose={onClose}>
+      <p>{`For ${result.email}`}</p>
+      {result.emailSent ? (
+        <p>{sentNote}</p>
+      ) : (
+        <Note tone="warn">
+          Email transport not configured — copy this link and send it to the user directly.
+        </Note>
+      )}
+      <CopyValue label="Link" value={result.url} />
+    </ResultDialog>
+  )
+}
+
+export function AudienceDialog({
+  account,
+  groups,
+  initial,
+  busy,
+  error,
+  onCancel,
+  onSubmit,
+}: {
+  account: ServiceAccount | null
+  groups: AdminGroup[] | undefined
+  initial: string[] | undefined
+  busy: boolean
+  error: string | null
+  onCancel: () => void
+  onSubmit: (groupIds: string[] | null) => void
+}) {
+  const [checked, setChecked] = useState<string[]>([])
+  const editedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!account) {
+      editedFor.current = null
+      return
+    }
+    if (initial === undefined || editedFor.current === account.id) return
+    setChecked(initial)
+  }, [account, initial])
+  const toggle = (id: string, on: boolean) => {
+    editedFor.current = account?.id ?? null
+    setChecked((current) => (on ? [...current, id] : current.filter((x) => x !== id)))
+  }
+  return (
+    <FormDialog
+      open={account !== null}
+      title="Artifact audience"
+      body={
+        <>
+          {account ? `For ${account.name || account.email}. ` : ''}
+          Groups an Artifact may be shared with while still using this account as its live-data
+          identity. Leave every group unchecked to keep this account out of the Artifacts Data
+          panel&apos;s backing-account picker entirely.
+        </>
+      }
+
+      busy={busy}
+      submitLabel="Save"
+      busyLabel="Saving…"
+      onCancel={onCancel}
+      disabled={groups === undefined || initial === undefined}
+      onSubmit={() => onSubmit(checked.length > 0 ? checked : null)}
+    >
+      {groups === undefined ? (
+        <StateView state="loading" message="Loading groups…" />
+      ) : groups.length === 0 ? (
+        <StateView state="empty" message="No groups yet." />
+      ) : (
+        <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
+          {groups.map((group) => (
+            <li key={group.id}>
+              <Checkbox
+                checked={checked.includes(group.id)}
+                onCheckedChange={(on) => toggle(group.id, on === true)}
+              >
+                {group.name}
+              </Checkbox>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ErrorLine message={error} />
+    </FormDialog>
+  )
+}

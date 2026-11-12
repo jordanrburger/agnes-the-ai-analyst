@@ -22,7 +22,16 @@ it takes no ``documents`` argument at all.
 
 from __future__ import annotations
 
+from collections.abc import Collection, Sequence
 from typing import Any
+
+from src.semantic.dialect import (
+    is_unknown_dialect_metric,
+    model_metrics,
+    resolve_local_expression,
+    unknown_dialect_view,
+)
+from src.semantic.effective import caveats_of, model_metric_caveats
 
 # Public API type name -> the document key that type's objects live under in
 # a semantic_model document (src/semantic_validation.py's documented shape).
@@ -70,9 +79,50 @@ def _summary(obj: dict[str, Any]) -> str:
     return ""
 
 
+def _compact(
+    obj: dict[str, Any], semantic_type: str, applied_ids: Collection[str], model: dict[str, Any]
+) -> dict[str, Any]:
+    entry: dict[str, Any] = {"name": obj["name"], "summary": _summary(obj)}
+    caveats = caveats_of(obj, applied_ids)
+    if semantic_type == "metric" and is_unknown_dialect_metric(obj):
+        entry["local_expression"] = unknown_dialect_view(obj)["local_expression"]
+        caveats = model_metric_caveats(model, str(obj["name"]), applied_ids)
+    if semantic_type == "dataset":
+        for field in obj.get("fields") or []:
+            if isinstance(field, dict):
+                caveats.extend(f"{field.get('name')}: {c}" for c in caveats_of(field, applied_ids))
+    if caveats:
+        entry["caveats"] = caveats
+    return entry
+
+
+def _with_local_expression(metric: dict[str, Any]) -> dict[str, Any]:
+    if is_unknown_dialect_metric(metric):
+        return unknown_dialect_view(metric)
+    expression = metric.get("expression")
+    resolved = resolve_local_expression(expression if isinstance(expression, dict) else {})
+    if resolved.sql is None or (resolved.locally_runnable and resolved.translated_from is None):
+        return metric
+    local: dict[str, str | None]
+    if resolved.translated_from:
+        local = {"dialect": "DUCKDB", "expression": resolved.sql, "translated_from": resolved.translated_from}
+    else:
+        local = {
+            "dialect": None,
+            "expression": None,
+            "reason": f"{resolved.dialect} expression could not be translated to DuckDB; run it server-side.",
+        }
+    return {**metric, "local_expression": local}
+
+
+def _full(obj: dict[str, Any], semantic_type: str | None) -> dict[str, Any]:
+    return _with_local_expression(dict(obj)) if semantic_type == "metric" else dict(obj)
+
+
 def get_semantic_context(
     documents: list[dict[str, Any]],
     selections: list[dict[str, Any]],
+    annotation_ids: Sequence[Collection[str]] | None = None,
 ) -> dict[str, Any]:
     """Resolve typed ``selections`` against ``documents``.
 
@@ -98,7 +148,9 @@ def get_semantic_context(
     "unknown_types": [...]}`` -- one results entry per selection, in the
     order given.
     """
-    documents = [d for d in (documents or []) if isinstance(d, dict)]
+    documents = list(documents or [])
+    applied = list(annotation_ids) if annotation_ids is not None else [()] * len(documents)
+    pairs = [(d, ids) for d, ids in zip(documents, applied, strict=True) if isinstance(d, dict)]
 
     results: list[dict[str, Any]] = []
     unknown_types: list[str] = []
@@ -126,14 +178,19 @@ def get_semantic_context(
         mode = "full" if wanted is not None else "compact"
 
         objects: list[dict[str, Any]] = []
-        for document in documents:
+        for document, document_annotation_ids in pairs:
             model_name = document.get("name")
-            for obj in document.get(doc_key) or []:
+            objects_of_type = model_metrics(document) if semantic_type == "metric" else document.get(doc_key) or []
+            for obj in objects_of_type:
                 if not isinstance(obj, dict) or not obj.get("name"):
                     continue
                 if wanted is not None and str(obj["name"]).casefold() not in wanted:
                     continue
-                entry: dict[str, Any] = dict(obj) if mode == "full" else {"name": obj["name"], "summary": _summary(obj)}
+                entry: dict[str, Any] = (
+                    _full(obj, semantic_type)
+                    if mode == "full"
+                    else _compact(obj, semantic_type, document_annotation_ids, document)
+                )
                 entry["model"] = model_name
                 objects.append(entry)
 

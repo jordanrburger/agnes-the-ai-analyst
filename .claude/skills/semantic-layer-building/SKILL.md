@@ -56,12 +56,27 @@ constraint extension, with a worked example of each. Read it before hand-
 authoring a document or editing one you exported:
 
 ```
-agnes semantic-model export <slug> -o model.yaml   # any user with access
+agnes semantic-model export <slug> -o model.yaml   # any user with access:
+                                                   # the effective layer, with
+                                                   # approved annotations applied
 agnes semantic-model apply model.yaml              # any user: applied if you
                                                    # are an admin, otherwise
                                                    # queued for review
 agnes admin semantic import model.yaml             # admin: direct import
 ```
+
+To edit an existing model, export the stored document, not the effective one,
+and apply against the hash you started from:
+
+```
+agnes semantic-model show <slug>                                  # note the content hash
+agnes semantic-model export <slug> --layer source -o model.yaml   # admins only
+agnes semantic-model apply model.yaml --expect-hash <content_hash>
+```
+
+Applying an effective-layer export writes the approved annotations into the
+stored document, and leaving out `--expect-hash` drops the check that refuses
+an edit based on a stale copy.
 
 ## Validate before you save anything
 
@@ -100,9 +115,10 @@ registry.
 ## Scope note (read/author, not a bundled write tool)
 
 This skill's actions ride the existing surfaces, all of them in the any-user
-`agnes semantic-model` group: `search`/`show`/`export` to find and read a
-document, `validate` to schema-check one offline, `context`/`schema`/
-`validate-query` (the read-parity tools), and **`apply`** — the write path,
+`agnes semantic-model` group: `search`/`show`/`export`/`annotations` to find
+and read a document, `validate` to schema-check one offline, `context`/
+`schema`/`validate-query`/`cache-status` (the read-parity tools), `feedback`
+to report a wrong answer, and **`apply`** — the write path,
 which is not admin-only: an admin's document goes live, anyone else's is
 queued for admin moderation and the command says which happened. Only
 `agnes admin semantic import` (direct import, bypassing moderation) and the

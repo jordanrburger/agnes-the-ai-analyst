@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// The pre-conversation chat screen: greeting, "Suggested for you", the two
@@ -62,6 +63,10 @@ public final class ChatDashboardModel: ObservableObject {
     return Vocabulary.chatSuggestionsEmptyLede(brand: brand)
   }
 
+  public static func isEvening(_ date: Date, calendar: Calendar = .current) -> Bool {
+    calendar.component(.hour, from: date) >= eveningStartHour
+  }
+
   public static func greeting(for date: Date, firstName: String, calendar: Calendar = .current)
     -> String
   {
@@ -85,28 +90,75 @@ public final class ChatDashboardModel: ObservableObject {
   /// previous workspace never land after a workspace change.
   private var latestRefresh = 0
 
+  private struct LoadKey: Equatable {
+    let epoch: Int
+    let executable: URL
+  }
+
+  private let loads = OwnedLoad<LoadKey>()
+  private var workspaceEpoch = 0
+
+  public var lastLoadedAt: Date? { loads.lastCompletedAt }
+
   public func refresh(executable: URL) async {
+    await loads.run(loadKey(executable), mode: .replace) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
+    }
+  }
+
+  public func ensureLoaded(executable: URL) async {
+    now = clock()
+    await loads.run(
+      loadKey(executable), mode: .ensure(maxAge: RefreshCoordinator.visibleRefreshInterval)
+    ) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
+    }
+  }
+
+  public func refreshSharingInFlight(executable: URL) async {
+    await loads.run(loadKey(executable), mode: .share) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
+    }
+  }
+
+  private func loadKey(_ executable: URL) -> LoadKey {
+    LoadKey(epoch: workspaceEpoch, executable: executable)
+  }
+
+  private func performRefresh(
+    executable: URL, isCurrent: @escaping @MainActor () -> Bool
+  ) async -> Bool {
     latestRefresh += 1
     let request = latestRefresh
     now = clock()
     do {
       let fetched = try await cli.chatSuggestions(executable: executable)
-      guard request == latestRefresh else { return }
+      guard request == latestRefresh, isCurrent() else { return false }
       suggestions = fetched
       loadState = .loaded
       needsCLIUpdate = false
+      return true
+    } catch is CancellationError {
+      return false
     } catch {
-      guard request == latestRefresh else { return }
+      guard request == latestRefresh, isCurrent() else { return false }
       needsCLIUpdate = (error as? AgnesCLIError)?.isCommandUnavailable == true
       suggestions = []
       loadState = .failed
       if (error as? AgnesCLIError)?.isAuthenticationFailure == true {
         onAuthenticationFailure?(error)
       }
+      return false
     }
   }
 
+  public func cancelLoads() {
+    loads.cancel()
+  }
+
   public func invalidate() {
+    cancelLoads()
+    workspaceEpoch += 1
     latestRefresh += 1
     suggestions = []
     loadState = .idle

@@ -54,17 +54,10 @@ def test_unregistering_a_collection_table_is_refused_with_a_pointer_to_the_file(
     assert detail["collection_id"] == indexed_collection_table["corpus_id"]
     assert "file" in detail["fix"]
 
-
-def test_refused_unregister_leaves_registry_and_query_layer_in_agreement(seeded_app, indexed_collection_table):
-    table_id = indexed_collection_table["table_id"]
-
-    seeded_app["client"].delete(
-        f"/api/admin/registry/{table_id}",
-        headers=_auth(seeded_app["admin_token"]),
-    )
-
-    assert table_registry_repo().get(table_id) is not None
-    assert _count(seeded_app, table_id).status_code == 200
+    assert table_registry_repo().get(table_id)["source_type"] == "collection"
+    count = _count(seeded_app, table_id)
+    assert count.status_code == 200, count.text
+    assert count.json()["rows"] == [[2]]
 
 
 def test_deleting_the_file_removes_the_table_from_registry_and_query_layer(seeded_app, indexed_collection_table):

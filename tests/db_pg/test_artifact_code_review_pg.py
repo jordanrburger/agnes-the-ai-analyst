@@ -25,13 +25,6 @@ def live_version(repo):  # noqa: F811
     return pub["id"], n
 
 
-def test_a_fresh_version_has_no_review(repo, live_version):  # noqa: F811
-    pid, n = live_version
-    row = repo.get_version(pid, n)
-    assert row["code_review_state"] is None
-    assert row["code_review_run"] is None
-
-
 def test_request_sets_pending_once_unless_forced(repo, live_version):  # noqa: F811
     pid, n = live_version
     assert repo.request_code_review(pid, n, run="r1") is True

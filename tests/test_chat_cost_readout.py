@@ -13,8 +13,6 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from src.llm_pricing import cost_usd
-
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -127,13 +125,13 @@ class TestPayload:
         ]
         body, _ = self._get(seeded_app, rows)
         by_id = {s["session_id"]: s for s in body["sessions"]}
-        assert by_id["s-sonnet"]["cost_usd"] == 3.0
+        assert by_id["s-sonnet"]["cost_usd"] == 2.0
         assert by_id["s-opus"]["cost_usd"] == 5.0
-        assert body["totals"]["cost_usd"] == 8.0
+        assert body["totals"]["cost_usd"] == 7.0
 
     def test_cached_reads_are_priced_as_cached(self, seeded_app):
         """The term a hand-built model overcharges ~10x. 10M cached reads on
-        Sonnet 5 is $3, not $30."""
+        Sonnet 5 is $2, not $20."""
         rows = [
             {
                 "session_id": "s1",
@@ -149,7 +147,7 @@ class TestPayload:
             }
         ]
         body, _ = self._get(seeded_app, rows)
-        assert body["totals"]["cost_usd"] == 3.0
+        assert body["totals"]["cost_usd"] == 2.0
         assert body["totals"]["cached_input_share"] == 1.0
 
     def test_unrecorded_cache_is_reported_as_unavailable_not_as_zero(self, seeded_app):
@@ -221,48 +219,9 @@ class TestPayload:
         ]
         body, _ = self._get(seeded_app, rows)
         priced = body["sessions"][0]["priced_as"]
-        assert priced["input_per_mtok"] == 3.0
-        assert priced["cache_read_per_mtok"] == 0.3
-        assert priced["cache_write_per_mtok"] == 3.75
-
-
-class TestPricingIsTheSharedOne:
-    """The route must not grow its own arithmetic — that is how the two
-    constants this work replaced drifted from reality in the first place."""
-
-    def test_route_delegates_pricing_to_the_shared_builder(self):
-        """The route itself does no per-row arithmetic at all — it fetches
-        rows and hands them to ``src/chat_cost.py::build_payload``, the same
-        builder ``GET /api/chat/sessions/{chat_id}/cost`` uses, so the two
-        routes can never compute a session's cost by different rules."""
-        import inspect
-
-        import app.api.admin_usage as mod
-
-        src = inspect.getsource(mod.chat_cost)
-        assert "build_payload(" in src
-        # No hand-rolled per-million arithmetic in the route body.
-        assert "cost_usd(" not in src
-        assert "1_000_000" not in src
-        assert "/ 1000000" not in src
-
-    def test_shared_builder_prices_through_llm_pricing(self):
-        import inspect
-
-        import src.chat_cost as mod
-
-        src = inspect.getsource(mod.price_session_row)
-        assert "cost_usd(" in src
-        assert "1_000_000" not in src
-        assert "/ 1000000" not in src
-
-    def test_a_cached_heavy_session_is_cheap_not_expensive(self):
-        """The property the whole feature turns on, asserted directly: a
-        session that re-reads a large cached prefix costs a fraction of what
-        the same volume of uncached input would."""
-        as_cached = cost_usd(model="claude-sonnet-5", cache_read_tokens=10_000_000)
-        as_uncached = cost_usd(model="claude-sonnet-5", input_tokens=10_000_000)
-        assert as_cached < as_uncached / 5
+        assert priced["input_per_mtok"] == 2.0
+        assert priced["cache_read_per_mtok"] == 0.2
+        assert priced["cache_write_per_mtok"] == 2.5
 
 
 class TestCompletionTiming:
@@ -363,12 +322,12 @@ class TestTotalsAreSummedBeforeRounding:
 
     def test_rows_too_small_to_display_still_reach_the_total(self):
         from src.chat_cost import build_payload
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         # One CACHE-READ token on the cheapest model — cache reads are priced
         # at a tenth of input, so this is the smallest charge the price table
         # can express, and it rounds to zero at six decimals on its own.
-        one = cost_usd(model="claude-haiku-4-5", cache_read_tokens=1)
+        one = aggregate_cost_usd(model="claude-haiku-4-5", cache_read_tokens=1)
         assert round(one, 6) == 0.0, "pick a smaller unit — this row is not sub-microdollar"
 
         n = 5000

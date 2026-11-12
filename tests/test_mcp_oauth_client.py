@@ -269,7 +269,7 @@ def test_discover_as_metadata_non_200_raises():
 
 
 def test_require_pkce_s256_accepts_s256():
-    require_pkce_s256({"code_challenge_methods_supported": ["plain", "S256"]})  # no raise
+    assert require_pkce_s256({"code_challenge_methods_supported": ["plain", "S256"]}) is None
 
 
 def test_require_pkce_s256_rejects_missing_s256():
@@ -359,12 +359,14 @@ def test_register_dynamic_client_missing_client_id_raises():
 
 
 def test_best_effort_revoke_registration_swallows_errors():
+    attempts = []
+
     def handler(request):
+        attempts.append((request.method, str(request.url), request.headers.get("authorization")))
         raise httpx.ConnectError("boom")
 
     async def _impl():
         async with _client(handler) as client:
-            # Must not raise.
             await best_effort_revoke_registration(
                 registration_endpoint="https://as.example.com/register",
                 client_id="old-client",
@@ -373,11 +375,15 @@ def test_best_effort_revoke_registration_swallows_errors():
             )
 
     run(_impl())
+    assert attempts == [("DELETE", "https://as.example.com/register/old-client", "Bearer old-rat")]
 
 
 def test_best_effort_revoke_registration_no_op_without_prerequisites():
-    async def _unused(request):
-        raise AssertionError("should not make an HTTP call")
+    attempts = []
+
+    def _unused(request):
+        attempts.append(request)
+        return httpx.Response(204)
 
     async def _impl():
         async with _client(_unused) as client:
@@ -389,6 +395,7 @@ def test_best_effort_revoke_registration_no_op_without_prerequisites():
             )
 
     run(_impl())
+    assert attempts == []
 
 
 # ---------------------------------------------------------------------------
@@ -1119,3 +1126,151 @@ def test_public_client_token_exchange_keeps_client_id_in_body():
     assert run(_impl()).access_token == "at3"
     assert "Authorization" not in seen[0].headers
     assert _form(seen[0])["client_id"] == "cid"
+
+
+def _echo_handler(request):
+    return httpx.Response(
+        400,
+        json={"error": "invalid_request", "error_description": request.content.decode()},
+    )
+
+
+def test_a_token_error_never_echoes_the_code_or_the_pkce_verifier():
+    async def _impl():
+        async with _client(_echo_handler) as client:
+            return await exchange_code_for_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                code="live-auth-code-123",
+                redirect_uri="https://agnes.example.com/cb",
+                code_verifier="live-pkce-verifier-456",
+                client=client,
+            )
+
+    with pytest.raises(OAuthTokenError) as exc:
+        run(_impl())
+    assert "live-auth-code-123" not in str(exc.value)
+    assert "live-pkce-verifier-456" not in str(exc.value)
+    assert "***" in str(exc.value)
+
+
+def test_a_refresh_error_never_echoes_the_refresh_token():
+    async def _impl():
+        async with _client(_echo_handler) as client:
+            return await refresh_access_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                refresh_token="live-refresh-token-789",
+                client=client,
+            )
+
+    with pytest.raises(OAuthTokenError) as exc:
+        run(_impl())
+    assert "live-refresh-token-789" not in str(exc.value)
+    assert "***" in str(exc.value)
+
+
+def test_a_refresh_error_never_echoes_the_form_encoded_refresh_token():
+    async def _impl():
+        async with _client(_echo_handler) as client:
+            return await refresh_access_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                refresh_token="live+refresh/token=",
+                client=client,
+            )
+
+    with pytest.raises(OAuthTokenError) as exc:
+        run(_impl())
+    message = str(exc.value)
+    assert "live+refresh/token=" not in message
+    assert "live%2Brefresh%2Ftoken%3D" not in message
+    assert "live%2Brefresh/token%3D" not in message
+    assert "***" in message
+
+
+def test_a_lowercase_percent_encoded_echo_is_masked():
+    def handler(request):
+        echoed = request.content.decode().replace("%2B", "%2b").replace("%2F", "%2f").replace("%3D", "%3d")
+        return httpx.Response(400, json={"error": "invalid_request", "error_description": echoed})
+
+    async def _impl():
+        async with _client(handler) as client:
+            return await refresh_access_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                refresh_token="live+refresh/token=",
+                client=client,
+            )
+
+    with pytest.raises(OAuthTokenError) as exc:
+        run(_impl())
+    message = str(exc.value)
+    assert "live%2brefresh%2ftoken%3d" not in message.lower()
+    assert "***" in message
+
+
+def test_a_short_submitted_value_does_not_mangle_the_server_error_code():
+    def handler(request):
+        return httpx.Response(400, json={"error": "invalid_grant"})
+
+    async def _impl():
+        async with _client(handler) as client:
+            return await refresh_access_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                refresh_token="grant",
+                client=client,
+            )
+
+    with pytest.raises(OAuthTokenError) as exc:
+        run(_impl())
+    assert "invalid_grant" in str(exc.value)
+
+
+def test_a_short_credential_echoed_in_the_description_is_masked_and_the_code_survives():
+    def handler(request):
+        return httpx.Response(
+            400, json={"error": "invalid_grant", "error_description": request.content.decode()}
+        )
+
+    async def _impl():
+        async with _client(handler) as client:
+            return await refresh_access_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                refresh_token="grant",
+                client=client,
+            )
+
+    with pytest.raises(OAuthTokenError) as exc:
+        run(_impl())
+    message = str(exc.value)
+    assert message.split(": ", 1)[1].startswith("invalid_grant")
+    assert "refresh_token=grant" not in message
+    assert "refresh_token=***" in message
+
+
+def test_a_short_credential_echoed_as_raw_text_is_masked():
+    def handler(request):
+        return httpx.Response(400, text=request.content.decode())
+
+    async def _impl():
+        async with _client(handler) as client:
+            return await refresh_access_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                refresh_token="tok123",
+                client=client,
+            )
+
+    with pytest.raises(OAuthTokenError) as exc:
+        run(_impl())
+    assert "tok123" not in str(exc.value)

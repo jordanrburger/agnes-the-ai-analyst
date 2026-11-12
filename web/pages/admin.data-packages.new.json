@@ -1,0 +1,13 @@
+{
+  "path": "/admin/data-packages/new",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "New data package",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
+}

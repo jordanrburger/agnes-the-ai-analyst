@@ -49,10 +49,6 @@ def test_create_session_without_agent_id_hydrates_none(repo: ChatRepository) -> 
     assert fetched.agent_id is None
 
 
-def test_surface_api_exists() -> None:
-    assert Surface.API.value == "api"
-
-
 # ---------------------------------------------------------------------------
 # (b) API-level — web session-create attributes to the caller's default agent
 # ---------------------------------------------------------------------------
@@ -90,7 +86,7 @@ def _make_app(tmp_path, monkeypatch) -> tuple[FastAPI, ChatRepository]:
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=3),
+        config=ChatConfig(enabled=True, concurrency_per_user=3, provider="docker"),
     )
 
     app = FastAPI()

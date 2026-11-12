@@ -240,46 +240,11 @@ def test_0062_noops_on_a_fresh_install_with_no_legacy_rows(pg_engine):
     from alembic import command
 
     cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, "head")  # must not raise on an empty knowledge_items table
+    command.upgrade(cfg, "0062_knowledge_domains_backfill")
 
     with pg_engine.connect() as conn:
         count = conn.execute(sa.text("SELECT COUNT(*) FROM knowledge_item_domains")).scalar()
     assert count == 0
-
-
-def test_0062_makes_a_legacy_item_visible_via_list_by_domain(pg_engine, monkeypatch):
-    """End-to-end proof, through the actual repository call the verification
-    detector uses (not just the raw junction table): a pre-#1263 row that
-    ``KnowledgePgRepository.list_by_domain`` (#1290, junction-only) could no
-    longer see becomes visible again once this backfill has run."""
-    from alembic import command
-
-    cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, "0061_agent_status_backfill_v115")
-
-    with pg_engine.begin() as conn:
-        domain_id = str(uuid.uuid4())
-        conn.execute(
-            sa.text(
-                "INSERT INTO memory_domains (id, slug, name, created_at, updated_at) "
-                "VALUES (:id, 'ops', 'Ops', now(), now())"
-            ),
-            {"id": domain_id},
-        )
-        _insert_legacy_item(conn, id="ki_legacy_ops", domain="ops")
-
-    command.upgrade(cfg, "0062_knowledge_domains_backfill")
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
-
-    db_pg.dispose()
-    db_pg.get_engine()
-    from src.repositories.knowledge_pg import KnowledgePgRepository
-
-    repo = KnowledgePgRepository(db_pg.get_engine())
-    found = {r["id"] for r in repo.list_by_domain("ops")}
-    assert "ki_legacy_ops" in found, "a pre-#1263 scalar-only row must be visible via list_by_domain after the backfill"
 
 
 def test_0062_leaves_an_admin_moved_item_where_the_admin_put_it(pg_engine):

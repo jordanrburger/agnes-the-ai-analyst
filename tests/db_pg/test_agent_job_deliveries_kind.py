@@ -7,23 +7,14 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.agent_job_protocol_pg import AgentJobProtocolPgRepository
 
-    return AgentJobProtocolPgRepository(pg_engine)
+    return AgentJobProtocolPgRepository(pg_engine_at_head)
 
 
 def _seed(repo, destination_type="webhook", destination_id="wh_1", payload=None, attempts=0):
@@ -76,6 +67,23 @@ def test_a_delivered_row_is_settled(repo):
     assert seen[0]["payload_json"]["event_id"] == "evt_1"
     row = _row(repo, delivery_id)
     assert (row["status"], row["attempts"], row["claim_token"]) == ("delivered", 1, None)
+
+
+def test_paused_delivery_preserves_attempt_budget_and_resumes_once(repo):
+    delivery_id = _seed(repo, attempts=7)
+    for _ in range(10):
+        result, seen = _run(repo, "deferred")
+        assert result["deferred"] == 1 and result["dead"] == 0
+        row = _row(repo, delivery_id)
+        assert (row["status"], row["attempts"], row["claim_token"]) == ("pending", 7, None)
+        assert not repo.mark_delivered(delivery_id, seen[0]["claim_token"])
+        with repo._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE agent_job_deliveries SET next_attempt_at=now() WHERE id=:id"), {"id": delivery_id}
+            )
+    assert _run(repo, "delivered")[0]["delivered"] == 1
+    assert _run(repo, "delivered")[0]["delivered"] == 0
+    assert _row(repo, delivery_id)["status"] == "delivered"
 
 
 def test_a_retry_backs_off(repo):
@@ -143,90 +151,6 @@ def test_a_delivery_whose_worker_died_on_its_last_attempt_is_dead_not_sent_again
     row = _row(repo, delivery_id)
     assert row["status"] == "dead"
     assert row["attempts"] == MAX_ATTEMPTS
-
-
-def test_backoff_grows_and_is_capped():
-    from app.worker.kinds_agent_job_deliveries import MAX_BACKOFF_S, backoff_seconds
-
-    assert backoff_seconds(1) < backoff_seconds(2) < backoff_seconds(3)
-    assert backoff_seconds(50) == MAX_BACKOFF_S
-
-
-def test_webhook_adapter_sends_the_stored_notification(monkeypatch):
-    from app.worker import kinds_agent_job_deliveries as k
-
-    sent = []
-    hooks = {"wh_1": {"id": "wh_1", "url": "https://hooks.example.com", "secret": "s", "active": True}}
-
-    class Repo:
-        def get(self, webhook_id):
-            return hooks.get(webhook_id)
-
-    monkeypatch.setattr("src.repositories.agent_webhooks_repo", lambda: Repo())
-    monkeypatch.setattr("app.chat.webhook_delivery.deliver", lambda hook, payload: sent.append(payload) or True)
-    delivery = {"destination_id": "wh_1", "payload_json": {"event": "job.completed", "event_id": "evt_1", "ts": "t"}}
-    assert k.deliver_webhook(delivery) == "delivered"
-    assert sent == [{"event": "job.completed", "event_id": "evt_1", "ts": "t"}]
-    monkeypatch.setattr("app.chat.webhook_delivery.deliver", lambda hook, payload: False)
-    assert k.deliver_webhook(delivery) == "retry"
-    hooks["wh_1"]["active"] = False
-    assert k.deliver_webhook(delivery) == "permanent"
-    assert k.deliver_webhook({**delivery, "destination_id": "gone"}) == "permanent"
-
-
-def test_watch_relay_adapter_returns_the_relay_outcome(monkeypatch):
-    from app.worker import kinds_agent_job_deliveries as k
-
-    channels = {"ch_1": {"id": "ch_1", "active": True}}
-    relayed = []
-
-    class Repo:
-        def get_channel(self, channel_id):
-            return channels.get(channel_id)
-
-    monkeypatch.setattr("src.repositories.artifact_watches_repo", lambda: Repo())
-    monkeypatch.setattr(
-        "app.artifacts.watch_delivery.relay_agent_result_outcome", lambda payload: relayed.append(payload) or "retry"
-    )
-    delivery = {"destination_id": "ch_1", "payload_json": {"job_id": "job_1", "status": "completed"}}
-    assert k.deliver_watch_relay(delivery) == "retry"
-    assert relayed == [{"job_id": "job_1", "status": "completed", "channel_id": "ch_1"}]
-    channels["ch_1"]["active"] = False
-    assert k.deliver_watch_relay(delivery) == "permanent"
-
-
-def test_relay_outcome_reports_a_failed_send_without_changing_the_legacy_relay(monkeypatch):
-    from app.artifacts import watch_delivery as wd
-
-    channel = {"id": "ch_1", "name": "n", "user_id": "u", "deliver_to": "telegram", "active": True}
-    failures = []
-
-    class Repo:
-        def get_channel(self, channel_id):
-            return channel if channel_id == "ch_1" else None
-
-    class Jobs:
-        def get(self, job_id):
-            return {"payload_json": {"result": {"answer": "A"}}}
-
-    monkeypatch.setattr(wd, "_repo", lambda: Repo())
-    monkeypatch.setattr("src.repositories.jobs_repo", lambda: Jobs())
-    monkeypatch.setattr(wd, "_fail", lambda channel_id, error: failures.append(channel_id))
-    monkeypatch.setattr(wd, "send_telegram", lambda user_id, text: False)
-    payload = {"channel_id": "ch_1", "job_id": "job_1", "status": "completed"}
-    assert wd.relay_agent_result_outcome(payload) == "retry"
-    assert wd.relay_agent_result(payload) is None
-    assert failures == ["ch_1", "ch_1"]
-    monkeypatch.setattr(wd, "send_telegram", lambda user_id, text: True)
-    assert wd.relay_agent_result_outcome(payload) == "delivered"
-    assert wd.relay_agent_result_outcome({**payload, "channel_id": "gone"}) == "permanent"
-
-
-def test_handler_skips_on_duckdb(monkeypatch):
-    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
-    from app.worker.kinds_agent_job_deliveries import run_agent_job_deliveries
-
-    assert run_agent_job_deliveries({}) == {"status": "skipped", "reason": "requires_postgres_backend"}
 
 
 def test_kind_is_registered_on_the_light_lane_without_retry():

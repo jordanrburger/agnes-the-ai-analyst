@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import uuid
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -58,24 +57,6 @@ def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-def _seed_package() -> str:
-    from src.repositories import (
-        data_packages_repo,
-        resource_grants_repo,
-        user_group_members_repo,
-        user_groups_repo,
-    )
-
-    slug = f"p{uuid.uuid4().hex[:6]}"
-    pkg_id = data_packages_repo().create(
-        name="Sales bundle", slug=slug, description="d", icon=None, color=None, created_by="admin1"
-    )
-    everyone = user_groups_repo().get_by_name("Everyone")["id"]
-    user_group_members_repo().add_member("analyst1", everyone, source="test")
-    resource_grants_repo().create(everyone, "data_package", pkg_id, assigned_by="test", requirement="available")
-    return slug
-
-
 def _assert_skip_link_leads(page: _Page, where: str) -> None:
     assert page.first_focusable is not None, f"{where}: no focusable element"
     tag, attrs = page.first_focusable
@@ -88,25 +69,12 @@ def _assert_skip_link_leads(page: _Page, where: str) -> None:
     assert page.main.get("tabindex") == "-1"
 
 
-@pytest.mark.parametrize("path", ["/home", "/library", "/how-it-works", "/admin/users"])
+@pytest.mark.parametrize("path", ["/home", "/library", "/admin/users"])
 def test_skip_link_is_the_first_tab_stop_on_rail_pages(seeded_app, path):
     r = seeded_app["client"].get(path, headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200, r.text[:300]
     _assert_skip_link_leads(_parse(r.text), path)
     assert "Skip to main content" in r.text
-
-
-def test_skip_link_is_the_first_tab_stop_on_the_password_login_page(seeded_app):
-    r = seeded_app["client"].get("/login/password")
-    assert r.status_code == 200, r.text[:300]
-    _assert_skip_link_leads(_parse(r.text), "/login/password")
-
-
-def test_skip_link_on_the_package_page_which_still_extends_the_legacy_base(seeded_app):
-    slug = _seed_package()
-    r = seeded_app["client"].get(f"/catalog/p/{slug}", headers=_auth(seeded_app["analyst_token"]))
-    assert r.status_code == 200, r.text[:300]
-    _assert_skip_link_leads(_parse(r.text), "package detail")
 
 
 def test_skip_link_precedes_the_rail(seeded_app):
@@ -121,8 +89,6 @@ def _jinja_stripped(text: str) -> str:
 def test_every_main_landmark_under_a_rail_base_is_the_skip_target():
     offenders = []
     for path in sorted(TEMPLATES.glob("*.html")):
-        if path.name in {"privacy.html"}:
-            continue
         for tag in re.findall(r"<main\b[^>]*>", _jinja_stripped(path.read_text(encoding="utf-8"))):
             if 'id="main-content"' not in tag or 'tabindex="-1"' not in tag:
                 offenders.append(f"{path.name}: {tag}")
@@ -138,34 +104,10 @@ def test_skip_link_is_hidden_until_focused_and_never_removed_from_layout():
     assert focused and "transform: none" in focused.group(1)
 
 
-def test_login_password_switch_is_a_tablist(seeded_app):
-    r = seeded_app["client"].get("/login/password")
-    assert r.status_code == 200, r.text[:300]
-    page = _parse(r.text)
-    assert len(page.tablists) == 1
-    assert len(page.tabs) == 2
-    assert [t.get("aria-selected") for t in page.tabs] == ["true", "false"]
-    assert [t.get("tabindex") for t in page.tabs] == ["0", "-1"]
-    assert len(page.panels) == 2
-    panel_ids = {p["id"] for p in page.panels}
-    for tab in page.tabs:
-        assert tab["aria-controls"] in panel_ids
-        assert tab["id"] in page.ids
-    for panel in page.panels:
-        assert panel["aria-labelledby"] in {t["id"] for t in page.tabs}
-
-
-def test_login_password_tab_script_keeps_aria_in_sync_and_handles_arrow_keys():
-    src = (TEMPLATES / "login_email.html").read_text(encoding="utf-8")
-    assert "setAttribute('aria-selected'" in src
-    assert "setAttribute('tabindex'" in src
-    assert "'ArrowRight'" in src and "'ArrowLeft'" in src
-
-
 def test_primary_buttons_keep_a_visible_focus_ring():
     css = (STATIC / "style-custom.css").read_text(encoding="utf-8")
     rule = re.search(r"\.btn-primary:focus-visible\s*\{([^}]*)\}", css)
     assert rule, ".btn-primary:focus-visible rule missing"
     assert "outline: var(--ds-focus-outline)" in rule.group(1)
     assert "outline: none" not in rule.group(1)
-    assert css.index(rule.group(0)) > css.index(".btn:focus-visible { outline: none;")
+    assert ".btn:focus-visible { outline: var(--ds-focus-outline);" in css

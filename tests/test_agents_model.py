@@ -54,11 +54,20 @@ def test_a_row_without_a_slug_says_so_explicitly():
     assert card["slug"] is None
 
 
+_SHARED_EXTRAS = {
+    "kind": "shared",
+    "owner_active": True,
+    "via_groups": [],
+    "via_everyone": False,
+    "via_everyone_added_by": None,
+}
+
+
 def test_ownership_kinds():
     assert build_agent_card(_ROW, _auth())["ownership"]["kind"] == "mine"
     assert build_agent_card({**_ROW, "is_default": True}, _auth())["ownership"]["kind"] == "default"
     shared = build_agent_card({**_ROW, "mine": False, "owner_name": "Dana"}, _auth())
-    assert shared["ownership"] == {"kind": "shared", "owner_name": "Dana"}
+    assert shared["ownership"] == {**_SHARED_EXTRAS, "owner_name": "Dana"}
 
 
 def test_a_pat_caller_is_told_management_lives_in_the_browser():
@@ -93,7 +102,7 @@ def test_a_shared_default_agent_keeps_its_owner_name():
     caller does not own, regardless of `is_default`."""
     shared_default = {**_ROW, "mine": False, "is_default": True, "owner_name": "Dana"}
     card = build_agent_card(shared_default, _auth())
-    assert card["ownership"] == {"kind": "shared", "owner_name": "Dana"}
+    assert card["ownership"] == {**_SHARED_EXTRAS, "owner_name": "Dana"}
 
 
 def test_a_shared_row_with_no_resolved_owner_name_is_still_shared():
@@ -102,7 +111,7 @@ def test_a_shared_row_with_no_resolved_owner_name_is_still_shared():
     `ownedByHtml` already falls back to "Shared with you" for."""
     shared_no_name = {**_ROW, "mine": False, "owner_name": None}
     card = build_agent_card(shared_no_name, _auth())
-    assert card["ownership"] == {"kind": "shared", "owner_name": None}
+    assert card["ownership"] == {**_SHARED_EXTRAS, "owner_name": None}
 
 
 def test_zero_tools_and_zero_knowledge_count_correctly():
@@ -196,3 +205,16 @@ def test_a_non_admin_cannot_manage_a_foreign_system_agent_even_if_it_is_manageab
     card = build_agent_card(foreign_system_row, non_admin)
     assert card["management"]["edit"]["available"] is False
     assert card["management"]["edit"]["reason"] == "not_owner"
+
+
+def test_a_shared_card_carries_the_groups_it_came_through():
+    row = {**_ROW, "mine": False, "owner_name": "Dana", "owner_active": False}
+    shared = {"via_groups": [{"id": "g1", "name": "Sales Ops"}], "via_everyone": True}
+    assert build_agent_card(row, _auth(), shared)["ownership"] == {
+        "kind": "shared",
+        "owner_name": "Dana",
+        "owner_active": False,
+        "via_groups": [{"id": "g1", "name": "Sales Ops", "added_by": None}],
+        "via_everyone": True,
+        "via_everyone_added_by": None,
+    }

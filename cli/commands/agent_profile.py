@@ -28,13 +28,14 @@ import typer
 from cli.client import api_get, api_put
 from cli.error_render import render_error
 
-profile_app = typer.Typer(help="Show or set an agent's execution profile (sandbox template, egress, limits)")
+profile_app = typer.Typer(help="Show or set an agent's execution profile: sandbox, egress and limits.")
 
-_FIELDS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd")
+_FIELDS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd", "max_run_minutes")
 _CEILING = {
     "max_turns": "max_turns_ceiling",
     "tool_timeout_s": "tool_timeout_s_ceiling",
     "run_budget_usd": "run_budget_usd_ceiling",
+    "max_run_minutes": "max_run_minutes_ceiling",
 }
 
 
@@ -87,9 +88,22 @@ def _print(body: dict[str, Any]) -> None:
             typer.echo(line)
         typer.echo(f"{'updated:':<18}{profile.get('updated_at') or '-'} by {profile.get('updated_by') or '-'}")
     templates = ", ".join(policy.get("allowed_templates") or []) or "(none)"
-    hosts = ", ".join(policy.get("allowed_egress_hosts") or []) or "(none)"
+    allowed_hosts = policy.get("allowed_egress_hosts") or []
     typer.echo(f"allowed templates: {templates}")
-    typer.echo(f"allowed egress:    {hosts}")
+    if allowed_hosts:
+        typer.echo(f"allowed egress:    {', '.join(allowed_hosts)}")
+        typer.echo(
+            "                   (instance ceiling agents.execution.allowed_egress_hosts, set by the operator in "
+            "instance.yaml; an agent may only request hosts it admits)"
+        )
+    else:
+        typer.echo("allowed egress:    (none)")
+        typer.echo(
+            "                   (the instance ceiling agents.execution.allowed_egress_hosts is empty; the operator "
+            "sets it in instance.yaml, not editable in /admin/server-config today)"
+        )
+    for warning in policy.get("egress_warnings") or []:
+        typer.echo(f"warning: {warning}")
 
 
 @profile_app.command("show")
@@ -117,17 +131,26 @@ def profile_set(
     max_turns: int | None = typer.Option(None, "--max-turns", help="Agent-loop turn cap per message"),
     tool_timeout: int | None = typer.Option(None, "--tool-timeout", help="Per-tool-call timeout, seconds"),
     run_budget_usd: float | None = typer.Option(None, "--run-budget-usd", help="Per-run (chat session) USD cap"),
+    max_run_minutes: int | None = typer.Option(
+        None, "--max-run-minutes", help="How long one agent API or schedule run may take, minutes"
+    ),
     clear: bool = typer.Option(False, "--clear", help="Start from an empty profile (alone: remove the profile)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Set (merge) an agent's execution profile. Values above the instance's
-    ceilings are refused by the server with a named error."""
+    """Set (merge) an agent's execution profile.
+
+    Set (merge) an agent's execution profile. Values above the instance's
+    ceilings are refused by the server with a named error.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     given = {
         "sandbox_template": template,
         "egress_allow": list(egress_host) if egress_host else None,
         "max_turns": max_turns,
         "tool_timeout_s": tool_timeout,
         "run_budget_usd": run_budget_usd,
+        "max_run_minutes": max_run_minutes,
     }
     if not clear and all(v is None for v in given.values()):
         typer.echo("Nothing to set. Pass at least one flag, or --clear. See: agnes agent profile set --help", err=True)
@@ -135,8 +158,8 @@ def profile_set(
 
     agent_id = _agent_id(slug)
     if clear:
-        body: dict[str, Any] = {"sandbox_template": None, "egress_allow": [], "max_turns": None,
-                                "tool_timeout_s": None, "run_budget_usd": None}  # fmt: skip
+        body: dict[str, Any] = {field: None for field in _FIELDS}
+        body["egress_allow"] = []
     else:
         current = _get(agent_id).get("profile") or {}
         body = {k: current.get(k) for k in _FIELDS}

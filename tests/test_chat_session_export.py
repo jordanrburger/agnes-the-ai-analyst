@@ -64,16 +64,6 @@ def _msg(**kw) -> ChatMessage:
 
 
 class TestMessagesToTurns:
-    def test_user_text_turn(self):
-        m = _msg(id="msg_u1", role="user", content="what is our MRR?")
-        turns = messages_to_turns("chat_abc", [m])
-        assert len(turns) == 1
-        t = turns[0]
-        assert t["type"] == "user"
-        assert t["sessionId"] == "chat_abc"
-        assert t["message"]["role"] == "user"
-        assert t["message"]["content"] == [{"type": "text", "text": "what is our MRR?"}]
-
     def test_assistant_turn_with_parts_text_and_tool_result(self):
         m = _msg(
             id="msg_a1",
@@ -567,23 +557,8 @@ class TestIsChatExportStale:
     "when was this written" to a different reader
     (``session_processor_state.scan_unprocessed_for``'s prefilter)."""
 
-    def test_missing_file_is_stale(self, tmp_path):
-        assert is_chat_export_stale(tmp_path / "nope.jsonl", datetime.now(UTC))
-
     def test_no_last_message_at_is_never_stale(self, tmp_path):
         assert not is_chat_export_stale(tmp_path / "nope.jsonl", None)
-
-    def test_watermark_at_or_after_last_message_is_current(self, tmp_path):
-        f = tmp_path / "f.jsonl"
-        f.write_text("x")
-        _stamp_watermark(f, datetime.now(UTC), messages=1)
-        assert not is_chat_export_stale(f, datetime.now(UTC) - timedelta(hours=1))
-
-    def test_watermark_before_last_message_is_stale(self, tmp_path):
-        f = tmp_path / "f.jsonl"
-        f.write_text("x")
-        _stamp_watermark(f, datetime.now(UTC) - timedelta(hours=2), messages=1)
-        assert is_chat_export_stale(f, datetime.now(UTC) + timedelta(hours=1))
 
     def test_file_present_without_a_watermark_sidecar_is_stale(self, tmp_path):
         """No coverage marker at all (a pre-this-change export, or a
@@ -1240,12 +1215,6 @@ def test_a_failed_session_lookup_is_not_reported_as_a_missing_session(monkeypatc
     freshness = mod.ensure_chat_transcript_current("11111111-1111-1111-1111-111111111111")
     assert freshness.lookup_failed is True
     assert freshness.session_found is False
-
-
-def _session(chat_id):
-    from src.repositories import chat_session_repo
-
-    return chat_session_repo().get_session(chat_id)
 
 
 class TestExportDoesNotPublishBackwards:

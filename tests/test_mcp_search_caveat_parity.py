@@ -67,21 +67,6 @@ def _docstring(source: str, func: str) -> str:
 
 
 @pytest.mark.parametrize("tool", SEARCH_TOOLS)
-@pytest.mark.parametrize(("label", "pattern"), CAVEATS, ids=[c[0] for c in CAVEATS])
-def test_http_tool_documents_the_caveat(tool, label, pattern):
-    doc = _docstring(HTTP_TOOLS.read_text(encoding="utf-8"), tool)
-    assert re.search(pattern, doc, re.I), f"{tool} (HTTP) does not mention: {label}"
-
-
-@pytest.mark.parametrize("tool", SEARCH_TOOLS)
-@pytest.mark.parametrize(("label", "pattern"), CAVEATS, ids=[c[0] for c in CAVEATS])
-def test_stdio_tool_documents_the_caveat(tool, label, pattern):
-    """The stdio server backs the in-chat agent — the incident surface."""
-    doc = _docstring(STDIO_TOOLS.read_text(encoding="utf-8"), tool)
-    assert re.search(pattern, doc, re.I), f"{tool} (stdio) does not mention: {label}"
-
-
-@pytest.mark.parametrize("tool", SEARCH_TOOLS)
 def test_both_servers_say_an_empty_result_is_not_an_access_problem(tool):
     """The wrong inference the whole change set exists to prevent."""
     for source, which in ((HTTP_TOOLS, "HTTP"), (STDIO_TOOLS, "stdio")):

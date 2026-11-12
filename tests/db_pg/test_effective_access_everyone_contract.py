@@ -119,3 +119,37 @@ def test_the_self_read_agrees_with_the_admin_read_on_both_backends(seeded_app_bo
         return {(i["resource_type"], i["resource_id"]): i["via_groups"] for i in items}
 
     assert shape(mine) == shape(theirs)
+
+
+def test_a_table_in_an_unsubscribed_everyone_package_is_hinted_on_both_backends(seeded_app_both, monkeypatch):
+    from app.auth.group_sync import ensure_everyone_membership
+    from src.repositories import data_packages_repo, resource_grants_repo, table_registry_repo, user_groups_repo
+
+    monkeypatch.setenv("AGNES_STACK_AUTO_MEMBERSHIP", "0")
+    carrier = user_groups_repo().get_by_name("Everyone")
+    ensure_everyone_membership("analyst1", added_by="test")
+    table_registry_repo().register(id="hinted_tbl", name="hinted_tbl", source_type="local", query_mode="local")
+    pkg_id = data_packages_repo().create(
+        name="Hinted", slug="hinted", description=None, icon=None, color=None, created_by="admin1"
+    )
+    data_packages_repo().add_table(pkg_id, "hinted_tbl", added_by="test")
+    resource_grants_repo().create(
+        group_id=carrier["id"],
+        resource_type="data_package",
+        resource_id=pkg_id,
+        assigned_by="admin@test.com",
+        scope="everyone",
+        requirement="available",
+    )
+
+    r = seeded_app_both["client"].get(
+        "/api/me/effective-access",
+        params={"table": "hinted_tbl"},
+        headers={"Authorization": f"Bearer {seeded_app_both['analyst_token']}"},
+    )
+
+    assert r.status_code == 200, r.text
+    assert r.json()["table_stack_hint"] == {
+        "table_id": "hinted_tbl",
+        "available_in": [{"id": pkg_id, "name": "Hinted"}],
+    }

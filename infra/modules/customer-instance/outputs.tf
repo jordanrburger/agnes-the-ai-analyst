@@ -34,7 +34,7 @@ output "artifacts_bucket_name" {
 }
 
 output "artifacts_host" {
-  description = "The artifacts_host input (the prod VM's reader host), echoed back. Point DNS for it at the prod VM the same way `domain` already is (this module manages no DNS records)."
+  description = "The module-wide artifacts_host input, echoed back as given: it may be empty, or overridden by prod_instance.artifacts_host. The host each VM actually serves, derived ones included, is in `artifacts_hosts`."
   value       = var.artifacts_host
 }
 

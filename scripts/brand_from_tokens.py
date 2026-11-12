@@ -15,10 +15,7 @@ Key responsibilities:
   verbatim under ``extensions.agnes.tokens``.
 - Do the same for the two ``:root[data-theme="dark"]`` blocks (a small
   resource-kind-colour block and the shared dark palette) to build
-  ``theme.colorsDark`` — partially: a registry colour whose dark source does
-  not resolve to a clean hex (or is not redeclared at all, so the cascade
-  would inherit the light value anyway) is simply left out, which
-  ``colorSetPartial`` in brand.schema.json allows by design.
+  ``theme.colorsDark``.
 - Pull ``theme.typography``, ``theme.shadows`` (light-mode) straight out of
   the paper block's own declarations, and ``theme.typography.fontMono`` from
   the theme-independent base block (declared once, no per-theme override).
@@ -182,33 +179,16 @@ def _resolve_self_aliases(declarations: dict[str, str]) -> dict[str, str]:
     return resolved
 
 
-def dark_hex_tokens(css_text: str) -> dict[str, str]:
-    """``{--ds-token: #rrggbb}`` for every dark-block token that resolves,
-    directly or through one ``var()`` alias, to a plain hex colour."""
-    resolved_decls = _resolve_self_aliases(dark_declarations(css_text))
-    resolved = ((name, _normalized_hex(value)) for name, value in resolved_decls.items())
-    return {name: hex_value for name, hex_value in resolved if hex_value is not None}
-
-
 def build_colors_dark(css_text: str) -> dict[str, str]:
-    """Registry colours whose dark-mode source cleanly resolves to hex,
-    projected as "R G B" triplets. A registry colour whose dark source is
-    not redeclared, or resolves to something other than a plain hex (e.g.
-    ``accent``'s dark source is an rgba tint), is left out entirely rather
-    than guessed at — ``colorSetPartial`` in brand.schema.json allows the
-    omission by design, and the SPA falls back to the light value through
-    the CSS cascade for anything colorsDark does not carry. A literal-hex
-    registry source (``destructiveForeground``) is scheme-independent by
-    definition, so it is skipped here too: it is already in `colors` and an
-    identical override in `colorsDark` would just be redundant.
-    """
-    tokens = dark_hex_tokens(css_text)
+    declarations = _resolve_self_aliases(dark_declarations(css_text))
+    background = _normalized_hex(declarations.get("--ds-bg", ""))
     colors: dict[str, str] = {}
     for registry_name, source in PAPER_TO_REGISTRY.items():
-        if source.startswith("#"):
+        if source.startswith("#") or source not in declarations:
             continue
-        if source in tokens:
-            colors[registry_name] = hex_to_rgb_triplet(tokens[source])
+        hex_value = _resolved_hex(declarations[source], background)
+        if hex_value is not None:
+            colors[registry_name] = hex_to_rgb_triplet(hex_value)
     return colors
 
 

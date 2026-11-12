@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 from typing import Any
 
 from app.chat.artifact_chat import is_artifact_bound
@@ -276,15 +277,14 @@ def render_grounded(grounded: GroundedSelection, question: str) -> str:
     of = artifact_phrase(grounded.artifact_ref)
     if not grounded.verified:
         verdict = (
-            f"{BLOCK_LEAD} — unverified: this is what the reader saw on screen; it was not "
-            f"found in version {grounded.version} of {of} (it may be rendered or dynamic "
-            "text). Treat it as the reader's report of the screen."
+            f"{BLOCK_LEAD} — unverified: not in version {grounded.version}'s stored text of {of} "
+            "(may be rendered or dynamic). Treat it as the reader's report of the screen."
         )
     elif grounded.occurrences == 1:
-        verdict = f"{BLOCK_LEAD} — verified: this passage occurs in version {grounded.version} of {of}."
+        verdict = f"{BLOCK_LEAD} — verified: occurs in version {grounded.version} of {of}."
     else:
         verdict = (
-            f"{BLOCK_LEAD} — verified: this passage occurs {grounded.occurrences} times in version "
+            f"{BLOCK_LEAD} — verified: occurs {grounded.occurrences} times in version "
             f"{grounded.version} of {of}; the context did not single one out."
         )
     sel = grounded.selection
@@ -337,6 +337,31 @@ def split_grounded(text: str) -> tuple[str, str] | None:
     return payload["quote"], question
 
 
+_VERDICT_TARGET = re.compile(
+    r"(?<!un)verified: (?:this passage |its text )?occurs (?:\d+ times )?in version (\d+) of the artifact"
+    r"(?: ([A-Za-z0-9_-]{1,64})(?=[.;]))?"
+)
+
+
+def grounded_target_of(text: Any) -> tuple[str | None, int] | None:
+    from app.chat.artifact_attachments import split_attached
+
+    if not isinstance(text, str):
+        return None
+    attached = split_attached(text)
+    if attached is not None:
+        text = attached[1]
+    if not text.startswith(BLOCK_LEAD):
+        return None
+    first = text.split("\n", 1)[0]
+    if "unverified" in first:
+        return None
+    match = _VERDICT_TARGET.search(first)
+    if match is None:
+        return None
+    return match.group(2), int(match.group(1))
+
+
 def question_of(text: str) -> str:
     """The reader's own words in a persisted user text — the question
     behind a grounded block, or behind an attached-artifacts block
@@ -344,11 +369,15 @@ def question_of(text: str) -> str:
     on a companion turn), or the text itself. What the session title is
     derived from: a title cut from the block read "Selection from the
     document — verified: …" on every companion."""
+    from app.chat import day_context
     from app.chat.artifact_attachments import split_attached
 
     attached = split_attached(text)
     if attached is not None:
         text = attached[1]
+    about = day_context.split(text)
+    if about is not None:
+        text = about[1]
     parsed = split_grounded(text)
     return parsed[1] if parsed is not None else text
 
@@ -375,12 +404,12 @@ def _docked_target(user: Any, ref: str, version: int) -> SelectionTarget:
     (``artifact_not_found`` — the non-leak, whether it exists or not), the
     instance switch on, the version live. Not the artifact's own
     ``chat_enabled`` (PM decision 2 on #2983)."""
-    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
+    from app.artifacts.access import at_least, resolve_agent_artifact, sandbox_read_level
     from app.instance_config import artifact_chat_enabled
     from src.repositories import artifacts_repo
 
     pub = resolve_agent_artifact(ref)
-    level = agent_read_level(user, pub, ref) if pub else None
+    level = sandbox_read_level(user, pub, ref) if pub else None
     if pub is None or level is None or not at_least(level, "read"):
         raise SelectionRefused("artifact_not_found")
     if not artifact_chat_enabled():

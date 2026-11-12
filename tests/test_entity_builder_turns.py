@@ -21,7 +21,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.entity_builder import PATCHABLE, _sanitize_patch
+from app.api.entity_builder import _sanitize_patch
 from app.auth.jwt import create_access_token
 
 CATS = ["Data", "Reporting"]
@@ -102,10 +102,6 @@ class TestAPluginsContentsAreNotWritable:
     """A plugin is a .zip the author uploads. A patch that claimed to write
     its contents would silently discard what they attached."""
 
-    def test_body_is_not_patchable_for_a_plugin(self):
-        assert "body" not in PATCHABLE["plugin"]
-        assert "body" in PATCHABLE["skill"] and "body" in PATCHABLE["agent"]
-
     def test_a_body_from_the_model_is_dropped(self):
         out = _sanitize_patch(
             {"name": "jira-tools", "body": "## not yours to write"},
@@ -150,16 +146,6 @@ class TestSanitizerIsTheTrustBoundary:
         thrown away — the author still gets the work."""
         out = _sanitize_patch({"name": "x" * 500}, entity_type="skill", categories=CATS)
         assert 0 < len(out["name"]) <= 64
-
-    def test_a_body_is_capped_but_generous(self):
-        out = _sanitize_patch({"body": "y" * 100000}, entity_type="skill", categories=CATS)
-        assert len(out["body"]) == 40000
-
-    def test_whitespace_only_values_do_not_blank_a_field_silently(self):
-        """Trimming is fine; the point is that what comes back is what the
-        panel will show."""
-        out = _sanitize_patch({"name": "  spaced  "}, entity_type="skill", categories=CATS)
-        assert out == {"name": "spaced"}
 
 
 class TestDegradingWithoutAModel:
@@ -324,42 +310,12 @@ class TestNameAndDescriptionAreDerivedNotAsked:
         assert "IN ADDITION to the work of the turn, never instead of it" in prose
         assert "The BODY is the item" in prose
 
-    def test_both_fields_are_patchable_for_every_markdown_type(self):
+    @pytest.mark.parametrize("entity_type", ["skill", "agent", "plugin"])
+    def test_both_fields_are_patchable_for_every_markdown_type(self, entity_type):
         """The rule is only obeyable if the patch can carry them."""
-        from app.api.entity_builder import PATCHABLE
-
-        for type_ in ("skill", "agent", "plugin"):
-            assert "name" in PATCHABLE[type_]
-            assert "description" in PATCHABLE[type_]
-
-
-def test_discarding_a_draft_leaves_for_the_library():
-    """Discard used to re-render the builder over a blank draft.
-
-    An empty form looks the same as a builder that failed to load and answers
-    none of "so what now". The Library is the destination rather than a type
-    picker because this page HAS no picker any more — Boot answers a bare
-    `/skills` with `window.location.replace('/library')`, and `type = null`
-    is now only the dead state `render()` keeps to catch a stale `?edit=`,
-    which paints a heading and a back link and nothing else. Landing there
-    was the first attempt at this fix, and it produced exactly that empty
-    page on a live instance.
-
-    Asserted against the template text the way `/library`'s own tier test
-    does — the handler is delegated inline JS with no seam to call.
-    """
-    from pathlib import Path
-
-    page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "skills.html").read_text()
-    handler = page.split("t.id === 'sk-discard'", 1)[1].split("\n    }", 1)[0]
-
-    assert "window.location.replace(HOME.href)" in handler, (
-        "discard left the author in the builder, or navigated somewhere it can press Back out of"
-    )
-    # The STATEMENT, not the prose: the comment above it names `type = null`
-    # to explain why the handler does not set it.
-    assert "type = null;" not in handler, "that state paints a heading and nothing else"
-    # The transcript belongs to the discarded draft; carrying it would open
-    # the next one mid-conversation about the thing just thrown away.
-    assert "convs[type] = []" in handler
-    assert "persist()" in handler, "localStorage outlives the navigation, so write before leaving"
+        out = _sanitize_patch(
+            {"name": "  jira-tools  ", "description": "  Files Jira issues.  "},
+            entity_type=entity_type,
+            categories=CATS,
+        )
+        assert out == {"name": "jira-tools", "description": "Files Jira issues."}

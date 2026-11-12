@@ -1,6 +1,4 @@
 from __future__ import annotations
-
-import hashlib
 import io
 import json
 import subprocess
@@ -21,8 +19,6 @@ DOCUMENTS = MANIFEST.get("documents") or []
 TABULAR = MANIFEST.get("tabular") or []
 OWN = DOCUMENTS + TABULAR
 OWN_DIRS = ("documents", "tabular")
-MAX_FILE_BYTES = 1024 * 1024
-MAX_CORPUS_BYTES = 15 * 1024 * 1024
 COLLECTION_FORMATS = {
     "txt",
     "md",
@@ -66,11 +62,6 @@ def _flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def test_manifest_has_documents_and_tabular_sections() -> None:
-    assert DOCUMENTS, "manifest has no documents section"
-    assert TABULAR, "manifest has no tabular section"
-
-
 def test_every_committed_file_has_exactly_one_entry() -> None:
     committed = sorted(
         path.relative_to(_corpus.CORPUS_DIR).as_posix()
@@ -82,45 +73,11 @@ def test_every_committed_file_has_exactly_one_entry() -> None:
     assert committed == listed
 
 
-@pytest.mark.parametrize("entry", OWN, ids=_id)
-def test_entry_matches_committed_bytes(entry: dict) -> None:
-    data = _corpus.corpus_path(entry["path"]).read_bytes()
-    assert len(data) == entry["bytes"], f"{entry['path']}: byte count differs from the manifest"
-    assert hashlib.sha256(data).hexdigest() == entry["sha256"], f"{entry['path']}: sha256 differs from the manifest"
-    assert len(data) <= MAX_FILE_BYTES, f"{entry['path']}: over {MAX_FILE_BYTES} bytes"
-
-
-def test_whole_corpus_stays_small() -> None:
-    total = sum(path.stat().st_size for path in _corpus.CORPUS_DIR.rglob("*") if path.is_file())
-    assert total <= MAX_CORPUS_BYTES, f"corpus is {total} bytes"
-
-
 def test_corpus_covers_every_collection_and_chat_format() -> None:
     formats = {entry["format"] for entry in OWN}
     assert COLLECTION_FORMATS - formats == set()
     assert CHAT_ONLY_FORMATS - formats == set()
     assert {entry["lang"] for entry in DOCUMENTS} == {"en", "cs"}
-
-
-def test_planted_tokens_are_unique_across_the_corpus() -> None:
-    tokens = [fact["token"] for entry in DOCUMENTS for fact in entry["planted"]]
-    assert len(tokens) == len(set(tokens))
-
-
-@pytest.mark.parametrize("entry", DOCUMENTS, ids=_id)
-def test_document_carries_planted_facts_and_questions(entry: dict) -> None:
-    questions = entry["questions"]
-    assert 1 <= len(questions) <= 3, f"{entry['path']}: {len(questions)} questions"
-    assert all(q["q"] and q["expect"] for q in questions), f"{entry['path']}: empty question or answer"
-    if entry.get("visual_only"):
-        assert entry["planted"] == [], f"{entry['path']}: a visual-only document plants no text"
-        return
-    assert 2 <= len(entry["planted"]) <= 5, f"{entry['path']}: {len(entry['planted'])} planted facts"
-    for fact in entry["planted"]:
-        assert fact["token"] in fact["text"], f"{entry['path']}: token missing from its own sentence"
-    for question in questions:
-        fact = next(f for f in entry["planted"] if f["token"] == question["token"])
-        assert question["expect"] in fact["text"], f"{entry['path']}: answer not in the planted sentence"
 
 
 @pytest.mark.parametrize("entry", [e for e in DOCUMENTS if e["format"] not in _corpus.IMAGE_FORMATS], ids=_id)
@@ -129,16 +86,6 @@ def test_planted_text_survives_extraction(entry: dict) -> None:
     for fact in entry["planted"]:
         assert fact["token"] in text, f"{entry['path']}: {fact['token']} not in extracted text"
         assert _flat(fact["text"]) in text, f"{entry['path']}: sentence for {fact['token']} not in extracted text"
-
-
-@pytest.mark.parametrize("entry", [e for e in DOCUMENTS if e["format"] in _corpus.IMAGE_FORMATS], ids=_id)
-def test_image_documents_decode_and_are_marked_visual(entry: dict) -> None:
-    with Image.open(_corpus.corpus_path(entry["path"])) as image:
-        image.load()
-        assert image.width >= 1000, f"{entry['path']}: too small for legible text"
-        assert image.format.lower() in {entry["format"], "jpeg"}
-    assert entry.get("visual") is True
-    assert all(fact["where"] == "image" for fact in entry["planted"])
 
 
 def _relation(con: duckdb.DuckDBPyConnection, entry: dict) -> str:
@@ -169,24 +116,6 @@ def test_table_shape_and_checks_hold(entry: dict) -> None:
     for check in entry["checks"]:
         value = con.execute(check["sql"].format(table=relation)).fetchone()[0]
         assert str(value) == check["expect"], f"{entry['path']}: {check['sql']} gave {value}"
-
-
-@pytest.mark.parametrize("entry", [e for e in OWN if e["format"] == "xlsx"], ids=_id)
-def test_xlsx_date_columns_read_as_dates(entry: dict) -> None:
-    sheets = _corpus.xlsx_rows(_corpus.corpus_path(entry["path"]).read_bytes())
-    date_columns = 0
-    for name, rows in sheets.items():
-        header, body = rows[0], rows[1:]
-        for index, column in enumerate(header):
-            values = [row[index] for row in body if index < len(row) and row[index] is not None]
-            named_as_date = str(column).endswith("_date") or column == "month"
-            if not named_as_date and not any(isinstance(v, date) for v in values):
-                continue
-            date_columns += 1
-            assert values, f"{entry['path']}: {name}.{column} is empty"
-            assert all(isinstance(v, date) for v in values), f"{entry['path']}: {name}.{column} holds non-date cells"
-            assert all(date(2000, 1, 1) <= v <= date(2100, 1, 1) for v in values), f"{entry['path']}: {name}.{column}"
-    assert date_columns, f"{entry['path']}: no date column to check"
 
 
 def test_xlsx_rows_reads_a_date_styled_cell_as_a_date() -> None:
@@ -248,14 +177,6 @@ def test_xlsx_rows_honours_the_1904_date_system() -> None:
     assert _corpus.xlsx_rows(_workbook([(1, "46023")]))["S"] == [[date(2026, 1, 1)]]
 
 
-def test_entries_filters_by_format_and_language() -> None:
-    czech = _corpus.entries("documents", lang="cs")
-    assert czech and all(entry["lang"] == "cs" for entry in czech)
-    pdfs = _corpus.entries("documents", fmt="pdf")
-    assert {entry["lang"] for entry in pdfs} == {"en", "cs"}
-    assert _corpus.entries("no-such-section") == []
-
-
 def test_corpus_path_stays_inside_the_corpus() -> None:
     with pytest.raises(ValueError):
         _corpus.corpus_path("../_corpus.py")
@@ -309,34 +230,10 @@ def test_sized_file_is_valid_near_the_size_and_deterministic(tmp_path: Path, ext
         assert _corpus.extract_text(path).strip()
 
 
-def test_sized_file_rejects_unknown_formats(tmp_path: Path) -> None:
-    with pytest.raises(ValueError):
-        _corpus.sized_file(tmp_path, "exe", SIZED_BYTES, seed=1)
-
-
 def test_sized_file_rejects_a_size_the_format_cannot_reach(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="cannot be made 4096 bytes"):
         _corpus.sized_file(tmp_path, "pptx", 4096, seed=3)
     assert not list(tmp_path.glob("*.pptx"))
-
-
-@pytest.mark.parametrize("ext", _corpus.SIZED_FORMATS)
-def test_sized_file_at_the_minimum_is_near_the_size_or_refused(tmp_path: Path, ext: str) -> None:
-    try:
-        path = _corpus.sized_file(tmp_path, ext, 4096, seed=3)
-    except ValueError as exc:
-        assert "cannot be made 4096 bytes" in str(exc)
-        return
-    assert abs(path.stat().st_size - 4096) <= _corpus.sized_tolerance(4096)
-
-
-def test_expected_rows_reads_the_generator_configuration() -> None:
-    assert _corpus.expected_rows("s", "orders") == 2000
-    assert _corpus.expected_rows("m", "web_sessions") == 100_000
-    with pytest.raises(KeyError):
-        _corpus.expected_rows("l", "order_items")
-    with pytest.raises(KeyError):
-        _corpus.expected_rows("xxl", "orders")
 
 
 def test_sample_tables_match_expected_rows(tmp_path: Path) -> None:

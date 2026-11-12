@@ -8,6 +8,8 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 
+from cli.profile import profile_name_from_server
+
 # Strict allowlists for values interpolated into the generated install.sh.
 # The endpoint is unauthenticated and users `curl | bash` it, so any shell
 # metacharacter leaking through the Host header or AGNES_VERSION env var
@@ -30,6 +32,10 @@ _SAFE_URL_RE = re.compile(r"^https?://[A-Za-z0-9._\-\[\]:]+(:\d+)?(/[A-Za-z0-9._
 _SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9._+\-]+\Z")
 
 router = APIRouter(tags=["cli"])
+
+
+class _WheelResponse(FileResponse):
+    chunk_size = 1024 * 1024
 
 
 def _dist_dir() -> Path:
@@ -78,7 +84,7 @@ async def cli_download():
                 "or run the official docker image (which builds on image-build)."
             ),
         )
-    return FileResponse(
+    return _WheelResponse(
         path=str(wheel),
         filename=wheel.name,
         media_type="application/octet-stream",
@@ -97,7 +103,7 @@ async def cli_wheel_versioned(wheel_name: str):
     wheel = _find_wheel()
     if not wheel or wheel.name != wheel_name:
         raise HTTPException(status_code=404, detail="Wheel not found")
-    return FileResponse(
+    return _WheelResponse(
         path=str(wheel),
         filename=wheel.name,
         media_type="application/octet-stream",
@@ -117,6 +123,7 @@ async def cli_install_script(request: Request):
     # shlex.quote hardens against anything that slipped past the regex
     server_q = shlex.quote(base_url)
     version_q = shlex.quote(version)
+    profile_name = profile_name_from_server(base_url) or "<name>"
     script = f"""#!/usr/bin/env bash
 # Agnes CLI installer — server: {base_url}
 set -euo pipefail
@@ -155,7 +162,20 @@ if [ -z "$WHEEL" ]; then
 fi
 
 # 2. Install via pip (prefer uv tool install if available)
+case "$(uname -sm)" in
+    "Darwin x86_64")
+        export UV_NO_BUILD_PACKAGE=cryptography
+        export PIP_ONLY_BINARY=cryptography
+        ;;
+esac
 if command -v uv >/dev/null 2>&1; then
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            export UV_TOOL_DIR="$USERPROFILE\\.agnes\\uv\\tools"
+            export UV_TOOL_BIN_DIR="$USERPROFILE\\.local\\bin"
+            export UV_PYTHON_INSTALL_DIR="$USERPROFILE\\.agnes\\uv\\python"
+            ;;
+    esac
     uv tool install --force "$WHEEL"
 else
     python3 -m pip install --user --force-reinstall "$WHEEL"
@@ -167,28 +187,125 @@ fi
 #    them. Done in shell so it never depends on `agnes` being on PATH yet.
 mkdir -p "$CFG_DIR"
 CFG="$CFG_DIR/config.yaml"
+PROFILE_HINT="  curl -fsSL $SERVER/cli/install.sh | AGNES_PROFILE={profile_name} bash
+  agnes --profile {profile_name} auth whoami   (or export AGNES_PROFILE={profile_name}; AGNES_CONFIG_DIR=<dir> for a separate config root)"
+
+classify_config() {{
+    "$1" - "$2" "$SERVER" <<'PYEOF'
+import sys
+sys.path[:] = [p for p in sys.path if p not in ("", ".")]
+try:
+    import yaml
+except ImportError:
+    sys.exit(3)
+from urllib.parse import urlsplit
+
+
+def verdict():
+    try:
+        with open(sys.argv[1], encoding="utf-8") as handle:
+            source = handle.read()
+        node = yaml.compose(source, Loader=yaml.SafeLoader)
+        data = yaml.safe_load(source)
+    except Exception:
+        return "UNKNOWN"
+    if any(is_marker(line) for line in source.splitlines()):
+        return "UNKNOWN"
+    if node is None:
+        return "ABSENT"
+    if not isinstance(node, yaml.MappingNode) or node.flow_style or not isinstance(data, dict):
+        return "UNKNOWN"
+    keys = [k.value for k, _ in node.value if isinstance(k, yaml.ScalarNode)]
+    if keys.count("server") > 1:
+        return "UNKNOWN"
+    if "server" not in data:
+        return "ABSENT"
+    current = data["server"]
+    if not isinstance(current, str) or not current.strip() or len(current.strip().splitlines()) != 1:
+        return "UNKNOWN"
+    if identity(current) == identity(sys.argv[2]):
+        return "SAME"
+    return "DIFFERENT " + current.strip()
+
+
+def is_marker(line):
+    return line.rstrip() in ("---", "...") or line.startswith(("--- ", "---\t", "... ", "...\t", "%"))
+
+
+def identity(url):
+    parts = urlsplit(url.strip())
+    return (parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), parts.query)
+
+
+print(verdict())
+PYEOF
+}}
+
 if [ -f "$CFG" ]; then
-    CFG_TMP=$(mktemp "$CFG_DIR/config.yaml.XXXXXX")
-    # grep -v exits 0 (kept non-server lines) or 1 (config was server-only —
-    # an empty tmp is correct). ANY exit > 1 is a real read error: abort rather
-    # than clobber config.yaml down to a single server: line (which would wipe
-    # workspace_root and every other key). `rc=$?` in an || list is exempt from
-    # `set -e`, so grep's benign rc=1 does not kill the script.
-    grep -v '^server:' "$CFG" > "$CFG_TMP" 2>/dev/null && rc=0 || rc=$?
-    if [ "$rc" -gt 1 ]; then
-        echo "error: could not read existing config $CFG (grep exit $rc); leaving it untouched" >&2
-        rm -f "$CFG_TMP"
-        exit 1
+    CFG_STATE=UNKNOWN
+    CFG_PY=""
+    UV_PY=""
+    if command -v uv >/dev/null 2>&1; then
+        UV_TOOL_DIR=$(uv tool dir 2>/dev/null || true)
+        if [ -n "$UV_TOOL_DIR" ]; then
+            UV_PY="$UV_TOOL_DIR/agnes-the-ai-analyst/bin/python"
+        fi
     fi
-    printf 'server: %s\\n' "$SERVER" >> "$CFG_TMP"
-    mv "$CFG_TMP" "$CFG"
+    for PY in "$UV_PY" python3; do
+        if [ -z "$PY" ] || ! command -v "$PY" >/dev/null 2>&1; then
+            continue
+        fi
+        if CFG_STATE=$(classify_config "$PY" "$CFG" 2>/dev/null); then
+            CFG_PY="$PY"
+            break
+        fi
+        CFG_STATE=UNKNOWN
+    done
+    case "$CFG_STATE" in
+        "DIFFERENT "*)
+            EXISTING="${{CFG_STATE#DIFFERENT }}"
+            echo "Installed."
+            echo "This CLI${{PROFILE:+ profile '$PROFILE'}} already points at $EXISTING; left it unchanged."
+            echo "To use $SERVER as well, install it into a second profile:"
+            echo "$PROFILE_HINT"
+            exit 0
+            ;;
+        SAME)
+            ;;
+        ABSENT)
+            CFG_TMP=$(mktemp "$CFG_DIR/config.yaml.XXXXXX")
+            if ! cat "$CFG" > "$CFG_TMP" 2>/dev/null; then
+                echo "error: could not read existing config $CFG; leaving it untouched" >&2
+                rm -f "$CFG_TMP"
+                exit 1
+            fi
+            if [ -s "$CFG_TMP" ] && [ -n "$(tail -c 1 "$CFG_TMP")" ]; then
+                printf '\\n' >> "$CFG_TMP"
+            fi
+            printf 'server: %s\\n' "$SERVER" >> "$CFG_TMP"
+            if [ "$(classify_config "$CFG_PY" "$CFG_TMP" 2>/dev/null)" != "SAME" ]; then
+                rm -f "$CFG_TMP"
+                echo "error: adding the server to $CFG would not leave a readable CLI config; left it untouched." >&2
+                echo "Add 'server: $SERVER' to it by hand, or install $SERVER into a second profile:" >&2
+                echo "$PROFILE_HINT" >&2
+                exit 1
+            fi
+            mv "$CFG_TMP" "$CFG"
+            ;;
+        *)
+            echo "error: could not read $CFG as a CLI config; left it untouched." >&2
+            echo "Fix or remove that file and run this installer again, or install $SERVER into a second profile:" >&2
+            echo "$PROFILE_HINT" >&2
+            exit 1
+            ;;
+    esac
 else
     printf 'server: %s\\n' "$SERVER" > "$CFG"
 fi
 
 echo "Installed."
 echo "Next steps:"
-echo "  1. Sign in to $SERVER and create a personal access token at $SERVER/me/profile"
+echo "  1. Sign in to $SERVER and create a personal access token at $SERVER/settings/api"
 echo "  2. Export it:   export AGNES_TOKEN=<your-token>"
 echo "  3. Verify:      agnes ${{PROFILE_FLAG}}auth whoami"
 """

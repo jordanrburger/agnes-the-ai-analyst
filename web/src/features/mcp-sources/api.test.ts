@@ -183,6 +183,7 @@ describe('oauthDiscoveryDetail', () => {
       tokenEndpoint: 'https://as/token',
       issuer: 'https://as',
       redirectUri: 'https://agnes/cb',
+      scopes: '',
     })
   })
 

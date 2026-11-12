@@ -1,0 +1,18 @@
+{
+  "path": "/catalog/p/{slug}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "sheet": true,
+    "title": "Data package",
+    "chrome": "app",
+    "admin": false,
+    "entity": "data_package_by_slug",
+    "detail_back": "data_package"
+  },
+  "gate": {
+    "seed": "catalog-package"
+  }
+}

@@ -9,20 +9,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _make_repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("DATABASE_URL", str(pg_engine.url))
+def _make_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -33,16 +24,16 @@ def _make_repo(pg_engine, monkeypatch):
     return AgentPromptBindingsPgRepository(db_pg.get_engine())
 
 
-def test_unbound_agent_reports_editor_mode(pg_engine, monkeypatch):
-    repo = _make_repo(pg_engine, monkeypatch)
+def test_unbound_agent_reports_editor_mode(pg_engine_at_head, monkeypatch):
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
     meta = repo.get("agent-1")
     assert meta["source_mode"] == "editor"
     assert meta["git_path"] is None
     assert meta["base_sha"] is None
 
 
-def test_bind_then_get_round_trips(pg_engine, monkeypatch):
-    repo = _make_repo(pg_engine, monkeypatch)
+def test_bind_then_get_round_trips(pg_engine_at_head, monkeypatch):
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
     repo.bind("agent-1", git_path="agents/revenue.md", base_sha="abc123", updated_by="admin@example.com")
     meta = repo.get("agent-1")
     assert meta["source_mode"] == "git"
@@ -51,16 +42,16 @@ def test_bind_then_get_round_trips(pg_engine, monkeypatch):
     assert meta["updated_by"] == "admin@example.com"
 
 
-def test_rebind_replaces_path_and_sha(pg_engine, monkeypatch):
-    repo = _make_repo(pg_engine, monkeypatch)
+def test_rebind_replaces_path_and_sha(pg_engine_at_head, monkeypatch):
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
     repo.bind("agent-1", git_path="agents/a.md", base_sha="aaa", updated_by="admin@example.com")
     repo.bind("agent-1", git_path="agents/b.md", base_sha="bbb", updated_by="admin@example.com")
     meta = repo.get("agent-1")
     assert (meta["git_path"], meta["base_sha"]) == ("agents/b.md", "bbb")
 
 
-def test_unbind_returns_to_editor_mode(pg_engine, monkeypatch):
-    repo = _make_repo(pg_engine, monkeypatch)
+def test_unbind_returns_to_editor_mode(pg_engine_at_head, monkeypatch):
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
     repo.bind("agent-1", git_path="agents/a.md", base_sha="aaa", updated_by="admin@example.com")
     repo.unbind("agent-1", updated_by="admin@example.com")
     meta = repo.get("agent-1")
@@ -68,14 +59,14 @@ def test_unbind_returns_to_editor_mode(pg_engine, monkeypatch):
     assert meta["git_path"] is None
 
 
-def test_unbind_is_idempotent_on_unbound_agent(pg_engine, monkeypatch):
-    repo = _make_repo(pg_engine, monkeypatch)
+def test_unbind_is_idempotent_on_unbound_agent(pg_engine_at_head, monkeypatch):
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
     repo.unbind("never-bound", updated_by="admin@example.com")
     assert repo.get("never-bound")["source_mode"] == "editor"
 
 
-def test_list_bound_returns_only_git_mode_rows(pg_engine, monkeypatch):
-    repo = _make_repo(pg_engine, monkeypatch)
+def test_list_bound_returns_only_git_mode_rows(pg_engine_at_head, monkeypatch):
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
     repo.bind("agent-1", git_path="agents/a.md", base_sha="aaa", updated_by="admin@example.com")
     repo.bind("agent-2", git_path="agents/b.md", base_sha="bbb", updated_by="admin@example.com")
     repo.unbind("agent-2", updated_by="admin@example.com")
@@ -84,12 +75,12 @@ def test_list_bound_returns_only_git_mode_rows(pg_engine, monkeypatch):
     assert bound[0]["git_path"] == "agents/a.md"
 
 
-def test_list_bound_ignores_the_sibling_managed_prompts(pg_engine, monkeypatch):
+def test_list_bound_ignores_the_sibling_managed_prompts(pg_engine_at_head, monkeypatch):
     """``instance_templates`` is shared with claude_md / welcome /
     facts_extraction — a prefix query must not sweep them up."""
     import sqlalchemy as sa
 
-    repo = _make_repo(pg_engine, monkeypatch)
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
     import src.db_pg as db_pg
 
     with db_pg.get_engine().begin() as conn:
@@ -169,12 +160,12 @@ def test_get_reports_drift_when_the_bound_file_moved(seeded_app_both, monkeypatc
     assert c.get(url, headers=hdr).json()["drifted"] is True
 
 
-def test_delete_removes_the_row_entirely(pg_engine, monkeypatch):
+def test_delete_removes_the_row_entirely(pg_engine_at_head, monkeypatch):
     """``delete`` (agent gone) vs ``unbind`` (agent alive): the former must
     leave nothing behind, since the key has no FK to reap it."""
     import sqlalchemy as sa
 
-    repo = _make_repo(pg_engine, monkeypatch)
+    repo = _make_repo(pg_engine_at_head, monkeypatch)
     repo.bind("agent-1", git_path="agents/a.md", base_sha="aaa", updated_by="admin@example.com")
     repo.delete("agent-1")
 

@@ -1,0 +1,7 @@
+{
+  "path": "/me/memories",
+  "gate": {
+    "skip": "Redirects to /settings/memory; no page of its own. /settings/memory is gated directly.",
+    "redirectOnly": true
+  }
+}

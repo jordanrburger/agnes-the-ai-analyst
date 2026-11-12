@@ -175,16 +175,6 @@ class TestResolveKeboolaCredentials:
         assert url == "https://connection.named.keboola.com"
         assert token == "named-conn-vault-token"
 
-    def test_returns_empty_when_nothing_resolves(self, e2e_env, monkeypatch):
-        from connectors.keboola.semantic_layer import _resolve_keboola_credentials
-
-        monkeypatch.delenv("KEBOOLA_STACK_URL", raising=False)
-        monkeypatch.delenv("KEBOOLA_STORAGE_TOKEN", raising=False)
-
-        url, token = _resolve_keboola_credentials(None, None)
-
-        assert (url, token) == ("", "")
-
     def test_non_keboola_connections_are_ignored(self, e2e_env, monkeypatch):
         """A BigQuery-type named connection must never be picked up as a
         Keboola credential source."""

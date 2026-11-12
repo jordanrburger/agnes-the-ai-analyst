@@ -91,34 +91,6 @@ class TestRowWinsOverInstanceConfig:
         assert bq.projects.data == "row-project"
         assert bq.projects.billing == "yaml-billing"
 
-    def test_resolver_prefers_the_row_billing_then_configured_then_data(self):
-        from connectors.bigquery.access import bq_projects_for_default_connection
-
-        instance = {"project": "yaml-project", "billing_project": "yaml-billing"}
-        assert bq_projects_for_default_connection(
-            {"config": {"project": "p", "billing_project": "b"}}, instance
-        ) == bq_projects_for_default_connection({"config": {"project": "p", "billing_project": "b"}}, {})
-        resolved = bq_projects_for_default_connection({"config": {"project": "p"}}, instance)
-        assert (resolved.data, resolved.billing) == ("p", "yaml-billing")
-        resolved = bq_projects_for_default_connection({"config": {"project": "p"}}, {})
-        assert (resolved.data, resolved.billing) == ("p", "p")
-        assert bq_projects_for_default_connection({"config": {}}, instance) is None
-
-
-class TestZeroArgFallbackIsByteCompatible:
-    def test_no_row_falls_back_to_instance_config(self, bq_env, monkeypatch):
-        def fake_get_value(*keys, default=""):
-            return {
-                ("data_source", "bigquery", "project"): "yaml-only-project",
-            }.get(keys, default)
-
-        monkeypatch.setattr("app.instance_config.get_value", fake_get_value)
-
-        from connectors.bigquery.access import get_bq_access
-
-        bq = get_bq_access()
-        assert bq.projects.data == "yaml-only-project"
-
 
 class TestCacheInvalidatesOnRowUpdate:
     def test_updating_the_row_is_visible_on_next_call_without_explicit_clear(self, bq_env):

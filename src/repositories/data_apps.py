@@ -132,7 +132,7 @@ class DataAppsRepository:
         row = self.conn.execute(f"SELECT {self._SELECT} FROM data_apps WHERE id = ?", [app_id]).fetchone()
         return dict(zip(self._COLS, row)) if row else None
 
-    def get_by_slug(self, slug: str) -> dict[str, Any] | None:
+    def get_by_slug(self, slug: str, *, include_trashed: bool = False) -> dict[str, Any] | None:
         row = self.conn.execute(f"SELECT {self._SELECT} FROM data_apps WHERE slug = ?", [slug]).fetchone()
         return dict(zip(self._COLS, row)) if row else None
 
@@ -142,10 +142,20 @@ class DataAppsRepository:
         owner_user_id: str | None = None,
         state: str | None = None,
         include_drafts: bool = True,
+        ids: builtins.list[str] | None = None,
+        include_trashed: bool = False,
+        trashed_only: bool = False,
         limit: int = 1000,
     ) -> builtins.list[dict[str, Any]]:
+        if trashed_only:
+            return []
         clauses: list[str] = []
         params: list[Any] = []
+        if ids is not None:
+            if not ids:
+                return []
+            clauses.append(f"id IN ({', '.join('?' for _ in ids)})")
+            params.extend(ids)
         if owner_user_id is not None:
             clauses.append("owner_user_id = ?")
             params.append(owner_user_id)
@@ -217,6 +227,16 @@ class DataAppsRepository:
         self.conn.execute(f"UPDATE data_apps SET {sets}, updated_at = now() WHERE id = ?", [*fields.values(), app_id])
         return True
 
+    def transfer_owner(self, app_id: str, new_owner_id: str) -> int:
+        count = self.conn.execute(
+            "SELECT count(*) FROM data_apps WHERE id = ? OR parent_app_id = ?", [app_id, app_id]
+        ).fetchone()[0]
+        self.conn.execute(
+            "UPDATE data_apps SET owner_user_id = ?, updated_at = now() WHERE id = ? OR parent_app_id = ?",
+            [new_owner_id, app_id, app_id],
+        )
+        return int(count)
+
     def set_state(self, app_id: str, state: str, detail: str = "") -> None:
         self.conn.execute(
             "UPDATE data_apps SET state = ?, state_detail = ?, updated_at = now() WHERE id = ?", [state, detail, app_id]
@@ -257,7 +277,7 @@ class DataAppsRepository:
         slug: str,
         name: str,
         external_url: str,
-        source_ref: Optional[str],
+        source_ref: str | None,
         description: str = "",
         owner_user_id: str = "system",
         managed: bool = True,
@@ -327,6 +347,7 @@ class DataAppsRepository:
         *,
         source_ref_prefix: str | None = None,
         include_hidden: bool = False,
+        include_trashed: bool = False,
         limit: int = 1000,
     ) -> builtins.list[dict[str, Any]]:
         clauses = ["repo_mode = 'linked'"]
@@ -382,6 +403,16 @@ class DataAppsRepository:
         )
         return True
 
+    def set_size(self, slug: str, value: str | None) -> bool:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.size")
+
+    def set_usage_tracking(self, slug: str, enabled: bool) -> bool:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.usage_tracking")
+
     def set_data_identity(self, slug: str, value: str) -> bool:
         """``data_identity`` is a Postgres-only column (A3 ratchet — Alembic
         revision 0113, no DuckDB ladder step). Present on this side only so
@@ -392,6 +423,28 @@ class DataAppsRepository:
         from src.repository_errors import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("data_app.data_identity")
+
+    def list_for_service_account(self, account_id: str) -> builtins.list[dict[str, Any]]:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.data_identity")
+
+    def set_criticality(self, slug: str, value: int) -> bool:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.criticality")
+
+    def set_files_cache_ttl_s(self, slug: str, value: int) -> bool:
+        """``files_cache_ttl_s`` is a Postgres-only column (A3 ratchet —
+        Alembic revision 0336, no DuckDB ladder step). Present on this side
+        only so the method-parity contract holds; it always refuses, typed,
+        and the app-wide handler turns that into a clean 501 rather than a
+        500. Rows read from this backend lack the key and
+        ``src.data_apps.files.serving_headers`` reads that as ``0``
+        (no-cache)."""
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.files_cache_ttl_s")
 
     def set_data_package_ids(self, slug: str, ids: builtins.list[str]) -> bool:
         """``data_package_ids`` is a Postgres-only column (A3 ratchet —

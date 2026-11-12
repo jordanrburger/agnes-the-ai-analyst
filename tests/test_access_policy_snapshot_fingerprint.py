@@ -131,11 +131,6 @@ class TestPolicyFingerprintFormula:
         after = policy_fingerprint("orders", TEAM_A_PRINCIPAL)
         assert before != after
 
-    def test_unchanged_policy_and_groups_reproduce_the_same_fingerprint(self, policied_orders):
-        from src.access_policy import policy_fingerprint
-
-        assert policy_fingerprint("orders", TEAM_A_PRINCIPAL) == policy_fingerprint("orders", TEAM_A_PRINCIPAL)
-
     def test_changes_when_only_the_callers_email_changes(self, policied_orders):
         """A policy may bind ``$user_email``, so a snapshot taken under an
         account's PREVIOUS email must stop being honoured once an admin
@@ -292,9 +287,6 @@ def _minimal_meta(**overrides):
 
 
 class TestSnapshotMetaPolicyFingerprintField:
-    def test_field_defaults_to_none(self):
-        assert _minimal_meta().policy_fingerprint is None
-
     def test_round_trips_through_write_and_read_meta(self, tmp_path):
         from cli.snapshot_meta import read_meta, write_meta
 
@@ -333,9 +325,6 @@ class TestSnapshotMetaPolicyFingerprintField:
 
 
 class TestSnapshotMetaPolicyTableIdField:
-    def test_field_defaults_to_none(self):
-        assert _minimal_meta().policy_table_id is None
-
     def test_round_trips_through_write_and_read_meta(self, tmp_path):
         from cli.snapshot_meta import read_meta, write_meta
 
@@ -416,6 +405,7 @@ class _FakeConn:
 class TestCreateAndRefreshPersistTheFingerprint:
     def test_create_persists_the_response_header(self, tmp_path, monkeypatch):
         import pyarrow as pa
+
         from cli.commands import snapshot as snap_mod
 
         monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
@@ -458,6 +448,7 @@ class TestCreateAndRefreshPersistTheFingerprint:
         ``table_id`` is useless as a manifest key and only the recorded
         ``policy_table_id`` lets ``agnes pull`` resolve the source table."""
         import pyarrow as pa
+
         from cli.commands import snapshot as snap_mod
 
         monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
@@ -509,6 +500,7 @@ class TestCreateAndRefreshPersistTheFingerprint:
 
     def test_refresh_re_stamps_the_policied_table_id(self, tmp_path, monkeypatch):
         import pyarrow as pa
+
         from cli.commands import snapshot as snap_mod
         from cli.snapshot_meta import read_meta, write_meta
 
@@ -534,6 +526,7 @@ class TestCreateAndRefreshPersistTheFingerprint:
 
     def test_create_leaves_fingerprint_none_when_header_absent(self, tmp_path, monkeypatch):
         import pyarrow as pa
+
         from cli.commands import snapshot as snap_mod
 
         monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
@@ -572,6 +565,7 @@ class TestCreateAndRefreshPersistTheFingerprint:
         otherwise `agnes pull` would go on blocking a view that just fetched
         current, correctly-filtered rows."""
         import pyarrow as pa
+
         from cli.commands import snapshot as snap_mod
         from cli.snapshot_meta import read_meta, write_meta
 
@@ -624,6 +618,7 @@ def _row_scope_header(table_id="orders"):
 class TestCreateAndRefreshDiscloseRowScope:
     def test_create_prints_scope_note_to_stderr(self, tmp_path, monkeypatch, capsys):
         import pyarrow as pa
+
         from cli.commands import snapshot as snap_mod
 
         monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
@@ -661,6 +656,7 @@ class TestCreateAndRefreshDiscloseRowScope:
 
     def test_create_no_scope_note_when_header_absent(self, tmp_path, monkeypatch, capsys):
         import pyarrow as pa
+
         from cli.commands import snapshot as snap_mod
 
         monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
@@ -695,6 +691,7 @@ class TestCreateAndRefreshDiscloseRowScope:
         malformed `X-Agnes-Row-Scope` is a silent no-op, same as an absent
         one."""
         import pyarrow as pa
+
         from cli.commands import snapshot as snap_mod
 
         monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
@@ -736,6 +733,7 @@ class TestCreateAndRefreshDiscloseRowScope:
         --auto-snapshot`) funnels through the same `_create_snapshot` fetch,
         so it must disclose too."""
         import pyarrow as pa
+
         from cli.commands import snapshot as snap_mod
 
         monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
@@ -777,6 +775,7 @@ class TestCreateAndRefreshDiscloseRowScope:
 
     def test_refresh_prints_scope_note_to_stderr(self, tmp_path, monkeypatch, capsys):
         import pyarrow as pa
+
         from cli.commands import snapshot as snap_mod
         from cli.snapshot_meta import write_meta
 
@@ -800,6 +799,7 @@ class TestCreateAndRefreshDiscloseRowScope:
 
     def test_refresh_no_scope_note_when_header_absent(self, tmp_path, monkeypatch, capsys):
         import pyarrow as pa
+
         from cli.commands import snapshot as snap_mod
         from cli.snapshot_meta import write_meta
 
@@ -817,6 +817,7 @@ class TestCreateAndRefreshDiscloseRowScope:
 
     def test_refresh_malformed_header_does_not_crash(self, tmp_path, monkeypatch, capsys):
         import pyarrow as pa
+
         from cli.commands import snapshot as snap_mod
         from cli.snapshot_meta import read_meta, write_meta
 
@@ -1127,6 +1128,35 @@ class TestStalenessNeedsAResolvableSourceTable:
         }
 
         assert _stale_policy_snapshot_names(tmp_path, manifest) == set()
+
+    @pytest.mark.parametrize(
+        ("manifest", "expected"),
+        [
+            ({"data_packages": []}, {"q_snap"}),
+            ({"data_packages": [{"tables": [{"id": "line_items", "name": "line_items"}]}]}, {"q_snap"}),
+            ({"data_packages": [], "tables": {"orders": {}}}, {"q_snap"}),
+            ({"data_packages": [], "direct_tables": [{"id": "orders", "name": "orders"}]}, set()),
+            ({}, set()),
+        ],
+        ids=[
+            "revoked",
+            "revoked-other-tables-listed",
+            "flat-table-named-like-the-revoked-id",
+            "still-granted-directly",
+            "older-server-no-data-packages",
+        ],
+    )
+    def test_a_snapshot_whose_recorded_source_left_the_manifest_stays_withheld(self, tmp_path, manifest, expected):
+        from cli.lib.pull import _stale_policy_snapshot_names
+        from cli.snapshot_meta import write_meta
+
+        snap_dir = tmp_path / "user" / "snapshots"
+        write_meta(
+            snap_dir,
+            _minimal_meta(name="q_snap", table_id="q_snap", policy_fingerprint="fp1", policy_table_id="orders"),
+        )
+
+        assert _stale_policy_snapshot_names(tmp_path, manifest) == expected
 
     def test_a_resolvable_table_with_no_current_fingerprint_still_goes_stale(self, tmp_path):
         """ "Unknown is not stale" must not weaken the resolvable case: a

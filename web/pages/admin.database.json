@@ -1,0 +1,13 @@
+{
+  "path": "/admin/database",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Database backend",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
+}

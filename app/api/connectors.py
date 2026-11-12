@@ -16,6 +16,7 @@ SHA → cache miss → re-scan on next request.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Optional
 
@@ -130,7 +131,7 @@ async def get_manifest(
     handle the empty case gracefully (the install prompt simply omits
     the tile section).
     """
-    entries = load_manifest()
+    entries = await asyncio.to_thread(load_manifest)
     source = "iwt" if is_configured() else "bundled"
     return ConnectorsManifestResponse(
         connectors=[_entry_to_meta(e) for e in entries],
@@ -169,7 +170,7 @@ async def get_connector_prompt(
     """
     from app.instance_config import get_instance_brand
 
-    entries = load_manifest()
+    entries = await asyncio.to_thread(load_manifest)
     entry = next((e for e in entries if e.slug == slug), None)
     if entry is None:
         raise HTTPException(

@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 # Reset/setup/magic-link tokens are hashed at rest (audit M3); seed digests.
 from app.auth.token_hash import hash_token
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
 
 
 @pytest.fixture
@@ -58,16 +59,6 @@ class TestTokenEndpoint:
         resp = client.post("/auth/token", json={"email": "pw@test.com", "password": ""})
         assert resp.status_code == 401
 
-    def test_token_missing_password_rejected_when_user_has_hash(self, client):
-        """Omitting password field (defaults to '') must be rejected when user has password_hash."""
-        resp = client.post("/auth/token", json={"email": "pw@test.com"})
-        assert resp.status_code == 401
-
-    def test_token_wrong_password_rejected(self, client):
-        """Wrong password must be rejected with 401."""
-        resp = client.post("/auth/token", json={"email": "pw@test.com", "password": "wrongpass"})
-        assert resp.status_code == 401
-
     def test_token_correct_password_succeeds(self, client):
         """Correct password must issue a token."""
         resp = client.post("/auth/token", json={"email": "pw@test.com", "password": "testpass123"})
@@ -76,21 +67,21 @@ class TestTokenEndpoint:
         assert "access_token" in data
         assert data["email"] == "pw@test.com"
 
-    def test_token_no_password_hash_user_gets_token(self, client):
-        """User without password_hash (OAuth-only) must be rejected at /auth/token."""
-        resp = client.post("/auth/token", json={"email": "ml@test.com"})
-        assert resp.status_code == 401
-
-    def test_token_rejected_for_oauth_only_user(self, client):
-        """OAuth-only user (no password_hash) must not receive a token via /auth/token."""
-        resp = client.post("/auth/token", json={"email": "ml@test.com"})
-        assert resp.status_code == 401
-        assert "external authentication" in resp.json()["detail"]
-
-    def test_token_unknown_user_rejected(self, client):
-        """Unknown email must return 401."""
-        resp = client.post("/auth/token", json={"email": "nobody@test.com", "password": "anything"})
-        assert resp.status_code == 401
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"email": "nobody@test.com"},
+            {"email": "pw@test.com", "password": "wrongpass"},
+            {"email": "pw@test.com"},
+            {"email": "ml@test.com", "password": "anything"},
+            {"email": "ml@test.com"},
+        ],
+    )
+    def test_token_failure_does_not_reveal_the_account(self, client, body):
+        resp = client.post("/auth/token", json=body)
+        baseline = client.post("/auth/token", json={"email": "ghost@test.com", "password": "anything"})
+        assert resp.status_code == baseline.status_code == 401
+        assert resp.json() == baseline.json()
 
 
 class TestPasswordAuth:
@@ -169,16 +160,28 @@ class TestEmailAuth:
         send now surfaces as an error instead of rendering this page)."""
         monkeypatch.setenv("SMTP_HOST", "smtp.test.invalid")
         monkeypatch.setattr("smtplib.SMTP", _recording_smtp([]))
-        resp = client.post("/auth/email/send-link/web", data={"email": "ml@test.com"})
-        assert resp.status_code == 200
-        assert "Check Your Email" in resp.text
+        resp = client.post("/auth/email/send-link/web", data={"email": "ml@test.com"}, follow_redirects=False)
+        assert resp.status_code == 303
+        assert resp.headers["location"] == "/login/email?sent=1"
+        resp = client.post(
+            "/auth/email/send-link/web", data={"email": "ml@test.com"}, headers={"Accept": "application/json"}
+        )
+        assert resp.json()["sent"]["email"] == "ml@test.com"
 
     def test_send_link_web_unregistered(self, client, monkeypatch):
-        """Anti-enumeration: an unknown email gets the identical sent page."""
         monkeypatch.setenv("SMTP_HOST", "smtp.test.invalid")
-        resp = client.post("/auth/email/send-link/web", data={"email": "nobody@test.com"})
-        assert resp.status_code == 200
-        assert "Check Your Email" in resp.text
+        resp = client.post("/auth/email/send-link/web", data={"email": "nobody@test.com"}, follow_redirects=False)
+        assert resp.status_code == 303
+        assert resp.headers["location"] == "/login/email?sent=1"
+        resp = client.post(
+            "/auth/email/send-link/web", data={"email": "nobody@test.com"}, headers={"Accept": "application/json"}
+        )
+        assert resp.json()["sent"] == {
+            "email": "nobody@test.com",
+            "console_mode": False,
+            "magic_url": None,
+            "expires_minutes": resp.json()["sent"]["expires_minutes"],
+        }
 
     def test_magic_link_falls_back_to_request_origin_not_localhost(self, client, monkeypatch):
         """With no pinned public origin, the emailed link must follow the
@@ -236,6 +239,20 @@ class TestEmailAuth:
             },
         )
         assert resp.status_code == 401
+
+    def test_signing_in_by_link_gives_an_older_account_its_default_agent(self, client):
+        from datetime import datetime, timezone
+
+        from src.repositories import agents_repo, users_repo
+
+        users_repo().create(id="ml-old-1", email="older@test.com", name="Older")
+        token = "tok_older_account_12345"
+        users_repo().update(
+            id="ml-old-1", reset_token=hash_token(token), reset_token_created=datetime.now(timezone.utc)
+        )
+        resp = client.post("/auth/email/verify", json={"email": "older@test.com", "token": token})
+        assert resp.status_code == 200
+        assert any(a.get("is_default") for a in agents_repo().list_for_user("ml-old-1"))
 
     def test_concurrent_verify_only_one_wins(self, client):
         """Two concurrent magic-link verifies — exactly one must succeed (M10)."""
@@ -626,6 +643,7 @@ class TestTokenOwnershipDecidesIdentity:
                 "password": "brand-new-password-1",
                 "confirm_password": "brand-new-password-1",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert r.status_code == 200, r.text
         assert "Invalid or expired reset link" not in r.text
@@ -784,186 +802,51 @@ class TestMicrosoftIdentityResolution:
         assert ms.startup_warnings() == []
 
 
-@pytest.mark.skip(
-    reason="v12: _fetch_google_groups removed; group sync now uses ADC via app.auth.group_sync.fetch_user_groups. Rewrite for the new module."
-)
-class TestGoogleGroupsFetch:
-    """Unit tests for _fetch_google_groups — the helper must be tolerant of
-    every realistic failure mode (non-Workspace tenants return 403, expired
-    tokens return 401, network errors bubble from httpx) and never raise."""
-
-    def test_parses_groups_from_success_response(self, monkeypatch):
-        import asyncio
-        from app.auth.providers import google as gp
-
-        # searchTransitiveGroups returns {"memberships": [...]}, not {"groups": [...]}.
-        # Each item carries the group identity in groupKey.id + displayName,
-        # matching the actual API response shape.
-        fake_payload = {
-            "memberships": [
-                {
-                    "group": "groups/abc123",
-                    "groupKey": {"id": "team-eng@example.com"},
-                    "displayName": "Engineering",
-                },
-                {
-                    "group": "groups/def456",
-                    "groupKey": {"id": "everyone@example.com"},
-                    # No displayName — falls back to id
-                },
-            ],
-        }
-
-        class _Resp:
-            status_code = 200
-            text = ""
-
-            def json(self):
-                return fake_payload
-
-        class _FakeClient:
-            def __init__(self, *a, **kw):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *a):
-                return False
-
-            async def get(self, url, params=None, headers=None):
-                return _Resp()
-
-        monkeypatch.setattr(gp.httpx, "AsyncClient", _FakeClient)
-
-        groups = asyncio.run(gp._fetch_google_groups("fake-token", "user@example.com"))
-        assert groups == [
-            {"id": "team-eng@example.com", "name": "Engineering"},
-            {"id": "everyone@example.com", "name": "everyone@example.com"},
-        ]
-
-    def test_returns_empty_on_403(self, monkeypatch):
-        """Cloud Identity not enabled (non-Workspace tenant) → 403 → [] + warning."""
-        import asyncio
-        from app.auth.providers import google as gp
-
-        class _Resp:
-            status_code = 403
-            text = "Cloud Identity API has not been enabled"
-
-        class _FakeClient:
-            def __init__(self, *a, **kw):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *a):
-                return False
-
-            async def get(self, url, params=None, headers=None):
-                return _Resp()
-
-        monkeypatch.setattr(gp.httpx, "AsyncClient", _FakeClient)
-
-        groups = asyncio.run(gp._fetch_google_groups("fake-token", "user@example.com"))
-        assert groups == []
-
-    def test_returns_empty_on_exception(self, monkeypatch):
-        """Network error inside httpx must be swallowed, not propagated."""
-        import asyncio
-        from app.auth.providers import google as gp
-
-        class _FakeClient:
-            def __init__(self, *a, **kw):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *a):
-                return False
-
-            async def get(self, *a, **kw):
-                raise RuntimeError("boom")
-
-        monkeypatch.setattr(gp.httpx, "AsyncClient", _FakeClient)
-
-        groups = asyncio.run(gp._fetch_google_groups("fake-token", "user@example.com"))
-        assert groups == []
-
-
 class TestLocalDevGroupsParser:
     """Unit tests for get_local_dev_groups() — must tolerate every malformed
     input shape (typos, wrong type, missing id) and never raise. Bad input
     becomes [] + a WARNING log so the dev mock can't break the dev flow."""
 
-    def test_returns_empty_when_unset(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            pytest.param(None, [], id="returns_empty_when_unset"),
+            pytest.param("   ", [], id="returns_empty_when_blank"),
+            pytest.param(
+                '[{"id":"eng@x.com","name":"Engineering"},{"id":"admins@x.com","name":"Admins"}]',
+                [
+                    {"id": "eng@x.com", "name": "Engineering"},
+                    {"id": "admins@x.com", "name": "Admins"},
+                ],
+                id="parses_valid_json_array",
+            ),
+            pytest.param(
+                '[{"id":"eng@x.com"}]',
+                [{"id": "eng@x.com", "name": "eng@x.com"}],
+                id="defaults_name_to_id",
+            ),
+            pytest.param(
+                '[{"id":"eng@x.com","name":"Eng","roles":["MEMBER","OWNER"]}]',
+                [{"id": "eng@x.com", "name": "Eng", "roles": ["MEMBER", "OWNER"]}],
+                id="preserves_extra_fields",
+            ),
+            pytest.param("not-json,foo", [], id="returns_empty_on_invalid_json"),
+            pytest.param('{"id":"eng@x.com"}', [], id="returns_empty_on_non_list"),
+            pytest.param(
+                '[{"name":"no-id"},{"id":"eng@x.com","name":"Eng"},"string-not-object"]',
+                [{"id": "eng@x.com", "name": "Eng"}],
+                id="skips_items_without_id",
+            ),
+        ],
+    )
+    def test_parses(self, monkeypatch, raw, expected):
         from app.auth.dependencies import get_local_dev_groups
 
-        monkeypatch.delenv("LOCAL_DEV_GROUPS", raising=False)
-        assert get_local_dev_groups() == []
-
-    def test_returns_empty_when_blank(self, monkeypatch):
-        from app.auth.dependencies import get_local_dev_groups
-
-        monkeypatch.setenv("LOCAL_DEV_GROUPS", "   ")
-        assert get_local_dev_groups() == []
-
-    def test_parses_valid_json_array(self, monkeypatch):
-        from app.auth.dependencies import get_local_dev_groups
-
-        monkeypatch.setenv(
-            "LOCAL_DEV_GROUPS",
-            '[{"id":"eng@x.com","name":"Engineering"},{"id":"admins@x.com","name":"Admins"}]',
-        )
-        assert get_local_dev_groups() == [
-            {"id": "eng@x.com", "name": "Engineering"},
-            {"id": "admins@x.com", "name": "Admins"},
-        ]
-
-    def test_defaults_name_to_id(self, monkeypatch):
-        from app.auth.dependencies import get_local_dev_groups
-
-        monkeypatch.setenv("LOCAL_DEV_GROUPS", '[{"id":"eng@x.com"}]')
-        assert get_local_dev_groups() == [{"id": "eng@x.com", "name": "eng@x.com"}]
-
-    def test_preserves_extra_fields(self, monkeypatch):
-        """Forward-compat: unknown fields like roles/labels survive parsing
-        so future group-aware code can be exercised in dev without parser changes."""
-        from app.auth.dependencies import get_local_dev_groups
-
-        monkeypatch.setenv(
-            "LOCAL_DEV_GROUPS",
-            '[{"id":"eng@x.com","name":"Eng","roles":["MEMBER","OWNER"]}]',
-        )
-        result = get_local_dev_groups()
-        assert result == [
-            {"id": "eng@x.com", "name": "Eng", "roles": ["MEMBER", "OWNER"]},
-        ]
-
-    def test_returns_empty_on_invalid_json(self, monkeypatch):
-        from app.auth.dependencies import get_local_dev_groups
-
-        monkeypatch.setenv("LOCAL_DEV_GROUPS", "not-json,foo")
-        assert get_local_dev_groups() == []
-
-    def test_returns_empty_on_non_list(self, monkeypatch):
-        from app.auth.dependencies import get_local_dev_groups
-
-        monkeypatch.setenv("LOCAL_DEV_GROUPS", '{"id":"eng@x.com"}')
-        assert get_local_dev_groups() == []
-
-    def test_skips_items_without_id(self, monkeypatch):
-        """Bad items are dropped, valid siblings survive — partial config
-        still produces something useful instead of nuking the whole list."""
-        from app.auth.dependencies import get_local_dev_groups
-
-        monkeypatch.setenv(
-            "LOCAL_DEV_GROUPS",
-            '[{"name":"no-id"},{"id":"eng@x.com","name":"Eng"},"string-not-object"]',
-        )
-        assert get_local_dev_groups() == [{"id": "eng@x.com", "name": "Eng"}]
+        if raw is None:
+            monkeypatch.delenv("LOCAL_DEV_GROUPS", raising=False)
+        else:
+            monkeypatch.setenv("LOCAL_DEV_GROUPS", raw)
+        assert get_local_dev_groups() == expected
 
 
 class TestLocalDevUserLookup:
@@ -996,49 +879,6 @@ class TestLocalDevUserLookup:
         assert user["id"] == "dev1"
 
 
-@pytest.mark.skip(
-    reason="v12: session.google_groups + /me/profile group rendering removed; profile now reads user_group_members. Rewrite to assert membership rows instead."
-)
-class TestLocalDevGroupsInjection:
-    """End-to-end: with LOCAL_DEV_MODE=1 + LOCAL_DEV_GROUPS, the seeded dev
-    user's session.google_groups gets populated on first authenticated request
-    so /me/profile renders the mocked groups."""
-
-    @pytest.fixture
-    def dev_client(self, tmp_path, monkeypatch, shared_app):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-32chars-minimum!!!!!")
-        monkeypatch.setenv("SESSION_SECRET", "test-session-secret-32chars-minimum!!")
-        monkeypatch.setenv("LOCAL_DEV_MODE", "1")
-        monkeypatch.setenv("LOCAL_DEV_USER_EMAIL", "dev@localhost")
-        monkeypatch.setenv(
-            "LOCAL_DEV_GROUPS",
-            '[{"id":"local-dev-engineers@example.com","name":"Local Dev Engineers"}]',
-        )
-
-        return TestClient(shared_app)
-
-    def test_dev_user_sees_mocked_groups_on_profile(self, dev_client):
-        resp = dev_client.get("/me/profile")
-        assert resp.status_code == 200
-        body = resp.text
-        assert "local-dev-engineers@example.com" in body
-        assert "Local Dev Engineers" in body
-        assert "No Google groups available" not in body
-
-    def test_empty_LOCAL_DEV_GROUPS_falls_back_to_empty_state(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-32chars-minimum!!!!!")
-        monkeypatch.setenv("LOCAL_DEV_MODE", "1")
-        monkeypatch.delenv("LOCAL_DEV_GROUPS", raising=False)
-        from app.main import create_app
-
-        client = TestClient(create_app())
-        resp = client.get("/me/profile")
-        assert resp.status_code == 200
-        assert "No Google groups available" in resp.text
-
-
 class TestLocalDevGroupsStartupValidation:
     """Startup banner reports on LOCAL_DEV_GROUPS so a typo or malformed JSON
     is loud at boot, not silent until the first authenticated request."""
@@ -1055,9 +895,20 @@ class TestLocalDevGroupsStartupValidation:
             monkeypatch.setenv("LOCAL_DEV_GROUPS", env_value)
         from app.main import create_app
 
-        with caplog.at_level(logging.WARNING, logger="app.main"):
+        import io
+
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        target = logging.getLogger("app.main")
+        previous_level = target.level
+        target.addHandler(handler)
+        target.setLevel(logging.WARNING)
+        try:
             create_app()
-        return caplog.text
+        finally:
+            target.removeHandler(handler)
+            target.setLevel(previous_level)
+        return stream.getvalue()
 
     def test_logs_count_and_ids_on_valid_input(self, tmp_path, monkeypatch, caplog):
         text = self._capture_startup_logs(
@@ -1099,191 +950,17 @@ class TestCookieAuth:
 
         token = create_access_token(user["id"], user["email"])
         # Set cookie and access dashboard
+        anonymous = client.get("/dashboard", follow_redirects=False)
+        assert anonymous.status_code == 302
+        assert anonymous.headers["location"].startswith("/login?next=")
+
         client.cookies.set("access_token", token)
-        resp = client.get("/dashboard")
-        # Should not be 401 — cookie auth works
-        assert resp.status_code != 401
-
-
-@pytest.mark.skip(
-    reason="v12: callback writes user_group_members instead of users.groups JSON. Rewrite assertions for the new schema."
-)
-class TestGoogleCallbackGroupSync:
-    """Google OAuth callback populates users.groups from Workspace.
-
-    The real google.py module captures GOOGLE_CLIENT_ID/SECRET at import
-    time and conditionally registers `oauth.google`. For tests we:
-      1. Patch `is_available` so the callback's early-return guard doesn't fire
-      2. Stub `oauth.google.authorize_access_token` with an AsyncMock
-      3. Stub `fetch_user_groups` at the import site (app.auth.providers.google)
-         to return a fixed list — no real Google traffic
-    """
-
-    @pytest.fixture
-    def google_app(self, tmp_path, monkeypatch, shared_app):
-        import json as _json
-        from unittest.mock import AsyncMock
-        from types import SimpleNamespace
-
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-32chars-minimum!!!!!")
-
-        import app.auth.providers.google as g_mod
-
-        # (1) bypass the is_available guard
-        monkeypatch.setattr(g_mod, "is_available", lambda: True)
-
-        # (2) fake oauth.google with async authorize_access_token
-        fake_oauth_google = SimpleNamespace(
-            authorize_access_token=AsyncMock(
-                return_value={
-                    "userinfo": {
-                        "email": "tester@groupon.com",
-                        "name": "Tester",
-                    }
-                }
-            )
-        )
-        monkeypatch.setattr(g_mod.oauth, "google", fake_oauth_google, raising=False)
-
-        # (3) fake fetch_user_groups — also patches the import inside
-        # google_callback because it does `from app.auth.group_sync import fetch_user_groups`
-        # inside the function body, so patching the source module is enough.
-        import app.auth.group_sync as gs_mod
-
-        monkeypatch.setattr(
-            gs_mod,
-            "fetch_user_groups",
-            lambda email: ["grp_a@groupon.com", "grp_b@groupon.com"],
-        )
-
-        app = shared_app
-        client = TestClient(app, follow_redirects=False)
-        return {"client": client, "json": _json}
-
-    def test_callback_creates_user_with_groups(self, google_app):
-        """First-time login → user row + groups populated + two user_groups rows."""
-        c = google_app["client"]
-        _json = google_app["json"]
-
-        resp = c.get("/auth/google/callback?code=x&state=y")
+        resp = client.get("/dashboard", follow_redirects=False)
         assert resp.status_code == 302
-        assert resp.headers["location"] == "/dashboard"
-        # access_token cookie set
-        assert "access_token" in resp.cookies
-
-        from src.db import get_system_db
-        from src.repositories.users import UserRepository
-        from src.repositories.user_groups import UserGroupsRepository
-
-        conn = get_system_db()
-        try:
-            user = UserRepository(conn).get_by_email("tester@groupon.com")
-            assert user is not None
-            assert user["role"] == "analyst"
-            assert _json.loads(user["groups"]) == [
-                "grp_a@groupon.com",
-                "grp_b@groupon.com",
-            ]
-            names = {g["name"] for g in UserGroupsRepository(conn).list_all()}
-            assert "grp_a@groupon.com" in names
-            assert "grp_b@groupon.com" in names
-            # non-system flag
-            row = UserGroupsRepository(conn).get_by_name("grp_a@groupon.com")
-            assert row["is_system"] is False
-            assert row["created_by"] == "system:google-sync"
-        finally:
-            conn.close()
-
-    def test_callback_updates_groups_on_relogin(self, google_app, monkeypatch):
-        """Second login with a different group set overwrites the first."""
-        c = google_app["client"]
-        _json = google_app["json"]
-
-        # First login — default stub returns [a, b]
-        c.get("/auth/google/callback?code=x&state=y")
-
-        # Swap the mock to return a single, different group on the next call
-        import app.auth.group_sync as gs_mod
-
-        monkeypatch.setattr(gs_mod, "fetch_user_groups", lambda email: ["grp_c@groupon.com"])
-
-        c.get("/auth/google/callback?code=x&state=y")
-
-        from src.db import get_system_db
-        from src.repositories.users import UserRepository
-
-        conn = get_system_db()
-        try:
-            user = UserRepository(conn).get_by_email("tester@groupon.com")
-            assert _json.loads(user["groups"]) == ["grp_c@groupon.com"]
-        finally:
-            conn.close()
-
-    def test_callback_fails_soft_on_group_sync_exception(self, google_app, monkeypatch):
-        """An exception inside fetch_user_groups does not block the login."""
-        c = google_app["client"]
-        _json = google_app["json"]
-
-        def raise_boom(email):
-            raise RuntimeError("Google API is down")
-
-        import app.auth.group_sync as gs_mod
-
-        monkeypatch.setattr(gs_mod, "fetch_user_groups", raise_boom)
-
-        resp = c.get("/auth/google/callback?code=x&state=y")
-        # Login still proceeds, redirect to dashboard with token cookie
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/dashboard"
-        assert "access_token" in resp.cookies
-
-        from src.db import get_system_db
-        from src.repositories.users import UserRepository
-
-        conn = get_system_db()
-        try:
-            user = UserRepository(conn).get_by_email("tester@groupon.com")
-            assert user is not None
-            # groups stays NULL (no previous value either)
-            assert user["groups"] is None
-        finally:
-            conn.close()
-
-    def test_callback_empty_groups_does_not_overwrite_existing(self, google_app, monkeypatch):
-        """fetch_user_groups returning [] means 'no data' — don't wipe existing
-        groups on a transient failure masked as empty."""
-        c = google_app["client"]
-        _json = google_app["json"]
-
-        # First login populates groups
-        c.get("/auth/google/callback?code=x&state=y")
-
-        # Second login: Google returns empty
-        import app.auth.group_sync as gs_mod
-
-        monkeypatch.setattr(gs_mod, "fetch_user_groups", lambda email: [])
-        c.get("/auth/google/callback?code=x&state=y")
-
-        from src.db import get_system_db
-        from src.repositories.users import UserRepository
-
-        conn = get_system_db()
-        try:
-            user = UserRepository(conn).get_by_email("tester@groupon.com")
-            # Previous groups preserved
-            assert _json.loads(user["groups"]) == [
-                "grp_a@groupon.com",
-                "grp_b@groupon.com",
-            ]
-        finally:
-            conn.close()
+        assert not resp.headers["location"].startswith("/login")
 
 
 class TestMagicLinkNextRedirect:
-    """The click-through verify lands the user on the page they originally
-    asked for (?next), sanitized — not always the home route (Devin #1288)."""
-
     def _seed(self, email, user_id, token):
         from datetime import datetime, timezone
         from src.db import get_system_db
@@ -1295,33 +972,28 @@ class TestMagicLinkNextRedirect:
         repo.update(id=user_id, reset_token=hash_token(token), reset_token_created=datetime.now(timezone.utc))
         conn.close()
 
-    def test_verify_redirects_to_sanitized_next(self, client):
+    def _confirm(self, client, **body):
+        client.cookies.set("web_csrf", "next-csrf")
+        return client.post("/auth/email/verify/confirm", json=body, headers={"X-CSRF-Token": "next-csrf"})
+
+    def test_confirm_redirects_to_sanitized_next(self, client):
         self._seed("next-good@test.com", "next-good", "tok-next-good")
-        resp = client.get(
-            "/auth/email/verify?email=next-good@test.com&token=tok-next-good&next=/catalog",
-            follow_redirects=False,
-        )
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/catalog"
+        resp = self._confirm(client, email="next-good@test.com", token="tok-next-good", next="/catalog")
+        assert resp.status_code == 200
+        assert resp.json()["redirect"] == "/catalog"
 
-    def test_verify_rejects_open_redirect_next(self, client):
+    def test_confirm_rejects_open_redirect_next(self, client):
         self._seed("next-evil@test.com", "next-evil", "tok-next-evil")
-        resp = client.get(
-            "/auth/email/verify?email=next-evil@test.com&token=tok-next-evil&next=//evil.example/",
-            follow_redirects=False,
-        )
-        assert resp.status_code == 302
+        resp = self._confirm(client, email="next-evil@test.com", token="tok-next-evil", next="//evil.example/")
+        assert resp.status_code == 200
         # Falls back to the home route; the hostile host never appears.
-        assert "evil.example" not in resp.headers["location"]
+        assert "evil.example" not in resp.json()["redirect"]
 
-    def test_verify_without_next_lands_on_home(self, client):
+    def test_confirm_without_next_lands_on_home(self, client):
         self._seed("next-none@test.com", "next-none", "tok-next-none")
-        resp = client.get(
-            "/auth/email/verify?email=next-none@test.com&token=tok-next-none",
-            follow_redirects=False,
-        )
-        assert resp.status_code == 302
-        assert resp.headers["location"].startswith("/")
+        resp = self._confirm(client, email="next-none@test.com", token="tok-next-none")
+        assert resp.status_code == 200
+        assert resp.json()["redirect"].startswith("/")
 
 
 class TestEmailMagicLinkTTL:
@@ -1405,34 +1077,6 @@ class TestEmailMagicLinkTTL:
             },
         )
         assert resp.status_code == 401
-
-
-@pytest.mark.skip(
-    reason="Authlib OAuth internals require complex async mock; group sync is tested via unit tests and integration. Full E2E OAuth flow needs real Google credentials or dedicated mock infrastructure."
-)
-class TestGoogleOAuthFullFlow:
-    """Tests for Google OAuth callback with mocked token exchange and group sync.
-
-    These tests require mocking authlib's internal OAuth client which involves
-    async Starlette session middleware. The group sync logic is covered by
-    unit tests for fetch_user_groups and the existing TestGoogleCallbackGroupSync.
-    """
-
-    def test_google_callback_creates_new_user(self, tmp_path, monkeypatch):
-        """Google OAuth callback must create a new user if not found."""
-        pass
-
-    def test_google_callback_syncs_group_memberships(self, tmp_path, monkeypatch):
-        """Google OAuth callback must sync Workspace groups into user_group_members."""
-        pass
-
-    def test_google_callback_existing_user_not_duplicated(self, tmp_path, monkeypatch):
-        """Re-login via Google OAuth must not duplicate the user."""
-        pass
-
-    def test_google_callback_api_error_handled(self, tmp_path, monkeypatch):
-        """Google OAuth callback must handle API errors gracefully."""
-        pass
 
 
 class TestSmtpSenderResolution:
@@ -1699,22 +1343,24 @@ class TestProviderEnumerationParity:
     places (registry, login page, doctor, admin lockout validator,
     availability probes) — they must agree on the provider set."""
 
-    def test_all_enumerations_agree_on_the_provider_set(self):
+    def test_all_enumerations_agree_on_the_provider_set(self, monkeypatch):
         import inspect
 
         import app.api.admin as admin_api
+        import app.auth.login_options as login_options
         import app.services.instance_doctor as doctor
-        import app.web.router as web_router
         from app.auth.provider_registry import _AVAILABILITY_PROBES, KNOWN_PROVIDERS, probe_providers
 
         assert {p["name"] for p in probe_providers()} == set(KNOWN_PROVIDERS)
         assert set(_AVAILABILITY_PROBES) == set(KNOWN_PROVIDERS) - {"password"}
 
-        login_src = inspect.getsource(web_router.login_page)
+        monkeypatch.setattr(login_options, "provider_allowed", lambda name: True)
+        monkeypatch.setattr(login_options, "_probe", lambda module, attr: "Probe")
+        assert {b["name"] for b in login_options.login_buttons("")} == set(KNOWN_PROVIDERS)
+
         doctor_src = inspect.getsource(doctor.check_login_door)
         save_src = inspect.getsource(admin_api._provider_available_after_save)
         for name in KNOWN_PROVIDERS:
-            assert f'provider_allowed("{name}")' in login_src, f"login_page misses {name}"
             assert f'"{name}"' in doctor_src, f"instance doctor misses {name}"
             assert f'"{name}"' in save_src, f"_provider_available_after_save misses {name}"
 
@@ -1757,7 +1403,7 @@ class TestAdminSessionPredicateLockstep:
     shared primitive set so a check added to one without the other fails
     loudly instead of drifting silently."""
 
-    PRIMITIVES = ("PRINCIPAL_TYPES", "is_user_admin", "elevation_paused")
+    PRIMITIVES = ("PRINCIPAL_TYPES", "admin_gate_closed", "is_user_admin", "elevation_paused")
 
     def test_both_gates_compose_the_same_primitives(self):
         import inspect

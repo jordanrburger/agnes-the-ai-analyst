@@ -62,6 +62,7 @@ class AgentDisplay:
     #: yields nothing renderable, which every surface shows as the neutral
     #: glyph rather than as an empty tile.
     initials: str
+    model: str | None = None
 
 
 def initials(name: str) -> str:
@@ -123,6 +124,7 @@ def _display(row: dict[str, Any], owner_user_id: str) -> AgentDisplay | None:
         name=name,
         is_default=is_default,
         deleted=row.get("deleted_at") is not None,
+        model=row.get("model") or None,
         # The default agent has NO monogram, deliberately. Its row is named
         # "Default", so deriving one produces a confident "DE" standing for a
         # word no surface shows — and empty already means "draw the neutral

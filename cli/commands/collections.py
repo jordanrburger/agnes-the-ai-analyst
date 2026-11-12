@@ -6,7 +6,7 @@ Commands:
   list    [--json]
   show    <id>       [--limit N] [--offset N] [--q TERM] [--json]
   upload    <id> <path...>   (multipart POST per file)
-  cat       <id> <file_id>   [--offset N] [--limit N] [--json]  (whole file by default)
+  cat       <id> <file_id>   [--offset N] [--limit N] [--json] [--raw]  (whole file by default)
   reingest  <id> <file_id>   (re-run ingestion for one file)
   rm        <id>       [--yes]
   rm-file   <id> <file_id>   [--yes]
@@ -15,12 +15,14 @@ Commands:
 from __future__ import annotations
 
 import json as json_lib
+import time
 from pathlib import Path
 from typing import NoReturn
 
 import typer
 
 from cli.api_paths import encode_segment
+from cli.commands.library import render_typed_error
 from cli.query_hints import collection_file_not_found_hint
 from cli.v2_client import (
     V2ClientError,
@@ -76,6 +78,8 @@ def create_collection(
     try:
         body = api_post_json("/api/collections", payload)
     except V2ClientError as exc:
+        if as_json:
+            render_typed_error(exc, as_json=True)
         typer.echo(str(exc), err=True)
         raise typer.Exit(1)
 
@@ -107,11 +111,14 @@ def edit_collection(
         help='New description; pass an empty string ("") to clear it',
     ),
     slug: str | None = typer.Option(
-        None, "--slug", help="New URL slug (normalized to [a-z0-9-]); changes the /library/<slug> URL"
+        None, "--slug", help="New URL slug (normalized to \\[a-z0-9-]); changes the /library/<slug> URL"
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Edit a collection's name, description or slug (owner or admin).
+    """Edit a collection's name, description or slug.
+
+    Allowed for the owner, or an admin on a full-surface credential (browser
+    session, regular personal access token or --as-admin workspace).
 
     Only the options you pass are changed — anything omitted is left alone.
     Renaming does NOT move the slug, so links already handed out keep working;
@@ -216,8 +223,10 @@ def search_collections(
         typer.echo(str(exc), err=True)
         raise typer.Exit(1)
 
+    from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
+
     if as_json:
-        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        typer.echo(json_lib.dumps(mark_knowledge_json(body), indent=2, default=str))
         return
     results = body.get("results", [])
     if not results:
@@ -234,9 +243,11 @@ def search_collections(
         else:
             typer.echo("No matches.")
         return
+    lines = []
     for r in results:
         loc = r.get("filename") or r.get("file_id")
-        typer.echo(f"[{r.get('score')}] {loc} #{r.get('ordinal')}: {(r.get('text') or '')[:120]}")
+        lines.append(f"[{r.get('score')}] {loc} #{r.get('ordinal')}: {(r.get('text') or '')[:120]}")
+    typer.echo(fence_knowledge_text("\n".join(lines)))
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +360,7 @@ def upload_files(
         "--path REPLACES the existing file instead of adding a duplicate.",
     ),
 ):
-    """Upload one or more files into a collection (multipart POST per file).
+    """Upload one or more files into a collection.
 
     Each file is sent as a separate request.  The server's extension
     allowlist determines whether a file lands as ``pending`` (tier1/tier2)
@@ -420,6 +431,9 @@ def cat_file(
         None, "--limit", min=1, help="Print at most N characters (default: the whole file)"
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit one page of the raw preview payload"),
+    raw: bool = typer.Option(
+        False, "--raw", help="Print the text byte-exact, with no untrusted-content notice or fence (for `> file`)"
+    ),
 ):
     """Print one file's extracted text — the whole file (requires access to the collection).
 
@@ -429,7 +443,15 @@ def cat_file(
     and prints everything. `--offset N` starts N characters in, `--limit N`
     stops after N characters (and says so on stderr rather than handing back
     a silent prefix), `--json` emits a single page as the server sent it.
+
+    The text was written by whoever authored the file, so by default it is
+    printed as UNTRUSTED content: a notice line, then the text between two
+    ``<<<UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>`` fence lines (unchanged
+    between them). ``--raw`` prints the text byte-exact instead, and
+    ``--json`` adds ``untrusted`` and ``notice`` to the page.
     """
+    from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
+
     path = f"/api/collections/{collection_id}/files/{file_id}/preview"
 
     def _page(at: int, want: int | None) -> dict:
@@ -443,7 +465,7 @@ def cat_file(
             raise typer.Exit(1)
 
     if as_json:
-        typer.echo(json_lib.dumps(_page(offset, limit), indent=2, default=str))
+        typer.echo(json_lib.dumps(mark_knowledge_json(_page(offset, limit)), indent=2, default=str))
         return
 
     out = _page(offset, limit)
@@ -472,9 +494,13 @@ def cat_file(
     at = offset
     remaining = limit
     printed = 0
+    pages: list[str] = []
     while True:
         text = out.get("text") or ""
-        typer.echo(text, nl=False)
+        if raw:
+            typer.echo(text, nl=False)
+        else:
+            pages.append(text)
         printed += len(text)
         if remaining is not None:
             remaining -= len(text)
@@ -485,7 +511,8 @@ def cat_file(
             break
         at = nxt
         out = _page(at, remaining)
-    typer.echo()
+    if not raw:
+        typer.echo(fence_knowledge_text("".join(pages)))
 
     if out.get("truncated"):
         nxt = out.get("next_offset")
@@ -565,6 +592,98 @@ def reingest_file(
     typer.echo(f"reingest queued: {out.get('file_id', file_id)} status={out.get('processing_status', '?')}")
 
 
+_REINDEX_POLL_S = 3.0
+_REINDEX_WAIT_S = 20 * 60
+_REINDEX_SIZE_NOTES = {
+    "notice": "Reindexing it may take several minutes. A subfolder is faster.",
+    "warning": "Reindexing it may take hours. Reindex a subfolder instead if you can.",
+}
+
+
+def _reindex_status_line(status: dict) -> str:
+    counts = status.get("counts") or {}
+    line = f"{status['job_id']}  {status['state']}  {status.get('path', '')}"
+    if counts:
+        line += (
+            f"  indexed={counts['files_indexed']} unchanged={counts['files_unchanged']}"
+            f" removed={counts['files_removed']} failed={counts['files_failed']}"
+        )
+    if status.get("error"):
+        line += f"  error={status['error']}"
+    if status.get("up_to_date_as_of"):
+        line += f"  up_to_date_as_of={status['up_to_date_as_of']}"
+    if status.get("permission_check") == "waiting":
+        line += "  new and changed files appear after a permission check"
+    return line
+
+
+@collections_app.command("reindex-folder")
+def reindex_folder(
+    collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
+    path: str = typer.Argument(
+        "", help="Folder path inside the SharePoint library (e.g. Projects/Aurora), or a SharePoint link to the folder"
+    ),
+    job: str = typer.Option("", "--job", help="Show (or --wait for) an earlier reindex instead of starting one"),
+    wait: bool = typer.Option(False, "--wait", help="Wait until the reindex has finished"),
+    yes: bool = typer.Option(False, "--yes", help="Start even when the folder holds more than 5,000 files"),
+    as_json: bool = typer.Option(False, "--json", help="Print the API response as JSON"),
+):
+    """Reindex one SharePoint folder of a collection now, apart from the background sync (any reader of the collection)."""
+    base = f"/api/collections/{encode_segment(collection_id)}/folder-reindex"
+    if not job and not path:
+        typer.echo("Give a folder path to reindex, or --job <id> to follow an earlier reindex.", err=True)
+        raise typer.Exit(2)
+    try:
+        if not job:
+            target = {"link": path} if path.startswith("https://") else {"path": path}
+            queued = api_post_json(base, {**target, "confirm_large": yes})
+            job = queued["job_id"]
+            if not as_json:
+                typer.echo(
+                    f"reindex queued: {job}  about {queued['files_in_folder']:,} file(s) in {queued.get('path') or 'the folder'}"
+                )
+                if queued.get("size_level"):
+                    typer.echo(_REINDEX_SIZE_NOTES[queued["size_level"]])
+        status = api_get_json(f"{base}/{encode_segment(job)}")
+        deadline = time.monotonic() + _REINDEX_WAIT_S
+        while wait and status["state"] in ("queued", "running") and time.monotonic() < deadline:
+            time.sleep(_REINDEX_POLL_S)
+            status = api_get_json(f"{base}/{encode_segment(job)}")
+    except V2ClientError as exc:
+        body = exc.body if isinstance(exc.body, dict) else {}
+        if exc.status_code == 409 and body.get("error") == "folder_is_large":
+            if as_json:
+                typer.echo(json_lib.dumps(body, indent=2))
+                raise typer.Exit(1) from None
+            typer.echo(
+                f"{body.get('path') or 'The folder'} holds about {body['files_in_folder']:,} files. "
+                f"{_REINDEX_SIZE_NOTES[body['size_level']]} Nothing was started; add --yes to start it anyway.",
+                err=True,
+            )
+            raise typer.Exit(1) from None
+        typer.echo(str(exc), err=True)
+        if "folder_not_reindexable" in str(exc):
+            typer.echo(
+                "Use a folder path the collection shows in its file paths "
+                f"(`agnes collections show {collection_id}`), inside a part you can read.",
+                err=True,
+            )
+        raise typer.Exit(1) from None
+    if as_json:
+        typer.echo(json_lib.dumps(status, indent=2))
+    else:
+        typer.echo(_reindex_status_line(status))
+    if status["state"] == "failed":
+        raise typer.Exit(1)
+    if wait and status["state"] in ("queued", "running"):
+        typer.echo(
+            f"Still {status['state']} after {_REINDEX_WAIT_S // 60} minutes; "
+            f"follow it with `agnes collections reindex-folder {collection_id} --job {job} --wait`.",
+            err=True,
+        )
+        raise typer.Exit(1)
+
+
 # ---------------------------------------------------------------------------
 # rm
 # ---------------------------------------------------------------------------
@@ -575,7 +694,11 @@ def remove_collection(
     collection_id: str = typer.Argument(..., help="Collection ID to delete"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Soft-delete a collection (owner or admin)."""
+    """Soft-delete a collection.
+
+    Allowed for the owner, or an admin on a full-surface credential (browser
+    session, regular personal access token or --as-admin workspace).
+    """
     if not yes:
         confirmed = typer.confirm(f"Delete collection {collection_id}?")
         if not confirmed:

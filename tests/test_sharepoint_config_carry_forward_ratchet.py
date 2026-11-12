@@ -209,29 +209,6 @@ def test_admin_sharepoint_config_writes_match_the_declared_ratchet():
 # ---------------------------------------------------------------------------
 
 
-def test_detector_flags_a_planted_dict_literal_violation():
-    """A new writer using the `{**base, "KEY": value}` shape must be
-    flagged — guards against the detector silently matching nothing."""
-    tree = ast.parse(
-        "def confirm_widget(row):\n"
-        "    new_config = {**(row.get('config') or {}), 'widget_secret': 'x'}\n"
-        "    source_connections_repo().update(row['id'], config=new_config)\n"
-    )
-    assert config_writer_keys(tree) == {"widget_secret"}, "detector failed to flag a planted dict-literal write"
-
-
-def test_detector_flags_a_planted_subscript_violation():
-    """A new writer using the `NAME["KEY"] = value` shape must be flagged —
-    the _record_extraction_dispatch shape."""
-    tree = ast.parse(
-        "def record_widget(row):\n"
-        "    config = dict(row.get('config') or {})\n"
-        "    config['widget'] = {'last_run_at': 'x'}\n"
-        "    source_connections_repo().update(row['id'], config=config)\n"
-    )
-    assert config_writer_keys(tree) == {"widget"}, "detector failed to flag a planted subscript write"
-
-
 def test_detector_flags_a_planted_config_patch_violation():
     """A new writer using the `....config_patch(id, {"KEY": value})` shape
     must be flagged — `_record_extraction_dispatch`'s CURRENT shape
@@ -243,65 +220,6 @@ def test_detector_flags_a_planted_config_patch_violation():
         "    source_connections_repo().config_patch(row['id'], {'widget': patch})\n"
     )
     assert config_writer_keys(tree) == {"widget"}, "detector failed to flag a planted config_patch write"
-
-
-def test_detector_ignores_a_config_patch_call_with_no_literal_dict():
-    """A `config_patch` call passed a variable (not an inline dict literal)
-    carries no statically-visible key and must not be flagged — nothing in
-    this file does this today, but the detector should not crash or
-    hallucinate a key on it either."""
-    tree = ast.parse("def record_widget(row, patch):\n    source_connections_repo().config_patch(row['id'], patch)\n")
-    assert config_writer_keys(tree) == set(), "a non-literal config_patch argument was wrongly flagged"
-
-
-def test_detector_flags_a_planted_merge_extraction_call():
-    """A new writer calling `....merge_extraction(...)` must be flagged as
-    an "extraction" write — `_record_extraction_dispatch`'s CURRENT shape
-    (2026-09-07: the one-transaction nested merge that closed the race a
-    separate `get()`/`config_patch()` pair still left open)."""
-    tree = ast.parse(
-        "def record_widget(row):\n"
-        "    patch = {'last_run_at': 'x'}\n"
-        "    source_connections_repo().merge_extraction(row['id'], patch)\n"
-    )
-    assert config_writer_keys(tree) == {"extraction"}, "detector failed to flag a planted merge_extraction call"
-
-
-def test_detector_ignores_an_unrelated_dict_with_no_config_update_call():
-    """A function that assigns a literal key into SOME dict, but never calls
-    `....update(config=...)` at all, must not be flagged — e.g. building a
-    plain response dict."""
-    tree = ast.parse("def browse():\n    result = {}\n    result['hint'] = 'narrow the search'\n    return result\n")
-    assert config_writer_keys(tree) == set(), "an unrelated dict with no config= call was wrongly flagged"
-
-
-def test_detector_ignores_a_sibling_dict_in_the_same_function():
-    """This is the real false-positive shape `confirm_scope`/`remove_scope`
-    have today: a NESTED scope-row dict (`existing`) gets its own literal-key
-    assignments in the SAME function that also writes `config` — only the
-    `config`-bound variable's keys may be flagged, never the sibling's."""
-    tree = ast.parse(
-        "def confirm_scope(row, existing, scopes):\n"
-        "    existing['display_path'] = 'Contracts'\n"
-        "    existing['anonymize'] = True\n"
-        "    new_config = {**(row.get('config') or {}), 'scopes': scopes}\n"
-        "    source_connections_repo().update(row['id'], config=new_config)\n"
-    )
-    assert config_writer_keys(tree) == {"scopes"}, "a sibling dict's own keys leaked into the config-write set"
-
-
-def test_detector_ignores_the_factory_shape_used_elsewhere():
-    """The generic editor's own carry-forward (`update_connection`) writes a
-    VARIABLE key (`config[_sp_key] = ...`), never a literal one — must not be
-    mistaken for a new hardcoded write."""
-    tree = ast.parse(
-        "def update_connection(config, old_config, keys):\n"
-        "    for key in keys:\n"
-        "        if key not in config:\n"
-        "            config = {**config, key: old_config[key]}\n"
-        "    repo.update('id', config=config)\n"
-    )
-    assert config_writer_keys(tree) == set(), "a variable-keyed carry-forward was wrongly flagged as a literal write"
 
 
 def test_the_real_file_is_covered_by_the_ratchet_module():

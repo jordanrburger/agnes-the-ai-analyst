@@ -1,0 +1,13 @@
+{
+  "path": "/store/new",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Upload to Store",
+    "chrome": "app",
+    "admin": false
+  },
+  "gate": {}
+}

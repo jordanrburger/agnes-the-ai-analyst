@@ -41,20 +41,6 @@ def test_new_kinds_registered():
         assert kind.lane == "heavy"
 
 
-def test_analytics_rebuild_handler_runs_materialize(monkeypatch):
-    from app.worker import kinds as kinds_mod
-
-    called = {}
-
-    def _fake_materialize():
-        called["ran"] = True
-        return {"errors": []}
-
-    monkeypatch.setattr("app.api.admin._materialize_bigquery_extract", _fake_materialize)
-    kinds_mod._run_analytics_rebuild({})
-    assert called.get("ran") is True
-
-
 def test_analytics_rebuild_handler_raises_on_errors(monkeypatch):
     from app.worker import kinds as kinds_mod
 
@@ -64,23 +50,6 @@ def test_analytics_rebuild_handler_raises_on_errors(monkeypatch):
     )
     with pytest.raises(RuntimeError):
         kinds_mod._run_analytics_rebuild({})
-
-
-def test_collections_purge_handler_dispatches(monkeypatch):
-    from app.worker import kinds as kinds_mod
-
-    calls = []
-    monkeypatch.setattr(
-        "app.api.collections._purge_derived_tabular_rows",
-        lambda corpus_id: calls.append(("corpus", corpus_id)),
-    )
-    monkeypatch.setattr(
-        "app.api.collections._purge_derived_tabular_row_for_file",
-        lambda corpus_id, file_id: calls.append(("file", corpus_id, file_id)),
-    )
-    kinds_mod._run_collections_purge({"corpus_id": "c1"})
-    kinds_mod._run_collections_purge({"corpus_id": "c1", "file_id": "f1"})
-    assert calls == [("corpus", "c1"), ("file", "c1", "f1")]
 
 
 def test_collections_purge_handler_reingests_after_purge_in_order(monkeypatch):

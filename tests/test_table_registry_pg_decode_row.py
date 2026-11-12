@@ -20,6 +20,8 @@ that parity in.
 """
 from __future__ import annotations
 
+import pytest
+
 from src.repositories.table_registry_pg import TableRegistryPgRepository
 
 
@@ -67,28 +69,15 @@ def test_decode_row_normalizes_none_to_empty_list_for_all_keys():
     assert decoded["pairs_well_with"] == []
 
 
-def test_decode_row_normalizes_empty_string_to_empty_list():
-    """Parity with DuckDB: legacy empty-string sentinel → []."""
-    decoded = TableRegistryPgRepository._decode_row(
-        {"platforms": "", "gotchas": ""}
-    )
-    assert decoded["platforms"] == []
-    assert decoded["gotchas"] == []
-
-
-def test_decode_row_normalizes_parse_failure_to_empty_list():
-    """Parity with DuckDB: unparseable → [] (not ``"notjson"`` left raw)."""
-    decoded = TableRegistryPgRepository._decode_row(
-        {"platforms": "notjson", "gotchas": "{not valid json"}
-    )
-    assert decoded["platforms"] == []
-    assert decoded["gotchas"] == []
-
-
-def test_decode_row_normalizes_non_list_parsed_value_to_empty_list():
-    """Parity with DuckDB: parsed-but-not-a-list (e.g. JSON object/scalar) → []."""
-    decoded = TableRegistryPgRepository._decode_row(
-        {"platforms": '{"not": "a list"}', "gotchas": '"just a string"'}
-    )
+@pytest.mark.parametrize(
+    ("platforms", "gotchas"),
+    [
+        pytest.param("", "", id="empty_string"),
+        pytest.param("notjson", "{not valid json", id="parse_failure"),
+        pytest.param('{"not": "a list"}', '"just a string"', id="non_list"),
+    ],
+)
+def test_decode_row_normalizes_garbage_to_empty_list(platforms, gotchas):
+    decoded = TableRegistryPgRepository._decode_row({"platforms": platforms, "gotchas": gotchas})
     assert decoded["platforms"] == []
     assert decoded["gotchas"] == []

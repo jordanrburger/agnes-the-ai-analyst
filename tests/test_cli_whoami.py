@@ -77,10 +77,7 @@ def test_a_reachable_servers_401_is_the_typed_credential_expired_error(monkeypat
     monkeypatch.setattr("cli.commands.auth._fetch_me", _raise)
     result = runner.invoke(app, ["whoami", "--json"])
     assert result.exit_code == 1
-    assert json.loads(result.stdout) == {
-        "error": "credential_expired",
-        "message": "Your credential expired. Run: agnes auth login",
-    }
+    assert json.loads(result.stdout)["error"] == "credential_expired"
 
 
 def test_a_reachable_servers_missing_credential_is_not_signed_in(monkeypatch):

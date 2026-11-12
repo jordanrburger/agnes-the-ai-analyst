@@ -7,4 +7,6 @@ export type SemanticSourceSyncReport = components['schemas']['SemanticSourceSync
 
 export type SemanticSourceKind = 'git' | 'upload' | 'connection'
 export type SemanticSourceAdapter =
-  'snowflake_semantic' | 'databricks_metric_views' | 'keboola_metastore'
+  | 'snowflake_semantic'
+  | 'databricks_metric_views'
+  | 'keboola_metastore'

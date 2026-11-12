@@ -59,12 +59,15 @@ artifact is still instance-only.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 import secrets as _secrets
+import zlib
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from fastapi import Request
 
@@ -97,9 +100,8 @@ HANDOFF_NONCE_COOKIE = "pub_hs"
 #: falls back to the document itself.
 HANDOFF_RETURN_COOKIE = "pub_hs_next"
 
-#: Upper bound on a return path. Real reader URLs are short; the cap keeps a
-#: planted cookie from carrying anything bulky into a ``Location`` header.
-RETURN_PATH_MAX_LENGTH = 512
+RETURN_PATH_MAX_LENGTH = 8192
+RETURN_COOKIE_MAX_LENGTH = 3500
 
 #: One path segment below ``/p/<share>``: unreserved characters only, so no
 #: percent-encoding (``%2e%2e``), backslash, ``:``, ``@`` or whitespace.
@@ -120,6 +122,8 @@ def safe_return_path(value: str | None, share_id: str) -> str | None:
     """
     if not value or not share_id or len(value) > RETURN_PATH_MAX_LENGTH:
         return None
+    if len(value.partition("?")[0]) > 512:
+        return None
     base = f"/p/{share_id}"
     if not value.startswith(base):
         return None
@@ -136,6 +140,41 @@ def safe_return_path(value: str | None, share_id: str) -> str | None:
             if segment in (".", "..") or not _RETURN_SEGMENT_RE.fullmatch(segment):
                 return None
     return value
+
+
+def encode_return_cookie(value: str, share_id: str) -> str | None:
+    if safe_return_path(value, share_id) is None:
+        return None
+    if len(value) <= 512:
+        return quote(value, safe="")
+    try:
+        compressed = zlib.compress(value.encode("ascii"), level=9)
+    except UnicodeError:
+        return None
+    encoded = "z." + base64.urlsafe_b64encode(compressed).decode("ascii").rstrip("=")
+    return encoded if len(encoded) <= RETURN_COOKIE_MAX_LENGTH else None
+
+
+def decode_return_cookie(value: str, share_id: str) -> str | None:
+    if len(value) > RETURN_COOKIE_MAX_LENGTH:
+        return None
+    if not value.startswith("z."):
+        return safe_return_path(unquote(value), share_id)
+    try:
+        payload = value[2:]
+        compressed = base64.b64decode(payload + "=" * (-len(payload) % 4), altchars=b"-_", validate=True)
+        inflater = zlib.decompressobj()
+        decoded = inflater.decompress(compressed, RETURN_PATH_MAX_LENGTH + 1)
+        if (
+            len(decoded) > RETURN_PATH_MAX_LENGTH
+            or not inflater.eof
+            or inflater.unconsumed_tail
+            or inflater.unused_data
+        ):
+            return None
+        return safe_return_path(decoded.decode("ascii"), share_id)
+    except (binascii.Error, ValueError, UnicodeError, zlib.error):
+        return None
 
 
 #: Unlock-proof cookie prefix; the share id is part of the NAME so several
@@ -237,6 +276,9 @@ class ReaderContext:
     #: reader) — for the few decisions that need the full row, e.g. the
     #: reader menu's "Discuss in Agnes" link (``agent_read_level``).
     user: Any = field(default=None, repr=False)
+    asset_binding: dict | None = None
+    opened_at: datetime | None = None
+    speculative: bool = False
 
     @property
     def share_id(self) -> str:
@@ -381,15 +423,23 @@ def reader_level(user: Any, artifact: dict) -> str | None:
     answer "no such artifact". ``external_access: deny`` collapses
     ``public`` down to ``instance``, so it opens nothing there.
     """
-    from app.artifacts.access import effective_level
+    from app.artifacts.access import effective_level, public_link_active
     from app.instance_config import artifacts_config
 
-    level = effective_level(user, artifact)
+    level = effective_level(_without_admin(user), artifact)
     if level is not None:
         return level
-    if artifact.get("visibility") == "public" and artifacts_config().get("external_access") != "deny":
+    if public_link_active(artifact) and artifacts_config().get("external_access") != "deny":
         return "read"
     return None
+
+
+def _without_admin(user: Any) -> Any:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("is_admin"):
+        return user
+    return {**user, "is_admin": False}
 
 
 def _artifacts_host() -> str:
@@ -510,18 +560,6 @@ _AGENT_DRIVEN_CREDENTIAL_KINDS = frozenset({"a chat-session credential", "an MCP
 
 
 def origin_credential(request: Request) -> dict | None:
-    """The main-origin credential ``request`` authenticated with, as the
-    binding a handoff or embed code (and the reader session it produces)
-    carries: ``{"k": "session", "iat", "exp"}`` for a session JWT,
-    ``{"k": "pat", "jti"}`` for a PAT, ``{"k": "dev"}`` on a
-    ``LOCAL_DEV_MODE`` stack, where no credential exists at all.
-
-    Same precedence as ``app.auth.dependencies.get_current_user``: the
-    ``Authorization`` header first, then the ``access_token`` cookie.
-    ``None`` for anything else (a restricted principal's token, a service
-    token, a Storage API header) — such a caller is not handed a reader
-    session.
-    """
     from app.auth.dependencies import is_local_dev_mode, non_interactive_credential_kind
 
     if is_local_dev_mode():
@@ -539,7 +577,10 @@ def origin_credential(request: Request) -> dict | None:
     payload = verify_token(token) or {}
     typ = payload.get("typ")
     if typ == "pat" and payload.get("jti"):
-        return {"k": "pat", "jti": str(payload["jti"])}
+        ancestry = _pat_ancestry_field(payload)
+        if ancestry is None:
+            return None
+        return {"k": "pat", "jti": str(payload["jti"]), **ancestry}
     if typ in (None, "session") and payload.get("iat"):
         try:
             return {"k": "session", "iat": int(payload["iat"]), "exp": int(payload.get("exp") or 0)}
@@ -589,17 +630,33 @@ def code_binding_user(binding: Any, user_id: str) -> dict | None:
     return live_session_user(str(user_id), admin, issued_ms, origin=binding["origin"])
 
 
-def _pat_live(jti: str, subject: str) -> bool:
-    """The PAT ``jti`` still exists for ``subject``, unrevoked and unexpired."""
-    from app.auth.pat_resolver import pat_is_expired
+_PAT_ANCESTRY_KEY = "anc"
+
+
+def _pat_ancestry_field(payload: dict) -> dict | None:
+    from app.auth.pat_resolver import token_ancestry
+
+    ancestry = token_ancestry(payload)
+    if ancestry is None:
+        return None
+    return {_PAT_ANCESTRY_KEY: list(ancestry)} if ancestry else {}
+
+
+def _pat_live(jti: str, subject: str, ancestry: Any = None) -> bool:
+    from app.auth.pat_resolver import lineage_refusal, pat_is_expired
     from src.repositories import access_token_repo
 
-    record = access_token_repo().get_by_id(jti) if jti else None
+    ancestry = [] if ancestry is None else ancestry
+    if not isinstance(ancestry, list) or not all(isinstance(token_id, str) and token_id for token_id in ancestry):
+        return False
+    tokens = access_token_repo()
+    record = tokens.get_by_id(jti) if jti else None
     return (
         record is not None
         and str(record.get("user_id") or "") == str(subject)
         and record.get("revoked_at") is None
         and not pat_is_expired(record)
+        and lineage_refusal(tokens, ancestry) is None
     )
 
 
@@ -629,7 +686,7 @@ def origin_credential_live(origin: dict, owner: Any) -> bool:
             return False
         return not session_revoked(owner, iat)
     if kind == "pat":
-        return _pat_live(str(origin.get("jti") or ""), str(owner.get("id") or ""))
+        return _pat_live(str(origin.get("jti") or ""), str(owner.get("id") or ""), origin.get(_PAT_ANCESTRY_KEY))
     if kind == "dev":
         from app.auth.dependencies import is_local_dev_mode
 
@@ -725,13 +782,7 @@ def _viewer_user(request: Request, host: str) -> Any:
     return live_session_user(session.user_id, _session_admin(session), session.issued_ms, origin=session.origin)
 
 
-def _pat_user(request: Request) -> tuple[Any, str | None]:
-    """``(user, jti)`` an ``Authorization: Bearer`` PAT resolves to, or ``(None, None)``.
-
-    A ``typ="pat"`` token only — see the module docstring. Everything else
-    that the shared signing key can produce is refused before the resolver
-    is asked, this host's own ``artdata`` data token first of all.
-    """
+def _pat_user(request: Request) -> tuple[Any, dict | None]:
     header = request.headers.get("authorization") or ""
     if not header.lower().startswith("bearer "):
         return None, None
@@ -747,7 +798,10 @@ def _pat_user(request: Request) -> tuple[Any, str | None]:
     user, _reason = resolve_token_to_user(None, token, request)
     if user is None or not isinstance(user, dict) or not account_usable(user):
         return None, None
-    return user, str(payload["jti"])
+    ancestry = _pat_ancestry_field(payload)
+    if ancestry is None:
+        return None, None
+    return user, {"sb": "pat", "pjti": str(payload["jti"]), **ancestry}
 
 
 def _credentials(request: Request, artifact: dict) -> _Credentials:
@@ -769,9 +823,7 @@ def _credentials(request: Request, artifact: dict) -> _Credentials:
             if session.origin is not None:
                 binding["org"] = dict(session.origin)
     else:
-        user, jti = _pat_user(request)
-        if user is not None:
-            binding = {"sb": "pat", "pjti": jti}
+        user, binding = _pat_user(request)
     if user is not None:
         level = reader_level(user, artifact)
         if level is None:
@@ -877,7 +929,7 @@ def charge_password_attempt(request: Request, artifact_id: str) -> None:
         )
 
 
-def _password_satisfied(request: Request, artifact: dict) -> bool:
+def _password_satisfied(request: Request, artifact: dict, *, allow_header: bool = True) -> bool:
     """Whether this request carries valid proof of the password."""
     from src.artifacts.secrets import verify_secret
 
@@ -885,7 +937,7 @@ def _password_satisfied(request: Request, artifact: dict) -> bool:
     cookie = request.cookies.get(cookie_name(request, unlock_cookie_name(artifact["share_id"])))
     if cookie and read_unlock_cookie(cookie, artifact["share_id"], epoch):
         return True
-    supplied = request.headers.get(PASSWORD_HEADER) or ""
+    supplied = (request.headers.get(PASSWORD_HEADER) or "") if allow_header else ""
     if not supplied:
         return False
     charge_password_attempt(request, str(artifact["id"]))
@@ -901,35 +953,46 @@ def _handoff_location(share_id: str, nonce: str) -> str:
     return f"{base}/artifacts/handoff?share={quote(share_id, safe='')}&n={nonce_hash(nonce)}"
 
 
-def resolve_reader_context(request: Request, share_id: str, *, need: str = "read") -> ReaderContext:
+def resolve_reader_context(
+    request: Request,
+    share_id: str,
+    *,
+    need: str = "read",
+    allow_password_header: bool = True,
+    prefetched_artifact: dict | None = None,
+    prefetched_credentials: _Credentials | None = None,
+) -> ReaderContext:
     """The caller's standing on one artifact, or a challenge/404.
 
     ``need="meta"`` waives the password gate (metadata is readable while
     locked); everything else is identical.
     """
-    from app.artifacts.access import at_least
+    from app.artifacts.access import at_least, public_link_active
     from app.instance_config import artifacts_config
+    from src.artifacts.recent_opens import speculative_request
+    from src.audit_context import request_started_at
     from src.repositories import artifacts_repo
 
+    opened_at = request_started_at()
     if request.method in _MUTATING:
         require_own_origin(request, cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE))))
 
-    artifact = artifacts_repo().get_by_share_id(share_id)
-    if artifact is None or artifact.get("status") == "trashed":
+    artifact = prefetched_artifact if prefetched_artifact is not None else artifacts_repo().get_by_share_id(share_id)
+    if artifact is None or artifact.get("status") == "trashed" or artifact.get("share_id") != share_id:
         # Trashed reads as gone on the reader side: the link is what a reader
         # holds, and "in the bin" is the owner's business, not the link's.
         raise NotFound("no such artifact")
 
     config = artifacts_config()
     external_denied = config.get("external_access") == "deny"
-    credentials = _credentials(request, artifact)
+    credentials = prefetched_credentials if prefetched_credentials is not None else _credentials(request, artifact)
     if credentials.read_only and request.method in _MUTATING:
         raise view_as_read_only_error()
 
     # Visibility gate. `public` with external access allowed is the only case
     # an anonymous caller passes; `deny` collapses public down to instance,
     # which is the whole point of the switch.
-    needs_identity = artifact["visibility"] != "public" or external_denied
+    needs_identity = not public_link_active(artifact) or external_denied
     if needs_identity and credentials.actor is None:
         nonce = _secrets.token_urlsafe(32)
         raise HandoffRequired(
@@ -954,7 +1017,9 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
     # Password gate. Editors (manage-and-above) bypass it (spec §8.3).
     unlocked = True
     if password_active(artifact) and need != "meta":
-        if at_least(credentials.level, "manage") or _password_satisfied(request, artifact):
+        if at_least(credentials.level, "manage") or _password_satisfied(
+            request, artifact, allow_header=allow_password_header
+        ):
             unlocked = True
         else:
             raise PasswordChallenge(share_id=str(artifact["share_id"]))
@@ -967,7 +1032,135 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
         read_only=credentials.read_only,
         binding=credentials.binding,
         user=credentials.user,
+        opened_at=opened_at,
+        speculative=speculative_request(request.headers),
     )
+
+
+def resolve_space_members(
+    request: Request,
+    parent: ReaderContext,
+    artifacts: dict[str, dict],
+    *,
+    repo: Any,
+) -> dict[str, ReaderContext]:
+    from app.artifacts.access import effective_levels, human_id, public_link_active
+    from app.instance_config import artifacts_config
+    from src.artifacts.errors import ArtifactError
+
+    user = parent.user
+    levels = effective_levels(_without_admin(user), artifacts, repo=repo) if user is not None else {}
+    external_allowed = artifacts_config().get("external_access") != "deny"
+    resolved = {}
+    for key, artifact in artifacts.items():
+        level = levels.get(key)
+        if user is not None:
+            if level is None and public_link_active(artifact) and external_allowed:
+                level = "read"
+            if level is None:
+                continue
+        credentials = _Credentials(
+            actor={"id": human_id(user), "level": level} if user is not None else None,
+            level=level,
+            user=user,
+            read_only=parent.read_only,
+            binding=parent.binding,
+        )
+        try:
+            resolved[key] = resolve_reader_context(
+                request,
+                str(artifact["share_id"]),
+                allow_password_header=False,
+                prefetched_artifact=artifact,
+                prefetched_credentials=credentials,
+            )
+        except (ReaderChallenge, ArtifactError):
+            continue
+    return resolved
+
+
+def space_reader_enabled() -> bool:
+    from app.switches import switch_value
+
+    try:
+        return bool(switch_value("artifact_knowledge_spaces") and switch_value("artifact_space_reader"))
+    except KeyError:
+        return False
+
+
+def resolve_space_context(request: Request, member: ReaderContext) -> dict | None:
+    from src.artifacts.errors import ArtifactError
+    from src.repositories import artifact_spaces_repo, artifacts_repo
+
+    if not space_reader_enabled():
+        return None
+    values = request.query_params.getlist("space")
+    if len(values) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", values[0]):
+        return None
+    current = str(member.artifact["share_id"])
+    if values[0] == current:
+        return None
+    chain = [values[0]]
+    paths = request.query_params.getlist("space_path")
+    if len(paths) == 1 and len(paths[0]) <= 1031:
+        supplied = paths[0].split(",")
+        if (
+            1 <= len(supplied) <= 8
+            and len(set(supplied)) == len(supplied)
+            and supplied[-1] == values[0]
+            and current not in supplied
+            and all(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", item) for item in supplied)
+        ):
+            chain = supplied
+    repo = artifact_spaces_repo()
+    child = member.artifact_id
+    ancestors: list[dict[str, Any]] = []
+    for share in reversed(chain):
+        try:
+            parent = resolve_reader_context(request, share, allow_password_header=False)
+        except (ReaderChallenge, ArtifactError):
+            break
+        number = parent.artifact.get("head_version")
+        if number is None:
+            break
+        version = artifacts_repo().get_version(parent.artifact_id, int(number))
+        space = repo.get(parent.artifact_id)
+        if (
+            version is None
+            or version.get("state") != "live"
+            or space is None
+            or not repo.has_member(parent.artifact_id, child)
+        ):
+            break
+        ancestors.insert(
+            0,
+            {
+                "share_id": str(parent.artifact["share_id"]),
+                "title": str(parent.artifact.get("title") or "Space"),
+                "navigation_enabled": bool(space.get("navigation_enabled", True)),
+            },
+        )
+        child = parent.artifact_id
+    if not ancestors:
+        return None
+    result: dict[str, Any] = {
+        **ancestors[-1],
+        "ancestors": ancestors,
+        "path": ",".join(item["share_id"] for item in ancestors),
+        "navigation_enabled": ancestors[0]["navigation_enabled"],
+    }
+    positions = request.query_params.getlist("space_position")
+    if len(positions) == 1 and re.fullmatch(r"[0-9]{1,8}", positions[0]) and int(positions[0]) <= 10000000:
+        result["position"] = str(int(positions[0]))
+    for name, maximum in (("offset", 100000), ("limit", 100)):
+        values = request.query_params.getlist("space_" + name)
+        minimum = 1 if name == "limit" else 0
+        if len(values) == 1 and re.fullmatch(r"[0-9]{1,6}", values[0]) and minimum <= int(values[0]) <= maximum:
+            result[name] = str(int(values[0]))
+    queries = request.query_params.getlist("space_q")
+    if len(queries) == 1 and len(queries[0]) <= 200:
+        result["q"] = queries[0]
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1248,6 +1441,10 @@ def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:
     return token, ttl_s
 
 
+def binding_holds(binding: dict, subject: str) -> bool:
+    return _binding_holds({"bnd": binding}, subject)
+
+
 def _binding_holds(claims: dict, subject: str) -> bool:
     """Whether the credential a data token was minted under is still live.
 
@@ -1286,7 +1483,7 @@ def _binding_holds(claims: dict, subject: str) -> bool:
         admin = str(binding.get("sadm") or "") or None
         return live_session_user(subject, admin, issued_ms, origin=origin) is not None
     if kind == "pat":
-        return _pat_live(str(binding.get("pjti") or ""), subject)
+        return _pat_live(str(binding.get("pjti") or ""), subject, binding.get(_PAT_ANCESTRY_KEY))
     if kind == "code":
         try:
             issued_ms = int(binding.get("cms") or 0)
@@ -1311,12 +1508,13 @@ def public_snapshot_allowed(artifact: dict) -> bool:
     one reader. The backing account's audience rule is checked by the
     caller, exactly as for a token.
     """
+    from app.artifacts.access import public_link_active
     from app.instance_config import artifacts_config
 
     return (
         bool(artifact.get("public_snapshot_allowed"))
         and (artifact.get("data_mode") or "none") == "shared"
-        and artifact.get("visibility") == "public"
+        and public_link_active(artifact)
         and artifact.get("status") != "trashed"
         and not password_active(artifact)
         and artifacts_config().get("external_access") != "deny"
@@ -1376,7 +1574,6 @@ def csrf_ok(request: Request, supplied: str) -> bool:
 
 
 __all__ = [
-    "AccessRequestable",
     "CSRF_COOKIE",
     "CSRF_FIELD",
     "DATA_TOKEN_TTL_SECONDS",
@@ -1388,6 +1585,7 @@ __all__ = [
     "UNLOCK_COOKIE_PREFIX",
     "UNLOCK_PER_ARTIFACT_PER_HOUR",
     "VIEWER_COOKIE",
+    "AccessRequestable",
     "DataContext",
     "HandoffRequired",
     "HandoffUnavailable",
@@ -1396,6 +1594,7 @@ __all__ = [
     "ReaderChallenge",
     "ReaderContext",
     "account_usable",
+    "binding_holds",
     "charge_password_attempt",
     "code_binding_user",
     "cookie_name",

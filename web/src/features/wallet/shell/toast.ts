@@ -1,3 +1,3 @@
-import type { ToastKind } from '../../../components/Toaster'
+import type { ToastKind } from '../../../patterns/toast'
 
 export type Toast = (text: string, kind?: ToastKind) => void

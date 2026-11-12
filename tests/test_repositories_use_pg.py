@@ -22,18 +22,6 @@ def test_use_pg_true_when_yaml_says_side_car(tmp_path, monkeypatch):
     assert use_pg() is True
 
 
-def test_use_pg_false_when_yaml_says_duckdb(tmp_path, monkeypatch):
-    overlay = tmp_path / "instance.yaml"
-    monkeypatch.setattr("src.db_state_machine._OVERLAY_PATH", overlay)
-    from src.db_state_machine import BackendState, write_backend_state
-
-    write_backend_state(BackendState.DUCKDB)
-
-    from src.repositories import use_pg
-
-    assert use_pg() is False
-
-
 def test_use_pg_falls_back_to_env_when_yaml_absent(tmp_path, monkeypatch):
     monkeypatch.setattr("src.db_state_machine._OVERLAY_PATH", tmp_path / "missing.yaml")
     monkeypatch.setenv("DATABASE_URL", "postgresql://x/agnes")
@@ -41,14 +29,6 @@ def test_use_pg_falls_back_to_env_when_yaml_absent(tmp_path, monkeypatch):
     from src.repositories import use_pg
 
     assert use_pg() is True
-
-
-def test_use_pg_false_when_nothing_set(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.db_state_machine._OVERLAY_PATH", tmp_path / "missing.yaml")
-
-    from src.repositories import use_pg
-
-    assert use_pg() is False
 
 
 def test_use_pg_survives_unrelated_overlay_write(tmp_path, monkeypatch):

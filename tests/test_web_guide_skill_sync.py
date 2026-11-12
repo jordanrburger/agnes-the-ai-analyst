@@ -62,22 +62,9 @@ BUILTIN_COPY = Path("src/_builtin_marketplace/plugins/agnes-analyst/skills/agnes
 #: Paths the guide may mention that are neither user-facing template routes
 #: nor admin-nav entries. Each needs a reason; an entry without one is drift.
 ALLOWED_EXTRA_PATHS: dict[str, str] = {
-    "/auth/password/change": (
-        "live page registered by the password auth provider "
-        "(app/auth/providers/password.py), outside app/web/router.py's "
-        "sweep; linked from the rail's user menu as 'Change password'"
-    ),
-    "/notifications": (
-        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
-        "app/web/router.py; linked from the rail's Notifications row with the unread badge"
-    ),
-    "/me/connections": (
-        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
-        "app/web/router.py; where a person connects, tests and removes their own MCP credentials"
-    ),
-    "/me/memories": (
-        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
-        "app/web/router.py; linked from the rail's account menu as 'What Agnes remembers'"
+    "/settings": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; redirects to the Settings profile page"
     ),
 }
 
@@ -117,9 +104,17 @@ def _admin_nav_paths() -> set[str]:
             hrefs.add(section["href"])
         for entry in _section_entries(section):
             hrefs.add(entry["href"])
+            # An item may carry a tab strip of its own (Agents → Requests).
+            hrefs |= {tab["href"] for tab in entry.get("tabs", ())}
     hrefs |= {e["href"] for e in ADMIN_NAV_OFFNAV}
     hrefs |= {e["href"] for e in ADMIN_NAV_DOCS}
     return {h.split("?", 1)[0].rstrip("/") or "/" for h in hrefs}
+
+
+def _spa_page_paths() -> set[str]:
+    from app.web.spa import load_spa_routes
+
+    return {r.path for r in load_spa_routes() if r.spa and not r.admin and "{" not in r.path}
 
 
 def test_the_guide_ships_in_the_bundled_template():
@@ -173,7 +168,7 @@ def test_verb_prefixed_mentions_are_api_paths_only():
 def test_the_guide_names_only_live_paths():
     """The reverse sweep: a page deleted or folded into the Library must take
     its guide entry with it, or the agent keeps recommending a dead URL."""
-    live = _user_facing_page_routes() | _admin_nav_paths() | set(ALLOWED_EXTRA_PATHS)
+    live = _user_facing_page_routes() | _admin_nav_paths() | _spa_page_paths() | set(ALLOWED_EXTRA_PATHS)
     stale = _mentioned_paths() - live
     assert not stale, (
         f"The web guide mentions paths that are not live pages: {sorted(stale)}. "

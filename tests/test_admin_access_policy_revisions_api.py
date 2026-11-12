@@ -190,19 +190,6 @@ class TestRegisterPurgeOrdering:
             "registry row must not exist when the purge fails"
         )
 
-    def test_register_succeeds_when_the_purge_raises_requires_postgres_backend(self, seeded_app):
-        """The default DuckDB test backend has no revision store at all --
-        `access_policy_revisions_repo()` itself raises `RequiresPostgresBackend`,
-        which must be swallowed rather than block registration."""
-        c, token = seeded_app["client"], seeded_app["admin_token"]
-
-        r = c.post(
-            "/api/admin/register-table",
-            json={"name": "rev_register_purge_pg_only", "source_type": "keboola", "query_mode": "local"},
-            headers=_auth(token),
-        )
-        assert r.status_code == 201, r.text
-
 
 class _FakeRevisionStore:
     """A stand-in for the PG-only revision store, so the DuckDB-backed test

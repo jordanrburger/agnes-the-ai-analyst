@@ -1,3 +1,4 @@
+import AgnesCore
 import AppKit
 import SwiftUI
 
@@ -5,6 +6,7 @@ struct ChatComposerView: View {
   @ObservedObject var model: ChatModel
   @ObservedObject var app: AppModel
   @ObservedObject var account: AccountModel
+  var isHero = false
   /// The upload is no longer immediate — the panel only stages a URL,
   /// and the kind/table-name row below confirms it.
   @State private var pendingUploadURL: URL?
@@ -12,11 +14,15 @@ struct ChatComposerView: View {
   @State private var tableName = ""
   @State private var isAgentMenuPresented = false
   @State private var agentFilterTerm = ""
+  @FocusState private var isEditorFocused: Bool
 
   private var draft: Binding<String> {
     Binding(get: { model.currentState.draft }, set: { model.setDraft($0) })
   }
 
+  private var radius: CGFloat {
+    isHero ? AgnesTheme.heroComposerRadius : AgnesTheme.composerRadius
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 9) {
@@ -39,7 +45,7 @@ struct ChatComposerView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(AgnesTheme.surfaceMuted, in: Capsule())
+            .background(AgnesTheme.assistantSoft, in: Capsule())
           }
         }
       }
@@ -48,58 +54,7 @@ struct ChatComposerView: View {
         uploadConfirmationRow(for: pendingUploadURL)
       }
 
-      HStack(alignment: .bottom, spacing: 9) {
-        Button {
-          chooseUpload()
-        } label: {
-          Image(systemName: "plus.circle")
-        }
-        .buttonStyle(.plain)
-        // Gated on `canIssueCommand` too — without it, the `+` button stayed
-        // enabled while disconnected, opened the modal panel, and the upload
-        // then silently no-op'd inside the model. A disabled control is a
-        // better failure than that.
-        .disabled(
-          model.pending.upload != nil || model.currentState.isReadOnly || !model.canIssueCommand
-        )
-        .help(model.canIssueCommand ? Vocabulary.chatAttachFile : SendBlockedReason.notConnected)
-        .accessibilityLabel(Vocabulary.chatAttachFile)
-
-        ZStack(alignment: .topLeading) {
-          if draft.wrappedValue.isEmpty {
-            Text(Vocabulary.chatComposerPlaceholder)
-              .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
-              .foregroundStyle(AgnesTheme.textMuted)
-              .padding(.horizontal, 10)
-              .padding(.vertical, 12)
-              .allowsHitTesting(false)
-          }
-          TextEditor(text: draft)
-            .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
-            .scrollContentBackground(.hidden)
-        }
-        .frame(minHeight: 44, maxHeight: 140)
-        .padding(6)
-        .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
-        .overlay {
-          RoundedRectangle(cornerRadius: AgnesTheme.controlRadius).stroke(AgnesTheme.border)
-        }
-
-        if model.turn.isActive {
-          Button(Vocabulary.chatStop) { Task { await model.stop() } }
-            .buttonStyle(AgnesSecondaryButtonStyle())
-            .disabled(model.pending.cancel != nil)
-        } else {
-          // Every path — click, shortcut, chip — goes through `send()`, which
-          // re-checks `canSend` after reserving the turn.
-          Button(Vocabulary.chatSend) { Task { await model.send() } }
-            .buttonStyle(AgnesPrimaryButtonStyle())
-            .keyboardShortcut(.return, modifiers: .command)
-            .disabled(!model.canSend)
-            .help(model.sendBlockedReason ?? "\(Vocabulary.chatSend) (\u{2318}\u{21A9})")
-            .accessibilityLabel(Vocabulary.chatSend)
-        }
-      }
+      composerPill
 
       // A disabled Send used to give no reason at all — read-only and fatal
       // already had banners, so "not connected" and "a turn is still
@@ -108,14 +63,102 @@ struct ChatComposerView: View {
         Text(reason)
           .font(.caption2)
           .foregroundStyle(AgnesTheme.textMuted)
+          .padding(.horizontal, 12)
       }
-
-      Divider().overlay(AgnesTheme.border)
-      agentSelectorRow
     }
-    .padding(14)
-    .background(AgnesTheme.surface)
     .task { await model.refreshAgentCards() }
+  }
+
+  private var composerPill: some View {
+    HStack(alignment: .bottom, spacing: 8) {
+      Button {
+        chooseUpload()
+      } label: {
+        Image(systemName: "plus")
+          .font(AgnesTheme.font(size: 15, weight: .medium))
+          .foregroundStyle(AgnesTheme.textSecondary)
+          .frame(width: 32, height: 32)
+          .background(AgnesTheme.hoverWash, in: Circle())
+          .contentShape(Circle())
+      }
+      .buttonStyle(.plain)
+      .disabled(
+        model.pending.upload != nil || model.currentState.isReadOnly || !model.canIssueCommand
+      )
+      .help(model.canIssueCommand ? Vocabulary.chatAttachFile : SendBlockedReason.notConnected)
+      .accessibilityLabel(Vocabulary.chatAttachFile)
+      .padding(.bottom, 6)
+
+      agentSelectorButton
+        .padding(.bottom, 6)
+
+      TextField(Vocabulary.chatComposerPlaceholder, text: draft, axis: .vertical)
+        .textFieldStyle(.plain)
+        .font(AgnesTheme.font(size: 14))
+        .foregroundStyle(AgnesTheme.text)
+        .lineLimit(1...8)
+        .focused($isEditorFocused)
+        .onKeyPress(.return, phases: .down) { press in
+          ComposerReturnKey.handle(press) {
+            Task { await model.send() }
+          }
+        }
+        .frame(minHeight: AgnesTheme.sendButtonSize, alignment: .center)
+
+      sendOrStopButton
+    }
+    .padding(.leading, 10)
+    .padding(.trailing, 6)
+    .padding(.vertical, 6)
+    .frame(minHeight: isHero ? AgnesTheme.heroComposerMinHeight : nil)
+    .background(AgnesTheme.surface, in: RoundedRectangle(cornerRadius: radius))
+    .overlay {
+      RoundedRectangle(cornerRadius: radius)
+        .stroke(isEditorFocused ? AgnesTheme.assistant : AgnesTheme.assistantLine, lineWidth: 1.5)
+    }
+    .background {
+      RoundedRectangle(cornerRadius: radius + 4)
+        .fill(AgnesTheme.assistant.opacity(isEditorFocused ? 0.14 : 0))
+        .padding(-4)
+    }
+    .animation(.easeOut(duration: 0.12), value: isEditorFocused)
+    .onTapGesture { isEditorFocused = true }
+  }
+
+  @ViewBuilder
+  private var sendOrStopButton: some View {
+    if model.turn.isActive {
+      Button {
+        Task { await model.stop() }
+      } label: {
+        roundIcon("stop.fill")
+      }
+      .buttonStyle(.plain)
+      .disabled(model.pending.cancel != nil)
+      .help(Vocabulary.chatStop)
+      .accessibilityLabel(Vocabulary.chatStop)
+    } else {
+      Button {
+        Task { await model.send() }
+      } label: {
+        roundIcon("arrow.up")
+      }
+      .buttonStyle(.plain)
+      .keyboardShortcut(.return, modifiers: .command)
+      .disabled(!model.canSend)
+      .opacity(model.canSend ? 1 : 0.45)
+      .help(model.sendBlockedReason ?? "\(Vocabulary.chatSend) (\u{21A9})")
+      .accessibilityLabel(Vocabulary.chatSend)
+    }
+  }
+
+  private func roundIcon(_ systemName: String) -> some View {
+    Image(systemName: systemName)
+      .font(AgnesTheme.font(size: 16, weight: .bold))
+      .foregroundStyle(AgnesTheme.actionInk)
+      .frame(width: AgnesTheme.sendButtonSize, height: AgnesTheme.sendButtonSize)
+      .background(AgnesTheme.assistant, in: Circle())
+      .contentShape(Circle())
   }
 
   private func uploadConfirmationRow(for url: URL) -> some View {
@@ -167,7 +210,6 @@ struct ChatComposerView: View {
     pendingUploadURL = url
   }
 
-  // MARK: - Agent selector (spec 3.2/3.7): below the composer, not above it.
 
   /// The current-agent label now lives on `ChatModel`
   /// (`currentAgentSelectorLabel`) so it is directly testable and shares
@@ -197,19 +239,22 @@ struct ChatComposerView: View {
     }
   }
 
-  private var agentSelectorRow: some View {
-    HStack {
-      Button {
-        isAgentMenuPresented = true
-      } label: {
-        Label(currentAgentLabel, systemImage: "person.crop.circle")
-          .font(.caption)
-      }
-      .buttonStyle(.plain)
-      .popover(isPresented: $isAgentMenuPresented, arrowEdge: .top) {
-        agentMenu
-      }
-      Spacer()
+  private var agentSelectorButton: some View {
+    Button {
+      isAgentMenuPresented = true
+    } label: {
+      Image(systemName: "cpu")
+        .font(AgnesTheme.font(size: 14, weight: .medium))
+        .foregroundStyle(AgnesTheme.textSecondary)
+        .frame(width: 32, height: 32)
+        .background(AgnesTheme.hoverWash, in: Circle())
+        .contentShape(Circle())
+    }
+    .buttonStyle(.plain)
+    .help(currentAgentLabel)
+    .accessibilityLabel(currentAgentLabel)
+    .popover(isPresented: $isAgentMenuPresented, arrowEdge: .top) {
+      agentMenu
     }
   }
 
@@ -218,7 +263,7 @@ struct ChatComposerView: View {
       TextField(Vocabulary.librarySearchPlaceholder, text: $agentFilterTerm)
         .textFieldStyle(.roundedBorder)
       if let error = model.agentCardsError {
-        Text(error).font(.caption).foregroundStyle(.orange)
+        Text(error).font(.caption).foregroundStyle(AgnesTheme.warnInk)
       }
       ScrollView {
         VStack(alignment: .leading, spacing: 4) {
@@ -229,7 +274,7 @@ struct ChatComposerView: View {
               Task { await model.openNew(agentSlug: slug) }
             } label: {
               VStack(alignment: .leading, spacing: 2) {
-                Text(label(for: card)).font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
+                Text(label(for: card)).font(AgnesTheme.font(size: 13, weight: .medium))
                 if let slug = card.slug {
                   Text(slug).font(.caption2.monospaced()).foregroundStyle(AgnesTheme.textMuted)
                 }

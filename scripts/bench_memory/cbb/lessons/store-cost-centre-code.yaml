@@ -1,0 +1,25 @@
+id: store-cost-centre-code
+statement: A store's cost centre is its four-digit store code prefixed with CC-.
+audience: finance
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: multi-finance-ravi
+  user: ravi@outfitters.example
+  at: '2026-03-25T16:15:00Z'
+  kind: user_taught
+questions:
+- asker: maya@outfitters.example
+  asked_at: '2026-04-06'
+  question: What is the cost centre for store 0412?
+  expect:
+    must_contain:
+    - CC-0412
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: store-cost-centre-code

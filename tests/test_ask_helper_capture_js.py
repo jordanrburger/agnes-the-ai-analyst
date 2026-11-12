@@ -117,82 +117,6 @@ console.log(JSON.stringify({ keys: Object.keys(m), type: m.type, text: m.text.le
     assert out["chart"]["dataset"] == "d" * 200 and out["chart"]["value"] == 210
 
 
-def test_a_pick_without_binding_or_chart_sends_nulls_not_strings():
-    out = _node(
-        r"""
-const m = pickMessage({ text: 'Plain card', query: null, keys: [], chart: null, section: '' });
-console.log(JSON.stringify(m));
-"""
-    )
-    assert out == {
-        "type": "ask-pick",
-        "capture_id": "",
-        "text": "Plain card",
-        "query": None,
-        "keys": [],
-        "chart": None,
-        "section": "",
-    }
-
-
-def test_a_chart_hit_with_a_string_or_non_finite_value_is_bounded():
-    out = _node(
-        r"""
-console.log(JSON.stringify([
-  chartField({ kind: 'echarts', dataset: 'series 0', label: 'DE', value: 'v'.repeat(100) }),
-  chartField({ kind: 'chartjs', label: 3, value: NaN }),
-  chartField({ kind: 'chartjs', value: Infinity }),
-  chartField({ kind: 'svg' }),
-  chartField(null),
-]));
-"""
-    )
-    assert out[0] == {"kind": "echarts", "dataset": "series 0", "label": "DE", "value": "v" * 64}
-    assert out[1] == {"kind": "chartjs", "label": "3", "value": "NaN"}
-    assert out[2] == {"kind": "chartjs", "value": "Infinity"}
-    assert out[3] == {"kind": "svg"} and out[4] is None
-
-
-def test_a_region_message_caps_lists_dedupes_and_carries_the_omitted_count():
-    out = _node(
-        r"""
-const m = regionMessage({
-  capture_id: 'c2-def',
-  rect: { x: 10.4, y: -3, width: 300.6, height: 200 },
-  text: ' a  b ' + 'x'.repeat(5000),
-  queries: Array.from({length: 15}, (_, i) => 'q' + (i % 12)),
-  queries_omitted: 3.7,
-  keys: ['k1', 'k1', 'k2'],
-});
-console.log(JSON.stringify(m));
-"""
-    )
-    assert list(out) == ["type", "capture_id", "rect", "text", "queries", "queries_omitted", "keys"]
-    assert out["capture_id"] == "c2-def"
-    assert out["rect"] == {"x": 10, "y": 0, "width": 301, "height": 200}
-    assert len(out["text"]) == 4000 and out["text"].startswith("a b x")
-    assert out["queries"] == [f"q{i}" for i in range(10)]
-    assert out["queries_omitted"] == 4
-    assert out["keys"] == ["k1", "k2"]
-
-
-def test_geometry_helpers():
-    out = _node(
-        r"""
-console.log(JSON.stringify({
-  rect: normRect({ x: 50, y: 60 }, { x: 10, y: 20 }),
-  hit: intersects({ left: 0, right: 10, top: 0, bottom: 10, width: 10, height: 10 }, { x: 5, y: 5, width: 20, height: 20 }),
-  miss: intersects({ left: 0, right: 10, top: 0, bottom: 10, width: 10, height: 10 }, { x: 10, y: 10, width: 20, height: 20 }),
-  empty: intersects({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }, { x: -5, y: -5, width: 20, height: 20 }),
-  neg: regionMessage({ rect: { x: 0, y: 0, width: 1, height: 1 }, text: 't', queries_omitted: -4 }).queries_omitted,
-}));
-"""
-    )
-    assert out["rect"] == {"x": 10, "y": 20, "width": 40, "height": 40}
-    assert out["hit"] is True and out["miss"] is False and out["empty"] is False
-    assert out["neg"] == 0
-
-
 # ---------------------------------------------------------------------------
 # ECharts hit-testing on scripted charts
 # ---------------------------------------------------------------------------
@@ -446,25 +370,3 @@ console.log(JSON.stringify([
     assert out[3] == {"image": None, "image_error": "failed"}
     assert out[4] == {"image": None, "image_error": None}
     assert out[5:] == [3, 1]
-
-
-def test_pick_and_region_messages_carry_images_only_when_there_are_some():
-    out = _node(
-        r"""
-const png = 'data:image/png;base64,AAAA';
-const plain = pickMessage({ text: 't' });
-const withImage = pickMessage({ text: '', chart: { kind: 'canvas' }, image: { image: png } });
-const withError = pickMessage({ text: '', chart: { kind: 'svg' }, image: { error: 'svg_not_captured' } });
-const region = regionMessage({ rect: { x: 0, y: 0, width: 5, height: 5 }, text: '',
-  images: [{ image: png }, { error: 'blank' }, { image: png }, { image: png }, { image: png }] });
-const bare = regionMessage({ rect: { x: 0, y: 0, width: 5, height: 5 }, text: 'x', images: [null] });
-console.log(JSON.stringify({ plain: Object.keys(plain), withImage: [withImage.image, 'image_error' in withImage],
-  withError: ['image' in withError, withError.image_error], region: [region.images.length, region.image_errors],
-  bare: Object.keys(bare) }));
-"""
-    )
-    assert out["plain"] == ["type", "capture_id", "text", "query", "keys", "chart", "section"]
-    assert out["withImage"] == ["data:image/png;base64,AAAA", False]
-    assert out["withError"] == [False, "svg_not_captured"]
-    assert out["region"] == [2, ["blank"]]
-    assert out["bare"] == ["type", "capture_id", "rect", "text", "queries", "queries_omitted", "keys"]

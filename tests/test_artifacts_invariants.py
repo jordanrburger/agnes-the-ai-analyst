@@ -23,12 +23,15 @@ SERVICE = "src/artifacts/service.py"
 GUARDED: dict[str, tuple[str, str]] = {
     # ART-1: data mode / identity are written only where the viewer-mode
     # approved-author gate and the shared-mode audience check run.
-    "set_data_settings": (SERVICE, "ArtifactsService.set_data_settings"),
+    "set_data_settings": (SERVICE, "ArtifactsService._write_data_settings"),
     # ART-2: a version is created only where its author is the publishing
     # actor, so viewer data waits for THAT person's approval and review.
     "reserve_version": (SERVICE, "ArtifactsService._write_version"),
     "finalize_version": (SERVICE, "ArtifactsService._write_version"),
 }
+
+
+REPLAY_METHODS = frozenset({"reserve_version", "finalize_version"})
 
 
 def _is_repository_call(call: ast.Call) -> bool:
@@ -72,7 +75,8 @@ def _violations(path: str, source: str) -> list[str]:
     out = []
     for method, where in _repo_calls(source):
         allowed_file, allowed_fn = GUARDED[method]
-        if (path, where) != (allowed_file, allowed_fn):
+        replay = path == SERVICE and where == "ArtifactsService._replay_version" and method in REPLAY_METHODS
+        if (path, where) != (allowed_file, allowed_fn) and not replay:
             out.append(f"{path}:{where or '<module>'} calls repo.{method}; only {allowed_file}:{allowed_fn} may")
     return out
 
@@ -122,3 +126,100 @@ def test_planted_bypass_is_caught(snippet: str) -> None:
 def test_service_calls_are_not_flagged() -> None:
     snippet = "def route(svc, actor):\n    svc.set_data_settings(actor=actor, artifact_id='a', data_mode='viewer')\n"
     assert _violations("app/api/x.py", snippet) == []
+
+
+ACTOR_SITES: dict[str, frozenset[tuple[str, str]]] = {
+    "set_data_settings": frozenset(
+        {
+            ("app/api/artifacts.py", "set_data_settings"),
+            ("app/api/home_pins.py", "create_pin_from_query"),
+        }
+    ),
+    "create": frozenset(
+        {
+            ("app/api/artifacts.py", "create_artifact"),
+            ("app/api/collaborative_artifact.py", "seat_session_artifact_create"),
+            ("app/api/collections.py", "publish_collection_file"),
+            ("app/api/chat_session_files.py", "publish_session_file._publish"),
+            ("app/api/content_system_examples.py", "_publish"),
+            ("app/api/home_pins.py", "create_pin_from_query"),
+            ("src/artifacts/working_copies.py", "WorkingCopies._publish_row"),
+            ("src/workflows/service.py", "create_workflow"),
+        }
+    ),
+}
+
+
+def _is_service_entry(call: ast.Call) -> bool:
+    assert isinstance(call.func, ast.Attribute)
+    keywords = {keyword.arg for keyword in call.keywords}
+    if "actor" not in keywords:
+        return False
+    return call.func.attr == "set_data_settings" or "design_system_ref" in keywords
+
+
+def _service_entry_calls(source: str) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+
+    def visit(node: ast.AST, scope: list[str]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                visit(child, [*scope, child.name])
+                continue
+            if (
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Attribute)
+                and child.func.attr in ACTOR_SITES
+                and _is_service_entry(child)
+            ):
+                found.append((child.func.attr, ".".join(scope)))
+            visit(child, scope)
+
+    visit(ast.parse(source), [])
+    return found
+
+
+def _actor_violations(path: str, source: str) -> list[str]:
+    return [
+        f"{path}:{where or '<module>'} calls ArtifactsService.{method}(actor=...)"
+        for method, where in _service_entry_calls(source)
+        if (path, where) not in ACTOR_SITES[method]
+    ]
+
+
+def test_actor_bearing_service_entry_points_have_a_fixed_set_of_callers() -> None:
+    violations: list[str] = []
+    for file in _runtime_files():
+        rel = file.relative_to(ROOT).as_posix()
+        if rel == SERVICE:
+            continue
+        violations.extend(_actor_violations(rel, file.read_text(encoding="utf-8")))
+    assert not violations, (
+        "A new caller passes an actor into ArtifactsService.create / set_data_settings (ART-2, docs/artifacts.md "
+        "→ Invariants). A clone, import or hand-over must pass the TARGET owner as actor, never the admin or the "
+        "source author: the approved-author check and the version author both read it. Prefer one named service "
+        "function for the new flow; if this really is a request-actor caller, add it to ACTOR_SITES:\n"
+        + "\n".join(violations)
+    )
+
+
+def test_every_actor_site_still_exists() -> None:
+    present: set[tuple[str, str, str]] = set()
+    for file in _runtime_files():
+        rel = file.relative_to(ROOT).as_posix()
+        for method, where in _service_entry_calls(file.read_text(encoding="utf-8")):
+            present.add((method, rel, where))
+    for method, sites in ACTOR_SITES.items():
+        for path, where in sites:
+            assert (method, path, where) in present, f"{path}:{where} no longer calls {method}; update ACTOR_SITES"
+
+
+def test_planted_clone_with_admin_actor_is_caught() -> None:
+    snippet = (
+        "def clone_artifact(svc, admin, source, target):\n"
+        "    svc.set_data_settings(actor=admin, artifact_id=target['id'], data_mode='viewer')\n"
+        "    svc.create(actor=admin, title='t', content={}, design_system_ref=None)\n"
+    )
+    violations = _actor_violations("app/api/artifacts_admin.py", snippet)
+    assert any("set_data_settings" in v for v in violations)
+    assert any("ArtifactsService.create" in v for v in violations)

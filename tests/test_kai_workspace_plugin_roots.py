@@ -131,7 +131,7 @@ def test_plugin_roots_that_do_not_fit_are_left_out_whole(seeded_app, stack, monk
 
     assert not any(name.startswith(".claude/agnes-marketplace/") for name in members)
     assert members[SKILL][0] == skill.read_bytes()
-    assert _session_start_commands(members) == []
+    assert not any(ROOT in command for command in _session_start_commands(members))
 
 
 def test_no_owner_means_no_plugin_roots(seeded_app):

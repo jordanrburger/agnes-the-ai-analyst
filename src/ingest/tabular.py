@@ -11,9 +11,11 @@ table is answered with SQL, not embedding similarity.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +23,8 @@ from typing import Optional
 from xml.sax.saxutils import unescape
 
 from src.duckdb_conn import _open_duckdb
+from src.extract_edit import edit_extract
+from src.identifier_validation import MAX_IDENTIFIER_CHARS, is_safe_identifier
 from src.ingest.spreadsheet import (
     LEGACY_XLS_REFUSAL,
     ExcelExtensionUnavailable,
@@ -29,7 +33,8 @@ from src.ingest.spreadsheet import (
     open_xlsx,
 )
 from src.parquet_publish import atomic_publish
-from src.repositories import table_registry_repo
+from src.registry_view_name import collection_label, upload_description
+from src.repositories import file_corpora_repo, table_registry_repo
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -43,16 +48,21 @@ _NATIVE_READERS = {
     "json": "read_json_auto",
     "jsonl": "read_json_auto",
 }
-_XLSX_EXTS = {"xlsx"}
+_XLSX_EXTS = {"xlsx", "xlsm"}
 _XLSX_MAX_WORKBOOK_BYTES = 1024 * 1024
 _XLSX_MAX_SHEETS = 64
 _SHEET_TAG = re.compile(r"<(?:[\w.-]{1,64}:)?sheet\b[^>]{0,4096}>", re.IGNORECASE)
 _SHEET_NAME_ATTR = re.compile(r"""(?:^|\s)name\s*=\s*(["'])([^"']{0,512})\1""")
 _SHEET_NAME_CHARS = 24
+_FILE_NAME_CHARS = 24
 
 
 class UnsupportedTabular(Exception):
     """Raised when a file's extension has no tabular reader."""
+
+
+class CollectionDeleted(UnsupportedTabular):
+    pass
 
 
 class SheetUnreadable(UnsupportedTabular):
@@ -101,6 +111,20 @@ def _sanitize(filename: str) -> str:
     return _sanitize_identifier(base)
 
 
+def file_id_suffix(file_id: str) -> str:
+    return (file_id or "").replace("cf_", "")[:8]
+
+
+def _table_name_room(corpus_id: str, file_id: str) -> int:
+    fid_suffix = file_id_suffix(file_id)
+    tail = len(fid_suffix) + 1 if fid_suffix else 0
+    return MAX_IDENTIFIER_CHARS - len(f"collection_{corpus_id}_") - tail
+
+
+def _table_base(filename: str, room: int) -> str:
+    return _sanitize(filename)[: max(min(_FILE_NAME_CHARS, room), 0)]
+
+
 def _xlsx_sheet_names(storage_path: str) -> list[str]:
     try:
         with zipfile.ZipFile(storage_path) as zf, zf.open("xl/workbook.xml") as fh:
@@ -136,7 +160,7 @@ def ingest_tabular(
     filename: str = "",
     registered_by: str = "ingest",
     sheet: str | None = None,
-    table_suffix: str = "",
+    table_base: str = "",
     rebuild: bool = True,
 ) -> IngestedTable:
     """Convert a tabular file to a registered DuckDB table. Returns its table id."""
@@ -146,20 +170,23 @@ def ingest_tabular(
     if is_legacy_xls(ext):
         raise UnsupportedTabular(LEGACY_XLS_REFUSAL)
 
+    if _collection_is_deleted(corpus_id):
+        raise CollectionDeleted(f"collection_deleted: {corpus_id}")
     source_name = f"collection_{corpus_id}"
     out_dir = _extracts_dir() / source_name
     data_dir = out_dir / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
+    label = _collection_name(corpus_id)
 
-    base = _sanitize(filename or storage_path)[:24]
-    if table_suffix:
-        base = f"{base}_{table_suffix}"
+    base = table_base or _table_base(filename or storage_path, _table_name_room(corpus_id, file_id))
     # Append a slice of the unique file_id so two files whose names sanitize to
     # the same base (e.g. sales.csv + sales.xlsx, or two data.csv) don't collide
     # on the derived table — parquet path, _meta row, view, and table_registry id
     # all key off table_id, so a collision would silently overwrite the first.
-    fid_suffix = (file_id or "").replace("cf_", "")[:8]
+    fid_suffix = file_id_suffix(file_id)
     table_id = f"{source_name}_{base}_{fid_suffix}" if fid_suffix else f"{source_name}_{base}"
+    if not is_safe_identifier(table_id):
+        raise UnsupportedTabular(f"table_id_unavailable: {table_id!r} is not a valid table name")
     parquet_path = data_dir / f"{table_id}.parquet"
 
     # Published atomically (#1359): a direct COPY onto `parquet_path` let a
@@ -170,36 +197,36 @@ def ingest_tabular(
     # write-then-unlink dance, which had its own brief window where a 0-row
     # parquet was visible at the served path.
     columns_read_as_text = False
-    with atomic_publish(parquet_path) as tmp_pq:
-        con = _open_duckdb(":memory:")
-        try:
-            reader = _reader_expr(ext, storage_path)
-            if reader is None:
-                try:
-                    xlsx = open_xlsx(con, storage_path, sheet=sheet)
-                except ExcelExtensionUnavailable as exc:
-                    raise UnsupportedTabular(f"xlsx needs the DuckDB excel extension (unavailable): {exc}") from exc
-                except SpreadsheetUnreadable as exc:
-                    raise SheetUnreadable(str(exc)) from exc
-                reader = xlsx.relation
-                columns_read_as_text = xlsx.columns_read_as_text
-            safe_tmp_pq = str(tmp_pq).replace("'", "''")
-            con.execute(f"COPY (SELECT * FROM {reader}) TO '{safe_tmp_pq}' (FORMAT PARQUET)")
-            rows = con.execute(f"SELECT COUNT(*) FROM read_parquet('{safe_tmp_pq}')").fetchone()[0]
-        finally:
-            con.close()
-
-        if rows == 0:
-            raise EmptyExtraction(f"extraction produced empty table (0 rows) from {filename!r}")
-
-    size_bytes = parquet_path.stat().st_size
-
     from src.orchestrator import rebuild_mutex
 
-    with rebuild_mutex():
-        ext_db = out_dir / "extract.duckdb"
-        ec = _open_duckdb(str(ext_db))
-        try:
+    with contextlib.ExitStack() as held:
+        with atomic_publish(parquet_path) as tmp_pq:
+            con = _open_duckdb(":memory:")
+            try:
+                reader = _reader_expr(ext, storage_path)
+                if reader is None:
+                    try:
+                        xlsx = open_xlsx(con, storage_path, sheet=sheet)
+                    except ExcelExtensionUnavailable as exc:
+                        raise UnsupportedTabular(f"xlsx needs the DuckDB excel extension (unavailable): {exc}") from exc
+                    except SpreadsheetUnreadable as exc:
+                        raise SheetUnreadable(str(exc)) from exc
+                    reader = xlsx.relation
+                    columns_read_as_text = xlsx.columns_read_as_text
+                safe_tmp_pq = str(tmp_pq).replace("'", "''")
+                con.execute(f"COPY (SELECT * FROM {reader}) TO '{safe_tmp_pq}' (FORMAT PARQUET)")
+                rows = con.execute(f"SELECT COUNT(*) FROM read_parquet('{safe_tmp_pq}')").fetchone()[0]
+            finally:
+                con.close()
+
+            if rows == 0:
+                raise EmptyExtraction(f"extraction produced empty table (0 rows) from {filename!r}")
+            held.enter_context(rebuild_mutex())
+            if _collection_is_deleted(corpus_id):
+                raise CollectionDeleted(f"collection_deleted: {corpus_id}")
+
+        size_bytes = parquet_path.stat().st_size
+        with edit_extract(out_dir / "extract.duckdb") as ec:
             ec.execute(
                 """CREATE TABLE IF NOT EXISTS _meta (
                     table_name VARCHAR NOT NULL, description VARCHAR, rows BIGINT,
@@ -210,33 +237,46 @@ def ingest_tabular(
             ec.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
             ec.execute(
                 "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, 'local')",
-                [table_id, f"Uploaded file in collection {corpus_id}", rows, size_bytes, datetime.now(timezone.utc)],
+                [table_id, f"Uploaded file in collection {label}", rows, size_bytes, datetime.now(timezone.utc)],
             )
             safe_pq2 = str(parquet_path).replace("'", "''")
             ec.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_pq2}')")
-        finally:
-            ec.close()
 
-    table_registry_repo().register(
-        id=table_id,
-        name=base,
-        source_type="collection",
-        bucket=corpus_id,
-        source_table=table_id,
-        query_mode="local",
-        description=f"Uploaded file in collection {corpus_id}",
-        registered_by=registered_by,
-    )
+        table_registry_repo().register(
+            id=table_id,
+            name=table_id,
+            source_type="collection",
+            bucket=corpus_id,
+            source_table=table_id,
+            query_mode="local",
+            description=upload_description(base, label),
+            registered_by=registered_by,
+        )
 
     # Refresh the master views so the table is immediately queryable. Best-effort:
     # the durable contract (parquet + extract.duckdb + registry row) is already
     # written; a rebuild hiccup must not fail ingestion.
     if rebuild:
         _rebuild_source(source_name)
+        _invalidate_catalog([table_id])
 
     ingested = IngestedTable(table_id)
     ingested.columns_read_as_text = columns_read_as_text
     return ingested
+
+
+def _collection_is_deleted(corpus_id: str) -> bool:
+    collection = file_corpora_repo().get(corpus_id, include_deleted=True)
+    return collection is not None and collection.get("deleted_at") is not None
+
+
+def _collection_name(corpus_id: str) -> str:
+    try:
+        corpus = file_corpora_repo().get(corpus_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("collection %s name lookup for an uploaded table failed: %s", corpus_id, exc)
+        corpus = None
+    return collection_label(str((corpus or {}).get("name") or ""), corpus_id)
 
 
 def _rebuild_source(source_name: str) -> None:
@@ -246,6 +286,16 @@ def _rebuild_source(source_name: str) -> None:
         SyncOrchestrator().rebuild_source(source_name)
     except Exception as exc:  # pragma: no cover - rebuild env-dependent
         logger.warning("rebuild_source(%s) after tabular ingest failed: %s", source_name, exc)
+
+
+def _invalidate_catalog(table_ids: Sequence[str]) -> None:
+    from app.api.v2_catalog import invalidate_for_table
+
+    for table_id in table_ids:
+        try:
+            invalidate_for_table(table_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("catalog cache invalidation for %s failed: %s", table_id, exc)
 
 
 def _sheet_suffixes(sheets: list[str]) -> list[str]:
@@ -260,6 +310,32 @@ def _sheet_suffixes(sheets: list[str]) -> list[str]:
         used.add(candidate)
         suffixes.append(candidate)
     return suffixes
+
+
+def _fit_sheet_base(stem: str, suffix: str, room: int, mark: str = "") -> str:
+    keep = max(room // 2, room - len(stem) - 1, 1)
+    suffix = f"{suffix[: max(keep - len(mark), 0)]}{mark}"
+    head = stem[: max(room - len(suffix) - 1, 0)]
+    return f"{head}_{suffix}" if head else suffix
+
+
+def _sheet_bases(filename: str, sheets: list[str], room: int) -> list[str]:
+    stem = _sanitize(filename)[:_FILE_NAME_CHARS]
+    suffixes = _sheet_suffixes(sheets)
+    bases = [f"{stem}_{suffix}" for suffix in suffixes]
+    used = {base for base in bases if len(base) <= room}
+    fitted: list[str] = []
+    for base, suffix in zip(bases, suffixes):
+        if len(base) <= room:
+            fitted.append(base)
+            continue
+        candidate, ordinal = _fit_sheet_base(stem, suffix, room), 1
+        while candidate in used:
+            ordinal += 1
+            candidate = _fit_sheet_base(stem, suffix, room, f"_{ordinal}")
+        used.add(candidate)
+        fitted.append(candidate)
+    return fitted
 
 
 def ingest_tabular_detailed(
@@ -293,7 +369,8 @@ def ingest_tabular_detailed(
         sheets = sheets[:_XLSX_MAX_SHEETS]
     unreadable_error: Exception | None = None
     text_sheets: list[str] = []
-    for sheet, suffix in zip(sheets, _sheet_suffixes(sheets)):
+    bases = _sheet_bases(filename or storage_path, sheets, _table_name_room(corpus_id, file_id))
+    for sheet, base in zip(sheets, bases):
         try:
             table = ingest_tabular(
                 corpus_id,
@@ -303,7 +380,7 @@ def ingest_tabular_detailed(
                 filename=filename,
                 registered_by=registered_by,
                 sheet=sheet,
-                table_suffix=suffix,
+                table_base=base,
                 rebuild=False,
             )
         except SheetUnreadable as exc:
@@ -327,6 +404,7 @@ def ingest_tabular_detailed(
             raise unreadable_error
         raise EmptyExtraction(f"every sheet of {filename!r} is empty")
     _rebuild_source(f"collection_{corpus_id}")
+    _invalidate_catalog(table_ids)
     return TabularIngest(
         table_ids=table_ids,
         skipped=skipped,

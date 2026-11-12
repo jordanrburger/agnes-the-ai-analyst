@@ -50,17 +50,31 @@ import base64
 import logging
 import time
 from collections.abc import Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from threading import Lock
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx
 
 from app import support_config
-from src.models.issue_reports import ATTACHMENT_ID_RE, OUTBOUND_AUTHOR_KINDS, TRACKER_ATTACHMENT_ID_RE
+from app.services.issue_responders import TRIAGE_CONTEXT_KEYS, triage_context
+from src.issue_privacy import withheld_from_sinks
+from src.issue_triage import held_from_tracker, key_released
+from src.models.issue_reports import (
+    ATTACHMENT_ID_RE,
+    OUTBOUND_AUTHOR_KINDS,
+    TRACKER_ATTACHMENT_ID_RE,
+    WIRE_UPLOAD_MAX_BYTES,
+)
 
 logger = logging.getLogger(__name__)
+
+RESTRICTED_WITHHELD = (
+    "withheld: reports from session analysis or a transcript or audit log page stay inside the instance "
+    "while super admin mode is on"
+)
 
 #: The contract this instance speaks outbound. Matches the receiver's own
 #: ``CONTRACT_VERSION``; they are the two directions of one agreement.
@@ -91,6 +105,8 @@ _TIMEOUT_SECONDS = 30.0
 #: filed WITHOUT the attachment, because a report support never sees is worse
 #: than one whose screenshot is missing.
 _SCREENSHOT_GIVE_UP_SECONDS = 900
+
+_IMMEDIATE_SEND_GRACE_SECONDS = 120
 
 #: Backoff after a transient failure. The first retry is quick because most
 #: transient failures are brief; the cap stops a permanently-unreachable
@@ -416,7 +432,7 @@ def _screenshot_bytes(row: dict[str, Any]) -> bytes | None:
     already below the tracker's own limit, so no size check is duplicated
     here — the upload side cannot produce one too large for the far side.
     """
-    if not row.get("screenshot_path"):
+    if not row.get("screenshot_path") or withheld_from_sinks(row):
         return None
     try:
         from app.api.issues import _screenshot_dir
@@ -430,9 +446,10 @@ def _screenshot_bytes(row: dict[str, Any]) -> bytes | None:
 
 def post_file(row: dict[str, Any]) -> SendResult:
     """File one report on the tracker. Returns its key on success."""
-    context = dict(row.get("context_json") or {})
+    context = {k: v for k, v in (row.get("context_json") or {}).items() if k not in TRIAGE_CONTEXT_KEYS}
     if row.get("page_url"):
         context["page_url"] = row["page_url"]
+    context.update(_triage_lines(row))
     payload: dict[str, Any] = {
         "contract_version": CONTRACT_VERSION,
         "op": "file",
@@ -471,7 +488,16 @@ def post_file(row: dict[str, Any]) -> SendResult:
     return _delivered_id(_post(payload, op="file"), "issue_key", op="file", ref=row["id"])
 
 
-def post_comment(comment: dict[str, Any], attachment_ids: Sequence[str] = ()) -> SendResult:
+def _outbound_body(comment: dict[str, Any], link_lines: Sequence[str]) -> Any:
+    if not link_lines:
+        return comment.get("body")
+    links = "\n".join(link_lines)
+    return f"{links}\n\n{comment['body']}" if _has_words(comment) else links
+
+
+def post_comment(
+    comment: dict[str, Any], attachment_ids: Sequence[str] = (), link_lines: Sequence[str] = ()
+) -> SendResult:
     """Send one comment written here. Returns the tracker's comment id.
 
     **The author rides the payload**, since 2026-09-22, because the receiver
@@ -528,10 +554,10 @@ def post_comment(comment: dict[str, Any], attachment_ids: Sequence[str] = ()) ->
     """
     body: dict[str, Any] = {
         "id": comment["id"],
-        "body": comment.get("body"),
+        "body": _outbound_body(comment, link_lines),
         "created_at": _iso(comment.get("created_at")),
         "author_kind": comment.get("author_kind"),
-        "author_display_name": comment.get("author_display_name") or comment.get("author_email"),
+        "author_display_name": _author_name(comment),
     }
     if attachment_ids:
         body["attachment_ids"] = list(attachment_ids)
@@ -551,6 +577,213 @@ def post_comment(comment: dict[str, Any], attachment_ids: Sequence[str] = ()) ->
     return result
 
 
+def _author_name(comment: dict[str, Any]) -> str | None:
+    named = comment.get("author_display_name")
+    if named:
+        return str(named)
+    if comment.get("author_kind") == "participant" and comment.get("author_id"):
+        from src.repositories import users_repo
+
+        user = users_repo().get_by_id(str(comment["author_id"]))
+        if user and str(user.get("name") or "").strip():
+            return str(user["name"]).strip()[:_WITHDRAW_BY_MAX_CHARS]
+    return comment.get("author_email")
+
+
+_PARTICIPANT_EMAIL_MAX_CHARS = 254
+_PARTICIPANT_OUTCOME_MAX_CHARS = 64
+
+
+def post_participant(send: dict[str, Any]) -> tuple[SendResult, str | None]:
+    person: dict[str, Any] = {"email": str(send["email"])[:_PARTICIPANT_EMAIL_MAX_CHARS]}
+    name = str(send.get("display_name") or "").strip()
+    if name:
+        person["display_name"] = name[:_WITHDRAW_BY_MAX_CHARS]
+    if send["action"] == "remove" and send.get("external_participant_id"):
+        person["external_participant_id"] = str(send["external_participant_id"])
+    payload = {
+        "contract_version": CONTRACT_VERSION,
+        "op": "participant",
+        "issue_id": send["issue_id"],
+        "action": send["action"],
+        "participant": person,
+    }
+    answer = _post(payload, op="participant")
+    if isinstance(answer, SendResult):
+        return answer, None
+    outcome = _delivered_id(answer, "outcome", op="participant", ref=send["id"]).external_id
+    if not outcome:
+        return SendResult(), None
+    external = str(answer.get("external_participant_id") or "").strip()[:_WITHDRAW_BY_MAX_CHARS] or None
+    return SendResult(external_id=outcome[:_PARTICIPANT_OUTCOME_MAX_CHARS]), external
+
+
+def _deliver_participant(send: dict[str, Any]) -> bool:
+    if withheld_from_sinks(send):
+        return False
+    repo = _repo()
+    with repo.claim_participant_send(str(send["id"])) as won:
+        if not won or not repo.participant_send_due(str(send["id"])):
+            return False
+        return _send_participant(send)
+
+
+def _send_participant(send: dict[str, Any]) -> bool:
+    result, external = post_participant(send)
+    if result.ok and result.external_id:
+        return bool(
+            _repo().record_participant_send_answer(
+                str(send["id"]), outcome=result.external_id, external_participant_id=external
+            )
+        )
+    if result.permanent_error:
+        _repo().mark_participant_send_error(str(send["id"]), error=result.permanent_error)
+        return False
+    if result.attempted:
+        attempts = _repo().record_failed_participant_send(
+            str(send["id"]), base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
+        )
+        logger.info("support participant send %s failed transiently (attempt %d); backing off", send["id"], attempts)
+    return False
+
+
+def send_pending_participants(*, issue_id: str | None = None, limit: int = 20, deadline: float | None = None) -> int:
+    if not support_config.outbound_can_reach_tracker():
+        return 0
+    sent = 0
+    for send in _repo().list_pending_participant_sends(limit=limit, issue_id=issue_id):
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        if _guarded("participant", str(send["id"]), lambda send=send: _deliver_participant(send)):
+            sent += 1
+    return sent
+
+
+def post_rebind(issue_id: str, from_key: str, issue_number: int, *, by: str | None = None) -> SendResult:
+    payload: dict[str, Any] = {
+        "contract_version": CONTRACT_VERSION,
+        "op": "rebind",
+        "issue_id": issue_id,
+        "from_key": from_key,
+        "issue_number": int(issue_number),
+    }
+    if by:
+        payload["by"] = by
+    return _delivered_id(_post(payload, op="rebind"), "issue_key", op="rebind", ref=issue_id)
+
+
+_WITHDRAW_BY_MAX_CHARS = 255
+_WITHDRAW_REASON_MAX_CHARS = 1000
+_WITHDRAW_OUTCOME_MAX_CHARS = 64
+_WITHDRAW_BY_FALLBACK = "an Agnes coordinator"
+_WITHDRAW_REASON_FALLBACK = "Left the support tracker while it was being filed"
+
+
+def post_withdraw(pending: dict[str, Any]) -> tuple[SendResult, str | None]:
+    key = str(pending["external_key"])
+    payload: dict[str, Any] = {
+        "contract_version": CONTRACT_VERSION,
+        "op": "withdraw",
+        "issue_id": pending["issue_id"],
+        "issue_number": int(pending["issue_number"]),
+        "key": key,
+        "by": (str(pending.get("actor_name") or "").strip() or _WITHDRAW_BY_FALLBACK)[:_WITHDRAW_BY_MAX_CHARS],
+        "reason": (str(pending.get("reason") or "").strip() or _WITHDRAW_REASON_FALLBACK)[:_WITHDRAW_REASON_MAX_CHARS],
+    }
+    answer = _post(payload, op="withdraw")
+    if isinstance(answer, SendResult):
+        return answer, None
+    outcome = _delivered_id(answer, "outcome", op="withdraw", ref=pending["issue_id"]).external_id
+    if not outcome:
+        return SendResult(), None
+    issue_key = str(answer.get("issue_key") or "").strip()[:_WITHDRAW_BY_MAX_CHARS] or key
+    return SendResult(external_id=issue_key), outcome[:_WITHDRAW_OUTCOME_MAX_CHARS]
+
+
+def _deliver_withdraw(issue_id: str, pending: dict[str, Any] | None = None) -> bool:
+    from src.repositories import issue_triage_repo
+
+    triage = issue_triage_repo()
+    pending = pending or triage.pending_withdrawal(issue_id)
+    if pending is None:
+        return False
+    key = str(pending["external_key"])
+    result, outcome = post_withdraw(pending)
+    if result.ok and outcome:
+        if not _repo().record_withdraw_answer(issue_id, key=key, outcome=outcome, answered_key=result.external_id):
+            return False
+        from src.audit_helpers import log_safe
+
+        log_safe(
+            user_id=None,
+            action="issue.external_withdrawn",
+            resource=issue_id,
+            params={"external_key": key, "outcome": outcome},
+        )
+        from app.services.admin_queue_notify import request_linked_report_refresh
+
+        request_linked_report_refresh()
+        return True
+    if result.permanent_error:
+        triage.mark_withdraw_error(issue_id, key, error=result.permanent_error)
+        return False
+    if result.attempted:
+        attempts = triage.record_failed_withdraw_send(
+            issue_id, key, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
+        )
+        logger.info("support withdraw for %s failed transiently (attempt %d); backing off", issue_id, attempts)
+    return False
+
+
+def deliver_withdraw(issue_id: str, pending: dict[str, Any] | None = None) -> bool:
+    return _guarded("withdraw", issue_id, lambda: _deliver_withdraw(issue_id, pending))
+
+
+def _relink_by(actor_name: Any) -> str | None:
+    name = str(actor_name or "").strip()
+    return name[:_WITHDRAW_BY_MAX_CHARS] if name and "@" not in name else None
+
+
+def _deliver_relink(issue_id: str, pending: dict[str, Any] | None = None) -> bool:
+    from src.repositories import issue_triage_repo
+
+    triage = issue_triage_repo()
+    pending = pending or triage.pending_relink(issue_id)
+    if pending is None:
+        return False
+    from_key = str(pending["from_key"])
+    result = post_rebind(issue_id, from_key, pending["issue_number"], by=_relink_by(pending.get("actor_name")))
+    if result.ok and result.external_id:
+        answered_key = result.external_id
+        if not _repo().record_relink_answer(issue_id, from_key=from_key, answered_key=answered_key):
+            return False
+        from src.audit_helpers import log_safe
+
+        log_safe(
+            user_id=None,
+            action="issue.external_relinked",
+            resource=issue_id,
+            params={"from_key": from_key, "external_key": answered_key},
+        )
+        from app.services.admin_queue_notify import request_linked_report_refresh
+
+        request_linked_report_refresh()
+        return True
+    if result.permanent_error:
+        triage.mark_relink_error(issue_id, from_key, error=result.permanent_error)
+        return False
+    if result.attempted:
+        attempts = triage.record_failed_relink_send(
+            issue_id, from_key, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
+        )
+        logger.info("support relink for %s failed transiently (attempt %d); backing off", issue_id, attempts)
+    return False
+
+
+def deliver_relink(issue_id: str, pending: dict[str, Any] | None = None) -> bool:
+    return _guarded("relink", issue_id, lambda: _deliver_relink(issue_id, pending))
+
+
 #: The most ids ``comment.attachment_ids`` may carry; more is ``invalid_payload``.
 _MAX_COMMENT_ATTACHMENTS = 5
 
@@ -568,7 +801,7 @@ def _upload_bytes(upload: dict[str, Any]) -> bytes | SendResult:
     **Missing bytes are permanent**: Agnes is the only place they ever were,
     so no retry brings them back. Any other read failure is transient.
     """
-    from app.api.issues import _MAX_UPLOAD_BYTES, upload_dir
+    from app.api.issues import upload_dir
 
     upload_id = str(upload.get("id") or "")
     if not ATTACHMENT_ID_RE.match(upload_id):
@@ -583,12 +816,9 @@ def _upload_bytes(upload: dict[str, Any]) -> bytes | SendResult:
     except Exception:  # a read failure is this instance's, and may clear
         logger.warning("upload %s could not be read; will retry", upload_id, exc_info=True)
         return SendResult()
-    if len(data) > _MAX_UPLOAD_BYTES:
-        # Unreachable through the upload route, which refuses at the same
-        # number. The receiver would refuse it as `invalid_payload` anyway;
-        # this saves sending 4.7 MB of base64 to be told so.
+    if len(data) > WIRE_UPLOAD_MAX_BYTES:
         return SendResult(
-            permanent_error=f"{len(data)} bytes is over the {_MAX_UPLOAD_BYTES} byte limit", attempted=False
+            permanent_error=f"{len(data)} bytes is over the {WIRE_UPLOAD_MAX_BYTES} byte limit", attempted=False
         )
     return data
 
@@ -678,6 +908,40 @@ def _guarded(what: str, ref: str, fn: Any) -> bool:
         return False
 
 
+def _warn_not_linked(issue_id: str, external_id: str, current: dict[str, Any]) -> None:
+    linked = current.get("external_key")
+    if linked:
+        advice = f"it is linked to {linked} and Agnes ignores {external_id}; close whichever one is not in use"
+    elif current.get("status") == "resolved":
+        advice = f"it was resolved locally while it was being filed and Agnes will not apply its updates; close {external_id}"
+    else:
+        advice = f"the report changed while it was being filed; check whether {external_id} is needed"
+    logger.warning("issue %s was not linked to %s, which the tracker created: %s", issue_id, external_id, advice)
+
+
+def _triage_lines(row: dict[str, Any]) -> dict[str, str]:
+    try:
+        return triage_context(row)
+    except Exception:
+        logger.warning("issue %s: could not work out the triage lines; filing without them", row["id"], exc_info=True)
+        return {}
+
+
+def _withdraw_unlinked(issue_id: str, key: str, current: dict[str, Any]) -> bool:
+    if current.get("external_key"):
+        return False
+    if current.get("status") == "resolved" and _repo().duplicate_of(issue_id) is None:
+        return False
+    from src.issue_triage import withdraw_on
+    from src.repositories import issue_triage_repo
+
+    if not withdraw_on() or not issue_triage_repo().withdraw_unlinked_ticket(issue_id, key):
+        return False
+    logger.info("issue %s left the support tracker while %s was being filed; withdrawing that ticket", issue_id, key)
+    deliver_withdraw(issue_id)
+    return True
+
+
 def _deliver_report(issue_id: str) -> bool:
     """File one report if it still needs filing. Safe to call twice.
 
@@ -686,15 +950,6 @@ def _deliver_report(issue_id: str) -> bool:
     path's background task runs after its response and may be beaten to the
     row by a worker tick, and the worker's own queue read is a moment old by
     the time it gets here.
-
-    **These checks NARROW the race; they do not close it.** This is
-    check-then-act — two callers can both pass the read and both POST — and
-    what actually prevents a duplicate ticket is the receiving side keying
-    idempotency on the Agnes id, which answers the second call with a replay.
-    Closing it here would take a guarded claim (one ``UPDATE … WHERE
-    external_key IS NULL … RETURNING``, the way ``resolve()`` settles its own
-    race) and a column to claim into. Worth doing if far-side idempotency
-    ever weakens; not worth a migration while it holds.
 
     The ``cutover_at`` check is repeated here even though
     ``list_pending_reports`` already applies it. The write path does not go
@@ -710,6 +965,11 @@ def _deliver_report(issue_id: str) -> bool:
         return True  # already filed; nothing to do and nothing to re-send
     if row.get("external_error"):
         return False  # out of the queue until a human clears it
+    if held_from_tracker(row):
+        return False
+    if withheld_from_sinks(row):
+        repo.mark_external_error(issue_id, error=RESTRICTED_WITHHELD)
+        return False
     if row.get("status") == "resolved":
         # Same exclusion `list_pending_reports` applies, repeated here
         # because this function is the one both triggers share. Filing a
@@ -758,18 +1018,13 @@ def _deliver_report(issue_id: str) -> bool:
         # tracker took ownership of a report an admin had just closed, and
         # its next snapshot reopened it.
         if not repo.mark_external_filed(issue_id, external_key=result.external_id):
-            # The ticket exists on the tracker and Agnes will not point at
-            # it. That is the better of the two outcomes — the alternative
-            # reopens a closed report — but it is not free, so it is said
-            # plainly rather than logged as a debug line.
-            logger.warning(
-                "issue %s was resolved locally while it was being filed; the tracker created %s and Agnes "
-                "will not link it. Close %s there — nothing will retry it.",
-                issue_id,
-                result.external_id,
-                result.external_id,
-            )
-            return False
+            current = repo.get(issue_id) or {}
+            if current.get("external_key") == result.external_id:
+                return True
+            if _withdraw_unlinked(issue_id, result.external_id, current):
+                return False
+            _warn_not_linked(issue_id, result.external_id, current)
+            return bool(current.get("external_key"))
         from src.audit_helpers import log_safe
 
         log_safe(
@@ -778,6 +1033,11 @@ def _deliver_report(issue_id: str) -> bool:
             resource=issue_id,
             params={"external_key": result.external_id},
         )
+        from app.services.admin_queue_notify import request_linked_report_refresh
+        from app.services.issue_reply_notify import NO_LONGER_WAITING, clear_awaiting
+
+        request_linked_report_refresh()
+        clear_awaiting(issue_id, NO_LONGER_WAITING)
         return True
     if result.permanent_error:
         # Guarded, and the answer is read: a concurrent sender may already
@@ -876,10 +1136,9 @@ def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
     expected = int(comment.get("attachments_expected") or 0)
     if expected <= 0:
         return False
-    if not _within_send_grace(comment.get("created_at")):
-        return False
     try:
         landed = int(repo.count_uploads(str(comment["id"])))
+        latest = repo.latest_upload_at(str(comment["id"])) if 0 < landed < expected else None
     except Exception:
         # Sending costs a comment with words at most a picture. One with none
         # would be stamped as having nothing to send, over a blip, so it waits.
@@ -890,7 +1149,7 @@ def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
             "sending rather than deferring" if words else "deferring: it has no text to send without them",
         )
         return not words
-    return landed < expected
+    return landed < expected and _within_send_grace(latest or comment.get("created_at"))
 
 
 #: How many transient failures one file may cost before it stops holding its
@@ -1015,12 +1274,21 @@ def _near_deadline(deadline: float | None) -> bool:
     return deadline is not None and time.monotonic() >= deadline - _TIMEOUT_SECONDS
 
 
+@dataclass(frozen=True)
+class _CommentFiles:
+    named: list[str]
+    linked: list[dict[str, Any]]
+
+
+def _is_link_sized(upload: dict[str, Any]) -> bool:
+    return int(upload.get("size_bytes") or 0) > WIRE_UPLOAD_MAX_BYTES
+
+
 def _send_comment_files(
     comment: dict[str, Any], repo: Any, *, deadline: float | None, issue_key: str | None = None
-) -> list[str] | None:
+) -> _CommentFiles | None:
     """Phase 1: make sure the tracker holds every file this comment is owed.
 
-    Returns the tracker ids to name on the comment, or ``None`` to defer it.
 
     **What happens when ONE file fails for good: the comment goes anyway,
     with the files that worked.** A reporter's words are the thing support
@@ -1044,6 +1312,7 @@ def _send_comment_files(
     those on their own schedule.
     """
     sent: list[str] = []
+    linked: list[dict[str, Any]] = []
     attempted_any = False
     holding = False
     for upload in repo.list_comment_uploads(str(comment["id"])):
@@ -1052,6 +1321,9 @@ def _send_comment_files(
             continue
         if upload.get("external_error"):
             continue  # refused for good; the comment goes without it
+        if _is_link_sized(upload):
+            linked.append(upload)
+            continue
         attempts = int(upload.get("attempts") or 0)
         exhausted = attempts >= _UPLOAD_HOLD_ATTEMPTS
         if not upload.get("due") and not exhausted:
@@ -1086,7 +1358,28 @@ def _send_comment_files(
     # number under a row lock, so it is not expected to bite — but if it ever
     # does, naming five of six files beats a comment refused as
     # `invalid_payload`, which is permanent.
-    return sent[:_MAX_COMMENT_ATTACHMENTS]
+    return _CommentFiles(named=sent[:_MAX_COMMENT_ATTACHMENTS], linked=linked)
+
+
+def _hold_and_mint_links(linked: list[dict[str, Any]], repo: Any, held: ExitStack) -> list[tuple[str, str]] | None:
+    from app.services.issue_file_links import link_line, mint
+
+    minted: list[tuple[str, str]] = []
+    for upload in linked:
+        if not held.enter_context(repo.claim_upload_send(str(upload["id"]))):
+            return None
+        fresh = repo.get_upload(str(upload["issue_id"]), str(upload["id"]))
+        if fresh is None or fresh.get("removed_at"):
+            continue
+        link = mint(str(upload["issue_id"]), str(upload["id"]))
+        if link is None:
+            logger.warning(
+                "upload %s is too large to attach and this instance has no https public URL to link it from",
+                upload["id"],
+            )
+            continue
+        minted.append((str(upload["id"]), link_line(str(upload.get("filename") or ""), upload["size_bytes"], link)))
+    return minted
 
 
 def _record_comment_files(comment: dict[str, Any], repo: Any, named: list[str], result: SendResult) -> None:
@@ -1197,6 +1490,8 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
     issue = repo.get(str(comment["issue_id"]))
     if issue is None or not issue.get("external_key"):
         return False
+    if key_released(str(issue["id"]), str(issue["external_key"])):
+        return False
 
     if _uploads_still_coming(comment, repo):
         # Same shape, same reason and the same deadline as
@@ -1233,15 +1528,72 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
     # the ordering guard above on purpose: only the thread's oldest unsent
     # comment spends a single byte on the wire.
     issue_key = str(issue["external_key"])
-    named = _send_comment_files(comment, repo, deadline=deadline, issue_key=issue_key)
-    if named is None:
+    if issue.get("external_replies_closed"):
+        rebound = _rebind(comment, issue, repo)
+        if rebound is None:
+            return False
+        issue_key = rebound
+    files = _send_comment_files(comment, repo, deadline=deadline, issue_key=issue_key)
+    if files is None:
         logger.info("comment %s: its files are not all on the tracker yet; not sending", comment["id"])
         return False
-    if not named and not _has_words(comment):
+    with ExitStack() as held:
+        links = _hold_and_mint_links(files.linked, repo, held)
+        if links is None:
+            logger.info("comment %s: one of its linked files is held elsewhere; not sending", comment["id"])
+            return False
+        return _post_comment_with_files(comment, repo, issue_key=issue_key, named=files.named, links=links)
+
+
+def follow_up_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("issue_reply_follow_up"))
+
+
+def _rebind(comment: dict[str, Any], issue: dict[str, Any], repo: Any) -> str | None:
+    issue_id, comment_id, from_key = str(issue["id"]), str(comment["id"]), str(issue["external_key"])
+    result = post_rebind(issue_id, from_key, issue["number"])
+    if result.ok and result.external_id:
+        if repo.rebind_external_key(issue_id, from_key=from_key, to_key=result.external_id):
+            if result.external_id != from_key:
+                from src.audit_helpers import log_safe
+
+                log_safe(
+                    user_id=None,
+                    action="issue.external_rebound",
+                    resource=issue_id,
+                    params={"from_key": from_key, "external_key": result.external_id},
+                )
+            return result.external_id
+        current = repo.get(issue_id) or {}
+        if not current.get("external_key") or current.get("external_replies_closed"):
+            return None
+        return str(current["external_key"])
+    if result.permanent_error:
+        if repo.mark_comment_external_error(
+            comment_id,
+            error=f"not sent: moving the report to a new ticket failed ({result.permanent_error})",
+            issue_key=from_key,
+        ):
+            _stamp_refused_comment_files(repo, comment_id)
+        return None
+    if result.attempted:
+        attempts = repo.record_failed_comment_send(
+            comment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
+        )
+        logger.info("support rebind for %s failed transiently (attempt %d); the thread backs off", issue_id, attempts)
+    return None
+
+
+def _post_comment_with_files(
+    comment: dict[str, Any], repo: Any, *, issue_key: str, named: list[str], links: list[tuple[str, str]]
+) -> bool:
+    if not named and not links and not _has_words(comment):
         _refuse_wordless_comment(repo, str(comment["id"]), issue_key=issue_key)
         return False
 
-    result = post_comment(comment, attachment_ids=named)
+    result = post_comment(comment, attachment_ids=named, link_lines=[line for _, line in links])
     if not result.ok and not result.permanent_error and result.attempted:
         # Transient. Back the THREAD off, for the same reason a report backs
         # off: the comment window is ordered with a LIMIT, so threads whose
@@ -1273,6 +1625,8 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
         # next line, not an event. Logging one per comment would add the
         # feature's highest-volume write to the audit trail while recording
         # no decision anybody made.
+        if links:
+            repo.mark_uploads_linked(str(comment["id"]), [upload_id for upload_id, _ in links])
         if not repo.mark_comment_external(
             str(comment["id"]), external_comment_id=result.external_id, issue_key=issue_key
         ):
@@ -1435,7 +1789,9 @@ def send_pending_uploads(
     return _drain(
         _UPLOAD_DRAIN_LOCK,
         lambda: _repo().list_pending_uploads(limit=limit),
-        lambda row: _guarded("comment_attachment", str(row.get("id")), lambda: _send_upload(row, _repo())[0].ok),
+        lambda row, _deadline: _guarded(
+            "comment_attachment", str(row.get("id")), lambda: _send_upload(row, _repo())[0].ok
+        ),
         deadline=deadline,
         what="upload send",
         first_row_always=first_row_always,
@@ -1446,11 +1802,9 @@ def send_pending_uploads(
 # Attachments: fetch the bytes a synced comment named, once, and store them.
 # ---------------------------------------------------------------------------
 
-#: How many files one pass will fetch. Each is a request carrying a whole file
-#: in a JSON envelope, so this is deliberately smaller than the comment batch
-#: beside it. The WORKER raises it -- its per-row deadline is what protects a
-#: tick, not the count -- while the request path keeps it small.
 _ATTACHMENT_BATCH = 10
+
+_FIRST_FILE_GRACE_SECONDS = 120.0
 
 #: Held for the length of one drain, and never waited on.
 #:
@@ -1463,25 +1817,6 @@ _ATTACHMENT_BATCH = 10
 #: second drain returns immediately and the rows it would have taken are still
 #: pending for the next pass, which is exactly what the queue is for.
 _ATTACHMENT_DRAIN_LOCK = Lock()
-
-
-def _store_attachment_bytes(issue_id: str, external_attachment_id: str, data: bytes) -> str:
-    """Write one file and return the path to record. Publishes atomically.
-
-    The atomic rename is ``app.api.issues.publishing``'s, which is the one
-    owner of that contract: the serve route may be streaming this path while
-    a retry writes it, and a direct overwrite exposes half a file to whoever
-    is reading. It used to be spelled out here as well, which meant a
-    hardening applied there never reached this copy.
-
-    The file is named by the tracker's id rather than by the reporter-visible
-    filename. Two files on one report can share a name, and the name is the
-    one part of this that an outsider chooses.
-    """
-    from app.api.issues import attachment_dir, attachment_rel_path, publish_bytes
-
-    publish_bytes(attachment_dir(issue_id), external_attachment_id, data)
-    return attachment_rel_path(issue_id, external_attachment_id)
 
 
 #: The largest file this instance will hold.
@@ -1508,18 +1843,139 @@ def _store_attachment_bytes(issue_id: str, external_attachment_id: str, data: by
 #: configuration behind the SSRF-safe client rather than anything a caller
 #: chooses. Written down rather than implied, because an earlier version of
 #: this comment claimed a memory bound that only the declared size enforced.
-#:
-#: Comfortably above the tracker's measured 3.5 MB response cap, so in
-#: ordinary operation nothing reaches it; it is the guard for a peer that is
-#: misconfigured, proxied or not the tracker at all.
-_MAX_FETCH_BYTES = 16 * 1024 * 1024
-
-#: What `_MAX_FETCH_BYTES` looks like still base64-encoded: four thirds,
-#: rounded up to a multiple of four.
-_MAX_FETCH_ENCODED_CHARS = ((_MAX_FETCH_BYTES + 2) // 3) * 4
+_MAX_FETCH_BYTES = 50_000_000
 
 
-def _fetch_attachment(row: dict[str, Any]) -> bool:
+class _FetchStopped(Exception):
+    def __init__(self, *, stamp: str | None = None, backoff: bool = True, file_fault: bool = True) -> None:
+        super().__init__(stamp)
+        self.stamp = stamp
+        self.backoff = backoff
+        self.file_fault = file_fault
+
+
+def _count_is(value: Any, expected: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value == expected
+
+
+def _attachment_get(row: dict[str, Any], offset: int | None) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "contract_version": CONTRACT_VERSION,
+        "op": "attachment_get",
+        "issue_id": row["issue_id"],
+        "attachment_id": str(row["external_attachment_id"]),
+    }
+    if offset is not None:
+        payload["offset"] = offset
+    answer = _post(payload, op="attachment_get")
+    if not isinstance(answer, SendResult):
+        return answer
+    if answer.permanent_error:
+        raise _FetchStopped(stamp=answer.permanent_error)
+    raise _FetchStopped(backoff=answer.attempted, file_fault=bool(offset))
+
+
+def _decoded_piece(answer: dict[str, Any], attachment_id: str, owed: int) -> bytes:
+    encoded: Any = answer.get("data_base64")
+    if isinstance(encoded, str) and len(encoded) > (owed + 2) // 3 * 4:
+        logger.warning(
+            "support attachment %s came back as %d encoded characters with %d bytes owed; will retry",
+            attachment_id,
+            len(encoded),
+            owed,
+        )
+        raise _FetchStopped()
+    try:
+        return base64.b64decode(encoded, validate=True)
+    except (ValueError, TypeError):
+        logger.warning("support attachment %s came back without decodable bytes; will retry", attachment_id)
+        raise _FetchStopped() from None
+
+
+def _piece_problem(answer: dict[str, Any], piece: bytes, offset: int, declared: int) -> str | None:
+    end = offset + len(piece)
+    next_offset = answer["next_offset"]
+    if not _count_is(answer.get("offset"), offset):
+        return "the answer is for another offset"
+    if not _count_is(answer.get("size"), declared):
+        return f"the answer gives a size other than the declared {declared} bytes"
+    if end > declared:
+        return "the piece runs past the end of the file"
+    if next_offset is None:
+        return None if end == declared else f"the file ends at {end} of {declared} bytes"
+    if not piece or not _count_is(next_offset, end):
+        return "the next offset does not follow the piece"
+    return None
+
+
+def _receive_attachment(row: dict[str, Any], out: BinaryIO, declared: int, deadline: float | None) -> int:
+    attachment_id = str(row["id"])
+    offset = 0
+    while True:
+        if offset and _near_deadline(deadline):
+            logger.info(
+                "support attachment %s stopped at its deadline after %d of %d bytes; it starts again later",
+                attachment_id,
+                offset,
+                declared,
+            )
+            raise _FetchStopped()
+        answer = _attachment_get(row, offset if declared else None)
+        piece = _decoded_piece(answer, attachment_id, declared - offset)
+        if "next_offset" not in answer:
+            answer = {"offset": 0, "size": declared, "next_offset": None}
+        problem = _piece_problem(answer, piece, offset, declared)
+        if problem:
+            logger.warning(
+                "support attachment %s refused the answer at offset %d: %s; will retry",
+                attachment_id,
+                offset,
+                problem,
+            )
+            raise _FetchStopped()
+        out.write(piece)
+        offset += len(piece)
+        if answer["next_offset"] is None:
+            return offset
+
+
+_FETCH_WARN_ATTEMPTS = 10
+_FETCH_GIVE_UP_ATTEMPTS = 17
+_FETCH_GAVE_UP_ERROR = f"not fetched: {_FETCH_GIVE_UP_ATTEMPTS} attempts failed, so the instance stopped trying"
+
+
+def _stamp_attachment(repo: Any, attachment_id: str, error: str) -> bool:
+    if repo.mark_attachment_error(attachment_id, error=error):
+        return True
+    logger.info("support attachment %s was stored by another fetch; it is not stamped", attachment_id)
+    return False
+
+
+def _back_off_attachment(repo: Any, attachment_id: str, *, file_fault: bool) -> None:
+    attempts, faults = repo.record_failed_attachment_fetch(
+        attachment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS, file_fault=file_fault
+    )
+    if faults >= _FETCH_GIVE_UP_ATTEMPTS:
+        if not _stamp_attachment(repo, attachment_id, _FETCH_GAVE_UP_ERROR):
+            return
+        logger.error(
+            "support attachment %s failed %d times (%d of them its own); giving up, it is stamped and not fetched again",
+            attachment_id,
+            attempts,
+            faults,
+        )
+        return
+    logger.log(
+        logging.WARNING if attempts >= _FETCH_WARN_ATTEMPTS else logging.INFO,
+        "support attachment %s failed (attempt %d, %d of %d toward giving up); backing off",
+        attachment_id,
+        attempts,
+        faults,
+        _FETCH_GIVE_UP_ATTEMPTS,
+    )
+
+
+def _fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> bool:
     """Fetch one file's bytes and record where they landed.
 
     Returns whether the bytes are now stored. Every other outcome leaves the
@@ -1528,23 +1984,17 @@ def _fetch_attachment(row: dict[str, Any]) -> bool:
     * A permanent refusal -> ``fetch_error``. The tracker has said this file
       will never be handed over — it is past the response ceiling it enforces,
       or it is gone — and retrying cannot change that.
-    * Anything else -> a backoff, and the row stays in the queue.
 
     **Safe to call twice.** The tracker's fetch operation reads; it writes
     nothing and holds no state, so a crash between a successful response and
     the row being marked costs one repeated download and nothing else.
     """
+    from app.api.issues import attachment_dir, attachment_rel_path, publishing
+
     attachment_id = str(row["id"])
+    issue_id = str(row["issue_id"])
     external_id = str(row["external_attachment_id"])
     repo = _repo()
-
-    # Validated before the request rather than after it, so a malformed id
-    # never reaches the path builder even if the response is what fails.
-    def _backoff() -> int:
-        """Push this row into the future. One call site for one decision."""
-        return repo.record_failed_attachment_fetch(
-            attachment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
-        )
 
     if not ATTACHMENT_ID_RE.match(external_id):
         logger.error(
@@ -1552,12 +2002,9 @@ def _fetch_attachment(row: dict[str, Any]) -> bool:
             "than retrying a value that cannot become valid",
             attachment_id,
         )
-        repo.mark_attachment_error(attachment_id, error="unusable attachment id from support intake")
+        _stamp_attachment(repo, attachment_id, "unusable attachment id from support intake")
         return False
 
-    # Declared size, checked BEFORE the request. The response is read whole
-    # into memory and then decoded into a second copy, so a ref declaring a
-    # size this instance will not hold is refused rather than attempted.
     declared = int(row.get("size_bytes") or 0)
     if declared > _MAX_FETCH_BYTES:
         logger.warning(
@@ -1567,122 +2014,52 @@ def _fetch_attachment(row: dict[str, Any]) -> bool:
             declared,
             _MAX_FETCH_BYTES,
         )
-        repo.mark_attachment_error(
-            attachment_id, error=f"{declared} bytes is over the {_MAX_FETCH_BYTES} byte fetch limit"
-        )
+        _stamp_attachment(repo, attachment_id, f"{declared} bytes is over the {_MAX_FETCH_BYTES} byte fetch limit")
         return False
 
-    answer = _post(
-        {
-            "contract_version": CONTRACT_VERSION,
-            "op": "attachment_get",
-            "issue_id": row["issue_id"],
-            "attachment_id": external_id,
-        },
-        op="attachment_get",
-    )
-    if isinstance(answer, SendResult):
-        if answer.permanent_error:
-            # Reported to the reporter as a file that could not be fetched,
-            # which is the honest answer and the one the page renders. The
-            # ref stays, so the thread still says a file existed.
-            repo.mark_attachment_error(attachment_id, error=answer.permanent_error)
-            return False
-        if not answer.attempted:
-            # Nothing left this instance -- the configuration went away
-            # between the queue's gate and this row. Counting it would push a
-            # whole backlog into the future, exponentially, for a typo the
-            # operator is in the middle of fixing. Same guard `_deliver_report`
-            # and `_deliver_comment` apply, and for the same reason.
-            return False
-        logger.info("support attachment %s failed transiently (attempt %d); backing off", attachment_id, _backoff())
+    try:
+        with publishing(attachment_dir(issue_id), external_id) as tmp, tmp.open("wb") as out:
+            received = _receive_attachment(row, out, declared, deadline)
+    except _FetchStopped as stopped:
+        if stopped.stamp is not None:
+            _stamp_attachment(repo, attachment_id, stopped.stamp)
+        elif stopped.backoff:
+            _back_off_attachment(repo, attachment_id, file_fault=stopped.file_fault)
+        return False
+    except OSError:
+        logger.warning("support attachment %s could not be written to disk", attachment_id, exc_info=True)
+        _back_off_attachment(repo, attachment_id, file_fault=False)
         return False
 
-    # **A 200 that carries no usable bytes is not a delivery**, and the two
-    # ways that happens get one branch because they get one answer. Neither is
-    # stamped: both are far more likely a proxy in the middle than the tracker
-    # answering without the one field the operation exists for, and stamping
-    # would strand a file over a one-off corruption.
-    encoded = answer.get("data_base64")
-    # Before the decode, so a peer that under-declared its size cannot make
-    # this process hold a second copy of whatever it actually sent.
-    if isinstance(encoded, str) and len(encoded) > _MAX_FETCH_ENCODED_CHARS:
-        logger.warning(
-            "support attachment %s came back as %d encoded characters against a declared %d bytes; "
-            "stamping it rather than holding it",
-            attachment_id,
-            len(encoded),
-            declared,
-        )
-        repo.mark_attachment_error(attachment_id, error=f"response exceeded the {_MAX_FETCH_BYTES} byte fetch limit")
-        return False
-
-    # **Every string is decoded, including the empty one.** `""` is the valid
-    # base64 encoding of an empty file, and `_size` accepts a declared zero, so
-    # a truthiness test here would classify a legitimately empty attachment as
-    # corruption and back it off for ever. A missing or non-string value is
-    # still refused.
-    data = None
-    if isinstance(encoded, str):
-        try:
-            data = base64.b64decode(encoded, validate=True)
-        except (ValueError, TypeError):
-            data = None
-    if data is None:
-        logger.warning("support attachment %s came back without decodable bytes; will retry", attachment_id)
-        _backoff()
-        return False
-
-    # **Empty is only believable when the file was declared empty.** Accepting
-    # every empty payload is what the fix above would otherwise have bought:
-    # a real screenshot answered with `""` would be stored as a zero-byte file
-    # and marked delivered, erasing it with nothing left to retry. The
-    # declared size is the only thing that can tell the two apart, so a
-    # nonempty file that came back empty is a bad answer like any other and
-    # backs off rather than being believed.
-    if declared > 0 and not data:
-        logger.warning(
-            "support attachment %s declares %d bytes but came back empty; will retry",
-            attachment_id,
-            declared,
-        )
-        _backoff()
-        return False
-
-    # The last of the three checks, against what will actually be written.
-    # Reachable only if the encoded length passed and the decode still came
-    # out larger than expected, which no honest encoder produces.
-    if len(data) > _MAX_FETCH_BYTES:
-        logger.warning(
-            "support attachment %s decoded to %d bytes, over the %d limit; stamping it",
-            attachment_id,
-            len(data),
-            _MAX_FETCH_BYTES,
-        )
-        repo.mark_attachment_error(attachment_id, error=f"file exceeded the {_MAX_FETCH_BYTES} byte fetch limit")
-        return False
-
-    stored_path = _store_attachment_bytes(str(row["issue_id"]), external_id, data)
-    if not repo.mark_attachment_stored(attachment_id, stored_path=stored_path):
+    if not repo.mark_attachment_stored(attachment_id, stored_path=attachment_rel_path(issue_id, external_id)):
         # Support removed the file while this fetch was in flight. The row
         # stays a tombstone, and the bytes that raced in come back off: the
         # removal's own unlink ran before they existed. Every row naming this
         # id on this report was removed together, so nothing else reads them.
         from src.repositories.issue_reports_pg import unlink_removed_files
 
-        unlink_removed_files(str(row["issue_id"]), [("issue_comment_attachments", external_id)])
+        unlink_removed_files(issue_id, [("issue_comment_attachments", external_id)])
         logger.info("support attachment %s was removed during its fetch; the bytes were discarded", attachment_id)
         return False
-    logger.info("support attachment %s stored (%d bytes)", attachment_id, len(data))
+    logger.info("support attachment %s stored (%d bytes)", attachment_id, received)
     return True
 
 
-def fetch_attachment(row: dict[str, Any]) -> bool:
+def fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> bool:
     """:func:`_fetch_attachment`, with the batch boundary."""
-    return _guarded("attachment_get", str(row.get("id")), lambda: _fetch_attachment(row))
+    return _guarded("attachment_get", str(row.get("id")), lambda: _fetch_attachment(row, deadline=deadline))
 
 
-def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str, first_row_always: bool = True) -> int:
+def _drain(
+    lock: Lock,
+    read: Any,
+    one: Any,
+    *,
+    deadline: float | None,
+    what: str,
+    first_row_always: bool = True,
+    first_row_grace: float = 0.0,
+) -> int:
     """Run one queue drain: gate, lock, read, then ``one`` per row until done.
 
     The shared scaffold of :func:`fetch_pending_attachments` and
@@ -1707,8 +2084,7 @@ def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str
     rounded up to whole minutes), which leaves a budget barely over the
     margin, and a budget under it would make the test
     true on entry, every tick would break before doing anything, and nothing
-    would ever drain. Guaranteeing one call costs at most one timeout's
-    overrun, and the lock keeps that from compounding.
+    would ever drain.
 
     ``first_row_always=False`` drops that guarantee, for a caller whose later
     phases need the time more than this queue needs the one call — and that
@@ -1726,17 +2102,23 @@ def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str
             return 0
         done = 0
         for position, row in enumerate(rows):
-            if (position or not first_row_always) and _near_deadline(deadline):
+            bounded = bool(position) or not first_row_always
+            if bounded and _near_deadline(deadline):
                 logger.info("support %s stopped at its deadline; the rest stays queued", what)
                 break
-            if one(row):
+            row_deadline = deadline
+            if not bounded and deadline is not None:
+                row_deadline = max(deadline, time.monotonic() + first_row_grace)
+            if one(row, row_deadline):
                 done += 1
         return done
     finally:
         lock.release()
 
 
-def fetch_pending_attachments(*, limit: int = _ATTACHMENT_BATCH, deadline: float | None = None) -> int:
+def fetch_pending_attachments(
+    *, limit: int = _ATTACHMENT_BATCH, deadline: float | None = None, first_row_always: bool = True
+) -> int:
     """Fetch whatever files are due, and return how many landed.
 
     Both triggers call this, the same way both call :func:`deliver_report`:
@@ -1753,7 +2135,9 @@ def fetch_pending_attachments(*, limit: int = _ATTACHMENT_BATCH, deadline: float
     return _drain(
         _ATTACHMENT_DRAIN_LOCK,
         lambda: _repo().list_pending_attachments(limit=limit),
-        lambda row: fetch_attachment(row),  # looked up per call, so a patched module attribute is honoured
+        lambda row, row_deadline: fetch_attachment(row, deadline=row_deadline),
         deadline=deadline,
         what="attachment fetch",
+        first_row_always=first_row_always,
+        first_row_grace=_FIRST_FILE_GRACE_SECONDS,
     )

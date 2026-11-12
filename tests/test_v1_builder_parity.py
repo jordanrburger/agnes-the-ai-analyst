@@ -443,7 +443,9 @@ def test_v1_draft_rename_moves_slug_and_freezes_on_ready(env):
     assert renamed["slug"] == "draft-two"
 
     published = env["client"].put(
-        f"/api/v1/agents/{created['id']}", json={"status": "ready"}, headers=_auth(env["owner"]["token"])
+        f"/api/v1/agents/{created['id']}",
+        json={"status": "ready", "role": "Answers revenue questions"},
+        headers=_auth(env["owner"]["token"]),
     )
     assert published.status_code == 200
 
@@ -668,13 +670,25 @@ def test_v1_create_with_builder_fields_denied_for_pat(env):
     assert r.status_code == 403
 
 
-def test_v1_update_with_builder_fields_denied_for_pat(env):
+def test_v1_update_with_builder_fields_allowed_for_full_surface_pat(env):
     created = (
         env["client"]
-        .post("/api/v1/agents", json={"name": "Y", "slug": "pat-update-denied"}, headers=_auth(env["owner"]["token"]))
+        .post("/api/v1/agents", json={"name": "Y", "slug": "pat-update-allowed"}, headers=_auth(env["owner"]["token"]))
         .json()
     )
     pat = _mint_user_pat(env["owner"])
+    r = env["client"].put(f"/api/v1/agents/{created['id']}", json={"tone": "warm"}, headers=_auth(pat))
+    assert r.status_code == 200
+    assert r.json()["tone"] == "warm"
+
+
+def test_v1_update_with_builder_fields_denied_for_stack_surface_pat(env):
+    created = (
+        env["client"]
+        .post("/api/v1/agents", json={"name": "Z", "slug": "pat-update-denied"}, headers=_auth(env["owner"]["token"]))
+        .json()
+    )
+    pat = _mint_user_pat(env["owner"], surface="stack")
     r = env["client"].put(f"/api/v1/agents/{created['id']}", json={"tone": "warm"}, headers=_auth(pat))
     assert r.status_code == 403
 

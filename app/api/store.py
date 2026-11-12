@@ -51,25 +51,37 @@ from fastapi import (
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
+from sqlalchemy import exc as sa_exc
 
 from app.auth.access import (
-    granted_store_entity_ids,
     is_user_admin,
     require_admin,
     required_store_entity_ids,
 )
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.human_witnessed import deny_non_human
+from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat.session_principal_guard import refuse_principal_read
+from app.cursor import MAX_OFFSET
 from app.instance_config import (
     get_guardrails_enabled,
     get_guardrails_llm_provider_ready,
+    get_guardrails_min_body_chars,
+    get_guardrails_min_command_description_chars,
+    get_guardrails_min_description_chars,
+    get_guardrails_min_distinct_words,
     get_guardrails_review_model,
 )
+from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.journey import mark_journey
+from app.store_audience import admin_listing_scope, store_audience
 from app.utils import get_store_dir
+from connectors.llm.routing import route_model
+from src import skill_pitch
 from src.audit_helpers import log_safe
 from src.content_systems.schema import content_kind, selection_description
 from src.db import get_system_db
+from src.filenames import NAME_MAX_BYTES, bounded_suffix, fit_filename, has_control_chars, truncate_utf8
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
     audit_repo,
@@ -103,6 +115,7 @@ from src.store_naming import (
     suffixed_name,
 )
 from src.store_purge import purge_entity_records
+from src.store_versions import review_quarantined
 from src.url_safety import EXTERNAL_HTTP, UrlReason, classify
 
 logger = logging.getLogger(__name__)
@@ -140,6 +153,70 @@ MAX_ZIP_UNCOMPRESSED = 200 * 1024 * 1024  # 200 MB
 # thousands of tiny files and exhaust inodes / stall extraction on the data
 # volume. Generous: real skill/agent/plugin trees are well under a thousand.
 MAX_ZIP_ENTRIES = 2000
+
+
+def _plugin_name_length_error(type_: str, name: str, username: str) -> str | None:
+    if type_ != "plugin" or len(suffixed_name(name, username)) <= 64:
+        return None
+    return _plugin_name_length_message(username)
+
+
+def _plugin_name_length_message(username: str) -> str:
+    max_name_length = 64 - len(suffixed_name("", username))
+    message = "Plugin names including the '-by-<username>' suffix must be at most 64 characters. "
+    if max_name_length < 1:
+        return message + (
+            "This account's username leaves no room for even a one-character plugin name; "
+            "use an account with a shorter username."
+        )
+    return message + f"Use a name of at most {max_name_length} characters for this owner."
+
+
+def _published_name(name: str | None, meta: dict) -> str:
+    published = str(name or meta.get("name") or "").strip()
+    if published and not _NAME_RE.match(published):
+        raise HTTPException(status_code=400, detail="invalid_name_format")
+    return published
+
+
+def _require_stored_plugin_name_fits(entity: dict) -> None:
+    if entity["type"] != "plugin" or len(entity["synthetic_name"]) <= 64:
+        return
+    owner_username = entity["owner_username"]
+    message = _plugin_name_length_message(owner_username)
+    if len(suffixed_name("", owner_username)) < 64:
+        message += " Rename this plugin first."
+    raise HTTPException(status_code=400, detail={"code": "plugin_name_too_long", "message": message})
+
+
+def _owner_name_conflict(existing: dict) -> HTTPException:
+    name = existing.get("name") or ""
+    entity_id = existing["id"]
+    status = existing.get("visibility_status") or "approved"
+    entity_type = existing.get("type") or "item"
+    owner_can_delete = not (
+        status not in ("approved", "archived")
+        and entity_has_adverse_verdict(entity_id)
+        and not is_own_unflagged_private(existing, existing.get("owner_user_id") or "")
+    )
+    way_forward = (
+        f"`agnes store status {entity_id}` shows its review state; deleting it frees the name."
+        if owner_can_delete
+        else f"`agnes store status {entity_id}` shows its review state; you cannot delete it, "
+        "so update it or ask an admin to remove it."
+    )
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": "conflict_owner_name",
+            "message": f"You already have a {entity_type} named '{name}' (id {entity_id}, status {status}).",
+            "entity_id": entity_id,
+            "name": name,
+            "type": entity_type,
+            "status": status,
+            "hint": f"Pick a different name, or work on the existing {entity_type} ({entity_id}) instead. {way_forward}",
+        },
+    )
 
 
 def _suffixed_already_taken(
@@ -919,9 +996,10 @@ def _find_reusable_approved_verdict(
         # the LLM to validate the bundle under guardrails-on rules).
         if not sub.get("reviewed_by_model"):
             continue
-        if sub.get("reviewed_by_model") != current_review_model:
+        findings = sub.get("llm_findings") if isinstance(sub.get("llm_findings"), dict) else {}
+        if (findings.get("review_model") or sub.get("reviewed_by_model")) != current_review_model:
             continue
-        return sid, sub.get("llm_findings") or {}
+        return sid, findings
     return None
 
 
@@ -959,7 +1037,7 @@ def entity_cover_url(entity: dict[str, Any]) -> str | None:
     ``?v=<version_no>`` is the cache-busting fingerprint: ``version_no`` is a
     monotonic counter (schema v37) bumped on every re-upload, so the URL
     changes exactly when the underlying bytes change. Pairs with the
-    ``Cache-Control: public, max-age=2592000, immutable`` header served by
+    ``Cache-Control: private, max-age=2592000, immutable`` header served by
     ``get_entity_photo`` below. Single source of truth for this scheme —
     every caller that needs an entity's cover URL goes through here instead
     of re-deriving it.
@@ -1123,7 +1201,7 @@ async def _stream_to_temp(
         tmp.flush()
     except HTTPException:
         raise
-    except Exception:
+    except BaseException:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
         raise
@@ -1717,6 +1795,45 @@ async def my_categories(
     return _categories_for_user(conn, user["id"])
 
 
+class GuardrailThresholds(BaseModel):
+    min_description_chars: int
+    min_command_description_chars: int
+    min_distinct_words: int
+    min_body_chars: int
+    guardrails_enabled: bool = False
+    llm_review_ready: bool = False
+    title_acronyms: dict[str, str] = {}
+    owner_username: str = ""
+    builder_llm_ready: bool = False
+
+
+@router.get("/guardrails", response_model=GuardrailThresholds)
+async def guardrail_thresholds(user: dict = Depends(get_current_user)) -> GuardrailThresholds:
+    """The content guardrail's floors a submission must clear, whether the automated AI review
+    can run on this instance, what the upload form needs to preview the published name, and
+    whether the Library builder's assistant can answer."""
+    from app.api.builder_core import builder_llm_ready
+    from app.instance_config import get_guardrails_enabled, get_guardrails_llm_provider_ready
+    from src.store_naming import TITLE_ACRONYMS, sanitize_username
+
+    try:
+        owner_username = sanitize_username(user.get("email") or "")
+    except ValueError:
+        owner_username = ""
+    enabled = get_guardrails_enabled()
+    return GuardrailThresholds(
+        min_description_chars=get_guardrails_min_description_chars(),
+        min_command_description_chars=get_guardrails_min_command_description_chars(),
+        min_distinct_words=get_guardrails_min_distinct_words(),
+        min_body_chars=get_guardrails_min_body_chars(),
+        guardrails_enabled=enabled,
+        llm_review_ready=enabled and get_guardrails_llm_provider_ready(),
+        title_acronyms=dict(TITLE_ACRONYMS),
+        owner_username=owner_username,
+        builder_llm_ready=builder_llm_ready(),
+    )
+
+
 class OwnerOption(BaseModel):
     user_id: str
     display_name: str
@@ -1742,8 +1859,10 @@ async def list_owners(
     # JOIN (which was empty on a Postgres instance).
     from src.repositories import store_entities_repo, users_repo
 
-    visibility = None if is_user_admin(user["id"]) else ["approved"]
-    items, _ = store_entities_repo().list(visibility_status=visibility, limit=100_000)
+    from app.auth.elevation import admin_reach
+
+    visibility, own = admin_listing_scope(user) if admin_reach(user) else (["approved"], None)
+    items, _ = store_entities_repo().list(visibility_status=visibility, include_owner_id=own, limit=100_000)
 
     counts: dict[str, int] = {}
     fallback_username: dict[str, str] = {}
@@ -1772,7 +1891,7 @@ async def list_owners(
 
 @router.get("/entities", response_model=StoreEntityListResponse)
 async def list_entities(
-    skip: int = Query(0, ge=0),
+    skip: int = Query(0, ge=0, le=MAX_OFFSET),
     limit: int = Query(24, ge=1, le=100),
     type: str | None = Query(None),
     category: str | None = Query(None),
@@ -1804,28 +1923,8 @@ async def list_entities(
     if verification and verification not in _VERIFICATION_FACETS:
         raise HTTPException(status_code=400, detail="invalid_verification")
     repo = store_entities_repo()
-    # Visibility filter: hide pending/blocked from the public flea browse.
-    # An owner viewing their own uploads (`owner=<self_id>`) sees their
-    # whole catalogue regardless of guardrail status — same goes for
-    # admins via the existing /admin path. Anyone else only sees approved.
-    visibility_filter: list[str] | None
-    include_owner_id: str | None = None
-    include_granted: list[str] = []
     is_admin = is_user_admin(user["id"], conn)
-    is_self_owner = bool(owner and owner == user["id"])
-    if is_admin or is_self_owner:
-        visibility_filter = None
-    else:
-        visibility_filter = ["approved"]
-        # ...and so does a group the entity was granted to: an admin who
-        # shares a private skill with Finance expects Finance to find it.
-        include_granted = sorted(granted_store_entity_ids(user["id"], conn))
-        # Owner sees their own non-approved entries in the listing too
-        # so they spot what they uploaded that's still under review or
-        # quarantined. The card template renders a status badge for
-        # those rows; without this an upload silently disappears from
-        # the grid the moment it's quarantined.
-        include_owner_id = user["id"]
+    audience = store_audience(user, conn, owner=owner)
     # Publisher facet → repo filters. 'me' narrows to the caller's own
     # user-published rows; 'other_users' excludes them. Both keep
     # publisher_kind='user' so an organization-published item never lands in
@@ -1853,9 +1952,9 @@ async def list_entities(
         category=category,
         search=search,
         owner_user_id=facet_owner,
-        visibility_status=visibility_filter,
-        include_owner_id=include_owner_id,
-        include_ids=include_granted,
+        visibility_status=audience.statuses,
+        include_owner_id=audience.owner_id,
+        include_ids=list(audience.granted_ids),
         publisher_kind=publisher_kind,
         exclude_owner_user_id=exclude_owner_user_id,
         verification_state=verification_states,
@@ -1908,13 +2007,24 @@ def _enforce_visibility(entity: dict, user: dict, conn) -> None:
     """
     if entity.get("visibility_status") == "approved":
         return
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=404, detail="entity_not_found")
     if entity.get("owner_user_id") == user.get("id"):
         return
-    if is_user_admin(user["id"], conn):
+    if admin_reads_entity(entity, user, conn):
         return
-    if _is_granted(str(entity.get("id") or ""), user, conn):
+    if _is_granted(str(entity.get("id") or ""), user, conn) and granted_entity_readable(entity):
         return
     raise HTTPException(status_code=404, detail="entity_not_found")
+
+
+def admin_reads_entity(entity: dict, user: dict, conn: Any = None) -> bool:
+    from app.auth.elevation import elevation_paused
+    from app.auth.super_admin import admin_reaches_item
+
+    if not is_user_admin(user["id"], conn) or elevation_paused(user["id"]):
+        return False
+    return admin_reaches_item(entity.get("owner_user_id"), user["id"], conn)
 
 
 def entity_detail_payload(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> StoreEntityResponse | None:
@@ -1948,6 +2058,12 @@ async def get_entity(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    if isinstance(user, PRINCIPAL_TYPES):
+        entity = store_entities_repo().get(entity_id)
+        if not entity:
+            raise HTTPException(status_code=404, detail="entity_not_found")
+        _enforce_visibility(entity, user, conn)
+        refuse_principal_read(user)
     payload = entity_detail_payload(entity_id, user, conn)
     if payload is None:
         raise HTTPException(status_code=404, detail="entity_not_found")
@@ -1964,6 +2080,8 @@ class EntityMarkdownResponse(BaseModel):
     description: str = ""
     category: str = ""
     skill_md: str
+    what_it_does: str = ""
+    try_asking: str = ""
     editable: bool = True
     #: Set when a prior version is still under review — the update endpoint
     #: refuses in that window (409 ``prior_version_pending``), so the builder
@@ -1992,7 +2110,12 @@ async def get_entity_markdown(
     entity = store_entities_repo().get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
-    if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
+    if isinstance(user, PRINCIPAL_TYPES):
+        _enforce_visibility(entity, user, conn)
+        refuse_principal_read(user)
+    if entity["owner_user_id"] != user["id"] and not (
+        is_user_admin(user["id"], conn) and admin_reads_entity(entity, user, conn)
+    ):
         raise HTTPException(status_code=404, detail="entity_not_found")
 
     type_ = str(entity.get("type") or "")
@@ -2019,13 +2142,15 @@ async def get_entity_markdown(
     if latest and latest.get("status") in ("pending_inline", "pending_llm"):
         blocked_reason = "A previous version is still under review. Saving is refused until it resolves."
 
+    skill_md_text = doc.read_text(encoding="utf-8", errors="replace")
     return EntityMarkdownResponse(
         id=str(entity["id"]),
         type=type_,
         name=str(entity.get("name") or ""),
         description=str(entity.get("description") or ""),
         category=str(entity.get("category") or ""),
-        skill_md=doc.read_text(encoding="utf-8", errors="replace"),
+        skill_md=skill_md_text,
+        **skill_pitch.pitch_from_text(skill_md_text),
         editable=blocked_reason is None,
         blocked_reason=blocked_reason,
     )
@@ -2076,6 +2201,90 @@ _STATUS_HINTS: dict = {
     "overridden": "An admin force-published this version — it is live.",
 }
 
+_GATE_HINTS: dict[str, str] = {
+    "security": (
+        "Blocked by the security check: the review found a risk. Fix the findings below and submit an "
+        "update, or ask an admin to override."
+    ),
+    "size": (
+        "Too large to review in full: the automated review could not read the whole submission ({reviewed} "
+        "of {total}), so an admin reviews it. The size itself needs no fix; you get a notification when the "
+        "admin decides, and smaller submissions avoid the wait."
+    ),
+    "content_quality": (
+        "Blocked by the content-quality check: some descriptions are too vague. Rewrite each one (the "
+        "suggested rewrite is accepted next time) and submit an update."
+    ),
+}
+
+_PRIVATE_LIVE_HINT = (
+    "Review passed. The item is still Private: only you and groups it is shared with can install it. "
+    "Run `agnes store update {entity_id} --access everyone` to publish it to everyone."
+)
+
+
+def _status_text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _status_findings(raw: Any) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    findings: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        findings.append(
+            {
+                "severity": _status_text(item.get("severity")),
+                "category": _status_text(item.get("category")),
+                "file": _status_text(item.get("file")),
+                "message": _status_text(item.get("explanation") or item.get("message") or item.get("reason")),
+                "fix_hint": _status_text(item.get("fix_hint")),
+            }
+        )
+    return findings
+
+
+def _status_blocked_by(status: str, findings: Any) -> list[str]:
+    if status != "blocked_llm" or not isinstance(findings, dict):
+        return []
+    stored = findings.get("blocked_by")
+    return [gate for gate in stored if gate in _GATE_HINTS] if isinstance(stored, list) else []
+
+
+def _blocked_hint(gates: list[str], findings: dict) -> str:
+    from app.library_model import _human_size
+
+    raw = findings.get("coverage")
+    coverage = raw if isinstance(raw, dict) else {}
+    sizes = {
+        "reviewed": _human_size(int(coverage.get("reviewed_bytes") or 0)),
+        "total": _human_size(int(coverage.get("total_bytes") or 0)),
+    }
+    return " ".join(_GATE_HINTS[gate].format(**sizes) for gate in gates)
+
+
+def _status_content_quality(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    issues: list[dict[str, str]] = []
+    raw_issues = raw.get("issues")
+    for item in raw_issues if isinstance(raw_issues, list) else []:
+        if not isinstance(item, dict):
+            continue
+        issues.append(
+            {
+                "file": _status_text(item.get("file")),
+                "field": _status_text(item.get("field")),
+                "issue": _status_text(item.get("issue")),
+                "hint": _status_text(item.get("hint")),
+            }
+        )
+    raw_verdict = raw.get("verdict")
+    verdict = raw_verdict if isinstance(raw_verdict, str) and raw_verdict in {"pass", "fail"} else "unknown"
+    return {"verdict": verdict, "issues": issues}
+
 
 @router.get("/entities/{entity_id}/status")
 async def get_entity_status(
@@ -2097,7 +2306,8 @@ async def get_entity_status(
     entity = store_entities_repo().get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
-    if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
+    if entity["owner_user_id"] != user["id"] and not admin_reads_entity(entity, user, conn):
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
 
     sub = store_submissions_repo().latest_for_entity(entity_id)
@@ -2105,17 +2315,29 @@ async def get_entity_status(
     hint = _STATUS_HINTS.get("approved")
     if sub:
         findings = sub.get("llm_findings") or {}
+        blocked_by = _status_blocked_by(sub["status"], findings)
         submission = {
             "id": sub["id"],
             "status": sub["status"],
+            "blocked_by": blocked_by,
             "version": sub.get("version"),
             "error": findings.get("error") if isinstance(findings, dict) else None,
             "risk_level": findings.get("risk_level") if isinstance(findings, dict) else None,
             "summary": findings.get("summary") if isinstance(findings, dict) else None,
+            "findings": _status_findings(findings.get("findings") if isinstance(findings, dict) else None),
+            "content_quality": _status_content_quality(
+                findings.get("content_quality") if isinstance(findings, dict) else None
+            ),
             "created_at": _to_iso(sub.get("created_at")),
             "updated_at": _to_iso(sub.get("updated_at")),
         }
-        hint = _STATUS_HINTS.get(sub["status"], "")
+        hint = _blocked_hint(blocked_by, findings) if blocked_by else _STATUS_HINTS.get(sub["status"], "")
+    if (
+        _current_access(entity) == "private"
+        and (sub is None or sub["status"] in ("approved", "overridden"))
+        and not _entity_review_blocked(entity)
+    ):
+        hint = _PRIVATE_LIVE_HINT.format(entity_id=entity_id)
     return {
         "entity_id": entity_id,
         "name": entity["name"],
@@ -2133,17 +2355,10 @@ async def get_entity_photo(
     w: str | None = Query(
         None, description="Serve a resized WebP variant (480 or 960); any other value serves the original"
     ),
-    _user: dict = Depends(get_current_user),
+    user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Serve a flea-market entity's cover photo.
-
-    **Auth model: login-only, no per-entity visibility check.** Cover
-    photos are uploader-designed showcase images — they exist to be seen
-    and carry no PII / source / secrets. The previous
-    ``_enforce_visibility`` check serialized every request through a DB
-    join (same ``_system_db_lock`` rationale as
-    ``app/api/marketplace.py:curated_asset``). Login still required.
+    """Serve a flea-market entity's cover photo to a caller who can see the entity.
 
     Cache: bytes change exactly when ``store_entities.version_no`` bumps,
     and listing endpoints append ``?v=<version_no>`` to the photo URL,
@@ -2153,10 +2368,20 @@ async def get_entity_photo(
     entity = store_entities_repo().get(entity_id)
     if not entity or not entity.get("photo_path"):
         raise HTTPException(status_code=404, detail="photo_not_found")
+    try:
+        _enforce_visibility(entity, user, conn)
+    except HTTPException:
+        installed_archive = (
+            entity.get("visibility_status") == "archived"
+            and not isinstance(user, PRINCIPAL_TYPES)
+            and user_store_installs_repo().is_installed(user["id"], entity_id)
+        )
+        if not installed_archive:
+            raise HTTPException(status_code=404, detail="photo_not_found")
     abs_path = _entity_dir(entity_id) / entity["photo_path"]
     if not abs_path.is_file():
         raise HTTPException(status_code=404, detail="photo_not_found")
-    photo_headers = {"Cache-Control": "public, max-age=2592000, immutable"}
+    photo_headers = {"Cache-Control": "private, max-age=2592000, immutable"}
     width = coerce_width(w)
     if width in ALLOWED_WIDTHS:
         variant = await run_in_threadpool(variant_path, abs_path, width)
@@ -2196,6 +2421,7 @@ async def get_entity_doc(
 def _preview_field_issues(
     user: dict,
     *,
+    type_: str,
     final_name: str,
     category: str | None,
 ) -> list[PreviewFieldIssue]:
@@ -2229,6 +2455,19 @@ def _preview_field_issues(
         # Name-slot collisions: both are 409s on save, and both are invisible
         # to the author until then — exactly the class of failure a pre-flight
         # exists to move earlier.
+        try:
+            username = sanitize_username(user["email"])
+        except (KeyError, ValueError):
+            username = ""
+        length_error = _plugin_name_length_error(type_, final_name, username) if username else None
+        if length_error:
+            issues.append(
+                PreviewFieldIssue(
+                    field="name",
+                    code="plugin_name_too_long",
+                    message=length_error,
+                )
+            )
         if store_entities_repo().get_by_owner_and_name(user["id"], final_name, exclude_archived=True):
             issues.append(
                 PreviewFieldIssue(
@@ -2238,10 +2477,6 @@ def _preview_field_issues(
                 )
             )
         else:
-            try:
-                username = sanitize_username(user["email"])
-            except (KeyError, ValueError):
-                username = ""
             if username and _suffixed_already_taken(suffixed_name(final_name, username), exclude_archived=True):
                 issues.append(
                     PreviewFieldIssue(
@@ -2305,6 +2540,7 @@ async def preview_entity(
     # the fallback — so preview judges the name the save would actually use.
     field_issues = _preview_field_issues(
         user,
+        type_=type,
         final_name=(name or extracted_name or "").strip(),
         category=category,
     )
@@ -2415,6 +2651,7 @@ def _run_publish_lint(entity_id: str) -> None:
 async def dryrun_entity(
     file: UploadFile = File(...),
     type: str = Form(...),
+    name: str | None = Form(None),
     description: str | None = Form(None),
     lint_only: bool = Form(False),
     user: dict = Depends(get_current_user),
@@ -2452,18 +2689,24 @@ async def dryrun_entity(
         await _intake_bundle_to_scratch(file, type, scratch)
 
         meta = _validate_and_extract_metadata(type, scratch)
-        meta_name = meta.get("name") or ""
+        published_name = _published_name(name, meta)
+        try:
+            username = sanitize_username(user["email"])
+        except (KeyError, ValueError):
+            username = ""
+        length_error = _plugin_name_length_error(type, published_name, username) if username else None
+        if length_error:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "plugin_name_too_long", "message": length_error},
+            )
 
-        # Bake into a throwaway tree so the checks see the same canonical
-        # layout the real create path would persist. final_name == the
-        # raw bundle name (no -by-<user> suffix needed for a dry-run; the
-        # checks don't care about the namespaced name).
         _bake_plugin_tree(
             type_=type,
             extracted_root=scratch,
             plugin_dir=plugin_dir,
-            final_name=meta_name,
-            suffixed=meta_name or "dryrun",
+            final_name=published_name,
+            suffixed=published_name or "dryrun",
             description=description,
         )
 
@@ -2493,7 +2736,7 @@ async def dryrun_entity(
                 llm_review.review_bundle,
                 plugin_dir,
                 type_=type,
-                name=meta_name,
+                name=published_name,
                 version="",
                 description=description,
                 api_key=default_api_key_loader(),
@@ -2527,7 +2770,7 @@ async def dryrun_entity(
             skill_md_path = _find_skill_md(plugin_dir)
             if skill_md_path is not None:
                 skill_text = skill_md_path.read_text(encoding="utf-8", errors="replace")
-                lint_entity = {"name": meta_name, "description": description, "type": type}
+                lint_entity = {"name": published_name, "description": description, "type": type}
                 lint_report = await run_in_threadpool(
                     _lint_skill_standalone,
                     lint_entity,
@@ -2558,6 +2801,16 @@ async def dryrun_entity(
 # ---------------------------------------------------------------------------
 
 
+def _with_pitch(text: str, body: Any, type_: str) -> str:
+    if type_ != "skill":
+        return text
+    pitch = {"what_it_does": body.what_it_does, "try_asking": body.try_asking}
+    overflow = skill_pitch.pitch_overflow(pitch)
+    if overflow:
+        raise HTTPException(status_code=422, detail=f"{overflow}_too_long")
+    return skill_pitch.set_pitch_in_frontmatter(text, pitch)
+
+
 class CreateFromMarkdownBody(BaseModel):
     """JSON contract for markdown-first publishing (studio Skill Builder /
     Agent Builder)."""
@@ -2567,6 +2820,8 @@ class CreateFromMarkdownBody(BaseModel):
     description: str | None = None
     category: str | None = None
     skill_md: str
+    what_it_does: str | None = None
+    try_asking: str | None = None
     # Library "Save to Library" access choice. ``everyone`` is the historical
     # behaviour (submit to the store, review, then visible to the whole
     # instance). ``private`` keeps it to its owner: the row is set to
@@ -2575,6 +2830,7 @@ class CreateFromMarkdownBody(BaseModel):
     # in-flight review can no longer publish it. It still appears in the
     # owner's Library (which lists their own entities regardless of status).
     access: Literal["private", "everyone"] = "everyone"
+    title: str | None = None
     # Same contract and the same admin gate as the multipart sibling's
     # publisher_kind Form field — validated inside create_entity, which this
     # endpoint delegates to.
@@ -2632,6 +2888,7 @@ async def create_entity_from_markdown(
             sort_keys=False,
         )
         text = f"---\n{fm}---\n\n{text}"
+    text = _with_pitch(text, body, body.type)
 
     if body.dry_run:
         # Same throwaway-tree pipeline as `dryrun_entity`, minus the ZIP
@@ -2699,7 +2956,7 @@ async def create_entity_from_markdown(
             verdict_token = (
                 _mint_verdict_token(
                     llm_verdict,
-                    _markdown_content_hash(name, body.type, body.description, body.skill_md),
+                    _markdown_content_hash(name, body.type, body.description, text),
                 )
                 if (llm_verdict and not llm_verdict.get("error") and llm_safe)
                 else None
@@ -2738,7 +2995,7 @@ async def create_entity_from_markdown(
     precheck_verdict = (
         _consume_verdict_token(
             body.precheck_verdict_token,
-            _markdown_content_hash(name, body.type, body.description, body.skill_md),
+            _markdown_content_hash(name, body.type, body.description, text),
         )
         if body.precheck_verdict_token
         else None
@@ -2754,7 +3011,7 @@ async def create_entity_from_markdown(
             description=body.description,
             category=body.category,
             video_url=None,
-            title=None,
+            title=body.title,
             tagline=None,
             photo=None,
             docs=[],
@@ -2780,6 +3037,8 @@ class UpdateFromMarkdownBody(BaseModel):
     description: str | None = None
     category: str | None = None
     skill_md: str
+    what_it_does: str | None = None
+    try_asking: str | None = None
 
 
 @router.put("/entities/{entity_id}/from-markdown", response_model=StoreEntityResponse)
@@ -2840,6 +3099,7 @@ async def update_entity_from_markdown(
             sort_keys=False,
         )
         text = f"---\n{fm}---\n\n{text}"
+    text = _with_pitch(text, body, type_)
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -2961,12 +3221,16 @@ def _resolve_components(component_ids: list[str], user: dict, conn) -> list[dict
             )
         seen.add(cid)
         entity = repo.get(cid)
+        if entity:
+            try:
+                _enforce_visibility(entity, user, conn)
+            except HTTPException:
+                entity = None
         if not entity:
             raise HTTPException(
                 status_code=404,
                 detail={"code": "component_not_found", "component_id": cid},
             )
-        _enforce_visibility(entity, user, conn)
         if entity.get("type") not in _COMPOSABLE_TYPES:
             raise HTTPException(
                 status_code=422,
@@ -3261,6 +3525,7 @@ async def create_entity_from_components(
                 title=humanize_name(extracted_name) if extracted_name else None,
                 field_issues=_preview_field_issues(
                     user,
+                    type_="plugin",
                     final_name=name,
                     category=body.category,
                 ),
@@ -3361,6 +3626,16 @@ async def create_entity(
     # answer without having to know the rule.
     if access == "private" and publisher_kind == "organization":
         publisher_kind = "user"
+    from app.services.library_sharing import share_approval_required
+
+    template_for_everyone = (
+        type == "agent"
+        and access == "everyone"
+        and share_approval_required("store_entity")
+        and not is_user_admin(user["id"], conn)
+    )
+    if template_for_everyone:
+        access = "private"
 
     try:
         username = sanitize_username(user["email"])
@@ -3430,17 +3705,22 @@ async def create_entity(
     # .skill intake errors). _intake_bundle_to_scratch owns cleanup of its
     # own temp file; the try/finally here owns the scratch dir.
     scratch = Path(tempfile.mkdtemp(prefix="agnes_store_"))
+    uncommitted_entity_dir: Path | None = None
     try:
         await _intake_bundle_to_scratch(file, type, scratch)
 
         meta = _validate_and_extract_metadata(type, scratch)
         _refuse_content_system_from_agent(user, request, uploaded=scratch)
         _require_valid_content_system_upload(scratch)
-        final_name = (name or meta.get("name") or "").strip()
+        final_name = _published_name(name, meta)
         if not final_name:
             raise HTTPException(status_code=400, detail="missing_name")
-        if not _NAME_RE.match(final_name):
-            raise HTTPException(status_code=400, detail="invalid_name_format")
+        length_error = _plugin_name_length_error(type, final_name, username)
+        if length_error:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "plugin_name_too_long", "message": length_error},
+            )
         final_description = description or meta.get("description")
 
         # v49: Title is user-supplied; pre-filled in the upload form by
@@ -3460,8 +3740,9 @@ async def create_entity(
         # Skip archived rows: archive renames the row to free the slot,
         # so a same-name re-upload after archive succeeds. Active rows
         # (approved / pending / hidden) still 409 on collision.
-        if repo.get_by_owner_and_name(user["id"], final_name, exclude_archived=True):
-            raise HTTPException(status_code=409, detail="conflict_owner_name")
+        conflicting = repo.get_by_owner_and_name(user["id"], final_name, exclude_archived=True)
+        if conflicting:
+            raise _owner_name_conflict(conflicting)
 
         entity_id = uuid.uuid4().hex
         suffixed = suffixed_name(final_name, username)
@@ -3475,6 +3756,7 @@ async def create_entity(
         if _suffixed_already_taken(suffixed, exclude_archived=True):
             raise HTTPException(status_code=409, detail="conflict_global_suffix")
         plugin_dir = _plugin_dir(entity_id)
+        uncommitted_entity_dir = _entity_dir(entity_id)
         file_size = _bake_plugin_tree(
             type_=type,
             extracted_root=scratch,
@@ -3549,25 +3831,33 @@ async def create_entity(
         photo_rel = await _save_photo(photo, entity_id) if photo else None
         doc_rels = await _save_docs(docs, entity_id)
 
-        repo.create(
-            id=entity_id,
-            owner_user_id=user["id"],
-            owner_username=username,
-            type=type,
-            name=final_name,
-            title=final_title,
-            synthetic_name=suffixed,
-            description=final_description,
-            category=category,
-            version=version,
-            photo_path=photo_rel,
-            video_url=video_url,
-            doc_paths=doc_rels,
-            file_size=file_size,
-            visibility_status=initial_visibility,
-            tagline=final_tagline,
-            publisher_kind=publisher_kind,
-        )
+        try:
+            repo.create(
+                id=entity_id,
+                owner_user_id=user["id"],
+                owner_username=username,
+                type=type,
+                name=final_name,
+                title=final_title,
+                synthetic_name=suffixed,
+                description=final_description,
+                category=category,
+                version=version,
+                photo_path=photo_rel,
+                video_url=video_url,
+                doc_paths=doc_rels,
+                file_size=file_size,
+                visibility_status=initial_visibility,
+                tagline=final_tagline,
+                publisher_kind=publisher_kind,
+            )
+        except (duckdb.ConstraintException, duckdb.TransactionException, sa_exc.IntegrityError):
+            shutil.rmtree(_entity_dir(entity_id), ignore_errors=True)
+            conflicting = repo.get_by_owner_and_name(user["id"], final_name)
+            if not conflicting:
+                raise
+            raise _owner_name_conflict(conflicting) from None
+        uncommitted_entity_dir = None
         _audit(
             conn,
             user["id"],
@@ -3625,6 +3915,15 @@ async def create_entity(
         # from the admin UI — no silent auto-approval. v46: no separate
         # attribution write needed in either branch — `MarketplaceItemLookup`
         # resolves flea entities via `store_entities.name` at event time.
+    except BaseException:
+        if uncommitted_entity_dir is not None:
+            try:
+                row_persisted = repo.get(entity_id) is not None
+            except Exception:
+                row_persisted = True
+            if not row_persisted:
+                shutil.rmtree(uncommitted_entity_dir, ignore_errors=True)
+        raise
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
@@ -3637,6 +3936,12 @@ async def create_entity(
             store_entities_repo().set_visibility(entity_id, "hidden")
         except Exception:
             logger.exception("store: could not mark entity %s private", entity_id)
+    if template_for_everyone:
+        _share_template_by_access(entity_id, "everyone", user, conn, background_tasks)
+    try:
+        add_for_author(entity_id)
+    except Exception:
+        logger.exception("store: could not add entity %s for its author", entity_id)
 
     _invalidate_etag()
     entity = store_entities_repo().get(entity_id)
@@ -3726,6 +4031,29 @@ async def update_entity(
         )
 
 
+def _share_template_by_access(entity_id: str, access: str, user: dict, conn, background_tasks) -> None:
+    from app.services.library_sharing import (
+        current_share_group_ids,
+        pending_share_group_ids,
+        set_shares,
+        shareable_group_ids,
+    )
+    from src.grant_scopes import EVERYONE_TARGET_ID
+
+    admin = is_user_admin(user["id"], conn)
+    reach = current_share_group_ids("store_entity", entity_id) | pending_share_group_ids("store_entity", entity_id)
+    groups = (reach & shareable_group_ids(user["id"], is_admin=admin)) - {EVERYONE_TARGET_ID}
+    wanted = groups | {EVERYONE_TARGET_ID} if access == "everyone" else groups
+    set_shares(
+        resource_type="store_entity",
+        resource_id=entity_id,
+        group_ids=sorted(wanted),
+        actor_id=user["id"],
+        is_admin=admin,
+        background_tasks=background_tasks,
+    )
+
+
 async def _update_entity_locked(
     *,
     entity_id: str,
@@ -3749,6 +4077,7 @@ async def _update_entity_locked(
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
 
     if access is not None and access not in ("private", "everyone"):
@@ -3819,6 +4148,10 @@ async def _update_entity_locked(
             status_code=409,
             detail="private_entity_cannot_be_org_published",
         )
+
+    if access is not None and entity.get("type") == "agent":
+        _share_template_by_access(entity_id, access, user, conn, background_tasks)
+        return _entity_to_response(conn, repo.get(entity_id))  # type: ignore[arg-type]
 
     # Type is immutable — reject change attempts up front.
     if type is not None and type != entity["type"]:
@@ -3896,11 +4229,13 @@ async def _update_entity_locked(
     # idempotency check: skip entirely when this call would be a no-op, or
     # is bound for `private` (which needs no review).
     if access == "everyone" and _current_access(entity) == "private":
+        _require_stored_plugin_name_fits(entity)
         access_plugin_dir = _plugin_dir(entity_id)
         access_inline = run_inline_checks(
             access_plugin_dir,
             type_=entity["type"],
             description=entity.get("description"),
+            new_bundle=False,
         )
         _reject_inline_or_continue(
             conn=conn,
@@ -3954,13 +4289,20 @@ async def _update_entity_locked(
         new_name = name.strip()
         if not _NAME_RE.match(new_name):
             raise HTTPException(status_code=400, detail="invalid_name_format")
+        length_error = _plugin_name_length_error(entity["type"], new_name, entity["owner_username"])
+        if length_error:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "plugin_name_too_long", "message": length_error},
+            )
         # Same-owner conflict (skip archived which already freed slot).
-        if repo.get_by_owner_and_name(
+        conflicting = repo.get_by_owner_and_name(
             entity["owner_user_id"],
             new_name,
             exclude_archived=True,
-        ):
-            raise HTTPException(status_code=409, detail="conflict_owner_name")
+        )
+        if conflicting:
+            raise _owner_name_conflict(conflicting)
         # Cross-owner suffix — must be globally unique post-rename.
         new_suffixed = suffixed_name(new_name, entity["owner_username"])
         if _suffixed_already_taken(
@@ -3970,6 +4312,9 @@ async def _update_entity_locked(
         ):
             raise HTTPException(status_code=409, detail="conflict_global_suffix")
         rename_to = new_name
+
+    if file is not None:
+        _require_stored_plugin_name_fits(entity)
 
     new_version: str | None = None
     inline_after_update: InlineResult | None = None
@@ -4369,6 +4714,7 @@ async def _restore_version_locked(
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
     _refuse_content_system_from_agent(user, request, entity_id=entity_id)
 
@@ -4434,6 +4780,23 @@ async def _restore_version_locked(
             },
         )
     _require_stable_content_kind(_entity_dir(entity_id) / "plugin", source_dir)
+    if entity["type"] == "plugin":
+        try:
+            manifest = json.loads((source_dir / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manifest = {}
+        baked_name = manifest.get("name") if isinstance(manifest, dict) else None
+        if isinstance(baked_name, str) and len(baked_name) > 64:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "plugin_name_too_long",
+                    "message": (
+                        "This stored version's plugin name exceeds the 64-character limit. "
+                        "Restore a different version or re-upload the bundle with a shorter plugin name."
+                    ),
+                },
+            )
 
     # Copy source → new version dir, run guardrails, swap live.
     # Derive from max(version_history.n) so deferred-promotion blocked
@@ -4453,6 +4816,7 @@ async def _restore_version_locked(
         target_plugin,
         type_=entity["type"],
         description=entity.get("description"),
+        new_bundle=False,
     )
     # Hard-reject on inline failure. Wipe the staged version dir
     # entirely — live tree untouched, no entity/submission row to
@@ -4498,7 +4862,7 @@ async def _restore_version_locked(
     reuse_verdict = None
     if schedule_async_llm:
         try:
-            current_model = get_guardrails_review_model()
+            current_model = route_model("store_guardrails", "llm_review", legacy_model=get_guardrails_review_model())
             reuse_verdict = _find_reusable_approved_verdict(
                 entity,
                 new_version,
@@ -4674,21 +5038,30 @@ def _notify_author(entity: dict, payload: dict) -> None:
         logger.warning("verification notification dropped for entity %s", entity.get("id"))
 
 
-_VERIFICATION_TITLES: dict[str, str] = {
-    "verified": "“{name}” was verified",
-    "changes_requested": "Changes were requested on “{name}”",
-    "none": "Verification was removed from “{name}”",
+_VERIFICATION_BODIES: dict[str, str] = {
+    "verified": "Verified",
+    "changes_requested": "Changes requested",
+    "none": "Verification removed",
 }
 
-_SUBMISSION_TITLES: dict[str, str] = {
-    "approved": "“{name}” passed review",
-    "overridden": "An admin approved “{name}”",
-    "blocked_llm": "“{name}” was blocked by the automatic review",
-    "deleted": "An admin removed “{name}”",
+_SUBMISSION_BODIES: dict[str, str] = {
+    "approved": "Approved",
+    "overridden": "Approved by an admin",
+    "blocked_llm": "Blocked by AI review",
+    "deleted": "Removed by an admin",
 }
 
 
-def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> None:
+def _submission_body(decision: str, actor: dict | None) -> str:
+    from src.notification_wording import person_name
+
+    if decision in ("overridden", "deleted") and actor:
+        verb = "Approved by" if decision == "overridden" else "Removed by"
+        return f"{verb} {person_name(actor, 'an admin')}"
+    return _SUBMISSION_BODIES.get(decision, "Reviewed")
+
+
+def _notify_submitter(sub: dict, *, decision: str, note: str | None = None, actor: dict | None = None) -> None:
     """Tell a submitter their flea-market submission reached a terminal
     decision (approved / overridden / blocked / deleted).
 
@@ -4707,10 +5080,13 @@ def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> N
     submitter_id = sub.get("submitter_id")
     if not submitter_id:
         return
-    name = " ".join(str(sub.get("name") or "Your submission").split())
     entity_id = str(sub.get("entity_id") or "")
     try:
         from app.notifications import publish_notification
+        from app.services.admin_queue_notify import display_name
+
+        entity = store_entities_repo().get(entity_id) if entity_id else None
+        name = (entity or {}).get("title") or display_name(sub.get("name")) or "Your submission"
 
         publish_notification(
             submitter_id,
@@ -4723,7 +5099,8 @@ def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> N
                 "version": sub.get("version"),
                 "decision": decision,
                 "note": note,
-                "title": _SUBMISSION_TITLES.get(decision, "Your submission “{name}” was reviewed").format(name=name),
+                "title": name,
+                "body": _submission_body(decision, actor),
                 "url": f"/marketplace/flea/{quote(entity_id, safe='')}"
                 if entity_id and decision != "deleted"
                 else None,
@@ -4792,6 +5169,7 @@ async def set_entity_publisher(
 
 
 @router.put("/entities/{entity_id}/verification", response_model=StoreEntityResponse)
+@refreshes_admin_queue
 async def set_entity_verification(
     entity_id: str,
     payload: VerificationUpdateRequest,
@@ -4833,7 +5211,8 @@ async def set_entity_verification(
             "entity_name": entity.get("title") or entity.get("name"),
             "verification_state": payload.verification_state,
             "note": payload.note,
-            "title": _VERIFICATION_TITLES[payload.verification_state].format(name=entity_name),
+            "title": entity_name,
+            "body": _VERIFICATION_BODIES[payload.verification_state],
             "url": f"/marketplace/flea/{quote(entity_id, safe='')}",
             "event_key": f"store_verification:{entity_id}:{payload.verification_state}:{datetime.now(UTC).isoformat()}",
             "target_type": "store_entity",
@@ -4868,6 +5247,7 @@ async def request_entity_verification(
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity.get("owner_user_id") != user["id"]:
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
     # Until the audience axis lands (see the skill-sharing audience spec), a
     # store entity is discoverable exactly when it is approved — that is the
@@ -4892,24 +5272,34 @@ async def request_entity_verification(
 # ---------------------------------------------------------------------------
 
 
-def _entity_review_blocked(entity_id: str) -> bool:
-    """True when guardrail review REJECTED any submission for ``entity_id``.
-
-    ``store_entities.visibility_status = 'hidden'`` is written by two very
-    different paths — the author choosing Private, and guardrail quarantine —
-    so the submission history is the only thing that tells them apart. Probes
-    every submission rather than just the latest so an ambiguous chain resolves
-    the safe way. Mirrors the ``NOT EXISTS`` clause in
-    ``user_store_installs.list_for_user``; see
-    ``BLOCKING_SUBMISSION_STATUSES`` for why ``review_error`` is not a
-    rejection.
-    """
+def _entity_review_blocked(entity: dict[str, Any]) -> bool:
+    entity_id = str(entity.get("id") or "")
     try:
         subs = store_submissions_repo().list_for_entity(entity_id)
     except Exception:
         logger.exception("store: could not read submissions for entity %s", entity_id)
-        return True  # unreadable history → refuse, never fail open
-    return any((s.get("status") or "") in BLOCKING_SUBMISSION_STATUSES for s in subs)
+        return True
+    return review_quarantined(entity, subs)
+
+
+def template_review_clear(entity_id: str) -> bool:
+    try:
+        subs = store_submissions_repo().list_for_entity(entity_id)
+    except Exception:
+        logger.exception("store: could not read submissions for entity %s", entity_id)
+        return False
+    latest = (subs[0].get("status") or "") if subs else ""
+    if latest in BLOCKING_SUBMISSION_STATUSES or latest in ("pending_inline", "pending_llm"):
+        return False
+    return not (latest == UNPUBLISHED_SUBMISSION_STATUS and get_guardrails_enabled())
+
+
+def granted_entity_readable(entity: dict | None) -> bool:
+    if not entity:
+        return False
+    if entity.get("type") != "agent" or entity.get("visibility_status") == "approved":
+        return True
+    return template_review_clear(str(entity.get("id") or ""))
 
 
 def entity_has_adverse_verdict(entity_id: str) -> bool:
@@ -4947,8 +5337,7 @@ def is_own_unflagged_private(entity: dict[str, Any], user_id: str) -> bool:
     entity, so neither lock was the transient state its copy claimed.
 
     Scoped tightly: owner only, ``hidden`` only (``pending`` / ``blocked`` /
-    ``archived`` fall through to the caller's own refusal for everyone), and
-    refused outright once review has rejected any submission for the row.
+    ``archived`` fall through to the caller's own refusal for everyone).
     """
     row_id = entity.get("id") or ""
     # No id to check the submission history against — the exemption cannot be
@@ -4960,7 +5349,43 @@ def is_own_unflagged_private(entity: dict[str, Any], user_id: str) -> bool:
         return False
     if (entity.get("owner_user_id") or "") != user_id:
         return False
-    return not _entity_review_blocked(row_id)
+    return not _entity_review_blocked(entity)
+
+
+def entity_installable(entity: dict[str, Any], user: dict, conn: Any) -> bool:
+    status = entity.get("visibility_status")
+    return (
+        status == "approved"
+        or is_own_unflagged_private(entity, user.get("id") or "")
+        or admin_reads_entity(entity, user, conn)
+        or (
+            status == "hidden"
+            and _is_granted(str(entity.get("id") or ""), user, conn)
+            and not _entity_review_blocked(entity)
+            and granted_entity_readable(entity)
+        )
+    )
+
+
+def add_for_author(entity_id: str) -> bool:
+    from app.instance_config import get_plugins_destination_enabled
+
+    if not get_plugins_destination_enabled():
+        return False
+    repo = store_entities_repo()
+    entity = repo.get(entity_id)
+    if not entity or entity.get("type") not in ("skill", "plugin"):
+        return False
+    owner = entity.get("owner_user_id") or ""
+    if not owner:
+        return False
+    if entity.get("visibility_status") != "approved" and not is_own_unflagged_private(entity, owner):
+        return False
+    if not user_store_installs_repo().install(owner, entity_id):
+        return False
+    repo.bump_install_count(entity_id, +1)
+    _invalidate_etag()
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -5032,6 +5457,7 @@ async def delete_entity(
         raise HTTPException(status_code=404, detail="entity_not_found")
     is_admin_caller = is_user_admin(user["id"], conn)
     if entity["owner_user_id"] != user["id"] and not is_admin_caller:
+        _enforce_visibility(entity, user, conn)
         raise HTTPException(status_code=403, detail="not_owner")
 
     # Hard delete is admin-only. Owners (or admins without ?hard=true)
@@ -5072,8 +5498,6 @@ async def delete_entity(
     # crashed" are the author's own not-yet-public upload to withdraw. The
     # submission row, its sha256 and its size survive a withdrawal either way
     # (see src/store_guardrails/purge.py), so forensic correlation is intact.
-    # Every submission, not just the latest — the sibling predicate
-    # `_entity_review_blocked` scans the whole chain for exactly this reason.
     # Reading only the newest row let an author clear an adverse verdict by
     # re-uploading: the fresh, unjudged submission becomes "latest" and the
     # objection stops counting, which is the withdrawal this gate exists to
@@ -5217,13 +5641,8 @@ def install_store_entity(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnec
     entity = repo.get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
-    _status = entity.get("visibility_status")
-    if (
-        _status != "approved"
-        and not is_own_unflagged_private(entity, user["id"])
-        and not is_user_admin(user["id"], conn)
-        and not (_status == "hidden" and _is_granted(entity_id, user, conn) and not _entity_review_blocked(entity_id))
-    ):
+    _enforce_visibility(entity, user, conn)
+    if not entity_installable(entity, user, conn):
         raise HTTPException(status_code=409, detail="entity_not_approved")
     installs = user_store_installs_repo()
     inserted = installs.install(user["id"], entity_id)
@@ -5540,6 +5959,14 @@ async def export_bundle(
             break
         skip += page
 
+    if is_admin:
+        items = [
+            item
+            for item in items
+            if item.get("visibility_status") == "approved"
+            or item.get("owner_user_id") == user["id"]
+            or admin_reads_entity(item, user, conn)
+        ]
     payload = _build_bundle_zip(conn, items)
     log_safe(
         user_id=user["id"],
@@ -5856,14 +6283,17 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
     for upload in docs:
         if upload is None or not upload.filename:
             continue
+        if has_control_chars(upload.filename):
+            raise HTTPException(status_code=400, detail="invalid_filename")
         safe_name = Path(upload.filename).name
         if not safe_name or safe_name.startswith("."):
             continue
+        safe_name = fit_filename(safe_name)
         target = _unique_doc_path(docs_dir, safe_name)
         tmp, _ = await _stream_to_temp(
             upload,
             MAX_DOC_SIZE,
-            suffix=Path(safe_name).suffix or ".tmp",
+            suffix=bounded_suffix(safe_name) or ".tmp",
         )
         try:
             tmp.close()
@@ -5873,7 +6303,7 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
             # validators don't sniff body, so we don't pay any cost for them.
             with open(tmp.name, "rb") as fh:
                 head = fh.read(8)
-            check = validate_doc_file(safe_name, head)
+            check = validate_doc_file(safe_name, head, url=False)
             if not check.ok:
                 Path(tmp.name).unlink(missing_ok=True)
                 raise HTTPException(
@@ -5884,6 +6314,9 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
                         "plain text (.txt)."
                     ),
                 )
+            if "?" in safe_name or "#" in safe_name:
+                Path(tmp.name).unlink(missing_ok=True)
+                raise HTTPException(status_code=400, detail="invalid_filename")
             shutil.move(tmp.name, str(target))
         except HTTPException:
             raise
@@ -5902,7 +6335,8 @@ def _unique_doc_path(docs_dir: Path, filename: str) -> Path:
     suffix = target.suffix
     i = 2
     while True:
-        candidate = docs_dir / f"{stem}-{i}{suffix}"
+        tail = f"-{i}{suffix}"
+        candidate = docs_dir / f"{truncate_utf8(stem, NAME_MAX_BYTES - len(tail.encode('utf-8')))}{tail}"
         if not candidate.exists():
             return candidate
         i += 1

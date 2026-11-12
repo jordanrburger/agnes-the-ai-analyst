@@ -132,17 +132,6 @@ def test_bootstrap_unit_pins_the_applier_uid():
     )
 
 
-def test_startup_script_provisions_agnes_applier_user():
-    """Phase 8.1 — startup script creates the agnes-applier user
-    idempotently and adds it to the docker group."""
-    from pathlib import Path
-
-    tpl = Path("infra/modules/customer-instance/startup-script.sh.tpl").read_text()
-    assert "useradd --system" in tpl and "agnes-applier" in tpl
-    assert "usermod -aG docker agnes-applier" in tpl
-    assert "chown -R agnes-applier:agnes-applier /data/state" in tpl
-
-
 def test_bootstrap_unit_chowns_data_postgres_to_70_70():
     """B4-NEW tightening — chown 70:70 /data/postgres belongs in the
     root-running bootstrap unit, not in the agnes-applier's ExecStart

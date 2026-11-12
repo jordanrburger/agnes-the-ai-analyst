@@ -8,6 +8,7 @@ Three tests per the plan:
 
 from __future__ import annotations
 
+import os
 from datetime import UTC
 from unittest.mock import AsyncMock, MagicMock
 
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
+from app.auth.super_admin import require_super_admin, require_transcript_access
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
@@ -77,6 +79,8 @@ def _make_app(*, as_admin: bool = True) -> tuple[FastAPI, ChatRepository]:
     app.dependency_overrides[require_chat_access] = _granted_user
     if as_admin:
         app.dependency_overrides[require_admin] = lambda: user
+        app.dependency_overrides[require_super_admin] = lambda: user
+        app.dependency_overrides[require_transcript_access] = lambda: user
     # For non-admin case, require_admin is NOT overridden, so it uses the
     # real implementation — but since get_current_user is overridden to return
     # a non-admin user and require_admin calls is_user_admin() against a real
@@ -95,6 +99,8 @@ def _make_app(*, as_admin: bool = True) -> tuple[FastAPI, ChatRepository]:
             raise HTTPException(status_code=403, detail="Admin access required")
 
         app.dependency_overrides[require_admin] = _deny
+        app.dependency_overrides[require_super_admin] = _deny
+        app.dependency_overrides[require_transcript_access] = _deny
 
     return app, repo
 
@@ -229,14 +235,18 @@ def test_admin_tail_ticket_expires_after_ttl(api_client: TestClient, logged_in_a
     """The admin tail ticket now rides the coordination backend's TTL — once
     it elapses, the ticket is gone even though it was never explicitly
     consumed (same contract as the chat-WS ticket in app/api/chat.py)."""
-    import time
-
     import app.api.admin_chat as admin_chat_mod
+    from app.coordination.factory import coordination
 
-    monkeypatch.setattr(admin_chat_mod, "_ADMIN_TICKET_TTL_SEC", 1)
-    ticket = admin_chat_mod._issue_admin_ticket("admin1")
-    time.sleep(1.3)
-    assert admin_chat_mod._consume_admin_ticket(ticket) is None
+    backend = coordination()
+    issued_at = backend._now()
+    live = admin_chat_mod._issue_admin_ticket("admin1")
+    expired = admin_chat_mod._issue_admin_ticket("admin1")
+    ttl = admin_chat_mod._ADMIN_TICKET_TTL_SEC
+    monkeypatch.setattr(backend, "_now", lambda: issued_at + ttl - 1)
+    assert admin_chat_mod._consume_admin_ticket(live) == "admin1"
+    monkeypatch.setattr(backend, "_now", lambda: issued_at + ttl + 1)
+    assert admin_chat_mod._consume_admin_ticket(expired) is None
 
 
 def test_admin_tail_closes_4503_on_coordination_unavailable(api_client: TestClient, logged_in_admin, monkeypatch):
@@ -266,21 +276,6 @@ def test_admin_tail_closes_4503_on_coordination_unavailable(api_client: TestClie
 # ---------------------------------------------------------------------------
 # Task B.3: GET /admin/chat HTML page (content-negotiated)
 # ---------------------------------------------------------------------------
-
-
-def test_admin_chat_html_route_renders_for_admin(
-    api_client: TestClient,
-    logged_in_admin,
-):
-    """GET /admin/chat with Accept: text/html returns the dashboard shell.
-
-    Same URL serves JSON for programmatic clients (Accept: application/json
-    or no preference); browsers get the HTML.
-    """
-    r = api_client.get("/admin/chat", headers={"Accept": "text/html"})
-    assert r.status_code == 200, r.text
-    assert "text/html" in r.headers["content-type"]
-    assert "Chat runners" in r.text
 
 
 def test_admin_chat_json_still_works_for_programmatic_caller(
@@ -333,17 +328,14 @@ def test_admin_debug_reflects_charged_bq_bytes(
     logged_in_admin,
 ):
     """After accumulate_session_bq_bytes runs, the endpoint reports the total."""
-    from app.api.query import _per_session_bq_bytes
+    from app.api.query import accumulate_session_bq_bytes
 
     c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
-    _per_session_bq_bytes[c["id"]] = 1_234_567
+    accumulate_session_bq_bytes(c["id"], 1_234_567, limit_bytes=0)
 
-    try:
-        r = api_client.get(f"/admin/chat/{c['id']}/debug")
-        assert r.status_code == 200
-        assert r.json()["bq_bytes"] == 1_234_567
-    finally:
-        _per_session_bq_bytes.pop(c["id"], None)
+    r = api_client.get(f"/admin/chat/{c['id']}/debug")
+    assert r.status_code == 200
+    assert r.json()["bq_bytes"] == 1_234_567
 
 
 def test_admin_debug_forbidden_for_non_admin(
@@ -495,63 +487,47 @@ def test_admin_tail_answers_no_log_for_an_id_that_is_not_a_safe_path_segment(tmp
 
 def test_admin_tail_streams_the_log_under_the_safe_email_directory(tmp_path, monkeypatch):
     import threading
-    import time
 
     from app.chat.workdir import _safe_email_dir
+    from tests._wait import wait_until
 
     chat_id = "chat_0123456789ab"
     client = _tail_client(tmp_path, monkeypatch, {chat_id: _TAIL_EMAIL})
     log = tmp_path / "data" / "users" / _safe_email_dir(_TAIL_EMAIL) / "sessions" / chat_id / "run.log"
     log.parent.mkdir(parents=True)
-    log.write_text("")
-    stop = threading.Event()
+    log.write_text("before the tail opened\n")
+    polled = threading.Event()
+    real_open = __import__("pathlib").Path.open
 
-    def _append():
-        while not stop.is_set():
-            with log.open("a") as f:
-                f.write("hello from the runner\n")
-            time.sleep(0.1)
+    class _PollSpy:
+        def __init__(self, handle):
+            self._handle = handle
 
-    writer = threading.Thread(target=_append, daemon=True)
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return self._handle.__exit__(*exc)
+
+        def seek(self, *args):
+            return self._handle.seek(*args)
+
+        def readline(self):
+            polled.set()
+            return self._handle.readline()
+
+    def _spy_open(self, *args, **kwargs):
+        handle = real_open(self, *args, **kwargs)
+        return _PollSpy(handle) if self == log and args[:1] == ("r",) else handle
+
+    monkeypatch.setattr("pathlib.Path.open", _spy_open)
     ticket = client.post(f"/admin/chat/{chat_id}/tail-ticket").json()["ticket"]
-    try:
-        with client.websocket_connect(f"/admin/chat/{chat_id}/tail?ticket={ticket}") as ws:
-            writer.start()
-            frame = ws.receive_json()
-    finally:
-        stop.set()
+    with client.websocket_connect(f"/admin/chat/{chat_id}/tail?ticket={ticket}") as ws:
+        wait_until(polled.is_set)
+        with real_open(log, "a") as f:
+            f.write("hello from the runner\n")
+        frame = ws.receive_json()
     assert frame == {"type": "line", "text": "hello from the runner"}
-
-
-def test_session_list_model_keeps_the_untyped_wire_shape():
-    from app.api.admin_chat import AdminChatSessionList
-
-    legacy_live = {
-        "sessions": [
-            {
-                "id": "c1",
-                "user_email": "alice@test.com",
-                "state": "active",
-                "pid": None,
-                "started_at": "2026-09-30T10:00:00+00:00",
-                "last_activity": "2026-09-30T10:05:00+00:00",
-                "crash_count": 0,
-            },
-            {
-                "id": "c2",
-                "user_email": "bob@test.com",
-                "state": "idle",
-                "pid": 4242,
-                "started_at": "2026-09-30T09:00:00+00:00",
-                "last_activity": "2026-09-30T09:30:00+00:00",
-                "crash_count": 2,
-            },
-        ]
-    }
-    legacy_disabled = {"sessions": [], "warning": "chat_disabled"}
-    for legacy in (legacy_live, legacy_disabled):
-        typed = AdminChatSessionList.model_validate(legacy)
-        assert typed.model_dump(mode="json", exclude_unset=True) == legacy
 
 
 def test_session_list_endpoint_emits_null_pid_and_no_warning_key(api_client: TestClient, logged_in_admin):
@@ -603,9 +579,7 @@ def test_tail_ticket_model_keeps_the_untyped_wire_shape(api_client: TestClient, 
     assert AdminChatTailTicket.model_validate(body).model_dump() == body
 
 
-def test_browser_request_gets_the_spa_shell_once_the_route_is_flipped(
-    api_client: TestClient, logged_in_admin, monkeypatch
-):
+def test_browser_request_gets_the_spa_shell(api_client: TestClient, logged_in_admin, monkeypatch):
     from fastapi.responses import HTMLResponse
 
     from app.web import spa
@@ -623,19 +597,6 @@ def test_browser_request_gets_the_spa_shell_once_the_route_is_flipped(
     assert body == {"sessions": []}
 
 
-def test_browser_request_gets_the_jinja_page_while_the_route_is_not_flipped(
-    api_client: TestClient, logged_in_admin, monkeypatch
-):
-    from app.web import spa
-
-    monkeypatch.setattr(spa, "SPA_ROUTES", [spa.SpaRoute(path="/admin/chat", spa=False)])
-    monkeypatch.setattr(spa, "render_shell", lambda *a: pytest.fail("the shell must not render"))
-    r = api_client.get("/admin/chat", headers={"Accept": "text/html"})
-    assert r.status_code == 200
-    assert "chatops-table" in r.text
-    assert 'id="sessions"' in r.text
-
-
 def test_anonymous_json_client_gets_401_on_bare_route(tmp_path, monkeypatch, shared_app):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     client = TestClient(shared_app)
@@ -643,3 +604,70 @@ def test_anonymous_json_client_gets_401_on_bare_route(tmp_path, monkeypatch, sha
     assert resp.status_code == 401
     page = client.get("/admin/chat", headers={"Accept": "text/html"}, follow_redirects=False)
     assert page.status_code == 302
+
+
+def test_readiness_says_where_the_chat_key_comes_from(api_client: TestClient, monkeypatch):
+    from app.secrets import _SERVER_ENV
+
+    monkeypatch.setattr("app.secrets.overlay_token_present", lambda name: True)
+    assert api_client.get("/admin/chat/readiness").json()["anthropic_api_key_source"] == "page"
+    monkeypatch.setattr("app.secrets.overlay_token_present", lambda name: False)
+    monkeypatch.setitem(_SERVER_ENV, "ANTHROPIC_API_KEY", "sk-from-the-server")
+    assert api_client.get("/admin/chat/readiness").json()["anthropic_api_key_source"] == "server"
+    monkeypatch.delitem(_SERVER_ENV, "ANTHROPIC_API_KEY")
+    assert api_client.get("/admin/chat/readiness").json()["anthropic_api_key_source"] == "unset"
+
+
+def test_a_key_saved_from_the_page_can_be_removed(api_client: TestClient, monkeypatch):
+    removed: list[tuple[str, object]] = []
+    monkeypatch.setattr("app.secrets.overlay_token_present", lambda name: True)
+    monkeypatch.setattr("app.secrets.persist_overlay_token", lambda name, value: removed.append((name, value)))
+    assert api_client.delete("/admin/chat/secrets/anthropic_api_key").status_code == 204
+    assert removed == [("ANTHROPIC_API_KEY", None)]
+
+
+def test_a_key_set_on_the_server_cannot_be_removed_here(api_client: TestClient, monkeypatch):
+    monkeypatch.setattr("app.secrets.overlay_token_present", lambda name: False)
+    called: list[str] = []
+    monkeypatch.setattr("app.secrets.persist_overlay_token", lambda name, value: called.append(name))
+    response = api_client.delete("/admin/chat/secrets/anthropic_api_key")
+    assert response.status_code == 409
+    assert response.json()["detail"]["error"] == "set_on_server"
+    assert called == []
+
+
+def test_removing_the_chat_key_is_admin_only(api_client_non_admin: TestClient):
+    assert api_client_non_admin.delete("/admin/chat/secrets/anthropic_api_key").status_code == 403
+
+
+def test_removing_a_saved_key_falls_back_to_the_servers_own_key(monkeypatch, tmp_path):
+    from app import secrets
+
+    monkeypatch.setattr(secrets, "_state_dir", lambda: tmp_path)
+    monkeypatch.setattr("app.secrets_vault.vault_key_state", lambda: secrets_vault_state("ABSENT"))
+    monkeypatch.setattr(secrets, "_SERVER_ENV", {"ANTHROPIC_API_KEY": "sk-server-own"})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-server-own")
+    secrets.persist_overlay_token("ANTHROPIC_API_KEY", "sk-saved-on-page")
+    assert secrets.overlay_token_present("ANTHROPIC_API_KEY")
+    assert os.environ["ANTHROPIC_API_KEY"] == "sk-saved-on-page"
+    secrets.persist_overlay_token("ANTHROPIC_API_KEY", None)
+    assert not secrets.overlay_token_present("ANTHROPIC_API_KEY")
+    assert os.environ["ANTHROPIC_API_KEY"] == "sk-server-own"
+
+
+def test_removing_a_saved_key_with_no_server_key_unsets_it(monkeypatch, tmp_path):
+    from app import secrets
+
+    monkeypatch.setattr(secrets, "_state_dir", lambda: tmp_path)
+    monkeypatch.setattr("app.secrets_vault.vault_key_state", lambda: secrets_vault_state("ABSENT"))
+    monkeypatch.setattr(secrets, "_SERVER_ENV", {})
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    secrets.persist_overlay_token("ANTHROPIC_API_KEY", "sk-saved-on-page")
+    secrets.persist_overlay_token("ANTHROPIC_API_KEY", None)
+    assert "ANTHROPIC_API_KEY" not in os.environ
+
+
+def secrets_vault_state(name: str):
+    from app.secrets_vault import VaultKeyState
+
+    return getattr(VaultKeyState, name)

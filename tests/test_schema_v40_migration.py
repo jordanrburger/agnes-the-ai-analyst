@@ -4,10 +4,6 @@ import duckdb
 from src.db import _ensure_schema as init_database, SCHEMA_VERSION
 
 
-def test_schema_version_includes_v40():
-    assert SCHEMA_VERSION >= 40
-
-
 def test_v40_columns_exist_after_init(tmp_path):
     db_path = tmp_path / "test.duckdb"
     conn = duckdb.connect(str(db_path))

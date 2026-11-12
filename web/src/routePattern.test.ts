@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { matchesTemplate, servedAsSpa, templateToRouterPath } from './routePattern'
+import { leavesShell, matchesTemplate, servedAsSpa, templateToRouterPath } from './routePattern'
 
 describe('routePattern', () => {
   it('spells a FastAPI template the TanStack way', () => {
@@ -23,6 +23,13 @@ describe('routePattern', () => {
   it('treats regex metacharacters in a template literally', () => {
     expect(matchesTemplate('/a.b/{x}', '/aXb/1')).toBe(false)
   })
+  it('reads a trailing FastAPI path converter as the splat it serves', () => {
+    const template = '/semantic-layer/{slug}/{_splat:path}'
+    expect(matchesTemplate(template, '/semantic-layer/gates_model/dataset:orders')).toBe(true)
+    expect(matchesTemplate(template, '/semantic-layer/acme/dataset/orders')).toBe(true)
+    expect(matchesTemplate(template, '/semantic-layer/acme/')).toBe(false)
+    expect(matchesTemplate(template, '/semantic-layer/acme')).toBe(false)
+  })
   it('matches a trailing splat segment against the rest of the path, slashes included', () => {
     expect(matchesTemplate('/semantic-layer/{slug}/$', '/semantic-layer/acme/orders')).toBe(true)
     expect(matchesTemplate('/semantic-layer/{slug}/$', '/semantic-layer/acme/dataset/orders')).toBe(
@@ -45,5 +52,21 @@ describe('routePattern', () => {
   it('never serves a spa: false entry, literal or template', () => {
     expect(servedAsSpa([{ path: '/x', spa: false }], '/x')).toBe(false)
     expect(servedAsSpa([{ path: '/x/{id}', spa: false, literal_siblings: [] }], '/x/1')).toBe(false)
+  })
+  it('lets the browser follow a link that would only end in a full page load', () => {
+    const routes = [
+      { path: '/settings/profile', spa: true },
+      { path: '/settings/notifications', spa: true },
+      { path: '/me/personal-agent', spa: true },
+      { path: '/login', spa: true, chrome: 'bare' as const },
+    ]
+    const from = '/settings/profile'
+    expect(leavesShell(routes, from, '/settings/notifications', false)).toBe(false)
+    expect(leavesShell(routes, from, '/settings/notifications#phone', false)).toBe(false)
+    expect(leavesShell(routes, from, '/me/artifact-watches', false)).toBe(true)
+    expect(leavesShell(routes, from, '/me/personal-agent', false)).toBe(false)
+    expect(leavesShell(routes, from, '/login', false)).toBe(true)
+    expect(leavesShell(routes, from, '/login', true)).toBe(false)
+    expect(leavesShell(routes, from, 'https://example.com/docs', false)).toBe(true)
   })
 })

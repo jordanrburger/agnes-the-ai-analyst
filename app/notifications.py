@@ -38,21 +38,111 @@ _CHANNEL_PREFIX = "notify:"
 INBOX_TITLE_MAX = 200
 INBOX_BODY_MAX = 500
 INBOX_KEY_MAX = 200
+BELL_COUNT_CAP = 99
 
 _REASONS: dict[str, str] = {
     "artifact_access_request": "You own this artifact",
     "artifact_access_request_declined": "You asked for access to an artifact",
+    "artifact_ownership_offer": "Someone offered you an artifact",
+    "artifact_ownership_answered": "You offered this artifact",
+    "connection_access_request": "You are an admin on this instance",
+    "connection_access_decision": "You asked for access to a connection",
     "artifact_share": "Someone shared an artifact with you",
     "artifact_mention": "You were mentioned",
+    "channel_mention": "You were mentioned in a team channel",
+    "collaborative_session_invitation": "You were invited to a Collaborative Session",
+    "collaborative_session_message": "Another member's session wrote to your member session",
+    "collaborative_session_question": "The session asked you about a use of your harness",
     "artifact_watch": "You watch this artifact",
+    "personal_agent_message": "Your artifact agent wrote this",
+    "personal_agent_budget": "Your artifact agent ran out of budget",
+    "report_action_outcome": "You ran this report action",
     "artifact_expiry": "You own or edit this artifact",
+    "artifact_access_end": "You own this artifact",
+    "workflow_task": "A workflow step is waiting for your answer",
+    "workflow_approval": "A workflow action is waiting for your approval",
     "artifact_code_review": "You own this artifact",
     "agent_schedule_attention": "You own this schedule",
+    "agent_task_failed": "You own this agent",
+    "agent_question": "An agent you can run asked you a question",
+    "agent_question_expired": "You own this agent",
+    "agent_question_late_answer": "You own this agent",
+    "agent_exchange_reply": "Your agent asked another person's agent",
     "store_verification": "You published this item",
     "store_submission": "You submitted this item",
     "corporate_memory_pending": "You review Corporate Memory as an admin",
     "issue_support_reply": "You reported this issue",
+    "issue_participant": "You take part in this report",
+    "issue_awaiting_reply": "Your report waits for your reply",
+    "certification_request_resolved": "You asked for or voted on this certification request",
+    "data_request_resolved": "You reported that this data was missing",
+    "admin_queue": "You are an admin on this instance",
+    "sharepoint_crawl_overdue": "You are an admin on this instance",
+    "service_account_token_expiry": "You are an admin on this instance",
+    "service_problem": "You are an admin on this instance",
+    "disk_guard_waiting": "You are an admin on this instance",
+    "agent_share_decision": "You asked to share this agent",
+    "agent_share_declined": "You asked to share this agent",
+    "agent_share_changed": "You own this agent",
+    "agent_transferred": "An admin made you this agent's owner",
+    "data_app_transferred": "An admin made you this app's owner",
+    "data_app_transferred_away": "You owned this app",
+    "agent_shared_with_you": "You're in a group it was shared with",
+    "template_share_decision": "You asked to share this template",
+    "template_share_declined": "You asked to share this template",
+    "template_shared_with_you": "You're in a group it was shared with",
+    "folder_reindex": "You asked to reindex this folder",
+    "memory_auto_default": "Your memory setting changed",
+    "memory_capture": "You keep notes about yourself",
+    "memory_sensitive_archive": "You keep notes about yourself",
+    "decision_confirmation_requested": "A decision was recorded in your name",
+    "decision_rejected": "You decided or recorded this decision",
+    "decision_retired": "You decided or recorded this decision",
+    "decision_linked": "You decide for this area",
+    "decision_request_routed": "You decide for this area",
+    "decision_request_draft": "Your agent drafted this decision request",
+    "decision_request_resolved": "You asked for or voted on this decision",
+    "metric_owner": "You own this metric",
+    "knowledge_report": "You own or decide for this Knowledge item",
+    "knowledge_report_resolved": "You reported a problem with a Knowledge item",
+    "semantic_sync_prune_skipped": "You are an admin on this instance",
+    "memory_curator": "You curate this memory area",
+    "memory_curator_role": "Your group was given curation of this memory area",
+    "issue_responder": "Your group responds to this report",
 }
+NEEDS_YOU_KINDS: frozenset[str] = frozenset(
+    {
+        "admin_queue",
+        "collaborative_session_question",
+        "collaborative_session_invitation",
+        "artifact_access_request",
+        "artifact_ownership_offer",
+        "connection_access_request",
+        "agent_schedule_attention",
+        "agent_task_failed",
+        "agent_question",
+        "agent_share_declined",
+        "template_share_declined",
+        "artifact_expiry",
+        "artifact_code_review",
+        "workflow_task",
+        "workflow_approval",
+        "sharepoint_crawl_overdue",
+        "service_account_token_expiry",
+        "service_problem",
+        "decision_confirmation_requested",
+        "decision_request_routed",
+        "decision_request_draft",
+        "metric_owner",
+        "knowledge_report",
+        "memory_curator",
+        "issue_responder",
+        "issue_awaiting_reply",
+        "semantic_sync_prune_skipped",
+    }
+)
+NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")
+_EMPTY_BELL = {"unread": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
 _WALLET_KIND_PREFIXES = ("access.", "purchase.", "wallet.", "allowance.", "merchant.")
 _DEFAULT_REASON = "Agnes sent this to you"
 
@@ -70,7 +160,7 @@ def inbox_reason(kind: str) -> str:
     return _DEFAULT_REASON
 
 
-def _agnes_https_origins() -> set[str]:
+def _agnes_origins() -> set[str]:
     origins: set[str] = set()
     try:
         from app.artifacts.headers import main_origin
@@ -81,11 +171,11 @@ def _agnes_https_origins() -> set[str]:
     except Exception:
         logger.debug("inbox: main origin unavailable", exc_info=True)
     try:
-        from app.instance_config import artifacts_config
+        from app.instance_config import artifacts_origin
 
-        host = str(artifacts_config().get("host") or "").strip().lower()
-        if host:
-            origins.add(f"https://{host}")
+        reader_origin = artifacts_origin()
+        if reader_origin:
+            origins.add(reader_origin)
     except Exception:
         logger.debug("inbox: artifacts host unavailable", exc_info=True)
     return origins
@@ -103,10 +193,15 @@ def safe_inbox_url(url: Any) -> str | None:
         port = parts.port
     except ValueError:
         return None
-    if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.password is not None:
+    if (
+        parts.scheme not in ("https", "http")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+    ):
         return None
-    origin = f"https://{parts.hostname.lower()}" + (f":{port}" if port else "")
-    return url if origin in _agnes_https_origins() else None
+    origin = f"{parts.scheme}://{parts.hostname.lower()}" + (f":{port}" if port else "")
+    return url if origin in _agnes_origins() else None
 
 
 def clip_text(value: Any, limit: int) -> str | None:
@@ -144,10 +239,127 @@ def inbox_envelope(payload: dict) -> dict[str, Any] | None:
     }
 
 
-def record_in_inbox(user: str, payload: dict) -> None:
+def record_in_inbox(user: str, payload: dict, *, reopen: bool = False) -> bool:
+    """Store the item; False only when the inbox already held this ``event_key``
+    (a repeat of something the person already has), so the caller can skip the
+    live toast too. Every other outcome, including a failed write, is True."""
     envelope = inbox_envelope(payload)
     if envelope is None:
-        return
+        return True
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return True
+        if reopen:
+            repo.upsert_rolling(user_id=user, rearm=False, **envelope)
+        else:
+            return repo.add(user_id=user, **envelope) is not False
+    except Exception:
+        logger.warning("notification inbox write failed for %s (%s)", user, envelope["kind"], exc_info=True)
+        from app.observability.metrics import record_notification_inbox_failure
+
+        record_notification_inbox_failure(envelope["kind"])
+    return True
+
+
+def needs_you(row: dict[str, Any]) -> bool:
+    return row.get("kind") in NEEDS_YOU_KINDS and row.get("resolved_at") is None
+
+
+def bell_counts(user_id: str) -> dict[str, int]:
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return dict(_EMPTY_BELL)
+        from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
+
+        return repo.counts(user_id, sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
+    except Exception:
+        logger.warning("notification bell counts failed for %s", user_id, exc_info=True)
+        return dict(_EMPTY_BELL)
+
+
+def agent_attention_count(user_id: str) -> int:
+    from app.instance_config import get_agent_profiles_enabled
+
+    if not get_agent_profiles_enabled():
+        return 0
+    try:
+        from src.repositories import RequiresPostgresBackend, agent_runs_repo
+
+        return int(agent_runs_repo().count_attention_for_owner(user_id))
+    except RequiresPostgresBackend:
+        logger.debug("agent attention count needs the Postgres backend")
+        return 0
+    except Exception:
+        logger.warning("agent attention count failed for %s", user_id, exc_info=True)
+        return 0
+
+
+def admin_signal_count(user: dict | None, *, wait: bool = True) -> int:
+    if not user:
+        return 0
+    try:
+        from app.auth.access import is_admin_session
+
+        if not is_admin_session(user):
+            return 0
+        from app.services.admin_dashboard import needs_fixing_if_cached, resolve_needs_fixing
+
+        signals = resolve_needs_fixing() if wait else needs_fixing_if_cached()
+    except Exception:
+        logger.warning("admin signal count failed for %s", user.get("id"), exc_info=True)
+        return 0
+    return sum(1 for s in signals or [] if s.failed or s.count > 0)
+
+
+def with_agents(counts: dict[str, int], agents: int, signals: int = 0) -> dict[str, int]:
+    return {
+        **counts,
+        "needs_you": int(counts.get("needs_you") or 0) + agents + signals,
+        "agents_need_you": agents,
+        "admin_signals": signals,
+    }
+
+
+def capped_count(count: int) -> str:
+    return str(count) if count < BELL_COUNT_CAP + 1 else f"{BELL_COUNT_CAP}+"
+
+
+def bell_label(counts: dict[str, int]) -> str:
+    parts = []
+    if counts.get("needs_you"):
+        parts.append(f"{capped_count(counts['needs_you'])} need you")
+        if counts.get("needs_you_new"):
+            parts.append(f"{capped_count(counts['needs_you_new'])} new")
+    if counts.get("updates_unread"):
+        noun = "update" if counts["updates_unread"] == 1 else "updates"
+        parts.append(f"{counts['updates_unread']} unread {noun}")
+    return "Inbox — " + ", ".join(parts) if parts else "Inbox"
+
+
+def admin_recipients() -> list[dict[str, Any]]:
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo
+    from src.service_accounts import is_person
+
+    group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    if not group:
+        return []
+    return [
+        {"id": member["id"], "email": member.get("email")}
+        for member in user_group_members_repo().list_members_for_group(group["id"])
+        if member.get("active", True) is not False and is_person(member)
+    ]
+
+
+def resolve_notifications(event_key: str, resolution: str | None = None, *, by_user_id: str | None = None) -> None:
     try:
         from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
 
@@ -155,15 +367,49 @@ def record_in_inbox(user: str, payload: dict) -> None:
             repo = notifications_inbox_repo()
         except RequiresPostgresBackend:
             return
-        repo.add(user_id=user, **envelope)
+        repo.resolve(event_key, clip_text(resolution, INBOX_TITLE_MAX), by_user_id)
     except Exception:
-        logger.warning("notification inbox write failed for %s (%s)", user, envelope["kind"], exc_info=True)
-        from app.observability.metrics import record_notification_inbox_failure
-
-        record_notification_inbox_failure(envelope["kind"])
+        logger.warning("notification resolve failed for %s", event_key, exc_info=True)
 
 
-def publish_notification(user: str, payload: dict, *, inbox: bool = True) -> None:
+def reopen_notification(event_key: str, resolution: str) -> None:
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return
+        repo.reopen(event_key, clip_text(resolution, INBOX_TITLE_MAX) or resolution)
+    except Exception:
+        logger.warning("notification reopen failed for %s", event_key, exc_info=True)
+
+
+def resolve_target_notifications(
+    kind: str,
+    target_type: str,
+    target_id: str | None = None,
+    resolution: str | None = None,
+    *,
+    user_id: str | None = None,
+    except_event_key: str | None = None,
+    by_user_id: str | None = None,
+) -> None:
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return
+        repo.resolve_target(
+            kind, target_type, target_id, clip_text(resolution, INBOX_TITLE_MAX), user_id, except_event_key, by_user_id
+        )
+    except Exception:
+        logger.warning("notification resolve failed for %s %s:%s", kind, target_type, target_id, exc_info=True)
+
+
+def publish_notification(user: str, payload: dict, *, inbox: bool = True, reopen: bool = False) -> None:
     """Publish a desktop/browser notification for ``user`` and keep it in their inbox.
 
     ``payload`` is an arbitrary JSON-serializable dict — the WS consumer
@@ -175,10 +421,13 @@ def publish_notification(user: str, payload: dict, *, inbox: bool = True) -> Non
     ``target_id``) and ``inbox`` is true, the item is also stored in the
     user's notification inbox. Storing is best-effort and independent of
     the live publish: neither failing stops the other, and neither raises
-    into the producer.
+    into the producer. With ``reopen`` an item already stored under the same
+    ``event_key`` that was handled comes back as new and not yet handled, for
+    work that can come back after it was done; one that is still open is
+    updated in place and keeps its read state.
     """
-    if inbox:
-        record_in_inbox(user, payload)
+    if inbox and not record_in_inbox(user, payload, reopen=reopen):
+        return  # already in their inbox: a repeat must not toast twice
     try:
         message = json.dumps(payload)
         coordination().publish(notify_channel(user), message)
@@ -187,3 +436,15 @@ def publish_notification(user: str, payload: dict, *, inbox: bool = True) -> Non
             "notification dropped for %s: coordination backend unavailable",
             user,
         )
+
+
+def enqueue_push(user_id: str, intent: Any) -> int:
+    from src.push.service import enqueue
+
+    return enqueue(user_id, intent)
+
+
+def enqueue_push_for_email(email: str | None, intent: Any) -> int:
+    from src.push.service import enqueue_for_email
+
+    return enqueue_for_email(email, intent)

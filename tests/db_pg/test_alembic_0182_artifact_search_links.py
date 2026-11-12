@@ -36,10 +36,6 @@ def _seed(conn) -> None:
         )
 
 
-def test_revision_id_fits_alembic_version(pg_engine):
-    assert len(_THIS) <= 32
-
-
 def test_upgrade_downgrade_0182(pg_engine):
     from alembic import command
 

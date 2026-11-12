@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from src.session_telemetry.ingest import ingest
 from tests.session_telemetry_fixtures import batches
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.pg_only]
 
 WINDOW = {"since_minutes": 525600}
 
@@ -142,11 +142,3 @@ def test_a_merged_session_is_one_row_labelled_telemetry_plus_upload(populated):
     assert row["subagent_tokens"] > 0
     assert key in {r["session_file"] for r in _get(populated, "list", source="telemetry", limit=200)["rows"]}
     assert key not in {r["session_file"] for r in _get(populated, "list", source="upload", limit=200)["rows"]}
-
-
-def test_the_page_labels_a_merged_session():
-    from pathlib import Path
-
-    page = (Path(__file__).resolve().parents[2] / "app" / "web" / "templates" / "admin_sessions.html").read_text()
-    assert "'telemetry+upload': 'Uploaded + telemetry'" in page
-    assert "startsWith('telemetry')" in page

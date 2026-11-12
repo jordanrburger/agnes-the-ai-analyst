@@ -1,7 +1,8 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button, ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { PanelSteps, SidePanel } from '../../patterns'
+import { PanelStepsIndicator, SidePanel } from '../../patterns'
 import { CatalogBrowse, CUSTOM_MCP_HREF, INITIAL_BROWSE, type BrowseState } from './CatalogBrowse'
 import {
   CONNECT_FORM_ID,
@@ -18,6 +19,7 @@ import {
 import type { McpSourcesApi } from './api'
 import { useConnectFlow, type ConnectPhase, type Notify } from './useConnectFlow'
 import type { MCPSource } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export const CATALOG_QUERY_KEY = ['mcp-catalog'] as const
 export const GROUPS_QUERY_KEY = ['mcp-connect-groups'] as const
@@ -31,8 +33,6 @@ export interface CatalogPanelProps {
   notify: Notify
   onChanged: () => Promise<unknown> | void
 }
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 const SERVER_STEPS = ['Connect', 'Choose tools', 'Who can use it', 'Done'] as const
 const OAUTH_STEPS = ['Connect', 'Client details', 'Sign-in ready'] as const
@@ -133,8 +133,8 @@ export function CatalogPanel({
   let footer: ReactNode = (
     <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
       <span style={{ color: 'var(--ds-text-muted)', fontSize: 13 }}>Don't see yours?</span>
-      <Button asChild variant="outline">
-        <a href={CUSTOM_MCP_HREF}>Add a custom MCP server</a>
+      <Button asChild variant="secondary">
+        <AppLink href={CUSTOM_MCP_HREF}>Add a custom MCP server</AppLink>
       </Button>
     </div>
   )
@@ -160,7 +160,7 @@ export function CatalogPanel({
       <Actions>
         <Button
           type="button"
-          variant={flow.hasSource ? 'danger' : 'secondary'}
+          variant={flow.hasSource ? 'danger' : 'invisible'}
           disabled={flow.busy}
           onClick={flow.discard}
         >
@@ -179,7 +179,7 @@ export function CatalogPanel({
     )
   } else if (phase.kind === 'curation') {
     title = `${phase.entry.name}: choose tools`
-    subtitle = `${plural(phase.tools.length, 'tool')} discovered. Turn on the ones agents and analysts should be able to call. Anything left off is never registered.`
+    subtitle = `${pluralize(phase.tools.length, 'tool')} discovered. Turn on the ones agents and analysts should be able to call. Anything left off is never registered.`
     body = (
       <ToolCuration
         tools={phase.tools}
@@ -204,7 +204,7 @@ export function CatalogPanel({
     )
   } else if (phase.kind === 'grant') {
     title = `${phase.entry.name}: who can use it?`
-    subtitle = `${plural(phase.registered, 'tool')} registered. Pick the groups that may call ${phase.entry.name}.`
+    subtitle = `${pluralize(phase.registered, 'tool')} registered. Pick the groups that may call ${phase.entry.name}.`
     body = (
       <GrantStep
         entry={phase.entry}
@@ -228,7 +228,7 @@ export function CatalogPanel({
   } else if (phase.kind === 'oauth-done') {
     title = `${phase.entry.name} is set up`
     subtitle = undefined
-    body = <OAuthDone entry={phase.entry} />
+    body = <OAuthDone entry={phase.entry} signInRedirectUri={phase.signInRedirectUri} />
     footer = (
       <Actions>
         <Button type="button" variant="secondary" onClick={flow.doneForNow}>
@@ -265,9 +265,9 @@ export function CatalogPanel({
     footer = (
       <Actions>
         <Button asChild variant="secondary">
-          <a href={`/admin/mcp-sources/${encodeURIComponent(phase.sourceId)}`}>
+          <AppLink href={`/admin/mcp-sources/${encodeURIComponent(phase.sourceId)}`}>
             Open {phase.entry.name}
-          </a>
+          </AppLink>
         </Button>
         <Button type="button" onClick={flow.dismiss}>
           Done
@@ -279,7 +279,7 @@ export function CatalogPanel({
   if (flow.leaving && flow.abandonable && phase.kind !== 'browse') {
     footer = (
       <Actions>
-        <Button type="button" variant="secondary" onClick={flow.keepEditing}>
+        <Button type="button" variant="invisible" onClick={flow.keepEditing}>
           Keep editing
         </Button>
         <Button type="button" variant="danger" onClick={flow.discard}>
@@ -297,7 +297,7 @@ export function CatalogPanel({
     content: (
       <div ref={bodyRef} tabIndex={-1} className="tw:flex tw:flex-col tw:gap-3 tw:pb-4">
         {progress && (
-          <PanelSteps
+          <PanelStepsIndicator
             label="Setup progress"
             steps={progress.steps}
             current={progress.current}

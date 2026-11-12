@@ -27,7 +27,7 @@ export interface JobPanelProps {
 function DismissButton({ onDismiss }: { onDismiss: () => void }) {
   return (
     <ButtonGroup>
-      <Button type="button" variant="outline" onClick={onDismiss}>
+      <Button type="button" variant="secondary" onClick={onDismiss}>
         Dismiss
       </Button>
     </ButtonGroup>
@@ -74,7 +74,7 @@ export function JobPanel({ job, cancelling, onCancel, onDismiss }: JobPanelProps
       <Progress value={job.progress_pct ?? 0} size="lg" />
       <p>{stepLabel(job)}</p>
       <ButtonGroup>
-        <Button type="button" variant="outline" disabled={cancelling} onClick={onCancel}>
+        <Button type="button" variant="secondary" disabled={cancelling} onClick={onCancel}>
           {cancelling ? 'Cancelling…' : 'Cancel migration'}
         </Button>
       </ButtonGroup>

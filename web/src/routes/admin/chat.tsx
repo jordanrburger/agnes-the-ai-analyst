@@ -1,12 +1,14 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, SidePanel } from '../../patterns'
 import { adminChatApi } from '../../features/admin-chat/api'
 import { CHAT_SESSION_COLUMNS, chatSessionRowActions } from '../../features/admin-chat/columns'
 import { SessionTail } from '../../features/admin-chat/SessionTail'
 import type { ChatSession } from '../../features/admin-chat/types'
+import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const QUERY_KEY = ['admin-chat-sessions'] as const
 const REFRESH_MS = 5000
@@ -19,9 +21,9 @@ function AdminChatRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => adminChatApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const [killing, setKilling] = useState<ChatSession | null>(null)
   const [tailing, setTailing] = useState<ChatSession | null>(null)
+  const { term, setTerm } = useUrlSearchTerm()
 
   const sessions = useQuery({
     queryKey: QUERY_KEY,
@@ -30,8 +32,9 @@ function AdminChatRoute() {
   })
 
   useEffect(() => {
-    if (sessions.error) toast('Failed to load chat sessions: ' + sessions.error.message, 'error')
-  }, [sessions.error, toast])
+    if (sessions.error)
+      toast('Failed to load chat sessions: ' + humanError(sessions.error), 'error')
+  }, [sessions.error])
 
   const kill = useMutation({
     mutationFn: (id: string) => client.kill(id),
@@ -39,16 +42,16 @@ function AdminChatRoute() {
       setKilling((current) => (current?.id === id ? null : current))
       return queryClient.invalidateQueries({ queryKey: QUERY_KEY })
     },
-    onError: (e: Error) => toast('Kill failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Kill failed: ' + humanError(e), 'error'),
   })
 
   const closeConfirm = useCallback(() => setKilling(null), [])
-  const reportTailError = useCallback((message: string) => toast(message, 'error'), [toast])
+  const reportTailError = useCallback((message: string) => toast(message, 'error'), [])
 
   return (
     <IndexPage
       header={{
-        eyebrow: 'Activity Center',
+        eyebrow: 'Activity center',
         title: 'Chat runners',
         subtitle:
           'Live chat sessions and their sandbox runners — tail a run.log or kill a stuck session. For collected transcripts see Analyst sessions.',
@@ -58,6 +61,13 @@ function AdminChatRoute() {
         isPending: sessions.isPending,
         isError: sessions.isError,
         error: sessions.error,
+      }}
+      search={{
+        label: 'Search chat sessions',
+        placeholder: 'Search by user, session or state…',
+        value: term,
+        onChange: setTerm,
+        searchText: (s: ChatSession) => [s.user_email, s.id, s.state],
       }}
       body={{
         columns: CHAT_SESSION_COLUMNS,
@@ -97,7 +107,6 @@ function AdminChatRoute() {
           />
         )}
       </SidePanel>
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

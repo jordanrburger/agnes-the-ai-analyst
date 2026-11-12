@@ -27,6 +27,9 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Optional
 
+MAX_DESCRIPTION_CHARS = 500
+MAX_NAME_CHARS = 100
+
 
 def effective_description(row: Optional[Mapping[str, Any]]) -> str:
     """The admin override when one is SET, otherwise the row's own description."""

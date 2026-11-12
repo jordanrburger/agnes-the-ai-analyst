@@ -8,6 +8,8 @@ from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, pr
 from tests.db_pg._stateful import STATEFUL_SETTINGS
 from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
 
+pytestmark = pytest.mark.pg_only
+
 OWNER = "analyst1"
 PEOPLE = (OWNER, "bob1", "carol1", "dave1")
 LEVELS = (None, "read", "manage")

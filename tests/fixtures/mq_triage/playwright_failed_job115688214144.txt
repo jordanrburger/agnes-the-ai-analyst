@@ -1,0 +1,39 @@
+2026-10-14T05:09:44.8506074Z   ✓  515 [chromium] › gates/structure.spec.ts:79:5 › structure: React page matches its Jinja mirror › /privacy has the same records and actions as /_legacy/privacy (2.7s)
+2026-10-14T05:09:47.1095446Z   ✓  516 [chromium] › gates/structure.spec.ts:79:5 › structure: React page matches its Jinja mirror › /semantic-layer has the same records and actions as /_legacy/semantic-layer (3.8s)
+2026-10-14T05:09:48.3458779Z   ✓  517 [chromium] › gates/structure.spec.ts:79:5 › structure: React page matches its Jinja mirror › /slack/bind has the same records and actions as /_legacy/slack/bind (3.5s)
+2026-10-14T05:09:48.7774879Z
+2026-10-14T05:09:48.7795313Z
+2026-10-14T05:09:48.7796802Z   1) [chromium] › gates/parity.spec.ts:107:5 › parity: selftest (each page against itself) › /home renders deterministically
+2026-10-14T05:09:48.7797434Z
+2026-10-14T05:09:48.7798645Z     Error: /home: two renders differ (ratio 0.01178 > 0) — see /home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/web/gates/output/diffs/selftest-home.diff.png; add a 'masks' entry with a 'reason' for the live element; maxDiffRatio applies only to the legacy comparison
+2026-10-14T05:09:48.7799570Z
+2026-10-14T05:09:48.7799854Z     expect(received).toBeLessThanOrEqual(expected)
+2026-10-14T05:09:48.7800164Z
+2026-10-14T05:09:48.7800364Z     Expected: <= 0
+2026-10-14T05:09:48.7800704Z     Received:    0.011784423647146033
+2026-10-14T05:09:48.7800968Z
+2026-10-14T05:09:48.7801195Z       128 |           result.diffRatio,
+2026-10-14T05:09:48.7802329Z       129 |           `${entry.path}: two renders differ (ratio ${result.diffRatio.toFixed(5)} > ${SELFTEST_MAX_DIFF_RATIO}) — see ${where}; add a 'masks' entry with a 'reason' for the live element; maxDiffRatio applies only to the legacy comparison`,
+2026-10-14T05:09:48.7803261Z     > 130 |         ).toBeLessThanOrEqual(SELFTEST_MAX_DIFF_RATIO)
+2026-10-14T05:09:48.7803656Z           |           ^
+2026-10-14T05:09:48.7803966Z       131 |       }
+2026-10-14T05:09:48.7804268Z       132 |     })
+2026-10-14T05:09:48.7804559Z       133 |   }
+2026-10-14T05:09:48.7805164Z         at /home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/web/gates/parity.spec.ts:130:11
+2026-10-14T05:09:48.7805616Z
+2026-10-14T05:09:48.7806172Z     Error Context: gates/output/test-results/parity-parity-selftest-eac-71a0d-e-renders-deterministically-chromium/error-context.md
+2026-10-14T05:09:48.7806744Z
+2026-10-14T05:09:48.7807233Z     attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+2026-10-14T05:09:48.7807993Z     gates/output/test-results/parity-parity-selftest-eac-71a0d-e-renders-deterministically-chromium/trace.zip
+2026-10-14T05:09:48.7808564Z     Usage:
+2026-10-14T05:09:48.7808772Z
+2026-10-14T05:09:48.7809362Z         pnpm exec playwright show-trace gates/output/test-results/parity-parity-selftest-eac-71a0d-e-renders-deterministically-chromium/trace.zip
+2026-10-14T05:09:48.7809958Z
+2026-10-14T05:09:48.7810402Z     ────────────────────────────────────────────────────────────────────────────────────────────────
+2026-10-14T05:09:48.7810764Z
+2026-10-14T05:09:48.7810951Z   1 failed
+2026-10-14T05:09:48.7811586Z     [chromium] › gates/parity.spec.ts:107:5 › parity: selftest (each page against itself) › /home renders deterministically
+2026-10-14T05:09:48.7812506Z   190 skipped
+2026-10-14T05:09:48.7813743Z   326 passed (12.3m)
+2026-10-14T05:09:49.1055836Z [ELIFECYCLE] Command failed with exit code 1.
+2026-10-14T05:09:49.1278411Z ##[error]Process completed with exit code 1.

@@ -8,10 +8,11 @@ The contract under test (docs/brainstorms/2026-07-28-stack-scoped-admin-surface.
   token row for PAT-typed credentials;
 - ``src.rbac`` admin god-mode short-circuit fires ONLY for
   admin AND surface=='all' — an admin on a ``surface='stack'`` PAT falls
-  into the analyst stack branch; non-PAT credentials (no key) read as 'all'.
+  into the analyst stack branch.
 """
 
 import hashlib
+import importlib
 import tempfile
 
 import pytest
@@ -116,7 +117,6 @@ def test_resolver_stashes_credential_surface(fresh_db, monkeypatch):
 
 
 def test_session_token_carries_no_surface_key(fresh_db):
-    """Non-PAT credential ⇒ no ``credential_surface`` key ⇒ reads as 'all'."""
     from src.db import close_system_db, get_system_db
     from src.repositories.users import UserRepository
 
@@ -129,16 +129,13 @@ def test_session_token_carries_no_surface_key(fresh_db):
         session_jwt = create_access_token(user_id="u2", email="u2@test")  # typ=session
         user, reason = resolve_token_to_user(conn, session_jwt, request=None)
         assert reason is None
-        assert "credential_surface" not in user
+        assert user["credential_surface"] == "all"
     finally:
         conn.close()
         close_system_db()
 
 
 def test_agent_scoped_session_tokens_get_stack_surface(fresh_db):
-    """Session JWTs minted for AGENT surfaces (chat runner scope='chat',
-    MCP OAuth scope='mcp-oauth') stamp the stack surface; other scope
-    values behave like a plain browser session (no key)."""
     from src.db import close_system_db, get_system_db
     from src.repositories.users import UserRepository
 
@@ -149,13 +146,18 @@ def test_agent_scoped_session_tokens_get_stack_surface(fresh_db):
         from app.auth.pat_resolver import resolve_token_to_user
 
         for scope, expect_stack in (("chat", True), ("mcp-oauth", True), ("general", False)):
-            jwt = create_access_token(user_id="u3", email="u3@test", extra_claims={"scope": scope})
+            if scope == "mcp-oauth":
+                from tests.helpers.auth import mint_mcp_oauth_token
+
+                jwt = mint_mcp_oauth_token("u3", "u3@test")
+            else:
+                jwt = create_access_token(user_id="u3", email="u3@test", extra_claims={"scope": scope})
             user, reason = resolve_token_to_user(conn, jwt, request=None)
             assert reason is None, scope
             if expect_stack:
                 assert user["credential_surface"] == "stack", scope
             else:
-                assert "credential_surface" not in user, scope
+                assert user["credential_surface"] == "all", scope
     finally:
         conn.close()
         close_system_db()
@@ -164,12 +166,39 @@ def test_agent_scoped_session_tokens_get_stack_surface(fresh_db):
 def test_mcp_oauth_mints_scope_claim(fresh_db):
     """Both MCP-OAuth mint sites tag their access tokens with scope='mcp-oauth'
     so the resolver's surface stamp actually fires."""
-    import inspect
+    import asyncio
+    import time
 
-    from app.auth import mcp_oauth
+    from mcp.shared.auth import OAuthClientInformationFull
 
-    src = inspect.getsource(mcp_oauth)
-    assert src.count('extra_claims={"scope": "mcp-oauth"}') == 2
+    from app.auth.jwt import verify_token
+    from app.auth.mcp_oauth import AgnesMCPOAuthProvider
+    from src.repositories import oauth_clients_repo, users_repo
+
+    users_repo().create(id="oauth-user", email="oauth@test.com", name="OAuth")
+    oauth_clients_repo().save_auth_code(
+        code="code-1",
+        client_id="client-1",
+        scopes=[],
+        code_challenge="challenge",
+        redirect_uri="http://localhost/cb",
+        redirect_uri_provided_explicitly=True,
+        expires_at=time.time() + 60,
+        subject="oauth-user",
+    )
+    provider = AgnesMCPOAuthProvider()
+    client = OAuthClientInformationFull(client_id="client-1", redirect_uris=["http://localhost/cb"])
+
+    async def _flow():
+        code = await provider.load_authorization_code(client, "code-1")
+        first = await provider.exchange_authorization_code(client, code)
+        refresh = await provider.load_refresh_token(client, first.refresh_token)
+        second = await provider.exchange_refresh_token(client, refresh, [])
+        return first, second
+
+    first, second = asyncio.run(_flow())
+    assert verify_token(first.access_token)["scope"] == "mcp-oauth"
+    assert verify_token(second.access_token)["scope"] == "mcp-oauth"
 
 
 # ---------------------------------------------------------------------------
@@ -209,6 +238,8 @@ def _rbac_env(monkeypatch, *, admin: bool, stack_tables: list[str]):
     monkeypatch.setattr(resolver_mod, "StackResolver", _FakeResolver)
 
     import src.repositories as repos_mod
+
+    importlib.import_module("connectors.internal.registry")
 
     class _FakePkgRepo:
         def list_member_table_ids(self, pkg_ids):
@@ -271,8 +302,11 @@ def test_non_admin_ignores_surface_value(fresh_db, monkeypatch):
 
 def _bq_pass_env(monkeypatch, *, admin: bool, row_id: str, bq_fqn: str | None = None):
     import app.api.query as query_mod
+    from src.rbac import _credential_surface
 
-    monkeypatch.setattr(query_mod, "is_user_admin", lambda uid, conn=None: admin)
+    monkeypatch.setattr(
+        query_mod, "is_unrestricted_admin", lambda user, conn=None: admin and _credential_surface(user) == "all"
+    )
     row = {"id": row_id, "name": row_id, "source_type": "bigquery", "bucket": "ds", "source_table": "tbl"}
     if bq_fqn:
         row["bq_fqn"] = bq_fqn
@@ -391,15 +425,20 @@ def test_require_admin_all_surface_denies_non_admin_regardless_of_surface(monkey
     assert exc_info.value.status_code == 403
 
 
-def test_chat_scope_mint_sites_carry_the_claim():
+def test_chat_scope_mint_sites_carry_the_claim(fresh_db, monkeypatch):
     """Every session-JWT mint site that should be stack-narrowed carries the
     scope claim the resolver keys on. Guards against a silent revert in any
     one site (e.g. broker.py dropping scope='chat' would restore god-mode for
     brokered admin solo sessions without failing any other test)."""
-    import inspect
+    from types import SimpleNamespace
 
     import app.api.broker as broker_mod
-    from app.auth import access as access_mod
+    from app.auth.jwt import verify_token
+    from src.repositories import users_repo
 
-    assert '"scope": "chat"' in inspect.getsource(access_mod.mint_session_jwt)
-    assert '"scope": "chat"' in inspect.getsource(broker_mod._mint_identity_jwt)
+    users_repo().create(id="chat-user", email="chat@test.com", name="Chat")
+    session = SimpleNamespace(is_co_session=False, agent_id=None, user_email="chat@test.com")
+    monkeypatch.setattr(broker_mod, "chat_session_repo", lambda: SimpleNamespace(get_session=lambda _sid: session))
+    claims = verify_token(broker_mod._mint_identity_jwt("sess-1"))
+    assert claims["scope"] == "chat"
+    assert claims["chat_session_id"] == "sess-1"

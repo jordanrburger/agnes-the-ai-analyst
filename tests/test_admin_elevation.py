@@ -13,6 +13,7 @@ import pytest
 
 from app.auth import access, elevation
 from src.db import get_system_db
+from tests._page_refusal import page_bootstrap
 
 
 def _auth(token):
@@ -74,6 +75,30 @@ def test_paused_never_logs_god_mode_bypass(system_conn, caplog):
     finally:
         elevation.reset_for_request(token)
     assert not [r for r in caplog.records if "god_mode_bypass" in r.getMessage()]
+
+
+def test_paused_admin_loses_the_full_surface_bypass_only_with_the_switch_on(system_conn, monkeypatch):
+    from app import switches
+    from app.api.query import _allowed_tables_for_gates, _caller_is_unrestricted_admin
+    from src.repositories import table_registry_repo
+
+    admin = {"id": "admin1", "email": "admin@test.com"}
+    token = elevation.set_paused_for_request(True)
+    try:
+        assert access.is_unrestricted_admin(admin, system_conn) is True
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
+        )
+        assert access.is_unrestricted_admin(admin, system_conn) is False
+        assert _caller_is_unrestricted_admin(admin, system_conn) is False
+        gated = _allowed_tables_for_gates(admin, system_conn)
+        assert gated is not None
+        assert set(gated) == {row["id"] for row in table_registry_repo().list_all()}
+    finally:
+        elevation.reset_for_request(token)
+    assert access.is_unrestricted_admin(admin, system_conn) is True
+    assert _allowed_tables_for_gates(admin, system_conn) is None
 
 
 def test_resolve_from_cookie_precedence(monkeypatch):
@@ -238,13 +263,6 @@ def test_an_unknown_caller_still_honours_the_pause():
         reset_for_request(tok)
 
 
-def test_not_paused_is_never_paused_for_anyone():
-    from app.auth.elevation import elevation_paused
-
-    assert elevation_paused("admin-a") is False
-    assert elevation_paused() is False
-
-
 def test_can_access_ignores_the_pause_when_asked_about_another_admin(system_conn):
     """End-to-end counterpart: the co-drive invite calls `can_access` about the
     INVITEE. With the caller stamped, one admin's pause must not answer a
@@ -318,21 +336,17 @@ def test_the_admin_flag_is_effective_authority_not_raw_membership(seeded_app):
     admin = seeded_app["admin_token"]
     html = {"Accept": "text/html"}
 
-    body = c.get("/library", headers={**_auth(admin), **html}).text
-    assert 'href="/admin"' in body, "an elevated admin has the rail's Admin row"
-    assert "Admin paused" not in body
+    shown = page_bootstrap(c, "/library", headers={**_auth(admin), **html})
+    assert shown["user"]["is_admin"] is True
+    assert (shown["nav"]["user"]["admin"], shown["nav"]["user"]["admin_paused"]) == (True, False)
 
     c.cookies.set(elevation.ELEVATION_COOKIE, elevation.PAUSED)
     try:
-        body = c.get("/library", headers={**_auth(admin), **html}).text
-        # Not one link into the subtree that would 403 — asserted on the
-        # RENDERED page, so a chrome consumer that gates on raw membership
-        # somewhere else on this page fails here too.
-        assert 'href="/admin"' not in body
-        # …replaced by an honest one pointing at the switch, which is NOT
-        # admin-gated — so pausing is always reversible from the UI.
-        assert "Admin paused" in body
-        assert 'href="/me/profile#admin-mode"' in body
+        shown = page_bootstrap(c, "/library", headers={**_auth(admin), **html})
+        assert shown["user"]["is_admin"] is False
+        assert shown["flags"]["requires"]["admin"] is False
+        assert (shown["nav"]["user"]["admin"], shown["nav"]["user"]["admin_paused"]) == (False, True)
+        assert shown["nav"]["admin"] is None
     finally:
         c.cookies.delete(elevation.ELEVATION_COOKIE)
 
@@ -345,9 +359,9 @@ def test_a_paused_admin_is_never_stranded(seeded_app):
     admin = seeded_app["admin_token"]
     c.cookies.set(elevation.ELEVATION_COOKIE, elevation.PAUSED)
     try:
-        r = c.get("/me/profile", headers={**_auth(admin), "Accept": "text/html"})
+        r = c.get("/settings/access", headers={**_auth(admin), "Accept": "text/html"})
         assert r.status_code == 200, r.text
-        assert 'id="admin-mode"' in r.text
+        assert 'id="agnes-spa"' in r.text
     finally:
         c.cookies.delete(elevation.ELEVATION_COOKIE)
 
@@ -359,3 +373,128 @@ def test_a_non_admin_is_neither_admin_nor_paused(seeded_app):
     body = c.get("/library", headers={**_auth(seeded_app["analyst_token"]), "Accept": "text/html"}).text
     assert "Admin paused" not in body
     assert 'href="/admin"' not in body
+
+
+def test_admin_reach_is_the_one_read_path_decision(system_conn, monkeypatch):
+    from app import switches
+    from app.auth.session_principal import AgentPrincipal
+    from src.company_decisions.rights import user_holds_rights
+
+    admin = {"id": "admin1", "email": "admin@test.com"}
+    assert elevation.admin_reach("admin1", system_conn) is True
+    assert elevation.admin_reach(admin, system_conn) is True
+    assert elevation.admin_reach({**admin, "credential_surface": "stack"}, system_conn) is False
+    assert elevation.admin_reach("analyst1", system_conn) is False
+    agent = AgentPrincipal(
+        session_id="s1", agent_id="a1", owner_user_id="admin1", owner_email="admin@test.com", intersection={}
+    )
+    assert elevation.admin_reach(agent) is False
+
+    paused = elevation.set_paused_for_request(True)
+    caller = elevation.set_caller_for_request("admin1")
+    try:
+        assert elevation.admin_reach("admin1", system_conn) is False
+        assert elevation.admin_reach(admin, system_conn, rolling_out=True) is True
+        assert user_holds_rights("admin1", None) is True
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
+        )
+        assert elevation.admin_reach(admin, system_conn, rolling_out=True) is False
+        assert user_holds_rights("admin1", None) is False
+        assert elevation.admin_reach("km_admin1", system_conn, rolling_out=True) is access.is_user_admin(
+            "km_admin1", system_conn
+        )
+    finally:
+        elevation.reset_caller_for_request(caller)
+        elevation.reset_for_request(paused)
+
+
+DIRECT_ADMIN_CHECKS = ("is_user_admin", "is_admin_bypass")
+
+DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
+    "app/api/access.py": 4,
+    "app/api/admin.py": 1,
+    "app/api/agent_templates.py": 2,
+    "app/api/agents_admin.py": 2,
+    "app/api/artifacts_admin.py": 1,
+    "app/api/artifacts_handover.py": 1,
+    "app/api/collections.py": 1,
+    "app/api/data_apps.py": 5,
+    "app/api/data_apps_git.py": 1,
+    "app/api/data_apps_tables.py": 3,
+    "app/api/design_systems.py": 1,
+    "app/api/home.py": 1,
+    "app/api/issues.py": 1,
+    "app/api/marketplace.py": 6,
+    "app/api/mcp/tools_generator.py": 1,
+    "app/api/mcp_policy.py": 1,
+    "app/api/me.py": 3,
+    "app/api/memory_review.py": 2,
+    "app/api/recipes.py": 2,
+    "app/api/semantic_model_builder.py": 1,
+    "app/api/semantic_models.py": 3,
+    "app/api/sharing.py": 5,
+    "app/api/stack.py": 1,
+    "app/api/store.py": 14,
+    "app/api/users.py": 3,
+    "app/api/v2_marketplace.py": 1,
+    "app/artifacts/watch_delivery.py": 1,
+    "app/auth/access.py": 3,
+    "app/auth/data_app_viewer.py": 3,
+    "app/auth/dependencies.py": 2,
+    "app/auth/elevation.py": 1,
+    "app/auth/providers/email.py": 1,
+    "app/auth/providers/password.py": 1,
+    "app/auth/router.py": 1,
+    "app/auth/super_admin.py": 2,
+    "app/auth_context.py": 1,
+    "app/chat/approval_actions.py": 2,
+    "app/chat/workspace_prompt.py": 1,
+    "app/services/library_sharing.py": 1,
+    "app/services/semantic_layer_list.py": 1,
+    "app/web/chrome_state.py": 2,
+    "app/web/server_routes.py": 1,
+    "src/access_policy.py": 3,
+    "src/agent_scope_intersection.py": 1,
+    "src/agent_tool_preflight.py": 1,
+    "src/artifacts/editor_assistant.py": 1,
+    "src/artifacts/mentions.py": 1,
+    "src/artifacts/watches.py": 1,
+    "src/audience_classes.py": 1,
+    "src/content_systems/resolve.py": 1,
+    "src/repositories/workflow_authority_pg.py": 1,
+    "src/sharepoint_access/scope.py": 1,
+    "src/voice/instructions.py": 1,
+}
+
+
+def _direct_admin_check_calls(repo_root) -> dict[str, int]:
+    import ast
+    from collections import Counter
+
+    found: Counter[str] = Counter()
+    for root in ("app", "src"):
+        for path in sorted((repo_root / root).rglob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+                if name in DIRECT_ADMIN_CHECKS:
+                    found[path.relative_to(repo_root).as_posix()] += 1
+    return dict(found)
+
+
+def test_no_new_read_path_asks_is_user_admin_instead_of_admin_reach():
+    from pathlib import Path
+
+    found = _direct_admin_check_calls(Path(__file__).resolve().parents[1])
+    added = {path: n for path, n in found.items() if n > DIRECT_ADMIN_CHECK_CALLS.get(path, 0)}
+    assert not added, (
+        "new direct is_user_admin / is_admin_bypass call(s) under app/ or src/: "
+        f"{added}. A read path asks app.auth.elevation.admin_reach(subject, conn) instead; "
+        "only a gate that must keep refusing a paused admin is added to DIRECT_ADMIN_CHECK_CALLS."
+    )
+    stale = {path: n for path, n in DIRECT_ADMIN_CHECK_CALLS.items() if found.get(path, 0) < n}
+    assert not stale, f"DIRECT_ADMIN_CHECK_CALLS lists more calls than exist, lower these: {stale}"

@@ -19,14 +19,12 @@ Covers:
 
 from __future__ import annotations
 
-from tests import _ds_page_source
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import requests
 
-from tests._admin_data_sources_source import read_admin_data_sources_source
 from cryptography.fernet import Fernet
 
 from app.secrets_vault import _reset_ephemeral_key_for_tests
@@ -868,6 +866,73 @@ class TestSourceConnectionsTest:
         # proxy that echoes the token into the body would otherwise leak it.
         assert "Test Project" not in caplog.text
 
+    def test_test_endpoint_upstream_body_redacts_token(self, seeded_app, monkeypatch):
+        c = seeded_app["client"]
+        admin_token = seeded_app["admin_token"]
+        created = c.post(
+            BASE,
+            json={
+                "name": "test-keboola-testconn-body-token",
+                "source_type": "keboola",
+                "config": {"stack_url": "https://connection.example.com"},
+                "token_env": "KEBOOLA_STORAGE_TOKEN",
+            },
+            headers=_auth(admin_token),
+        )
+        conn_id = created.json()["id"]
+        response = MagicMock()
+        response.status_code = 500
+        response.text = "upstream echoed fake-token"
+        response.json.side_effect = ValueError("not json")
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        client.get = AsyncMock(return_value=response)
+
+        with (
+            patch("app.api.admin_source_connections.httpx.AsyncClient", return_value=client),
+            patch("app.api.admin._validate_url_not_private", return_value=None),
+            patch.dict("os.environ", {"KEBOOLA_STORAGE_TOKEN": "fake-token"}),
+        ):
+            result = c.post(f"{BASE}/{conn_id}/test", headers=_auth(admin_token))
+
+        assert result.status_code == 200
+        assert result.json()["error"].startswith("HTTP 500:")
+        assert "fake-token" not in result.text
+        assert "<redacted-storage-token>" in result.json()["error"]
+
+    def test_test_endpoint_transport_error_redacts_token(self, seeded_app):
+        import httpx
+
+        c = seeded_app["client"]
+        admin_token = seeded_app["admin_token"]
+        created = c.post(
+            BASE,
+            json={
+                "name": "test-keboola-testconn-transport-token",
+                "source_type": "keboola",
+                "config": {"stack_url": "https://connection.example.com"},
+                "token_env": "KEBOOLA_STORAGE_TOKEN",
+            },
+            headers=_auth(admin_token),
+        )
+        conn_id = created.json()["id"]
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        client.get = AsyncMock(side_effect=httpx.ConnectError("connect failed; fake-token"))
+
+        with (
+            patch("app.api.admin_source_connections.httpx.AsyncClient", return_value=client),
+            patch("app.api.admin._validate_url_not_private", return_value=None),
+            patch.dict("os.environ", {"KEBOOLA_STORAGE_TOKEN": "fake-token"}),
+        ):
+            result = c.post(f"{BASE}/{conn_id}/test", headers=_auth(admin_token))
+
+        assert result.status_code == 200
+        assert "fake-token" not in result.text
+        assert "<redacted-storage-token>" in result.json()["error"]
+
     def test_test_endpoint_exception_log_redacts_token(self, seeded_app, caplog):
         # The generic-exception outcome line must scrub the resolved token —
         # httpx exception reprs don't include headers today, but the log line
@@ -1123,7 +1188,9 @@ class TestSourceConnectionsTables:
                 ),
                 patch(
                     "app.api.admin_source_connections.KeboolaStorageClient.verify_token",
-                    side_effect=lambda: called.append("verify") or {"bucketPermissions": {"in.c-main": "read"}},
+                    side_effect=lambda called=called: (
+                        called.append("verify") or {"bucketPermissions": {"in.c-main": "read"}}
+                    ),
                 ),
                 patch("app.api.admin._validate_url_not_private", return_value=None),
                 patch.dict("os.environ", {"KEBOOLA_STORAGE_TOKEN": "fake-token"}),
@@ -1176,7 +1243,7 @@ class TestSourceConnectionsTables:
         assert bucket["name"] == "main"
         assert bucket["tables"] == [{"id": "in.c-main.orders", "name": "orders", "rows": 42, "size_bytes": 1024}]
 
-    def test_tables_endpoint_scoped_fallback_survives_bucket_detail_failure(self, seeded_app):
+    def test_tables_endpoint_scoped_fallback_survives_bucket_detail_failure(self, seeded_app, caplog):
         """get_bucket failing must not drop the bucket's tables — the bucket
         renders from its id instead."""
         c = seeded_app["client"]
@@ -1200,10 +1267,11 @@ class TestSourceConnectionsTables:
             ),
             patch(
                 "app.api.admin_source_connections.KeboolaStorageClient.get_bucket",
-                side_effect=StorageApiError("accessDenied", status=403),
+                side_effect=StorageApiError("accessDenied fake-token", status=403),
             ),
             patch("app.api.admin._validate_url_not_private", return_value=None),
             patch.dict("os.environ", {"KEBOOLA_STORAGE_TOKEN": "fake-token"}),
+            caplog.at_level("WARNING", logger="app.api.admin_source_connections"),
         ):
             resp = c.get(f"{BASE}/{conn_id}/tables", headers=_auth(token))
 
@@ -1211,10 +1279,12 @@ class TestSourceConnectionsTables:
         data = resp.json()
         assert data["scope"] == "token_buckets"
         assert data["buckets"][0]["id"] == "in.c-main"
-        assert data["buckets"][0]["name"] == "c-main"  # synthesized from the id
+        assert data["buckets"][0]["name"] == "c-main"
         assert len(data["buckets"][0]["tables"]) == 1
+        assert "fake-token" not in caplog.text
+        assert "<redacted-storage-token>" in caplog.text
 
-    def test_tables_endpoint_no_bucket_permissions_surfaces_original_error(self, seeded_app):
+    def test_tables_endpoint_no_bucket_permissions_surfaces_original_error(self, seeded_app, caplog):
         """Token with no bucketPermissions (e.g. component token): nothing to
         fall back to — the original project-wide failure is the story."""
         c = seeded_app["client"]
@@ -1226,7 +1296,7 @@ class TestSourceConnectionsTables:
         with (
             patch(
                 "app.api.admin_source_connections.KeboolaStorageClient.list_buckets",
-                side_effect=StorageApiError("accessDenied original", status=403),
+                side_effect=StorageApiError("accessDenied original fake-token", status=403),
             ),
             patch(
                 "app.api.admin_source_connections.KeboolaStorageClient.verify_token",
@@ -1239,6 +1309,10 @@ class TestSourceConnectionsTables:
 
         assert resp.status_code == 502
         assert "accessDenied original" in resp.json()["detail"]
+        assert "fake-token" not in resp.text
+        assert "<redacted-storage-token>" in resp.json()["detail"]
+        assert "fake-token" not in caplog.text
+        assert "<redacted-storage-token>" in caplog.text
 
     def test_tables_endpoint_network_error_maps_to_502(self, seeded_app):
         """requests-level failures (DNS, refused, TLS) must surface as the
@@ -1267,7 +1341,7 @@ class TestSourceConnectionsTables:
         assert resp.status_code == 502
         assert resp.json()["detail"].startswith("keboola_storage_api_error:")
 
-    def test_tables_endpoint_every_scoped_bucket_failing_returns_502(self, seeded_app):
+    def test_tables_endpoint_every_scoped_bucket_failing_returns_502(self, seeded_app, caplog):
         """Permissions exist but every per-bucket listing fails → a real 502,
         not a silently empty picker."""
         c = seeded_app["client"]
@@ -1287,15 +1361,20 @@ class TestSourceConnectionsTables:
             ),
             patch(
                 "app.api.admin_source_connections.KeboolaStorageClient.list_tables",
-                side_effect=StorageApiError("bucket listing broke", status=500),
+                side_effect=StorageApiError("bucket listing fake-token", status=500),
             ),
             patch("app.api.admin._validate_url_not_private", return_value=None),
             patch.dict("os.environ", {"KEBOOLA_STORAGE_TOKEN": "fake-token"}),
+            caplog.at_level("WARNING", logger="app.api.admin_source_connections"),
         ):
             resp = c.get(f"{BASE}/{conn_id}/tables", headers=_auth(token))
 
         assert resp.status_code == 502
-        assert "bucket listing broke" in resp.json()["detail"]
+        assert "bucket listing" in resp.json()["detail"]
+        assert "fake-token" not in resp.text
+        assert "<redacted-storage-token>" in resp.json()["detail"]
+        assert "fake-token" not in caplog.text
+        assert "<redacted-storage-token>" in caplog.text
 
     def test_tables_endpoint_success_logs_counts(self, seeded_app, caplog):
         # Operator-facing trail of what the wizard loads: one INFO line with
@@ -2342,56 +2421,6 @@ class TestAnOrdinaryEditKeepsTheProjectBinding:
         assert r.json()["config"].get("project_id") is None
 
 
-def test_the_admin_page_offers_a_way_out_of_a_project_binding():
-    """Devin Review on this PR: the lock had no release.
-
-    Making the binding survive an ordinary edit (its own fix) turned it into a
-    one-way door: a connection is refused a token for any other project, and
-    the page offered no control to clear the recorded identity — so
-    re-pointing an existing connection at another project on the same stack
-    became impossible from the UI.
-    """
-
-    src = _ds_page_source.page_source()
-
-    assert "function unbindProject(" in src
-    assert 'onclick="unbindProject(' in src, "the control is defined but never rendered"
-    # "Styled, not bare" — originally a page-local `.ds-unbind` rule. The card
-    # rework moved the control onto the source card's own fact row, where it
-    # takes the SHARED button (`.btn.btn-secondary`) like every other action on
-    # that card. That is the same property, satisfied by the design system
-    # instead of by a private class, so the guard asks for the shared one.
-    unbind_line = next(line for line in src.splitlines() if 'onclick="unbindProject(' in line)
-    assert "btn btn-secondary" in unbind_line, "the control must be styled, not bare"
-    # It has to send explicit nulls: the handler carries the keys forward when
-    # they are ABSENT, which is what stops an ordinary edit dropping them.
-    assert "project_id: null" in src and "project_name: null" in src
-
-
-def test_the_test_button_is_targeted_explicitly_not_by_position():
-    """Devin Review on this PR: adding the unbind control moved the target.
-
-    `testConn` disabled `card.querySelector("button")` — the FIRST button in
-    the card — which stopped being Test the moment a control landed in the
-    header above the action row. The link greyed out, Test stayed live, and
-    repeated presses fired duplicate requests with no sign of progress.
-    """
-
-    src = _ds_page_source.page_source()
-
-    assert 'data-role="test"' in src, "the Test button carries no stable handle"
-    assert 'card.querySelector("button")' not in src, "still selecting by position"
-    # The original fix was to look the button up by that handle instead of by
-    # position (`card.querySelector('button[data-role="test"]')`). Test has
-    # since moved into the card's Actions menu, which is a fixed portal — there
-    # is no button left on the card to grey out, so `testConn` opens the body
-    # and reports "Testing…" there instead. Requiring the old lookup would be
-    # requiring dead code; what must hold is that the press is acknowledged
-    # somewhere, which is the failure the position bug actually caused.
-    assert "setSourceOpen(id, true);" in src, "a press must open the body it reports into"
-    assert '"Testing…"' in src, "a press must say it registered"
-
-
 class TestOnlyKeboolaCarriesItsProjectForward:
     """Devin Review on this PR: the carry-forward was type-blind.
 
@@ -2451,110 +2480,76 @@ class TestOnlyKeboolaCarriesItsProjectForward:
         assert r.json()["config"].get("project_id") == 1234
 
 
-def test_the_add_project_wizard_reuses_its_connection_on_retry():
-    """Devin Review on this PR: every failed attempt left a stray project.
-
-    The wizard creates the connection first, and every step after that can
-    fail — a mistyped token being the common one. It returned with the row
-    already saved, so a retry re-ran step 1 and minted another "Untitled
-    project" per attempt, leaving the admin to clean them up.
-    """
-    import pathlib
-    import re
-    import subprocess
-    import tempfile
-
-    src = read_admin_data_sources_source()
-
-    assert "if (_wizardConnId) {" in src, "the wizard does not reuse the connection it already created"
-    reuse = src.index("if (_wizardConnId) {")
-    create = src.index("const createResp = await fetch(API_CONNECTIONS,")
-    assert reuse < create, "the reuse check must come before creating another connection"
-    assert "this connection is reused, not duplicated" in src, "the failure message still implies a leftover"
-    # …and reuse must APPLY what the admin corrected. Without this the wizard
-    # told them to fix the URL and retry, then talked to the original address
-    # every time, failing identically with nothing saying the new value was
-    # ignored. (Devin Review, second pass.)
-    reuse_block = src[reuse : src.index("// 2. Store the token.")]
-    assert "stack_url: stack" in reuse_block, "a corrected URL is never saved on retry"
-    assert (
-        reuse_block.index("stack_url: stack") < reuse_block.index("await fetch(API_CONNECTIONS,")
-        if "await fetch(API_CONNECTIONS," in reuse_block
-        else True
-    )
-
-    # The restructure moved a `return` inside a new block — parse the page's
-    # script to be sure it is still valid JS, since nothing else here would.
-    blocks = re.findall(r"<script(?![^>]*src=)[^>]*>(.*?)</script>", src, re.DOTALL)
-    assert blocks, "no inline script found — re-point this guard"
-    js = re.sub(r"\{%.*?%\}", "", "\n".join(blocks), flags=re.DOTALL)
-    js = re.sub(r"\{\{.*?\}\}", '"JINJA"', js, flags=re.DOTALL)
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-        f.write(js)
-        path = f.name
-    proc = subprocess.run(["node", "--check", path], capture_output=True, text=True)
-    pathlib.Path(path).unlink(missing_ok=True)
-    if proc.returncode == 127:
-        return  # node unavailable
-    assert proc.returncode == 0, proc.stderr
-
-
-def test_the_wizard_retry_also_applies_a_corrected_name():
-    """Devin Review on this PR: only the URL was re-saved.
-
-    A name the admin fixed on the retry was thrown away while the success
-    banner went on to claim that name was used.
-    """
-
-    src = _ds_page_source.page_source()
-    reuse = src.index("if (_wizardConnId) {")
-    block = src[reuse : src.index("// 2. Store the token.")]
-    assert "name ? { name, config:" in block, "a corrected name is still discarded on retry"
-
-
 class TestBookkeepingCannotFailAPassingConnectionTest:
     """Devin Review on this PR: `_record_project_identity` sat inside the
     network try/except, so a vault or DB fault surfaced to the admin as
     "connection test failed" — with a database message — for a project that
     is in fact correctly configured."""
 
-    def test_the_identity_write_is_isolated(self):
-        import inspect
+    @pytest.fixture(autouse=True)
+    def _failing_bookkeeping(self, monkeypatch):
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
 
-        from app.api import admin_source_connections as mod
+        def _boom(*args, **kwargs):
+            raise RuntimeError("vault is on fire")
 
-        src = inspect.getsource(mod.test_connection)
-        i = src.index("_record_project_identity(connection_id, row, data)")
-        preceding = src[:i]
-        assert preceding.rstrip().endswith("try:"), (
-            "the identity write is not wrapped in its own try — a bookkeeping "
-            "failure still reports as a failed connectivity check"
+        monkeypatch.setattr("app.api.admin_source_connections._record_project_identity", _boom)
+        yield
+        _reset_ephemeral_key_for_tests()
+
+    def _create_keboola(self, c, token, *, name):
+        resp = c.post(
+            BASE,
+            json={"name": name, "source_type": "keboola", "config": {"stack_url": "https://connection.example.com"}},
+            headers=_auth(token),
         )
-        after = src[i:]
-        assert "passed but its project identity could not be recorded" in after
+        assert resp.status_code == 201, resp.text
+        return resp.json()["id"]
 
+    def _put_storage_token(self, c, token, conn_id):
+        with (
+            patch(
+                "app.api.admin_source_connections.KeboolaStorageClient.verify_token",
+                return_value={"isMasterToken": False, "owner": {"id": 1234, "name": "Acme Analytics"}},
+            ),
+            patch("app.api.admin._validate_url_not_private", return_value=None),
+        ):
+            return c.put(
+                f"{BASE}/{conn_id}/secret",
+                json={"value": "storage-token", "kind": "storage"},
+                headers=_auth(token),
+            )
 
-def test_the_secret_path_bookkeeping_is_isolated_too():
-    """Devin Review on this PR: I fixed `/test` and left `PUT /secret`.
+    def test_the_secret_save_succeeds_when_the_identity_write_fails(self, seeded_app, caplog):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = self._create_keboola(c, token, name="test-bookkeeping-secret")
 
-    The token is safely stored before `_record_project_identity` runs, so a
-    vault or DB fault there turned an already-successful save into an error
-    response — the admin retries a store that already worked.
+        with caplog.at_level("WARNING", logger="app.api.admin_source_connections"):
+            resp = self._put_storage_token(c, token, conn_id)
 
-    The preflight/persist/identity-recording body now lives in
-    `_store_connection_secret`, shared with the Keboola "Import as managed
-    connection" vault-seeding step — `set_connection_secret` itself is a
-    thin wrapper around it, so the isolation guard targets the function
-    that actually does the work.
-    """
-    import inspect
+        assert resp.status_code == 204, resp.text
+        assert c.get(f"{BASE}/{conn_id}", headers=_auth(token)).json()["has_secret"] is True
+        assert "could not record its project identity" in caplog.text
 
-    from app.api import admin_source_connections as mod
+    def test_a_passing_connection_test_stays_ok_when_the_identity_write_fails(self, seeded_app, caplog):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = self._create_keboola(c, token, name="test-bookkeeping-probe")
+        assert self._put_storage_token(c, token, conn_id).status_code == 204
 
-    src = inspect.getsource(mod._store_connection_secret)
-    i = src.index("_record_project_identity(connection_id, row, info)")
-    assert src[:i].rstrip().endswith("try:"), "the identity write is not isolated on the secret path"
-    assert "could not record its project identity" in src[i:]
+        probe = MagicMock()
+        probe.status_code = 200
+        probe.json.return_value = {"isMasterToken": False, "owner": {"id": 1234, "name": "Acme Analytics"}}
+        with (
+            patch("httpx.AsyncClient.get", AsyncMock(return_value=probe)),
+            patch("app.api.admin._validate_url_not_private", return_value=None),
+            caplog.at_level("WARNING", logger="app.api.admin_source_connections"),
+        ):
+            resp = c.post(f"{BASE}/{conn_id}/test", json={}, headers=_auth(token))
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["ok"] is True
+        assert "passed but its project identity could not be recorded" in caplog.text
 
 
 def test_a_failed_sync_reports_one_project_s_reason_and_code():
@@ -2576,63 +2571,6 @@ def test_a_failed_sync_reports_one_project_s_reason_and_code():
         ("bad token for A", "invalid_token"),
         ("stack unreachable for B", "upstream_down"),
     ), (out["error"], out.get("code"))
-
-
-def test_the_error_formatter_is_declared_once():
-    """Devin Review on #1249: a rebase left two identical declarations.
-
-    The later copy silently replaces the earlier one — harmless while they
-    agree, and a trap the moment one is edited: the edit would appear to do
-    nothing.
-    """
-
-    src = _ds_page_source.page_source()
-    assert src.count("function detailMessage") == 1, "detailMessage is declared more than once"
-
-
-def test_the_wizard_rejects_http_the_way_the_server_does():
-    """Devin Review on #1249: the check and its own message disagreed.
-
-    It read `startsWith("http")` while telling the admin the URL must start
-    with `https://` — and the server rejects `http://`, so the form waved the
-    input through and the server bounced it.
-    """
-
-    src = _ds_page_source.page_source()
-    assert 'startsWith("https://")' in src
-    assert 'startsWith("http")' not in src.replace('startsWith("https://")', "")
-
-
-def test_the_token_save_toasts_read_the_structured_detail():
-    """A16: the refusal message is only useful if the page shows it.
-
-    A structured `detail` pasted into a template literal renders
-    "[object Object]" — the failure `detailMessage()` was introduced to fix.
-    The two token-save handlers went straight to `body.detail`, so they must
-    go through that one reader too.
-    """
-    import re
-
-    src = _ds_page_source.page_source()
-    for name in ("saveMasterToken", "saveRotatedToken"):
-        start = src.index(f"async function {name}(")
-        end = src.index("\nasync function ", start + 1)
-        body = src[start:end]
-        assert re.search(r"detailMessage\(\s*body", body), f"{name} does not read detailMessage()"
-        assert "body.detail" not in body, f"{name} still stringifies a structured detail"
-    # The wizard stores the storage token on the same endpoint, so its
-    # own banner reads the same shape. It routes through `_connErrorCopy()`
-    # rather than `detailMessage()` — the humanized-rejection reader that
-    # names the cause and keeps the raw text — which satisfies this test's
-    # actual invariant: the structured detail reaches a READER, never a
-    # template literal that would render it "[object Object]".
-    start = src.index("async function connectAndValidate(")
-    wizard = src[start : src.index("\nasync function ", start + 1)]
-    assert re.search(r"_connErrorCopy\(\s*sb\.detail", wizard), "the wizard does not route sb through a reader"
-    assert "${sb.detail}" not in wizard, "the wizard interpolates a structured detail"
-    # ...and its semantic-layer step, which hand-rolled the same reader.
-    assert "detailMessage(mb," in wizard
-    assert "mb.detail" not in wizard
 
 
 class TestSharePointScopesSurviveOrdinaryEdits:

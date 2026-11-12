@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0312_sharepoint_graph_aliases",
+    "0313_session_last_telemetry"
+  ],
+  "stamp": "0314_company_decisions"
+}

@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.helpers.read_scope import collection_scope
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -49,7 +51,7 @@ class TestFilenameFallback:
             "quarterly-report.md",
             [{"ordinal": 0, "text": "alpha bravo charlie delta"}],
         )
-        res = search([cid], "quarterly-report")
+        res = search(collection_scope([cid]), "quarterly-report")
         assert res, "a file cannot be found by the name it is displayed under"
         assert res[0]["filename"] == "quarterly-report.md"
 
@@ -57,14 +59,14 @@ class TestFilenameFallback:
         from src.ingest.retrieval import search
 
         cid = _seed("fn-word", "zs-test-poznamka.md", [{"ordinal": 0, "text": "alpha bravo"}])
-        assert search([cid], "poznamka"), "filename tokens are not searchable"
+        assert search(collection_scope([cid]), "poznamka"), "filename tokens are not searchable"
 
     def test_the_extension_alone_does_not_match_everything(self, e2e_env):
         """`md` is in every markdown filename — matching on it returns noise."""
         from src.ingest.retrieval import search
 
         cid = _seed("fn-ext", "notes.md", [{"ordinal": 0, "text": "alpha bravo"}])
-        assert search([cid], "md") == []
+        assert search(collection_scope([cid]), "md") == []
 
     def test_content_hits_still_win_and_are_unchanged(self, e2e_env):
         """The fallback must not reorder a search that already worked."""
@@ -78,7 +80,7 @@ class TestFilenameFallback:
                 {"ordinal": 1, "text": "completely unrelated weather"},
             ],
         )
-        res = search([cid], "brown fox")
+        res = search(collection_scope([cid]), "brown fox")
         assert res[0]["text"].startswith("the quick brown fox")
         assert res[0]["score"] > 0
 
@@ -88,7 +90,7 @@ class TestFilenameFallback:
 
         cid = _seed("fn-vs-a", "revenue.md", [{"ordinal": 0, "text": "alpha bravo"}])
         _seed("fn-vs-b", "notes.md", [{"ordinal": 0, "text": "revenue grew 12 percent"}])
-        res = search([cid], "revenue")
+        res = search(collection_scope([cid]), "revenue")
         assert res, "precondition"
         # Only one corpus is in scope, so this asserts the fallback did not
         # fire while a real content hit existed elsewhere in that corpus.
@@ -98,20 +100,20 @@ class TestFilenameFallback:
         from src.ingest.retrieval import search
 
         cid = _seed("fn-none", "notes.md", [{"ordinal": 0, "text": "alpha bravo"}])
-        assert search([cid], "nosuchwordanywhere") == []
+        assert search(collection_scope([cid]), "nosuchwordanywhere") == []
 
     def test_blank_query_is_still_fail_closed(self, e2e_env):
         from src.ingest.retrieval import search
 
         cid = _seed("fn-blank", "notes.md", [{"ordinal": 0, "text": "alpha"}])
-        assert search([cid], "   ") == []
+        assert search(collection_scope([cid]), "   ") == []
 
     def test_filename_hits_are_labelled_low_confidence(self, e2e_env):
         """A name match is a hint, not evidence — say so in the payload."""
         from src.ingest.retrieval import search
 
         cid = _seed("fn-conf", "quarterly-report.md", [{"ordinal": 0, "text": "alpha"}])
-        res = search([cid], "quarterly-report")
+        res = search(collection_scope([cid]), "quarterly-report")
         assert res and res[0].get("confidence") == "low"
 
     def test_fallback_respects_the_corpus_scope(self, e2e_env):
@@ -120,13 +122,13 @@ class TestFilenameFallback:
 
         cid_a = _seed("fn-rbac-a", "alpha-notes.md", [{"ordinal": 0, "text": "x"}])
         _seed("fn-rbac-b", "beta-secret.md", [{"ordinal": 0, "text": "y"}])
-        assert search([cid_a], "beta-secret") == []
+        assert search(collection_scope([cid_a]), "beta-secret") == []
 
     def test_result_rows_keep_their_shape(self, e2e_env):
         from src.ingest.retrieval import search
 
         cid = _seed("fn-shape", "quarterly-report.md", [{"ordinal": 0, "text": "alpha"}])
-        row = search([cid], "quarterly-report")[0]
+        row = search(collection_scope([cid]), "quarterly-report")[0]
         for key in ("chunk_id", "corpus_id", "file_id", "filename", "ordinal", "text", "score"):
             assert key in row, f"filename hit is missing {key}"
 
@@ -144,14 +146,14 @@ class TestANameHitCannotCrowdOutRealMatches:
         from src.ingest.retrieval import search
 
         cid = _seed("label-body", "notes.md", [{"ordinal": 0, "text": "alpha bravo charlie"}])
-        res = search([cid], "bravo")
+        res = search(collection_scope([cid]), "bravo")
         assert res and res[0]["matched_on"] == "body"
 
     def test_a_name_hit_is_labelled_as_one(self, e2e_env):
         from src.ingest.retrieval import search
 
         cid = _seed("label-name", "quarterly-report.md", [{"ordinal": 0, "text": "alpha bravo"}])
-        res = search([cid], "quarterly-report")
+        res = search(collection_scope([cid]), "quarterly-report")
         assert res and res[0]["matched_on"] == "filename"
 
     def test_the_fallback_fires_even_when_scoring_returns_something(self, e2e_env):
@@ -178,7 +180,7 @@ class TestANameHitCannotCrowdOutRealMatches:
             return [(0.42, ch) for ch in chunks][:k], "medium"
 
         with patch.object(retrieval, "rank_chunks", _always_scores):
-            res = retrieval.search([cid], "quarterly-report")
+            res = retrieval.search(collection_scope([cid]), "quarterly-report")
 
         assert res, "the fallback never ran"
         assert res[0]["matched_on"] == "filename"
@@ -194,21 +196,19 @@ class TestANameHitCannotCrowdOutRealMatches:
             [{"ordinal": i, "text": f"alpha bravo charlie {i}"} for i in range(6)],
         )
         knowledge = [
-            {"id": f"k{i}", "title": f"quarterly report note {i}", "content": "quarterly report", "domain": "d"}
+            {
+                "type": "knowledge",
+                "id": f"k{i}",
+                "title": f"quarterly report note {i}",
+                "snippet": "quarterly report",
+                "domain": "d",
+                "score": 1.0 / (1 + i),
+            }
             for i in range(3)
         ]
-
-        from unittest.mock import patch
-
-        with patch("src.search.unified._knowledge_search", return_value=knowledge):
-            hits = unified_search(
-                "quarterly-report",
-                corpus_ids=[cid],
-                user_groups=None,
-                granted_domains=None,
-                tables=[],
-                k=10,
-            )
+        hits = unified_search(
+            "quarterly-report", scope=collection_scope([cid]), tables=[], knowledge_hits=knowledge, k=10
+        )
 
         chunks = [h for h in hits if h.get("type") == "chunk"]
         assert chunks, "the name match must still be reachable"
@@ -226,31 +226,10 @@ class TestANameHitCannotCrowdOutRealMatches:
             [{"ordinal": i, "text": f"alpha bravo charlie {i}"} for i in range(6)],
         )
 
-        from unittest.mock import patch
-
-        with patch("src.search.unified._knowledge_search", return_value=[]):
-            hits = unified_search(
-                "quarterly-report",
-                corpus_ids=[cid],
-                user_groups=None,
-                granted_domains=None,
-                tables=[],
-                k=10,
-            )
+        hits = unified_search("quarterly-report", scope=collection_scope([cid]), tables=[], k=10)
 
         chunks = [h for h in hits if h.get("type") == "chunk"]
         assert len(chunks) > 2, f"only {len(chunks)} chunks, but nothing else matched"
-
-    def test_offline_search_has_the_same_fallback(self):
-        """Behaviour is pinned in `tests/test_search_local.py` against a real
-        built artifact; this only guards that the offline reader still calls
-        the shared ranker rather than growing its own."""
-        import inspect
-
-        from src.search import local
-
-        src = inspect.getsource(local.local_search)
-        assert "apply_filename_fallback" in src, "the offline reader must share the server's fallback"
 
 
 class TestTheAdviceMatchesTheBehaviour:
@@ -267,31 +246,13 @@ class TestTheAdviceMatchesTheBehaviour:
         ).stdout
         assert out.strip() == "", f"stale caveat still shipped:\n{out}"
 
-    def test_both_mcp_surfaces_describe_the_fallback(self):
-        for path in ("cli/mcp/server.py", "app/api/mcp/foundation_tools.py"):
-            text = (ROOT / path).read_text()
-            assert "file names are a fallback, not an index" in text, path
-            assert 'matched_on: "filename"' in text, path
-
 
 class TestAHumanCanTellWhichKindOfHitItIs:
-    """Devin Review on #1267: the snippet under a name match is the file's
-    opening text, which does not contain the query. MCP agents read
-    `matched_on`; a person reading the collections UI saw a normal-looking
-    quotation instead.
-
-    The UI-labelling half of this (`test_the_collection_page_labels_a_name_match`,
-    asserted against the frozen pre-redesign `library_detail_legacy.html`) was
-    removed when that template was deleted in Wave 0 legacy retirement — the
-    live `library_detail.html` never carried the same inline labelling, so
-    there is no surviving template to point the assertion at. The API-level
-    contract below is unaffected."""
-
     def test_the_api_carries_the_label_to_it(self, e2e_env):
         from src.ingest.retrieval import search
 
         cid = _seed("label-api", "quarterly-report.md", [{"ordinal": 0, "text": "alpha bravo"}])
-        assert search([cid], "quarterly-report")[0]["matched_on"] == "filename"
+        assert search(collection_scope([cid]), "quarterly-report")[0]["matched_on"] == "filename"
 
 
 class TestTheTriggerSurvivesAnOrdinarySentence:
@@ -312,7 +273,7 @@ class TestTheTriggerSurvivesAnOrdinarySentence:
             [{"ordinal": 0, "text": "alpha bravo charlie is in the delta"}],
         )
 
-        res = search([cid], "what is in quarterly-report.md")
+        res = search(collection_scope([cid]), "what is in quarterly-report.md")
 
         assert res, "the question that motivated the whole change found nothing"
         assert res[0]["matched_on"] == "filename"
@@ -326,7 +287,7 @@ class TestTheTriggerSurvivesAnOrdinarySentence:
             [{"ordinal": 0, "text": "the quarterly report explains margin by region"}],
         )
 
-        res = search([cid], "quarterly report margin")
+        res = search(collection_scope([cid]), "quarterly report margin")
 
         assert res and res[0]["matched_on"] == "body"
 
@@ -341,7 +302,7 @@ class TestTheTriggerSurvivesAnOrdinarySentence:
             [{"ordinal": 0, "text": "alpha bravo"}, {"ordinal": 1, "text": "in the report of margins"}],
         )
 
-        res = search([cid], "what is in quarterly-report.md")
+        res = search(collection_scope([cid]), "what is in quarterly-report.md")
 
         assert res
         scores = [r["score"] for r in res]
@@ -380,7 +341,7 @@ class TestTheTriggerSurvivesAnOrdinarySentence:
                 return real_repo.get(file_id)
 
         with patch.object(retrieval_mod, "corpus_files_repo", lambda: _Spy()):
-            res = retrieval_mod.search([cid], "margin region")
+            res = retrieval_mod.search(collection_scope([cid]), "margin region")
 
         assert res, "precondition: this query matches a body"
         assert calls == [], f"the bulk listing ran anyway: {calls}"
@@ -452,7 +413,7 @@ class TestTheNamePassCostsCandidatesNotCollectionSize:
                 return real_repo.filenames_for_ids(file_ids)
 
         with patch.object(retrieval_mod, "corpus_files_repo", lambda: _Spy()):
-            res = retrieval_mod.search([cid], "quarterly report margin", k=5)
+            res = retrieval_mod.search(collection_scope([cid]), "quarterly report margin", k=5)
 
         assert res, "precondition: the query must actually match something"
 
@@ -465,7 +426,7 @@ class TestTheNamePassCostsCandidatesNotCollectionSize:
 
         target = self._seed_large_corpus("np-cost-namewin", 200, "quarterly-report.md", "alpha bravo")
 
-        res = search([target], "what is in quarterly-report.md", k=5)
+        res = search(collection_scope([target]), "what is in quarterly-report.md", k=5)
 
         assert res, "the question that motivated the whole fallback found nothing"
         assert res[0]["filename"] == "quarterly-report.md"
@@ -487,7 +448,7 @@ class TestFillerWordsDoNotDecideWhichFileWins:
         target = _seed("filler-target", "quarterly-report.md", [{"ordinal": 0, "text": "alpha bravo"}])
         decoy = _seed("filler-decoy", "what-is-in-this.md", [{"ordinal": 0, "text": "charlie delta"}])
 
-        res = search([target, decoy], "what is in quarterly-report.md", k=5)
+        res = search(collection_scope([target, decoy]), "what is in quarterly-report.md", k=5)
 
         assert res, "the question found nothing at all"
         assert res[0]["filename"] == "quarterly-report.md", [r["filename"] for r in res]
@@ -497,7 +458,7 @@ class TestFillerWordsDoNotDecideWhichFileWins:
 
         cid = _seed("filler-only", "what-is-this.md", [{"ordinal": 0, "text": "alpha bravo"}])
 
-        assert search([cid], "what is this") == []
+        assert search(collection_scope([cid]), "what is this") == []
 
 
 class TestAPassageThatContainsTheWordsStaysABodyHit:
@@ -517,7 +478,7 @@ class TestAPassageThatContainsTheWordsStaysABodyHit:
             ],
         )
 
-        res = search([cid], "quarterly margin")
+        res = search(collection_scope([cid]), "quarterly margin")
 
         assert res[0]["matched_on"] == "body", res
         assert res[0]["ordinal"] == 1
@@ -535,7 +496,7 @@ class TestAPassageThatContainsTheWordsStaysABodyHit:
             + [{"ordinal": 12, "text": "closing remarks"}],
         )
 
-        res = search([cid], "quarterly report", k=5)
+        res = search(collection_scope([cid]), "quarterly report", k=5)
 
         assert res, "the named file was lost"
         assert res[0]["filename"] == "quarterly-report.md"
@@ -553,7 +514,7 @@ class TestAPassageThatContainsTheWordsStaysABodyHit:
         )
         other = _seed("two-word-other", "notes.md", [{"ordinal": 0, "text": "a report about nothing"}])
 
-        res = search([cid, other], "quarterly report")
+        res = search(collection_scope([cid, other]), "quarterly report")
 
         assert res, "nothing at all came back"
         assert res[0]["filename"] == "quarterly-report.md", [(r["filename"], r["matched_on"]) for r in res]
@@ -563,9 +524,45 @@ class TestEverySurfaceSaysHowTheHitWasFound:
     """Devin Review on #1267: the label existed but three readers ignored it."""
 
     def test_the_cli_marks_a_name_match(self):
-        page = (ROOT / "cli" / "commands" / "search.py").read_text()
-        assert 'r.get("matched_on") == "filename"' in page
-        assert "matched by file name" in page
+        from unittest.mock import patch
+
+        import typer
+
+        from cli.commands.search import search
+        from tests._cli import CliRunner
+
+        search_app = typer.Typer()
+        search_app.command()(search)
+
+        body = {
+            "query": "quarterly-report",
+            "results": [
+                {
+                    "type": "chunk",
+                    "score": 0.9,
+                    "filename": "quarterly-report.md",
+                    "ordinal": 0,
+                    "text": "opening text of the file",
+                    "matched_on": "filename",
+                },
+                {
+                    "type": "chunk",
+                    "score": 0.8,
+                    "filename": "notes.md",
+                    "ordinal": 3,
+                    "text": "the quarterly-report is due",
+                    "matched_on": "body",
+                },
+            ],
+        }
+        with patch("cli.commands.search.api_get_json", return_value=body):
+            result = CliRunner().invoke(search_app, ["quarterly-report"])
+        assert result.exit_code == 0, result.output
+        lines = result.output.splitlines()
+        marked = [line for line in lines if "(matched by file name)" in line]
+        assert len(marked) == 1
+        assert "quarterly-report.md" in marked[0]
+        assert any("notes.md" in line and "(matched by file name)" not in line for line in lines)
 
     def test_the_tool_descriptions_state_the_real_rule(self):
         for path in ("cli/mcp/server.py", "app/api/mcp/foundation_tools.py"):
@@ -583,5 +580,5 @@ class TestEverySurfaceSaysHowTheHitWasFound:
             "quarterly-report.md",
             [{"ordinal": 0, "text": "alpha bravo"}, {"ordinal": 1, "text": "charlie delta"}],
         )
-        res = search([cid], "quarterly report")
+        res = search(collection_scope([cid]), "quarterly report")
         assert res and all(r["confidence"] == "low" for r in res if r["matched_on"] == "filename")

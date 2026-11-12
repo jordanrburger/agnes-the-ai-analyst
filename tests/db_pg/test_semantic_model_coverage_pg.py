@@ -14,29 +14,23 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _COVERAGE = "/api/admin/semantic-model/coverage"
 _TAGS = "/api/admin/semantic-model/coverage/tags"
 
 
+PG_ONLY = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
+
 @pytest.fixture
-def pg_state(pg_engine, tmp_path, monkeypatch):
+def pg_state(pg_engine_at_head, tmp_path, monkeypatch):
     """Postgres app-state backend, migrated to head, repos routed to it."""
     import importlib
 
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -44,7 +38,7 @@ def pg_state(pg_engine, tmp_path, monkeypatch):
     import src.repositories
 
     importlib.reload(src.repositories)
-    return pg_engine
+    return pg_engine_at_head
 
 
 def _connection(conn_id: str, *, source_type: str, name: str, is_default: bool = False) -> str:
@@ -59,6 +53,23 @@ def _connection(conn_id: str, *, source_type: str, name: str, is_default: bool =
         created_by="test",
     )
     return conn_id
+
+
+def _agent(agent_id: str) -> str:
+    from src.repositories import agents_repo
+
+    agents_repo().create(id=agent_id, owner_user_id="owner1", name=agent_id, slug=agent_id)
+    return agent_id
+
+
+def _plugin(marketplace_id: str, name: str) -> str:
+    from src.repositories import marketplace_plugins_repo, marketplace_registry_repo
+
+    marketplace_registry_repo().register(
+        id=marketplace_id, name=marketplace_id, url=f"https://example.test/{marketplace_id}.git"
+    )
+    marketplace_plugins_repo().replace_for_marketplace(marketplace_id, [{"name": name, "version": "1.0"}])
+    return f"{marketplace_id}/{name}"
 
 
 def _table(table_id: str, *, connection_id, source_type: str = "keboola") -> None:
@@ -238,7 +249,7 @@ class TestSemantic:
         assert "semantic source" in semantic["detail"]
 
     def test_a_native_adapter_source_with_an_imported_model_is_ok(self, pg_state):
-        from datetime import datetime, timezone
+        from datetime import UTC, datetime
 
         from src.repositories import semantic_model_repo, semantic_source_repo
         from src.semantic.coverage import compute_cross_domain_coverage
@@ -264,7 +275,7 @@ class TestSemantic:
             source_ref="ss_1",
             status="valid",
             validation_errors=None,
-            validated_at=datetime.now(timezone.utc),
+            validated_at=datetime.now(UTC),
         )
 
         semantic = _domains(compute_cross_domain_coverage(), "conn-sf")["semantic"]
@@ -289,7 +300,7 @@ class TestSemantic:
         assert "semantic source" in semantic["detail"]
 
     def test_a_databricks_connection_with_an_imported_model_is_ok(self, pg_state):
-        from datetime import datetime, timezone
+        from datetime import UTC, datetime
 
         from src.repositories import semantic_model_repo, semantic_source_repo
         from src.semantic.coverage import compute_cross_domain_coverage
@@ -315,7 +326,7 @@ class TestSemantic:
             source_ref="ss_dbx",
             status="valid",
             validation_errors=None,
-            validated_at=datetime.now(timezone.utc),
+            validated_at=datetime.now(UTC),
         )
 
         semantic = _domains(compute_cross_domain_coverage(), "conn-dbx")["semantic"]
@@ -455,6 +466,7 @@ class TestTagBackedDomains:
         from src.semantic.coverage import compute_cross_domain_coverage
 
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _plugin("mkt-1", "revenue-skill")
         resource_source_tags_repo().create(
             resource_type="marketplace_plugin",
             resource_id="mkt-1/revenue-skill",
@@ -474,6 +486,7 @@ class TestTagBackedDomains:
 
         _connection("conn-a", source_type="bigquery", name="A")
         _connection("conn-b", source_type="bigquery", name="B")
+        _agent("ag-1")
         resource_source_tags_repo().create(resource_type="agent", resource_id="ag-1", source_id="conn-a", tagged_by="x")
 
         report = compute_cross_domain_coverage()
@@ -542,6 +555,7 @@ class TestTheSourceFilter:
         assert compute_cross_domain_coverage("conn-nope") == {"sources": []}
 
 
+@PG_ONLY
 class TestTheEndpointOnPostgres:
     def test_coverage_answers_200_with_the_report(self, state_backend, seeded_app_both):
         if state_backend != "pg":
@@ -558,6 +572,7 @@ class TestTheEndpointOnPostgres:
         if state_backend != "pg":
             pytest.skip("PG-only surface")
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _agent("ag-1")
         auth = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
         client = seeded_app_both["client"]
 
@@ -580,6 +595,7 @@ class TestTheEndpointOnPostgres:
         if state_backend != "pg":
             pytest.skip("PG-only surface")
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _agent("ag-1")
         auth = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
         client = seeded_app_both["client"]
         payload = {"resource_type": "agent", "resource_id": "ag-1", "source_id": "conn-a"}
@@ -637,6 +653,7 @@ class TestTheCli:
     feature has no DuckDB table to snapshot.
     """
 
+    @PG_ONLY
     def test_coverage_prints_a_grid_and_names_the_gaps(self, state_backend, cli_client_both):
         if state_backend != "pg":
             pytest.skip("PG-only surface")
@@ -651,8 +668,9 @@ class TestTheCli:
         # … and, beneath it, what to do about each gap. A grid alone is a
         # scoreboard, and this report is not one.
         assert "metrics:" in result.output
-        assert "/admin/studio/semantic-layer" in result.output
+        assert "/semantic-layer/new" in result.output
 
+    @PG_ONLY
     def test_json_emits_the_endpoint_payload(self, state_backend, cli_client_both):
         if state_backend != "pg":
             pytest.skip("PG-only surface")
@@ -665,6 +683,7 @@ class TestTheCli:
         payload = json.loads(result.output)
         assert [s["source_id"] for s in payload["sources"]] == ["conn-a"]
 
+    @PG_ONLY
     def test_source_narrows_the_grid(self, state_backend, cli_client_both):
         if state_backend != "pg":
             pytest.skip("PG-only surface")
@@ -676,6 +695,7 @@ class TestTheCli:
         assert "Lakehouse" in result.output
         assert "Warehouse" not in result.output
 
+    @PG_ONLY
     def test_show_is_the_explicit_form_of_the_bare_command(self, state_backend, cli_client_both):
         if state_backend != "pg":
             pytest.skip("PG-only surface")
@@ -686,12 +706,14 @@ class TestTheCli:
         assert bare.exit_code == explicit.exit_code == 0
         assert bare.output == explicit.output
 
+    @PG_ONLY
     def test_tag_then_untag_round_trips(self, state_backend, cli_client_both):
         if state_backend != "pg":
             pytest.skip("PG-only surface")
         import json
 
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _agent("ag-1")
 
         tagged = cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"])
         assert tagged.exit_code == 0, tagged.output
@@ -708,6 +730,7 @@ class TestTheCli:
         report = json.loads(cli_client_both["invoke"](["admin", "semantic", "coverage", "--json"]).output)
         assert report["sources"][0]["domains"]["agent"]["status"] == "missing"
 
+    @PG_ONLY
     def test_an_untaggable_type_is_refused_before_the_call(self, state_backend, cli_client_both):
         if state_backend != "pg":
             pytest.skip("PG-only surface")
@@ -717,20 +740,24 @@ class TestTheCli:
         assert result.exit_code == 1
         assert "marketplace_plugin" in result.output
 
+    @PG_ONLY
     def test_a_duplicate_tag_hints_the_next_step(self, state_backend, cli_client_both):
         """Command-UX standard: a refusal names what to do next."""
         if state_backend != "pg":
             pytest.skip("PG-only surface")
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _agent("ag-1")
 
         assert (
-            cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"]).exit_code == 0
+            cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"]).exit_code
+            == 0
         )
         again = cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"])
         assert again.exit_code == 1
         assert "Already tagged" in again.output
         assert "coverage --json" in again.output
 
+    @PG_ONLY
     def test_untagging_an_unknown_id_hints_the_next_step(self, state_backend, cli_client_both):
         if state_backend != "pg":
             pytest.skip("PG-only surface")
@@ -738,6 +765,7 @@ class TestTheCli:
         assert result.exit_code == 1
         assert "coverage --json" in result.output
 
+    @pytest.mark.parametrize("state_backend", ["duckdb"], ids=["duck"], indirect=True)
     def test_a_duckdb_instance_is_told_it_needs_postgres(self, state_backend, cli_client_both):
         """The other direction of the same fixture: the CLI must translate the
         typed 501 into the migration instruction, not a bare status code."""

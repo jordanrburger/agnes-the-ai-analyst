@@ -11,7 +11,7 @@
 #
 # (the conftest fixture does exactly this when AGNES_E2E_PG=1). Adds:
 #
-# - `postgres` + a one-shot `migrate` (alembic upgrade head) the app waits on
+# - `postgres` + a one-shot `migrate` the app waits on
 #   — same shape as the root docker-compose.postgres.yml. Every table the
 #   autonomous-agent features need (agent_credentials, agent_tool_approvals,
 #   agent_triggers, …) is Postgres-only under the A3 ratchet, so the default
@@ -54,7 +54,7 @@ services:
     build:
       context: ../..
       dockerfile: tests/e2e/Dockerfile.e2e
-    command: ["/opt/venv/bin/alembic", "upgrade", "head"]
+    command: ["/opt/venv/bin/python", "-m", "app.db_migrate"]
     working_dir: /app
     environment:
       DATABASE_URL: "postgresql+psycopg://agnes:e2e-postgres-password@postgres:5432/agnes"

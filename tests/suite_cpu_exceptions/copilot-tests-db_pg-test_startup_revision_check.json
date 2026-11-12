@@ -1,0 +1,4 @@
+{
+  "file": "tests/db_pg/test_startup_revision_check.py",
+  "exception": "non_obvious_logic"
+}

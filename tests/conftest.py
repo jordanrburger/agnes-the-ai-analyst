@@ -9,7 +9,9 @@ import re as _re
 import shutil as _shutil
 import sys
 import time as _time
+import uuid
 import weakref
+from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -21,6 +23,9 @@ import pytest
 # before any module-level code in app.auth.jwt caches the secret.
 os.environ.setdefault("TESTING", "1")
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
+for _blas_env_var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_blas_env_var, "1")
+del _blas_env_var
 
 # Ensure DATA_DIR-derived directories exist for modules that read DATA_DIR
 # at import time (e.g. services/telegram_bot/config.py builds NOTIFICATIONS_DIR
@@ -28,14 +33,6 @@ os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!
 # but the directory still has to exist for the JSON state files.
 import tempfile as _tf
 
-# Per-xdist-worker isolation: the on-disk system.duckdb takes an exclusive
-# file lock, so two workers sharing one DATA_DIR race on every
-# get_system_db() open (sporadic "Could not set lock" failures whose
-# incidence depends on test scheduling). The xdist controller imports this
-# conftest first and its DATA_DIR is INHERITED by worker processes, so the
-# worker suffix must be applied even when DATA_DIR is already set — but only
-# when it points at our shared default, never at an operator-provided path.
-#
 # Per-CHECKOUT isolation on top of that: the worker suffix alone is not
 # enough once a second git worktree runs its own suite concurrently, because
 # `gw0` in worktree A and `gw0` in worktree B resolve to the SAME
@@ -50,10 +47,15 @@ _default_data_dir = os.path.join(_tf.gettempdir(), f".agnes-test-data-{_checkout
 _xdist_worker = os.environ.get("PYTEST_XDIST_WORKER", "")
 if "DATA_DIR" not in os.environ:
     os.environ["DATA_DIR"] = _default_data_dir
-if _xdist_worker and os.path.normpath(os.environ["DATA_DIR"]) == _default_data_dir:
-    os.environ["DATA_DIR"] = os.path.join(_default_data_dir, _xdist_worker)
+for _isolated_var in ("DATA_DIR", "STATE_DIR") if _xdist_worker else ():
+    _isolated_marker = f"AGNES_TEST_WORKER_{_isolated_var}"
+    if os.environ.get(_isolated_var) and os.environ.get(_isolated_marker) != os.environ[_isolated_var]:
+        os.environ[_isolated_var] = os.path.join(os.path.normpath(os.environ[_isolated_var]), _xdist_worker)
+        os.environ[_isolated_marker] = os.environ[_isolated_var]
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "notifications"), exist_ok=True)
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "state"), exist_ok=True)
+os.environ["UV_TOOL_DIR"] = os.path.join(os.environ["DATA_DIR"], "uv-tools")
+os.environ["UV_TOOL_BIN_DIR"] = os.path.join(os.environ["DATA_DIR"], "uv-tools-bin")
 
 # ---------------------------------------------------------------------------
 # Local worker cap
@@ -375,9 +377,10 @@ def _sweep_leaked_scratch(session) -> None:
     tmp_root = Path(_tf.gettempdir())
     reaped: list[Path] = []
     try:
-        from tests.db_pg.pgserver_reaper import reap_orphaned_pgserver_dirs
+        from tests.db_pg.pgserver_reaper import pgdata_roots, reap_orphaned_pgserver_dirs
 
-        reaped.extend(reap_orphaned_pgserver_dirs(tmp_root))
+        for pg_root in pgdata_roots():
+            reaped.extend(reap_orphaned_pgserver_dirs(pg_root))
     except Exception:
         pass  # psutil missing, permissions, racing session — never break a run
     try:
@@ -577,7 +580,7 @@ def _guard_real_shell_config():
 # Harmless while the saved token was sent wherever AGNES_SERVER pointed; since
 # `get_token()` withholds a token saved for another server, a leaked
 # AGNES_SERVER signs every later CLI test out.
-_CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER")
+_CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER", "AGNES_NO_UPDATE_CHECK")
 
 
 @pytest.fixture(autouse=True)
@@ -591,6 +594,12 @@ def _restore_cli_process_env():
             os.environ[name] = value
 
 
+@pytest.fixture(autouse=True)
+def _isolated_user_private_list(monkeypatch, tmp_path_factory):
+    target = tmp_path_factory.getbasetemp() / "user-private-lists" / uuid.uuid4().hex / "agnes-sessions-private.txt"
+    monkeypatch.setattr("cli.lib.private_list.user_private_list_path", lambda: target)
+
+
 _PROCESS_SILENCED_LOGGERS = ("openai", "httpx", "httpcore")
 
 
@@ -601,6 +610,13 @@ def _restore_silenced_logger_levels():
     yield
     for logger, level in zip(loggers, before, strict=True):
         logger.setLevel(level)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item):
+    dashboard = sys.modules.get("app.services.admin_dashboard")
+    if dashboard is not None and dashboard._setup_rail_refreshing.acquire(timeout=30):
+        dashboard._setup_rail_refreshing.release()
 
 
 @pytest.fixture(autouse=True)
@@ -718,6 +734,9 @@ def _reset_module_caches():
         _vc._table_rows_cache.clear()
     except (ImportError, AttributeError):
         pass
+    from src import table_retirement
+
+    table_retirement.invalidate()
     # Schema TTL cache — keyed on table_id (plus the policy identity for a
     # policied table) with a 1h TTL, so two suites registering the SAME id
     # with different columns hand each other the wrong schema. Surfaced when
@@ -736,17 +755,6 @@ def _reset_module_caches():
         _cw.WARMUP_STATE = None
     except (ImportError, AttributeError):
         pass
-    # DuckDB parse-oracle health latch. Sticky by design: once a process
-    # decides the engine answers wrongly, it never re-probes. A leaked False
-    # would fail SILENTLY GREEN — the SQL name guards fall back to the text
-    # scan, which is conservative enough that every deny test still passes
-    # while none of them exercises the oracle those tests exist to cover.
-    try:
-        import app.api.query as _q_mod
-
-        _q_mod._ORACLE_HEALTHY = None
-    except (ImportError, AttributeError):
-        pass
     # Audit request-context contextvars (F0 — audit-full-coverage plan,
     # Task 1): tests/test_audit_context_autofill.py's own tests (and any
     # later test file exercising set_request_meta / set_client_kind /
@@ -761,6 +769,15 @@ def _reset_module_caches():
 
         _reset_audit_context()
     except ImportError:
+        pass
+    try:
+        from app.coordination import factory as _coordination_factory
+        from app.services import activity_summary as _act
+
+        if _coordination_factory._instance is not None:
+            for _days in _act.PERIOD_DAYS_CHOICES:
+                _coordination_factory._instance.kv_delete(_act._leaderboard_rows_key(_days))
+    except (ImportError, AttributeError):
         pass
     yield
     try:
@@ -852,23 +869,36 @@ def close_tmp_handles(basetemp: str) -> None:
             with _contextlib.suppress(Exception):
                 handler.close()
 
-    _db = sys.modules.get("src.db")
-    if _db is not None and any(
-        handle_outlives_tmp(p, basetemp)
-        for p in (_db._system_db_path, _db._operational_db_path, _db._analytics_db_path)
-    ):
-        _db.close_singleton_connections()
-        _db._system_db_path = None
-        _db._operational_db_path = None
-        _db._analytics_db_path = None
+    _dash = sys.modules.get("app.services.admin_dashboard")
+    if _dash is not None:
+        from app.api.health_probes import drain_budget_s
 
-    _dl = sys.modules.get("src.ducklake_session")
-    if _dl is not None and any(
-        element and str(element).startswith(prefix)
-        for key in (_dl._read_key, _dl._write_key, _dl._shared_file_key)
-        for element in (key or ())
-    ):
-        _dl.close_ducklake_sessions()
+        refresh_bar = _dash.setup_rail_refresh_barred(drain_budget_s())
+    else:
+        refresh_bar = _contextlib.nullcontext(True)
+    with refresh_bar as refresh_barred:
+        if not refresh_barred:
+            raise RuntimeError(
+                "a background setup-rail refresh is still reading the DuckDB singletons; "
+                "refusing to close them under it"
+            )
+        _db = sys.modules.get("src.db")
+        if _db is not None and any(
+            handle_outlives_tmp(p, basetemp)
+            for p in (_db._system_db_path, _db._operational_db_path, _db._analytics_db_path)
+        ):
+            _db.close_singleton_connections()
+            _db._system_db_path = None
+            _db._operational_db_path = None
+            _db._analytics_db_path = None
+
+        _dl = sys.modules.get("src.ducklake_session")
+        if _dl is not None and any(
+            element and str(element).startswith(prefix)
+            for key in (_dl._read_key, _dl._write_key, _dl._shared_file_key)
+            for element in (key or ())
+        ):
+            _dl.close_ducklake_sessions()
 
 
 @pytest.fixture(autouse=True)
@@ -978,25 +1008,6 @@ def create_mock_extract(extracts_dir: Path, source_name: str, tables: list[dict]
 
     conn.close()
     return db_path
-
-
-def write_test_parquet(path: str, data: list[dict]):
-    """Create a parquet file from list of dicts.
-
-    NB: every value is written as a string. This deliberately does NOT match
-    ``create_mock_extract`` above, which preserves Python scalar types so a
-    fixture can produce a non-VARCHAR column. Fixtures that care about column
-    type — anything exercising type-aware behaviour such as policy redaction —
-    want that helper, not this one.
-    """
-    conn = duckdb.connect()
-    selects = []
-    for row in data:
-        vals = ", ".join(f"'{v}' AS {k}" for k, v in row.items())
-        selects.append(f"SELECT {vals}")
-    union_sql = " UNION ALL ".join(selects)
-    conn.execute(f"COPY ({union_sql}) TO '{path}' (FORMAT PARQUET)")
-    conn.close()
 
 
 @pytest.fixture(scope="session")
@@ -1190,11 +1201,9 @@ def duckdb_backend_pinned(monkeypatch, tmp_path, shared_app):
     A test that asserts a DuckDB-only outcome — most commonly the typed
     ``501 requires_postgres_backend`` fail-clean shape on a PG-only
     repository — normally gets that for free, since the DEFAULT (no env,
-    no overlay) resolution is DuckDB. But two things a ``tests/db_pg/``
-    fixture leaves behind do NOT reset on their own within one worker
-    process: a stale ``instance.yaml`` overlay at the frozen ``src.
-    db_state_machine._OVERLAY_PATH``, and the effects of ``importlib.
-    reload(src.repositories)``. Request this fixture (rather than relying on
+    no overlay) resolution is DuckDB. But the effects of ``importlib.
+    reload(src.repositories)`` a ``tests/db_pg/`` fixture leaves behind do
+    NOT reset on their own within one worker process. Request this fixture (rather than relying on
     ambient env) whenever a test's correctness depends on resolving DuckDB.
 
     Depends on ``shared_app`` (not ``seeded_app``) so it composes with
@@ -1283,6 +1292,18 @@ def admin_user(seeded_app):
 
 
 @pytest.fixture
+def super_admin_on(monkeypatch):
+    import app.auth.super_admin as super_admin_module
+
+    def enable(emails: Sequence[str]) -> None:
+        settings = {"super_admin_enabled": True, "super_admins": list(emails)}
+        monkeypatch.setattr(super_admin_module, "access_settings", lambda: settings)
+        monkeypatch.setattr(super_admin_module, "use_pg", lambda: True)
+
+    return enable
+
+
+@pytest.fixture
 def bq_access():
     """Build a BqAccess with pluggable factories and override the FastAPI Depends.
 
@@ -1333,8 +1354,8 @@ from tests.fixtures.analyst_bootstrap import (  # noqa: E402,F401
     test_pat,
     test_pat_no_grants,
     web_session,
-    zero_grants_workspace,
 )
+from tests.fixtures.chat_response_guard import chat_responses_keep_every_field  # noqa: F401
 
 
 @pytest.fixture
@@ -1429,12 +1450,18 @@ def grant_table_via_package(
     just asserted "table visible after grant" stays correct without
     needing an explicit subscribe step.
     """
+    from src.repositories import (
+        data_packages_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
     from src.repositories.data_packages import DataPackagesRepository
     from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.user_groups import UserGroupsRepository
 
-    groups = UserGroupsRepository(conn)
+    groups = user_groups_repo() if conn is None else UserGroupsRepository(conn)
     grp = groups.get_by_name(group_name)
     if not grp:
         grp = groups.create(
@@ -1442,7 +1469,7 @@ def grant_table_via_package(
             description="test",
             created_by="test",
         )
-    members = UserGroupMembersRepository(conn)
+    members = user_group_members_repo() if conn is None else UserGroupMembersRepository(conn)
     if not members.has_membership(user_id, grp["id"]):
         members.add_member(
             user_id,
@@ -1451,7 +1478,7 @@ def grant_table_via_package(
             added_by="test",
         )
 
-    pkgs = DataPackagesRepository(conn)
+    pkgs = data_packages_repo() if conn is None else DataPackagesRepository(conn)
     pkg_slug = f"_test-pkg-{table_id.lower()}"[:63]
     existing = pkgs.get_by_slug(pkg_slug) if hasattr(pkgs, "get_by_slug") else None
     if existing:
@@ -1467,7 +1494,7 @@ def grant_table_via_package(
         )
     pkgs.add_table(pkg_id, table_id, added_by="test")
 
-    grants = ResourceGrantsRepository(conn)
+    grants = resource_grants_repo() if conn is None else ResourceGrantsRepository(conn)
     if not grants.has_grant([grp["id"]], "data_package", pkg_id):
         grants.create(
             group_id=grp["id"],
@@ -1556,3 +1583,18 @@ def pytest_runtest_makereport(item, call):
     outcome = yield
     rep = outcome.get_result()
     setattr(item, f"rep_{rep.when}", rep)
+
+
+@pytest.fixture
+def isolated_data_app_debounce(monkeypatch):
+    import threading
+
+    from src.data_apps import tables_service
+
+    for name in ("_last_rebuild_at", "_pending_rebuild", "_rebuild_failures", "_appended_tables"):
+        monkeypatch.setattr(tables_service, name, {})
+    yield
+    for thread in threading.enumerate():
+        if isinstance(thread, threading.Timer) and thread.function is tables_service._run_deferred_rebuild:
+            thread.cancel()
+            thread.join(timeout=5)

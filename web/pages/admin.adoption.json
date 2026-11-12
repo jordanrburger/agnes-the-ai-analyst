@@ -1,0 +1,13 @@
+{
+  "path": "/admin/adoption",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Adoption",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
+}

@@ -1,0 +1,25 @@
+id: inbound-freight-in-cogs
+statement: Inbound freight is part of cost of goods sold.
+audience: finance
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: multi-finance-ravi
+  user: ravi@outfitters.example
+  at: '2026-03-25T16:15:00Z'
+  kind: user_taught
+questions:
+- asker: lena@outfitters.example
+  asked_at: '2026-04-05'
+  question: Is inbound freight included in COGS?
+  expect:
+    must_contain:
+    - 'yes'
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: inbound-freight-in-cogs

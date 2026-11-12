@@ -99,9 +99,16 @@ def test_docs_only_change_under_root_docs_dir_skips_build(repo: Path) -> None:
     assert "paths-ignore" in reason
 
 
-def test_root_level_markdown_change_skips_build(repo: Path) -> None:
+@pytest.mark.parametrize(
+    ("path", "content"),
+    [
+        pytest.param("README.md", "# Readme\n", id="README.md"),
+        pytest.param("LICENSE", "MIT\n", id="LICENSE"),
+    ],
+)
+def test_root_level_ignored_file_skips_build(repo: Path, path: str, content: str) -> None:
     before = _commit(repo, {"app/main.py": "print('hi')\n"}, "init")
-    head = _commit(repo, {"README.md": "# Readme\n"}, "readme update")
+    head = _commit(repo, {path: content}, f"{path} update")
     build, _reason = decide(repo, before, head)
     assert build is False
 
@@ -117,13 +124,6 @@ def test_nested_markdown_outside_docs_dir_still_builds(repo: Path) -> None:
     build, reason = decide(repo, before, head)
     assert build is True
     assert "non-ignored path changed" in reason
-
-
-def test_license_only_change_skips_build(repo: Path) -> None:
-    before = _commit(repo, {"app/main.py": "print('hi')\n"}, "init")
-    head = _commit(repo, {"LICENSE": "MIT\n"}, "license update")
-    build, _reason = decide(repo, before, head)
-    assert build is False
 
 
 def test_rename_into_docs_dir_still_builds(repo: Path) -> None:

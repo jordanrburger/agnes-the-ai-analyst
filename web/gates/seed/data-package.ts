@@ -11,7 +11,7 @@ const SLUG = 'gates-detail-package'
  *  `name ILIKE %...%` only, and this seed's slug (hyphenated) is not a substring of its
  *  human-readable name — searching by slug would never find the row this seed itself created,
  *  and every re-run would hit `409 slug_exists` trying to create it again. */
-export async function seed(page: Page): Promise<{ path: string }> {
+export async function ensurePackage(page: Page): Promise<{ id: string; slug: string }> {
   const list = await page.request.get('/api/admin/data-packages?limit=5000')
   if (!list.ok()) throw new Error(`list packages: ${list.status()}`)
   let id = ((await list.json()) as { id: string; slug: string }[]).find((p) => p.slug === SLUG)?.id
@@ -28,6 +28,11 @@ export async function seed(page: Page): Promise<{ path: string }> {
     id = ((await made.json()) as { id: string }).id
   }
   await shareWithEveryone(page, id)
+  return { id, slug: SLUG }
+}
+
+export async function seed(page: Page): Promise<{ path: string }> {
+  const { id } = await ensurePackage(page)
   return { path: `/admin/data-packages/${id}` }
 }
 

@@ -76,3 +76,23 @@ def test_access_notice_amounts_render_in_usd():
     assert "SECRET" not in raw_expiry and "an unknown time" in raw_expiry
     _, unknown_adapter = render("access.expired", {"access_id": "acc-2", "adapter": "nope"})
     assert "acc-2" in unknown_adapter and "nope" in unknown_adapter
+
+
+def test_balance_shortfall_notice_states_the_gap_and_the_figures_without_claiming_theft():
+    title, message = render(
+        "wallet.balance_shortfall",
+        {
+            "shortfall_atomic": 12_500_000,
+            "ledger_atomic": 122_500_000,
+            "signed_atomic": 1_500_000,
+            "chain_balance_atomic": 108_500_000,
+            "block_number": 77,
+        },
+    )
+    assert title == "Balance Shortfall"
+    assert message.startswith("12.5 USDC below the amount Agnes can account for.")
+    assert "Ledger 122.5 USDC" in message
+    assert "signed Wallet Purchases 1.5 USDC" in message
+    assert "observed chain balance 108.5 USDC at block 77" in message
+    assert "lower bound" in message
+    assert "theft" not in message.lower() and "stolen" not in message.lower()

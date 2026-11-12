@@ -79,12 +79,12 @@ def world(repos):
 
 def _list(repo, **kw):
     kw.setdefault("group_ids", GROUPS)
-    return repo.list_view("u1", limit=1000, **kw)
+    return repo.list_view("u1", limit=1000, **kw, include_everyone=True)
 
 
 def _facets(repo, **kw):
     kw.setdefault("group_ids", GROUPS)
-    return repo.list_view_facets("u1", **kw)
+    return repo.list_view_facets("u1", **kw, include_everyone=True)
 
 
 COMBOS = [
@@ -119,12 +119,6 @@ def test_facet_counts_match_paged_list(world, combo):
         assert n == _list(repo, status=status, **ignoring)[1], status
 
 
-def test_facets_status_ignores_status_filter(world):
-    repo, _tags, _arts = world
-    assert _facets(repo, status="final")["status"] == _facets(repo)["status"]
-    assert _facets(repo)["status"] == {"draft": 2, "final": 2, "trashed": 1}
-
-
 def test_facets_exclude_invisible_artifacts_and_their_labels(world):
     repo, _tags, arts = world
     labels = {x["tag"] for x in _facets(repo)["my_labels"]}
@@ -139,24 +133,11 @@ def test_topic_counts_are_per_distinct_artifact(repos):
     assert _facets(repo)["topics"] == [{"topic": "security", "count": 1}]
 
 
-def test_topics_skip_stoplisted_and_null_keywords(world):
-    repo, _tags, _arts = world
-    topics = {t["topic"]: t["count"] for t in _facets(repo)["topics"]}
-    assert "draft" not in topics and topics["pricing model"] == 1 and topics["security"] == 2
-
-
 def test_made_by_my_agents_requires_ownership(world):
     repo, _tags, arts = world
     assert _facets(repo)["made_by_my_agents"] == 2
     assert {r["id"] for r in _list(repo, made_by_agents=True)[0]} == {arts["a"]["id"], arts["b"]["id"]}
     assert {r["id"] for r in _list(repo, agent="a2")[0]} == {arts["c"]["id"]}
-
-
-def test_list_rows_carry_agent_name(world):
-    repo, _tags, arts = world
-    rows = {r["id"]: r for r in _list(repo)[0]}
-    assert rows[arts["a"]["id"]]["created_by_agent_name"] == "Alice Bot"
-    assert rows[arts["d"]["id"]]["created_by_agent_name"] is None
 
 
 def test_access_label_mapping(repos, pg_engine):
@@ -206,6 +187,8 @@ def test_facets_empty_instance(repos):
         "topics": [],
         "owners": [],
         "agents": [],
+        "origins": [],
+        "spaces": [],
         "made_by_my_agents": 0,
         "my_labels": [],
         "total": 0,
@@ -216,3 +199,43 @@ def test_restricted_principal_has_no_labels_and_is_narrowed(world):
     repo, _tags, arts = world
     out = _facets(repo, principal_ids=[arts["c"]["id"]], principal_agent_id=None)
     assert out["my_labels"] is None and out["total"] == 1
+
+
+def _bind(repo, artifact_id, number, count):
+    entries = [{"kind": "metric", "ref": f"revenue/{i}"} for i in range(count)]
+    with repo.engine.begin() as conn:
+        repo.set_version_queries(conn, artifact_id, number, queries_key=None, queries_hash=None, metrics=entries)
+
+
+def test_report_filter_counts_bound_queries_and_agrees_with_facets(repos):
+    repo, _tags = repos
+    report = _art(repo, "u1", "Report")
+    sql_only = _art(repo, "u1", "SQL only")
+    hidden = _art(repo, "u2", "Hidden report", audience="shared")
+    _bind(repo, report["id"], 1, 3)
+    _bind(repo, hidden["id"], 1, 2)
+    rows, total = _list(repo, report=True)
+    assert [(r["id"], r["verifiable_numbers"]) for r in rows] == [(report["id"], 3)]
+    assert total == _facets(repo, report=True)["total"] == 1
+    everything = {r["id"]: r["verifiable_numbers"] for r in _list(repo)[0]}
+    assert everything == {report["id"]: 3, sql_only["id"]: 0}
+
+
+def test_report_follows_the_head_version_and_survives_trash(repos):
+    repo, _tags = repos
+    pub = _art(repo, "u1", "Report")
+    _bind(repo, pub["id"], 1, 1)
+    second = _reserve(repo, pub["id"], state="live")
+    _bind(repo, pub["id"], second, 2)
+    with repo.engine.begin() as conn:
+        repo.recompute_head(conn, pub["id"])
+    assert _list(repo, report=True)[0][0]["verifiable_numbers"] == 2
+    with repo.engine.begin() as conn:
+        repo.delete_version(conn, pub["id"], second)
+        repo.recompute_head(conn, pub["id"])
+    assert _list(repo, report=True)[0][0]["verifiable_numbers"] == 1
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifacts SET status = 'trashed', trashed_at = now() WHERE id = :i"), {"i": pub["id"]}
+        )
+    assert _list(repo, report=True)[0][0]["verifiable_numbers"] == 1

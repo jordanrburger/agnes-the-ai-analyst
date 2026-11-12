@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Iterator, Optional
+from urllib.parse import quote
 
 
 # In-process override for `get_token()`. Used by `agnes init --token X` and
@@ -51,9 +52,20 @@ def _config_dir() -> Path:
     return profile_config_dir(active_profile(), create=True)
 
 
+DEFAULT_SERVER_URL = "http://localhost:8000"
+
+
 def get_server_url() -> str:
     config = load_config()
-    return os.environ.get("AGNES_SERVER", config.get("server", "http://localhost:8000"))
+    return os.environ.get("AGNES_SERVER", config.get("server", DEFAULT_SERVER_URL))
+
+
+def conversation_link(url: object, session_id: object) -> str | None:
+    if not isinstance(url, str) or not url.startswith("/"):
+        url = f"/chat?session={quote(str(session_id), safe='')}" if session_id else None
+    if url is None:
+        return None
+    return get_server_url().rstrip("/") + url
 
 
 def resolve_server_url(explicit: Optional[str] = None) -> Optional[str]:
@@ -202,6 +214,15 @@ def _read_token_file() -> Optional[dict]:
     return data if isinstance(data, dict) else None
 
 
+def _saved_server() -> str | None:
+    import yaml
+
+    try:
+        return (load_config() or {}).get("server")
+    except yaml.YAMLError:
+        return None
+
+
 def save_token(token: str, email: str, role: Optional[str] = None, server: Optional[str] = None):
     """Persist token + email + the server it was issued for to ~/.config/agnes/token.json.
 
@@ -229,9 +250,10 @@ def save_token(token: str, email: str, role: Optional[str] = None, server: Optio
     record = {"access_token": token, "email": email}
     if server:
         record["server"] = server
+        _saved_server()
     _write_token_file(record)
     if server:
-        saved = (load_config() or {}).get("server")
+        saved = _saved_server()
         if not saved or not _same_server(str(saved), server):
             save_config({"server": server})
 

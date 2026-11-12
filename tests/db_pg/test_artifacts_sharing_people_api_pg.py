@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 
 import pytest
 import sqlalchemy as sa
 
+from tests._page_refusal import refused_with
 from tests.artifacts.fakes import FakeObjectStore
+
+pytestmark = pytest.mark.pg_only
 
 
 def _auth(token: str) -> dict:
@@ -80,7 +82,9 @@ def test_put_users_end_state(env):
     c, tok = env["c"], env["tok"]
     r = c.put(_url(env), json={"users": [{"email": "BOB@test.com", "level": "Editor"}]}, headers=tok)
     assert r.status_code == 200, r.text
-    assert r.json()["users"] == [{"user_id": "bob1", "email": "bob@test.com", "name": "Bob", "level": "manage"}]
+    assert r.json()["users"] == [
+        {"user_id": "bob1", "email": "bob@test.com", "name": "Bob", "level": "manage", "ends_at": None, "ended": False}
+    ]
     assert _user_levels(env["pub"]["id"]) == {"bob1": "manage"}
 
     got = c.get(_url(env), headers=tok).json()
@@ -92,6 +96,24 @@ def test_put_users_end_state(env):
     cleared = c.put(_url(env), json={"users": []}, headers=tok)
     assert cleared.status_code == 200, cleared.text
     assert cleared.json()["users"] == []
+    assert _user_levels(env["pub"]["id"]) == {}
+
+
+def test_put_with_a_stale_share_generation_writes_nothing(env):
+    c, tok = env["c"], env["tok"]
+    seen = c.get(_url(env), headers=tok).json()["share_generation"]
+    assert (
+        c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok).status_code == 200
+    )
+
+    stale = c.put(_url(env), json={"users": [], "expected_share_generation": seen}, headers=tok)
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"] == "share_changed_since"
+    assert _user_levels(env["pub"]["id"]) == {"bob1": "read"}
+
+    current = c.get(_url(env), headers=tok).json()["share_generation"]
+    fresh = c.put(_url(env), json={"users": [], "expected_share_generation": current}, headers=tok)
+    assert fresh.status_code == 200, fresh.text
     assert _user_levels(env["pub"]["id"]) == {}
 
 
@@ -411,11 +433,22 @@ def test_transfer_and_share_serialise(env):
             f"/api/admin/artifacts/{pid}/transfer-ownership", json={"new_owner_user_id": "bob1"}, headers=env["admin"]
         )
 
+    from src.repositories import artifacts_repo
+    from tests._wait import wait_until
+
+    def queued() -> int:
+        with artifacts_repo()._engine.connect() as probe:
+            return probe.execute(
+                sa.text(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+                    "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+                )
+            ).scalar()
+
     t = threading.Thread(target=transfer)
     t.start()
-    time.sleep(0.8)
+    wait_until(lambda: queued() == 1, timeout=10)
     assert t.is_alive(), "transfer did not wait for the reach lock"
-    from src.repositories import artifacts_repo
 
     assert artifacts_repo().get(pid)["owner_user_id"] == "analyst1"
     release.set()
@@ -459,15 +492,12 @@ def test_direct_only_visibility_is_shared(env):
 
 
 def test_detail_shared_with_lists_people(env):
-    """The detail page's reach card names a direct grantee as a person
-    ("shared directly") — the ``people`` the router now resolves and passes
-    into ``reach_summary_for`` alongside `shared_with`'s groups."""
     c, tok = env["c"], env["tok"]
     pid = env["pub"]["id"]
     r = c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok)
     assert r.status_code == 200, r.text
 
-    detail = c.get(f"/artifacts/{pid}", headers=tok)
+    detail = c.get(f"/api/artifacts/{pid}/page-context", headers=tok)
     assert detail.status_code == 200, detail.text
     assert "Only Bob" in detail.text
 
@@ -487,7 +517,7 @@ def test_a_reader_is_told_how_many_people_not_who(env):
     assert r.status_code == 200, r.text
 
     bob = _auth(create_access_token("bob1", "bob@test.com"))
-    reader = c.get(f"/artifacts/{pid}", headers=bob)
+    reader = c.get(f"/api/artifacts/{pid}/page-context", headers=bob)
     assert reader.status_code == 200, reader.text
     assert "Only 2 people shared directly" in reader.text
     assert "Cara Secret" not in reader.text and "cara@test.com" not in reader.text
@@ -495,7 +525,7 @@ def test_a_reader_is_told_how_many_people_not_who(env):
     assert c.get(_url(env), headers=bob).status_code in (403, 404)
 
     for manager in (tok, env["admin"]):
-        page = c.get(f"/artifacts/{pid}", headers=manager).text
+        page = c.get(f"/api/artifacts/{pid}/page-context", headers=manager).text
         assert "Only Bob and Cara Secret" in page
 
 
@@ -724,9 +754,9 @@ def test_role_only_group_visibility_is_shared(env):
     assert got.status_code == 200, got.text
     assert got.json()["visibility"] == "shared"
 
-    text = c.get("/artifacts?view=mine", headers=tok).text
-    row = text.split(f'data-artifact-id="{pid}"', 1)[1].split("</tr>", 1)[0]
-    assert "detail-vis--private" not in row
+    listed = c.get("/api/artifacts", params={"view": "mine"}, headers=tok).json()["data"]
+    (row,) = [r for r in listed if r["id"] == pid]
+    assert row["access_label"] != "only_owner"
 
 
 def test_a_regrant_after_revoke_on_the_same_day_is_a_new_unread_inbox_item(env):
@@ -737,11 +767,29 @@ def test_a_regrant_after_revoke_on_the_same_day_is_a_new_unread_inbox_item(env):
     def shares():
         return [i for i in notifications_inbox_repo().list_for_user("bob1") if i["kind"] == "artifact_share"]
 
-    assert c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok).status_code == 200
+    assert (
+        c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok).status_code == 200
+    )
     [first] = shares()
     assert notifications_inbox_repo().mark_read("bob1", first["id"]) is True
     assert c.put(_url(env), json={"users": []}, headers=tok).status_code == 200
-    assert c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok).status_code == 200
+    assert (
+        c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok).status_code == 200
+    )
     items = shares()
     assert len(items) == 2
     assert [i["read_at"] is None for i in items] == [True, False]
+
+
+def test_the_spa_shell_hides_an_artifact_the_caller_cannot_read(env):
+    from app.auth.jwt import create_access_token
+
+    c, tok = env["c"], env["tok"]
+    pid = env["pub"]["id"]
+    bob = {**_auth(create_access_token("bob1", "bob@test.com")), "Accept": "text/html"}
+    assert refused_with(c, f"/artifacts/{pid}", headers=bob) == 404
+    owner = c.get(f"/artifacts/{pid}", headers=tok)
+    assert owner.status_code == 200 and 'id="agnes-spa"' in owner.text
+    r = c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok)
+    assert r.status_code == 200, r.text
+    assert refused_with(c, f"/artifacts/{pid}", headers=bob) is None

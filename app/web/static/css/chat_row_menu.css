@@ -33,10 +33,10 @@
   z-index: 2400;
   min-width: 208px;
   padding: 6px;
-  background: var(--ds-surface);
-  border: 1px solid var(--ds-border);
-  border-radius: 12px;
-  box-shadow: var(--ds-shadow-md);
+  background: var(--ds-surface-float);
+  border: 1px solid var(--ds-border-float);
+  border-radius: var(--ds-radius-xl);
+  box-shadow: var(--ds-shadow-float, var(--ds-shadow-md));
 }
 .chat-rowmenu[hidden] {
   display: none;
@@ -52,7 +52,8 @@
   background: transparent;
   color: var(--ds-text-primary);
   font: inherit;
-  font-size: 13.5px;
+  font-size: var(--fs-13-5, 13.5px);
+  line-height: var(--lhr-13-5);
   text-align: left;
   cursor: pointer;
 }
@@ -70,7 +71,7 @@
 }
 .chat-rowmenu__item:hover,
 .chat-rowmenu__item:focus-visible {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
 }
 .chat-rowmenu__item:focus-visible {
   outline: var(--ds-focus-outline);
@@ -83,6 +84,42 @@
 .chat-rowmenu__item.is-danger:hover,
 .chat-rowmenu__item.is-danger:focus-visible {
   background: var(--ds-accent-danger-bg);
+}
+.chat-rowmenu__head {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px 8px;
+  max-width: min(300px, calc(100vw - 32px));
+}
+.chat-rowmenu__title {
+  font-size: var(--fs-14, 14px);
+  font-weight: var(--fw-600, 600);
+  line-height: var(--lhr-14, 1.35);
+  color: var(--ds-text-primary);
+  overflow-wrap: anywhere;
+}
+.chat-rowmenu__sub {
+  font-size: var(--fs-12-5, 12.5px);
+  line-height: var(--lhr-12-5);
+  color: var(--ds-text-secondary);
+  overflow-wrap: anywhere;
+}
+.chat-rowmenu__sep {
+  height: 1px;
+  margin: 4px 4px 6px;
+  background: var(--ds-border);
+}
+.chat-rowmenu__meta {
+  flex: none;
+  min-width: 20px;
+  padding: 1px 7px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-dim);
+  color: var(--ds-text-secondary);
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
+  font-weight: var(--fw-600, 600);
+  text-align: center;
 }
 /* Paper opens its menus with a short rise, and this panel is the same
    component as `.detail-menu__panel` — so it gets the same entrance there

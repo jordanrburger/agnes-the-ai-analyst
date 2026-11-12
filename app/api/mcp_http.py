@@ -38,19 +38,6 @@ Cowork bundle settings.json points to:
     {server_url}/api/mcp/sse
 
 with header  Authorization: Bearer <PAT>  set by Claude Code.
-
-Tools available: the 29 foundation tools registered by
-``app/api/mcp/foundation_tools.py`` — server_info, catalog, collections_list,
-collection_get, collections_search, knowledge_search, collections_reingest,
-schema, describe, query, skills, chat_skills, stack_browse, stack_subscribe,
-stack_unsubscribe, store_rate, store_status, store_publish_markdown,
-documentation_api, list_contributed_skills, contribute_skill,
-delete_contributed_skill, admin_config_surface, admin_source_connections_list,
-admin_knowledge_digests_list, admin_knowledge_digest_get,
-admin_knowledge_digest_create, admin_knowledge_digest_update,
-admin_knowledge_digest_delete.
-(query_local and pull require a local analyst filesystem — not available
- in the server context.)
 """
 
 from __future__ import annotations
@@ -61,10 +48,18 @@ import os
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
+from app.api.mcp.client_name_capture import McpClientNameCapture
+from app.api.mcp.foundation_tools import (
+    MCP_MAX_REQUEST_BODY_SIZE,
+    SERVER_INSTRUCTIONS,
+    attach_server_instructions,
+    register_foundation_tools,
+)
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.middleware.single_response import SingleResponseMiddleware
 from src.mcp_tooling import surface_tool_failure_reasons
 
 logger = logging.getLogger(__name__)
@@ -93,6 +88,7 @@ _current_user_id: contextvars.ContextVar[str] = contextvars.ContextVar("_mcp_use
 _BASE = os.environ.get("AGNES_MCP_INTERNAL_URL", "http://localhost:8000").rstrip("/")
 
 mcp = MCPServer("Agnes", instructions=SERVER_INSTRUCTIONS)
+attach_server_instructions(mcp)
 surface_tool_failure_reasons(mcp)
 
 
@@ -208,18 +204,8 @@ class _AuthMiddleware:
         raw_token = auth[7:]
         try:
             from app.auth.pat_resolver import resolve_token_to_user
-            from src.db import get_system_db
-            from src.repositories import use_pg
 
-            # resolve_token_to_user routes through the repository factory and
-            # ignores ``conn``; on Postgres pass None so the system DuckDB is
-            # never opened (forbidden invariant).
-            conn = None if use_pg() else get_system_db()
-            try:
-                user, reason = resolve_token_to_user(conn, raw_token)
-            finally:
-                if conn is not None:
-                    conn.close()
+            user, reason = await run_in_threadpool(resolve_token_to_user, None, raw_token)
         except Exception:
             # NOT a 401: this is Agnes failing, not the caller presenting a bad
             # credential. Answering 401 here told an operator whose system DB
@@ -251,18 +237,6 @@ class _AuthMiddleware:
         if isinstance(user, PRINCIPAL_TYPES):
             await _send_401(scope, send, PRINCIPAL_WRONG_SURFACE)
             return
-
-        # An MCP-OAuth connector token is a session JWT the resolver accepts on
-        # signature alone; the streamable transport additionally consults the
-        # OAuth row (RFC 7009 revocation, expiry, RFC 8707 audience) in
-        # load_access_token. Apply the same decision here, or this transport
-        # is a bypass for all three.
-        if isinstance(user, dict) and user.get("token_type") == "mcp_oauth":
-            from app.auth.mcp_oauth import AgnesMCPOAuthProvider
-
-            if await AgnesMCPOAuthProvider().load_access_token(raw_token) is None:
-                await _send_401(scope, send, "invalid_token")
-                return
 
         tok = _current_token.set(raw_token)
         uid = _current_user_id.set(str(user.get("id") or ""))
@@ -343,38 +317,67 @@ async def _send_401(scope: Scope, send: Send, reason: str = "invalid_token") -> 
 # ── dynamic tool registration (Universal MCP — RFC #461 §7) ───────────────────
 
 
-def _register_dynamic_tools() -> None:
-    """Add passthrough tools from ``tool_registry`` to the module-level ``mcp``.
+def _caller_may_search_conversations() -> bool:
+    token = _current_token.get()
+    if not token:
+        return False
+    from app.chat import user_memory
 
-    Called once from ``make_sse_app`` at app startup. Best-effort — if the
-    DB is unreachable or the v61 tables are missing, log and skip so the
-    cowork MCP server still comes up with the static tools.
-    """
+    return user_memory.caller_may_search_conversations(f"Bearer {token}")
+
+
+def _caller_may_read_repository() -> bool:
+    token = _current_token.get()
+    if not token:
+        return False
+    from app.api.knowledge_repository import caller_may_read_repository
+
+    return caller_may_read_repository(token)
+
+
+def _caller_has_shared_notes() -> bool:
+    token = _current_token.get()
+    if not token:
+        return False
+    from app.api.shared_knowledge import caller_has_shared_notes
+
+    return caller_has_shared_notes(token)
+
+
+def _caller_has_interactive_session() -> bool:
+    token = _current_token.get()
+    if not token:
+        return False
+    from app.auth.dependencies import non_interactive_token_kind
+
+    return non_interactive_token_kind(token) is None
+
+
+def _caller_is_person() -> bool:
+    from app.auth.agent_management import is_person_agent_token
+
+    return is_person_agent_token(_current_token.get() or None)
+
+
+def _register_dynamic_tools() -> None:
     try:
-        from app.api.mcp.tools_generator import (
-            install_grant_filtered_list_tools,
-            install_tool_call_audit,
-            register_passthrough_tools,
-        )
+        from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
     except Exception:  # pragma: no cover - import-time defensive
-        logger.exception("Universal MCP imports unavailable; skipping dynamic tool registration")
+        logger.exception("Universal MCP imports unavailable; skipping dynamic tool serving")
         return
     _caller_id = lambda: _current_user_id.get() or None
-    names: list[str] = []
     try:
-        names = register_passthrough_tools(mcp, caller_id_fn=_caller_id)
-        if names:
-            logger.info("MCP HTTP: registered %d passthrough tools", len(names))
+        install_passthrough(
+            mcp,
+            caller_id_fn=_caller_id,
+            caller_may_search_fn=_caller_may_search_conversations,
+            caller_may_read_repository_fn=_caller_may_read_repository,
+            caller_has_interactive_session_fn=_caller_has_interactive_session,
+            caller_has_shared_notes_fn=_caller_has_shared_notes,
+            caller_is_person_fn=_caller_is_person,
+        )
     except Exception:
-        logger.exception("Universal MCP passthrough registration failed")
-    # Hide passthrough tools the caller isn't granted from tools/list (their
-    # invocation is already gated; this matches the REST listing's visibility).
-    # Pass the registered names so the filter's hide-set is fixed at install
-    # time and a runtime grant-resolution error fails closed (see the helper).
-    try:
-        install_grant_filtered_list_tools(mcp, caller_id_fn=_caller_id, passthrough_names=names)
-    except Exception:
-        logger.exception("MCP HTTP: grant-filtered tools/list install failed")
+        logger.exception("MCP HTTP: passthrough tool serving install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool/call,
     # foundation or passthrough alike — see the wrapper's own docstring.
     try:
@@ -389,9 +392,13 @@ def _register_dynamic_tools() -> None:
 def make_sse_app() -> ASGIApp:
     """Return the Agnes SSE MCP app wrapped with PAT authentication."""
     _register_dynamic_tools()
-    return _AuthMiddleware(
-        mcp.sse_app(
-            transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
-            max_request_body_size=MCP_MAX_REQUEST_BODY_SIZE,
+    return McpClientNameCapture(
+        _AuthMiddleware(
+            SingleResponseMiddleware(
+                mcp.sse_app(
+                    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+                    max_request_body_size=MCP_MAX_REQUEST_BODY_SIZE,
+                )
+            )
         )
     )

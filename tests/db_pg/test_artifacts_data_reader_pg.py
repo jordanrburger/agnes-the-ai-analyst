@@ -19,8 +19,6 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from tests.artifacts.fakes import FakeObjectStore
-from tests.db_pg._schema_replay import migrate_to_head
-from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 
 HOST = "hub.agnes.example.com"
 BASE_URL = f"https://{HOST}"
@@ -66,7 +64,11 @@ class FakeCache:
 
 
 class FakeCatalog:
+    def __init__(self) -> None:
+        self.reads = 0
+
     def list_all(self):
+        self.reads += 1
         return [{"id": "orders", "query_mode": "local"}]
 
 
@@ -74,7 +76,7 @@ class FakeJobs:
     def __init__(self) -> None:
         self.rows: list[dict] = []
 
-    def enqueue(self, kind: str, payload: dict, *, idempotency_key: str | None = None) -> dict:
+    def enqueue(self, kind: str, payload: dict, *, priority: int = 0, idempotency_key: str | None = None) -> dict:
         row = {"id": f"job_{len(self.rows) + 1}", "kind": kind, "payload": payload, "status": "queued", "error": None}
         self.rows.append(row)
         return row
@@ -83,17 +85,8 @@ class FakeJobs:
         return next((r for r in self.rows if r["id"] == job_id), None)
 
 
-def _upgrade(pg_engine) -> None:
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-
 @pytest.fixture
-def stack(pg_engine, tmp_path, monkeypatch):
+def stack(pg_engine_at_head, tmp_path, monkeypatch):
     """A real artifact with real queries, readable over the reader host."""
     from app.instance_config import artifacts_limits
     from src.artifacts.live_data import LiveDataService
@@ -106,8 +99,7 @@ def stack(pg_engine, tmp_path, monkeypatch):
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
-    _upgrade(pg_engine)
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         for uid, email in ((OWNER, "o@example.com"), (READER, "r@example.com"), (SERVICE, "svc@example.com")):
             conn.execute(
                 sa.text("INSERT INTO users (id, email, created_at) VALUES (:id, :e, now()) ON CONFLICT DO NOTHING"),
@@ -129,9 +121,9 @@ def stack(pg_engine, tmp_path, monkeypatch):
         "reader_menu_default": True,
         "upload_grace_seconds": 900,
     }
-    repo = ArtifactsPgRepository(pg_engine)
-    data_repo = ArtifactDataPgRepository(pg_engine)
-    users = UsersPgRepository(pg_engine)
+    repo = ArtifactsPgRepository(pg_engine_at_head)
+    data_repo = ArtifactDataPgRepository(pg_engine_at_head)
+    users = UsersPgRepository(pg_engine_at_head)
     store = FakeObjectStore()
     runner = FakeRunner()
     jobs = FakeJobs()
@@ -139,13 +131,17 @@ def stack(pg_engine, tmp_path, monkeypatch):
 
     svc = ArtifactsService(
         repo=repo,
-        comments_repo=ArtifactCommentsPgRepository(pg_engine),
+        comments_repo=ArtifactCommentsPgRepository(pg_engine_at_head),
         store=store,
         limits=limits,
         config=config,
-        design_systems_repo=DesignSystemsPgRepository(pg_engine),
+        design_systems_repo=DesignSystemsPgRepository(pg_engine_at_head),
     )
-    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: FakeCatalog(), raising=False)
+    from src import repositories
+
+    catalog = FakeCatalog()
+    build = repositories._build
+    monkeypatch.setattr(repositories, "_build", lambda key: catalog if key == "table_registry" else build(key))
     live = LiveDataService(
         repo=repo,
         data_repo=data_repo,
@@ -155,7 +151,6 @@ def stack(pg_engine, tmp_path, monkeypatch):
         limits=limits,
         users_repo=users,
         jobs_repo=jobs,
-        catalog_repo=FakeCatalog(),
         # The reader may read every table the queries touch; revocation is
         # covered in tests/artifacts/test_live_data.py.
         table_access=lambda user, table_id: True,
@@ -195,6 +190,7 @@ def stack(pg_engine, tmp_path, monkeypatch):
         "runner": runner,
         "jobs": jobs,
         "store": store,
+        "catalog": catalog,
         "artifact": repo.get(artifact["id"]),
     }
 
@@ -249,6 +245,34 @@ def test_a_shared_snapshot_is_stored_once_and_served_to_every_reader(client, sta
     assert body["columns"] == ["n"] and body["rows"] == [[1]]
     assert body["generation"] == 1
     assert body["stale_seconds"] is not None
+
+
+@pytest.mark.parametrize(
+    "route",
+    ["/p/{share}/data/revenue", "/api/artifacts/{id}/data/revenue", "/api/artifacts/{id}/data"],
+)
+def test_a_data_read_loads_the_registry_and_the_manifest_once(client, stack, monkeypatch, route):
+    from app.auth.jwt import create_access_token
+
+    artifact = stack["artifact"]
+    stack["live"].refresh_shared(artifact, actor_user_id=READER)
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
+    queries_key = stack["repo"].get_version(artifact["id"], int(artifact["head_version"]))["queries_key"]
+    reads: list[str] = []
+    real_get_bytes = stack["store"].get_bytes
+    monkeypatch.setattr(stack["store"], "get_bytes", lambda key: reads.append(key) or real_get_bytes(key))
+    if route.startswith("/p/"):
+        headers = _auth(stack)
+    else:
+        client = TestClient(client.app)
+        headers = {"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"}
+    stack["catalog"].reads = 0
+
+    response = client.get(route.format(share=artifact["share_id"], id=artifact["id"]), headers=headers)
+
+    assert response.status_code == 200, response.text
+    assert stack["catalog"].reads == 1
+    assert reads.count(queries_key) == 1
 
 
 def test_a_stored_snapshot_the_manifest_does_not_name_is_a_404(client, stack):
@@ -366,6 +390,22 @@ def test_a_viewer_refresh_runs_as_the_reader_and_is_never_stored(client, stack, 
 
     served = client.get(f"/p/{share}/data/revenue", headers=_auth(stack)).json()
     assert served["rows"] == [[1]]
+
+    from app.auth.jwt import create_access_token
+    from src.source_access.refusals import SourceAccessRefusal
+
+    def refuse(*_args, **_kwargs):
+        raise SourceAccessRefusal("credential_missing", connection="bigquery", user_id=OWNER)
+
+    monkeypatch.setattr(stack["runner"], "run", refuse)
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
+    api = TestClient(client.app).get(
+        f"/api/artifacts/{stack['artifact']['id']}/data/revenue",
+        headers={"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"},
+    )
+    assert api.status_code == 200, api.text
+    assert api.json()["error"] == "credential_missing"
+    assert api.json()["error_connection"] == {"key": "bigquery", "label": "Google (BigQuery)"}
 
 
 def test_a_viewer_version_by_an_unapproved_author_is_held_even_when_reviewed(client, stack, monkeypatch):

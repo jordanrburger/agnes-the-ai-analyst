@@ -1,0 +1,14 @@
+{
+  "path": "/admin/semantic-sources",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Semantic sources",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {}
+}

@@ -1,12 +1,14 @@
+import { AppLink } from '../../../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAppToast } from '../../../../components/Toaster'
+import { toast } from '../../../../patterns/toast'
 import { ConfirmAction, IndexPage, IndexSection, type QueryLike } from '../../../../patterns'
 import { mcpToolGrantsApi } from '../../../../features/mcp-tool-grants/api'
 import { ToolSummary } from '../../../../features/mcp-tool-grants/ToolSummary'
-import { groupGrantColumns, matchesFilter } from '../../../../features/mcp-tool-grants/columns'
+import { groupGrantColumns, searchText } from '../../../../features/mcp-tool-grants/columns'
 import type { GroupGrantRow, UserGroup } from '../../../../features/mcp-tool-grants/types'
+import { humanError } from '../../../../api/errorMessages'
 
 const SUBTITLE =
   'Pick which user groups can call this passthrough MCP tool. Grants are checked at MCP tools/list time and at invocation.'
@@ -20,7 +22,6 @@ function MCPToolGrantsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => mcpToolGrantsApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const [filter, setFilter] = useState('')
   const [revoking, setRevoking] = useState<UserGroup | null>(null)
   const [writing, setWriting] = useState<readonly string[]>([])
@@ -34,11 +35,11 @@ function MCPToolGrantsRoute() {
   const groupsQuery = useQuery({ queryKey: ['mcp-tool-grants', 'groups'], queryFn: client.groups })
 
   useEffect(() => {
-    if (toolQuery.error) toast('Failed to load tool: ' + toolQuery.error.message, 'error')
-  }, [toolQuery.error, toast])
+    if (toolQuery.error) toast('Failed to load tool: ' + humanError(toolQuery.error), 'error')
+  }, [toolQuery.error])
   useEffect(() => {
-    if (groupsQuery.error) toast('Failed to load groups: ' + groupsQuery.error.message, 'error')
-  }, [groupsQuery.error, toast])
+    if (groupsQuery.error) toast('Failed to load groups: ' + humanError(groupsQuery.error), 'error')
+  }, [groupsQuery.error])
 
   const rows: GroupGrantRow[] | undefined = useMemo(() => {
     if (!toolQuery.data || !groupsQuery.data) return undefined
@@ -68,7 +69,7 @@ function MCPToolGrantsRoute() {
       toast('Grant added', 'success')
       return invalidateTool()
     },
-    onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Update failed: ' + humanError(e), 'error'),
   })
 
   const setMutating = useMutation({
@@ -80,7 +81,7 @@ function MCPToolGrantsRoute() {
       toast(result.allow_mutating ? 'Mutating calls allowed' : 'Mutating calls revoked', 'success')
       return invalidateTool()
     },
-    onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Update failed: ' + humanError(e), 'error'),
   })
 
   const revoke = useMutation({
@@ -92,7 +93,7 @@ function MCPToolGrantsRoute() {
       setRevoking((current) => (current?.id === groupId ? null : current))
       return invalidateTool()
     },
-    onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Update failed: ' + humanError(e), 'error'),
   })
 
   const toggle = useCallback(
@@ -126,7 +127,7 @@ function MCPToolGrantsRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: 'Agent Experience',
+        eyebrow: 'Agent experience',
         title: tool
           ? `Tool grants · ${tool.exposed_name || tool.original_name || tool.tool_id}`
           : 'Tool grants',
@@ -148,7 +149,7 @@ function MCPToolGrantsRoute() {
             placeholder: 'Filter groups…',
             value: filter,
             onChange: setFilter,
-            matches: matchesFilter,
+            searchText,
           }}
           toolbarLabel="Search user groups"
           body={{
@@ -163,8 +164,8 @@ function MCPToolGrantsRoute() {
               loading: 'Loading groups…',
               empty: (
                 <>
-                  No user groups defined. Create one on <a href="/admin/access">/admin/access</a>{' '}
-                  first.
+                  No user groups defined. Create one on{' '}
+                  <AppLink href="/admin/access">/admin/access</AppLink> first.
                 </>
               ),
               nothingFound: `No groups matching "${filter}".`,

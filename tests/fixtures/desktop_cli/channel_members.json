@@ -1,0 +1,12 @@
+{
+  "source": "server",
+  "data": [
+    {
+      "user_id": "admin1",
+      "email": "admin@test.com",
+      "name": "Admin",
+      "role": "owner",
+      "joined_at": "<timestamp>"
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 """Adversarial test corpus for the WHERE clause validator (spec §3.7)."""
 
 import pytest
+from sqlglot import exp
 from app.api.where_validator import (
     validate_where,
     WhereValidationError,
@@ -174,7 +175,9 @@ class TestFunctionAllowList:
     def test_allowed_predicate(self, predicate):
         # Add a fresh import here so this test class can be moved/copied easily
         from app.api.where_validator import validate_where
-        validate_where(predicate, TABLE_ID, SCHEMA)  # must not raise
+        tree = validate_where(predicate, TABLE_ID, SCHEMA)
+        columns = {column.name for column in tree.find_all(exp.Column)}
+        assert columns and columns <= set(SCHEMA)
 
     @pytest.mark.parametrize(
         "predicate,expected_func",
@@ -196,7 +199,8 @@ class TestFunctionAllowList:
 
 class TestColumnExistence:
     def test_known_column_accepted(self):
-        validate_where("country_code = 'CZ'", TABLE_ID, SCHEMA)
+        tree = validate_where("country_code = 'CZ'", TABLE_ID, SCHEMA)
+        assert [column.name for column in tree.find_all(exp.Column)] == ["country_code"]
 
     def test_unknown_column_rejected(self):
         with pytest.raises(WhereValidationError) as e:
@@ -206,10 +210,11 @@ class TestColumnExistence:
 
     def test_qualified_known_column_accepted(self):
         # Same-table qualifier is allowed
-        validate_where(
+        tree = validate_where(
             f"{TABLE_ID}.country_code = 'CZ'",
             TABLE_ID, SCHEMA,
         )
+        assert [(column.table, column.name) for column in tree.find_all(exp.Column)] == [(TABLE_ID, "country_code")]
 
     def test_qualified_unknown_column_rejected(self):
         with pytest.raises(WhereValidationError) as e:

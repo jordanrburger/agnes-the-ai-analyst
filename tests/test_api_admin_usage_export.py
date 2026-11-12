@@ -5,7 +5,6 @@ import csv
 import io
 import json
 
-import pytest
 
 
 def _seed_events(conn, n=3):
@@ -37,13 +36,16 @@ def test_export_csv_default(seeded_app, admin_user):
     conn.close()
     close_system_db()
 
-    resp = seeded_app["client"].get("/api/admin/telemetry/export?format=csv", headers=admin_user)
+    resp = seeded_app["client"].get(
+        "/api/admin/telemetry/export?format=csv", headers={**admin_user, "Accept-Encoding": "identity"}
+    )
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/csv")
     text = resp.text
     rows = list(csv.reader(io.StringIO(text)))
     assert rows[0][0] == "id"
     assert len(rows) == 4  # header + 3 rows
+    assert resp.headers["content-length"] == str(len(resp.content))
 
 
 def test_export_json_ndjson(seeded_app, admin_user):
@@ -148,6 +150,7 @@ def test_export_writes_audit_log(seeded_app, admin_user):
     from src.db import get_system_db, close_system_db
 
     conn = get_system_db()
+    _seed_events(conn, n=2)
     before = conn.execute(
         "SELECT COUNT(*) FROM audit_log WHERE action='usage.export'"
     ).fetchone()[0]
@@ -169,7 +172,7 @@ def test_export_writes_audit_log(seeded_app, admin_user):
     assert after == before + 1
     params = json.loads(row[0])
     assert params["format"] == "csv"
-    assert "row_count" in params
+    assert params["row_count"] == 2
 
 
 def test_export_rejects_invalid_format(seeded_app, admin_user):
@@ -193,16 +196,29 @@ def test_export_admin_only(seeded_app, analyst_user):
     assert resp.status_code in (401, 403)
 
 
-def test_parquet_stream_is_in_memory():
-    """Source-level check: _stream_parquet builds the file in memory (pyarrow +
-    BytesIO) — no temp file to leak, no DuckDB COPY (the export must work
-    identically on both state backends)."""
-    import inspect
+def test_parquet_stream_is_in_memory(monkeypatch):
+    import asyncio
+    import tempfile
+
+    import duckdb as ddb
+    import pyarrow.parquet as pq
+
     from app.api.admin_usage import _stream_parquet
-    src = inspect.getsource(_stream_parquet)
-    assert "BytesIO" in src
-    assert "NamedTemporaryFile" not in src
-    assert "COPY" not in src
+
+    def _refuse(*args, **kwargs):
+        raise AssertionError("the parquet export touched the filesystem or DuckDB")
+
+    for name in ("mkstemp", "mkdtemp", "NamedTemporaryFile", "TemporaryFile", "SpooledTemporaryFile"):
+        monkeypatch.setattr(tempfile, name, _refuse)
+    monkeypatch.setattr(ddb, "connect", _refuse)
+
+    response = _stream_parquet(["a", "b"], [(1, "x"), (2, "y")])
+
+    async def _collect():
+        return b"".join([chunk async for chunk in response.body_iterator])
+
+    body = asyncio.run(_collect())
+    assert pq.read_table(io.BytesIO(body)).to_pylist() == [{"a": 1, "b": "x"}, {"a": 2, "b": "y"}]
 
 
 def test_export_parquet_empty_result_is_valid(seeded_app, admin_user, tmp_path):

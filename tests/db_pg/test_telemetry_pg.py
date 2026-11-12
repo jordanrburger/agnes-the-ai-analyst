@@ -8,22 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def tel_engine(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def tel_engine(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
     db_pg.dispose()
     return db_pg.get_engine()
@@ -190,7 +181,6 @@ def _ins_audit(conn, *, action, resource, bytes_scanned, ts):
 def test_summary_query_telemetry_pg(tel_engine):
     from datetime import timedelta
     from src.repositories.usage_pg import UsagePgRepository
-    import sqlalchemy as sa
 
     now = datetime.now(timezone.utc)
     with tel_engine.begin() as conn:
@@ -260,3 +250,20 @@ def test_summary_query_telemetry_empty_window_pg(tel_engine):
     assert out["remote_queries"] == 0
     assert out["local_queries"] == 0
     assert out["snapshot_creates"] == 0
+
+
+@pytest.mark.timeout(30)
+def test_usage_export_gives_up_at_its_timeout_while_the_table_is_locked(tel_engine):
+    import time
+
+    import sqlalchemy as sa
+
+    from src.repositories.usage_pg import UsagePgRepository
+
+    repo = UsagePgRepository(tel_engine)
+    with tel_engine.begin() as holder:
+        holder.execute(sa.text("LOCK TABLE usage_events IN ACCESS EXCLUSIVE MODE"))
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            repo.export_events({}, timeout_ms=1000)
+        assert time.monotonic() - started < 5

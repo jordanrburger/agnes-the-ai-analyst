@@ -1,12 +1,43 @@
-import { Markdown, TooltipProvider } from '@keboola/design'
-import { useEffect, useMemo, type ComponentProps, type ReactNode } from 'react'
+import { Card, CopyField, TooltipProvider } from '@keboola/design'
+import { Markdown, remarkHeadingImages } from './markdown'
+import { DIAGRAM_LANGUAGES } from './diagramLanguages'
+import {
+  Children,
+  isValidElement,
+  useMemo,
+  useRef,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
 import { ApiError } from '../api/errors'
 import { Note } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { PageSkeleton } from './PageSkeleton'
+import { useScrollToHash } from './scrollToHash'
+import { runReadingOn } from './runReading'
+import { useTableEdgeCue } from './tableEdgeCue'
 import type { QueryLike } from './IndexPage'
-import { outlineOf, proseRemarkPlugin, type ProseHeading } from './prose'
+import {
+  CapabilityGrid,
+  DiagramFigure,
+  DividerBand,
+  ScreenshotFigure,
+  type ProseDocBlock,
+} from './ProseBlocks'
+import {
+  focusableTablesRemarkPlugin,
+  outlineOf,
+  proseRemarkPlugin,
+  sectionsRemarkPlugin,
+  uniqueIds,
+  type ProseHeading,
+} from './prose'
 import './patterns.css'
 import './ProseView.css'
+
+export { useScrollToHash }
+export { ProseInline, type ProseInlineProps } from './ProseInline'
+export type { ProseDocBlock } from './ProseBlocks'
 
 type MarkdownComponents = NonNullable<ComponentProps<typeof Markdown>['components']>
 
@@ -26,11 +57,36 @@ export interface ProseNav {
   groups: ProseNavGroup[]
 }
 
-export interface ProseViewProps<T> {
+export type ProseLayout = 'article' | 'cards'
+
+export type ServerSanitizedHtml = string & { readonly __serverSanitized: true }
+
+type ProseBody<T> =
+  | {
+      source?: (entity: T) => string
+      html?: never
+      blocks?: never
+      toc?: boolean
+      layout?: ProseLayout
+    }
+  | {
+      blocks: (entity: T) => ProseDocBlock[]
+      source?: never
+      html?: never
+      toc?: boolean
+      layout?: ProseLayout
+    }
+  | {
+      html: (entity: T) => ServerSanitizedHtml
+      source?: never
+      blocks?: never
+      toc?: never
+      layout?: never
+    }
+
+export type ProseViewProps<T> = ProseBody<T> & {
   query: QueryLike<T>
   header: (entity: T) => PageHeaderProps
-  source: (entity: T) => string
-  toc?: boolean
   nav?: (entity: T) => ProseNav
   notes?: (entity: T) => ReactNode
   footer?: (entity: T) => ReactNode
@@ -48,14 +104,21 @@ type HeadingTag = 'h2' | 'h3' | 'h4'
 function heading(Tag: HeadingTag) {
   return function ProseHeadingElement({ id, children }: { id?: string; children?: ReactNode }) {
     return (
-      <Tag id={id} className="prose-view__heading">
+      <Tag
+        id={id}
+        className="prose-view__heading"
+        aria-labelledby={id ? `${id}__title` : undefined}
+      >
+        {id ? <span id={`${id}__title`}>{children}</span> : children}
         {id ? (
-          <a className="prose-view__anchor" href={`#${id}`}>
-            {children}
+          <a
+            className="prose-view__anchor"
+            href={`#${id}`}
+            aria-label={`Link to ${textOf(children)}`}
+          >
+            #
           </a>
-        ) : (
-          children
-        )}
+        ) : null}
       </Tag>
     )
   }
@@ -84,6 +147,61 @@ const COMPONENTS: MarkdownComponents = {
   h6: heading('h4'),
   blockquote: Callout,
   ol: Steps,
+}
+
+function Section({ children }: { children?: ReactNode }) {
+  return (
+    <Card padding="none" className="prose-view__section">
+      <Card.Content padded>{children}</Card.Content>
+    </Card>
+  )
+}
+
+interface CodeProps {
+  className?: string
+  alt?: string
+  children?: ReactNode
+}
+
+function textOf(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join('')
+  if (isValidElement<CodeProps>(node)) {
+    return node.props.children === undefined ? (node.props.alt ?? '') : textOf(node.props.children)
+  }
+  return ''
+}
+
+function codeBlock(children: ReactNode): { code: string; language: string } {
+  const [first] = Children.toArray(children)
+  const className = isValidElement<CodeProps>(first) ? (first.props.className ?? '') : ''
+  return {
+    code: textOf(children).replace(/\n$/, ''),
+    language: /language-([\w-]+)/.exec(className)?.[1] ?? '',
+  }
+}
+
+const COPY_MAX_LINES = 40
+
+function CopyBlock({ children }: { children?: ReactNode }) {
+  const { code, language } = codeBlock(children)
+  if (DIAGRAM_LANGUAGES.includes(language)) {
+    return <Markdown>{`\`\`\`${language}\n${code}\n\`\`\``}</Markdown>
+  }
+  return (
+    <CopyField.Root value={code} mono maxLines={COPY_MAX_LINES} className="prose-view__copy">
+      <CopyField.Box>
+        <CopyField.Children>{code}</CopyField.Children>
+        <CopyField.Button />
+      </CopyField.Box>
+    </CopyField.Root>
+  )
+}
+
+const CARD_COMPONENTS: MarkdownComponents = {
+  ...COMPONENTS,
+  section: Section,
+  pre: CopyBlock,
 }
 
 function Toc({ outline }: { outline: ProseHeading[] }) {
@@ -122,40 +240,168 @@ function SiblingNav({ nav }: { nav: ProseNav }) {
   )
 }
 
-function hashTarget(hash: string): string {
-  try {
-    return decodeURIComponent(hash.slice(1))
-  } catch {
-    return ''
-  }
-}
-
 function ScrollToHash({ source }: { source: string }) {
-  useEffect(() => {
-    const id = hashTarget(window.location.hash)
-    if (id) document.getElementById(id)?.scrollIntoView()
-  }, [source])
+  useScrollToHash(source)
   return null
 }
 
 const MIN_TOC_ENTRIES = 2
 
-function Prose({ source, toc }: { source: string; toc: boolean }) {
-  const outline = useMemo(() => outlineOf(source), [source])
-  const plugins = useMemo(() => [proseRemarkPlugin(outline)], [outline])
-  const tocEntries = outline.filter(
-    (entry) => (entry.level === 2 || entry.level === 3) && entry.text !== '',
+function tocEntriesOf(outline: ProseHeading[]): ProseHeading[] {
+  return outline.filter((entry) => (entry.level === 2 || entry.level === 3) && entry.text !== '')
+}
+
+interface ProseMarkdownProps {
+  source: string
+  outline: ProseHeading[]
+  layout: ProseLayout
+}
+
+function ProseMarkdown({ source, outline, layout }: ProseMarkdownProps) {
+  const plugins = useMemo(
+    () =>
+      layout === 'cards'
+        ? [
+            proseRemarkPlugin(outline),
+            focusableTablesRemarkPlugin,
+            sectionsRemarkPlugin(),
+            remarkHeadingImages,
+          ]
+        : [proseRemarkPlugin(outline), focusableTablesRemarkPlugin, remarkHeadingImages],
+    [outline, layout],
   )
+  const body = useRef<HTMLDivElement>(null)
+  useTableEdgeCue(body, source, runReadingOn())
+  return (
+    <div ref={body} className={`prose-view__body prose-view__body--${layout}`}>
+      <Markdown
+        remarkPlugins={plugins}
+        components={layout === 'cards' ? CARD_COMPONENTS : COMPONENTS}
+      >
+        {source}
+      </Markdown>
+    </div>
+  )
+}
+
+export interface ProseBlockProps {
+  source: string
+  toc?: boolean
+  layout?: ProseLayout
+}
+
+export function ProseBlock({ source, toc = false, layout = 'article' }: ProseBlockProps) {
+  const outline = useMemo(() => outlineOf(source), [source])
+  const tocEntries = tocEntriesOf(outline)
   return (
     <TooltipProvider>
       {toc && tocEntries.length >= MIN_TOC_ENTRIES && <Toc outline={tocEntries} />}
-      <div className="prose-view__body">
-        <Markdown remarkPlugins={plugins} components={COMPONENTS}>
-          {source}
-        </Markdown>
-      </div>
+      <ProseMarkdown source={source} outline={outline} layout={layout} />
       <ScrollToHash source={source} />
     </TooltipProvider>
+  )
+}
+
+export interface PlacedBlock {
+  block: ProseDocBlock
+  outline: ProseHeading[]
+  headingId?: string
+}
+
+export function placeBlocks(blocks: ProseDocBlock[]): {
+  placed: PlacedBlock[]
+  outline: ProseHeading[]
+} {
+  const reserved = blocks.flatMap((block) =>
+    (block.kind === 'prose' || block.kind === 'capabilities') && block.id ? [block.id] : [],
+  )
+  const next = uniqueIds(reserved)
+  const outline: ProseHeading[] = []
+  const placed = blocks.map((block): PlacedBlock => {
+    if (block.kind === 'prose') {
+      const own = outlineOf(block.source, next, block.id)
+      outline.push(...own)
+      return { block, outline: own }
+    }
+    if (block.kind === 'capabilities' && block.title) {
+      const headingId = next(block.title, block.id)
+      outline.push({ level: 2, line: 0, id: headingId, text: block.title })
+      return { block, outline: [], headingId }
+    }
+    return { block, outline: [] }
+  })
+  return { placed, outline }
+}
+
+const CapabilitiesHeading = heading('h2')
+
+function DocBlock({ entry, layout }: { entry: PlacedBlock; layout: ProseLayout }) {
+  const { block } = entry
+  switch (block.kind) {
+    case 'prose':
+      return <ProseMarkdown source={block.source} outline={entry.outline} layout={layout} />
+    case 'capabilities':
+      return (
+        <section className="prose-view__capabilities-section">
+          {block.title && (
+            <CapabilitiesHeading id={entry.headingId}>{block.title}</CapabilitiesHeading>
+          )}
+          <CapabilityGrid items={block.items} />
+        </section>
+      )
+    case 'screenshot':
+      return <ScreenshotFigure {...block} />
+    case 'diagram':
+      return <DiagramFigure {...block} />
+    case 'divider':
+      return <DividerBand label={block.label} />
+  }
+}
+
+export function docBlockNode(entry: PlacedBlock, layout: ProseLayout = 'article'): ReactNode {
+  return <DocBlock entry={entry} layout={layout} />
+}
+
+export interface ProseDocumentProps {
+  blocks: ProseDocBlock[]
+  toc?: boolean
+  layout?: ProseLayout
+}
+
+export function ProseDocument({ blocks, toc = false, layout = 'article' }: ProseDocumentProps) {
+  const { placed, outline } = useMemo(() => placeBlocks(blocks), [blocks])
+  const tocEntries = tocEntriesOf(outline)
+  const anchor = outline.map((entry) => entry.id).join('|')
+  return (
+    <TooltipProvider>
+      {toc && tocEntries.length >= MIN_TOC_ENTRIES && <Toc outline={tocEntries} />}
+      <div className="prose-view__doc">
+        {placed.map((entry, index) => (
+          <DocBlock key={index} entry={entry} layout={layout} />
+        ))}
+      </div>
+      <ScrollToHash source={anchor} />
+    </TooltipProvider>
+  )
+}
+
+export interface ProseHtmlProps {
+  html: ServerSanitizedHtml
+  inline?: boolean
+}
+
+export function ProseHtml({ html, inline = false }: ProseHtmlProps) {
+  if (inline) {
+    return <span className="prose-view__inline" dangerouslySetInnerHTML={{ __html: html }} />
+  }
+  return (
+    <>
+      <div
+        className="prose-view__body prose-view__body--article news-content"
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      <ScrollToHash source={html} />
+    </>
   )
 }
 
@@ -163,7 +409,10 @@ export function ProseView<T>({
   query,
   header,
   source,
+  html,
+  blocks,
   toc = false,
+  layout = 'article',
   nav,
   notes,
   footer,
@@ -171,7 +420,7 @@ export function ProseView<T>({
   failed,
   notFound,
 }: ProseViewProps<T>) {
-  if (query.isPending) return <>{loading}</>
+  if (query.isPending) return <PageSkeleton kind="prose" label={loading} />
   if (query.isError) {
     if (isNotFound(query.error)) return <>{notFound}</>
     return failed !== undefined ? <>{failed}</> : null
@@ -183,8 +432,14 @@ export function ProseView<T>({
       {sibling && <SiblingNav nav={sibling} />}
       <article className="prose-view__article">
         <PageHeader {...header(entity)} />
-        {notes?.(entity)}
-        <Prose source={source(entity)} toc={toc} />
+        {notes && <div className="prose-view__notes">{notes(entity)}</div>}
+        {html ? (
+          <ProseHtml html={html(entity)} />
+        ) : blocks ? (
+          <ProseDocument blocks={blocks(entity)} toc={toc} layout={layout} />
+        ) : (
+          <ProseBlock source={source?.(entity) ?? ''} toc={toc} layout={layout} />
+        )}
         {footer && <footer className="prose-view__footer">{footer(entity)}</footer>}
       </article>
     </div>

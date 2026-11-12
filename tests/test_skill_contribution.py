@@ -166,9 +166,12 @@ def test_grant_writes_by_id_and_skips_a_bespoke_name_lookup(e2e_env):
     assert matching and matching[0]["assigned_by"] == "tester@test"
 
 
-def test_unknown_group_leaves_skill_published_but_ungranted(e2e_env):
-    res = contribute_skill(_SKILL, registered_by="tester@test", grant_group="Nonexistent Group")
-    assert res["granted_group"] is None
+def test_unknown_group_publishes_nothing(e2e_env):
+    from src.repositories import marketplace_plugins_repo
+
+    with pytest.raises(SkillContributionError, match="Nonexistent Group"):
+        contribute_skill(_SKILL, registered_by="tester@test", grant_group="Nonexistent Group")
+    assert marketplace_plugins_repo().list_for_marketplace(CONTRIBUTED_MARKETPLACE_SLUG) == []
 
 
 def test_contribute_is_idempotent(e2e_env):
@@ -186,16 +189,10 @@ def test_contribute_rejects_missing_frontmatter_name(e2e_env):
         contribute_skill("# Just a heading, no YAML frontmatter")
 
 
-def test_contribute_rejects_empty(e2e_env):
-    with pytest.raises(SkillContributionError):
-        contribute_skill("   \n  ")
-
-
-def test_rest_delete_removes_plugin_and_grants(e2e_env):
+def test_rest_delete_removes_plugin_and_grants(e2e_env, shared_app):
     from fastapi.testclient import TestClient
 
     from app.auth.jwt import create_access_token
-    from app.main import create_app
     from app.utils import get_marketplaces_dir
     from src.db import SYSTEM_ADMIN_GROUP, get_system_db
     from src.repositories import resource_grants_repo
@@ -215,7 +212,7 @@ def test_rest_delete_removes_plugin_and_grants(e2e_env):
     assert (root / "plugins" / pname).exists()
 
     token = create_access_token("del_admin1", "deladmin@test.com")
-    client = TestClient(create_app())
+    client = TestClient(shared_app)
     r = client.delete(
         f"/api/admin/contributed-skills/{pname}",
         headers={"Authorization": f"Bearer {token}"},

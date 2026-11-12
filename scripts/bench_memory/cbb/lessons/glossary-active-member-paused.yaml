@@ -1,0 +1,28 @@
+id: glossary-active-member-paused
+statement: The glossary defines an active member as a club member with a subscription, but paused subscriptions are not active;
+  an active member has a subscription that is not paused.
+audience: company
+route: annotation
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations:
+- id: active-member-gap-maya
+  user: maya@outfitters.example
+  at: '2026-03-27T11:25:00Z'
+  kind: source_gap
+questions:
+- asker: ken@outfitters.example
+  asked_at: '2026-04-07'
+  question: How many active club members are there?
+  expect:
+    must_contain:
+    - paused
+    must_not_contain: []
+    tables:
+    - subscriptions
+    metrics: []
+    expected_source:
+      memory_item_for: glossary-active-member-paused

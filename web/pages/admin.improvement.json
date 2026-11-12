@@ -1,0 +1,17 @@
+{
+  "path": "/admin/improvement",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Improvement",
+    "chrome": "admin",
+    "guard": "corporate_memory_v2",
+    "admin": false,
+    "access": "memory_proposal_reviewer",
+    "section_tabs": true,
+    "redirect": "improvement_into_knowledge"
+  },
+  "gate": {}
+}

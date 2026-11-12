@@ -13,6 +13,8 @@ Admin-only CRUD over the ``knowledge_digests`` table (Tasks 1-2). Covers:
 
 from __future__ import annotations
 
+import pytest
+
 from src.db import get_system_db
 
 
@@ -29,14 +31,6 @@ def _create_collection(seeded_app, name: str = "Digest Source") -> str:
 
 
 class TestListKnowledgeDigests:
-    def test_unauthenticated_returns_401(self, seeded_app):
-        resp = seeded_app["client"].get("/api/admin/knowledge-digests")
-        assert resp.status_code == 401
-
-    def test_non_admin_returns_403(self, seeded_app):
-        resp = seeded_app["client"].get("/api/admin/knowledge-digests", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 403
-
     def test_admin_list_shape_and_preview(self, seeded_app):
         c = seeded_app["client"]
         long_md = "x" * 500
@@ -83,21 +77,6 @@ class TestCreateKnowledgeDigest:
         body = resp.json()
         assert body["id"].startswith("kd_")
         assert body["status"] == "pending"
-
-    def test_non_admin_create_returns_403(self, seeded_app):
-        resp = seeded_app["client"].post(
-            "/api/admin/knowledge-digests",
-            json={"slug": "x", "title": "X", "instructions": "i", "source_corpus_ids": []},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert resp.status_code == 403
-
-    def test_unauthenticated_create_returns_401(self, seeded_app):
-        resp = seeded_app["client"].post(
-            "/api/admin/knowledge-digests",
-            json={"slug": "x", "title": "X", "instructions": "i", "source_corpus_ids": []},
-        )
-        assert resp.status_code == 401
 
     def test_bad_slug_rejected(self, seeded_app):
         c = seeded_app["client"]
@@ -178,24 +157,6 @@ class TestGetKnowledgeDigest:
         assert resp.status_code == 200
         assert resp.json()["output_md"] == long_md
 
-    def test_non_admin_returns_403(self, seeded_app):
-        digest_id = self._create(seeded_app, "detail-403")
-        resp = seeded_app["client"].get(
-            f"/api/admin/knowledge-digests/{digest_id}", headers=_auth(seeded_app["analyst_token"])
-        )
-        assert resp.status_code == 403
-
-    def test_unauthenticated_returns_401(self, seeded_app):
-        digest_id = self._create(seeded_app, "detail-401")
-        resp = seeded_app["client"].get(f"/api/admin/knowledge-digests/{digest_id}")
-        assert resp.status_code == 401
-
-    def test_missing_digest_returns_404(self, seeded_app):
-        resp = seeded_app["client"].get(
-            "/api/admin/knowledge-digests/kd_doesnotexist", headers=_auth(seeded_app["admin_token"])
-        )
-        assert resp.status_code == 404
-
 
 class TestUpdateKnowledgeDigest:
     def _create(self, seeded_app, slug="update-digest"):
@@ -243,31 +204,6 @@ class TestUpdateKnowledgeDigest:
         )
         assert resp.status_code == 400
 
-    def test_non_admin_returns_403(self, seeded_app):
-        digest_id = self._create(seeded_app, "update-403")
-        resp = seeded_app["client"].put(
-            f"/api/admin/knowledge-digests/{digest_id}",
-            json={"title": "Nope"},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert resp.status_code == 403
-
-    def test_unauthenticated_returns_401(self, seeded_app):
-        digest_id = self._create(seeded_app, "update-401")
-        resp = seeded_app["client"].put(
-            f"/api/admin/knowledge-digests/{digest_id}",
-            json={"title": "Nope"},
-        )
-        assert resp.status_code == 401
-
-    def test_missing_digest_returns_404(self, seeded_app):
-        resp = seeded_app["client"].put(
-            "/api/admin/knowledge-digests/kd_doesnotexist",
-            json={"title": "Nope"},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 404
-
 
 class TestDeleteKnowledgeDigest:
     def _create(self, seeded_app, slug="delete-digest"):
@@ -309,20 +245,50 @@ class TestDeleteKnowledgeDigest:
         remaining = resource_grants_repo().list_all(resource_type="knowledge_digest", group_id=everyone["id"])
         assert not [g for g in remaining if g["resource_id"] == digest_id]
 
-    def test_non_admin_returns_403(self, seeded_app):
-        digest_id = self._create(seeded_app, "delete-403")
-        resp = seeded_app["client"].delete(
-            f"/api/admin/knowledge-digests/{digest_id}", headers=_auth(seeded_app["analyst_token"])
-        )
-        assert resp.status_code == 403
 
-    def test_unauthenticated_returns_401(self, seeded_app):
-        digest_id = self._create(seeded_app, "delete-401")
-        resp = seeded_app["client"].delete(f"/api/admin/knowledge-digests/{digest_id}")
-        assert resp.status_code == 401
+_DIGESTS = "/api/admin/knowledge-digests"
 
-    def test_missing_digest_returns_404(self, seeded_app):
-        resp = seeded_app["client"].delete(
-            "/api/admin/knowledge-digests/kd_doesnotexist", headers=_auth(seeded_app["admin_token"])
-        )
-        assert resp.status_code == 404
+_METHODS = {
+    "list": ("GET", False, None),
+    "create": ("POST", False, {"slug": "x", "title": "X", "instructions": "i", "source_corpus_ids": []}),
+    "get": ("GET", True, None),
+    "update": ("PUT", True, {"title": "Nope"}),
+    "delete": ("DELETE", True, None),
+}
+
+
+def _path_for(seeded_app, on_item: bool, slug: str) -> str:
+    if not on_item:
+        return _DIGESTS
+    resp = seeded_app["client"].post(
+        _DIGESTS,
+        json={"slug": slug, "title": "Target", "instructions": "i", "source_corpus_ids": []},
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 201, resp.text
+    return f"{_DIGESTS}/{resp.json()['id']}"
+
+
+@pytest.mark.parametrize("op", list(_METHODS))
+def test_every_method_requires_authentication(seeded_app, op):
+    method, on_item, body = _METHODS[op]
+    path = _path_for(seeded_app, on_item, f"authn-{op}")
+    resp = seeded_app["client"].request(method, path, json=body)
+    assert resp.status_code == 401
+
+
+@pytest.mark.parametrize("op", list(_METHODS))
+def test_every_method_requires_admin(seeded_app, op):
+    method, on_item, body = _METHODS[op]
+    path = _path_for(seeded_app, on_item, f"authz-{op}")
+    resp = seeded_app["client"].request(method, path, json=body, headers=_auth(seeded_app["analyst_token"]))
+    assert resp.status_code == 403
+
+
+@pytest.mark.parametrize("op", ["get", "update", "delete"])
+def test_missing_digest_is_404(seeded_app, op):
+    method, _, body = _METHODS[op]
+    resp = seeded_app["client"].request(
+        method, f"{_DIGESTS}/kd_doesnotexist", json=body, headers=_auth(seeded_app["admin_token"])
+    )
+    assert resp.status_code == 404

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from contextlib import contextmanager
 
 import pytest
 
@@ -68,6 +69,7 @@ def test_body_is_the_spec_shape(client):
         "first_name",
         "email",
         "is_admin",
+        "is_super_admin",
         "admin_elevated",
         "credential",
         "features",
@@ -75,8 +77,29 @@ def test_body_is_the_spec_shape(client):
         "instance",
         "journey",
         "external_identity",
+        "conversations",
+        "telemetry",
     }
-    assert set(body["features"]) == {"can_chat", "can_agent_profiles", "can_news", "password_auth", "data_apps"}
+    assert set(body["telemetry"]) == {"required", "off_notice"}
+    assert set(body["features"]) == {
+        "can_chat",
+        "can_agent_profiles",
+        "can_news",
+        "can_agnes_features",
+        "password_auth",
+        "data_apps",
+        "can_agent_conversations",
+        "can_agent_topics",
+        "can_chat_channels",
+        "can_agent_panel",
+        "can_notifications",
+        "can_personal_agent",
+        "can_artifacts",
+        "can_wallet",
+        "can_user_memory",
+        "can_review_memory",
+    }
+    assert all(isinstance(value, bool) for value in body["features"].values())
     assert set(body["brand"]) == {"name", "short"}
     assert set(body["instance"]) == {"id", "web_url"}
     assert set(body["journey"]) == {"started", "completed_steps", "total_steps"}
@@ -84,6 +107,72 @@ def test_body_is_the_spec_shape(client):
     # (e.g. this instance's frozen DuckDB app-state backend, A3), a dict
     # shaped like GET /api/me/external-identity otherwise.
     assert body["external_identity"] is None or isinstance(body["external_identity"], dict)
+    assert body["conversations"] is None or set(body["conversations"]) == {"running", "limit"}
+
+
+class _CountingManager:
+    def __init__(self, running: int, cap: int) -> None:
+        from app.chat.config import ChatConfig
+
+        self._running = running
+        self.config = ChatConfig(concurrency_per_user=cap)
+        self.asked_for: list[str] = []
+
+    def active_count_for_user(self, user_email: str) -> int:
+        self.asked_for.append(user_email)
+        return self._running
+
+
+@contextmanager
+def _chat_manager(client, manager):
+    state = client["client"].app.state
+    previous = getattr(state, "chat_manager", None)
+    state.chat_manager = manager
+    try:
+        yield
+    finally:
+        if previous is None:
+            del state.chat_manager
+        else:
+            state.chat_manager = previous
+
+
+def test_conversations_reports_the_callers_running_count_against_the_live_cap(client):
+    manager = _CountingManager(running=2, cap=5)
+    with _chat_manager(client, manager):
+        body = _get(client, client["analyst_token"]).json()
+    assert body["conversations"] == {"running": 2, "limit": 5}
+    assert manager.asked_for == ["analyst@test.com"]
+
+
+def test_conversations_is_null_when_chat_is_off_even_though_chat_state_exists(client):
+    from app.chat.config import ChatConfig
+
+    state = client["client"].app.state
+    previous = (
+        getattr(state, "chat_manager", None),
+        getattr(state, "chat_repo", None),
+        getattr(state, "chat_config", None),
+    )
+    state.chat_manager = None
+    state.chat_repo = object()
+    state.chat_config = ChatConfig(enabled=False)
+    try:
+        body = _get(client, client["analyst_token"]).json()
+    finally:
+        state.chat_manager, state.chat_repo, state.chat_config = previous
+    assert body["conversations"] is None
+
+
+def test_conversations_is_null_rather_than_an_error_when_the_count_fails(client):
+    class BrokenManager(_CountingManager):
+        def active_count_for_user(self, user_email: str) -> int:
+            raise RuntimeError("coordination backend away")
+
+    with _chat_manager(client, BrokenManager(0, 3)):
+        r = _get(client, client["analyst_token"])
+    assert r.status_code == 200
+    assert r.json()["conversations"] is None
 
 
 def test_first_name_is_the_leading_word_of_a_two_word_display_name(client):
@@ -217,3 +306,26 @@ def test_brand_short_falls_back_to_the_full_brand(client, monkeypatch):
     monkeypatch.delenv("AGNES_INSTANCE_BRAND_SHORT", raising=False)
     brand = _get(client, client["analyst_token"]).json()["brand"]
     assert brand == {"name": "Acme Data Analyst", "short": "Acme Data Analyst"}
+
+
+def test_telemetry_required_follows_the_group_policy(client):
+    admin = {"Authorization": f"Bearer {client['admin_token']}"}
+    c = client["client"]
+    r = c.post("/api/admin/groups", headers=admin, json={"name": "Contractors"})
+    assert r.status_code == 201, r.text
+    group_id = r.json()["id"]
+    r = c.post(f"/api/admin/groups/{group_id}/members", headers=admin, json={"email": "analyst@test.com"})
+    assert r.status_code == 201, r.text
+    policy = {"sections": {"session_telemetry": {"required_for_groups": ["contractors"]}}}
+    r = c.post("/api/admin/server-config", headers=admin, json=policy)
+    assert r.status_code == 200, r.text
+    try:
+        assert _get(client, client["analyst_token"]).json()["telemetry"]["required"] is True
+        assert _get(client, client["viewer_token"]).json()["telemetry"]["required"] is False
+    finally:
+        c.post(
+            "/api/admin/server-config",
+            headers=admin,
+            json={"sections": {"session_telemetry": {"required_for_groups": []}}},
+        )
+    assert _get(client, client["analyst_token"]).json()["telemetry"]["required"] is False

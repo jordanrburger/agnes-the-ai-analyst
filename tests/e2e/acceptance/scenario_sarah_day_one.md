@@ -4,8 +4,7 @@
 > with the cloud-hosted Agnes chat. The story is the spec; the 12 assertion
 > checkpoints (numbered) are what must pass before the v1 ship can flip
 > `chat.enabled: true` on a customer instance. The same checkpoints back the
-> automated test (`test_sarah_day_one.py`) and the manual runbook
-> (`MANUAL_RUNBOOK.md`).
+> manual runbook (`MANUAL_RUNBOOK.md`).
 
 **Cast:**
 - **Sarah** — new sales-ops analyst at the customer org. Doesn't have Claude Code installed. Has a corporate email and a Slack account.
@@ -15,7 +14,7 @@
 **Pre-conditions (operator setup):**
 - Agnes deployed at `https://agnes.acme.test` (substitute hostname).
 - `chat.enabled: true`, `chat.provider: docker`, `chat.docker_image: "agnes-chat-sandbox:latest"` in `instance.yaml`.
-- `ANTHROPIC_API_KEY`, `APPS_RUNNER_URL`, `APPS_RUNNER_TOKEN`, `JWT_SECRET_KEY`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` all set in server env.
+- `ANTHROPIC_API_KEY`, `APPS_RUNNER_URL`, `APPS_RUNNER_TOKEN`, `JWT_SECRET_KEY` all set in server env; `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` saved in `/admin/server-config` → Slack bot.
 - Sandbox image built (one-time): `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`; apps-runner sidecar running (`docker compose --profile apps up -d apps-runner`).
 - Slack app installed in `acme.slack.com` from `services/slack_bot/manifest.yaml`.
 - Sample warehouse data loaded:

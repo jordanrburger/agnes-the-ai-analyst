@@ -1,0 +1,15 @@
+.aav-wrap {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  vertical-align: middle;
+}
+
+.aav-plate {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  border-radius: var(--ds-radius-card, 14px);
+  background: color-mix(in srgb, var(--aav-tint, var(--ds-surface-sunken)) 12%, var(--ds-surface));
+}

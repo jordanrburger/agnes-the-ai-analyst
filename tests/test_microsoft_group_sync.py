@@ -29,57 +29,6 @@ from src.repositories.users import UserRepository
 # ---------------------------------------------------------------------------
 
 
-class TestMockFlag:
-    def test_returns_parsed_list(self, monkeypatch):
-        monkeypatch.setenv(
-            "AGNES_MICROSOFT_GRAPH_MOCK_GROUPS",
-            "g-a|grp-a@example.com|Group A, g-b|grp-b@example.com|Group B , g-c|grp-c@example.com",
-        )
-        from app.auth.microsoft_group_sync import fetch_user_groups
-
-        assert fetch_user_groups("any-token") == [
-            {"id": "g-a", "mail": "grp-a@example.com", "displayName": "Group A"},
-            {"id": "g-b", "mail": "grp-b@example.com", "displayName": "Group B"},
-            {"id": "g-c", "mail": "grp-c@example.com", "displayName": ""},
-        ]
-
-    def test_id_only_entry(self, monkeypatch):
-        monkeypatch.setenv("AGNES_MICROSOFT_GRAPH_MOCK_GROUPS", "g-only-id")
-        from app.auth.microsoft_group_sync import fetch_user_groups
-
-        assert fetch_user_groups("any-token") == [{"id": "g-only-id", "mail": "", "displayName": ""}]
-
-    def test_display_name_only_entry(self, monkeypatch):
-        monkeypatch.setenv("AGNES_MICROSOFT_GRAPH_MOCK_GROUPS", "g-x||Display Only")
-        from app.auth.microsoft_group_sync import fetch_user_groups
-
-        assert fetch_user_groups("any-token") == [{"id": "g-x", "mail": "", "displayName": "Display Only"}]
-
-    def test_empty_value_returns_empty_list(self, monkeypatch):
-        monkeypatch.setenv("AGNES_MICROSOFT_GRAPH_MOCK_GROUPS", "")
-        from app.auth.microsoft_group_sync import fetch_user_groups
-
-        assert fetch_user_groups("any-token") == []
-
-    def test_trailing_commas_are_skipped(self, monkeypatch):
-        monkeypatch.setenv("AGNES_MICROSOFT_GRAPH_MOCK_GROUPS", "g-a|a@x, , ,g-b|b@x,,")
-        from app.auth.microsoft_group_sync import fetch_user_groups
-
-        assert fetch_user_groups("tok") == [
-            {"id": "g-a", "mail": "a@x", "displayName": ""},
-            {"id": "g-b", "mail": "b@x", "displayName": ""},
-        ]
-
-    def test_entry_with_no_id_is_skipped(self, monkeypatch):
-        """The id is what group identity now hangs on — a mock entry that
-        omits it (leading ``|``) is dropped rather than mirrored under a
-        blank id."""
-        monkeypatch.setenv("AGNES_MICROSOFT_GRAPH_MOCK_GROUPS", "|no-id@example.com,g-ok|ok@example.com")
-        from app.auth.microsoft_group_sync import fetch_user_groups
-
-        assert fetch_user_groups("tok") == [{"id": "g-ok", "mail": "ok@example.com", "displayName": ""}]
-
-
 # ---------------------------------------------------------------------------
 # Real path — Microsoft Graph GET /me/transitiveMemberOf/microsoft.graph.group
 # ---------------------------------------------------------------------------
@@ -168,27 +117,29 @@ class TestRealFetchPagination:
         assert [g["mail"] for g in groups] == ["page1@example.com", "page2@example.com"]
         assert len(calls) == 2
 
-    def test_no_access_token_fails_soft(self, real_path_env, monkeypatch):
+    def test_no_access_token_is_unavailable(self, real_path_env, monkeypatch):
         def fake_get(*a, **kw):
             raise AssertionError("must not call Graph with no access token")
 
         monkeypatch.setattr("app.auth.microsoft_group_sync.requests.get", fake_get)
-        from app.auth.microsoft_group_sync import fetch_user_groups
+        from app.auth.microsoft_group_sync import GroupFetchUnavailable, fetch_user_groups
 
-        assert fetch_user_groups("") == []
+        with pytest.raises(GroupFetchUnavailable):
+            fetch_user_groups("")
 
-    def test_http_error_fails_soft(self, real_path_env, monkeypatch):
+    def test_http_error_is_unavailable(self, real_path_env, monkeypatch):
         import requests
 
         def fake_get(*a, **kw):
             raise requests.RequestException("boom")
 
         monkeypatch.setattr("app.auth.microsoft_group_sync.requests.get", fake_get)
-        from app.auth.microsoft_group_sync import fetch_user_groups
+        from app.auth.microsoft_group_sync import GroupFetchUnavailable, fetch_user_groups
 
-        assert fetch_user_groups("tok") == []
+        with pytest.raises(GroupFetchUnavailable):
+            fetch_user_groups("tok")
 
-    def test_malformed_response_fails_soft(self, real_path_env, monkeypatch):
+    def test_malformed_response_is_unavailable(self, real_path_env, monkeypatch):
         class _BadResponse:
             def raise_for_status(self):
                 pass
@@ -197,9 +148,10 @@ class TestRealFetchPagination:
                 raise ValueError("not json")
 
         monkeypatch.setattr("app.auth.microsoft_group_sync.requests.get", lambda *a, **kw: _BadResponse())
-        from app.auth.microsoft_group_sync import fetch_user_groups
+        from app.auth.microsoft_group_sync import GroupFetchUnavailable, fetch_user_groups
 
-        assert fetch_user_groups("tok") == []
+        with pytest.raises(GroupFetchUnavailable):
+            fetch_user_groups("tok")
 
     def test_page_cap_stops_a_runaway_next_link_loop(self, real_path_env, monkeypatch):
         """A malicious/malformed nextLink that never terminates must not

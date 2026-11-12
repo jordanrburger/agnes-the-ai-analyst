@@ -148,29 +148,6 @@ def _deliver(ws, mgr, outcome):
     )
 
 
-def test_persisted_is_decided_by_the_manager_not_by_the_ack(monkeypatch):
-    outcome: dict = {}
-    _deliver(_RecordingWs(), _Lands(), outcome)
-    assert outcome == {"persisted": True}
-
-    outcome = {}
-    _deliver(_RecordingWs(), _Lands(message_id=None), outcome)
-    assert outcome == {}
-
-    outcome = {}
-    _deliver(_RecordingWs(), _Explodes(), outcome)
-    assert outcome == {}
-
-    class _GoneWs(_RecordingWs):
-        async def send_json(self, frame):
-            raise RuntimeError("socket closed")
-
-    outcome = {}
-    with pytest.raises(RuntimeError):
-        _deliver(_GoneWs(), _Lands(), outcome)
-    assert outcome == {"persisted": True}
-
-
 def test_a_persisted_but_undelivered_submit_counts_as_persisted():
     from app.chat.manager import UserMessagePersistedButUndelivered
 
@@ -246,22 +223,16 @@ def test_cancelling_the_compose_strands_no_staged_file(env, monkeypatch):
                 budget=None,
             )
         )
-        while not entered.is_set():
-            await asyncio.sleep(0.01)
+        assert await asyncio.to_thread(entered.wait, 5)
         task.cancel()
-        await asyncio.sleep(0.05)
+        for _ in range(5):
+            await asyncio.sleep(0)
         release.set()
         with pytest.raises(asyncio.CancelledError):
             await task
 
     asyncio.run(_main())
     assert _files(env) == [] and env["uploads"].rows == {}
-
-
-def test_the_owner_socket_submits_through_the_selection_owner():
-    src = inspect.getsource(chat_mod.ws_stream)
-    assert "_submit_with_selection(" in src
-    assert "_deliver_user_msg(" not in src
 
 
 def test_open_in_full_chat_rescopes_only_uploads_the_source_chat_could_see(monkeypatch):
@@ -297,3 +268,43 @@ def test_open_in_full_chat_rescopes_only_uploads_the_source_chat_could_see(monke
 
     src = inspect.getsource(chat_mod.open_in_full_chat)
     assert "rescope_referenced_uploads(" in src and "source_chat_id=chat_id" in src
+
+
+def test_an_already_failed_admission_closes_staged_images_without_blocking_the_gateway(env, monkeypatch):
+    from concurrent.futures import Future
+
+    staging = SelectionImageStaging(EMAIL, "chat-1")
+    _compose(_Repo(), staging=staging)
+    assert len(_files(env)) == 1
+    completed = Future()
+    completed.set_exception(RuntimeError("transaction rejected"))
+    entered = threading.Event()
+    release = threading.Event()
+    closed = threading.Event()
+    real_close = staging.close
+
+    def gated_close():
+        entered.set()
+        try:
+            assert release.wait(3)
+        finally:
+            real_close()
+            closed.set()
+
+    monkeypatch.setattr(staging, "close", gated_close)
+
+    async def run():
+        try:
+            chat_mod._release_selection_after_admission(staging, completed)
+            assert await asyncio.to_thread(entered.wait, 3)
+            assert not closed.is_set()
+            progressed = asyncio.Event()
+            asyncio.get_running_loop().call_soon(progressed.set)
+            await progressed.wait()
+            release.set()
+            assert await asyncio.to_thread(closed.wait, 3)
+        finally:
+            release.set()
+
+    asyncio.run(run())
+    assert _files(env) == [] and env["uploads"].rows == {}

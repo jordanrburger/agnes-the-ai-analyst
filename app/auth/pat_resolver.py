@@ -22,8 +22,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 import duckdb
 from fastapi import Request
@@ -44,10 +45,18 @@ ResolutionReason = Literal[
     "agent_pat_wrong_surface",
     "agent_pat_agent_deleted",
     "agent_owner_deactivated",
+    "agent_paused",
+    "task_yielded",
     "pat_scope_forbidden",
     "pat_parent_revoked",
+    "pat_parent_expired",
     "session_revoked",
     "wrong_token_type",
+    "channel_capability_not_allowed",
+    "channel_turn_not_running",
+    "channel_scope_not_shared",
+    "channel_sealed",
+    "chat_channels_disabled",
 ]
 
 # Path prefixes an agent PAT (typ="agent_pat") is allowed to authenticate
@@ -97,6 +106,7 @@ def _agent_pat_path_allowed(method: str, path: str) -> bool:
         return True
     return any(method == allowed and pattern.fullmatch(path) for allowed, pattern in _AGENT_PAT_ALLOWED_PATTERNS)
 
+
 # JWT `typ` values that live in `personal_access_tokens` and must run the
 # same DB-backed validity chain (revoked/expired/unknown/hash-mismatch +
 # last-used bookkeeping) below.
@@ -117,7 +127,7 @@ ADMIN_GATE_CLOSED_CLAIM = "admin_gate_closed"
 # is refused before any lookup. `None` is the claim-less chat-runner token
 # (`app.auth.access.mint_session_jwt`, `scope="chat"`).
 GENERAL_AUTH_TOKEN_TYPES = frozenset(
-    {None, "session", "pat", "agent_pat", "co_session", "agent_session", "data_app_viewer"}
+    {None, "session", "pat", "agent_pat", "co_session", "agent_session", "data_app_viewer", "channel_session"}
 )
 
 
@@ -167,6 +177,7 @@ def session_revoked(user: dict, issued_at: datetime | float | None) -> bool:
 # `finally`), credentials minted from an interactive session JWT (no
 # revocable row to bind to), and every credential minted before this release.
 PARENT_TOKEN_ID_CLAIM = "parent_token_id"
+ANCESTOR_TOKEN_IDS_CLAIM = "ancestor_token_ids"
 
 
 def pat_is_expired(record: dict) -> bool:
@@ -192,6 +203,123 @@ def pat_is_expired(record: dict) -> bool:
     if exp_at.tzinfo is None:
         exp_at = exp_at.replace(tzinfo=UTC)
     return datetime.now(UTC) > exp_at
+
+
+def revocable_lineage(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    if payload.get("typ") not in _PAT_LIKE_TYPES or not payload.get("jti"):
+        return ()
+    parent_id = payload.get(PARENT_TOKEN_ID_CLAIM)
+    return (payload["jti"], parent_id) if parent_id else (payload["jti"],)
+
+
+def token_ancestry(payload: Mapping[str, Any]) -> tuple[str, ...] | None:
+    ancestors = payload.get(ANCESTOR_TOKEN_IDS_CLAIM, [])
+    if not isinstance(ancestors, list) or not all(isinstance(token_id, str) and token_id for token_id in ancestors):
+        return None
+    parent_id = payload.get(PARENT_TOKEN_ID_CLAIM)
+    return (parent_id, *ancestors) if parent_id else tuple(ancestors)
+
+
+def ancestry_claims(payload: Mapping[str, Any]) -> dict[str, Any]:
+    ancestry = token_ancestry(payload)
+    return {ANCESTOR_TOKEN_IDS_CLAIM: list(ancestry)} if ancestry else {}
+
+
+def lineage_claims(payload: Mapping[str, Any]) -> dict[str, Any]:
+    if payload.get("typ") not in _PAT_LIKE_TYPES or not payload.get("jti"):
+        return {}
+    return {PARENT_TOKEN_ID_CLAIM: payload["jti"], **ancestry_claims(payload)}
+
+
+def lineage_refusal(
+    tokens_repo: Any, token_ids: Iterable[str], *, check_expiry: bool = True
+) -> ResolutionReason | None:
+    for token_id in token_ids:
+        row = tokens_repo.get_by_id(token_id)
+        if not row or row.get("revoked_at") is not None:
+            return "pat_parent_revoked"
+        if check_expiry and pat_is_expired(row):
+            return "pat_parent_expired"
+        if row.get("scopes") is not None and row["scopes"] not in _RESOLVABLE_STORED_PAT_SCOPES:
+            return "pat_scope_forbidden"
+    return None
+
+
+SESSION_CLAIM = "parent_session"
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+OAUTH_TOKEN_HASH_CLAIM = "parent_oauth_token_hash"
+
+
+def credential_anchor_claims(payload: Mapping[str, Any], token: str | None) -> dict[str, Any]:
+    claims: dict[str, Any] = {}
+    if payload.get("typ") == "session" and payload.get("iat") is not None and payload.get("sub"):
+        claims[SESSION_CLAIM] = {"sub": payload["sub"], "iat": int(payload["iat"]), "exp": payload.get("exp")}
+    elif SESSION_CLAIM in payload:
+        claims[SESSION_CLAIM] = payload[SESSION_CLAIM]
+    if payload.get("scope") == "mcp-oauth" and token:
+        claims[OAUTH_TOKEN_HASH_CLAIM] = hashlib.sha256(token.encode()).hexdigest()
+    elif OAUTH_TOKEN_HASH_CLAIM in payload:
+        claims[OAUTH_TOKEN_HASH_CLAIM] = payload[OAUTH_TOKEN_HASH_CLAIM]
+    claims.update(ancestry_claims(payload))
+    return claims
+
+
+def _is_storable_text(value: Any) -> bool:
+    if not isinstance(value, str) or not value or "\x00" in value:
+        return False
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _is_epoch_seconds(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _session_anchor_refusal(
+    user: Mapping[str, Any], session: Any, *, check_expiry: bool = True
+) -> ResolutionReason | None:
+    if not isinstance(session, Mapping):
+        return "invalid_token"
+    sub, iat, exp = session.get("sub"), session.get("iat"), session.get("exp")
+    if not _is_storable_text(sub) or not _is_epoch_seconds(iat) or not _is_epoch_seconds(exp):
+        return "invalid_token"
+    try:
+        issued_at = datetime.fromtimestamp(iat, tz=UTC)
+        expires_at = datetime.fromtimestamp(exp, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return "invalid_token"
+    if check_expiry and expires_at <= datetime.now(UTC):
+        return "invalid_token"
+    if sub == user.get("id"):
+        session_user: Mapping[str, Any] | None = user
+    else:
+        from src.repositories import users_repo
+
+        session_user = users_repo().get_by_id(sub)
+    if not session_user or not bool(session_user.get("active", True)):
+        return "session_revoked"
+    return "session_revoked" if session_revoked(dict(session_user), issued_at) else None
+
+
+def credential_anchor_refusal(
+    user: Mapping[str, Any], payload: Mapping[str, Any], *, check_expiry: bool = True
+) -> ResolutionReason | None:
+    if SESSION_CLAIM in payload:
+        refusal = _session_anchor_refusal(user, payload[SESSION_CLAIM], check_expiry=check_expiry)
+        if refusal:
+            return refusal
+    if OAUTH_TOKEN_HASH_CLAIM in payload:
+        from app.auth.mcp_oauth import access_token_hash_is_live
+
+        oauth_token_hash = payload[OAUTH_TOKEN_HASH_CLAIM]
+        if not isinstance(oauth_token_hash, str) or not _SHA256_HEX_RE.fullmatch(oauth_token_hash):
+            return "invalid_token"
+        if not access_token_hash_is_live(oauth_token_hash, check_expiry=check_expiry):
+            return "invalid_token"
+    return None
 
 
 def _stash_payload(request: Request | None, payload: dict) -> None:
@@ -227,6 +355,35 @@ def _stash_payload(request: Request | None, payload: dict) -> None:
 # non-admin (or admin, if the owner is Admin) REST/MCP endpoint.
 DATA_APP_GIT_SCOPE_PREFIX = "data-app-git:"
 TELEMETRY_SCOPE = "telemetry"
+_RESOLVABLE_STORED_PAT_SCOPES = frozenset({"general", "bootstrap-analyst", TELEMETRY_SCOPE})
+
+
+def _stored_scope_refused(record: Mapping[str, Any], user: Mapping[str, Any], payload: Mapping[str, Any]) -> bool:
+    stored = record.get("scopes")
+    if stored is None:
+        claim = payload.get("scope") or ""
+        if claim.startswith(DATA_APP_PREVIEW_SCOPE_PREFIX):
+            if payload.get("exp") is None:
+                return True
+            lifetime = int(payload.get("exp") or 0) - int(payload.get("iat") or 0)
+            return lifetime > DATA_APP_PREVIEW_TOKEN_TTL_S + _TOKEN_LIFETIME_SLACK_S
+        if claim.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
+            from src.data_apps.identity import runtime_principal_id
+            from src.repositories import data_apps_repo
+
+            app = data_apps_repo().get_by_slug(claim[len(DATA_APP_SERVICE_SCOPE_PREFIX) :])
+            return app is None or runtime_principal_id(app) != str(record.get("user_id"))
+        if claim != TELEMETRY_SCOPE:
+            return False
+        stored = claim
+    if stored not in _RESOLVABLE_STORED_PAT_SCOPES:
+        return True
+    if stored == TELEMETRY_SCOPE and record.get("expires_at") is not None:
+        from src.service_accounts import is_service_account
+
+        return not is_service_account(user)
+    return False
+
 
 # Scope prefix minted by `app.api.data_apps._mint_preview_token` for the
 # short-TTL in-chat preview-iframe capability (wave 3C, spec §7 / Q4). Mirrors
@@ -238,6 +395,8 @@ TELEMETRY_SCOPE = "telemetry"
 # resolved identity as authorized (a preview token minted for one app must
 # never authorize viewing a different one).
 DATA_APP_PREVIEW_SCOPE_PREFIX = "data-app-preview:"
+DATA_APP_PREVIEW_TOKEN_TTL_S = 1800
+_TOKEN_LIFETIME_SLACK_S = 60
 
 # Scope prefix minted by `app.api.data_apps._mint_service_token` for the
 # RUNTIME credential a hosted app calls the Agnes API with (`AGNES_TOKEN`).
@@ -266,6 +425,24 @@ DATA_APP_SERVICE_SCOPE_PREFIX = "data-app:"
 # and vice versa. Pinned by a test.
 DATA_APP_VIEWER_SCOPE_PREFIX = "data-app-viewer:"
 DATA_APP_VIEWER_TYP = "data_app_viewer"
+TOKEN_SCOPES_CLAIM = "scopes"
+JOB_RUN_CLAIM = "job_run"
+
+
+def _job_run_refused(payload: Mapping[str, Any]) -> bool:
+    run_id = payload.get(JOB_RUN_CLAIM)
+    if run_id is None:
+        return False
+    scope = str(payload.get("scope") or "")
+    if not isinstance(run_id, str) or not scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
+        return True
+    from src.repositories import RequiresPostgresBackend, data_app_jobs_repo
+
+    try:
+        run = data_app_jobs_repo().get_run_by_id(run_id)
+    except RequiresPostgresBackend:
+        return True
+    return run is None or run["status"] != "running" or run["app_slug"] != scope[len(DATA_APP_SERVICE_SCOPE_PREFIX) :]
 
 # The API surface a hosted data app may reach.
 #
@@ -344,7 +521,10 @@ _DATA_APP_ALLOWED_SUBTREES = (
 # token's own `data-app:<slug>` scope here — the caller can name any app's
 # tables in the path, so pinning "this token's slug == this path's slug" is
 # the route handler's job, not this gate's.
-_DATA_APP_ALLOWED_PATTERNS = (re.compile(r"^/api/data-apps/[^/]+/tables(?:/[^/]+(?:/rows)?)?$"),)
+_DATA_APP_ALLOWED_PATTERNS = (
+    re.compile(r"^/api/data-apps/[^/]+/tables(?:/[^/]+(?:/rows)?)?$"),
+    re.compile(r"^/api/data-apps/[^/]+/files(?:/.+)?$"),
+)
 
 
 def _data_app_path_allowed(path: str) -> bool:
@@ -425,7 +605,8 @@ def resolve_token_to_user(
     if scope == TELEMETRY_SCOPE and not allow_telemetry_scope:
         return None, "pat_scope_forbidden"
 
-    if scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
+    token_scopes = payload.get(TOKEN_SCOPES_CLAIM)
+    if scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX) and token_scopes is None:
         # Callers that omit `request` fall through to path="" — which matches
         # no prefix, so the service token is fail-closed rejected there, the
         # same way an agent PAT is (see `_AGENT_PAT_ALLOWED_PREFIXES` below).
@@ -440,6 +621,20 @@ def resolve_token_to_user(
             logger.warning(
                 "data-app service token refused off-surface: scope=%s path=%s",
                 scope,
+                path or "<no-request>",
+            )
+            return None, "pat_scope_forbidden"
+
+    if token_scopes is not None:
+        from app.auth.token_scopes import admits
+
+        path = request.url.path if request is not None else ""
+        method = getattr(request, "method", "") if request is not None else ""
+        if not isinstance(token_scopes, list) or not admits(token_scopes, method, path):
+            logger.warning(
+                "scoped token refused off-scope: scopes=%s method=%s path=%s",
+                token_scopes,
+                method or "<no-request>",
                 path or "<no-request>",
             )
             return None, "pat_scope_forbidden"
@@ -475,7 +670,30 @@ def resolve_token_to_user(
     typ = payload.get("typ")
     co_session_id = payload.get("chat_session_id")
 
-    if typ == "co_session" or co_session_id:
+    if typ == "channel_session":
+        from src.chat_channels.capabilities import CAPABILITY_REFUSAL_CODE, channel_capability_allowed
+        from src.chat_channels.rules import build_channel_principal
+
+        path = request.url.path if request is not None else ""
+        method = getattr(request, "method", "") if request is not None else ""
+        if not channel_capability_allowed(method, path):
+            return None, CAPABILITY_REFUSAL_CODE
+        session_id = payload.get("chat_session_id")
+        turn_id = payload.get("channel_turn_id")
+        attempt = payload.get("channel_attempt")
+        if not session_id or not turn_id or not isinstance(attempt, int):
+            return None, "invalid_token"
+        channel_principal, channel_reason = build_channel_principal(session_id, turn_id, attempt)
+        if channel_principal is None:
+            return None, channel_reason or "invalid_token"
+        from app.auth.run_identity import session_agent_is_paused
+
+        if session_agent_is_paused(session_id):
+            return None, "agent_paused"
+        _stash_payload(request, payload)
+        return channel_principal, None
+
+    if typ in ("co_session", "agent_session") or co_session_id:
         # Route chat-session reads through the repo factory so co-session
         # resolution works on either backend (DuckDB or Postgres). The old
         # path read these tables off the always-DuckDB system connection, so on
@@ -508,29 +726,43 @@ def resolve_token_to_user(
             # but names a session/agent/owner that no longer resolves must
             # never fall through to the owner-identity path below.
             from app.auth.session_principal import AgentPrincipal
-            from src.agent_scope_intersection import resolve_agent_authority
+            from src.agent_action_policy import is_action_mode_session
+            from src.agent_scope_intersection import resolve_caller_authority
             from src.repositories import agents_repo, users_repo
 
+            if not co_session_id:
+                return None, "invalid_token"
             session = chat_session_repo().get_session(co_session_id)
             if session is None:
                 return None, "invalid_token"
             agent_id = getattr(session, "agent_id", None)
             if not agent_id:
                 return None, "invalid_token"
-            agent = agents_repo().get_by_id(agent_id)
+            from src.agents_managed import is_managed
+
+            if is_managed(agent_id):
+                from src.workflows.agent_claims import managed_session_refusal
+
+                if managed_session_refusal(session) is not None:
+                    return None, "invalid_token"
+                agent = agents_repo().get_by_id(agent_id, include_managed=True)
+            else:
+                agent = agents_repo().get_by_id(agent_id)
             if not agent or agent.get("deleted_at") is not None:
                 return None, "invalid_token"
             owner = users_repo().get_by_id(agent.get("owner_user_id") or "")
             if not owner:
                 return None, "invalid_token"
-            # The principal below runs on the OWNER's authority — a shared
-            # agent answers a colleague with its owner's access. A deactivated
-            # owner has none to lend: their own tokens die at the `active`
-            # check further down, and an agent session driven by someone else
-            # must die the same way, or a leaver's agent keeps their reach
-            # alive for whoever it was shared with (TCRD-282).
             if not bool(owner.get("active", True)):
                 return None, "agent_owner_deactivated"
+            from app.auth.run_identity import agent_is_paused
+
+            if agent_is_paused(agent_id):
+                return None, "agent_paused"
+            from app.auth.run_identity import session_run_is_yielded
+
+            if session_run_is_yielded(co_session_id):
+                return None, "task_yielded"
             # C2.3 caller binding: WHO is actually driving this turn — the
             # owner when they run their own agent, a different user when the
             # agent was shared to them. The JWT itself carries no identity
@@ -548,14 +780,17 @@ def resolve_token_to_user(
             caller = users_repo().get_by_email(session.user_email)
             if not caller:
                 return None, "invalid_token"
+            if not bool(caller.get("active", True)):
+                return None, "deactivated"
             agent_principal = AgentPrincipal(
                 session_id=co_session_id,
                 agent_id=agent_id,
                 owner_user_id=owner["id"],
                 owner_email=owner["email"],
-                intersection=resolve_agent_authority(agent_id),
+                intersection=resolve_caller_authority(agent_id, caller["id"]),
                 caller_user_id=caller["id"],
                 caller_email=caller["email"],
+                action_mode=is_action_mode_session(session),
             )
             _stash_payload(request, payload)
             return agent_principal, None
@@ -565,6 +800,17 @@ def resolve_token_to_user(
         session = chat_session_repo().get_session(co_session_id)
         if session is not None and bool(session.is_co_session):
             return None, "invalid_token"  # FAIL CLOSED
+        if session is not None and getattr(session, "channel_thread_id", None):
+            return None, "invalid_token"
+        if session is not None and getattr(session, "agent_id", None):
+            from app.auth.run_identity import agent_is_paused
+
+            if agent_is_paused(session.agent_id):
+                return None, "agent_paused"
+            from app.auth.run_identity import session_run_is_yielded
+
+            if session_run_is_yielded(co_session_id):
+                return None, "task_yielded"
 
     from src.repositories import access_token_repo, users_repo
 
@@ -593,6 +839,10 @@ def resolve_token_to_user(
         if payload.get(ADMIN_GATE_CLOSED_CLAIM) is True:
             user["admin_gate_closed"] = True
         if payload.get("scope") == "mcp-oauth":
+            from app.auth.mcp_oauth import issued_access_token
+
+            if issued_access_token(token) is None:
+                return None, "invalid_token"
             # F0 audit-context (Task 1): stamp so
             # src.audit_helpers.client_kind_from_user classifies every
             # request authenticated by an MCP-OAuth connector token (Claude
@@ -620,6 +870,7 @@ def resolve_token_to_user(
         if payload.get("typ") == "session" and session_revoked(user, payload.get("iat")):
             return None, "session_revoked"
 
+        user.setdefault("credential_surface", "all")
         _schedule_group_resync(user)
         _stash_payload(request, payload)
         return user, None
@@ -640,14 +891,20 @@ def resolve_token_to_user(
     # revokes this one too, with no sweep to run and nothing to remember.
     # A parent row that has vanished outright counts as revoked (fail closed):
     # the alternative is a successor that outlives a hard-deleted PAT.
-    parent_id = payload.get(PARENT_TOKEN_ID_CLAIM)
-    if parent_id:
-        parent = tokens_repo.get_by_id(parent_id)
-        if not parent or parent.get("revoked_at") is not None:
-            return None, "pat_parent_revoked"
+    ancestry = token_ancestry(payload)
+    if ancestry is None:
+        return None, "invalid_token"
+    parent_refusal = lineage_refusal(tokens_repo, ancestry, check_expiry=scope != TELEMETRY_SCOPE)
+    if parent_refusal:
+        return None, parent_refusal
+    anchor_refusal = credential_anchor_refusal(user, payload)
+    if anchor_refusal:
+        return None, anchor_refusal
 
     if pat_is_expired(record):
         return None, "pat_expired"
+    if _stored_scope_refused(record, user, payload) or _job_run_refused(payload):
+        return None, "pat_scope_forbidden"
 
     # Defense-in-depth: stored token_hash must match sha256(bearer JWT).
     # Protects against a forged-but-unrevoked JWT using a stolen signing key.
@@ -673,6 +930,10 @@ def resolve_token_to_user(
         agent = agents_repo().get_by_id(payload.get("agent_id", ""))
         if not agent or agent.get("deleted_at") is not None:
             return None, "agent_pat_agent_deleted"
+        from app.auth.run_identity import agent_is_paused
+
+        if agent_is_paused(agent["id"]):
+            return None, "agent_paused"
 
     # First-use-from-new-IP audit entry (#12 acceptance criterion).
     # Only emit when the IP changes on a *subsequent* use — the very
@@ -711,6 +972,10 @@ def resolve_token_to_user(
 
     user["pat_kind"] = payload.get("typ")
     user["pat_scope"] = scope
+    if token_scopes:
+        user["token_scopes"] = list(token_scopes)
+    if payload.get(JOB_RUN_CLAIM):
+        user["job_run_id"] = str(payload[JOB_RUN_CLAIM])
 
     if payload.get("typ") != "agent_pat":
         _schedule_group_resync(user)

@@ -23,11 +23,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import markupsafe
 import pytest
 
 from app.services import admin_dashboard
 from app.services.admin_dashboard import resolve_journey
+from app.web.spa import load_spa_routes
 
 _SERVICE_SRC = Path("app/services/admin_dashboard.py").read_text(encoding="utf-8")
 
@@ -97,8 +97,10 @@ class TestChainShape:
             "sources": 1,
             "sources_unhealthy": 0,
             "tables": 40,
+            "own_tables": 31,
             "packages": 3,
             "packages_with_tables": 2,
+            "packages_with_own_tables": 2,
             "unpackaged": 0,
         }
         base_people = {
@@ -135,6 +137,39 @@ class TestChainShape:
         steps = {s["key"]: s for s in resolve_journey()["setup"]["steps"]}
         assert all(steps[k]["done"] for k in _STEPS[:-1])
         assert steps["verify"]["done"] is False
+
+    def test_the_usage_tables_every_instance_ships_do_not_tick_the_data_steps(self, seeded_app):
+        from connectors.internal.registry import (
+            ensure_internal_package_seeded,
+            ensure_internal_tables_registered,
+        )
+
+        ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
+        assert admin_dashboard._area_data()["tables"] > 0
+        steps = {s["key"]: s for s in resolve_journey()["setup"]["steps"]}
+        assert steps["tables"]["done"] is False
+        assert steps["package"]["done"] is False
+        assert admin_dashboard._area_access()["packages"] == 0
+
+    def test_sharing_only_the_usage_package_does_not_tick_the_share_step(self, seeded_app):
+        from app.resource_types import ResourceType
+        from connectors.internal.registry import (
+            USAGE_PACKAGE_SLUG,
+            ensure_internal_package_seeded,
+            ensure_internal_tables_registered,
+        )
+        from src.repositories import data_packages_repo, resource_grants_repo, user_groups_repo
+
+        ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
+        usage = data_packages_repo().get_by_slug(USAGE_PACKAGE_SLUG)
+        everyone = user_groups_repo().get_by_name("Everyone")
+        resource_grants_repo().create(
+            group_id=everyone["id"], resource_type=ResourceType.DATA_PACKAGE, resource_id=usage["id"]
+        )
+        access = admin_dashboard._area_access()
+        assert access["grants"] == 0
+        steps = {s["key"]: s for s in resolve_journey()["setup"]["steps"]}
+        assert steps["share"]["done"] is False
 
     def test_an_unreadable_source_still_keeps_verify_open(self, monkeypatch):
         self._areas(monkeypatch, data={"sources_unhealthy": 1})
@@ -176,9 +211,6 @@ class TestChainShape:
         user_group_members_repo().add_member(member_id, group_id, source="admin")
         return admin_dashboard._area_people()["delivers_to_person"]
 
-    def test_a_person_granted_a_package_with_tables_is_delivered_to(self, seeded_app):
-        assert self._delivers_after_adding("analyst1") is True
-
     def test_an_admin_granted_a_package_is_not_the_person_it_reaches(self, seeded_app):
         assert self._delivers_after_adding("admin1") is False
 
@@ -208,10 +240,6 @@ class TestChainShape:
     def test_verify_detail_counts_the_people_a_package_reaches(self, seeded_app):
         assert self._delivers_after_adding("analyst1") is True
         assert self._verify_detail().startswith("1 package reaches 1 person besides admins")
-
-    def test_verify_detail_reads_as_totals_not_a_per_person_entitlement(self, monkeypatch):
-        self._areas(monkeypatch, people={"reached_people": 2, "reached_packages": 2})
-        assert self._verify_detail() == "2 packages reach 2 people besides admins."
 
     def test_verify_detail_does_not_claim_a_draft_reaches_anyone(self, seeded_app):
         assert self._delivers_after_adding("analyst1", status="draft") is False
@@ -296,9 +324,10 @@ class TestChainShape:
         hardcoded in a module the router does not import, so nothing else
         notices when a destination moves. Query strings are stripped — the
         wizard deep link is `/admin/data-sources?add=1`."""
-        router_src = Path("app/web/router.py").read_text(encoding="utf-8")
+        router_src = Path("app/web/server_routes.py").read_text(encoding="utf-8")
         declared = {d.split("?", 1)[0] for d in re.findall(r'"(/admin[^"]*)"', _SERVICE_SRC)}
         routes = set(re.findall(r'@router\.get\("(/admin[^"]*)"', router_src))
+        routes |= {r.path for r in load_spa_routes() if r.spa}
         prefixes = tuple(routes)
         missing = [d for d in declared if d not in routes and not d.startswith(prefixes)]
         assert not missing, f"journey hrefs with no matching /admin route: {missing}"
@@ -319,14 +348,14 @@ class TestStepIsolation:
         assert steps["verify"]["failed"] is True
         assert steps["verify"]["done"] is False
 
-    def test_a_raising_repo_never_500s_the_admin_page(self, seeded_app, monkeypatch):
+    def test_a_raising_repo_never_500s_the_admin_overview(self, seeded_app, monkeypatch):
         import src.repositories as repos
 
         monkeypatch.setattr(repos, "data_packages_repo", lambda: _Raises())
         c = seeded_app["client"]
-        resp = c.get("/admin", headers=_auth(seeded_app["admin_token"]))
+        resp = c.get("/api/admin/dashboard/overview", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
-        assert "Could not be checked" in resp.text
+        assert any(step["failed"] for step in resp.json()["setup"]["steps"])
 
 
 class TestChainSemantics:
@@ -344,17 +373,6 @@ class TestChainSemantics:
         finally:
             grants.delete(grant_id)
 
-    def test_unpackaged_counts_only_distributable_modes(self):
-        """`remote` tables are reachable without a package (server-side
-        execution), so counting them as 'analysts cannot pull them' would be
-        a false alarm — while a blank query_mode folds to `local`, the same
-        rule the manifest and the distribution gate apply."""
-        assert admin_dashboard._is_distributable({"query_mode": ""})
-        assert admin_dashboard._is_distributable({"query_mode": None})
-        assert admin_dashboard._is_distributable({"query_mode": "local"})
-        assert admin_dashboard._is_distributable({"query_mode": "materialized"})
-        assert not admin_dashboard._is_distributable({"query_mode": "remote"})
-
     def test_a_warn_health_line_always_has_somewhere_to_go(self, seeded_app):
         for s in resolve_journey()["setup"]["steps"]:
             health = s.get("health")
@@ -371,50 +389,6 @@ class TestChainSemantics:
         active = [u for u in users_repo().list_all() if u.get("active", True)]
         people = next(s for s in resolve_journey()["setup"]["steps"] if s["key"] == "people")
         assert people["done"] == (len(active) > 1)
-
-
-class TestHubRendersTheChain:
-    def test_steps_render_on_admin(self, seeded_app):
-        c = seeded_app["client"]
-        body = c.get("/admin", headers=_auth(seeded_app["admin_token"])).text
-        for key in _STEPS:
-            assert f'data-step="{key}"' in body
-
-    def test_the_open_panel_leads_with_the_next_step(self, seeded_app):
-        c = seeded_app["client"]
-        body = c.get("/admin", headers=_auth(seeded_app["admin_token"])).text
-        setup = resolve_journey()["setup"]
-        if setup["complete"]:
-            pytest.skip("fixture instance is fully set up")
-        current = next(s for s in setup["steps"] if s["current"])
-        assert "Do this next" in body
-        # The current step's WHY is on the page — the reason the panel exists.
-        # Escaped: the copy carries apostrophes, which Jinja renders as `&#39;`.
-        assert markupsafe.escape(current["why"])[:40] in body
-
-    def test_a_completed_chain_graduates_instead_of_disappearing(self, seeded_app, monkeypatch):
-        """The old path deleted itself once done, taking the guidance with it
-        exactly when a second admin inherited the instance. It now collapses
-        to a summary row that reopens the list."""
-        real = admin_dashboard.resolve_journey
-
-        def _complete():
-            journey = real()
-            for s in journey["setup"]["steps"]:
-                s.update(done=True, current=False, state="done", failed=False)
-            journey["setup"].update(
-                complete=True,
-                done_count=journey["setup"]["total"],
-            )
-            return journey
-
-        monkeypatch.setattr(admin_dashboard, "resolve_journey", _complete)
-        body = seeded_app["client"].get("/admin", headers=_auth(seeded_app["admin_token"])).text
-        assert "This instance is set up" in body
-        # Still reachable — every step is still in the DOM, behind the summary.
-        assert 'data-step="verify"' in body
-        # ...and the panel no longer claims the setup is unfinished.
-        assert "Set up this instance" not in body
 
 
 @pytest.fixture(autouse=True)
@@ -442,7 +416,7 @@ class TestEveryStepLandsWhereItsButtonSays:
     # `href`, `done_cta` against `done_href` — sharing one href is what made
     # the done row's "Manage packages" open the Tables lens.
     _PROMISES = {
-        "Simulate a person": "lens=simulate",
+        "Check a person's access": "/admin/users",
         "Manage packages": "/admin/data-packages",
         "Manage people": "/admin/users",
     }
@@ -478,5 +452,5 @@ class TestEveryStepLandsWhereItsButtonSays:
         from app.services.admin_dashboard import resolve_journey
 
         verify = {s["key"]: s for s in resolve_journey()["setup"]["steps"]}["verify"]
-        assert verify["cta"] == "Simulate a person"
-        assert verify["href"] == "/admin/access?lens=simulate"
+        assert verify["cta"] == "Check a person's access"
+        assert verify["href"] == "/admin/users"

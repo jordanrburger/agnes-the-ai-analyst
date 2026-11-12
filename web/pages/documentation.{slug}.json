@@ -1,0 +1,16 @@
+{
+  "path": "/documentation/{slug}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Documentation",
+    "chrome": "app",
+    "admin": false,
+    "entity": "doc_page"
+  },
+  "gate": {
+    "seed": "doc-page"
+  }
+}

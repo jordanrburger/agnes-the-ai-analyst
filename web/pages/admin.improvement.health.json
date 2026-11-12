@@ -1,0 +1,15 @@
+{
+  "path": "/admin/improvement/health",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Loop health",
+    "chrome": "admin",
+    "guard": "corporate_memory_v2",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {}
+}

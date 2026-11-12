@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+CHAT_JS = ROOT / "app" / "web" / "static" / "js" / "chat.js"
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _seed_system_agent() -> dict:
+    from app.auth.system_users import ensure_memory_curator_user
+    from src.repositories import agents_repo
+
+    owner = ensure_memory_curator_user()
+    existing = agents_repo().get_by_slug(owner["id"], "memory-curator")
+    if existing is not None:
+        return existing
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id=owner["id"],
+        name="Memory Curator",
+        slug="memory-curator",
+        description="system-owned profile",
+        system_prompt="a system policy",
+        plugins_mode="selected",
+        connections_mode="selected",
+        tables_mode="selected",
+        memory_mode="selected",
+        memory_write_mode="off",
+        status="ready",
+    )
+    return agents_repo().get_by_id(agent_id)
+
+
+def _make_agent(client, token: str, name: str) -> dict:
+    resp = client.post("/api/v1/agents", json={"name": name}, headers=_auth(token))
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def _share(agent_id: str, member: str) -> str:
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    grp = user_groups_repo().create(name=f"share-{uuid.uuid4().hex[:8]}", created_by="admin1")
+    user_group_members_repo().add_member(member, grp["id"], source="admin", added_by="admin1")
+    return resource_grants_repo().create(grp["id"], "agent", agent_id, assigned_by="admin1")
+
+
+def _revoke(grant_id: str) -> None:
+    from src.repositories import resource_grants_repo
+
+    resource_grants_repo().delete(grant_id)
+
+
+def _runnable(client, token: str) -> list[dict]:
+    resp = client.get("/api/v1/agents?runnable=true", headers=_auth(token))
+    assert resp.status_code == 200, resp.text
+    return resp.json()["data"]
+
+
+def _bind(uid: str, agent_slug: str) -> str:
+    from app.api.chat import _resolve_agent_id
+
+    return _resolve_agent_id(agent_slug, {"id": uid, "email": f"{uid}@test.com"})
+
+
+def _refused(uid: str, agent_slug: str) -> dict:
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as exc:
+        _bind(uid, agent_slug)
+    detail: dict = exc.value.detail  # type: ignore[assignment]
+    return {"status": exc.value.status_code, "kind": detail["kind"]}
+
+
+class TestCardNavigationBindsTheSharedAgent:
+    def test_the_card_address_binds_the_shared_agent_and_the_listing_names_it(self, seeded_app):
+        client = seeded_app["client"]
+        theirs = _make_agent(client, seeded_app["admin_token"], "Pricing Desk")
+        _share(theirs["id"], "analyst1")
+
+        row = next(a for a in _runnable(client, seeded_app["analyst_token"]) if a["id"] == theirs["id"])
+        assert row["mine"] is False
+        assert row["name"] == "Pricing Desk"
+        assert row["slug"] == theirs["id"]
+
+        assert _bind("analyst1", row["slug"]) == theirs["id"]
+
+    def test_a_colliding_own_slug_does_not_capture_the_shared_card(self, seeded_app):
+        client = seeded_app["client"]
+        mine = _make_agent(client, seeded_app["analyst_token"], "Collide Desk")
+        theirs = _make_agent(client, seeded_app["admin_token"], "Collide Desk")
+        assert mine["slug"] == theirs["slug"]
+        _share(theirs["id"], "analyst1")
+
+        rows = {a["id"]: a for a in _runnable(client, seeded_app["analyst_token"])}
+        assert rows[mine["id"]]["slug"] == mine["slug"]
+        assert rows[theirs["id"]]["slug"] == theirs["id"]
+
+        assert _bind("analyst1", rows[theirs["id"]]["slug"]) == theirs["id"]
+        assert _bind("analyst1", rows[mine["id"]]["slug"]) == mine["id"]
+
+
+class TestRefusals:
+    def test_a_revoked_share_disappears_and_is_refused(self, seeded_app):
+        client = seeded_app["client"]
+        theirs = _make_agent(client, seeded_app["admin_token"], "Revoked Desk")
+        grant_id = _share(theirs["id"], "analyst1")
+        _revoke(grant_id)
+
+        assert theirs["id"] not in {a["id"] for a in _runnable(client, seeded_app["analyst_token"])}
+        assert _refused("analyst1", theirs["id"]) == {"status": 404, "kind": "agent_not_found"}
+
+    def test_a_deleted_agent_is_refused_the_same_way(self, seeded_app):
+        client = seeded_app["client"]
+        theirs = _make_agent(client, seeded_app["admin_token"], "Gone Desk")
+        _share(theirs["id"], "analyst1")
+        assert client.delete(
+            f"/api/v1/agents/{theirs['id']}", headers=_auth(seeded_app["admin_token"])
+        ).status_code in (
+            200,
+            204,
+        )
+
+        assert _refused("analyst1", theirs["id"]) == {"status": 404, "kind": "agent_not_found"}
+
+    def test_an_ungranted_admin_may_not_run_another_users_agent(self, seeded_app):
+        client = seeded_app["client"]
+        theirs = _make_agent(client, seeded_app["analyst_token"], "Private Desk")
+
+        assert theirs["id"] not in {a["id"] for a in _runnable(client, seeded_app["admin_token"])}
+        assert _refused("admin1", theirs["id"]) == {"status": 404, "kind": "agent_not_found"}
+
+
+class TestSaveGate:
+    def test_a_grantee_cannot_save_a_shared_agent(self, seeded_app):
+        client = seeded_app["client"]
+        theirs = _make_agent(client, seeded_app["admin_token"], "Readonly Desk")
+        _share(theirs["id"], "analyst1")
+
+        resp = client.put(
+            f"/api/v1/agents/{theirs['id']}", json={"greeting": "Hello"}, headers=_auth(seeded_app["analyst_token"])
+        )
+        assert resp.status_code == 404
+        card = client.get(f"/api/v1/agents/{theirs['id']}", headers=_auth(seeded_app["analyst_token"])).json()["card"]
+        assert card["ownership"]["kind"] == "shared"
+        assert card["management"]["edit"]["reason"] == "not_owner"
+
+    def test_an_admin_save_of_a_personal_agent_says_why(self, seeded_app):
+        client = seeded_app["client"]
+        theirs = _make_agent(client, seeded_app["analyst_token"], "Personal Desk")
+
+        resp = client.put(
+            f"/api/v1/agents/{theirs['id']}", json={"greeting": "Hello"}, headers=_auth(seeded_app["admin_token"])
+        )
+        assert resp.status_code == 403
+        assert resp.json()["detail"]["message"] == "Admins may inspect but not modify another user's agent"
+
+    def test_an_admin_still_manages_the_system_agent_but_cannot_run_it(self, seeded_app):
+        client = seeded_app["client"]
+        agent = _seed_system_agent()
+
+        resp = client.put(
+            f"/api/v1/agents/{agent['id']}", json={"role": "Curates memory"}, headers=_auth(seeded_app["admin_token"])
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["card"]["management"]["edit"]["reason"] is None
+        assert agent["id"] not in {a["id"] for a in _runnable(client, seeded_app["admin_token"])}

@@ -103,6 +103,7 @@ class SessionTopicRun(Base):
     #: running | active | superseded | failed
     status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'running'"))
     algorithm: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'minibatch-kmeans'"))
+    fit_mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'cold'"))
     k: Mapped[int | None] = mapped_column(Integer, nullable=True)
     n_conversations: Mapped[int | None] = mapped_column(Integer, nullable=True)
     random_seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -139,6 +140,13 @@ class SessionTopic(Base):
     #: The medoid's task_label. Increment 3 replaces this with a generated name.
     provisional_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_misc: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    node_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("session_taxonomy_nodes.id", ondelete="SET NULL"), nullable=True
+    )
+    match_kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    match_cosine: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    __table_args__ = (Index("ix_session_topics_node", "node_id"),)
 
 
 class SessionTopicAssignment(Base):

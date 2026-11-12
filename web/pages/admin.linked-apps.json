@@ -1,0 +1,14 @@
+{
+  "path": "/admin/linked-apps",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Publish apps",
+    "chrome": "admin",
+    "admin": true,
+    "guard": "data_apps"
+  },
+  "gate": {}
+}

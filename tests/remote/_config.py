@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from dataclasses import dataclass
@@ -9,6 +10,9 @@ ENV_URL = "AGNES_RC_URL"
 ENV_TOKEN = "AGNES_RC_TOKEN"
 ENV_EXPECTED_VERSION = "AGNES_RC_EXPECTED_VERSION"
 ENV_RUN_ID = "AGNES_RC_RUN_ID"
+RUN_PREFIX_RE = re.compile(
+    r"^rcqa-(?:(?![gG][hH]-)[A-Za-z0-9]+|gh-[0-9]+-[0-9]+(?:-baseline|-(?:cand|base|upg|l1|l2)-[a-z0-9]+)?)-$"
+)
 ENV_LLM = "AGNES_RC_LLM"
 ENV_KEEP_SEED = "AGNES_RC_KEEP_SEED"
 ENV_VOLUME = "AGNES_RC_VOLUME"
@@ -17,6 +21,8 @@ VOLUME_HEAVY = "heavy"
 VOLUMES = (VOLUME_STANDARD, VOLUME_HEAVY)
 ENV_SADPATH = "AGNES_RC_SADPATH"
 ENV_DISPOSABLE = "AGNES_RC_DISPOSABLE"
+HASHED_SLUG_TAG = "rq-"
+HASHED_SLUG_DIGITS = 16
 
 NUMERIC_DEFAULTS: dict[str, float] = {
     "AGNES_RC_HTTP_TIMEOUT_S": 30.0,
@@ -50,7 +56,7 @@ MISSING_ENV_REASON = f"remote regression suite needs {ENV_URL} and {ENV_TOKEN} (
 LLM_DISABLED_REASON = f"spends LLM tokens on the target instance; set {ENV_LLM}=1 to run"
 HEAVY_DISABLED_REASON = f"heavy volume only; set {ENV_VOLUME}={VOLUME_HEAVY} to run"
 SADPATH_DISABLED_REASON = (
-    f"unconfirmed sad-path hypothesis, kept out of the nightly lane; set {ENV_SADPATH}=1 for a confirmation run"
+    f"unconfirmed sad-path hypothesis, kept out of the acceptance run; set {ENV_SADPATH}=1 for a confirmation run"
 )
 DISPOSABLE_DISABLED_REASON = (
     "leaves store rows, plugin trees or stub users that cleanup cannot remove; runs only on a throwaway "
@@ -118,6 +124,11 @@ class RemoteConfig:
         return f"RemoteConfig(base_url={self.base_url!r}, run_id={self.run_id!r}, configured={self.configured})"
 
 
+def hashed_slug_prefix(prefix: str) -> str:
+    digest = hashlib.sha256(prefix.lower().encode()).hexdigest()[:HASHED_SLUG_DIGITS]
+    return f"{HASHED_SLUG_TAG}{digest}-"
+
+
 def _flag(name: str) -> bool:
     return os.environ.get(name, "").strip() == "1"
 
@@ -156,7 +167,7 @@ def _default_run_id() -> str:
 def load_config() -> RemoteConfig:
     base_url = os.environ.get(ENV_URL, "").strip().rstrip("/") or None
     admin_token = os.environ.get(ENV_TOKEN, "").strip() or None
-    run_id = os.environ.get(ENV_RUN_ID, "").strip() or _default_run_id()
+    run_id = (os.environ.get(ENV_RUN_ID, "").strip() or _default_run_id()).lower()
     return RemoteConfig(
         base_url=base_url,
         admin_token=admin_token,

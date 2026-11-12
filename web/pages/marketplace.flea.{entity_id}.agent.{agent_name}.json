@@ -1,0 +1,14 @@
+{
+  "path": "/marketplace/flea/{entity_id}/agent/{agent_name}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Marketplace",
+    "chrome": "app",
+    "admin": false,
+    "entity": "store_entity_inner",
+    "detail_back": "agent"
+  }
+}

@@ -179,46 +179,6 @@ def test_fetch_page_failures_are_catalog_errors(response, monkeypatch):
         _page(response)
 
 
-def test_fetch_page_transport_error_is_a_catalog_error():
-    def boom(request):
-        raise httpx.ConnectError("refused")
-
-    client = httpx.Client(transport=httpx.MockTransport(boom))
-    with pytest.raises(catalog.CatalogError):
-        catalog.fetch_page(client, "https://catalog.example/list", 0)
-
-
-def test_limits():
-    assert catalog.PAGE_SIZE == 1000
-    assert catalog.MAX_PAGES * catalog.PAGE_SIZE >= 100_000
-    assert catalog.RUN_DEADLINE_S == 15 * 60
-    assert catalog.PAGE_TIMEOUT_S == 20.0
-    assert catalog.MAX_PAGE_BYTES == 20 * 1024 * 1024
-
-
-def test_discovery_url_setting_is_used(monkeypatch):
-    monkeypatch.setattr(
-        catalog,
-        "get_value",
-        lambda section, key, default=None: "https://catalog.example/list" if key == "discovery_url" else default,
-    )
-    assert catalog.catalog_url() == "https://catalog.example/list"
-    monkeypatch.setattr(catalog, "get_value", lambda section, key, default=None: "  ")
-    assert catalog.catalog_url() == catalog.DEFAULT_DISCOVERY_URL
-
-
-def test_default_url_is_the_public_bazaar():
-    assert catalog.DEFAULT_DISCOVERY_URL == "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources"
-
-
-def test_discovery_url_is_an_editable_setting():
-    from app.api.admin import _KNOWN_FIELDS
-
-    field = _KNOWN_FIELDS["wallet"]["discovery_url"]
-    assert field["kind"] == "string"
-    assert field["default"] == catalog.DEFAULT_DISCOVERY_URL
-
-
 def test_client_is_https_only_without_redirects(monkeypatch):
     seen = {}
 

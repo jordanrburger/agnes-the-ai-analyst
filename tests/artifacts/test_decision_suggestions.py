@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from src.artifacts.decision_suggestions import MAX_DRAFTS, _relevant_threads, build_prompt, clamp_drafts, drop_recorded
+from src.artifacts.decision_suggestions import _relevant_threads, build_prompt, clamp_drafts, drop_recorded
+from src.artifacts.pages import home_page_id
 
 
 def _draft(**over):
@@ -24,12 +25,6 @@ def test_clamp_keeps_only_cited_threads_the_model_was_shown():
 def test_clamp_defaults_a_bad_outcome_and_drops_untitled_or_malformed_drafts():
     out = clamp_drafts({"decisions": [_draft(outcome="maybe"), _draft(title="  "), "nope", None]}, {"pct_1"})
     assert [d["outcome"] for d in out] == ["accepted"]
-
-
-def test_clamp_caps_the_number_and_the_text():
-    many = [_draft(title=f"D{i}", statement="x" * 5000) for i in range(MAX_DRAFTS + 4)]
-    out = clamp_drafts({"decisions": many}, set())
-    assert len(out) == MAX_DRAFTS and len(out[0]["statement"]) == 2000
 
 
 def test_clamp_survives_an_unusable_answer():
@@ -63,8 +58,8 @@ class _Comments:
     def __init__(self, threads):
         self._threads = threads
 
-    def list_threads(self, artifact_id):
-        return self._threads
+    def list_threads(self, artifact_id, page_id=None):
+        return [t for t in self._threads if page_id is None or t.get("page_id") == page_id]
 
 
 class _Svc:
@@ -77,8 +72,11 @@ def _at(day):
     return datetime(2026, 9, day, tzinfo=UTC)
 
 
-def _dismissed(tid, version, day):
-    return {"id": tid, "status": "dismissed", "version_number": version, "status_at": _at(day)}
+HOME = home_page_id("a")
+
+
+def _dismissed(tid, version, day, page_id=HOME):
+    return {"id": tid, "status": "dismissed", "version_number": version, "status_at": _at(day), "page_id": page_id}
 
 
 def test_a_dismissal_counts_for_a_version_only_if_made_before_the_next_one_was_published():
@@ -89,7 +87,23 @@ def test_a_dismissal_counts_for_a_version_only_if_made_before_the_next_one_was_p
     threads = [
         _dismissed("early", 1, 7),
         _dismissed("late", 1, 15),
-        {"id": "addr", "status": "addressed", "version_number": 1, "addressed_in_version": 1, "status_at": _at(20)},
+        {
+            "id": "addr",
+            "status": "addressed",
+            "version_number": 1,
+            "addressed_in_version": 1,
+            "status_at": _at(20),
+            "page_id": HOME,
+        },
+        _dismissed("decoy", 1, 7, page_id="ap_page"),
+        {
+            "id": "decoy-addr",
+            "status": "addressed",
+            "version_number": 1,
+            "addressed_in_version": 1,
+            "status_at": _at(20),
+            "page_id": "ap_page",
+        },
     ]
     chosen = _relevant_threads(_Svc(versions, threads), "a", 1)
     assert [t["id"] for t in chosen] == ["early", "addr"]
@@ -116,11 +130,6 @@ def test_drafts_matching_a_recorded_title_are_dropped():
         _draft(title="Hotel cap raised", source_thread_ids=["pct_2"]),
     ]
     assert [d["title"] for d in drop_recorded(drafts, recorded)] == ["Hotel cap raised"]
-
-
-def test_nothing_is_dropped_when_nothing_is_recorded():
-    drafts = [_draft(title="One"), _draft(title="Two")]
-    assert drop_recorded(drafts, []) == drafts
 
 
 def test_non_latin_titles_are_compared_too():

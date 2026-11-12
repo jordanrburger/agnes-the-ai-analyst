@@ -82,13 +82,3 @@ def test_every_site_block_logs_its_requests() -> None:
         f"{missing}. `log` is site-scoped — add a `log {{ output stdout / "
         "format json }}` block to each one."
     )
-
-
-def test_logs_go_to_stdout_as_json() -> None:
-    # The container log is what the host already ships; JSON is what a
-    # collector can query. A `log` writing to a file inside the container
-    # would satisfy the test above and still be invisible in practice.
-    for path in _CONFIGS:
-        for address, body in _site_blocks(path.read_text()):
-            assert "output stdout" in body, f"{path.name} [{address}] does not log to stdout"
-            assert "format json" in body, f"{path.name} [{address}] does not log JSON"

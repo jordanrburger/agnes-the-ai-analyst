@@ -9,8 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -36,25 +35,16 @@ class _Ctx:
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def ctx(request, tmp_path, pg_engine, monkeypatch):
+def ctx(request, tmp_path, monkeypatch):
     backend = request.param
     if backend == "duckdb":
-        import duckdb as _duckdb
-        from src.db import _ensure_schema
-
-        conn = _duckdb.connect(str(tmp_path / "duck.duckdb"))
-        _ensure_schema(conn)
+        conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
         yield _Ctx("duckdb", conn=conn)
         conn.close()
     else:
-        from alembic.config import Config
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
 
-        cfg = Config(str(REPO_ROOT / "alembic.ini"))
-        cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-        cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-        migrate_to_head(cfg)
-
-        monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+        monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
         import src.db_pg as db_pg
 
         db_pg.dispose()

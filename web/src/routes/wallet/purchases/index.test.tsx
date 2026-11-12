@@ -139,7 +139,6 @@ describe('Wallet purchases', () => {
     await screen.findByText('Research agent')
     expect(screen.queryByRole('group', { name: 'Payment state' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
-    fireEvent.click(screen.getByRole('button', { name: /Payment state/ }))
     for (const label of [
       'Reserved',
       'Signed, not settled',
@@ -155,7 +154,6 @@ describe('Wallet purchases', () => {
     renderAt(PAGE)
     await screen.findByText('Research agent')
     fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
-    fireEvent.click(screen.getByRole('button', { name: /Payment state/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Settled' }))
     await waitForParams((p) => p.getAll('state').join(',') === 'settled')
     fireEvent.click(await screen.findByRole('button', { name: 'Clear Payment state filter' }))

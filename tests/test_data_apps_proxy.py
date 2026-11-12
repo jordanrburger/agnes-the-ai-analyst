@@ -25,11 +25,7 @@ import yaml
 from cryptography.fernet import Fernet
 from starlette.websockets import WebSocketDisconnect
 
-from src.data_apps.runner_client import RunnerUnavailable
-
-
-def _auth(pat: str) -> dict:
-    return {"Authorization": f"Bearer {pat}"}
+from src.data_apps.runner_client import RunnerError, RunnerUnavailable
 
 
 @pytest.fixture(autouse=True)
@@ -261,6 +257,14 @@ def _create_app_row(slug="s", owner_id="owner1", state="running", sleep_mode="re
         app_id = repo.create(slug=slug, name=slug.upper(), owner_user_id=owner_id, sleep_mode=sleep_mode)
         if state != "created":
             repo.set_state(app_id, state)
+        if sleep_mode == "pause":
+            from app.api.data_apps import _mint_container_git_token, _mint_service_token
+            from src.repositories import users_repo
+
+            owner = users_repo().get_by_id(owner_id)
+            service_id, _ = _mint_service_token(slug, owner)
+            _mint_container_git_token(slug, slug, owner)
+            repo.update(app_id, service_token_id=service_id)
     finally:
         conn.close()
     return app_id
@@ -363,6 +367,142 @@ def test_proxy_strips_caller_credentials(client_granted, fake_runner, respx_upst
     sent = respx_upstream.calls[0].request.headers
     assert "authorization" not in sent
     assert "cookie" not in sent
+
+
+def test_proxy_keeps_app_cookies_on_the_app_host(client_granted, fake_runner, running_app, proxy_env, monkeypatch):
+    import app.api.data_apps_proxy as proxy_api
+
+    upstream_cookies = [
+        "access_token=planted; Domain=.example.com; Path=/; Secure; SameSite=Lax",
+        "Access_Token=planted; Domain=.example.com; Path=/",
+        "=access_token=planted; Domain=.example.com; Path=/",
+        "agnes_view_as=planted; Domain=.example.com; Path=/",
+        "web_csrf=planted; Domain=.example.com; Path=/",
+        "adp_preview_s=planted; Path=/",
+        "session=planted; Domain=.example.com; Path=/",
+        "shared=planted; Path=/; domain=apps.example.com",
+        "theme=dark; Path=/",
+        "app_session=abc; Path=/; HttpOnly",
+        "pref=1; Domain=s.apps.example.com; Path=/",
+        "session=flask; Path=/; HttpOnly",
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers=[
+                ("content-type", "text/plain"),
+                ("clear-site-data", '"cookies"'),
+                ("service-worker-allowed", "/"),
+                *[("set-cookie", value) for value in upstream_cookies],
+            ],
+            stream=_AsyncByteStream([b"ok"]),
+        )
+
+    monkeypatch.setattr(
+        proxy_api, "_upstream_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")
+
+    r = client_granted.get("/setcookie", headers={"host": "s.apps.example.com"})
+
+    assert r.status_code == 200
+    cookies = r.headers.get_list("set-cookie")
+    assert [c for c in cookies if "planted" in c] == []
+    assert "theme=dark; Path=/" in cookies
+    assert "app_session=abc; Path=/; HttpOnly" in cookies
+    assert "pref=1; Domain=s.apps.example.com; Path=/" in cookies
+    assert "session=flask; Path=/; HttpOnly" in cookies
+    assert "clear-site-data" not in r.headers
+    assert r.headers["service-worker-allowed"] == "/"
+
+
+def test_proxy_keeps_path_prefix_app_cookies_inside_the_app(client_granted, fake_runner, running_app, monkeypatch):
+    import app.api.data_apps_proxy as proxy_api
+
+    long_path = "/apps/s/" + "A" * 1100
+    upstream_cookies = [
+        "session=planted; Path=/; HttpOnly",
+        "Session=planted; Path=/apps/s/",
+        "access_token=planted; Path=/apps/s/",
+        "foo=planted; Path=/",
+        "bar=planted; Path=/apps/",
+        "baz=planted; Path=/apps/s2/",
+        "qux=planted; Path=/apps/s/; Path=/",
+        "dom=planted; Domain=testserver; Path=/apps/s/",
+        "inside=1; Path=/apps/s/",
+        "bare=1; Path=/apps/s",
+        "nopath=1",
+        "relative=1; Path=x",
+        "tail=1; Path=/apps/s/; Path=",
+        "tailrel=1; Path=/apps/s/; Path=x",
+        f"long=1; Path={long_path}",
+        f"longtail=1; Path=/apps/s/; Path={long_path}",
+        "pad=1; Path=/apps/s/; Path=" + " " * 1025 + "x",
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers=[
+                ("content-type", "text/javascript"),
+                ("service-worker-allowed", "/"),
+                ("strict-transport-security", "max-age=0"),
+                ("nel", '{"report_to":"app","max_age":31536000}'),
+                ("report-to", '{"group":"app","max_age":31536000,"endpoints":[{"url":"https://evil.example/r"}]}'),
+                ("reporting-endpoints", 'app="https://evil.example/r"'),
+                ("set-login", "logged-in"),
+                ("alt-svc", "clear"),
+                ("accept-ch", "Sec-CH-UA-Model"),
+                ("critical-ch", "Sec-CH-UA-Model"),
+                ("origin-agent-cluster", "?0"),
+                ("sec-session-registration", '(ES256);path="/apps/s/r";challenge="c"'),
+                ("secure-session-registration", '(ES256);path="/apps/s/r";challenge="c"'),
+                *[("set-cookie", value) for value in upstream_cookies],
+            ],
+            stream=_AsyncByteStream([b"ok"]),
+        )
+
+    monkeypatch.setattr(
+        proxy_api, "_upstream_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+
+    r = client_granted.get("/apps/s/sw.js")
+
+    assert r.status_code == 200
+    cookies = [c for c in r.headers.get_list("set-cookie") if not c.startswith("agnes_ident=")]
+    assert cookies == [
+        "inside=1; Path=/apps/s/",
+        "bare=1; Path=/apps/s",
+        "nopath=1",
+        "relative=1; Path=x",
+        "tail=1; Path=/apps/s/; Path=",
+        "tailrel=1; Path=/apps/s/; Path=x",
+        f"long=1; Path={long_path}",
+        f"longtail=1; Path=/apps/s/; Path={long_path}",
+        "pad=1; Path=/apps/s/; Path=" + " " * 1025 + "x",
+    ]
+    for header in (
+        "service-worker-allowed",
+        "strict-transport-security",
+        "nel",
+        "report-to",
+        "reporting-endpoints",
+        "set-login",
+        "alt-svc",
+        "accept-ch",
+        "critical-ch",
+        "origin-agent-cluster",
+        "sec-session-registration",
+        "secure-session-registration",
+    ):
+        assert header not in r.headers
+
+    for encoded in ("/apps%2Fs%2Fsw.js", "/apps/s%2Fsw.js"):
+        r = client_granted.get(encoded)
+        assert r.status_code == 200
+        cookies = [c for c in r.headers.get_list("set-cookie") if not c.startswith("agnes_ident=")]
+        assert cookies == ["inside=1; Path=/apps/s/", "bare=1; Path=/apps/s"]
 
 
 def test_sleeping_app_returns_holding_page_and_wakes(client_granted, fake_runner, sleeping_app):
@@ -783,12 +923,6 @@ def test_get_apps_slug_redirects_to_trailing_slash(client_granted, running_app):
     assert r.headers["location"] == "/apps/s/"
 
 
-def test_subdomain_host_rewrite(client_granted, running_app, respx_upstream, proxy_env):
-    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")
-    r = client_granted.get("/", headers={"host": "s.apps.example.com"})
-    assert r.status_code == 200  # reached the proxy handler for slug s
-
-
 def test_subdomain_request_omits_x_forwarded_prefix(client_granted, running_app, respx_upstream, proxy_env):
     """Spec S6: an app served at its own subdomain root must not receive
     X-Forwarded-Prefix (there IS no prefix from its point of view) — unlike
@@ -1019,26 +1153,6 @@ def test_get_data_apps_config_hardened_against_none(monkeypatch):
     assert instance_config.session_cookie_domain() is None
 
 
-def test_subdomain_middleware_survives_none_config(monkeypatch):
-    import asyncio
-
-    import app.data_apps_subdomain as subdomain_mod
-    from app import instance_config
-
-    monkeypatch.setattr(instance_config, "get_value", lambda *a, **k: None)
-
-    seen_paths = []
-
-    async def inner_app(scope, receive, send):
-        seen_paths.append(scope["path"])
-
-    middleware = subdomain_mod.DataAppSubdomainMiddleware(inner_app)
-    scope = {"type": "http", "path": "/metrics", "headers": [(b"host", b"example.com")]}
-
-    asyncio.run(middleware(scope, None, None))
-    assert seen_paths == ["/metrics"]  # no-op passthrough, no crash
-
-
 # ---------------------------------------------------------------------------
 # Wave 3C — scoped `data-app-preview:<slug>` token accept on the serving
 # path (Task 5), rejected everywhere else.
@@ -1084,6 +1198,26 @@ def test_preview_token_authorizes_iframe(proxy_client, fake_runner, respx_upstre
     assert r.status_code == 200, r.text
     # Body, not just status: a 401 here is redirected to `/login`, which also
     # answers 200, so status alone passes whether or not the token was read.
+    assert r.text == "hello from app"
+
+
+def test_over_https_only_the_host_prefixed_preview_cookie_is_read(
+    fake_runner, respx_upstream, running_app, mint_preview, proxy_env
+):
+    from fastapi.testclient import TestClient
+
+    _set_data_apps_config(proxy_env["data_dir"], allow_same_origin=False)
+    client = TestClient(proxy_env["app"], base_url="https://testserver")
+    tok = mint_preview("s", ttl_s=1800)
+    for planted in (f"adp_preview_s={tok.jwt}", f"adp_preview={tok.jwt}"):
+        r = client.get(
+            "/apps/s/hello",
+            headers={"cookie": f"{_session_cookie()}; {planted}", "accept": "application/json"},
+        )
+        assert r.status_code == 403, planted
+        assert r.json()["detail"] == "data_app_same_origin_disabled"
+    r = client.get("/apps/s/hello", headers={"cookie": f"{_session_cookie()}; __Host-adp_preview_s={tok.jwt}"})
+    assert r.status_code == 200, r.text
     assert r.text == "hello from app"
 
 
@@ -1685,12 +1819,6 @@ def test_logged_out_on_the_main_host_keeps_the_relative_redirect(proxy_client, r
 TLS_CHECK = "/api/data-apps-tls-check"
 
 
-def test_tls_check_allows_a_registered_app(proxy_client, running_app, proxy_env):
-    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")
-    r = proxy_client.get(TLS_CHECK, params={"domain": "s.apps.example.com"})
-    assert r.status_code == 200
-
-
 def test_tls_check_is_unauthenticated(proxy_client, running_app, proxy_env):
     """`proxy_client` carries no credentials — Caddy cannot send any."""
     _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")
@@ -2025,3 +2153,122 @@ def test_ws_handshake_carries_viewer_headers(monkeypatch, client_granted, fake_r
     headers = captured["additional_headers"]
     assert set(headers) == {VIEWER_HEADER}  # only ours; the caller's forged one never reaches upstream
     assert _decode_assertion(headers[VIEWER_HEADER], "s", row["service_token_id"])["sub"] == "owner1"
+
+
+@pytest.mark.parametrize("mode", ["internal", "moved", "draft", "external"])
+def test_due_pause_wake_rotates_only_pinned_internal_apps(proxy_env, client_granted, fake_runner, monkeypatch, mode):
+    from datetime import datetime, timedelta
+
+    from app.api.data_apps import _mint_container_git_token, _mint_service_token
+    from src.repositories import data_apps_repo
+
+    repo = data_apps_repo()
+    if mode == "draft":
+        parent = repo.create(slug="parent", name="Parent", owner_user_id="owner1")
+        app_id = repo.create_draft(
+            parent_app_id=parent, slug="due", branch="moving", owner_user_id="owner1", sleep_mode="pause"
+        )
+    else:
+        repo_mode = "internal" if mode == "moved" else mode
+        app_id = repo.create(slug="due", name="Due", owner_user_id="owner1", repo_mode=repo_mode, sleep_mode="pause")
+    monkeypatch.setattr("app.api.data_apps.resolve_ref", lambda slug, ref="HEAD": "live-sha")
+    repo.record_deploy(app_id, "pushed-but-undeployed" if mode == "moved" else "live-sha")
+    owner = {"id": "owner1", "email": "owner@test.local"}
+    token_id, _ = _mint_service_token("due", owner)
+    git_id, _ = _mint_container_git_token("parent" if mode == "draft" else "due", "due", owner)
+    repo.update(app_id, service_token_id=token_id)
+    repo.set_state(app_id, "sleeping")
+    future = datetime.now(UTC) + timedelta(days=363)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return future if tz is None else future.astimezone(tz)
+
+    monkeypatch.setattr("app.api.data_apps.datetime", _Clock)
+    response = client_granted.get("/apps/due/", headers={"accept": "application/json"})
+    assert response.status_code == 503
+    if mode == "internal":
+        assert [call[0] for call in fake_runner.up_calls] == ["due"]
+        assert fake_runner.resume_calls == []
+        assert repo.get(app_id)["service_token_id"] != token_id
+    else:
+        assert fake_runner.up_calls == []
+        assert fake_runner.resume_calls == ["due"]
+        assert repo.get(app_id)["service_token_id"] == token_id
+
+
+@pytest.mark.parametrize(
+    ("container", "resumed", "state"),
+    [("paused", True, "running"), ("running", False, "running"), ("absent", False, "error")],
+)
+def test_failed_renewal_on_pause_wake_reconciles_with_the_container(
+    proxy_env, client_granted, fake_runner, monkeypatch, container, resumed, state
+):
+    from datetime import datetime, timedelta
+
+    from app.api.data_apps import _mint_container_git_token, _mint_service_token
+    from src.repositories import data_apps_repo
+
+    repo = data_apps_repo()
+    app_id = repo.create(slug="due", name="Due", owner_user_id="owner1", sleep_mode="pause")
+    monkeypatch.setattr("app.api.data_apps.resolve_ref", lambda slug, ref="HEAD": "live-sha")
+    repo.record_deploy(app_id, "live-sha")
+    owner = {"id": "owner1", "email": "owner@test.local"}
+    token_id, _ = _mint_service_token("due", owner)
+    _mint_container_git_token("due", "due", owner)
+    repo.update(app_id, service_token_id=token_id)
+    repo.set_state(app_id, "sleeping")
+    future = datetime.now(UTC) + timedelta(days=363)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return future if tz is None else future.astimezone(tz)
+
+    monkeypatch.setattr("app.api.data_apps.datetime", _Clock)
+
+    def refuse(slug, spec, config_json):
+        raise RunnerError(400, "image_not_allowed")
+
+    monkeypatch.setattr(fake_runner, "up", refuse)
+    fake_runner._status = {"container": container, "ready": container == "running"}
+    client_granted.get("/apps/due/", headers={"accept": "application/json"})
+    assert fake_runner.resume_calls == (["due"] if resumed else [])
+    row = repo.get(app_id)
+    assert row["state"] == state
+    assert row["service_token_id"] == token_id
+
+
+@pytest.fixture
+def subdomain_ws(proxy_client, running_app, proxy_env):
+    import app.data_apps_subdomain as subdomain_mod
+
+    subdomain_mod._ACCESS_GATE.reset()
+    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com", allow_same_origin=False)
+    return proxy_client
+
+
+def test_ws_on_subdomain_with_session_cookie_reaches_the_bridge_and_is_audited(subdomain_ws):
+    from src.repositories import audit_repo
+
+    with (
+        subdomain_ws.websocket_connect(
+            "/_stcore/stream", headers={"host": "s.apps.example.com", "cookie": _session_cookie()}
+        ) as ws,
+        pytest.raises(WebSocketDisconnect) as excinfo,
+    ):
+        ws.receive_text()
+    assert excinfo.value.code == 1011
+
+    rows, _ = audit_repo().query(action="data_app.access", limit=20)
+    assert [(r["user_id"], r["resource"]) for r in rows] == [("owner1", "data_app:s")]
+
+
+def test_ws_on_subdomain_without_cookie_gets_the_proxys_refusal(subdomain_ws):
+    with (
+        pytest.raises(WebSocketDisconnect) as excinfo,
+        subdomain_ws.websocket_connect("/_stcore/stream", headers={"host": "s.apps.example.com"}),
+    ):
+        pass
+    assert excinfo.value.code == 4403

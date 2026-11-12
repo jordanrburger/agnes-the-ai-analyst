@@ -68,6 +68,7 @@ from dataclasses import dataclass
 
 import httpx
 
+from app.chat.runtime_handoff import engine_chat_key
 from app.chat.workdir import WORKSPACE_LINK_ENTRIES, template_workspace_entries
 
 logger = logging.getLogger(__name__)
@@ -111,6 +112,13 @@ class EngineFilesUnavailable(Exception):
     from "the engine answered and has no files channel" (listing 404)."""
 
 
+SEMANTIC_TOPLEVEL = "semantic"
+
+OUTPUTS_SUBFOLDER_PREFIX = "outputs/"
+
+_SYNTHESIZED_TOPLEVEL = frozenset({SEMANTIC_TOPLEVEL, ".mcp.json"})
+
+
 def _template_entries_for() -> frozenset[str]:
     """Top-level names to drop from an engine listing.
 
@@ -146,10 +154,10 @@ def _template_entries_for() -> frozenset[str]:
         from app.api import kai as _kai
 
         derived = template_workspace_entries(_kai._workspace_template_root()) - _kai._WORKSPACE_EXCLUDED_TOPLEVEL
-        return derived | frozenset(WORKSPACE_LINK_ENTRIES)
+        return derived | frozenset(WORKSPACE_LINK_ENTRIES) | _SYNTHESIZED_TOPLEVEL
     except Exception:
         logger.warning("engine files: template root unreadable, skipping the shipped set only", exc_info=True)
-        return frozenset(WORKSPACE_LINK_ENTRIES)
+        return frozenset(WORKSPACE_LINK_ENTRIES) | _SYNTHESIZED_TOPLEVEL
 
 
 def _timeout() -> httpx.Timeout:
@@ -212,7 +220,7 @@ async def fetch_engine_listing(
                     break
                 dir_path, depth = queue.pop(0)
                 resp = await client.get(
-                    f"/api/chat/{chat_id}/sandbox/files",
+                    f"/api/chat/{engine_chat_key(chat_id)}/sandbox/files",
                     params={"path": dir_path} if dir_path else None,
                 )
                 requests_made += 1
@@ -252,6 +260,8 @@ async def fetch_engine_listing(
                     if depth == 0 and name in _template_entries:
                         continue
                     if kind == "dir":
+                        if path.startswith(OUTPUTS_SUBFOLDER_PREFIX):
+                            continue
                         if depth + 1 < _MAX_DEPTH:
                             queue.append((path, depth + 1))
                         else:
@@ -302,7 +312,7 @@ async def open_engine_download(
     try:
         req = client.build_request(
             "GET",
-            f"/api/chat/{chat_id}/sandbox/file/download",
+            f"/api/chat/{engine_chat_key(chat_id)}/sandbox/file/download",
             params={"path": path},
         )
         resp = await client.send(req, stream=True)
@@ -422,6 +432,7 @@ class EngineEntry:
     name: str
     path: str
     type: str
+    size: int | None = None
 
 
 def _sandbox_rel(path: str) -> str:
@@ -460,7 +471,7 @@ async def fetch_engine_dir(
     try:
         async with _client(base_url, token, transport) as client:
             resp = await client.get(
-                f"/api/chat/{chat_id}/sandbox/files",
+                f"/api/chat/{engine_chat_key(chat_id)}/sandbox/files",
                 params={"path": path} if path else None,
             )
             if resp.status_code in (400, 404):
@@ -536,11 +547,13 @@ class EngineFilesHandle:
             if not isinstance(name, str) or not name:
                 continue
             raw_path = entry.get("path")
+            size = entry.get("size")
             out.append(
                 EngineEntry(
                     name=name,
                     path=raw_path if isinstance(raw_path, str) else name,
                     type="DIR" if entry.get("type") == "dir" else "FILE",
+                    size=int(size) if isinstance(size, (int, float)) else None,
                 )
             )
         return out

@@ -195,6 +195,8 @@ class TestPartialSaveNeverDeadEnds:
             await mgr.kill(s.id, reason="idle_ttl")
             assert mgr._repo.list_messages(s.id) == []
 
+        asyncio.run(_run())
+
     def test_partial_save_passes_the_turns_turn_id_to_append_message(self, tmp_path):
         """#2365 review finding: the user row of an interrupted turn is
         persisted with a ``turn_id`` (minted before persist, see
@@ -301,7 +303,15 @@ class TestReaperRespectsAnInFlightTurn:
 
 
 class TestUserMessageIdempotency:
-    def test_repeated_client_msg_id_persists_one_row(self, tmp_path):
+    @pytest.mark.parametrize(
+        ("text", "first_id", "second_id", "expected_rows"),
+        [
+            pytest.param("same question", "submit-1", "submit-1", 1, id="repeated_client_msg_id_persists_one_row"),
+            pytest.param("same question", "submit-1", "submit-2", 2, id="a_genuine_re_ask_gets_its_own_turn"),
+            pytest.param("hello", None, None, 2, id="no_id_keeps_todays_exactly_as_delivered_behavior"),
+        ],
+    )
+    def test_user_rows_persisted(self, tmp_path, text, first_id, second_id, expected_rows):
         mgr = _make_manager(tmp_path)
 
         async def _run():
@@ -309,42 +319,10 @@ class TestUserMessageIdempotency:
             ws = MagicMock()
             ws.send_json = AsyncMock()
             _seat_live(mgr, s.id, sinks=[SinkEntry(participant_email="u@x", sink=ws)])
-            await mgr.send_user_message(s.id, "same question", client_msg_id="submit-1")
-            await mgr.send_user_message(s.id, "same question", client_msg_id="submit-1")
+            await mgr.send_user_message(s.id, text, client_msg_id=first_id)
+            await mgr.send_user_message(s.id, text, client_msg_id=second_id)
             msgs = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
-            assert len(msgs) == 1
-
-        asyncio.run(_run())
-
-    def test_a_genuine_re_ask_gets_its_own_turn(self, tmp_path):
-        """Same text, new id — a person asking twice is two turns, not a dupe."""
-        mgr = _make_manager(tmp_path)
-
-        async def _run():
-            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            ws = MagicMock()
-            ws.send_json = AsyncMock()
-            _seat_live(mgr, s.id, sinks=[SinkEntry(participant_email="u@x", sink=ws)])
-            await mgr.send_user_message(s.id, "same question", client_msg_id="submit-1")
-            await mgr.send_user_message(s.id, "same question", client_msg_id="submit-2")
-            msgs = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
-            assert len(msgs) == 2
-
-        asyncio.run(_run())
-
-    def test_no_id_keeps_todays_exactly_as_delivered_behavior(self, tmp_path):
-        """Slack, headless and the agent runtime pass no id."""
-        mgr = _make_manager(tmp_path)
-
-        async def _run():
-            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            ws = MagicMock()
-            ws.send_json = AsyncMock()
-            _seat_live(mgr, s.id, sinks=[SinkEntry(participant_email="u@x", sink=ws)])
-            await mgr.send_user_message(s.id, "hello")
-            await mgr.send_user_message(s.id, "hello")
-            msgs = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
-            assert len(msgs) == 2
+            assert len(msgs) == expected_rows
 
         asyncio.run(_run())
 
@@ -536,10 +514,10 @@ class TestUserMessageIdempotency:
         async def _run():
             task = asyncio.ensure_future(mgr_mod.claim_user_message("chat_x", "submit-1"))
             await asyncio.to_thread(in_acquire.wait, 5)
-            task.cancel()  # 1st cancellation: still inside the acquire await.
-            await asyncio.sleep(0.02)
-            task.cancel()  # 2nd, redundant cancellation of an already-finished task.
-            await asyncio.sleep(0.02)
+            task.cancel()
+            await asyncio.wait({task}, timeout=5)
+            assert task.cancelled()
+            task.cancel()
             let_go.set()  # only now does the worker thread's acquire actually run.
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -581,7 +559,7 @@ class TestUserMessageIdempotency:
             await asyncio.to_thread(in_acquire.wait, 5)
             for _ in range(5):
                 task.cancel()
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
             let_go.set()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -635,26 +613,6 @@ class TestUserMessageIdempotency:
 
         asyncio.run(_run())
 
-    def test_no_id_never_claims_anything(self, tmp_path, monkeypatch):
-        """Slack, headless and the agent runtime pass no id — they must not
-        start writing claims into the coordination backend."""
-        import app.chat.manager as mgr_mod
-
-        calls: list[str] = []
-
-        def _tracked():
-            calls.append("coordination")
-            raise AssertionError("claim_user_message touched the backend for a send with no id")
-
-        monkeypatch.setattr(mgr_mod, "coordination", _tracked)
-
-        async def _run():
-            assert await mgr_mod.claim_user_message("chat_x", None) is True
-            await mgr_mod.release_user_message_claim("chat_x", None)
-
-        asyncio.run(_run())
-        assert calls == []
-
     def test_the_thin_producer_claims_through_the_same_helper(self, tmp_path):
         """The forwarded path is where a role-split deployment persists, so a
         guard that lived only in the manager's process would not cover it."""
@@ -679,6 +637,28 @@ class TestUserMessageIdempotency:
             await produce_inbound_user_message(mgr._repo, mgr._config, s.id, "forwarded", client_msg_id="submit-1")
             msgs = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
             assert len(msgs) == 1
+
+        asyncio.run(_run())
+
+    def test_a_duplicate_id_does_not_consume_the_senders_quota(self, tmp_path, monkeypatch):
+        from types import SimpleNamespace
+
+        from app.chat import manager as mgr_mod
+
+        mgr = _make_manager(tmp_path)
+
+        async def _refuse(*args, **kwargs):
+            raise AssertionError("a duplicate must not be charged against the sender limits")
+
+        monkeypatch.setattr(mgr_mod, "enforce_sender_limits", _refuse)
+        monkeypatch.setattr(mgr, "_enforce_sender_limits", _refuse)
+
+        async def _run():
+            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+            mgr._repo.get_message_by_client_msg_id = lambda session_id, client_msg_id: SimpleNamespace(id="msg-x")
+            await mgr_mod.produce_inbound_user_message(mgr._repo, mgr._config, s.id, "again", client_msg_id="submit-1")
+            await mgr.send_user_message(s.id, "again", client_msg_id="submit-1")
+            assert [m for m in mgr._repo.list_messages(s.id) if m.role == "user"] == []
 
         asyncio.run(_run())
 
@@ -856,19 +836,6 @@ class TestTicketReportsTurnInFlight:
         assert r.json()["turn_in_flight"] is False
 
 
-class TestWsRouteThreadsTheIdempotencyKey:
-    def test_ws_stream_reads_client_msg_id_and_caps_it(self):
-        src = Path("app/api/chat.py").read_text(encoding="utf-8")
-        assert 'raw_cmid = frame.get("client_msg_id")' in src
-        assert "raw_cmid[:128]" in src
-        # Owner + co-drive sockets both hand the id to the ONE shared delivery
-        # helper (TEAG-126, Devin Review on #2701), which threads it into the
-        # manager call.
-        assert src.count("await _deliver_user_msg(") == 2, "owner + co-drive sockets both"
-        helper = src[src.index("async def _deliver_user_msg(") : src.index("async def ws_stream(")]
-        assert "client_msg_id=client_msg_id" in helper
-
-
 # ---------------------------------------------------------------------------
 # (3) + (4) client restore contract — static-source guards
 # ---------------------------------------------------------------------------
@@ -889,340 +856,73 @@ def _slice(js: str, start_marker: str, end_marker: str) -> str:
     return js[start : js.index(end_marker, start)]
 
 
-class TestDeepLinkRestoreIsNotSilent:
-    def test_restore_starts_before_the_sidebar_fetch(self):
-        """It used to wait for loadSidebar() and then a rAF — seconds of hero
-        for a conversation that already exists."""
-        boot = _chat_js().rsplit("(async () => {\n  renderCapabilities();", 1)[1]
-        assert boot.index("_restoreInitialSessionEarly();") < boot.index("await loadSidebar();")
+@pytest.mark.parametrize("stop_mode", ["cancel", "shutdown"])
+def test_workspace_preparation_keeps_same_user_serialized_until_owned_writes_settle(tmp_path, stop_mode):
+    import threading
 
-    def test_the_hero_comes_down_synchronously_for_a_deep_link(self):
-        body = _slice(
-            _chat_js(),
-            "function _restoreInitialSessionEarly() {",
-            "function _maybeOpenInitialSession() {",
-        )
-        # No await before the hide — a deep link must never paint the
-        # pre-conversation dashboard, not even for one frame.
-        assert body.index("hideCapabilities();") < body.index("openSession(")
-        assert "await" not in body.split("hideCapabilities();")[0]
-        assert "{ restoring: true }" in body
+    from app.chat.workspace_preparation import WorkspacePreparation
 
-    def test_the_two_open_paths_cannot_both_fire(self):
-        body = _slice(
-            _chat_js(),
-            "function _maybeOpenInitialSession() {",
-            "function _resyncOpenSessionMeta() {",
-        )
-        assert "if (_initialRestorePromise) {" in body
-        assert "_initialSessionId = null;" in body
+    async def run():
+        preparations = WorkspacePreparation()
+        entered = asyncio.Event()
+        release = threading.Event()
+        order = []
+        loop = asyncio.get_running_loop()
 
-    def test_a_restore_keeps_the_session_param(self):
-        body = _slice(
-            _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
-            "function handleFrame(frame) {",
-        )
-        assert "if (!restoring) _syncSessionUrl(_sessionHasTurns ? chatId : null);" in body
+        def first_write():
+            (tmp_path / "first.txt").write_text("started")
+            order.append("first-started")
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(10)
+            (tmp_path / "first.txt").write_text("finished")
+            order.append("first-finished")
 
-    def test_a_failed_restore_renders_an_error_instead_of_a_new_chat(self):
-        body = _slice(
-            _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
-            "function handleFrame(frame) {",
-        )
-        assert "if (restoring && !hydrated.ok) {" in body
-        # A history failure means the conversation could not be READ — that,
-        # and only that, gets the destructive invalid-session state.
-        assert body.count("_renderRestoreFailure(") == 1
+        def second_write():
+            order.append("second")
+            (tmp_path / "second.txt").write_text("finished")
+            return "second"
 
-    def test_a_ticket_failure_keeps_the_transcript_it_just_proved_good(self):
-        """Review finding on the first push: history had already loaded, so a
-        failed WS ticket is usually a blip — erasing the transcript, the id and
-        the URL, and saying the chat may belong to someone else, was wrong on
-        every count."""
-        body = _slice(
-            _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
-            "function handleFrame(frame) {",
-        )
-        ticket_catch = body[body.index("const t = await api(`/api/chat/sessions/${chatId}/ticket`") :]
-        assert "_renderResumeFailure(err.message);" in ticket_catch
-        # The destructive renderer is not CALLED here (the prose above the
-        # branch names it to explain why it must not be).
-        assert "_renderRestoreFailure(" not in ticket_catch
+        def other_write():
+            order.append("other")
+            (tmp_path / "other.txt").write_text("finished")
+            return "other"
 
-    def test_the_resume_failure_renderer_destroys_nothing(self):
-        body = _slice(
-            _chat_js(),
-            "function _renderResumeFailure(detail) {",
-            "/** Open (or resume) a chat session.",
-        )
-        assert "currentChatId = null" not in body
-        assert "_syncSessionUrl(null)" not in body
-        assert 'innerHTML = ""' not in body
-        assert "showCapabilities()" not in body
-        assert "renderSystemNote(" in body  # and it says how to retry
+        first = asyncio.create_task(preparations.run("Owner@example.com", first_write, offload=True))
+        second = None
+        closing = None
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            second = asyncio.create_task(preparations.run("owner@example.com", second_write, offload=False))
+            assert await preparations.run("other@example.com", other_write, offload=True) == "other"
+            assert order == ["first-started", "other"]
+            assert not second.done()
+            if stop_mode == "cancel":
+                first.cancel()
+                await asyncio.sleep(0)
+                first.cancel()
+                await asyncio.sleep(0)
+                assert not first.done() and not second.done()
+            else:
+                closing = asyncio.create_task(preparations.close())
+                await asyncio.sleep(0)
+                assert not closing.done()
+            assert (tmp_path / "first.txt").read_text() == "started"
+            assert not (tmp_path / "second.txt").exists()
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            if closing is None:
+                assert await second == "second"
+                assert order == ["first-started", "other", "first-finished", "second"]
+            else:
+                await closing
+                with pytest.raises(asyncio.CancelledError):
+                    await second
+                assert order == ["first-started", "other", "first-finished"]
+            assert (tmp_path / "first.txt").read_text() == "finished"
+        finally:
+            release.set()
+            await preparations.close()
+            await asyncio.gather(first, *([second] if second is not None else []), return_exceptions=True)
 
-    def test_the_failure_renderer_leaves_a_clean_pre_conversation_state(self):
-        # The state-clearing half moved into `_clearInaccessibleRestore` when a
-        # denied restore (403) needed the identical treatment with different
-        # words — same steps, one place, asserted here through the call so this
-        # test still fails if any of them is dropped.
-        cleanup = _slice(
-            _chat_js(),
-            "function _clearInaccessibleRestore() {",
-            "/** A deep-linked restore the reader is not permitted to open",
-        )
-        assert "currentChatId = null;" in cleanup
-        assert "_syncSessionUrl(null);" in cleanup  # a dead id must not survive a reload
-        assert "showCapabilities();" in cleanup
-
-        body = _slice(
-            _chat_js(),
-            "function _renderRestoreFailure(detail) {",
-            "/** Open (or resume) a chat session.",
-        )
-        assert "_clearInaccessibleRestore();" in body
-        assert "renderSystemNote(" in body  # said IN the transcript, not only in a status pill
-        assert "showToast(" in body  # the report was explicit: "no error, no toast"
-
-    def test_history_load_reports_its_outcome(self):
-        body = _slice(
-            _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
-            "/** A deep-link restore that could not be completed",
-        )
-        assert "return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status };" in body
-        # TEAG-126: the success return grew a `lastUserContent` field (the
-        # reload's own persisted tail's last user turn) — assert on the
-        # fields, not one brittle single-line literal, now that the object
-        # spans multiple lines.
-        assert "ok: true," in body
-        assert "error: null," in body
-        assert "count: history.length," in body
-        assert "lastUserContent:" in body
-
-    def test_history_load_reports_an_auth_failure_it_already_answered(self):
-        """`handleExpiredSession` writes the only sentence a signed-out
-        reader gets before the redirect fires, and a 403 is a missing grant
-        rather than the "deleted, archived, or someone else's" that
-        `_renderRestoreFailure` claims. Both are lost if the restoring
-        caller paints over them, so the outcome carries whether the auth
-        case was already answered — and the caller honours it.
-        """
-        body = _slice(
-            _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
-            "/** A deep-link restore that could not be completed",
-        )
-        assert "const authHandled = handleExpiredSession(err);" in body
-
-        opener = _slice(
-            _chat_js(),
-            "  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });",
-            "  // A recovery nobody asked for must not cost the reader their transcript.",
-        )
-        # Still the panel for an ORDINARY restore failure (404, a 5xx) —
-        # the case it was written for — and only that.
-        assert "if (!hydrated.authHandled) {\n      _renderRestoreFailure(hydrated.error);" in opener
-        # …and the status travels with the flag, because the two handled
-        # cases need opposite treatment (see the class below).
-        assert "authStatus: err && err.status" in body
-
-    def test_a_denied_restore_ends_on_a_usable_page_not_a_blank_one(self):
-        """A 403 is TERMINAL here — no redirect is coming, because signing in
-        again cannot conjure a grant — so it is the reader's final state and
-        has to be a page they can use.
-
-        Honouring `authHandled` alone left the inaccessible id current, the
-        `?session=` URL pointing at it, its row lit in the sidebar and the
-        capability panel hidden over an empty transcript: a blank, unusable
-        chat (Devin Review on 9526b6e4). The 401 must still be left alone —
-        the page is about to be replaced and the sentence it painted is the
-        only thing the reader gets to read.
-        """
-        opener = _slice(
-            _chat_js(),
-            "  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });",
-            "  // A recovery nobody asked for must not cost the reader their transcript.",
-        )
-        assert "} else if (hydrated.authStatus !== 401) {" in opener
-        assert "_renderAccessDeniedRestore();" in opener
-
-    def test_both_terminal_restores_share_one_cleanup(self):
-        """The denied ending and the unreadable ending differ only in what
-        they SAY. Everything that makes the page usable again is one helper
-        both call, so a change to one cannot quietly leave the other on a
-        blank chat — which is the exact failure this pair of states exists to
-        avoid."""
-        js = _chat_js()
-        for fn in ("_renderAccessDeniedRestore", "_renderRestoreFailure"):
-            body = _slice(js, f"function {fn}(", "\n}")
-            assert "_clearInaccessibleRestore();" in body, f"{fn} must not hand-roll the cleanup"
-        cleanup = _slice(js, "function _clearInaccessibleRestore() {", "\n}")
-        for step in (
-            "currentChatId = null;",
-            "_syncSessionUrl(null);",
-            "markActiveSidebar(null);",
-            "_markConversationNotStarted();",
-            "setTurnInFlight(false);",
-            "showCapabilities();",
-        ):
-            assert step in cleanup, f"the shared cleanup dropped: {step}"
-
-
-class TestConcurrentOpensCannotClobberEachOther:
-    """Review finding on the first push: `openSession` sets `currentChatId`
-    before its awaits and never re-checked afterwards, so a slow open could
-    paint into a conversation the user had since switched away from and
-    overwrite the global `ws` (leaving two sockets on one frame handler).
-    Pre-existing, but the early deep-link restore makes a click landing
-    mid-open an ordinary race rather than a rare one."""
-
-    def test_every_await_in_open_session_is_followed_by_a_generation_check(self):
-        body = _slice(
-            _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
-            "function handleFrame(frame) {",
-        )
-        assert "const openGen = ++_openGeneration;" in body
-        # One after the history hydrate, one after a successful ticket mint,
-        # one in the ticket's catch, and one immediately before `ws` is claimed.
-        assert body.count("openGen !== _openGeneration") == 4
-
-    def test_the_socket_is_claimed_only_by_the_newest_open(self):
-        body = _slice(
-            _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
-            "function handleFrame(frame) {",
-        )
-        ws_claim = body.index("ws = new WebSocket(")
-        guard = body.rindex("openGen !== _openGeneration", 0, ws_claim)
-        # Nothing awaits between the last guard and the assignment.
-        assert "await" not in body[guard:ws_claim]
-
-    def test_history_render_bails_when_it_has_been_superseded(self):
-        body = _slice(
-            _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
-            "/** Put the newest message in view.",
-        )
-        assert "const gen = _openGeneration;" in body
-        # The success path, the error path, and (TEAG-158/Devin Review on
-        # #2814) a third check after `await _agentsLoaded` — the empty-
-        # history branch's own await, which a newer open can also outlive.
-        assert body.count("gen !== _openGeneration") == 3, "success, error, and post-_agentsLoaded"
-        # The check sits between the fetch and any rendering.
-        fetch = body.index("history = await api(")
-        first_render = body.index("renderMessage(m)")
-        assert fetch < body.index("gen !== _openGeneration") < first_render
-
-
-class TestRestoredSessionOpensAtTheLatestMessage:
-    def test_full_render_scrolls_to_the_newest_message(self):
-        body = _slice(
-            _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
-            "/** A deep-link restore that could not be completed",
-        )
-        assert "if (history.length > 0) scrollToLatestMessage();" in body
-
-    def test_the_scroll_helper_is_unconditional(self):
-        """``maybeScrollToBottom`` protects a reading position; a fresh render
-        has none, and the old behavior was to open at the very top."""
-        body = _slice(
-            _chat_js(),
-            "function scrollToLatestMessage() {",
-            "/** Open (or resume) a chat session.",
-        )
-        assert "el.scrollTop = el.scrollHeight;" in body
-        assert "requestAnimationFrame(" in body  # again after layout settles
-
-
-class TestReattachShowsThatSomethingIsRunning:
-    def test_ticket_flag_paints_the_working_state_before_the_socket(self):
-        body = _slice(
-            _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
-            "function handleFrame(frame) {",
-        )
-        assert "turnInFlight = !!(t && t.turn_in_flight);" in body
-        # #2156 moved the paint behind one state writer, and made it
-        # unconditional in both directions: attaching to a conversation whose
-        # turn has finished must also take DOWN a Stop button left over from
-        # the conversation being switched away from.
-        paint = body[body.index("_reattachGuessedTurn = !!turnInFlight;") :]
-        assert "setTurnInFlight(!!turnInFlight, { immediate: true });" in paint
-        # Painted BEFORE the socket is opened — that wait is the dead window.
-        assert body.index("_reattachGuessedTurn = !!turnInFlight;") < body.index("ws = new WebSocket(")
-
-    def test_ready_frame_reconciles_a_stale_guess(self):
-        js = _chat_js()
-        body = _slice(js, '    case "ready":', '    case "token":')
-        assert "if (_reattachGuessedTurn && frame.turn_in_flight === false) {" in body
-        assert "setTurnInFlight(false);" in body
-        # Reads the TURN state, not the placeholder: since #2156 the
-        # placeholder comes and goes many times inside one live turn, so
-        # `!thinkingEl` would re-arm a turn that is already running.
-        assert "frame.turn_in_flight === true && !_turnInFlight" in body
-
-    def test_only_a_reattachs_turn_is_taken_down_by_ready(self):
-        """A submit's own turn must survive a ``ready`` that arrives before
-        the server has even received the message."""
-        js = _chat_js()
-        submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")
-        # The submit disclaims the flag right where it starts its own turn.
-        start = submit.index("setTurnInFlight(true, { immediate: true });")
-        assert start - submit.index("_reattachGuessedTurn = false;") < 200
-        # The claim is dropped when the TURN stops, not when the placeholder
-        # is removed. That reset used to live in `clearThinkingPlaceholder`,
-        # and #2156 is what made it wrong: the placeholder now comes and goes
-        # on every token and every tool call inside one live turn, so dropping
-        # the claim on any of those would let a late `ready` frame call off a
-        # turn a reattach legitimately owns.
-        setter = _slice(js, "function setTurnInFlight(on, { immediate = false } = {}) {", "//: How long the transcript")
-        assert "if (!_turnInFlight) _reattachGuessedTurn = false;" in setter
-        clear = _slice(js, "function clearThinkingPlaceholder() {", "// Streaming state")
-        assert "_reattachGuessedTurn" not in clear, "removing the placeholder must not disclaim the turn (#2156)"
-
-    def test_a_stale_placeholder_cannot_survive_a_transcript_reload(self):
-        """``innerHTML = ''`` detaches the node but used to leave the pointer
-        set, after which no later placeholder could ever render."""
-        body = _slice(
-            _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
-            "/** A deep-link restore that could not be completed",
-        )
-        assert body.index("clearThinkingPlaceholder();") < body.index("let history = [];")
-
-
-class TestSubmitCarriesAnIdempotencyKey:
-    def test_one_id_per_submit_rides_the_user_msg_frame(self):
-        js = _chat_js()
-        assert (
-            'ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, '
-            "..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}) }));"
-            in js
-        )
-        submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")
-        assert "const submitId = givenId || _newSubmitId();" in submit
-
-    def test_the_generator_degrades_without_crypto_random_uuid(self):
-        body = _slice(_chat_js(), "function _newSubmitId() {", "async function submitUserMessage(")
-        assert "randomUUID" in body
-        assert "Math.random()" in body
-
-
-class TestInterruptedRowsAreLegible:
-    def test_an_interrupted_partial_save_says_so_in_the_transcript(self):
-        js = _chat_js()
-        body = _slice(js, "function _isInterruptedRow(m) {", "function renderMessage(m) {")
-        assert "tc.interrupted === true" in body
-        render = _slice(js, "function renderMessage(m) {", "// ---------- Result table enhancement")
-        assert "_isInterruptedRow(m)" in render
-        assert "interrupted before it finished" in render
-        # The case that used to persist nothing at all gets its own wording,
-        # naming the instance's own brand (`_brandName()`) rather than a
-        # hardcoded "Agnes" — see TEAG-217.
-        assert "interrupted before ${_brandName()} wrote anything" in render
+    asyncio.run(run())

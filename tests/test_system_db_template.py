@@ -103,12 +103,6 @@ class TestASeededDatabaseIsIndistinguishable:
 
 
 class TestTheTemplateIsOptional:
-    def test_the_escape_hatch_exists(self):
-        """`AGNES_TEST_DB_TEMPLATE=0` has to keep working — it is the bisect
-        handle for a suspected staleness bug, and CI's fallback if this ever
-        goes wrong."""
-        assert isinstance(harness._TEMPLATE_ENABLED, bool)
-
     def test_a_failed_build_degrades_instead_of_raising(self, monkeypatch):
         monkeypatch.setattr(harness, "_template_state", "failed")
         monkeypatch.setattr(harness, "_template_path", None)
@@ -117,6 +111,15 @@ class TestTheTemplateIsOptional:
 
 class TestAFreshCopyIsNotReverified:
     """A template copy skips the checks the template already passed; anything else does not."""
+
+    @pytest.fixture(autouse=True)
+    def _harness_hooks_installed(self, monkeypatch):
+        if not harness._TEMPLATE_ENABLED:
+            return
+        import src.db as db_module
+
+        monkeypatch.setattr(db_module, "_try_open_system_db", harness._try_open_system_db_from_template)
+        monkeypatch.setattr(db_module, "_ensure_schema", harness._ensure_schema_unless_fresh_template_copy)
 
     def _spy_on_ensure_schema(self, monkeypatch) -> list:
         calls: list = []

@@ -14,23 +14,14 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.web_journeys_pg import WebJourneysPgRepository
 
-    return WebJourneysPgRepository(pg_engine)
+    return WebJourneysPgRepository(pg_engine_at_head)
 
 
 def _sample(journey="chat_load", duration_ms=100.0, long_tasks=0, long_task_ms=0.0, layout_shift=0.0):

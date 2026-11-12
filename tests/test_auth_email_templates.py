@@ -34,9 +34,6 @@ class TestHumanTtl:
     def test_single_day_reads_as_hours(self):
         assert human_ttl(timedelta(days=1)) == "24 hours"
 
-    def test_hours(self):
-        assert human_ttl(timedelta(hours=24)) == "24 hours"
-
     def test_single_hour(self):
         assert human_ttl(timedelta(seconds=3600)) == "1 hour"
 

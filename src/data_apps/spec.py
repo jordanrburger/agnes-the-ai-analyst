@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
+from typing import Any
 from urllib.parse import quote, urlparse
 
+from src.data_apps import sizes
 from src.data_apps.identity import data_identity_of
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$")
@@ -70,6 +73,21 @@ _DEFAULT_PIDS_LIMIT = 512
 #: ``/var/run/supervisor.sock``. Whoever turns the knob on has to boot the
 #: image and extend this list from what actually fails.
 _READ_ONLY_TMPFS = {"/tmp": "", "/app": ""}
+
+JOB_BOOTSTRAP = (
+    "set -Eeuo pipefail\n"
+    "source /usr/local/keboola/functions.sh\n"
+    "export_secrets /data/config.json\n"
+    "/usr/local/keboola/hooks/bootstrap-app.sh\n"
+    "if [ -f /app/keboola-config/setup.sh ]; then\n"
+    "  chmod +x /app/keboola-config/setup.sh\n"
+    "  (cd /app && /app/keboola-config/setup.sh)\n"
+    "fi\n"
+    "cd /app\n"
+    'exec /bin/sh -c "$AGNES_JOB_COMMAND"\n'
+)
+JOB_KILL_AFTER_S = 30
+JOBS_CONFIG_SUBDIR = ".jobs"
 
 
 def _embed_credentials(url: str, username: str, password: str) -> str:
@@ -183,6 +201,48 @@ def egress_env(defaults: dict) -> dict[str, str]:
     }
 
 
+def job_container_name(slug: str, run_id: str) -> str:
+    return f"agnes-dataapp-{slug}_job-{run_id}"
+
+
+def job_config_dir(data_dir: str, run_id: str) -> str:
+    return f"{data_dir}/apps/{JOBS_CONFIG_SUBDIR}/{run_id}"
+
+
+def build_job_spec(app_row: dict, job: Mapping[str, Any], *, run_id: str, defaults: dict, data_dir: str) -> dict:
+    web = build_container_spec(app_row, defaults=defaults, data_dir=data_dir)
+    slug = app_row["slug"]
+    shared = ("image", "network", "internal_network", "cache_volume", "mem_limit", "cpus", "pids_limit")
+    return {
+        **{key: web[key] for key in shared},
+        "name": job_container_name(slug, run_id),
+        "labels": {
+            **web["labels"],
+            "agnes.data-app-slug": slug,
+            "agnes.data-app-job": str(job["name"]),
+            "agnes.data-app-job-run": run_id,
+        },
+        "config_dir": job_config_dir(data_dir, run_id),
+        "env": {
+            "PYTHONUNBUFFERED": "1",
+            **web["env"],
+            "AGNES_JOB_NAME": str(job["name"]),
+            "AGNES_JOB_RUN_ID": run_id,
+            "AGNES_JOB_COMMAND": str(job["command"]),
+        },
+        "entrypoint": [
+            "/usr/bin/timeout",
+            f"--kill-after={JOB_KILL_AFTER_S}",
+            str(int(job["timeout_s"])),
+            "/usr/bin/bash",
+            "-c",
+            JOB_BOOTSTRAP,
+        ],
+        "read_only": web["read_only"],
+        "tmpfs": web["tmpfs"],
+    }
+
+
 def build_container_spec(app_row: dict, *, defaults: dict, data_dir: str) -> dict:
     slug = app_row["slug"]
     try:
@@ -204,11 +264,7 @@ def build_container_spec(app_row: dict, *, defaults: dict, data_dir: str) -> dic
     image = defaults["runtime_image"]
     if app_row.get("runtime_tag"):
         image = image.rsplit(":", 1)[0] + ":" + app_row["runtime_tag"]
-    cpu_str = app_row.get("cpu_limit") or defaults["default_cpus"]
-    try:
-        cpus = float(cpu_str)
-    except ValueError as exc:
-        raise ValueError(f"data app {slug}: invalid cpu_limit '{cpu_str}': {exc}") from exc
+    _, size = sizes.resolve(app_row, defaults)
     read_only = bool(defaults.get("container_read_only", False))
     return {
         "name": f"agnes-dataapp-{slug}",
@@ -235,8 +291,8 @@ def build_container_spec(app_row: dict, *, defaults: dict, data_dir: str) -> dic
         },
         "config_dir": f"{data_dir}/apps/{slug}",
         "cache_volume": f"agnes-dataapp-cache-{slug}",
-        "mem_limit": app_row.get("mem_limit") or defaults["default_mem_limit"],
-        "cpus": cpus,
+        "mem_limit": size.mem_limit,
+        "cpus": size.cpus,
         "env": env,
         # Defense-in-depth for an internet-facing web server, mirroring the
         # posture `services/apps_runner/sandbox_api.py` already applies to

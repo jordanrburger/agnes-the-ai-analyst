@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { headingLabel, headingSlug, outlineOf, proseRemarkPlugin, type MdNode } from './prose'
+import {
+  headingLabel,
+  headingSlug,
+  outlineOf,
+  proseRemarkPlugin,
+  sectionsRemarkPlugin,
+  type MdNode,
+} from './prose'
 
 describe('headingSlug', () => {
   it('lowercases and collapses everything but letters and digits into hyphens', () => {
@@ -114,5 +121,26 @@ describe('proseRemarkPlugin', () => {
     proseRemarkPlugin([])()({ type: 'root', children: [note, plain] })
     expect(note.data?.hProperties?.['data-callout']).toBe('neutral')
     expect(plain.data).toBeUndefined()
+  })
+})
+
+describe('sectionsRemarkPlugin', () => {
+  const heading = (depth: number): MdNode => ({ type: 'heading', depth, children: [] })
+  const paragraph: MdNode = { type: 'paragraph', children: [] }
+
+  it('starts a section at every h1 or h2 and keeps deeper headings inside it', () => {
+    const tree: MdNode = {
+      type: 'root',
+      children: [paragraph, heading(2), paragraph, heading(3), heading(1), paragraph],
+    }
+    sectionsRemarkPlugin()()(tree)
+    expect(tree.children?.map((s) => s.children?.length)).toEqual([1, 3, 2])
+    expect(tree.children?.every((s) => s.data?.hName === 'section')).toBe(true)
+  })
+
+  it('leaves an empty document empty', () => {
+    const tree: MdNode = { type: 'root', children: [] }
+    sectionsRemarkPlugin()()(tree)
+    expect(tree.children).toEqual([])
   })
 })

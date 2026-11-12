@@ -10,7 +10,22 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
+
+from src.service_accounts import SERVICE_ACCOUNT_KIND, refuse_service_account_right
+
+
+def _group_meta_row(r: Any) -> dict[str, Any]:
+    return {
+        "group_id": r[0],
+        "id": r[0],
+        "name": r[1],
+        "description": r[2],
+        "is_system": bool(r[3]),
+        "created_by": r[4],
+        "source": r[5],
+        "added_at": r[6],
+    }
 
 
 class UserGroupMembersPgRepository:
@@ -67,6 +82,17 @@ class UserGroupMembersPgRepository:
                 {"u": user_id, "g": group_id},
             ).first()
         return row is not None
+
+    def list_service_account_member_ids(self, group_id: str, *, conn: Connection | None = None) -> list[str]:
+        statement = sa.text(
+            "SELECT m.user_id FROM user_group_members m JOIN users u ON u.id = m.user_id "
+            "WHERE m.group_id = :g AND u.kind = :kind ORDER BY m.user_id"
+        )
+        params = {"g": group_id, "kind": SERVICE_ACCOUNT_KIND}
+        if conn is not None:
+            return [r[0] for r in conn.execute(statement, params).all()]
+        with self._engine.connect() as own:
+            return [r[0] for r in own.execute(statement, params).all()]
 
     def move_all_members(self, from_group_id: str, to_group_id: str) -> int:
         """Move every membership from one group to another, ``source`` intact.
@@ -131,10 +157,10 @@ class UserGroupMembersPgRepository:
 
         Raises ``src.service_accounts.ServiceAccountAdminGroupForbidden``
         when ``group_id`` is the system Admin group and ``user_id`` names a
-        ``kind='service'`` row (issue #1534) — see
-        :meth:`_refuse_if_service_account_targets_admin_group`.
+        ``kind='service'`` row.
         """
-        self._refuse_if_service_account_targets_admin_group(user_id, group_id)
+        self._refuse_if_service_account_targets_system_group(user_id, group_id)
+        refuse_service_account_right(group_id, user_id=user_id)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -146,22 +172,53 @@ class UserGroupMembersPgRepository:
                 {"u": user_id, "g": group_id, "s": source, "b": added_by},
             )
 
-    def _refuse_if_service_account_targets_admin_group(self, user_id: str, group_id: str) -> None:
+    def replace_member_source(
+        self,
+        user_id: str,
+        group_id: str,
+        source: str,
+        added_by: Optional[str] = None,
+    ) -> None:
+        self._refuse_if_service_account_targets_system_group(user_id, group_id)
+        refuse_service_account_right(group_id, user_id=user_id)
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """INSERT INTO user_group_members
+                       (user_id, group_id, source, added_by)
+                       VALUES (:u, :g, :s, :b)
+                       ON CONFLICT (user_id, group_id) DO UPDATE
+                       SET source = EXCLUDED.source, added_by = EXCLUDED.added_by, added_at = CURRENT_TIMESTAMP"""
+                ),
+                {"u": user_id, "g": group_id, "s": source, "b": added_by},
+            )
+
+    def _refuse_if_service_account_targets_system_group(self, user_id: str, group_id: str) -> None:
         """Guard 2 (issue #1534) — see the DuckDB sibling's docstring for the
         full rationale (one shared choke point inside ``add_member`` rather
         than N call-site checks). Live on this backend: ``users.kind`` is a
         real PG-only column, so this is where a service account actually
         gets refused."""
-        from src.db import SYSTEM_ADMIN_GROUP
-        from src.service_accounts import ServiceAccountAdminGroupForbidden, is_service_account
+        from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP, SYSTEM_SUPER_ADMIN_GROUP
+        from src.service_accounts import (
+            ServiceAccountAdminGroupForbidden,
+            ServiceAccountEveryoneGroupForbidden,
+            is_service_account,
+        )
 
+        refusals: dict[str, type[Exception]] = {
+            SYSTEM_ADMIN_GROUP: ServiceAccountAdminGroupForbidden,
+            SYSTEM_SUPER_ADMIN_GROUP: ServiceAccountAdminGroupForbidden,
+            SYSTEM_EVERYONE_GROUP: ServiceAccountEveryoneGroupForbidden,
+        }
         with self._engine.connect() as conn:
             group_row = conn.execute(sa.text("SELECT name FROM user_groups WHERE id = :g"), {"g": group_id}).first()
-            if not group_row or group_row[0] != SYSTEM_ADMIN_GROUP:
+            refusal = refusals.get(group_row[0]) if group_row else None
+            if refusal is None:
                 return
             user_row = conn.execute(sa.text("SELECT * FROM users WHERE id = :u"), {"u": user_id}).mappings().first()
         if user_row and is_service_account(dict(user_row)):
-            raise ServiceAccountAdminGroupForbidden(user_id)
+            raise refusal(user_id)
 
     def remove_member(
         self,
@@ -201,7 +258,10 @@ class UserGroupMembersPgRepository:
         / ``replace_microsoft_sync_groups`` — mirrors the DuckDB sibling."""
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("DELETE FROM user_group_members WHERE user_id = :u AND source = :s"),
+                sa.text(
+                    "DELETE FROM user_group_members WHERE user_id = :u AND source = :s "
+                    "AND group_id NOT IN (SELECT id FROM user_groups WHERE owner_id IS NOT NULL)"
+                ),
                 {"u": user_id, "s": source},
             )
             for group_id in group_ids:
@@ -209,7 +269,7 @@ class UserGroupMembersPgRepository:
                     sa.text(
                         """INSERT INTO user_group_members
                            (user_id, group_id, source, added_by)
-                           VALUES (:u, :g, :s, :b)
+                           SELECT :u, id, :s, :b FROM user_groups WHERE id = :g AND owner_id IS NULL
                            ON CONFLICT (user_id, group_id) DO NOTHING"""
                     ),
                     {"u": user_id, "g": group_id, "s": source, "b": added_by},
@@ -221,7 +281,10 @@ class UserGroupMembersPgRepository:
         (the group-oriented transpose of ``replace_synced_groups``)."""
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("DELETE FROM user_group_members WHERE group_id = :g AND source = :s"),
+                sa.text(
+                    "DELETE FROM user_group_members WHERE group_id = :g AND source = :s "
+                    "AND group_id NOT IN (SELECT id FROM user_groups WHERE owner_id IS NOT NULL)"
+                ),
                 {"g": group_id, "s": source},
             )
             for user_id in user_ids:
@@ -229,7 +292,7 @@ class UserGroupMembersPgRepository:
                     sa.text(
                         """INSERT INTO user_group_members
                            (user_id, group_id, source, added_by)
-                           VALUES (:u, :g, :s, :b)
+                           SELECT :u, id, :s, :b FROM user_groups WHERE id = :g AND owner_id IS NULL
                            ON CONFLICT (user_id, group_id) DO NOTHING"""
                     ),
                     {"u": user_id, "g": group_id, "s": source, "b": added_by},
@@ -269,6 +332,42 @@ class UserGroupMembersPgRepository:
             ).first()
         return int(row[0]) if row else 0
 
+    def list_active_member_ids_by_group(self, group_ids: List[str]) -> Dict[str, List[str]]:
+        """Ids of the ACTIVE members of several groups in ONE query (see the
+        DuckDB sibling): every requested id is present, empty when none."""
+        ids = [str(g) for g in dict.fromkeys(group_ids) if g]
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT m.group_id, m.user_id FROM user_group_members m "
+                    "JOIN users u ON u.id = m.user_id "
+                    "WHERE m.group_id = ANY(:ids) AND COALESCE(u.active, TRUE)"
+                ),
+                {"ids": ids},
+            ).all()
+        out: Dict[str, List[str]] = {g: [] for g in ids}
+        for g, u in rows:
+            out[str(g)].append(str(u))
+        return out
+
+    def count_members_by_group(self, group_ids: List[str]) -> Dict[str, int]:
+        """Member counts for several groups in ONE query (see the DuckDB
+        sibling): every requested id is present, 0 when it has no members."""
+        ids = [str(g) for g in dict.fromkeys(group_ids) if g]
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT group_id, COUNT(*) FROM user_group_members WHERE group_id = ANY(:ids) GROUP BY group_id"
+                ),
+                {"ids": ids},
+            ).all()
+        counts = {str(g): int(n) for g, n in rows}
+        return {g: counts.get(g, 0) for g in ids}
+
     def delete_all_for_group(self, group_id: str) -> int:
         """Drop every membership row pointing at ``group_id``."""
         with self._engine.begin() as conn:
@@ -297,19 +396,26 @@ class UserGroupMembersPgRepository:
                 ),
                 {"u": user_id},
             ).all()
-        return [
-            {
-                "group_id": r[0],
-                "id": r[0],
-                "name": r[1],
-                "description": r[2],
-                "is_system": bool(r[3]),
-                "created_by": r[4],
-                "source": r[5],
-                "added_at": r[6],
-            }
-            for r in rows
-        ]
+        return [_group_meta_row(r) for r in rows]
+
+    def list_groups_with_meta_for_users(self, user_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+        ids = list(dict.fromkeys(user_ids))
+        out: dict[str, list[dict[str, Any]]] = {uid: [] for uid in ids}
+        if not ids:
+            return out
+        stmt = sa.text(
+            """SELECT g.id, g.name, g.description, g.is_system,
+                      g.created_by, m.source, m.added_at, m.user_id
+               FROM user_group_members m
+               JOIN user_groups g ON g.id = m.group_id
+               WHERE m.user_id IN :ids
+               ORDER BY m.user_id, g.is_system DESC, g.name"""
+        ).bindparams(sa.bindparam("ids", expanding=True))
+        with self._engine.connect() as conn:
+            rows = conn.execute(stmt, {"ids": ids}).all()
+        for r in rows:
+            out[r[7]].append(_group_meta_row(r))
+        return out
 
     def list_google_sync_groups_for_user(self, user_id: str) -> List[Dict[str, Any]]:
         """Return the user's ``source='google_sync'`` groups for the

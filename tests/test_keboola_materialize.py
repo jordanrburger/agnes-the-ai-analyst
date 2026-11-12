@@ -75,21 +75,6 @@ def fake_storage_client_parquet():
     return client
 
 
-@pytest.fixture
-def fake_storage_client_csv():
-    """Mock for the legacy CSV opt-in path. ``export_table`` writes a
-    small CSV at dest. Used for tests that pin
-    ``source_query='{"file_type":"csv"}'``."""
-
-    def fake_export(table_id, dest, *, export_filter=None, export_timeout=None):
-        _seed_csv(Path(dest), "id,name", ["1,alpha", "2,beta"])
-        return {"job_id": 100, "file_id": 200, "rows": 2, "bytes": Path(dest).stat().st_size, "file_type": "csv"}
-
-    client = MagicMock()
-    client.export_table.side_effect = fake_export
-    return client
-
-
 # ---- source_table normalization (pre-fix wizard rows) ----------------------
 
 
@@ -305,30 +290,6 @@ def test_materialize_query_parquet_zero_rows_emits_empty_parquet(tmp_path, caplo
     assert "no data" in caplog.text.lower() or "0 rows" in caplog.text
 
 
-def test_materialize_query_admin_can_pin_file_type_csv(tmp_path, fake_storage_client_csv):
-    """Admin can opt out of parquet via ``source_query='{"file_type":"csv"}'``
-    — falls back to CSV → DuckDB-COPY → parquet."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-
-    result = kbe.materialize_query(
-        table_id="legacy_csv",
-        bucket="in.c-x",
-        source_table="t",
-        source_query='{"file_type": "csv"}',
-        storage_client=fake_storage_client_csv,
-        output_dir=output_dir,
-    )
-
-    assert (output_dir / "legacy_csv.parquet").exists()
-    assert result["rows"] == 2
-
-    # Storage client called with file_type=csv on the ExportFilter.
-    call = fake_storage_client_csv.export_table.call_args
-    assert call.args[0] == "in.c-x.t"
-    assert call.kwargs["export_filter"].file_type == "csv"
-
-
 # ---- CSV dialect (RFC 4180 quote/escape pin) -------------------------------
 
 
@@ -456,7 +417,6 @@ def test_materialize_query_warns_on_survived_scratch_when_exception_raised(tmp_p
 
     warned: list[str] = []
     monkeypatch.setattr(sapi, "warn_if_scratch_survived", lambda path: warned.append(path))
-    monkeypatch.setattr(kbe, "warn_if_scratch_survived", sapi.warn_if_scratch_survived, raising=False)
 
     def fake_prepare(table_id, *, export_filter=None, export_timeout=None):
         return {
@@ -717,9 +677,6 @@ def test_keboola_materialize_atomic_write_on_failure(tmp_path):
 
 
 def test_keboola_materialize_uses_tmp_path_during_copy(tmp_path, fake_storage_client_parquet):
-    """Atomic-write contract: parquet first lands at a per-process temp, then
-    is os.replaced into <id>.parquet on success. Verified by patching
-    os.replace to capture the (src, dst) pair."""
     output_dir = tmp_path / "data"
     output_dir.mkdir()
 
@@ -1475,6 +1432,9 @@ class TestEveryBucketSourceTableCompositionIsNormalized:
         "app/api/query.py": "BigQuery fqn composition (bq_fqn), same reason",
         "app/api/v2_scan.py": "BigQuery fqn composition (parse_bq_fqn), same reason",
         "connectors/keboola/storage_api.py": "the helper's own docstring, quoting the shape it fixes",
+        "scripts/ci/test_results_upload.py": "CI uploader composing ids of its own tables in a fixed bucket, not a registry row",
+        "scripts/ci/test_data.py": "CI reader of the same tables in that fixed bucket, not a registry row",
+        "src/ops_export/runner.py": "destination Storage table id of the ops export (its own bucket), not a Keboola source_table",
     }
 
     # Two shapes, because the first version of this ratchet only knew the

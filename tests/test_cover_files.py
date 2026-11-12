@@ -1,32 +1,3 @@
-"""Uploaded cover images are served with immutable cache headers.
-
-Project: Agnes — platform for analyzing structured data with extraction,
-  facts, and semantic search; operates offline, in-app.
-Module: tests/test_cover_files.py
-Deps:   Pillow (PIL), fastapi.testclient
-Tested: covers the app/web/cover_files.py CoverFiles class, incl. its
-  ``?w=`` resize-variant wiring on the ``/uploads`` StaticFiles mount.
-
-Key responsibilities:
-- Verify 200 responses carry Cache-Control: immutable.
-- Verify 404 and other errors do not carry the immutable cache header.
-- Verify path containment (no directory traversal), including with a
-  ``?w=`` query string attached.
-- Verify a 480 width request returns a resized WebP smaller than the
-  original, an unlisted width serves the original bytes untouched, and
-  the resized variant is cached to disk and reused on a repeat GET.
-- Verify the /uploads mount is skip-listed out of gzip (already-compressed
-  binaries -- see app/middleware/gzip.py's content-type policy).
-- Verify both variants are pre-generated at upload time (app/api/uploads.py),
-  before any ``?w=`` GET is made.
-
-Design constraints:
-- Use seeded_app_fresh because every test here reads from the disk-mounted
-  /uploads/ directory, which StaticFiles points to at app construction time
-  (see tests/test_shared_app_uploads_binding.py -- the session-shared
-  sibling fixture can't honor this mount).
-"""
-
 from __future__ import annotations
 
 import io

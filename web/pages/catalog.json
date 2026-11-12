@@ -1,0 +1,7 @@
+{
+  "path": "/catalog",
+  "gate": {
+    "skip": "Retired name kept as a redirect to /library?scope=available; no page of its own. /library is gated directly.",
+    "redirectOnly": true
+  }
+}

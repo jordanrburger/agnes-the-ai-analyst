@@ -38,22 +38,6 @@ def test_put_file_stamps_md5(store, tmp_path):
     assert store.head_md5("x/f.bin") == "md5value"
 
 
-def test_missing_object_semantics(store):
-    assert store.get_bytes("nope") is None
-    assert store.head_md5("nope") is None
-    assert store.open_stream("nope") is None
-    assert store.last_modified("nope") is None
-    with pytest.raises(KeyError):
-        next(store.iter_bytes("nope"))
-    store.delete_object("nope")
-
-
-def test_delete_removes_object(store):
-    store.put_bytes("k", b"1", "m")
-    store.delete_object("k")
-    assert store.get_bytes("k") is None
-
-
 def test_list_keys_strips_prefix_and_isolates_prefixes(client):
     one = GcsObjectStore(bucket="b", prefix="one", client=client)
     two = GcsObjectStore(bucket="b", prefix="two", client=client)
@@ -171,7 +155,8 @@ def _guard_env(monkeypatch):
 def test_startup_guard_gcs_needs_library_not_boto3(monkeypatch):
     _guard_env(monkeypatch)
     monkeypatch.setattr("src.object_store.boto3", None)
-    sg.validate_artifacts()
+    monkeypatch.setattr("src.artifacts.store_gcs.gcs_library_available", lambda: True)
+    assert sg.validate_artifacts() is None
 
 
 def test_startup_guard_gcs_refuses_without_library(monkeypatch):

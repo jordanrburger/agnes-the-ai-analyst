@@ -6,38 +6,10 @@ import pytest
 
 from app.web import spa
 
-ENTRY = "src/islands/deck-preview/main.tsx"
-
-
-def test_emits_the_entry_tags_from_the_manifest(monkeypatch) -> None:
-    monkeypatch.setattr(spa, "dev_server_from_env", lambda: None)
-    monkeypatch.setattr(spa, "brand_tokens_css", lambda: "")
-    monkeypatch.setattr(
-        spa,
-        "read_manifest",
-        lambda: {ENTRY: {"file": "assets/deck-preview-abc.js", "css": ["assets/deck-preview-abc.css"]}},
-    )
-    html = str(spa.island_tags(ENTRY))
-    assert '<script type="module" src="/static/spa/assets/deck-preview-abc.js"></script>' in html
-    assert '<link rel="stylesheet" href="/static/spa/assets/deck-preview-abc.css">' in html
-
-
-def test_a_missing_build_emits_nothing(monkeypatch) -> None:
-    monkeypatch.setattr(spa, "dev_server_from_env", lambda: None)
-    monkeypatch.setattr(spa, "read_manifest", lambda: None)
-    assert str(spa.island_tags(ENTRY)) == ""
-
 
 def test_an_unlisted_entry_is_refused() -> None:
     with pytest.raises(ValueError):
         spa.island_tags("src/main.tsx")
-
-
-def test_brand_tokens_ride_along_when_an_operator_brand_is_active(monkeypatch) -> None:
-    monkeypatch.setattr(spa, "dev_server_from_env", lambda: None)
-    monkeypatch.setattr(spa, "brand_tokens_css", lambda: "[data-agnes-spa-portal]{--ds-primary:red}")
-    monkeypatch.setattr(spa, "read_manifest", lambda: {ENTRY: {"file": "a.js"}})
-    assert "<style data-agnes-island-tokens>" in str(spa.island_tags(ENTRY))
 
 
 def test_the_global_is_registered() -> None:

@@ -35,16 +35,11 @@ class TestLoginRoute:
         assert resp.status_code in (302, 307)
         assert resp.headers["location"].startswith("https://connection.example.com/oauth/authorize")
 
-    def test_unconfigured_redirects_to_login_error(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-32chars-minimum!!!!!")
+    def test_unconfigured_redirects_to_login_error(self, client, monkeypatch):
         monkeypatch.setattr(kv, "client_id", lambda: "")
-        from app.main import create_app
-
-        c = TestClient(create_app())
-        resp = c.get("/auth/keboola/login", follow_redirects=False)
-        assert resp.status_code == 307 or resp.status_code == 302
-        assert "error=keboola_not_configured" in resp.headers["location"]
+        resp = client.get("/auth/keboola/login", follow_redirects=False)
+        assert resp.status_code == 302
+        assert resp.headers["location"] == "/login?error=keboola_not_configured"
 
 
 class TestCallback:

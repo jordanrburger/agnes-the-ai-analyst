@@ -41,7 +41,7 @@ def test_compose_excludes_enum_facets_by_construction():
 
 
 def test_sha_is_stable_and_differs_on_content():
-    assert text_sha256("abc") == text_sha256("abc")
+    assert text_sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     assert text_sha256("abc") != text_sha256("abd")
     assert len(text_sha256("abc")) == 64
 

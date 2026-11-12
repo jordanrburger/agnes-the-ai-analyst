@@ -91,7 +91,15 @@ def _create_agent(client, token, slug) -> str:
 # ---------------------------------------------------------------------------
 
 
-def test_writer_can_access_item_table(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("item_type", "item_id", "group_name"),
+    [
+        pytest.param("table", "t1", "wg-table", id="table"),
+        pytest.param("data_package", "pkg1", "wg-pkg", id="data_package"),
+        pytest.param("collection", "col1", "wg-col", id="collection"),
+    ],
+)
+def test_writer_can_access_item(tmp_path, monkeypatch, item_type, item_id, group_name):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     from src.agent_scope_intersection import writer_can_access_item
     from src.db import get_system_db
@@ -99,38 +107,10 @@ def test_writer_can_access_item_table(tmp_path, monkeypatch):
 
     conn = get_system_db()
     UserRepository(conn).create(id="u1", email="u1@test.com", name="U1")
-    assert writer_can_access_item("u1", "table", "t1") is False
-    _grant(conn, "u1", "table", "t1", group_name="wg-table")
+    assert writer_can_access_item("u1", item_type, item_id) is False
+    _grant(conn, "u1", item_type, item_id, group_name=group_name)
     conn.close()
-    assert writer_can_access_item("u1", "table", "t1") is True
-
-
-def test_writer_can_access_item_data_package(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    from src.agent_scope_intersection import writer_can_access_item
-    from src.db import get_system_db
-    from src.repositories.users import UserRepository
-
-    conn = get_system_db()
-    UserRepository(conn).create(id="u1", email="u1@test.com", name="U1")
-    assert writer_can_access_item("u1", "data_package", "pkg1") is False
-    _grant(conn, "u1", "data_package", "pkg1", group_name="wg-pkg")
-    conn.close()
-    assert writer_can_access_item("u1", "data_package", "pkg1") is True
-
-
-def test_writer_can_access_item_collection(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    from src.agent_scope_intersection import writer_can_access_item
-    from src.db import get_system_db
-    from src.repositories.users import UserRepository
-
-    conn = get_system_db()
-    UserRepository(conn).create(id="u1", email="u1@test.com", name="U1")
-    assert writer_can_access_item("u1", "collection", "col1") is False
-    _grant(conn, "u1", "collection", "col1", group_name="wg-col")
-    conn.close()
-    assert writer_can_access_item("u1", "collection", "col1") is True
+    assert writer_can_access_item("u1", item_type, item_id) is True
 
 
 def test_writer_can_access_item_collection_owned_without_a_grant(tmp_path, monkeypatch):
@@ -348,3 +328,45 @@ def test_builder_create_admin_grants_any_data_package(env):
         headers=_auth(env["admin"]["token"]),
     )
     assert r.status_code == 201, r.text
+
+
+def test_builder_update_keeps_a_data_package_the_owner_lost_access_to(env):
+    from src.db import get_system_db
+    from src.repositories import data_packages_repo
+    from src.repositories.resource_grants import ResourceGrantsRepository
+
+    pkg_id = data_packages_repo().create(
+        name="Pipeline", slug="write-gate-lost-pkg", description=None, icon=None, color=None, created_by="test"
+    )
+    conn = get_system_db()
+    _grant(conn, "owner1", "data_package", pkg_id, group_name="wg-lost-access")
+    conn.close()
+    created = env["client"].post(
+        "/api/v1/agents",
+        json={"name": "Kept Data Agent", "knowledge": [pkg_id]},
+        headers=_auth(env["owner"]["token"]),
+    )
+    assert created.status_code == 201, created.text
+    conn = get_system_db()
+    ResourceGrantsRepository(conn).delete_by_resource("data_package", pkg_id)
+    conn.close()
+
+    agent_id = created.json()["id"]
+    r = env["client"].put(
+        f"/api/v1/agents/{agent_id}",
+        json={"name": "Kept Data Agent 2", "knowledge": [pkg_id]},
+        headers=_auth(env["owner"]["token"]),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["knowledge"] == [pkg_id]
+
+    other = data_packages_repo().create(
+        name="Revenue", slug="write-gate-new-pkg", description=None, icon=None, color=None, created_by="test"
+    )
+    r = env["client"].put(
+        f"/api/v1/agents/{agent_id}",
+        json={"knowledge": [pkg_id, other]},
+        headers=_auth(env["owner"]["token"]),
+    )
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["item_id"] == other

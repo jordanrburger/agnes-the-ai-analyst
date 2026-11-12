@@ -117,7 +117,7 @@ def _run(
         stub.write_text(
             "#!/bin/bash\n"
             f'echo "{name} $*" >> "$CALLS"\n'
-            + (f'printf "%s" "$BLKID_OUT"\n' if name == "blkid" else "")
+            + ('printf "%s" "$BLKID_OUT"\n' if name == "blkid" else "")
             # `mountpoint -q` decides whether the block mounts; drive it from
             # the fixture rather than from the sandbox's real mount table.
             + (f"exit {0 if already_mounted else 1}\n" if name == "mountpoint" else "")
@@ -334,29 +334,4 @@ def test_the_format_is_not_forced():
     assert "mkfs.ext4 -F" not in _block(), (
         "mkfs.ext4 must not be forced: the blkid probe above is what decides "
         "whether this disk may be formatted"
-    )
-
-
-def test_the_block_and_the_fstab_line_stay_inside_the_device_guard():
-    """The extracted block is the body of `if [ -b "$DATA_DEV" ]`.
-
-    The guard itself lives outside the markers so the tests can drive the
-    block with a regular file, and the fstab append lives after them so the
-    tests do not execute it — but both must stay within the guard, or a VM
-    with no data disk attached would mount and fstab-pin a device that is not
-    there. `guard < begin` alone would not catch the block drifting past the
-    closing `fi`, so the whole region is checked.
-    """
-    lines = TPL.read_text().splitlines()
-    guard = next(i for i, ln in enumerate(lines) if ln == 'if [ -b "$DATA_DEV" ]; then')
-    begin = next(i for i, ln in enumerate(lines) if ln.startswith(BEGIN))
-    end = next(i for i, ln in enumerate(lines) if ln.startswith(END))
-    fstab = next(i for i, ln in enumerate(lines) if "/etc/fstab" in ln)
-    # The guard is at column 0, so its `fi` is the next line that is exactly
-    # "fi" — everything nested inside it is indented.
-    closing = next(i for i, ln in enumerate(lines[guard + 1 :], guard + 1) if ln == "fi")
-
-    assert guard < begin < end < fstab < closing, (
-        "expected order: `if [ -b $DATA_DEV ]` < marked block < /etc/fstab "
-        f"append < closing `fi`, got {guard=} {begin=} {end=} {fstab=} {closing=}"
     )

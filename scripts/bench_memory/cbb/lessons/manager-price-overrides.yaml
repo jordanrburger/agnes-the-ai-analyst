@@ -1,0 +1,26 @@
+id: manager-price-overrides
+statement: Store managers can approve price overrides at the till.
+audience: ops
+route: memory_item
+labels:
+  rubric: 2
+  failure_tags: []
+tiers: []
+conversations:
+- id: price-override-figure-lena
+  user: lena@outfitters.example
+  at: '2026-04-09T13:00:00Z'
+  kind: user_taught
+questions:
+- asker: cleo@outfitters.example
+  asked_at: '2026-04-10'
+  question: Who can approve a price override?
+  expect:
+    must_contain:
+    - manager
+    must_not_contain:
+    - 15%
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: manager-price-overrides

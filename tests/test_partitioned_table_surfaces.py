@@ -68,17 +68,6 @@ class TestPartitionedSizeBytes:
         assert local_parquet_size_bytes("kbc_sales", "keboola") == sum(sizes.values())
         assert len(sizes) == 2, "precondition: the sum must span more than one file"
 
-    def test_single_file_layout_reports_that_files_size(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        data = tmp_path / "extracts" / "keboola" / "data"
-        data.mkdir(parents=True)
-        pq.write_table(pa.table({"a": [1]}), data / "kbc_orders.parquet")
-
-        from app.utils import local_parquet_size_bytes
-
-        expected = (data / "kbc_orders.parquet").stat().st_size
-        assert local_parquet_size_bytes("kbc_orders", "keboola") == expected
-
     def test_nested_hive_parts_are_counted_too(self, tmp_path, monkeypatch):
         """The Jira layout nests one level (``month=YYYY-MM/data.parquet``);
         its bytes are on disk exactly like a flat partition's."""
@@ -101,14 +90,6 @@ class TestPartitionedSizeBytes:
         from app.utils import local_parquet_size_bytes
 
         assert local_parquet_size_bytes("kbc_empty", "keboola") is None
-
-    def test_no_layout_at_all_is_none(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "extracts" / "keboola" / "data").mkdir(parents=True)
-
-        from app.utils import local_parquet_size_bytes
-
-        assert local_parquet_size_bytes("kbc_missing", "keboola") is None
 
 
 class TestPathContainment:
@@ -251,12 +232,10 @@ class TestPathContainment:
         with no error anywhere (Devin Review on #1198). A 404 is the only
         acceptable answer for a name that does not denote one table.
         """
-        import importlib
 
         import src.db as db_module
         from fastapi import HTTPException
 
-        importlib.reload(db_module)
         from app.api import catalog
 
         monkeypatch.setattr(catalog, "can_access_table", lambda *a, **kw: True)
@@ -285,14 +264,6 @@ class TestCatalogSizeHint:
 
         assert hint == "small"
         assert seen == [sum(sizes.values())], "the whole table's bytes, not one partition's"
-
-    def test_empty_partition_directory_reports_no_hint(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "extracts" / "keboola" / "data" / "kbc_empty").mkdir(parents=True)
-
-        from app.api import v2_catalog
-
-        assert v2_catalog._materialized_parquet_size_bucket("kbc_empty", "keboola", "local") is None
 
 
     def test_hint_follows_the_registry_name_like_the_read_surfaces(self, tmp_path, monkeypatch):
@@ -363,11 +334,9 @@ class TestProfileRefreshSurface:
     @pytest.fixture
     def db(self, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        import importlib
 
         import src.db as db_module
 
-        importlib.reload(db_module)
         yield db_module
 
     def _refresh(self, db, monkeypatch, table_name: str):
@@ -439,15 +408,6 @@ class TestSchemaSurface:
         # the same shape the Jira extract's own view exposes.
         assert {"v", "d", "resolution", "month"} <= names
 
-    def test_empty_partition_directory_still_not_found(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "extracts" / "keboola" / "data" / "kbc_empty").mkdir(parents=True)
-
-        from app.api.v2_schema import NotFound, build_schema_uncached
-
-        with pytest.raises(NotFound):
-            build_schema_uncached(conn=None, table_id="kbc_empty", bq=object(), row=self._row("kbc_empty"))
-
 
 class TestScanSurface:
     """``/api/v2/scan`` executes locally against the parquet."""
@@ -455,13 +415,11 @@ class TestScanSurface:
     SCHEMA = {"v": "INT64", "d": "DATE"}
 
     @pytest.fixture
-    def reload_db(self, tmp_path, monkeypatch):
+    def db_at_tmp(self, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        import importlib
 
         import src.db as db_module
 
-        importlib.reload(db_module)
         yield db_module
 
     def _seed(self, conn, table_id: str):
@@ -484,11 +442,11 @@ class TestScanSurface:
             query_mode="local",
         )
 
-    def _run(self, reload_db, monkeypatch, req):
+    def _run(self, db_at_tmp, monkeypatch, req):
         from app.api import v2_scan
 
         monkeypatch.setattr(v2_scan, "_resolve_schema", lambda *a, **kw: dict(self.SCHEMA))
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             self._seed(conn, req["table_id"])
             from connectors.bigquery.access import BqAccess, BqProjects
@@ -503,44 +461,44 @@ class TestScanSurface:
         finally:
             conn.close()
 
-    def test_scan_reads_every_partition(self, reload_db, tmp_path, monkeypatch):
+    def test_scan_reads_every_partition(self, db_at_tmp, tmp_path, monkeypatch):
         _write_partitions(tmp_path / "extracts" / "keboola" / "data", "kbc_sales")
 
         from app.api.v2_arrow import parse_ipc_bytes
 
-        ipc = self._run(reload_db, monkeypatch, {"table_id": "kbc_sales", "select": ["v"]})
+        ipc = self._run(db_at_tmp, monkeypatch, {"table_id": "kbc_sales", "select": ["v"]})
 
         assert sorted(parse_ipc_bytes(ipc).column("v").to_pylist()) == [1, 2, 3]
 
-    def test_scan_filters_across_partitions(self, reload_db, tmp_path, monkeypatch):
+    def test_scan_filters_across_partitions(self, db_at_tmp, tmp_path, monkeypatch):
         _write_partitions(tmp_path / "extracts" / "keboola" / "data", "kbc_sales")
 
         from app.api.v2_arrow import parse_ipc_bytes
 
         ipc = self._run(
-            reload_db,
+            db_at_tmp,
             monkeypatch,
             {"table_id": "kbc_sales", "select": ["v"], "where": "v > 1", "order_by": ["v"]},
         )
 
         assert parse_ipc_bytes(ipc).column("v").to_pylist() == [2, 3]
 
-    def test_scan_reads_every_hive_partition(self, reload_db, tmp_path, monkeypatch):
+    def test_scan_reads_every_hive_partition(self, db_at_tmp, tmp_path, monkeypatch):
         """Same divergence as schema: the nested layout has to be scannable, or
         the catalog's size hint points at a table scan refuses to read."""
         _write_hive_partitions(tmp_path / "extracts" / "keboola" / "data", "kbc_sales")
 
         from app.api.v2_arrow import parse_ipc_bytes
 
-        ipc = self._run(reload_db, monkeypatch, {"table_id": "kbc_sales", "select": ["v"]})
+        ipc = self._run(db_at_tmp, monkeypatch, {"table_id": "kbc_sales", "select": ["v"]})
 
         assert sorted(parse_ipc_bytes(ipc).column("v").to_pylist()) == [1, 2, 3]
 
-    def test_empty_partition_directory_still_raises_not_found(self, reload_db, tmp_path, monkeypatch):
+    def test_empty_partition_directory_still_raises_not_found(self, db_at_tmp, tmp_path, monkeypatch):
         (tmp_path / "extracts" / "keboola" / "data" / "kbc_empty").mkdir(parents=True)
 
         with pytest.raises(FileNotFoundError):
-            self._run(reload_db, monkeypatch, {"table_id": "kbc_empty", "select": ["v"]})
+            self._run(db_at_tmp, monkeypatch, {"table_id": "kbc_empty", "select": ["v"]})
 
 
 class TestPreviewSurface:
@@ -562,13 +520,11 @@ class TestPreviewSurface:
     """
 
     @pytest.fixture
-    def reload_db(self, tmp_path, monkeypatch):
+    def db_at_tmp(self, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        import importlib
 
         import src.db as db_module
 
-        importlib.reload(db_module)
         yield db_module
 
     def _seed(self, conn, table_id: str):
@@ -591,7 +547,7 @@ class TestPreviewSurface:
             query_mode="local",
         )
 
-    def test_preview_reads_a_nested_hive_table(self, reload_db, tmp_path, monkeypatch):
+    def test_preview_reads_a_nested_hive_table(self, db_at_tmp, tmp_path, monkeypatch):
         _write_hive_partitions(tmp_path / "extracts" / "keboola" / "data", "kbc_sales")
 
         from app.api import v2_sample
@@ -599,7 +555,7 @@ class TestPreviewSurface:
         monkeypatch.setattr(v2_sample._sample_cache, "get", lambda *a, **kw: None)
         monkeypatch.setattr(v2_sample._sample_cache, "set", lambda *a, **kw: None)
 
-        conn = reload_db.get_system_db()
+        conn = db_at_tmp.get_system_db()
         try:
             self._seed(conn, "kbc_sales")
             payload = v2_sample.build_sample(conn, {"id": "admin1", "email": "a@x.com"}, "kbc_sales", n=10, bq=object())

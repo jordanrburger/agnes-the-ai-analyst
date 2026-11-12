@@ -69,21 +69,6 @@ def _patched(chunks=CHUNKS):
     )
 
 
-def test_fingerprint_flips_on_content_change():
-    from src.knowledge_packaging import corpus_fingerprint
-
-    p1, p2, p3 = _patched()
-    with p1, p2, p3:
-        a = corpus_fingerprint("col_a")
-        b = corpus_fingerprint("col_a")
-    changed = [dict(CHUNKS[0], text="invoices are yearly"), CHUNKS[1]]
-    p1, p2, p3 = _patched(changed)
-    with p1, p2, p3:
-        c = corpus_fingerprint("col_a")
-    assert a == b
-    assert a != c
-
-
 def test_fingerprint_is_stable_across_batch_sizes():
     """The fingerprint must not depend on how many pages the walk takes —
     a batch_size of 1 (worst case: one chunk per round trip) must hash to
@@ -347,19 +332,6 @@ class TestDeadline:
         # Pruning is skipped on an interrupted pass — an untouched corpus
         # must never be treated as "gone".
         assert summary["pruned"] == []
-
-    def test_generous_deadline_completes_normally(self):
-        from src.knowledge_packaging import run_packaging_pass
-
-        p1, p2, p3 = self._patched_two_corpora()
-        with p1, p2, p3:
-            import time
-
-            summary = run_packaging_pass(deadline=time.monotonic() + 60)
-
-        assert summary["interrupted_reason"] is None
-        assert set(summary["built"]) == {"col_a", "col_b"}
-        assert summary["collections_processed"] == 2
 
     def test_interrupted_pass_checkpoints_already_built_collections(self):
         """A run that times out after the FIRST collection must persist

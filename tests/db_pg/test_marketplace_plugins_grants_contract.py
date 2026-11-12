@@ -17,11 +17,10 @@ spot in ``marketplace_filter``, behind ``resolve_user_groups``).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._system_db import migrated_system_db
 
 
 def _make_duckdb_repos(tmp_path):
@@ -29,15 +28,12 @@ def _make_duckdb_repos(tmp_path):
     # the session timezone is pinned to UTC — `tests/test_duckdb_session_tz.py`
     # `test_no_bare_duckdb_connect_in_production_code` regression guard
     # catches any new bare connect in `tests/db_pg/`.
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.marketplace_plugins import (
         MarketplacePluginsRepository,
     )
     from src.repositories.user_groups import UserGroupsRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return {
         "plugins": MarketplacePluginsRepository(conn),
         "groups": UserGroupsRepository(conn),
@@ -46,17 +42,8 @@ def _make_duckdb_repos(tmp_path):
     }
 
 
-def _make_pg_repos(pg_engine, monkeypatch):
-    from pathlib import Path
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repos(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -77,13 +64,14 @@ def _make_pg_repos(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"], ids=["duck", "pg"])
-def repos(request, tmp_path, pg_engine, monkeypatch):
+def repos(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         bundle = _make_duckdb_repos(tmp_path)
         yield bundle
         bundle["conn"].close()
     else:
-        bundle = _make_pg_repos(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        bundle = _make_pg_repos(pg_engine_at_head, monkeypatch)
         yield bundle
 
 
@@ -436,22 +424,6 @@ class TestAdminDisabled:
         assert row is not None
         assert row.get("admin_disabled") is False
 
-    def test_disabled_plugin_excluded_from_list_granted(self, repos):
-        """admin_disabled=TRUE plugins must not appear in list_granted_for_groups."""
-        g = repos["groups"].create(name="g-dis", created_by="test")
-        _seed_registry(repos, "mp-d4", datetime(2026, 1, 1, tzinfo=timezone.utc))
-        # Bulk-seed both in one replace_for_marketplace call — calling the
-        # singular _seed_plugin twice would DELETE the first (replace semantics).
-        _seed_plugins(repos, "mp-d4", ["plug-vis", "plug-hidden"])
-        _seed_grant(repos, g["id"], "mp-d4", "plug-vis")
-        _seed_grant(repos, g["id"], "mp-d4", "plug-hidden")
-        repos["plugins"].set_admin_disabled("mp-d4", "plug-hidden", True)
-
-        rows = repos["plugins"].list_granted_for_groups([g["id"]])
-        names = [r["name"] for r in rows]
-        assert "plug-vis" in names
-        assert "plug-hidden" not in names
-
     def test_disabled_plugin_excluded_from_browse_and_counts(self, repos):
         """admin_disabled=TRUE plugins must also be hidden from the browse
         listing (list_with_filters) and category_counts, not just the served
@@ -471,6 +443,29 @@ class TestAdminDisabled:
 
         counts = repos["plugins"].category_counts(group_ids=[g["id"]])
         assert sum(counts.values()) == 1
+
+    def test_excluded_plugins_dropped_from_browse_and_counts(self, repos):
+        g = repos["groups"].create(name="g-excl-browse", created_by="test")
+        _seed_registry(repos, "mp-x1", datetime(2026, 1, 1, tzinfo=timezone.utc))
+        _seed_plugins(repos, "mp-x1", ["plug-kept", "plug-gated", "plug-gated-2"])
+        for name in ("plug-kept", "plug-gated", "plug-gated-2"):
+            _seed_grant(repos, g["id"], "mp-x1", name)
+        excluded = ["mp-x1/plug-gated", "mp-x1/plug-gated-2"]
+
+        items, total = repos["plugins"].list_with_filters(group_ids=[g["id"]], exclude_ids=excluded)
+        assert [r["name"] for r in items] == ["plug-kept"]
+        assert total == 1
+        assert sum(repos["plugins"].category_counts(group_ids=[g["id"]], exclude_ids=excluded).values()) == 1
+
+        items, total = repos["plugins"].list_with_filters(
+            group_ids=[g["id"]], search="plug", category="Other", exclude_ids=excluded
+        )
+        assert [r["name"] for r in items] == ["plug-kept"]
+        assert total == 1
+
+        _items, total = repos["plugins"].list_with_filters(group_ids=[g["id"]])
+        assert total == 3
+        assert sum(repos["plugins"].category_counts(group_ids=[g["id"]]).values()) == 3
 
     def test_disabling_and_re_enabling_leaves_the_grants_untouched(self, repos):
         """Availability is not distribution, and one write must not do both.
@@ -803,3 +798,50 @@ class TestLegacySystemFlag:
         assert repos["plugins"].list_legacy_system_keys() == []
         # Idempotent: this is what makes the reconciler's second boot cheap.
         assert repos["plugins"].clear_legacy_system_flags() == 0
+
+
+class TestTokenExpiryStorage:
+    def test_pg_round_trips_and_register_keeps_it(self, repos):
+        reg = _make_registry_repo(repos)
+        reg.register(id="exp-a", name="Exp A", url="https://example.test/a.git", token_env="X")
+        when = datetime(2027, 1, 15, tzinfo=UTC)
+        if repos["backend"] == "duckdb":
+            from src.repository_errors import RequiresPostgresBackend
+
+            with pytest.raises(RequiresPostgresBackend):
+                reg.set_token_expiry("exp-a", when)
+            assert reg.get("exp-a").get("token_expires_at") is None
+            return
+        reg.set_token_expiry("exp-a", when)
+        assert reg.get("exp-a")["token_expires_at"] == when
+        reg.register(id="exp-a", name="Exp A renamed", url="https://example.test/a.git", token_env="X")
+        assert reg.get("exp-a")["token_expires_at"] == when
+        reg.set_token_expiry("exp-a", None)
+        assert reg.get("exp-a")["token_expires_at"] is None
+
+
+class TestManifestDirStorage:
+    def test_pg_round_trips_and_register_keeps_it(self, repos):
+        reg = _make_registry_repo(repos)
+        reg.register(id="md-a", name="Md A", url="https://example.test/a.git")
+        if repos["backend"] == "duckdb":
+            from src.repository_errors import RequiresPostgresBackend
+
+            reg.set_manifest_dir("md-a", None)
+            reg.set_synced_manifest_dir("md-a", None)
+            with pytest.raises(RequiresPostgresBackend):
+                reg.set_manifest_dir("md-a", "agnes")
+            with pytest.raises(RequiresPostgresBackend):
+                reg.set_synced_manifest_dir("md-a", "agnes")
+            assert reg.get("md-a").get("manifest_dir") is None
+            return
+        reg.set_manifest_dir("md-a", "agnes")
+        assert reg.get("md-a")["manifest_dir"] == "agnes"
+        reg.register(id="md-a", name="Md A renamed", url="https://example.test/a.git")
+        assert reg.get("md-a")["manifest_dir"] == "agnes"
+        reg.set_manifest_dir("md-a", None)
+        assert reg.get("md-a")["manifest_dir"] is None
+        reg.set_synced_manifest_dir("md-a", "agnes")
+        assert reg.get("md-a")["synced_manifest_dir"] == "agnes"
+        reg.set_synced_manifest_dir("md-a", None)
+        assert reg.get("md-a")["synced_manifest_dir"] is None

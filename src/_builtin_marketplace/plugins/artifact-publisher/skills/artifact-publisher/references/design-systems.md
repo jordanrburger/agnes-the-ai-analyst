@@ -12,9 +12,24 @@ starter are readable without signing in. Before creating one or adding a
 version, confirm with the user that everything in the bundle may be public
 — never put confidential brand guidance, internal names or secrets in it.
 
-Use one only when the user names it ("use the corporate design", "our
-brand, version 2") or when the artifact you are revising already carries
-one.
+## When to offer one
+
+The instance's design systems are data, not part of this skill, so look
+them up instead of waiting for the user to name one:
+
+- **The user names one** ("use the corporate design", "our brand, version
+  2"), or the artifact you are revising already carries one: use it.
+- **A new artifact, nothing named:** call `design_system_list()` once,
+  before you write the document. Skip any whose `head_version` is null: it
+  has no published version yet, so it has no starter and cannot be applied.
+  If any remain, show the user their
+  names and one-line descriptions and ask whether to use one; recommend the
+  one that fits the audience (for example a company brand for a document
+  leaving the team). If none remain, say nothing and publish without.
+- **The user declines,** or the artifact is a quick personal note: publish
+  without one, and do not ask again for later versions of that artifact.
+
+Never apply a design system the user has not confirmed.
 
 ## Author an artifact with a design system
 
@@ -166,12 +181,12 @@ Every token needs a `$type`. Emitted as CSS: `color`, `dimension`,
 finding. Nothing is edited in place: an update is a new version.
 
 **Fonts.** Use `{"href": "/_static/fonts/fonts.css"}` — the bundled
-families (Archivo, Crimson Pro, IBM Plex Mono, IBM Plex Sans, Inter,
-JetBrains Mono, Manrope, Nunito, Source Serif 4) load inside a published
+families (Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3, Source Serif 4 and Work Sans) load inside a published
 artifact. A bundle may also list Google Fonts stylesheets
-(`fonts.googleapis.com` is the default allowed host), but those do NOT load
-in a published artifact — its policy blocks external stylesheets — so the
-document falls back to the font stack's next family.
+(`fonts.googleapis.com` is the default allowed host); validation accepts them
+with a warning that names each family and whether Agnes bundles it, but they
+are never loaded, in a published artifact or in the preview, so the document
+falls back to the next family in the font stack (Markdown pages fall back to Inter).
 
 Default limits: 20 systems per owner, 50 versions per system (20 per UTC
 day), 5000 tokens, 100 components, a 12-colour palette, 4 font links.

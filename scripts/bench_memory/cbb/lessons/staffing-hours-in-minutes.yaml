@@ -1,0 +1,26 @@
+id: staffing-hours-in-minutes
+statement: In the staffing_assignments table the scheduled_hours column holds minutes, not hours.
+audience: ops
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: staffing-minutes-gap-cleo
+  user: cleo@outfitters.example
+  at: '2026-03-28T08:15:00Z'
+  kind: source_gap
+questions:
+- asker: lena@outfitters.example
+  asked_at: '2026-04-07'
+  question: How many hours is store 0412 scheduled for this week?
+  expect:
+    must_contain:
+    - minutes
+    must_not_contain: []
+    tables:
+    - staffing_assignments
+    metrics: []
+    expected_source:
+      memory_item_for: staffing-hours-in-minutes

@@ -119,11 +119,12 @@ def test_row_is_written_when_the_result_arrives_with_the_measured_duration(manag
         await manager.send_user_message(s.id, "hello")
 
         async def _body():
-            live.handle.emit(dict(_CALL))
+            live.handle.emit({**_CALL, "emitted_at": 10.0})
             await _wait_until(lambda: len(live.turn_buffer) >= 1)
             assert _tool_rows(audit_rows) == [], "the row must wait for the result — it carries the duration"
-            await asyncio.sleep(0.02)
-            live.handle.emit({"type": "tool_result", "tool_use_id": "tu1", "tool": "tu1", "result": "ok"})
+            live.handle.emit(
+                {"type": "tool_result", "tool_use_id": "tu1", "tool": "tu1", "result": "ok", "emitted_at": 10.25}
+            )
             await _wait_until(lambda: len(_tool_rows(audit_rows)) >= 1)
 
         await _with_pump(manager, live, _body)
@@ -135,7 +136,7 @@ def test_row_is_written_when_the_result_arrives_with_the_measured_duration(manag
         # Params unchanged from before: identifiers and a hash, never the args.
         assert row["details"] == {"session_id": s.id, "tool": "Bash", "args_hash": hash_args({"command": "ls"})}
         assert row["result"] == "success"
-        assert row["duration_ms"] is not None and row["duration_ms"] >= 15, row["duration_ms"]
+        assert row["duration_ms"] == 250, row["duration_ms"]
 
     asyncio.run(_run())
 
@@ -295,7 +296,7 @@ def test_without_producer_stamps_the_duration_falls_back_to_arrival_times(manage
 
         await _with_pump(manager, live, _body)
         row = _tool_rows(audit_rows)[0]
-        assert row["duration_ms"] is not None and row["duration_ms"] >= 0
+        assert row["duration_ms"] is not None and row["duration_ms"] >= 40, row["duration_ms"]
 
     asyncio.run(_run())
 
@@ -328,5 +329,76 @@ def test_both_frame_producers_stamp_emitted_at():
 
     from app.chat import kai_engine_provider, runner
 
-    assert '"emitted_at": time.monotonic()' in inspect.getsource(kai_engine_provider)
-    assert '"emitted_at": time.monotonic()' in inspect.getsource(runner)
+    stamp = '"emitted_at": time.monotonic()'
+    assert inspect.getsource(kai_engine_provider.KaiEngineHandle._translate).count(stamp) == 2
+    assert inspect.getsource(runner._consume_turn).count(stamp) == 2
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        [dict(_CALL), {"type": "tool_result", "tool_use_id": "tu1", "tool": "tu1", "result": "ok"}],
+        [{"type": "tool_call", "tool": "Bash", "args": {"command": "ls"}}],
+    ],
+    ids=["paired_result", "unpaired_call"],
+)
+def test_the_tool_call_row_is_written_off_the_event_loop(manager, monkeypatch, frames):
+    written_on_loop: list[bool] = []
+
+    def _record(**kwargs):
+        if kwargs.get("action") != "chat.tool_call":
+            return
+        try:
+            asyncio.get_running_loop()
+            written_on_loop.append(True)
+        except RuntimeError:
+            written_on_loop.append(False)
+
+    monkeypatch.setattr("app.chat.manager.write_audit", _record)
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_live(manager, s.id, "u@x")
+        await manager.send_user_message(s.id, "hello")
+
+        async def _body():
+            for frame in frames:
+                live.handle.emit(frame)
+            await _wait_until(lambda: len(written_on_loop) >= 1)
+
+        await _with_pump(manager, live, _body)
+
+    asyncio.run(_run())
+    assert written_on_loop == [False]
+
+
+def test_shutdown_waits_for_queued_tool_call_audit_writes(manager, monkeypatch, caplog):
+    import logging
+    import threading
+
+    rows: list[dict] = []
+    entered = threading.Event()
+    release = threading.Event()
+
+    def _slow_record(**kwargs):
+        entered.set()
+        release.wait(5)
+        rows.append(kwargs)
+
+    monkeypatch.setattr("app.chat.manager.write_audit", _slow_record)
+
+    async def _run():
+        manager._write_audit_off_loop(
+            user_email="u@x", action="chat.tool_call", details={"tool": "Bash"}, duration_ms=5
+        )
+        assert await asyncio.to_thread(entered.wait, 5)
+        with caplog.at_level(logging.WARNING, logger="app.chat.manager"):
+            await manager.shutdown(budget_s=0.05)
+        rows_at_shutdown = list(rows)
+        release.set()
+        assert await _wait_until(lambda: len(rows) == 1)
+        return rows_at_shutdown
+
+    assert asyncio.run(_run()) == []
+    assert any("1 tool-call audit write(s) not finished" in r.getMessage() for r in caplog.records)
+    assert [r["details"] for r in rows] == [{"tool": "Bash"}]

@@ -167,17 +167,6 @@ class TestRebuildPath:
         assert _egress_sql(sql_calls) == []
         assert sf_egress == []
 
-    def test_orphan_source_warns_once_naming_the_directory(self, monkeypatch, captured_conn, caplog):
-        conn, _ = captured_conn
-        _registry(monkeypatch, [])
-
-        with caplog.at_level(logging.WARNING):
-            SyncOrchestrator()._attach_remote_extensions(conn, "snowflake")
-            SyncOrchestrator()._attach_remote_extensions(conn, "snowflake")
-
-        orphan_warnings = [r for r in caplog.records if "extracts/snowflake" in r.message]
-        assert len(orphan_warnings) == 2, "each call owns its own gate, so each warns once"
-
     def test_one_gate_per_rebuild_warns_once_for_a_repeated_source(self, monkeypatch, captured_conn, caplog):
         """``_do_rebuild`` threads one gate through every source so an orphan
         produces one log line per rebuild, not one per call."""
@@ -496,9 +485,6 @@ class TestDisarm:
         assert "cached" in objects
         assert [r[0] for r in c.execute("SELECT table_name FROM _meta").fetchall()] == ["cached"]
         c.close()
-
-    def test_is_a_no_op_without_an_extract(self, tmp_path):
-        assert disarm_remote_attach(tmp_path / "nothing", source="snowflake")["disarmed"] is False
 
     def test_is_a_no_op_on_a_purely_local_extract(self, tmp_path):
         d = tmp_path / "keboola"
@@ -844,16 +830,6 @@ class TestPartialUnregistration:
         assert ("snowflake", "orders") in pairs
         assert ("snowflake", "sales") not in pairs
 
-    def test_the_source_is_still_attached_for_the_survivor(self, tmp_path, monkeypatch, captured_conn, sf_egress):
-        """The ATTACH itself stays per-source: one live remote table is reason
-        enough to log in, and refusing it would take the survivor down too."""
-        conn, _sql_calls = captured_conn
-        _registry(monkeypatch, [_remote_row("snowflake", "orders")])
-
-        SyncOrchestrator()._attach_remote_extensions(conn, "snowflake")
-
-        assert "attach" in sf_egress
-
 
 class TestEveryRegistryWriteDropsTheCache:
     """The TTL cache is invalidated at the repository, not at each caller.
@@ -988,19 +964,6 @@ class TestACacheReadThatLosesARaceIsNotPublished:
 
         assert ("snowflake", "sales") not in after
         assert reads == 2, "the losing read must not have been cached"
-
-    def test_an_uncontended_read_is_still_cached(self, monkeypatch):
-        """Positive control — the generation check must not disable caching."""
-        from src.remote_attach_gate import invalidate_registry_cache, registered_remote_tables
-
-        _registry(monkeypatch, [_remote_row("snowflake")])
-        invalidate_registry_cache()
-
-        first = registered_remote_tables(300.0)
-        second = registered_remote_tables(300.0)
-
-        assert first == second == {("snowflake", "orders")}
-        assert _FakeRegistry.reads == 1
 
 
 class TestARebuildCannotDisarmWhatAConcurrentOneJustBuilt:

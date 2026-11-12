@@ -33,8 +33,6 @@ def migrate_all(data_dir: str = None) -> dict:
 
     from src.db import get_system_db
     from src.repositories.sync_state import SyncStateRepository
-    from src.repositories.knowledge import KnowledgeRepository
-    from src.repositories.notifications import TelegramRepository
     from src.repositories.users import UserRepository
     from src.repositories.table_registry import TableRegistryRepository
     from src.repositories.profiles import ProfileRepository
@@ -63,53 +61,6 @@ def migrate_all(data_dir: str = None) -> dict:
                 count += 1
     stats["sync_state"] = count
     logger.info(f"Migrated {count} sync state entries")
-
-    # 2. Knowledge items
-    knowledge = _load_json(str(data / "corporate-memory" / "knowledge.json"))
-    count = 0
-    if knowledge and isinstance(knowledge, list):
-        repo = KnowledgeRepository(conn)
-        for item in knowledge:
-            if not isinstance(item, dict):
-                continue
-            item_id = item.get("id", "")
-            if not item_id:
-                continue
-            # Check if exists (idempotent)
-            existing = repo.get_by_id(item_id)
-            if existing:
-                continue
-            repo.create(
-                id=item_id,
-                title=item.get("title", ""),
-                content=item.get("content", ""),
-                category=item.get("category", ""),
-                source_user=item.get("source_user"),
-                tags=item.get("tags"),
-                status=item.get("status", "pending"),
-                confidence=item.get("confidence"),
-                domain=item.get("domain"),
-                entities=item.get("entities"),
-                source_type=item.get("source_type", "claude_local_md"),
-                source_ref=item.get("source_ref"),
-                sensitivity=item.get("sensitivity", "internal"),
-                is_personal=item.get("is_personal", False),
-            )
-            count += 1
-    stats["knowledge"] = count
-    logger.info(f"Migrated {count} knowledge items")
-
-    # 3. Telegram users
-    telegram = _load_json(str(data / "notifications" / "telegram_users.json"))
-    count = 0
-    if telegram and isinstance(telegram, dict):
-        repo = TelegramRepository(conn)
-        for user_id, info in telegram.items():
-            if isinstance(info, dict) and "chat_id" in info:
-                repo.link_user(user_id, chat_id=info["chat_id"])
-                count += 1
-    stats["telegram"] = count
-    logger.info(f"Migrated {count} telegram links")
 
     # 4. Password users
     password_users = _load_json(str(data / "auth" / "password_users.json"))

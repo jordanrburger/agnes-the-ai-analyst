@@ -25,6 +25,11 @@ export const NOTICE_KINDS: Record<string, NoticeKindText> = {
     label: 'Low balance',
     description: 'The chain balance fell below the warning threshold set for this instance.',
   },
+  'wallet.balance_shortfall': {
+    label: 'Balance Shortfall',
+    description:
+      'The wallet holds less USDC on chain than Agnes can account for. A lower bound, not a proven loss.',
+  },
   'wallet.scan_halted': {
     label: 'Reconciliation halted',
     description:

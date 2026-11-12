@@ -1,4 +1,8 @@
 import json
+import os
+import shutil
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -6,6 +10,7 @@ import typer
 import yaml
 
 from cli.main import app
+from src.session_telemetry.folder import folder_fingerprint
 from tests._cli import CliRunner
 
 SERVER = "https://a.example.com"
@@ -159,6 +164,20 @@ def test_codex_not_installed_is_a_row_and_exit_zero(env, monkeypatch):
     assert set(config(env)["telemetry_grant"]) == {"claude-code"}
 
 
+@pytest.mark.parametrize("client", ["claude-code", "codex"])
+def test_enable_mints_nothing_when_no_client_can_be_enabled(env, monkeypatch, client):
+    from cli.clients import codex
+
+    monkeypatch.setattr("cli.commands.telemetry._claude_installed", lambda: False)
+    monkeypatch.setattr(codex, "_codex_cmd", lambda: None)
+    r = run("enable", "--client", client)
+    assert r.exit_code == 1
+    assert env.posts == []
+    from cli.lib import telemetry_token
+
+    assert telemetry_token.load() is None
+
+
 def test_501_writes_nothing_and_exits_one(env):
     env.post_status = 501
     r = run("enable")
@@ -202,6 +221,13 @@ def test_status_never_prints_the_token(env):
     body = json.loads(j.stdout)
     assert body["enabled"] is True
     assert {row["stage"]: row["status"] for row in body["report"]} == {"claude-code": "installed", "codex": "installed"}
+    (env.home / "agnes" / "telemetry-headers.json").unlink()
+    j = run("status", "--json")
+    assert "SECRET-TOKEN" not in j.output
+    rows = {row["stage"]: row for row in json.loads(j.stdout)["report"]}
+    assert rows["claude-code"]["status"] == "no_token"
+    assert "telemetry-headers.json" in rows["claude-code"]["detail"]
+    assert rows["codex"]["status"] == "installed"
 
 
 def test_disable_restores_revokes_and_clears(env):
@@ -210,6 +236,8 @@ def test_disable_restores_revokes_and_clears(env):
     assert r.exit_code == 0, r.output
     assert env.deletes == ["/auth/tokens/tok-1"]
     assert not (env.home / "claude" / "settings.json").exists()
+    assert not (env.home / "agnes" / "telemetry-headers.json").exists()
+    assert not (env.home / "agnes" / "telemetry-headers.sh").exists()
     assert not (env.home / "codex" / "config.toml").exists()
     assert not (env.home / "agnes" / "telemetry.json").exists()
     cfg = config(env)
@@ -524,3 +552,138 @@ def test_the_probe_sends_the_telemetry_token_and_stops_on_a_moved_server(monkeyp
     status.update(code=308, headers={"location": "https://b.example.com/api/otlp/v1/logs"})
     with pytest.raises(typer.Exit):
         telemetry._probe_token("https://a.example.com", "tel-tok", as_json=True)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX helper script")
+def test_claude_reads_the_token_through_a_helper_script_not_the_cli(env):
+    r = run("enable")
+    assert r.exit_code == 0, r.output
+    header_file = env.home / "agnes" / "telemetry-headers.json"
+    helper = env.home / "agnes" / "telemetry-headers.sh"
+    assert json.loads(header_file.read_text()) == {"Authorization": "Bearer SECRET-TOKEN"}
+    assert header_file.stat().st_mode & 0o777 == 0o600
+    settings = json.loads((env.home / "claude" / "settings.json").read_text())
+    assert settings["otelHeadersHelper"] == str(helper)
+    assert helper.stat().st_mode & 0o777 == 0o700
+    shell = [shutil.which("dash")] if shutil.which("dash") else [shutil.which("bash"), "--posix"]
+    folder = env.home / "Proj \u011bx" / "sub"
+    folder.mkdir(parents=True)
+    tools = env.home / "bin"
+    tools.mkdir()
+    (tools / "cat").symlink_to(shutil.which("cat"))
+
+    def headers_sent(path: str) -> dict:
+        done = subprocess.run([*shell, str(helper)], cwd=folder, env={"PATH": path}, capture_output=True, check=True)
+        assert done.stderr == b""
+        return json.loads(done.stdout)
+
+    token = {"Authorization": "Bearer SECRET-TOKEN"}
+    fingerprint = folder_fingerprint(os.path.realpath(folder))
+    assert headers_sent(os.environ["PATH"]) == {"X-Agnes-Folder": fingerprint, **token}
+    assert headers_sent(str(tools)) == {"X-Agnes-Folder": "unknown", **token}
+    header_file.unlink()
+    refused = subprocess.run([*shell, str(helper)], cwd=folder, capture_output=True, text=True, check=False)
+    assert refused.returncode == 1 and refused.stdout == ""
+    assert "Run: agnes telemetry enable" in refused.stderr
+    header_file.write_text(json.dumps(token))
+    helper.chmod(0o600)
+    rows = {row["stage"]: row for row in json.loads(run("status", "--json").stdout)["report"]}
+    assert rows["claude-code"]["status"] == "no_token"
+    assert "not executable" in rows["claude-code"]["detail"]
+
+
+def test_enable_replaces_the_cli_helper_an_earlier_version_recorded(env):
+    run("enable")
+    legacy = "/home/u/.local/bin/agnes --profile default telemetry headers"
+    path = env.home / "claude" / "settings.json"
+    data = json.loads(path.read_text())
+    data["otelHeadersHelper"] = legacy
+    path.write_text(json.dumps(data))
+    cfg = config(env)
+    cfg["telemetry_grant"]["claude-code"]["otelHeadersHelper"] = legacy
+    (env.home / "agnes" / "config.yaml").write_text(yaml.dump(cfg))
+    r = run("enable", "--json")
+    assert r.exit_code == 0, r.output
+    statuses = {row["stage"]: row["status"] for row in json.loads(r.stdout)["report"]}
+    assert statuses["claude-code"] == "installed"
+    helper = str(env.home / "agnes" / "telemetry-headers.sh")
+    assert json.loads(path.read_text())["otelHeadersHelper"] == helper
+    assert config(env)["telemetry_grant"]["claude-code"]["otelHeadersHelper"] == helper
+
+
+def test_a_codex_only_rotation_refreshes_claude_header_only_for_this_server(env):
+    run("enable")
+    header_file = env.home / "agnes" / "telemetry-headers.json"
+    env.probe = 401
+    r = run("enable", "--client", "codex")
+    assert r.exit_code == 0, r.output
+    assert json.loads(header_file.read_text()) == {"Authorization": "Bearer SECRET-TOKEN-2"}
+    path = env.home / "claude" / "settings.json"
+    data = json.loads(path.read_text())
+    data["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] = "https://collector.example.org/otlp"
+    path.write_text(json.dumps(data))
+    r = run("enable", "--client", "codex", "--json")
+    assert r.exit_code == 0, r.output
+    assert len(env.posts) == 3
+    assert not header_file.exists()
+    rows = {row["stage"]: row for row in json.loads(r.stdout)["report"]}
+    assert rows["codex"]["status"] == "installed"
+    assert rows["claude-code"]["status"] == "notice"
+    assert "withheld while OTEL_EXPORTER_OTLP_ENDPOINT does not point at" in rows["claude-code"]["detail"]
+    assert "header file was removed" in rows["claude-code"]["detail"]
+
+
+def test_status_shows_when_telemetry_last_arrived_and_warns_when_quiet(env, monkeypatch):
+    run("enable")
+    body = {
+        "telemetry_token": True,
+        "token_minted_at": "2026-10-01T00:00:00Z",
+        "last_received_at": None,
+        "quiet": True,
+        "quiet_after_hours": 24,
+    }
+    monkeypatch.setattr(
+        "cli.client.api_get",
+        lambda path, **kw: SimpleNamespace(status_code=200, json=lambda: body if path == "/api/me/telemetry" else {}),
+    )
+    r = run("status")
+    assert "last received:" in r.stdout
+    assert "warning: no session telemetry from you reached the server in the last 24 hours" in r.stdout
+    assert json.loads(run("status", "--json").stdout)["quiet"] is True
+
+
+def _advertise_the_export_policy(env):
+    from cli.lib.server_features import TELEMETRY_HONOURS_CONTENT_EXPORT, store_server_features
+
+    store_server_features({"session-gzip", TELEMETRY_HONOURS_CONTENT_EXPORT})
+
+
+def _workspace_with_policy(env, monkeypatch, *, exported):
+    workspace = env.home / "workspace"
+    (workspace / ".claude" / "agnes").mkdir(parents=True)
+    (workspace / ".claude" / "agnes" / "content-export.json").write_text(
+        json.dumps({"session_content_export": exported})
+    )
+    monkeypatch.chdir(workspace)
+    return workspace
+
+
+def test_status_reports_the_export_policy_of_this_workspace_only(env, monkeypatch):
+    _advertise_the_export_policy(env)
+    workspace = _workspace_with_policy(env, monkeypatch, exported=False)
+    report = json.loads(run("status", "--json").stdout)["content_export"]
+    assert report["workspace"] == str(workspace)
+    assert report["covers"] == "this-workspace-only"
+    assert report["marks_sessions_private"] is True
+    assert report["hook_installed"] is False
+    assert str(workspace) in run("status").stdout
+
+    monkeypatch.chdir(env.home)
+    elsewhere = json.loads(run("status", "--json").stdout)["content_export"]
+    assert elsewhere["workspace"] is None and elsewhere["marks_sessions_private"] is False
+
+
+def test_status_leaves_the_policy_out_while_the_server_does_not_advertise_it(env, monkeypatch):
+    workspace = _workspace_with_policy(env, monkeypatch, exported=False)
+    assert "content_export" not in json.loads(run("status", "--json").stdout)
+    assert str(workspace) not in run("status").stdout

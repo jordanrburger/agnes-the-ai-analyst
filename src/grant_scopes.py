@@ -65,7 +65,17 @@ EVERYONE_TARGET_LABEL = "Everyone (workspace)"
 #:   restrict), so revealing to everyone is the same as no restriction.
 #: - ``memory_item`` — a per-group override of an item's Required flag,
 #:   which has no meaning without a group to override for.
-SCOPE_WITHHELD_TYPES: frozenset[str] = frozenset({"slack_channel", "table", "memory_domain", "memory_item"})
+SCOPE_WITHHELD_TYPES: frozenset[str] = frozenset(
+    {
+        "slack_channel",
+        "teams_channel",
+        "table",
+        "memory_domain",
+        "memory_item",
+        "memory_domain_curation",
+        "decision_domain",
+    }
+)
 
 
 def takes_everyone_scope(resource_type: str) -> bool:
@@ -73,7 +83,7 @@ def takes_everyone_scope(resource_type: str) -> bool:
 
     Allow-by-default: a type means "this audience gets the thing" unless
     :data:`SCOPE_WITHHELD_TYPES` says otherwise. A new resource type is far
-    more likely to be an ordinary grantable thing than one of the four
+    more likely to be an ordinary grantable thing than one of the
     special cases, and a wrong default here is visible (an offered choice
     that reads oddly) rather than silent (a missing one nobody notices).
     """
@@ -141,12 +151,16 @@ def carrier_group_id() -> str | None:
     """
     from src.db import SYSTEM_EVERYONE_GROUP
     from src.repositories import user_groups_repo
+    from src.request_memo import memoized
 
-    try:
-        row = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
-    except Exception:  # noqa: BLE001 - a missing carrier is not a crash
-        return None
-    return row["id"] if row else None
+    def _lookup() -> str | None:
+        try:
+            row = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+        except Exception:  # noqa: BLE001 - a missing carrier is not a crash
+            return None
+        return row["id"] if row else None
+
+    return memoized(("carrier_group_id",), _lookup)
 
 
 #: What an audience IS, on the wire: a group, or the scope that is not one.

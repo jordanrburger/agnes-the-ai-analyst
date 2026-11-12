@@ -1,0 +1,181 @@
+[
+ {
+  "id": "55591de3-3d79-4b04-ba20-3b13a305b6c0",
+  "name": "Table finder",
+  "slug": "55591de3-3d79-4b04-ba20-3b13a305b6c0",
+  "role": "Helps new hires find which table answers which question",
+  "mine": false,
+  "status": "draft",
+  "is_default": false,
+  "owner_name": "Finn Okafor",
+  "owner_active": true,
+  "owner_slug": "table-finder",
+  "tools_unavailable": [],
+  "card": {
+   "status": "draft",
+   "role": "Helps new hires find which table answers which question",
+   "slug": "55591de3-3d79-4b04-ba20-3b13a305b6c0",
+   "ownership": {
+    "kind": "shared",
+    "owner_name": "Finn Okafor",
+    "owner_active": true,
+    "via_groups": [
+     {
+      "id": "3d40c6f25aa94a02ac0215ba8ea20ea6",
+      "name": "Finance"
+     }
+    ],
+    "via_everyone": false
+   }
+  }
+ },
+ {
+  "id": "c70a781f-7b7a-4316-a5df-9ae9ee5338ca",
+  "name": "Pipeline digest",
+  "slug": "c70a781f-7b7a-4316-a5df-9ae9ee5338ca",
+  "role": "Weekly summary of deals that moved stage",
+  "mine": false,
+  "status": "ready",
+  "is_default": false,
+  "owner_name": "Dana Novak",
+  "owner_active": true,
+  "owner_slug": "pipeline-digest",
+  "tools_unavailable": [],
+  "card": {
+   "status": "ready",
+   "role": "Weekly summary of deals that moved stage",
+   "slug": "c70a781f-7b7a-4316-a5df-9ae9ee5338ca",
+   "ownership": {
+    "kind": "shared",
+    "owner_name": "Dana Novak",
+    "owner_active": true,
+    "via_groups": [
+     {
+      "id": "bae099f614b44a989e5f336bacec8773",
+      "name": "Sales Ops"
+     }
+    ],
+    "via_everyone": false
+   }
+  }
+ },
+ {
+  "id": "9b4077a4-e5cf-4859-a1ee-55fecc33da9a",
+  "name": "Data catalog guide",
+  "slug": "9b4077a4-e5cf-4859-a1ee-55fecc33da9a",
+  "role": "Explains which table answers which question",
+  "mine": false,
+  "status": "ready",
+  "is_default": false,
+  "owner_name": "Admin",
+  "owner_active": true,
+  "owner_slug": "data-catalog-guide",
+  "tools_unavailable": [],
+  "card": {
+   "status": "ready",
+   "role": "Explains which table answers which question",
+   "slug": "9b4077a4-e5cf-4859-a1ee-55fecc33da9a",
+   "ownership": {
+    "kind": "shared",
+    "owner_name": "Admin",
+    "owner_active": true,
+    "via_groups": [],
+    "via_everyone": true
+   }
+  }
+ },
+ {
+  "id": "baafec0b-4c20-4c9d-b0e0-0b8d7b678da6",
+  "name": "Monthly close checker",
+  "slug": "baafec0b-4c20-4c9d-b0e0-0b8d7b678da6",
+  "role": "Flags unreconciled ledger lines before the books close",
+  "mine": false,
+  "status": "ready",
+  "is_default": false,
+  "owner_name": "Dana Novak",
+  "owner_active": true,
+  "owner_slug": "monthly-close-checker",
+  "tools_unavailable": [],
+  "card": {
+   "status": "ready",
+   "role": "Flags unreconciled ledger lines before the books close",
+   "slug": "baafec0b-4c20-4c9d-b0e0-0b8d7b678da6",
+   "ownership": {
+    "kind": "shared",
+    "owner_name": "Dana Novak",
+    "owner_active": true,
+    "via_groups": [
+     {
+      "id": "3d40c6f25aa94a02ac0215ba8ea20ea6",
+      "name": "Finance"
+     },
+     {
+      "id": "bae099f614b44a989e5f336bacec8773",
+      "name": "Sales Ops"
+     }
+    ],
+    "via_everyone": false
+   }
+  }
+ },
+ {
+  "id": "9c149c49-f0ec-4d3f-8c92-eee7ae313606",
+  "name": "Renewal risk summary",
+  "slug": "9c149c49-f0ec-4d3f-8c92-eee7ae313606",
+  "role": "Ranks next quarter's renewals by risk",
+  "mine": false,
+  "status": "ready",
+  "is_default": false,
+  "owner_name": "Lea Moreau",
+  "owner_active": false,
+  "owner_slug": "renewal-risk-summary",
+  "tools_unavailable": [],
+  "card": {
+   "status": "ready",
+   "role": "Ranks next quarter's renewals by risk",
+   "slug": "9c149c49-f0ec-4d3f-8c92-eee7ae313606",
+   "ownership": {
+    "kind": "shared",
+    "owner_name": "Lea Moreau",
+    "owner_active": false,
+    "via_groups": [
+     {
+      "id": "bae099f614b44a989e5f336bacec8773",
+      "name": "Sales Ops"
+     }
+    ],
+    "via_everyone": false
+   }
+  }
+ },
+ {
+  "id": "dfd1c4e7-e9d3-4955-bcdd-e46e4c607075",
+  "name": "Partner deal-desk",
+  "slug": "dfd1c4e7-e9d3-4955-bcdd-e46e4c607075",
+  "role": "Prices partner-sourced deals",
+  "mine": false,
+  "status": "ready",
+  "is_default": false,
+  "owner_name": "Maximilian van den Berg-Oppenheimer",
+  "owner_active": true,
+  "owner_slug": "partner-deal-desk",
+  "tools_unavailable": [],
+  "card": {
+   "status": "ready",
+   "role": "Prices partner-sourced deals",
+   "slug": "dfd1c4e7-e9d3-4955-bcdd-e46e4c607075",
+   "ownership": {
+    "kind": "shared",
+    "owner_name": "Maximilian van den Berg-Oppenheimer",
+    "owner_active": true,
+    "via_groups": [
+     {
+      "id": "3d40c6f25aa94a02ac0215ba8ea20ea6",
+      "name": "Finance"
+     }
+    ],
+    "via_everyone": false
+   }
+  }
+ }
+]

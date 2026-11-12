@@ -38,8 +38,10 @@ for the attached catalog and logs "Skipping master view … — no inner object"
 
 - **local** — write `data/<table_name>.parquet` and a view
   `CREATE OR REPLACE VIEW "<table_name>" AS SELECT * FROM read_parquet(...)`.
-- **remote** — the view references an external ATTACH alias; requires
-  `_remote_attach` (below).
+- **remote** — the view references an external ATTACH alias and requires
+  `_remote_attach` (below). An engine that ships each statement to the upstream
+  instead (Databricks, `connectors/databricks/remote.py`, dispatched by
+  `src/remote_engines.py`) writes `_remote_attach` only for an optional ATTACH.
 - **materialized** — written by the scheduled sync pass, not the extractor; the
   extractor skips these rows.
 
@@ -65,8 +67,10 @@ path, e.g. BigQuery's GCE metadata server). **Gotcha:** the `extension` must be 
    over `extract.duckdb` (`connectors/keboola/extractor.py`, the `shutil.move` publish step).
 3. Register tables in `table_registry` (`source_type='<name>'`) via the admin API
    / `TableRegistryRepository` — read by the sync trigger, not by `rebuild()`.
-4. TDD: a test that runs the extractor against a fixture and asserts the
-   extract.duckdb `_meta` shape + that `rebuild()` creates the master views.
+4. Run the extractor and confirm the `_meta` rows and that `rebuild()` creates
+   the master views. A fixture test only for a data transform running it does
+   not show (`CONTRIBUTING.md` → *Tests are the exception, not the default*,
+   exception 3).
 
 ## Anchors
 

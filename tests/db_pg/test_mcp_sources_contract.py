@@ -14,8 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -32,25 +31,14 @@ def _make_duckdb_repo(tmp_path):
     # green on new files. (The guard's allowlist intentionally only
     # covers tests that predate the `_open_duckdb` rollout; new ones
     # must funnel through the helper.)
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.mcp_sources import MCPSourceRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return MCPSourceRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    """Run migrations on the per-test PG engine, then return a PG repo."""
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -62,7 +50,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     """Yields an ``mcp_sources`` repo bound to either DuckDB or PG."""
     backend = request.param
     if backend == "duckdb":
@@ -71,7 +59,8 @@ def repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo
 
 
@@ -176,31 +165,26 @@ def test_delete_missing_id_is_idempotent(repo):
     assert repo.get("s1") is None
 
 
-def test_transport_validation_is_consistent(repo):
-    """Both backends must reject bad transport with the same shape (ValueError)."""
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        pytest.param({"transport": "grpc", "command": "x"}, id="bad_transport"),
+        pytest.param({"transport": "stdio", "command": "x", "scope": "weird-scope"}, id="bad_scope"),
+        pytest.param({"transport": "stdio"}, id="stdio_no_command"),
+        pytest.param({"transport": "http"}, id="http_no_url"),
+        pytest.param(
+            {"transport": "http", "url": "https://x.example/mcp", "auth_method": "oauth", "scope": "shared"},
+            id="oauth_shared_scope",
+        ),
+        pytest.param(
+            {"transport": "stdio", "command": "x-mcp", "auth_method": "oauth", "scope": "per_user"},
+            id="oauth_stdio",
+        ),
+    ],
+)
+def test_invalid_upsert_is_rejected(repo, kwargs):
     with pytest.raises(ValueError):
-        repo.upsert(id="s1", name="x", transport="grpc", command="x")
-
-
-def test_scope_validation_is_consistent(repo):
-    with pytest.raises(ValueError):
-        repo.upsert(
-            id="s1",
-            name="x",
-            transport="stdio",
-            command="x",
-            scope="weird-scope",  # type: ignore[arg-type]
-        )
-
-
-def test_stdio_without_command_rejected(repo):
-    with pytest.raises(ValueError):
-        repo.upsert(id="s1", name="x", transport="stdio")
-
-
-def test_http_without_url_rejected(repo):
-    with pytest.raises(ValueError):
-        repo.upsert(id="s1", name="x", transport="http")
+        repo.upsert(id="s1", name="x", **kwargs)
 
 
 def test_connect_hint_round_trips_on_both_backends(repo):
@@ -227,30 +211,6 @@ def test_connect_hint_omitted_is_null_on_both_backends(repo):
 # ---------------------------------------------------------------------------
 # auth_method='oauth' <-> scope='per_user' coupling (2026-07-30 spec §1)
 # ---------------------------------------------------------------------------
-
-
-def test_oauth_auth_method_requires_per_user_scope_on_both_backends(repo):
-    with pytest.raises(ValueError):
-        repo.upsert(
-            id="s1",
-            name="x",
-            transport="http",
-            url="https://x.example/mcp",
-            auth_method="oauth",
-            scope="shared",
-        )
-
-
-def test_oauth_auth_method_rejects_stdio_transport_on_both_backends(repo):
-    with pytest.raises(ValueError):
-        repo.upsert(
-            id="s1",
-            name="x",
-            transport="stdio",
-            command="x-mcp",
-            auth_method="oauth",
-            scope="per_user",
-        )
 
 
 def test_oauth_auth_method_accepted_with_http_and_per_user_scope(repo):
@@ -311,3 +271,17 @@ def test_oauth_coupling_guard_is_case_and_whitespace_insensitive(repo, spelling)
             auth_method=spelling,
             scope="per_user",
         )
+
+
+def test_pg_display_name_kept_when_omitted_and_cleared_by_explicit_none(pg_engine_at_head, monkeypatch):
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
+    repo.upsert(
+        id="s_dn", name="keboola_crm", transport="http", url="https://x.example/mcp", display_name="Keboola CRM"
+    )
+    repo.upsert(id="s_dn", name="keboola_crm", transport="http", url="https://y.example/mcp")
+    row = repo.get("s_dn")
+    assert (row["name"], row["display_name"], row["url"]) == ("keboola_crm", "Keboola CRM", "https://y.example/mcp")
+    repo.upsert(id="s_dn", name="keboola_crm", transport="http", url="https://y.example/mcp", display_name="CRM")
+    assert repo.get("s_dn")["display_name"] == "CRM"
+    repo.upsert(id="s_dn", name="keboola_crm", transport="http", url="https://y.example/mcp", display_name=None)
+    assert repo.get("s_dn")["display_name"] is None

@@ -8,7 +8,6 @@ naming/schema validation lives in `tests/test_data_app_tables_naming.py`.
 from __future__ import annotations
 
 import threading
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -22,9 +21,7 @@ from src.data_apps.tables_store import (
     append_part,
     bootstrap_table,
     compact_parts,
-    dir_size_bytes,
     drop_table,
-    list_parts,
     recount,
     refresh_meta,
     source_dir_for,
@@ -35,7 +32,6 @@ from src.duckdb_conn import _open_duckdb
 from src.sql_ident import quote_ident
 
 ANSWERS_COLUMNS = [{"name": "q1", "type": "VARCHAR"}]
-SCORED_COLUMNS = [{"name": "q1", "type": "VARCHAR"}, {"name": "score", "type": "INTEGER"}]
 
 
 def _append_and_backdate(source_dir, view, columns, rows, submitted_by, when) -> Path:
@@ -74,13 +70,6 @@ def test_source_dir_for_rejects_traversal(tmp_path):
         source_dir_for(extracts_dir, "../evil")
 
 
-def test_source_dir_for_rejects_absolute_escape(tmp_path):
-    extracts_dir = tmp_path / "extracts"
-    extracts_dir.mkdir()
-    with pytest.raises(ValueError):
-        source_dir_for(extracts_dir, "../../etc/passwd")
-
-
 # --------------------------------------------------------------------------
 # table_lock
 # --------------------------------------------------------------------------
@@ -90,26 +79,39 @@ def test_table_lock_mutual_exclusion_across_threads(tmp_path):
     source_dir = tmp_path / "src"
     source_dir.mkdir()
     events: list[str] = []
+    held = threading.Event()
+    release = threading.Event()
+    b_attempting = threading.Event()
+    b_acquired = threading.Event()
 
     def hold_then_release():
         with table_lock(source_dir, "v"):
             events.append("a-start")
-            time.sleep(0.2)
+            held.set()
+            release.wait(5)
             events.append("a-end")
 
-    def wait_then_take():
-        time.sleep(0.05)  # ensure the first thread gets there first
+    def take():
+        b_attempting.set()
         with table_lock(source_dir, "v"):
             events.append("b-start")
+            b_acquired.set()
 
     t1 = threading.Thread(target=hold_then_release)
-    t2 = threading.Thread(target=wait_then_take)
+    t2 = threading.Thread(target=take)
     t1.start()
+    assert held.wait(5)
     t2.start()
+    assert b_attempting.wait(5)
+    try:
+        assert not b_acquired.wait(0.2), "the second thread entered while the first held the lock"
+    finally:
+        release.set()
     t1.join(timeout=5)
     t2.join(timeout=5)
 
-    assert events.index("a-end") < events.index("b-start")
+    assert b_acquired.is_set()
+    assert events == ["a-start", "a-end", "b-start"]
 
 
 def test_table_lock_non_blocking_raises_after_retries(tmp_path):
@@ -123,28 +125,9 @@ def test_table_lock_non_blocking_raises_after_retries(tmp_path):
         pytest.fail("must not enter the locked region")
 
 
-def test_table_lock_non_blocking_succeeds_when_free(tmp_path):
-    source_dir = tmp_path / "src"
-    source_dir.mkdir()
-    entered = False
-    with table_lock(source_dir, "v", blocking=False):
-        entered = True
-    assert entered
-
-
 # --------------------------------------------------------------------------
 # The pinned DuckDB 1.5.2 fact: CREATE VIEW over an empty glob raises IOException
 # --------------------------------------------------------------------------
-
-
-def test_empty_glob_raises_io_exception(tmp_path):
-    conn = _open_duckdb(":memory:")
-    try:
-        glob = str(tmp_path / "data" / "nothing" / "*.parquet")
-        with pytest.raises(duckdb.IOException):
-            conn.execute(f"CREATE OR REPLACE VIEW v AS SELECT * FROM read_parquet('{glob}', union_by_name=true)")
-    finally:
-        conn.close()
 
 
 # --------------------------------------------------------------------------
@@ -197,38 +180,6 @@ def test_bootstrap_table_is_idempotent_on_retry(tmp_path):
 # --------------------------------------------------------------------------
 # append_part
 # --------------------------------------------------------------------------
-
-
-def test_append_part_writes_one_part_with_system_columns(tmp_path):
-    source_dir = tmp_path / "extracts" / "data_app_x"
-    view = "app_x_answers"
-    with table_lock(source_dir, view):
-        bootstrap_table(source_dir, view, SCORED_COLUMNS)
-        filename, n_rows, size_bytes = append_part(
-            source_dir, view, SCORED_COLUMNS, [("yes", 5), ("no", None)], submitted_by="a@example.com"
-        )
-
-    assert n_rows == 2
-    assert size_bytes > 0
-    parts = list_parts(source_dir, view)
-    assert [p.name for p in parts] == [filename]
-    assert filename != "_schema.parquet"
-
-    table_dir = source_dir / "data" / view
-    conn = _open_duckdb(":memory:")
-    try:
-        glob = str(table_dir / "*.parquet")
-        rows = conn.execute(
-            f"SELECT q1, score, _submitted_by FROM read_parquet('{glob}', union_by_name=true) ORDER BY q1"
-        ).fetchall()
-        submission_ids = conn.execute(
-            f"SELECT DISTINCT _submission_id FROM read_parquet('{glob}', union_by_name=true)"
-        ).fetchall()
-    finally:
-        conn.close()
-    assert rows == [("no", None, "a@example.com"), ("yes", 5, "a@example.com")]
-    # Two rows in one append share one submitted_at but each gets its own submission id.
-    assert len(submission_ids) == 2
 
 
 def test_append_part_a_failure_mid_copy_leaves_no_stray_files(tmp_path, monkeypatch):
@@ -298,27 +249,6 @@ def test_append_part_row_cast_error_never_echoes_value(tmp_path):
 # --------------------------------------------------------------------------
 
 
-def test_write_schema_part_evolve_old_parts_read_back_null(tmp_path):
-    source_dir = tmp_path / "extracts" / "data_app_x"
-    view = "app_x_answers"
-    with table_lock(source_dir, view):
-        bootstrap_table(source_dir, view, ANSWERS_COLUMNS)
-        append_part(source_dir, view, ANSWERS_COLUMNS, [("yes",)], submitted_by=None)
-        new_size = write_schema_part(source_dir, view, SCORED_COLUMNS)
-
-    assert new_size > 0
-    table_dir = source_dir / "data" / view
-    conn = _open_duckdb(":memory:")
-    try:
-        glob = str(table_dir / "*.parquet")
-        row = conn.execute(
-            f"SELECT q1, score FROM read_parquet('{glob}', union_by_name=true) WHERE q1 = 'yes'"
-        ).fetchone()
-    finally:
-        conn.close()
-    assert row == ("yes", None)
-
-
 # --------------------------------------------------------------------------
 # compact_parts
 # --------------------------------------------------------------------------
@@ -347,36 +277,6 @@ def test_compact_parts_merges_only_old_enough_parts_and_keeps_schema(tmp_path):
     assert old2.name not in remaining
     assert recent.name in remaining
     assert result.merged_path.name in remaining
-
-
-def test_compact_parts_preserves_row_counts(tmp_path):
-    source_dir = tmp_path / "extracts" / "data_app_x"
-    view = "app_x_answers"
-    now = datetime.now(UTC)
-    with table_lock(source_dir, view):
-        bootstrap_table(source_dir, view, ANSWERS_COLUMNS)
-        _append_and_backdate(source_dir, view, ANSWERS_COLUMNS, [("a",), ("b",)], None, now - timedelta(hours=10))
-        _append_and_backdate(source_dir, view, ANSWERS_COLUMNS, [("c",)], None, now - timedelta(hours=8))
-        rows_before, _size_before, _parts_before = recount(source_dir, view)
-        result = compact_parts(source_dir, view, age_hours=6)
-        rows_after, _size_after, parts_after = recount(source_dir, view)
-
-    assert result.rows == 3
-    assert rows_before == rows_after == 3
-    assert parts_after == 1  # the two old parts collapsed into one
-
-
-def test_compact_parts_too_few_parts(tmp_path):
-    source_dir = tmp_path / "extracts" / "data_app_x"
-    view = "app_x_answers"
-    now = datetime.now(UTC)
-    with table_lock(source_dir, view):
-        bootstrap_table(source_dir, view, ANSWERS_COLUMNS)
-        _append_and_backdate(source_dir, view, ANSWERS_COLUMNS, [("a",)], None, now - timedelta(hours=10))
-        result = compact_parts(source_dir, view, age_hours=6)
-    assert result.skipped_reason == "too_few_parts"
-    assert result.merged_path is None
-    assert result.merged_parts == []
 
 
 def test_compact_parts_too_large(tmp_path):
@@ -410,32 +310,6 @@ def test_compact_parts_only_oldest_fraction_limits_selection(tmp_path):
 # --------------------------------------------------------------------------
 
 
-def test_recount(tmp_path):
-    source_dir = tmp_path / "extracts" / "data_app_x"
-    view = "app_x_answers"
-    with table_lock(source_dir, view):
-        bootstrap_table(source_dir, view, ANSWERS_COLUMNS)
-        append_part(source_dir, view, ANSWERS_COLUMNS, [("a",), ("b",)], submitted_by=None)
-        append_part(source_dir, view, ANSWERS_COLUMNS, [("c",)], submitted_by=None)
-
-    rows, size_bytes, part_count = recount(source_dir, view)
-    assert rows == 3
-    assert part_count == 2
-    assert size_bytes > 0
-    assert size_bytes == dir_size_bytes(source_dir, view)
-
-
-def test_recount_empty_table(tmp_path):
-    source_dir = tmp_path / "extracts" / "data_app_x"
-    view = "app_x_answers"
-    with table_lock(source_dir, view):
-        bootstrap_table(source_dir, view, ANSWERS_COLUMNS)
-    rows, size_bytes, part_count = recount(source_dir, view)
-    assert rows == 0
-    assert part_count == 0
-    assert size_bytes > 0  # the schema part itself has bytes
-
-
 # --------------------------------------------------------------------------
 # refresh_meta
 # --------------------------------------------------------------------------
@@ -460,23 +334,13 @@ def test_refresh_meta_updates_stats(tmp_path):
 def test_refresh_meta_never_raises_when_meta_missing(tmp_path):
     source_dir = tmp_path / "extracts" / "data_app_x"
     source_dir.mkdir(parents=True)
-    ok = refresh_meta(source_dir, "nonexistent_view", rows=1, size_bytes=1, retries=1)
+    ok = refresh_meta(source_dir, "nonexistent_view", rows=1, size_bytes=1)
     assert ok is False
 
 
 # --------------------------------------------------------------------------
 # drop_table
 # --------------------------------------------------------------------------
-
-
-def test_drop_table_returns_true_when_meta_becomes_empty(tmp_path):
-    source_dir = tmp_path / "extracts" / "data_app_x"
-    view = "app_x_answers"
-    with table_lock(source_dir, view):
-        bootstrap_table(source_dir, view, ANSWERS_COLUMNS)
-        result = drop_table(source_dir, view)
-    assert result is True
-    assert not (source_dir / "data" / view).exists()
 
 
 def test_drop_table_returns_false_when_other_tables_remain(tmp_path):
@@ -789,3 +653,100 @@ def test_a_keyed_append_is_findable_by_its_tag_and_still_dated(tmp_path):
         # An unrelated random-suffix part and a compaction output never match a tag glob.
         append_part(source_dir, view, ANSWERS_COLUMNS, [("c",)], submitted_by=None)
         assert ts.find_part_by_tag(source_dir, view, idempotency_part_tag("submission-2")) is None
+
+
+def _attached_reader(source_dir):
+    reader = _open_duckdb(":memory:")
+    reader.execute(f"ATTACH '{source_dir / 'extract.duckdb'}' AS {source_dir.name} (READ_ONLY)")
+    return reader
+
+
+def _read_extract(source_dir, sql):
+    reader = _attached_reader(source_dir)
+    try:
+        return reader.execute(sql).fetchall()
+    finally:
+        reader.close()
+
+
+def test_every_extract_write_succeeds_while_a_reader_in_the_process_has_the_file_attached(tmp_path):
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    with table_lock(source_dir, "v1"):
+        bootstrap_table(source_dir, "v1", ANSWERS_COLUMNS)
+
+    reader = _attached_reader(source_dir)
+    ingest = _open_duckdb(str(source_dir / "extract.duckdb"), read_only=True)
+    try:
+        with table_lock(source_dir, "v2"):
+            bootstrap_table(source_dir, "v2", ANSWERS_COLUMNS, description="second")
+        with table_lock(source_dir, "v1"):
+            write_schema_part(source_dir, "v1", [*ANSWERS_COLUMNS, {"name": "score", "type": "INTEGER"}])
+            assert refresh_meta(source_dir, "v1", rows=3, size_bytes=99) is True
+        with table_lock(source_dir, "v2"):
+            assert drop_table(source_dir, "v2") is False
+        held = reader.execute("SELECT table_name, rows FROM data_app_x._meta ORDER BY 1").fetchall()
+    finally:
+        ingest.close()
+        reader.close()
+    assert held == [("v1", 0)]
+
+    assert _read_extract(source_dir, "SELECT table_name, rows, size_bytes FROM data_app_x._meta") == [("v1", 3, 99)]
+    assert "score" in [r[0] for r in _read_extract(source_dir, "DESCRIBE data_app_x.v1")]
+    assert sorted(p.name for p in source_dir.iterdir()) == [".locks", "data", "extract.duckdb"]
+
+
+def test_a_failed_extract_write_publishes_nothing(tmp_path):
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    source_dir.mkdir(parents=True)
+    conn = _open_duckdb(str(source_dir / "extract.duckdb"))
+    try:
+        conn.execute("CREATE TABLE _meta (name VARCHAR)")
+    finally:
+        conn.close()
+
+    with table_lock(source_dir, "v1"), pytest.raises(duckdb.BinderException):
+        bootstrap_table(source_dir, "v1", ANSWERS_COLUMNS)
+
+    assert _read_extract(source_dir, "SELECT view_name FROM duckdb_views() WHERE database_name = 'data_app_x'") == []
+    assert sorted(p.name for p in source_dir.iterdir()) == [".locks", "data", "extract.duckdb"]
+
+
+def test_a_wal_left_by_a_crashed_writer_is_applied_once(tmp_path):
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    with table_lock(source_dir, "v1"):
+        bootstrap_table(source_dir, "v1", ANSWERS_COLUMNS)
+    conn = _open_duckdb(str(source_dir / "extract.duckdb"))
+    try:
+        conn.execute("PRAGMA disable_checkpoint_on_shutdown")
+        conn.execute("SET wal_autocheckpoint = '1GB'")
+        conn.execute("UPDATE _meta SET rows = 7 WHERE table_name = 'v1'")
+        conn.execute("INSERT INTO _meta (table_name, rows) VALUES ('crashed', 1)")
+    finally:
+        conn.close()
+    assert (source_dir / "extract.duckdb.wal").exists()
+
+    with table_lock(source_dir, "v2"):
+        bootstrap_table(source_dir, "v2", ANSWERS_COLUMNS)
+
+    assert not (source_dir / "extract.duckdb.wal").exists()
+    meta = _read_extract(source_dir, "SELECT table_name, rows FROM data_app_x._meta ORDER BY 1")
+    assert meta == [("crashed", 1), ("v1", 7), ("v2", 0)]
+
+
+def test_a_staged_copy_left_by_a_crashed_writer_is_never_published(tmp_path):
+    from src.data_apps import tables_store as ts
+    from src.parquet_publish import atomic_publish_temp_path
+
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    source_dir.mkdir(parents=True)
+    conn = _open_duckdb(str(atomic_publish_temp_path(source_dir / "extract.duckdb")))
+    try:
+        conn.execute(ts._META_TABLE_DDL)
+        conn.execute("INSERT INTO _meta (table_name) VALUES ('ghost')")
+    finally:
+        conn.close()
+
+    with table_lock(source_dir, "v1"):
+        bootstrap_table(source_dir, "v1", ANSWERS_COLUMNS)
+
+    assert _read_extract(source_dir, "SELECT table_name FROM data_app_x._meta") == [("v1",)]

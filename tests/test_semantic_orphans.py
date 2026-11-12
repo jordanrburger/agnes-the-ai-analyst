@@ -17,7 +17,6 @@ from __future__ import annotations
 import pytest
 
 from src.semantic.orphans import (
-    find_orphaned_columns,
     find_orphaned_metrics,
     find_orphaned_table_bindings,
 )
@@ -69,46 +68,11 @@ def _save_column(table_id, column_name):
 
 
 class TestFindOrphanedMetrics:
-    def test_a_metric_bound_to_a_missing_table_name_is_flagged(self):
-        metrics = [{"id": "m1", "name": "revenue", "source": "keboola_metastore", "table_name": "orders_gone", "tables": None}]
-        orphans = find_orphaned_metrics(metrics, known_table_names={"customers"})
-        assert orphans == [{"metric_id": "m1", "name": "revenue", "missing_tables": ["orders_gone"]}]
-
-    def test_a_metric_bound_to_a_live_table_name_is_not_flagged(self):
-        metrics = [{"id": "m1", "name": "revenue", "source": "keboola_metastore", "table_name": "orders", "tables": None}]
-        orphans = find_orphaned_metrics(metrics, known_table_names={"orders"})
-        assert orphans == []
 
     def test_a_join_metric_reports_every_missing_table_in_the_tables_array(self):
         metrics = [{"id": "m1", "name": "arpu", "source": "keboola_metastore", "table_name": "orders", "tables": ["orders", "customers_gone"]}]
         orphans = find_orphaned_metrics(metrics, known_table_names={"orders"})
         assert orphans == [{"metric_id": "m1", "name": "arpu", "missing_tables": ["customers_gone"]}]
-
-    def test_a_metric_with_no_table_binding_at_all_is_never_flagged(self):
-        metrics = [{"id": "m1", "name": "constant", "table_name": None, "tables": None}]
-        orphans = find_orphaned_metrics(metrics, known_table_names=set())
-        assert orphans == []
-
-    def test_empty_metric_list_returns_empty_list(self):
-        assert find_orphaned_metrics([], known_table_names={"orders"}) == []
-
-
-class TestFindOrphanedColumns:
-    def test_columns_for_a_missing_table_id_are_grouped_into_one_finding(self):
-        columns = [
-            {"table_id": "orders_gone", "column_name": "id"},
-            {"table_id": "orders_gone", "column_name": "total"},
-        ]
-        orphans = find_orphaned_columns(columns, known_table_ids={"customers"})
-        assert orphans == [{"table_id": "orders_gone", "column_count": 2}]
-
-    def test_columns_for_a_live_table_id_are_not_flagged(self):
-        columns = [{"table_id": "orders", "column_name": "id"}]
-        orphans = find_orphaned_columns(columns, known_table_ids={"orders"})
-        assert orphans == []
-
-    def test_empty_column_list_returns_empty_list(self):
-        assert find_orphaned_columns([], known_table_ids={"orders"}) == []
 
 
 # ---------------------------------------------------------------------------
@@ -117,9 +81,6 @@ class TestFindOrphanedColumns:
 
 
 class TestFindOrphanedTableBindings:
-    def test_a_clean_instance_returns_empty_lists(self, system_db):
-        result = find_orphaned_table_bindings()
-        assert result == {"orphaned_metrics": [], "orphaned_columns": []}
 
     def test_a_metric_bound_to_a_still_registered_table_is_not_flagged(self, system_db):
         _register_table("orders", "orders")

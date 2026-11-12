@@ -11,10 +11,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-import duckdb
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._system_db import migrated_system_db
 
 
 # ---------------------------------------------------------------------------
@@ -23,26 +21,14 @@ from tests.db_pg._schema_replay import migrate_to_head
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.users import UserRepository
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return UserRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    """Run migrations on the per-test PG engine, then return a PG repo."""
-    from pathlib import Path
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -54,7 +40,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def users_repo(request, tmp_path, pg_engine, monkeypatch):
+def users_repo(request, tmp_path, monkeypatch):
     """Yields ``(repo, raw_conn_or_None, backend)`` for both backends."""
     backend = request.param
     if backend == "duckdb":
@@ -63,7 +49,8 @@ def users_repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo, None, backend
 
 
@@ -268,19 +255,60 @@ def test_revoke_sessions_sets_a_recent_floor_on_pg_and_is_a_noop_on_duckdb(users
         assert after.get("session_revoked_before") is None, "DuckDB has no such column — must stay unset"
 
 
+def test_service_account_profile_round_trips_on_pg_and_is_refused_on_duckdb(users_repo):
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo, _, backend = users_repo
+    if backend == "duckdb":
+        with pytest.raises(RequiresPostgresBackend):
+            repo.get_service_account("svc-p")
+        with pytest.raises(RequiresPostgresBackend):
+            repo.set_service_account_profile("svc-p", None, "nightly")
+        return
+
+    repo.create_service_account(id="svc-p", email="svc-p@service.local", name="Svc", purpose="nightly")
+    row = repo.get_service_account("svc-p")
+    assert (row["purpose"], row["group_id"]) == ("nightly", None)
+    repo.set_service_account_profile("svc-p", None, "hourly")
+    assert repo.get_service_account("svc-p")["purpose"] == "hourly"
+    assert repo.get_service_account("user-missing") is None
+
+
 def test_revoke_sessions_on_unknown_user_does_not_raise(users_repo):
     """No matching row is a legitimate no-op on both backends (e.g. a stale
     cookie for an already-deleted user posting the logout form)."""
     repo, _, _ = users_repo
-    repo.revoke_sessions("no-such-user")
-
-
-def test_delete_removes_user(users_repo):
-    repo, _, _ = users_repo
     _make_user(repo)
-    assert repo.get_by_id("user-1") is not None
+    repo.revoke_sessions("no-such-user")
+    assert repo.get_by_id("no-such-user") is None
+    assert repo.get_by_id("user-1").get("session_revoked_before") is None
+
+
+def test_delete_removes_user_and_revokes_only_its_live_tokens(users_repo):
+    repo, conn, backend = users_repo
+    if backend == "duckdb":
+        from src.repositories.access_tokens import AccessTokenRepository
+
+        tokens = AccessTokenRepository(conn)
+    else:
+        from src.db_pg import get_engine
+        from src.repositories.access_tokens_pg import AccessTokenPgRepository
+
+        tokens = AccessTokenPgRepository(get_engine())
+    _make_user(repo)
+    _make_user(repo, id="user-2", email="other@example.com")
+    tokens.create(id="t-live", user_id="user-1", name="live", token_hash="h1", prefix="p1")
+    tokens.create(id="t-old", user_id="user-1", name="old", token_hash="h2", prefix="p2")
+    tokens.create(id="t-other", user_id="user-2", name="other", token_hash="h3", prefix="p3")
+    tokens.revoke("t-old")
+    old_revoked_at = tokens.get_by_id("t-old")["revoked_at"]
+
     repo.delete("user-1")
+
     assert repo.get_by_id("user-1") is None
+    assert tokens.get_by_id("t-live")["revoked_at"] is not None
+    assert tokens.get_by_id("t-old")["revoked_at"] == old_revoked_at
+    assert tokens.get_by_id("t-other")["revoked_at"] is None
 
 
 def test_set_and_get_by_slack_user_id(users_repo):
@@ -301,6 +329,35 @@ def test_set_and_get_by_slack_user_id(users_repo):
     bound = repo.get_by_slack_user_id("U999")
     assert bound is not None
     assert bound["id"] == "user-1"
+
+
+def test_rebind_slack_user_id_moves_the_identity(users_repo):
+    repo, _, _ = users_repo
+    _make_user(repo)
+    _make_user(repo, id="user-2", email="v@example.com")
+    repo.update("user-1", slack_user_id="U999")
+
+    repo.rebind_slack_user_id("user-2", "U999")
+
+    assert repo.get_by_id("user-1")["slack_user_id"] is None
+    assert repo.get_by_slack_user_id("U999")["id"] == "user-2"
+
+
+def test_slack_user_id_never_resolves_a_second_account(users_repo):
+    repo, _, backend = users_repo
+    _make_user(repo)
+    _make_user(repo, id="user-2", email="v@example.com")
+    repo.update("user-1", slack_user_id="U999")
+
+    if backend == "pg":
+        from sqlalchemy.exc import IntegrityError
+
+        with pytest.raises(IntegrityError):
+            repo.update("user-2", slack_user_id="U999")
+        assert repo.get_by_slack_user_id("U999")["id"] == "user-1"
+    else:
+        repo.update("user-2", slack_user_id="U999")
+        assert repo.get_by_slack_user_id("U999") is None
 
 
 # ---------------------------------------------------------------------------
@@ -500,9 +557,19 @@ def test_get_info_by_ids_maps_email_and_name(users_repo):
     _make_user(repo, id="user-2", email="b@example.com", name="Bob")
     got = repo.get_info_by_ids(["user-1", "user-2", "missing"])
     assert got == {
-        "user-1": {"email": "a@example.com", "name": "Alice"},
-        "user-2": {"email": "b@example.com", "name": "Bob"},
+        "user-1": {"email": "a@example.com", "name": "Alice", "active": True},
+        "user-2": {"email": "b@example.com", "name": "Bob", "active": True},
     }
+
+
+def test_get_info_by_ids_reports_deactivated_accounts(users_repo):
+    repo, _, _ = users_repo
+    _make_user(repo, id="user-1", email="a@example.com", name="Alice")
+    _make_user(repo, id="user-2", email="b@example.com", name="Bob")
+    repo.update("user-2", active=False)
+    got = repo.get_info_by_ids(["user-1", "user-2"])
+    assert got["user-1"]["active"] is True
+    assert got["user-2"]["active"] is False
 
 
 def test_get_info_by_ids_empty_input_returns_empty(users_repo):
@@ -596,6 +663,90 @@ def test_consume_reset_token_reports_the_variant_that_held_the_token(users_repo)
         email="dup@example.com", token="rtok", cutoff=now - timedelta(hours=24), consume_id="CONSUMED:xyz"
     )
     assert won == "user-new"
+
+
+def _seed_setup_token(repo, *, created, user_id="user-1", email="u@example.com"):
+    _make_user(repo, id=user_id, email=email)
+    repo.update(user_id, setup_token="stok", setup_token_created=created, must_change_password=True)
+
+
+def _consume_setup(repo, *, now, token="stok", email="u@example.com", password_hash="hash-1", name=None):
+    return repo.consume_setup_token(
+        email=email,
+        token=token,
+        cutoff=now - timedelta(days=7),
+        password_hash=password_hash,
+        name=name,
+    )
+
+
+def test_consume_setup_token_sets_password_and_clears_token_in_one_step(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_setup_token(repo, created=now)
+    won = _consume_setup(repo, now=now, name="Chosen Name")
+    assert won == "user-1"
+    row = repo.get_by_id("user-1")
+    assert row["password_hash"] == "hash-1"
+    assert row["setup_token"] is None
+    assert row["setup_token_created"] is None
+    assert not row["must_change_password"]
+    assert row["name"] == "Chosen Name"
+
+
+def test_consume_setup_token_keeps_the_name_when_none_given(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_setup_token(repo, created=now)
+    before = repo.get_by_id("user-1")["name"]
+    assert _consume_setup(repo, now=now) == "user-1"
+    assert repo.get_by_id("user-1")["name"] == before
+
+
+def test_consume_setup_token_single_use(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_setup_token(repo, created=now)
+    assert _consume_setup(repo, now=now, password_hash="hash-1")
+    assert _consume_setup(repo, now=now, password_hash="hash-2") is None
+    assert repo.get_by_id("user-1")["password_hash"] == "hash-1"
+
+
+def test_consume_setup_token_wrong_token_loses(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_setup_token(repo, created=now)
+    assert _consume_setup(repo, now=now, token="WRONG") is None
+    row = repo.get_by_id("user-1")
+    assert row["setup_token"] == "stok"
+    assert row["password_hash"] != "hash-1"
+
+
+def test_consume_setup_token_expired_loses(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_setup_token(repo, created=now - timedelta(days=8))
+    assert _consume_setup(repo, now=now) is None
+
+
+def test_consume_setup_token_deactivated_loses(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_setup_token(repo, created=now)
+    repo.update("user-1", active=False)
+    assert _consume_setup(repo, now=now) is None
+
+
+def test_consume_setup_token_reports_the_variant_that_held_the_token(users_repo):
+    repo, _, backend = users_repo
+    now = datetime.now(timezone.utc)
+    _make_user(repo, id="user-old", email="dup@example.com")
+    _make_user(repo, id="user-new", email="Dup@Example.com")
+    _set_created_at(repo, backend, "user-old", datetime(2025, 1, 1, tzinfo=timezone.utc))
+    _set_created_at(repo, backend, "user-new", datetime(2026, 6, 1, tzinfo=timezone.utc))
+    repo.update("user-new", setup_token="stok", setup_token_created=now)
+    assert _consume_setup(repo, now=now, email="dup@example.com") == "user-new"
+    assert repo.get_by_id("user-new")["password_hash"] == "hash-1"
 
 
 def test_list_by_email_ci_returns_every_colliding_row_oldest_first(users_repo):
@@ -1006,7 +1157,7 @@ def test_set_and_read_artifact_audience(users_repo):
 
 
 def test_an_empty_audience_is_not_the_same_as_none(users_repo):
-    """"Serves no group" is a real, narrower value than "may not back an
+    """ "Serves no group" is a real, narrower value than "may not back an
     artifact"; the audience check reads the two differently."""
     repo, _, backend = users_repo
     if backend != "pg":
@@ -1129,3 +1280,21 @@ def test_the_people_picker_offers_service_accounts_and_hides_system_identities(u
     assert "memory-curator@system.local" not in emails
     if backend == "pg":
         assert "ci-bot@service.local" in emails
+
+
+def test_search_recent_ignores_accents_and_matches_every_term_in_any_order(users_repo):
+    repo, _, _ = users_repo
+    _make_user(repo, id="u-jose", email="jg@example.com", name="José García")
+    _make_user(repo, id="u-other", email="other@example.com", name="Other Person")
+    for term in ("Jose", "garcia jose", "GARCÍA"):
+        found = repo.search_recent(limit=10, search=term)
+        assert [u["id"] for u in found] == ["u-jose"]
+
+
+def test_search_recent_active_filter_applies_before_the_limit(users_repo):
+    repo, _, _ = users_repo
+    _make_user(repo, id="u-gone", email="gone@example.com", name="Ann Gone")
+    repo.update("u-gone", active=False)
+    _make_user(repo, id="u-here", email="here@example.com", name="Ann Here")
+    found = repo.search_recent(limit=1, search="ann", active=True)
+    assert [u["id"] for u in found] == ["u-here"]

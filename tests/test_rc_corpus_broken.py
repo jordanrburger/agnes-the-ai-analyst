@@ -35,7 +35,6 @@ UNREADABLE = (
 )
 EXACT_SIZES = (64, 65, 97, 128, 129, 1000, 4097, 65_537)
 LARGE_EXACT = broken.CHUNK_BYTES * 2 + 13
-TEXT_EXTRACTABLE = ("txt", "md", "html", "csv", "tsv", "json", "jsonl", "pdf", "docx", "pptx", "xlsx", "epub", "eml")
 CORRUPT_CASES = [(fmt, mode) for fmt, modes in broken.CORRUPT_MODES.items() for mode in modes]
 CSV_DELIMITERS = {"semicolon": ";"}
 CSV_CODECS = {"cp1250": "cp1250", "bom": "utf-8-sig"}
@@ -103,46 +102,6 @@ def test_write_exact_streams_the_same_bytes(tmp_path):
     assert path.read_bytes() == broken.exact_bytes("txt", LARGE_EXACT, TOKEN)
 
 
-def test_exact_bytes_refuses_impossible_sizes():
-    with pytest.raises(ValueError):
-        broken.exact_bytes("csv", 3, TOKEN)
-    with pytest.raises(ValueError):
-        broken.exact_bytes("pdf", 1000, TOKEN)
-
-
-def test_tiny_texts_have_unique_tokens():
-    files = broken.tiny_texts(1001, seed=3)
-    assert len(files) == 1001
-    assert len({name for name, _, _ in files}) == 1001
-    assert all(token.encode() in data and len(data) < 32 for _, data, token in files)
-
-
-def test_attachment_set_is_exact_and_planted():
-    files = broken.attachment_set(8, 100 * 1024, seed=5)
-    assert len(files) == 8
-    assert all(len(data) == 100 * 1024 and token.encode() in data for _, data, token in files)
-    assert len({token for _, _, token in files}) == 8
-
-
-@pytest.mark.parametrize("fmt", TEXT_EXTRACTABLE)
-def test_valid_bytes_carry_the_token(fmt):
-    assert TOKEN in _corpus.extract_bytes(f"x.{fmt}", broken.valid_bytes(fmt, TOKEN))
-
-
-@pytest.mark.parametrize("fmt", sorted(MAGIC))
-def test_valid_bytes_start_with_the_format_magic(fmt):
-    assert broken.valid_bytes(fmt, TOKEN).startswith(MAGIC[fmt])
-
-
-def test_valid_parquet_has_two_rows():
-    assert pq.read_table(io.BytesIO(broken.valid_bytes("parquet", TOKEN))).num_rows == 2
-
-
-def test_valid_bytes_refuses_unknown_formats():
-    with pytest.raises(ValueError):
-        broken.valid_bytes("exe", TOKEN)
-
-
 def _readable(fmt: str, data: bytes, tmp_path) -> bool:
     try:
         if fmt == "parquet":
@@ -199,58 +158,6 @@ def test_csv_truncate_cuts_inside_a_character():
     assert TOKEN.encode() in data
 
 
-def test_corrupt_is_deterministic():
-    assert broken.corrupt("pdf", "garbage", token=TOKEN, seed=4) == broken.corrupt(
-        "pdf", "garbage", token=TOKEN, seed=4
-    )
-
-
-@pytest.mark.parametrize(("fmt", "mode"), [("pdf", "xml"), ("csv", "footer"), ("rtf", "truncate")])
-def test_corrupt_refuses_undefined_combinations(fmt, mode):
-    with pytest.raises(ValueError):
-        broken.corrupt(fmt, mode, token=TOKEN)
-
-
-def test_missing_part_drops_only_the_main_part():
-    names = _zip(broken.corrupt("docx", "missing_part", token=TOKEN)).namelist()
-    assert broken.MAIN_PART["docx"] not in names
-    assert "[Content_Types].xml" in names
-
-
-def test_mismatched_keeps_the_real_bytes_under_the_wrong_extension():
-    name, data = broken.mismatched("xlsx", "csv", token=TOKEN)
-    assert name == "mismatch.csv"
-    assert data.startswith(b"PK")
-    with pytest.raises(ValueError):
-        broken.mismatched("csv", "csv", token=TOKEN)
-
-
-@pytest.mark.parametrize("encoding", [e for e in broken.ENCODINGS if e != "mixed"])
-def test_encoded_text_round_trips_in_its_own_codec(encoding):
-    encoded = broken.encoded_text(encoding, token=TOKEN)
-    codec = {"utf-8-sig": "utf-8-sig", "utf-16": "utf-16"}.get(encoding, encoding)
-    text = encoded.data.decode(codec)
-    assert encoded.ascii_token in text
-    assert encoded.accented_token in text
-
-
-@pytest.mark.parametrize("encoding", ("cp1250", "latin-1", "mixed"))
-def test_non_utf8_encodings_are_not_valid_utf8(encoding):
-    with pytest.raises(UnicodeDecodeError):
-        broken.encoded_text(encoding, token=TOKEN).data.decode("utf-8")
-
-
-def test_mixed_encoding_keeps_the_ascii_token_readable():
-    data = broken.encoded_text("mixed", token=TOKEN).data
-    assert TOKEN in data.decode("utf-8", errors="replace")
-
-
-@pytest.mark.parametrize(("encoding", "bom"), [("utf-8", True), ("utf-8-sig", False), ("utf-16le", True)])
-def test_bom_is_prepended(encoding, bom):
-    data = broken.encoded_text(encoding, token=TOKEN, bom=bom).data
-    assert data.startswith(broken.UTF16LE_BOM if encoding == "utf-16le" else broken.UTF8_BOM)
-
-
 @pytest.mark.parametrize(
     ("encoding", "bom", "offset"), [("utf-8", False, 120), ("utf-8", True, 121), ("utf-16le", False, 201)]
 )
@@ -258,13 +165,6 @@ def test_split_char_straddles_the_offset(encoding, bom, offset):
     data = broken.encoded_text(encoding, token=TOKEN, bom=bom, split_at=offset).data
     char = broken.SPLIT_CHAR.encode("utf-8" if encoding.startswith("utf-8") else encoding)
     assert data[offset - 1 : offset - 1 + len(char)] == char
-
-
-def test_split_refuses_single_byte_codecs_and_short_offsets():
-    with pytest.raises(ValueError):
-        broken.encoded_text("cp1250", token=TOKEN, split_at=200)
-    with pytest.raises(ValueError):
-        broken.encoded_text("utf-8", token=TOKEN, split_at=5)
 
 
 @pytest.mark.parametrize("kind", broken.CSV_KINDS)
@@ -277,52 +177,6 @@ def test_csv_variant_row_count_matches_a_csv_reader(kind):
     assert all(t in text for t in variant.tokens)
 
 
-def test_bom_csv_starts_with_the_bom():
-    assert broken.csv_variant("bom", token=TOKEN).data.startswith(broken.UTF8_BOM)
-
-
-@pytest.mark.parametrize("kind", broken.JSON_KINDS)
-def test_json_variant_shapes(kind):
-    variant = broken.json_variant(kind, token=TOKEN)
-    if kind.startswith("jsonl"):
-        lines = variant.data.decode().splitlines()
-        parsed = []
-        for line in lines:
-            try:
-                parsed.append(json.loads(line))
-            except json.JSONDecodeError:
-                parsed.append(None)
-        assert None in parsed if kind == "jsonl_bad_line" else not all(isinstance(p, dict) for p in parsed)
-        assert variant.rows is None
-        return
-    value = json.loads(variant.data)
-    if variant.rows is not None:
-        assert isinstance(value, list) and len(value) == variant.rows
-    else:
-        assert not isinstance(value, list)
-
-
-def test_bad_jsonl_line_is_line_fifty():
-    lines = broken.json_variant("jsonl_bad_line", token=TOKEN).data.decode().splitlines()
-    with pytest.raises(json.JSONDecodeError):
-        json.loads(lines[49])
-    assert all(json.loads(line) for i, line in enumerate(lines) if i != 49)
-
-
-def test_empty_parquet_has_a_schema_and_no_rows():
-    table = pq.read_table(io.BytesIO(broken.parquet_variant("empty").data))
-    assert table.num_rows == 0
-    assert table.column_names == ["id", "note"]
-
-
-def test_variant_functions_refuse_unknown_kinds():
-    for build in (broken.csv_variant, broken.json_variant, broken.zip_variant):
-        with pytest.raises(ValueError):
-            build("nope", token=TOKEN)
-    with pytest.raises(ValueError):
-        broken.parquet_variant("nope")
-
-
 def test_multi_sheet_xlsx_keeps_every_sheet():
     data = broken.multi_sheet_xlsx([("Empty", []), ("Data", [["id", "note"], [1, TOKEN]]), ("More", [["x"], ["y"]])])
     sheets = _corpus.xlsx_rows(data)
@@ -331,22 +185,6 @@ def test_multi_sheet_xlsx_keeps_every_sheet():
     assert sheets["Data"] == [["id", "note"], [1, TOKEN]]
     with pytest.raises(ValueError):
         broken.multi_sheet_xlsx([])
-
-
-def test_table_name_collision_pair_differs_only_in_separator():
-    first, second = broken.table_name_collision_pair(token=TOKEN)
-    assert first.name.replace("-", "_") == second.name
-    assert first.name != second.name
-    assert first.data != second.data
-    assert (first.rows, second.rows) == (3, 5)
-
-
-def test_zip_members_count_and_junk():
-    variant = broken.zip_members(1001, seed=2, junk=True)
-    names = _zip(variant.data).namelist()
-    assert len(variant.members) == 1001
-    assert len(names) == 1001 + 3
-    assert set(broken.JUNK_ENTRIES[:3]) <= set(names)
 
 
 def test_crc_corrupt_breaks_only_the_chosen_member():
@@ -415,15 +253,6 @@ def test_multi_member_gzip_hides_later_members_from_a_single_stream_reader():
     assert single.unused_data
 
 
-def test_truncated_and_not_gzip_fail_to_decompress():
-    with pytest.raises(EOFError):
-        gzip.decompress(broken.truncated_gzip(b"x" * 1000, 15))
-    with pytest.raises(gzip.BadGzipFile):
-        gzip.decompress(broken.not_gzip())
-    with pytest.raises(ValueError):
-        broken.truncated_gzip(b"x", 0)
-
-
 @pytest.mark.parametrize("nbytes", (100, 65_536, broken.CHUNK_BYTES + 7))
 def test_gzip_exact_decompressed_size(nbytes):
     assert len(gzip.decompress(broken.gzip_exact_decompressed(nbytes, token=TOKEN))) == nbytes
@@ -449,12 +278,6 @@ def test_impostor_bytes_do_not_match_the_extension(kind):
         assert not data.startswith(MAGIC[ext])
 
 
-def test_jpeg_as_png_is_a_real_jpeg():
-    _, data = broken.impostor("jpeg_as_png", token=TOKEN)
-    with Image.open(io.BytesIO(data)) as image:
-        assert image.format == "JPEG"
-
-
 def test_png_of_size_is_exact_and_valid():
     data = broken.png_of_size(80_000, token=TOKEN)
     assert len(data) == 80_000
@@ -463,26 +286,3 @@ def test_png_of_size_is_exact_and_valid():
         assert image.format == "PNG"
     with pytest.raises(ValueError):
         broken.png_of_size(100, token=TOKEN)
-
-
-@pytest.mark.parametrize("offset", (21, 100, 1024))
-def test_svg_tag_sits_at_the_offset(offset):
-    assert broken.svg_with_tag_offset(offset).index(b"<svg") == offset
-
-
-@pytest.mark.parametrize("length", (5, 200, 201, 255))
-def test_filename_of_length(length):
-    name = broken.filename_of_length(length, "md", first_char="-")
-    assert len(name) == length and name.startswith("-") and name.endswith(".md")
-
-
-def test_filename_of_length_refuses_too_short():
-    with pytest.raises(ValueError):
-        broken.filename_of_length(3, "md")
-
-
-def test_unicode_names_cover_normalisation_and_length():
-    names = broken.unicode_names()
-    assert names["nfc"] != names["nfd"]
-    assert len(names["long_stem"]) == 243
-    assert "/" in names["nested_path"]

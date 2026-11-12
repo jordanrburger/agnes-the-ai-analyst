@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
+from src.agent_runs import RUN_REPORT_DIRECTIVE
 
 
 class _AuthedClient:
@@ -68,9 +69,7 @@ def env(tmp_path, monkeypatch, shared_app):
     # dispatched at all (`_dispatch_if_due`) — so an agent made the short way
     # here would be testing the wrong shape. The draft case has its own test.
     agent_id = str(uuid.uuid4())
-    agents_repo().create(
-        id=agent_id, owner_user_id="owner1", name="Briefing Bot", slug="briefing-bot", status="ready"
-    )
+    agents_repo().create(id=agent_id, owner_user_id="owner1", name="Briefing Bot", slug="briefing-bot", status="ready")
     other_agent_id = str(uuid.uuid4())
     agents_repo().create(
         id=other_agent_id, owner_user_id="other1", name="Other's Bot", slug="others-bot", status="ready"
@@ -132,8 +131,7 @@ def test_create_schedule_returns_the_row(owner_client):
     assert body["schedule"] == "cron 0 7 * * 1-5"
     assert body["prompt"] == "invoke the briefing skill"
     assert body["enabled"] is True
-    # Cadence anchors at creation — a new schedule is NOT immediately due.
-    assert body["last_run_at"] is not None
+    assert body["last_run_at"] is None
     assert body["last_status"] is None
     assert body["last_job_id"] is None
 
@@ -185,9 +183,17 @@ def test_create_schedule_rejects_agent_pat(env):
     assert resp.status_code == 403
 
 
+def test_create_schedule_rejects_an_interval_longer_than_a_year(owner_client):
+    resp = owner_client.post(
+        "/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "schedule": "every 5000000000m"}
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"]["code"] == "invalid_schedule"
+
+
 @pytest.mark.parametrize(
     "schedule",
-    ["weekly", "every -1m", "daily 25:00", "0 7 * * 1-5", "cron 99 5 7 * *"],
+    ["weekly", "every -1m", "daily 25:00", "0 7 * * 1-5", "cron 99 5 7 * *", "every " + "9" * 5000 + "m"],
 )
 def test_create_schedule_rejects_invalid_schedule_grammar(owner_client, schedule):
     resp = owner_client.post("/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "schedule": schedule})
@@ -213,7 +219,8 @@ def test_create_schedule_rejects_invalid_name(owner_client, name):
 
 
 @pytest.mark.parametrize(
-    "name", ["Morning delivery check", "每日营收", "morning-briefing", "Q3 review / finance", "a" * 64, "👩\u200d💻 standup"]
+    "name",
+    ["Morning delivery check", "每日营收", "morning-briefing", "Q3 review / finance", "a" * 64, "👩\u200d💻 standup"],
 )
 def test_a_schedule_is_named_the_way_a_person_calls_it(owner_client, name):
     """Human names are the row's title everywhere; every old slug stays valid."""
@@ -373,12 +380,6 @@ def test_list_schedules_cross_owner_returns_404(other_client):
     assert resp.status_code == 404
 
 
-def test_list_schedules_includes_response_format_key(owner_client):
-    owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD)
-    resp = owner_client.get("/api/v1/agents/briefing-bot/schedules")
-    assert "response_format" in resp.json()["data"][0]
-
-
 # ---------------------------------------------------------------------------
 # PATCH — update
 # ---------------------------------------------------------------------------
@@ -530,7 +531,7 @@ def test_run_due_dispatches_a_due_schedule(env, admin_client, owner_client):
     assert payload["owner_user_id"] == "owner1"
     assert payload["owner_email"] == "owner@test.com"
     assert payload["agent_id"] == env["agent_id"]
-    assert payload["prompt"] == "invoke the briefing skill"
+    assert payload["prompt"] == f"invoke the briefing skill\n\n{RUN_REPORT_DIRECTIVE}"
     assert job["idempotency_key"].startswith(f"agent-schedule:{created['id']}:")
     # No response_format on this schedule — the enqueued job carries None,
     # not a stale/wrong value.
@@ -581,7 +582,9 @@ def test_run_due_appends_the_schema_directive_to_a_schedules_prompt(env, owner_c
 
     job = jobs_repo().get(agent_schedules_repo().get(created["id"])["last_job_id"])
     payload = job["payload_json"]
-    assert payload["prompt"] == f"{_VALID_PAYLOAD['prompt']}\n\n{schema_directive(_RESPONSE_FORMAT, keep_prose=True)}"
+    assert payload["prompt"] == (
+        f"{_VALID_PAYLOAD['prompt']}\n\n{schema_directive(_RESPONSE_FORMAT, keep_prose=True)}\n\n{RUN_REPORT_DIRECTIVE}"
+    )
     assert "JSON" in payload["prompt"]
     # A scheduled run's conversation is read by a person afterwards, so the
     # directive lets the answer stay an answer and closes it with the JSON --
@@ -602,15 +605,15 @@ def test_run_due_records_the_authored_prompt_not_the_directive(env, owner_client
     from src.repositories import agent_schedules_repo
 
     opened: list[dict] = []
+    sent: list[dict] = []
 
-    class _FakeAgentRunsRepo:
-        def open_run(self, **kw):
-            opened.append(kw)
+    def _create_legacy_job(payload, *, run, **_kw):
+        opened.append(run)
+        sent.append(payload)
+        return {"id": "job_1", "run_id": run["id"], "deduped": False}
 
-    monkeypatch.setattr(schedules_module, "agent_runs_repo", lambda: _FakeAgentRunsRepo())
-    # `open_run` succeeding hands off to the reconcile step, which reaches for
-    # the (Postgres-only) real repo -- not what this test is about.
-    monkeypatch.setattr("app.chat.agent_run_close.reconcile_run_with_job", lambda job_id: None)
+    monkeypatch.setattr(schedules_module, "use_pg", lambda: True)
+    monkeypatch.setattr(schedules_module.agent_jobs, "create_legacy_job", _create_legacy_job)
 
     created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
     _backdate(created["id"])
@@ -622,13 +625,16 @@ def test_run_due_records_the_authored_prompt_not_the_directive(env, owner_client
     assert len(opened) == 1
     assert opened[0]["prompt"] == _VALID_PAYLOAD["prompt"]
     assert "JSON Schema" not in opened[0]["prompt"]
+    assert "JSON Schema" in sent[0]["prompt"]
 
 
 def test_run_due_skips_disabled_schedule(admin_client, owner_client):
-    created = owner_client.post(
-        "/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "enabled": False}
-    ).json()
-    _backdate(created["id"])  # due-but-disabled — the skip must be the flag
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])
+    disabled = owner_client.patch(
+        f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"enabled": False}
+    )
+    assert disabled.status_code == 200
 
     resp = admin_client.post("/api/v1/agents/run-due")
 
@@ -721,6 +727,24 @@ def test_run_due_atomic_claim_under_a_concurrent_sweep(env, owner_client):
 
     assert first is True
     assert second is False
+
+
+def test_a_failed_enqueue_does_not_report_a_last_run(env, admin_client, owner_client, monkeypatch):
+    from app.api import agent_schedules
+
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])
+
+    def _refuse(*args, **kwargs):
+        raise RuntimeError("queue down")
+
+    monkeypatch.setattr(agent_schedules, "_enqueue_schedule_job", _refuse)
+
+    assert admin_client.post("/api/v1/agents/run-due").json()["dispatched"] == [created["id"]]
+
+    row = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]
+    assert row["last_status"] == "failed_enqueue"
+    assert row["last_run_at"] is None
 
 
 def test_run_due_one_bad_row_does_not_abort_the_sweep(env, admin_client, owner_client, monkeypatch):
@@ -895,17 +919,13 @@ class TestTheOwnerWideListing:
             memory_mode="selected",
         )
         minted = owner_client.post(f"/api/v1/agents/{env['agent_id']}/tokens", json={"name": "t"})
-        if minted.status_code == 404:
-            pytest.skip("agent PAT issuance is not available in this environment")
         assert minted.status_code in (200, 201), minted.text
         token = minted.json().get("token") or minted.json().get("pat")
         assert token, f"no token in {minted.json()}"
 
         resp = env["client"].get("/api/v1/agent-schedules", headers={"Authorization": f"Bearer {token}"})
 
-        assert resp.status_code in (401, 403), (
-            "an agent PAT reached its owner's whole schedule listing"
-        )
+        assert resp.status_code in (401, 403), "an agent PAT reached its owner's whole schedule listing"
 
 
 # ---------------------------------------------------------------------------
@@ -922,6 +942,12 @@ def _anchor(schedule_id: str, at: datetime) -> None:
     row = repo.get(schedule_id)
     assert row is not None
     assert repo.claim_for_run(schedule_id, row["last_run_at"], at) is True
+
+
+def _stored_anchor(schedule_id: str):
+    from src.repositories import agent_schedules_repo
+
+    return agent_schedules_repo().get(schedule_id)["last_run_at"]
 
 
 def _is_due_now(schedule_id: str) -> bool:
@@ -950,9 +976,7 @@ def test_a_cadence_edit_does_not_fire_a_catch_up_run(owner_client):
 
     assert is_table_due(new_cadence, (now - timedelta(hours=2)).isoformat(), now=now) is True
 
-    resp = owner_client.patch(
-        f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"schedule": new_cadence}
-    )
+    resp = owner_client.patch(f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"schedule": new_cadence})
 
     assert resp.status_code == 200, resp.text
     assert _is_due_now(created["id"]) is False, "the edit fired a run nobody asked for"
@@ -962,24 +986,24 @@ def test_editing_only_the_prompt_keeps_the_anchor(owner_client):
     created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
     past = datetime.now(timezone.utc) - timedelta(hours=5)
     _anchor(created["id"], past)
-    before = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+    before = _stored_anchor(created["id"])
 
     owner_client.patch(f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"prompt": "new words"})
 
-    after = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+    after = _stored_anchor(created["id"])
     assert after == before, "a prompt edit must not delay the next run"
 
 
 def test_re_sending_the_same_cadence_keeps_the_anchor(owner_client):
     created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
     _anchor(created["id"], datetime.now(timezone.utc) - timedelta(hours=5))
-    before = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+    before = _stored_anchor(created["id"])
 
     owner_client.patch(
         f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"schedule": _VALID_PAYLOAD["schedule"]}
     )
 
-    after = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+    after = _stored_anchor(created["id"])
     assert after == before
 
 
@@ -1011,12 +1035,11 @@ def test_the_sweep_s_job_is_exactly_this(env, admin_client, owner_client):
         "owner_user_id": "owner1",
         "owner_email": "owner@test.com",
         "agent_id": env["agent_id"],
-        "prompt": "invoke the briefing skill",
+        "prompt": f"invoke the briefing skill\n\n{RUN_REPORT_DIRECTIVE}",
         "metadata": {"trigger": "agent_schedule", "schedule_id": created["id"], "schedule_name": "morning-briefing"},
         "response_format": None,
         "origin": "schedule",
     }
-
 
 
 def test_the_per_agent_list_says_whether_runs_are_recorded(owner_client):

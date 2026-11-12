@@ -6,7 +6,6 @@ import pytest
 from services.session_pipeline.contract import ProcessorResult
 from services.session_processors.facets import FacetsProcessor, record_from_turns
 from src.session_analysis.deterministic import compute_deterministic
-from src.session_analysis.extract import FacetExtractionError
 
 _LLM_PAYLOAD = {
     "task_summary": "Wanted a revenue breakdown.",
@@ -21,7 +20,6 @@ _LLM_PAYLOAD = {
     "user_acknowledgment": True,
     "follow_up_question": False,
     "task_completed": True,
-    "estimated_satisfaction": 5,
     "user_sentiment": "positive",
     "task_success_confidence": 0.9,
     "explicit_feedback": "",
@@ -80,20 +78,6 @@ def _write_session(tmp_path: Path, name: str = "sess.jsonl") -> Path:
     return path
 
 
-def test_record_from_turns_builds_the_contract():
-    turns = [
-        {"type": "user", "message": {"role": "user", "content": "hi"}},
-        {"type": "assistant", "message": {"role": "assistant", "content": "hello."}},
-    ]
-    rec = record_from_turns(turns, thread_id="s1")
-    assert rec.source == "analyst"
-    assert rec.thread_id == "s1"
-    assert rec.message_count == 2
-    assert rec.messages[-1].role == "assistant"
-    # The analyst corpus has no thumbs — always None, never a guessed 0.
-    assert rec.explicit_feedback_rating is None
-
-
 def test_record_from_turns_filters_non_conversational_events():
     """Finding 1: progress/system/summary events must never become a
     Message — they routinely number in the dozens per session and previously
@@ -107,11 +91,57 @@ def test_record_from_turns_filters_non_conversational_events():
         {"type": "summary"},
         {"type": "file-history-snapshot"},
         {"type": "queue-operation"},
+        {"type": "attachment", "timestamp": "2026-09-01T10:02:00Z", "attachment": {"type": "file"}},
+        {"type": "last-prompt", "lastPrompt": "hi"},
+        {"type": "cost-state", "message": {"content": "state"}},
     ]
     rec = record_from_turns(turns, thread_id="s1")
     assert rec.message_count == 2
     assert rec.messages[-1].role == "assistant"
     assert rec.messages[-1].content == "hello."
+
+
+def test_record_from_turns_keeps_messages_queued_while_the_assistant_was_busy():
+    def queued(prompt, **fields):
+        return {
+            "type": "attachment",
+            "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": prompt, **fields},
+        }
+
+    turns = [
+        {"type": "user", "message": {"role": "user", "content": "fix the build"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": "working on it"}},
+        queued("It didn't work", origin={"kind": "human"}),
+        queued("try again", origin={"kind": "human"}),
+        queued(
+            '<cross-session-message from="x" from-name="Coordinator">OK to query</cross-session-message>',
+            origin={"kind": "peer"},
+            isMeta=True,
+        ),
+        queued("<task-notification>done</task-notification>", origin={"kind": "task-notification"}),
+        queued("<system-reminder>note</system-reminder>", origin={"kind": "human"}),
+        queued("Background task completed", origin={"kind": "task-notification"}),
+        queued("<bash-stdout>ok</bash-stdout>", origin={"kind": "human"}),
+        queued("<table><tr><td>1</td></tr></table> why does this fail?", origin={"kind": "human"}),
+        {
+            "type": "attachment",
+            "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": "x"},
+        },
+        {"type": "user", "message": {"role": "user", "content": "try again"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": "fixed."}},
+    ]
+    rec = record_from_turns(turns, thread_id="s1")
+    assert [(m.role, m.content) for m in rec.messages] == [
+        ("user", "fix the build"),
+        ("assistant", "working on it"),
+        ("user", "It didn't work"),
+        ("user", "try again"),
+        ("other_session", "OK to query"),
+        ("user", "<table><tr><td>1</td></tr></table> why does this fail?"),
+        ("user", "try again"),
+        ("assistant", "fixed."),
+    ]
+    assert rec.turn_count == 5
 
 
 def test_record_from_turns_tags_trailing_tool_result_as_tool_role():
@@ -195,16 +225,24 @@ def test_record_from_turns_counts_mixed_tool_result_and_text_as_user_turn():
     assert rec.messages[-1].content == "also, what about last month?"
 
 
-def test_processes_a_session_and_upserts(tmp_path):
+def test_a_transcript_with_only_bookkeeping_lines_is_not_sent_to_the_llm(tmp_path):
+    lines = [
+        {"type": "summary", "summary": "Earlier work", "leafUuid": "u1"},
+        {"type": "file-history-snapshot", "messageId": "m1", "snapshot": {}},
+        {"type": "last-prompt", "sessionId": "s1", "timestamp": "2026-09-01T10:00:00Z"},
+        {"type": "user", "sessionId": "s1", "message": {"role": "user", "content": [{"type": "image"}]}},
+    ]
+    path = tmp_path / "s1.jsonl"
+    path.write_text("\n".join(json.dumps(line) for line in lines), encoding="utf-8")
     repo = FakeRepo()
     extractor = FakeExtractor()
     proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    result = proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
-    assert result.items_count == 1
-    assert extractor.calls == 1
-    row = repo.rows[("analyst", "s1")]
-    assert row["task_category"] == "data-analysis"
-    assert row["task_succeeded"] is True
+
+    result = proc.process_session(path, "alice", "alice/s1.jsonl", conn=None)
+
+    assert result.items_count == 0
+    assert extractor.calls == 0
+    assert repo.rows == {}
 
 
 def test_process_session_passes_the_fixed_llm_call_timeout(tmp_path):
@@ -222,70 +260,6 @@ def test_process_session_passes_the_fixed_llm_call_timeout(tmp_path):
     assert _LLM_CALL_TIMEOUT_S == 120.0
 
 
-def test_skips_when_conversation_end_is_unchanged(tmp_path):
-    path = _write_session(tmp_path)
-    repo = FakeRepo()
-    extractor = FakeExtractor()
-    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    proc.process_session(path, "alice", "sess.jsonl", conn=None)
-    assert extractor.calls == 1
-
-    # Second pass with the cache primed from the first — must not re-call.
-    stored = repo.rows[("analyst", "s1")]
-    repo.cache = {"s1": (stored["conversation_end"], stored["prompt_version"])}
-    result = proc.process_session(path, "alice", "sess.jsonl", conn=None)
-    assert extractor.calls == 1
-    assert result.items_count == 0
-
-
-def test_reprocesses_when_conversation_end_moved(tmp_path):
-    path = _write_session(tmp_path)
-    repo = FakeRepo(cache={"s1": (None, 1)})
-    extractor = FakeExtractor()
-    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    proc.process_session(path, "alice", "sess.jsonl", conn=None)
-    assert extractor.calls == 1
-
-
-def test_empty_session_is_a_no_op(tmp_path):
-    path = tmp_path / "empty.jsonl"
-    path.write_text("", encoding="utf-8")
-    repo = FakeRepo()
-    extractor = FakeExtractor()
-    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    result = proc.process_session(path, "alice", "empty.jsonl", conn=None)
-    assert result.items_count == 0
-    assert extractor.calls == 0
-
-
-def test_llm_failure_raises_so_the_runner_retries(tmp_path):
-    class Boom:
-        def extract_json(self, **kwargs):
-            from connectors.llm.exceptions import LLMError
-
-            raise LLMError("nope")
-
-    proc = FacetsProcessor(extractor=Boom(), model="m1", repo_factory=FakeRepo)
-    with pytest.raises(FacetExtractionError):
-        proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
-
-
-def test_processor_declares_name_cadence_and_version():
-    proc = FacetsProcessor(extractor=FakeExtractor(), model="m1", repo_factory=FakeRepo)
-    assert proc.name == "facets"
-    assert proc.cadence_minutes > 0
-    assert isinstance(proc.version, int)
-    # Unset unless the builder passes one — the endpoint then falls back to
-    # the SESSION_PROCESSOR_MAX_PER_RUN env ceiling alone.
-    assert proc.max_sessions_per_run is None
-
-
-def test_processor_version_tracks_prompt_version():
-    from src.session_analysis.record import PROMPT_VERSION
-
-    assert FacetsProcessor.version == PROMPT_VERSION
-
-
 def test_memory_capture_is_skipped_when_upsert_keeps_the_newer_row(tmp_path, monkeypatch):
     import services.session_processors.facets as mod
 
@@ -300,19 +274,19 @@ def test_memory_capture_is_skipped_when_upsert_keeps_the_newer_row(tmp_path, mon
     assert calls == []
 
 
-def test_a_capture_failure_still_returns_the_session_as_processed(tmp_path, monkeypatch):
+def test_a_capture_that_cannot_be_recorded_leaves_the_session_for_the_next_tick(tmp_path, monkeypatch):
     import services.session_processors.facets as mod
 
     repo = FakeRepo()
     extractor = FakeExtractor()
 
     def _boom(*a, **kw):
-        raise RuntimeError("capture blew up")
+        raise RuntimeError("capture ledger unreachable")
 
     monkeypatch.setattr(mod, "capture_memory_signals", _boom)
     proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    result = proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
-    assert result == ProcessorResult(items_count=1)
+    with pytest.raises(mod.MemoryCaptureIncomplete):
+        proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
 
 
 def test_builder_carries_the_configured_per_run_cap(monkeypatch):
@@ -330,7 +304,7 @@ def test_builder_carries_the_configured_per_run_cap(monkeypatch):
     }
     monkeypatch.setattr("app.instance_config.get_session_analysis_config", lambda: cfg)
     monkeypatch.setattr("app.instance_config.load_instance_config", lambda **_kw: {})
-    monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *_a, **_k: FakeExtractor())
+    monkeypatch.setattr("connectors.llm.create_routed_extractor", lambda *_a, **_k: FakeExtractor())
 
     assert build_facets_processor().max_sessions_per_run == 25
 
@@ -363,17 +337,6 @@ def test_process_session_accepts_the_runner_s_real_keyword_arguments(tmp_path):
     assert result.items_count == 1
     assert extractor.calls == 1
     assert ("analyst", "s1") in repo.rows
-
-
-def test_process_session_matches_the_runner_s_call_signature():
-    """Structural guard: whatever keyword the runner adds next, we accept it."""
-    import inspect
-
-    params = inspect.signature(FacetsProcessor.process_session).parameters
-    assert any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()), (
-        "process_session must accept **kwargs — the session-pipeline runner "
-        "passes context keywords (user_id today) to every processor"
-    )
 
 
 def test_a_prompt_version_bump_reprocesses_a_cached_session(tmp_path, monkeypatch):
@@ -452,19 +415,6 @@ def test_an_analyst_upload_named_like_a_chat_export_is_still_analysed(tmp_path):
     assert ("analyst", "s1") in repo.rows
 
 
-def test_an_uploaded_session_whose_name_merely_contains_chat_is_still_analysed(tmp_path):
-    """A substring match would be even broader than a prefix match."""
-    repo = FakeRepo()
-    extractor = FakeExtractor()
-    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-
-    path = _write_session(tmp_path, name="my-chat-notes.jsonl")
-    result = proc.process_session(path, "alice", "alice/my-chat-notes.jsonl", None, user_id="u1")
-
-    assert result.items_count == 1
-    assert extractor.calls == 1
-
-
 def test_legacy_top_level_tool_results_are_tagged_and_counted():
     """Older JSONL stores a tool result as a top-level `tool_use_result`.
 
@@ -475,11 +425,24 @@ def test_legacy_top_level_tool_results_are_tagged_and_counted():
     """
     turns = [
         {"type": "user", "sessionId": "s1", "message": {"role": "user", "content": "run it"}},
+        {
+            "type": "assistant",
+            "sessionId": "s1",
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "tu_1", "name": "run_query", "input": {}},
+                    {"type": "tool_use", "id": "tu_2", "name": "search", "input": {}},
+                ],
+            },
+        },
         {"type": "tool_use_result", "sessionId": "s1", "tool_use_id": "tu_1", "is_error": True},
+        {"type": "tool_use_result", "sessionId": "s1", "toolUseId": "tu_1", "is_error": True},
     ]
     rec = record_from_turns(turns, thread_id="s1")
     assert rec.messages[-1].role == "tool"
-    assert rec.tool_error_count == 1
+    assert rec.tool_error_count == 2
+    assert rec.tool_error_count_by_name == {"run_query": 2}
 
     from src.session_analysis.deterministic import compute_deterministic
 

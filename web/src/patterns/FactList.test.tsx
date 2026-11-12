@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactList } from './FactList'
 
@@ -76,5 +77,53 @@ describe('FactList', () => {
     rerender(<FactList facts={[{ label: 'Status', value: 'Current' }, owner]} />)
     expect(screen.getByLabelText('owner')).toBe(input)
     expect(input.value).toBe('edited')
+  })
+
+  it('turns a fact into a dropdown that reports the chosen option', async () => {
+    const onChange = vi.fn()
+    render(
+      <FactList
+        layout="properties"
+        facts={[
+          {
+            label: 'Status',
+            value: 'Draft',
+            edit: {
+              kind: 'menu',
+              current: 'draft',
+              options: [
+                { value: 'draft', label: 'Draft' },
+                { value: 'final', label: 'Final' },
+              ],
+              onChange,
+            },
+          },
+        ]}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Status: Draft' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Final' }))
+    expect(onChange).toHaveBeenCalledWith('final')
+  })
+
+  it('turns a fact into a tags editor', () => {
+    render(
+      <FactList
+        layout="properties"
+        facts={[
+          {
+            label: 'Tags',
+            edit: {
+              kind: 'tags',
+              tags: ['finance'],
+              tagCounts: [],
+              onChange: () => Promise.resolve(),
+            },
+          },
+        ]}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Remove tag finance' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add tag' })).toBeInTheDocument()
   })
 })

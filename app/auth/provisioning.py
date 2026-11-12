@@ -11,6 +11,8 @@ and is not provisioning.)
 import logging
 import uuid
 
+from src.audit_helpers import log_safe
+from src.product_events import emit as product_events
 from src.repositories import users_repo
 from src.user_identity import normalize_email
 
@@ -65,6 +67,25 @@ def ensure_user(email: str, name: str, *, source: str) -> dict:
         except Exception:
             logger.exception("ensure_everyone_membership failed for new user %s", email)
         user = repo.get_by_email(email)
+        log_safe(user_id=user_id, action="user.create", resource=f"user:{user_id}", params={"source": source})
+        product_events.record(
+            "user.created",
+            actor=user,
+            object_id=product_events.person_id_for(email),
+            client_kind="web",
+            source_ref=("user", user_id),
+            attrs={"source": source.split(":")[0]},
+        )
     if not bool(user.get("active", True)):
         raise UserDeactivatedError(email)
+    ensure_default_agent(user["id"])
     return user
+
+
+def ensure_default_agent(user_id: str) -> None:
+    from src.repositories import agents_repo
+
+    try:
+        agents_repo().get_or_create_default(user_id)
+    except Exception:
+        logger.exception("seeding the default agent failed for user %s", user_id)

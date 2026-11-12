@@ -20,13 +20,8 @@ INTERNAL_URL = "http://mcp.internal.example:8080/mcp"
 SOURCE_NAME = "CRM Tools"
 
 
-def _http_401(url: str = INTERNAL_URL) -> httpx.HTTPStatusError:
-    request = httpx.Request("POST", url)
-    return httpx.HTTPStatusError(
-        f"Client error '401 Unauthorized' for url '{url}'\nFor more information check: https://developer.mozilla.org",
-        request=request,
-        response=httpx.Response(401, request=request),
-    )
+def _connect_error(url: str = INTERNAL_URL) -> httpx.ConnectError:
+    return httpx.ConnectError(f"All connection attempts failed for url '{url}'\nFor more information check the logs")
 
 
 def _grouped(exc: BaseException) -> BaseExceptionGroup:
@@ -68,11 +63,20 @@ def _rest_call(seeded_app, token_key: str, tool_id: str, raise_exc: BaseExceptio
 
 
 def _closure(exposed_name: str, caller_id_fn):
-    from app.api.mcp.tools_generator import register_passthrough_tools
+    from app.api.mcp.tools_generator import install_passthrough
+    from mcp.server.mcpserver.exceptions import ToolError
 
     mcp = MCPServer("Test", instructions="t")
-    register_passthrough_tools(mcp, caller_id_fn=caller_id_fn)
-    return mcp._tool_manager.get_tool(exposed_name).fn
+    install_passthrough(mcp, caller_id_fn=caller_id_fn)
+
+    async def call(arguments=None):
+        try:
+            result = await mcp.call_tool(exposed_name, arguments or {})
+        except ToolError as exc:
+            raise RuntimeError(str(exc)) from exc
+        return result.content[0].text
+
+    return call
 
 
 def _transport_error(fn, raise_exc: BaseException) -> str:
@@ -84,12 +88,16 @@ def _transport_error(fn, raise_exc: BaseException) -> str:
     return str(excinfo.value)
 
 
-def test_helper_withholds_url_origin_and_host_from_a_non_admin():
-    from app.api.mcp_policy import caller_safe_upstream_error
+def _text(exc: BaseException, source: dict, *, is_admin: bool) -> str:
+    from app.api.mcp_policy import upstream_failure_text
 
+    return upstream_failure_text(exc, source, is_admin=is_admin)
+
+
+def test_helper_withholds_url_origin_and_host_from_a_non_admin():
     source = {"id": "src_err", "name": SOURCE_NAME, "url": INTERNAL_URL}
-    message = caller_safe_upstream_error(
-        RuntimeError(
+    message = _text(
+        httpx.ConnectError(
             "boom at HTTP://MCP.INTERNAL.EXAMPLE:8080/mcp, origin http://mcp.internal.example:8080, "
             "host mcp.internal.example:8080, bare mcp.internal.example"
         ),
@@ -98,57 +106,30 @@ def test_helper_withholds_url_origin_and_host_from_a_non_admin():
     )
     assert "mcp.internal.example" not in message.lower()
     assert "8080" not in message
-    assert message.startswith(f"upstream call to {SOURCE_NAME} failed: RuntimeError: boom at {SOURCE_NAME}")
-
-
-def test_helper_keeps_the_leaf_type_and_message_for_a_non_admin():
-    from app.api.mcp_policy import caller_safe_upstream_error
-
-    source = {"id": "src_err", "name": SOURCE_NAME, "url": INTERNAL_URL}
-    message = caller_safe_upstream_error(_grouped(_http_401()), source, is_admin=False)
-    assert message == (
-        f"upstream call to {SOURCE_NAME} failed: HTTPStatusError: Client error '401 Unauthorized' for url '{SOURCE_NAME}'"
+    assert message.startswith(
+        f'Connection to MCP source "{SOURCE_NAME}" failed: could not connect (ConnectError: boom at {SOURCE_NAME}'
     )
 
 
-def test_helper_gives_an_admin_the_current_detail_unchanged():
-    from app.api.mcp_policy import caller_safe_upstream_error
-    from connectors.mcp.client import exc_summary
-
-    exc = _grouped(_http_401())
+def test_helper_keeps_the_leaf_class_and_message_for_a_non_admin():
     source = {"id": "src_err", "name": SOURCE_NAME, "url": INTERNAL_URL}
-    assert caller_safe_upstream_error(exc, source, is_admin=True) == f"upstream call failed: {exc_summary(exc)}"
+    message = _text(_grouped(_connect_error()), source, is_admin=False)
+    assert message.startswith(
+        f'Connection to MCP source "{SOURCE_NAME}" failed: could not connect '
+        f"(ConnectError: All connection attempts failed for url '{SOURCE_NAME}')."
+    )
 
 
 def test_helper_falls_back_to_the_source_id_without_a_name():
-    from app.api.mcp_policy import caller_safe_upstream_error
-
-    message = caller_safe_upstream_error(_http_401(), {"id": "src_err", "url": INTERNAL_URL}, is_admin=False)
+    message = _text(_connect_error(), {"id": "src_err", "url": INTERNAL_URL}, is_admin=False)
     assert "mcp.internal.example" not in message
-    assert message.startswith("upstream call to src_err failed:")
+    assert message.startswith('Connection to MCP source "src_err" failed:')
     assert "for url 'src_err'" in message
 
 
-def test_helper_passes_an_error_without_the_url_through_unchanged():
-    from app.api.mcp_policy import caller_safe_upstream_error
-
-    message = caller_safe_upstream_error(
-        RuntimeError("McpError: tool 'lookup' needs argument 'id'"),
-        {"id": "src_err", "name": SOURCE_NAME, "url": "http://mcp:8080/mcp"},
-        is_admin=False,
-    )
-    assert (
-        message == f"upstream call to {SOURCE_NAME} failed: RuntimeError: McpError: tool 'lookup' needs argument 'id'"
-    )
-
-
 def test_helper_withholds_the_idna_form_of_an_internationalized_host():
-    from app.api.mcp_policy import caller_safe_upstream_error
-
     source = {"id": "src_idn", "name": SOURCE_NAME, "url": "https://bücher.internal:8443/mcp"}
-    message = caller_safe_upstream_error(
-        _grouped(_http_401("https://xn--bcher-kva.internal:8443/mcp")), source, is_admin=False
-    )
+    message = _text(_grouped(_connect_error("https://xn--bcher-kva.internal:8443/mcp")), source, is_admin=False)
     assert "xn--bcher-kva" not in message
     assert "bücher" not in message
     assert "8443" not in message
@@ -163,66 +144,63 @@ def test_helper_withholds_the_idna_form_of_an_internationalized_host():
     ],
 )
 def test_helper_withholds_ipv6_ipv4_and_portless_hosts(url, netloc, host):
-    from app.api.mcp_policy import caller_safe_upstream_error
-
     source = {"id": "src_any", "name": SOURCE_NAME, "url": url}
-    message = caller_safe_upstream_error(
-        RuntimeError(f"connect to {netloc} failed; host {host}; url {url}"), source, is_admin=False
-    )
+    message = _text(httpx.ConnectError(f"connect to {netloc} failed; host {host}; url {url}"), source, is_admin=False)
     assert host not in message
 
 
 def test_helper_leaves_words_matching_a_single_label_host_alone():
-    from app.api.mcp_policy import caller_safe_upstream_error
-
     source = {"id": "src_short", "name": SOURCE_NAME, "url": "http://mcp:8080/mcp"}
-    message = caller_safe_upstream_error(
-        RuntimeError("McpError: tool 'mcp' needs argument 'mcp' (http://mcp:8080/mcp, mcp:8080)"),
+    message = _text(
+        httpx.ConnectError("tool 'mcp' needs argument 'mcp' (http://mcp:8080/mcp, mcp:8080)"),
         source,
         is_admin=False,
     )
-    assert message == (
-        f"upstream call to {SOURCE_NAME} failed: RuntimeError: McpError: tool 'mcp' needs argument 'mcp' "
-        f"({SOURCE_NAME}, {SOURCE_NAME})"
-    )
+    assert f"(ConnectError: tool 'mcp' needs argument 'mcp' ({SOURCE_NAME}, {SOURCE_NAME}))." in message
+
+
+def test_helper_never_forwards_an_unrecognised_exception_message():
+    source = {"id": "src_err", "name": SOURCE_NAME, "url": INTERNAL_URL}
+    message = _text(RuntimeError("internal detail at http://mcp.internal.example:8080/mcp"), source, is_admin=True)
+    assert message.startswith(f'Connection to MCP source "{SOURCE_NAME}" failed: the call could not be made (Other).')
 
 
 def test_rest_502_hides_the_upstream_address_from_a_granted_non_admin(seeded_app):
     _seed()
-    r = _rest_call(seeded_app, "analyst_token", "err.lookup", _grouped(_http_401()))
+    r = _rest_call(seeded_app, "analyst_token", "err.lookup", _grouped(_connect_error()))
     assert r.status_code == 502, r.text
     detail = r.json()["detail"]
     assert "mcp.internal.example" not in r.text
     assert SOURCE_NAME in detail
-    assert "401 Unauthorized" in detail
+    assert "could not connect" in detail
 
 
 def test_rest_502_hides_a_bare_httpx_error_too(seeded_app):
     _seed()
-    r = _rest_call(seeded_app, "analyst_token", "err.lookup", _http_401())
+    r = _rest_call(seeded_app, "analyst_token", "err.lookup", _connect_error())
     assert r.status_code == 502, r.text
     assert "mcp.internal.example" not in r.text
-    assert "401 Unauthorized" in r.json()["detail"]
+    assert "could not connect" in r.json()["detail"]
 
 
 def test_rest_502_keeps_the_upstream_address_for_an_admin(seeded_app):
     _seed()
-    r = _rest_call(seeded_app, "admin_token", "err.lookup", _grouped(_http_401()))
+    r = _rest_call(seeded_app, "admin_token", "err.lookup", _grouped(_connect_error()))
     assert r.status_code == 502, r.text
     assert INTERNAL_URL in r.json()["detail"]
 
 
 def test_transport_tool_error_hides_the_upstream_address_from_a_granted_non_admin(seeded_app):
     _seed()
-    message = _transport_error(_closure("err_lookup", lambda: "analyst1"), _grouped(_http_401()))
+    message = _transport_error(_closure("err_lookup", lambda: "analyst1"), _grouped(_connect_error()))
     assert "mcp.internal.example" not in message
     assert SOURCE_NAME in message
-    assert "401 Unauthorized" in message
+    assert "could not connect" in message
 
 
 def test_transport_tool_error_keeps_the_upstream_address_for_an_admin(seeded_app):
     _seed()
-    message = _transport_error(_closure("err_lookup", lambda: "admin1"), _grouped(_http_401()))
+    message = _transport_error(_closure("err_lookup", lambda: "admin1"), _grouped(_connect_error()))
     assert INTERNAL_URL in message
 
 
@@ -239,7 +217,7 @@ def test_transport_tool_error_hides_the_upstream_address_from_an_agent_session(s
         connections_mode="all",
     )
     with (
-        patch("app.api.mcp.tools_generator.call_tool_async", new=AsyncMock(side_effect=_grouped(_http_401()))),
+        patch("app.api.mcp.tools_generator.call_tool_async", new=AsyncMock(side_effect=_grouped(_connect_error()))),
         pytest.raises(RuntimeError) as excinfo,
     ):
         asyncio.run(
@@ -253,13 +231,13 @@ def test_transport_tool_error_hides_the_upstream_address_from_an_agent_session(s
             )
         )
     assert "mcp.internal.example" not in str(excinfo.value)
-    assert "401 Unauthorized" in str(excinfo.value)
+    assert "could not connect" in str(excinfo.value)
 
 
 def test_source_address_reaches_an_admin_and_never_a_non_admin_on_refusal_and_upstream_failure(seeded_app, monkeypatch):
     refused_url = "http://169.254.169.254/mcp"
     _seed(source_id="src_both", tool_id="both.lookup", exposed_name="both_lookup", url=refused_url)
-    failure = _grouped(_http_401(refused_url))
+    failure = _grouped(_connect_error(refused_url))
 
     monkeypatch.setenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", "true")
     refused_analyst = _rest_call(seeded_app, "analyst_token", "both.lookup", failure)

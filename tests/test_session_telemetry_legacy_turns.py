@@ -12,6 +12,7 @@ from src.session_telemetry.transcript import events_from_transcript
 from tests.session_telemetry_fixtures import batches, fixture_dir, transcript_lines
 
 FIELDS = (
+    "user_messages",
     "assistant_messages",
     "tool_calls",
     "tool_errors",
@@ -34,10 +35,14 @@ def _summary(turns):
     return compute_summary(turns, events)
 
 
-def _telemetry_turns(name, include_agents):
+def _telemetry_events(name):
     logs = [r for s, b in batches(name) if s == "logs" for r in decode_logs(b)]
     spans = [x for s, b in batches(name) if s == "traces" for x in decode_traces(b)]
-    events = events_from_logs(logs) + events_from_spans(spans) + codex.events_from_logs(logs)
+    return events_from_logs(logs) + events_from_spans(spans) + codex.events_from_logs(logs)
+
+
+def _telemetry_turns(name, include_agents, events=None):
+    events = events or _telemetry_events(name)
     sid = events[0].client_session_id
     rows = rows_from_events(events, source="telemetry")
     return legacy_turns(rows, client_session_id=sid, include_agents=include_agents)
@@ -52,6 +57,7 @@ def test_summary_from_telemetry_equals_summary_from_the_file():
 
 def test_codex_summary_from_telemetry_equals_summary_from_the_file():
     fields = (
+        "user_messages",
         "assistant_messages",
         "tool_calls",
         "tool_errors",
@@ -65,6 +71,23 @@ def test_codex_summary_from_telemetry_equals_summary_from_the_file():
         from_file = _summary(convert(transcript_lines(name)))
         from_telemetry = _summary(_telemetry_turns(name, include_agents=False))
         assert {k: from_telemetry[k] for k in fields} == {k: from_file[k] for k in fields}, name
+
+
+def test_prompts_count_only_what_the_person_typed():
+    for name in ("claude_rich", "claude_slash", "claude_subagent_tool"):
+        assert _summary(transcript_lines(name))["user_messages"] == 1, name
+    for name in ("codex_basic", "codex_multi"):
+        assert _summary(convert(transcript_lines(name)))["user_messages"] == 1, name
+
+
+def test_a_private_session_keeps_its_prompt_count():
+    from src.repositories.client_sessions_pg import _private_event
+
+    for name in ("claude_slash", "claude_subagent_tool"):
+        scrubbed = [_private_event(e) for e in _telemetry_events(name)]
+        assert not any(e.content for e in scrubbed if e.kind == "prompt")
+        turns = _telemetry_turns(name, include_agents=False, events=scrubbed)
+        assert _summary(turns)["user_messages"] == 1, name
 
 
 def test_with_agents_the_tool_calls_are_the_main_and_the_subagent_files():
@@ -208,3 +231,14 @@ def test_an_unresolved_agent_id_takes_the_name_another_row_carries():
     turns = legacy_turns(rows_from_events(events, source="telemetry"), client_session_id="s")
     assert {t.get("agent") for t in turns} == {"general-purpose"}
     assert len(_tool_uses(turns)) == 2 and len(turns) == 1
+
+
+def test_a_codex_tool_call_with_plain_text_arguments_keeps_them():
+    code = 'const r = await tools.exec_command({cmd:"cat door.txt"});\ntext(r.output);\n'
+    events = [
+        make_event("codex", "s", "u:q", "usage", _at(1), ref="q", model="m", input_tokens=1),
+        make_event("codex", "s", "t:1", "tool_call", _at(2), ref="1", tool_name="exec", content=code),
+    ]
+    turns = legacy_turns(rows_from_events(events, source="telemetry"), client_session_id="s", client="codex")
+    [block] = [b for t in turns if t["type"] == "assistant" for b in t["message"]["content"]]
+    assert block["input"] == {"arguments": code}

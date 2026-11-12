@@ -12,6 +12,7 @@ instead of routing non-admins through the moderation queue.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 from src.store_categories import STORE_CATEGORIES
 
@@ -20,7 +21,7 @@ from src.store_categories import STORE_CATEGORIES
 class StudioField:
     key: str
     label: str
-    type: str = "text"  # text | textarea | select
+    type: Literal["text", "textarea", "select"] = "text"
     placeholder: str = ""
     required: bool = False
     options: tuple[str, ...] = ()
@@ -94,27 +95,9 @@ STUDIO_DOMAINS: dict[str, StudioDomain] = {
         slug="corporate-memory",
         profile="corporate-memory",
         title="Corporate Memory Builder",
-        subtitle="Distill reusable knowledge into a memory domain granted to a group.",
+        subtitle="Create a memory domain that groups corporate memory items, granted to a group.",
         endpoint="/api/admin/memory-domains",
-        # `content` seeds the domain's first knowledge item in the same POST.
-        # Without it this builder created an empty container: the three
-        # generic fields are name/slug/description, and the endpoint accepted
-        # nothing else — so the page's own subtitle promised distilled
-        # knowledge that the form had no way to carry.
-        fields=(
-            _NAME,
-            _SLUG,
-            _DESC,
-            StudioField(
-                "content",
-                "Knowledge",
-                type="textarea",
-                placeholder=(
-                    "The knowledge itself — what a colleague needs to know, "
-                    "in your own words. Becomes this domain's first item."
-                ),
-            ),
-        ),
+        fields=(_NAME, _SLUG, _DESC),
     ),
     "semantic-layer": StudioDomain(
         slug="semantic-layer",

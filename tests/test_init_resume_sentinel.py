@@ -6,6 +6,11 @@ errored with `partial_state` and forced a full re-download.
 """
 
 from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from tests._cli import CliRunner
 
 
 def test_init_complete_constant_points_at_dotfile():
@@ -18,29 +23,37 @@ def test_init_complete_constant_points_at_dotfile():
     assert _INIT_COMPLETE_FILE.endswith("init-complete")
 
 
-def test_workspace_without_sentinel_is_treated_as_resumable(tmp_path: Path):
-    """A workspace with CLAUDE.md but no completion sentinel must NOT
-    raise `partial_state` — it's a resume."""
-    # We exercise the gate logic directly by checking what the
-    # path-existence check sees.
-    (tmp_path / "CLAUDE.md").write_text("# Acme — AI Data Analyst\n", encoding="utf-8")
-    # Sentinel absent.
-    from cli.commands.init import _INIT_COMPLETE_FILE, _INIT_MARKER
-    assert _INIT_MARKER in (tmp_path / "CLAUDE.md").read_text()
-    assert not (tmp_path / _INIT_COMPLETE_FILE).exists()
-    # If both conditions hold (marker present, sentinel absent), the
-    # init flow's early-out should NOT fire. We can't easily run the
-    # full init command in a unit test, but the boolean condition is
-    # testable.
-    is_resumable = (tmp_path / "CLAUDE.md").exists() and not (tmp_path / _INIT_COMPLETE_FILE).exists()
-    assert is_resumable
+def _invoke_init_with_rejected_token(workspace: Path, monkeypatch, tmp_path_factory):
+    from cli.commands.init import init_app
+
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path_factory.mktemp("cfg")))
+    monkeypatch.setattr("cli.commands.init.api_get", lambda *a, **k: MagicMock(status_code=401), raising=False)
+    return CliRunner().invoke(
+        init_app,
+        ["--server-url", "http://test.example.com", "--token", "test-pat", "--workspace", str(workspace)],
+    )
 
 
-def test_workspace_with_sentinel_blocks_without_force(tmp_path: Path):
-    """Both CLAUDE.md AND sentinel present → require --force (old behavior)."""
+@pytest.fixture
+def interrupted_workspace(tmp_path: Path) -> Path:
     (tmp_path / "CLAUDE.md").write_text("# Acme — AI Data Analyst\n", encoding="utf-8")
-    sentinel = tmp_path / ".claude" / "init-complete"
+    return tmp_path
+
+
+def test_workspace_without_sentinel_is_treated_as_resumable(interrupted_workspace, monkeypatch, tmp_path_factory):
+    result = _invoke_init_with_rejected_token(interrupted_workspace, monkeypatch, tmp_path_factory)
+    assert "Previous init was interrupted" in result.output
+    assert "partial_state" not in result.output
+    assert "auth_failed" in result.output
+
+
+def test_workspace_with_sentinel_blocks_without_force(interrupted_workspace, monkeypatch, tmp_path_factory):
+    sentinel = interrupted_workspace / ".claude" / "init-complete"
     sentinel.parent.mkdir(parents=True, exist_ok=True)
     sentinel.write_text("completed_at: 2026-05-12T10:00:00+00:00\n", encoding="utf-8")
-    is_blocked = (tmp_path / "CLAUDE.md").exists() and sentinel.exists()
-    assert is_blocked
+    result = _invoke_init_with_rejected_token(interrupted_workspace, monkeypatch, tmp_path_factory)
+    assert result.exit_code == 1
+    assert "partial_state" in result.output
+    assert "Previous init was interrupted" not in result.output
+    assert "auth_failed" not in result.output

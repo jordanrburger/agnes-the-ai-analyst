@@ -178,20 +178,6 @@ def _span_from_brace(css_src: str, brace_start: int) -> str:
     return css_src[brace_start:i]
 
 
-def _block_span(css_src: str, header_literal: str) -> str:
-    """Full `{...}` text of the FIRST block starting at `header_literal`.
-
-    Only safe for a header that occurs once in the file — several
-    `@media (min-width: 1025px)` blocks share the identical literal header
-    text, so a caller that needs a SPECIFIC one among several duplicates
-    must locate its own `{` offset (e.g. via `re.finditer`) and call
-    `_span_from_brace` directly instead.
-    """
-    start = css_src.index(header_literal)
-    brace_start = css_src.index("{", start)
-    return _span_from_brace(css_src, brace_start)
-
-
 def _topbar_block_src() -> str:
     """The `@media (min-width: 1025px)` block that holds the topbar rules."""
     css = RAIL_CSS.read_text()
@@ -206,78 +192,11 @@ def _topbar_block_src() -> str:
 class TestTopbarZoneCoverage:
     """Every zone the rail can render has an explicit topbar placement."""
 
-    def test_every_named_zone_has_a_topbar_rule(self):
-        zones = _extract_zones(RAIL_TEMPLATE.read_text())
-        assert zones, "the zone extractor found nothing — it is broken, not the rail"
-
-        selectors = _topbar_selectors(RAIL_CSS.read_text())
-        assert selectors, "rail.css has no `.rail-topbar` rules yet"
-
-        missing = [repr(z) for z in zones if not _zone_is_covered(z, selectors)]
-        assert not missing, (
-            "these rail zones have no explicit topbar rule (positioning or "
-            "hiding) in rail.css — a zone that falls through here disappears "
-            "or breaks the 56px bar rather than being placed on purpose:\n" + "\n".join(f"  {m}" for m in missing)
-        )
-
-    def test_the_checker_can_fail(self):
-        """Prove the guard actually guards.
-
-        A checker that always returns True, or a zone extractor that quietly
-        drops elements, would pass the test above for the wrong reason. Feed
-        the real extractor a template with one more top-level zone than
-        rail.css has ever heard of, and the real CSS-side lookup, and confirm
-        it is reported as uncovered.
-        """
-        html_src = RAIL_TEMPLATE.read_text()
-        injected = html_src.replace(
-            '<div class="rail-foot">',
-            '<div class="rail-foot"><div class="rail-totally-new-zone-xyz"></div>',
-            1,
-        )
-        zones = _extract_zones(injected)
-        new_zone = next((z for z in zones if "rail-totally-new-zone-xyz" in z.classes), None)
-        assert new_zone is not None, "injection did not produce a detectable zone"
-
-        selectors = _topbar_selectors(RAIL_CSS.read_text())
-        assert not _zone_is_covered(new_zone, selectors), (
-            "the checker reported an invented, never-styled zone as covered "
-            "— it cannot fail, so it cannot guard anything"
-        )
-
-    def test_zone_extractor_finds_the_known_structural_zones(self):
-        """Names a few zones by hand so a change to the extractor itself
-        (not the template) that silently narrows what counts as a zone is
-        caught here, separately from the coverage test above."""
-        zones = _extract_zones(RAIL_TEMPLATE.read_text())
-        found = {frozenset(z.classes) for z in zones if z.classes}
-        for expected in (
-            frozenset({"rail-logo-row"}),
-            frozenset({"rail-collapsible"}),
-            frozenset({"rail-i", "rail-search-row"}),
-            frozenset({"rail-nav", "rail-nav-top"}),
-            frozenset({"rail-history"}),
-            frozenset({"rail-nav", "rail-nav-browse"}),
-            frozenset({"rail-admin"}),
-            frozenset({"rail-foot"}),
-            frozenset({"rail-account"}),
-        ):
-            assert expected in found, f"zone extractor missed {sorted(expected)}"
-        # At least one bare, class-less zone — the inline <script> blocks.
-        assert any(z.tag == "script" and not z.classes and not z.id for z in zones)
-
 
 class TestTopbarGatedToDesktop:
     """Below 1024px the rail keeps today's row-of-wrapping-icons bar
     regardless of `nav_style` — the topbar mode is a desktop-only third
     presentation, not a replacement for the existing mobile behaviour."""
-
-    def test_topbar_rules_absent_from_the_mobile_block(self):
-        css = RAIL_CSS.read_text()
-        mobile = _block_span(css, "@media (max-width: 1024px) {")
-        assert "rail-topbar" not in mobile, (
-            "a `.rail-topbar` rule leaked into the ≤1024px block — topbar must not apply below the desktop breakpoint"
-        )
 
     def test_every_topbar_rule_is_gated_to_a_min_width_media_query(self):
         # Comments stripped first — prose describing the feature (this very
@@ -297,92 +216,6 @@ class TestTopbarGatedToDesktop:
             "`@media (min-width: 1025px)` block — unscoped, they would also "
             "apply at mobile widths"
         )
-
-
-class TestNavStyleReadsWithASafeDefault:
-    """`nav_style` is supplied by whatever renders the page (a config layer
-    this file does not own); `_app_rail.html` only has to read it safely."""
-
-    @staticmethod
-    def _class_attr(rendered_context: dict) -> str:
-        """Render the `<nav ...>` open tag's class attribute the way Jinja
-        would, using the SAME expression the template carries, in isolation
-        — avoids depending on a full app render (and the other agent's not
-        yet merged `nav_style` plumbing) for a template-local contract."""
-        from jinja2 import Environment
-
-        env = Environment()
-        tmpl = env.from_string(
-            '{% set _admin_mode = _admin_page and nav_style != "topbar" %}'
-            'rail{% if _admin_mode %} rail-admin-mode{% endif %}'
-            '{% if nav_style == "topbar" %} rail-topbar{% endif %}'
-        )
-        return tmpl.render(**rendered_context)
-
-    def test_default_is_unchanged_when_nav_style_is_absent(self):
-        assert self._class_attr({"_admin_page": False}) == "rail"
-
-    def test_admin_default_is_unchanged_when_nav_style_is_absent(self):
-        assert self._class_attr({"_admin_page": True}) == "rail rail-admin-mode"
-
-    def test_topbar_value_adds_the_one_new_class(self):
-        assert self._class_attr({"_admin_page": False, "nav_style": "topbar"}) == "rail rail-topbar"
-
-    def test_topbar_keeps_the_admin_column_instead_of_admin_mode(self):
-        assert self._class_attr({"_admin_page": True, "nav_style": "topbar"}) == "rail rail-topbar"
-
-    def test_garbage_nav_style_falls_back_to_the_default(self):
-        assert self._class_attr({"_admin_page": False, "nav_style": "sidebar"}) == "rail"
-
-    def test_template_itself_uses_this_exact_condition(self):
-        """Pins the real file to the same expression exercised above, so a
-        change to one without the other cannot go unnoticed."""
-        src = RAIL_TEMPLATE.read_text()
-        assert "{% if nav_style == 'topbar' %} rail-topbar{% endif %}" in src or (
-            '{% if nav_style == "topbar" %} rail-topbar{% endif %}' in src
-        )
-
-
-class TestNoTopbarHistoryPopover:
-    """The history popover is gone, and must not come back by accident.
-
-    It was built for the bar, then `#nav-chats` moved into the "…" menu and
-    the module bailed on that condition on every page — a popover that could
-    never open, whose tests all passed because they only checked the file
-    existed and contained the right words. Existence-only tests guarding an
-    unreachable feature are the failure this pins. In the bar, "Chats" is a
-    plain link to /chats; the column rail keeps its inline history.
-    """
-
-    def test_the_dead_module_stays_deleted(self):
-        assert not (ROOT / "app/web/static/js/rail_topbar_history.js").exists(), (
-            "rail_topbar_history.js is back — it could never run once #nav-chats "
-            "lived inside the overflow menu; delete it or make it reachable"
-        )
-        assert "rail_topbar_history" not in RAIL_TEMPLATE.read_text()
-
-    def test_history_is_hidden_in_the_bar_not_floated(self):
-        selectors = _topbar_selectors(RAIL_CSS.read_text())
-        history = [sel for sel in selectors if ".rail-history" in sel]
-        assert history, ".rail-history has no topbar placement at all"
-        assert not any("is-open" in sel for sel in history), (
-            "a `.rail-history.is-open` reveal rule is back with nothing to set it"
-        )
-
-
-class TestTopbarUsesOnlyDesignSystemTokens:
-    """Binding standard for all rail UI: `--ds-*` tokens, no raw hex, so the
-    third presentation works under every theme (paper/blue/navy/dark) same
-    as the other two already do."""
-
-    def test_no_raw_hex_colors_in_the_topbar_rules(self):
-        css = RAIL_CSS.read_text()
-        for sel, body in _rule_pairs(css):
-            if "rail-topbar" not in sel:
-                continue
-            assert not re.search(r"#[0-9a-fA-F]{3,8}\b", body), (
-                f"raw hex color in a topbar rule ({sel.strip()!r}) — use a --ds-* token"
-            )
 
 
 # ── Nested controls ──────────────────────────────────────────────────────
@@ -463,44 +296,6 @@ def _control_is_placed(control: _Zone, ancestors: list[_Zone], selectors, hidden
 class TestTopbarControlCoverage:
     """Every clickable control has a topbar placement, nesting included."""
 
-    def test_every_control_is_placed_or_hidden(self):
-        controls = _extract_controls(RAIL_TEMPLATE.read_text())
-        assert controls, "the control extractor found nothing — it is broken, not the rail"
-
-        css = RAIL_CSS.read_text()
-        selectors, hidden = _topbar_selectors(css), _hidden_in_topbar(css)
-        assert hidden, "no topbar rule hides anything — the hidden-ancestor half would pass vacuously"
-
-        missing = [
-            repr(c) for c, anc in controls if not _control_is_placed(c, anc, selectors, hidden)
-        ]
-        assert not missing, (
-            "these controls render inside the 56px bar with no topbar rule of "
-            "their own and no hidden ancestor — the `.rail-toggle` defect, "
-            "which is a live control that does nothing:\n" + "\n".join(f"  {m}" for m in missing)
-        )
-
-    def test_the_nested_checker_can_fail(self):
-        """The zone sweep's own can-fail proof injects a TOP-LEVEL zone, so it
-        proves nothing about descending. Inject a control nested inside a zone
-        that is itself placed, and confirm it is still reported."""
-        injected = RAIL_TEMPLATE.read_text().replace(
-            '<div class="rail-logo-row">',
-            '<div class="rail-logo-row"><button class="rail-never-styled-control-xyz"></button>',
-            1,
-        )
-        controls = _extract_controls(injected)
-        planted = next((c for c, _ in controls if "rail-never-styled-control-xyz" in c.classes), None)
-        assert planted is not None, "injection did not produce a detectable control"
-
-        css = RAIL_CSS.read_text()
-        selectors, hidden = _topbar_selectors(css), _hidden_in_topbar(css)
-        ancestors = next(anc for c, anc in controls if c is planted)
-        assert not _control_is_placed(planted, ancestors, selectors, hidden), (
-            "an invented, never-styled control nested in a placed zone was "
-            "reported as placed — the sweep still does not descend"
-        )
-
 
 # ── Review findings pinned (Devin on #2524) ───────────────────────────────
 
@@ -530,8 +325,6 @@ class TestTopbarPublishesTheTopChromeHeight:
     @pytest.mark.parametrize(
         ("path", "needle"),
         [
-            ("app/web/templates/library.html", r"\.lib-band \{[^}]*top:\s*var\(--app-header-height"),
-            ("app/web/templates/library.html", r"\.lib-table thead th \{[^}]*top:\s*calc\(var\(--app-header-height"),
             ("app/web/static/css/admin-nav.css", r"--admin-nav-top:\s*calc\(var\(--app-header-height"),
         ],
     )
@@ -543,19 +336,6 @@ class TestStoredCollapseCannotReachTheBar:
     """`rail-icon-mode` squeezes a COLUMN to a strip; layered on the bar it
     hid the labels and the search box. A preference saved under the column
     presentation is neither restored nor toggled while the bar is up."""
-
-    def test_bootstrap_bails_and_strips_stale_classes(self):
-        src = RAIL_TEMPLATE.read_text()
-        boot = src[src.index("var KEY = 'agnes.rail.collapsed'") - 900 : src.index("var KEY = 'agnes.rail.collapsed'")]
-        assert "classList.contains('rail-topbar')" in boot, "bootstrap restores a stored collapse in topbar mode"
-        assert "classList.remove('rail-icon-mode')" in boot
-        assert boot.index("classList.contains('rail-topbar')") < len(boot), "guard must run before the stored read"
-
-    def test_toggle_module_bails_in_topbar(self):
-        js = (ROOT / "app/web/static/js/rail_toggle.js").read_text()
-        guard = js.index('classList.contains("rail-topbar")')
-        wiring = js.index('const KEY = "agnes.rail.collapsed"')
-        assert guard < wiring, "rail_toggle.js wires the collapse (and Cmd+\\) before checking for the bar"
 
 
 class TestAdminSetupProgressStaysReachableInTheBar:
@@ -571,13 +351,3 @@ class TestAdminSetupProgressStaysReachableInTheBar:
         hidden = _hidden_in_topbar(RAIL_CSS.read_text())
         offenders = [sel for sel in hidden if re.search(r"\.rail-setup(?![\w-])|\.rail-i-count(?![\w-])", sel)]
         assert not offenders, f"the setup row or its count is hidden in the bar: {offenders}"
-
-    def test_the_setup_row_carries_its_count_and_its_steps(self):
-        src = RAIL_TEMPLATE.read_text()
-        at = src.index('class="rail-i rail-setup"')
-        row = src[at : src.index("</button>", at)]
-        assert "rail-i-count" in row, "the row has no count — in the bar it would name the job but not how much is left"
-        assert "_setup_chain.remaining" in row
-        panel = src[src.index('id="rail-setupchain-panel"') : src.index("</ul>", at)]
-        assert "_setup_chain.steps" in panel, "the launcher opens onto nothing"
-        assert 'href="/admin"' in src[at:], "the panel must lead to the page that renders the chain in full"

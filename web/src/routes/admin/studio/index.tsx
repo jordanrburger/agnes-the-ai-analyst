@@ -1,12 +1,15 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { useAppToast } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import { IndexPage } from '../../../patterns'
 import { handoff } from '../../__root'
 import { studioApi } from '../../../features/studio/api'
 import { DOMAIN_COLUMNS, domainCard } from '../../../features/studio/columns'
 import type { StudioDomain } from '../../../features/studio/types'
+import { humanError } from '../../../api/errorMessages'
+import { useUrlSearchTerm } from '../../../patterns/listState'
 
 export const Route = createFileRoute('/admin/studio/')({
   component: StudioIndexRoute,
@@ -15,13 +18,13 @@ export const Route = createFileRoute('/admin/studio/')({
 function StudioIndexRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => studioApi(api), [api])
-  const toast = useAppToast()
+  const { term, setTerm } = useUrlSearchTerm()
 
   const domains = useQuery({ queryKey: ['studio-domains'], queryFn: client.listDomains })
 
   useEffect(() => {
-    if (domains.error) toast('Failed to load: ' + domains.error.message, 'error')
-  }, [domains.error, toast])
+    if (domains.error) toast('Failed to load: ' + humanError(domains.error), 'error')
+  }, [domains.error])
 
   return (
     <IndexPage
@@ -36,7 +39,7 @@ function StudioIndexRoute() {
         bootstrap.user.is_admin ? (
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
             Admin: review pending suggestions in the{' '}
-            <a href="/admin/studio/suggestions">moderation queue</a>.
+            <AppLink href="/admin/studio/suggestions">moderation queue</AppLink>.
           </p>
         ) : undefined
       }
@@ -51,6 +54,13 @@ function StudioIndexRoute() {
         isPending: domains.isPending,
         isError: domains.isError,
         error: domains.error,
+      }}
+      search={{
+        label: 'Search domains',
+        placeholder: 'Search domains…',
+        value: term,
+        onChange: setTerm,
+        searchText: (d: StudioDomain) => [d.title, d.subtitle, d.slug],
       }}
       body={{
         columns: DOMAIN_COLUMNS,

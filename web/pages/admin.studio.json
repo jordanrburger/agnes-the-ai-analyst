@@ -1,0 +1,14 @@
+{
+  "path": "/admin/studio",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Studio",
+    "chrome": "app",
+    "guard": "studio",
+    "admin": false
+  },
+  "gate": {}
+}

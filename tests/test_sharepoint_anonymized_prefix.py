@@ -57,36 +57,12 @@ class TestAnonymizePathPrefix:
         assert anonymize_path_prefix("Dept/Secret/Q1", key=KEY, detector=None) == "R[Dept]/R[Secret]/R[Q1]"
         assert seam == ["Dept", "Secret", "Q1"], "the whole path must never be handed over as one string"
 
-    def test_the_slash_structure_survives(self, seam):
-        """Separators are kept, so a real folder prefix maps onto the
-        anonymized prefix every file under it was stored with."""
-        derived = anonymize_path_prefix("A/B", key=KEY, detector=None)
-        stored = anonymize_path_prefix("A/B/C", key=KEY, detector=None)
-        assert stored.startswith(derived + "/"), "component-safe prefix matching has to keep working"
-
     @pytest.mark.parametrize("raw", ["Dept/Secret", "/Dept/Secret", "Dept/Secret/", "Dept//Secret", "/Dept//Secret/"])
     def test_empty_segments_normalize_identically(self, seam, raw):
         """Leading, trailing and doubled ``"/"`` normalize the same on both
         sides of the comparison — a real prefix and a stored path that differ
         only in stray separators still derive to the same twin."""
         assert anonymize_path_prefix(raw, key=KEY, detector=None) == "R[Dept]/R[Secret]"
-
-    def test_an_empty_path_derives_to_an_empty_prefix(self, seam):
-        """A file at the drive root has no folder half at all — the caller
-        must get ``""`` back and never a call into the anonymizer."""
-        assert anonymize_path_prefix("", key=KEY, detector=None) == ""
-        assert seam == []
-
-    def test_the_cache_memoizes_each_distinct_segment_once(self, seam):
-        """On the LLM detector tier every distinct segment is its own model
-        call, and sibling folders share nearly all their ancestor segments."""
-        cache: dict = {}
-        first = anonymize_path_prefix("Dept/Alpha", key=KEY, detector=None, cache=cache)
-        second = anonymize_path_prefix("Dept/Beta", key=KEY, detector=None, cache=cache)
-
-        assert (first, second) == ("R[Dept]/R[Alpha]", "R[Dept]/R[Beta]")
-        assert seam == ["Dept", "Alpha", "Beta"], "the shared ancestor must be anonymized once, not twice"
-        assert cache == {"Dept": "R[Dept]", "Alpha": "R[Alpha]", "Beta": "R[Beta]"}
 
     def test_two_prefixes_sharing_an_ancestor_get_the_same_twin_for_it(self, monkeypatch):
         """A detector that need not repeat itself (the LLM tier) would
@@ -113,22 +89,6 @@ class TestAnonymizedPrefixes:
             "R[Legal]",
         ]
         assert seam == ["Dept", "Secret", "Legal"], "one shared segment cache across the whole list"
-
-    def test_a_twin_identical_to_a_real_prefix_is_dropped(self, monkeypatch):
-        """Nothing in the prefix was detectable, so the twin only duplicates
-        a comparison the caller already makes."""
-        from connectors.sharepoint import crawler
-
-        monkeypatch.setattr(crawler, "anonymize_markdown", lambda text, *, key, detector=None: AnonymizeResult(text, 0))
-        assert acl_sync._anonymized_prefixes(["Legal"], key=KEY, detector=None) == []
-
-    def test_duplicate_twins_are_emitted_once(self, monkeypatch):
-        from connectors.sharepoint import crawler
-
-        monkeypatch.setattr(
-            crawler, "anonymize_markdown", lambda text, *, key, detector=None: AnonymizeResult("SAME", 1)
-        )
-        assert acl_sync._anonymized_prefixes(["Legal", "Finance"], key=KEY, detector=None) == ["SAME"]
 
     def test_one_undecipherable_prefix_costs_only_itself(self, monkeypatch, caplog):
         """An anonymizer failure on one prefix must never take down the

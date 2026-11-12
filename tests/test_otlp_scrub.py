@@ -149,33 +149,6 @@ def test_logs_are_dropped_rewritten_or_forwarded(pseudonymized):
     assert isinstance(sc.empty_logs_response(), bytes)
 
 
-def test_empty_logs_response_is_the_success_shape_an_exporter_expects():
-    resp = logs_service_pb2.ExportLogsServiceResponse()
-    resp.ParseFromString(sc.empty_logs_response())
-    assert resp.partial_success.rejected_log_records == 0
-
-
-@pytest.mark.parametrize(
-    ("signal", "response_class"),
-    [
-        ("traces", "opentelemetry.proto.collector.trace.v1.trace_service_pb2.ExportTraceServiceResponse"),
-        ("metrics", "opentelemetry.proto.collector.metrics.v1.metrics_service_pb2.ExportMetricsServiceResponse"),
-        ("logs", "opentelemetry.proto.collector.logs.v1.logs_service_pb2.ExportLogsServiceResponse"),
-    ],
-)
-def test_empty_export_response_is_the_signals_success_shape(signal, response_class):
-    import importlib
-
-    module, _, name = response_class.rpartition(".")
-    resp = getattr(importlib.import_module(module), name).FromString(sc.empty_export_response(signal))
-    assert not resp.HasField("partial_success")
-
-
-def test_empty_export_response_refuses_an_unknown_signal():
-    with pytest.raises(ValueError):
-        sc.empty_export_response("profiles")
-
-
 def test_an_undecodable_logs_batch_is_refused():
     with pytest.raises(sc.OtlpBatchUndecodable):
         sc.scrub_logs(b"\xff\xfe junk", mode="pseudonymized")

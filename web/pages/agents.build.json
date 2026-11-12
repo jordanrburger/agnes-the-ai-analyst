@@ -1,0 +1,17 @@
+{
+  "path": "/agents/build",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Agents",
+    "chrome": "app",
+    "guard": "agent_profiles",
+    "admin": false,
+    "redirect": "agent_builder"
+  },
+  "gate": {
+    "seed": "agent-builder"
+  }
+}

@@ -7,19 +7,35 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react'
-import { ToggleGroup } from '@keboola/design'
+import { ButtonInline, Checkbox, Label, RadioGroup, SearchInput } from '@keboola/design'
+import { ListFilter, Plus } from '@keboola/design/icons'
+import { ToolbarButton } from './ToolbarButton'
+import { returnFocus, usePointerOpen } from './triggerFocus'
 import {
   applyFacets,
   appliedCount,
   chipLabel,
   chipValues,
   facetCounts,
+  facetDisplay,
   facetOptions,
   type ExclusiveFacet,
+  type ExclusiveFacetOptionTone,
   type Facet,
   type FacetMatch,
   type FacetSelection,
 } from './facets'
+import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
+import { StatusMark } from './StatusMark'
+import type { StatusTone } from './statusWords'
+import { Segmented } from './Segmented'
+
+const OPTION_TONE: Record<ExclusiveFacetOptionTone, StatusTone> = {
+  success: 'ready',
+  warn: 'needs-you',
+  danger: 'failed',
+  muted: 'stopped',
+}
 
 export interface FacetMenu {
   open: boolean
@@ -68,7 +84,8 @@ export interface FacetFilterProps<T> {
   /** Shared with `FacetChips` via `useFacetMenu`; the menu keeps its own otherwise. */
   menu?: FacetMenu
   counts?: boolean
-  trigger?: 'filter' | 'add'
+  trigger?: 'filter' | 'add' | 'icon'
+  disabled?: boolean
 }
 
 interface Box {
@@ -123,6 +140,16 @@ function placeSubmenu(menu: HTMLElement | null, pop: HTMLElement | null) {
   pop.style.top = `${top}px`
 }
 
+const BOX = '[role=checkbox], [role=radio]'
+const POP_FOCUS = `input, ${BOX}`
+
+function focusQuietly(el: HTMLElement | null | undefined) {
+  if (!el) return
+  el.dataset.quiet = ''
+  el.focus()
+  delete el.dataset.quiet
+}
+
 const MENU_EDGE = 8 // kept clear of the viewport's bottom edge
 const MENU_FLOOR = 160 // never clamped below: a scrollable stub beats none
 
@@ -149,9 +176,6 @@ function clampMenu(menu: HTMLElement | null, cssMax: { current: number | null })
   menu.style.maxHeight = h === null ? '' : `${h}px`
 }
 
-// Past this many options a category grows its own search field.
-const CAT_SEARCH_MIN = 10
-
 interface CatOptionsProps {
   label: string
   match?: FacetMatch
@@ -161,15 +185,12 @@ interface CatOptionsProps {
   picked: readonly string[]
   counts?: Map<string, number>
   single?: boolean
+  display?: (value: string) => string
   onToggle: (value: string) => void
   /** The options changed height; re-place them against the viewport. */
   onFilter: () => void
 }
 
-/** One category's options — with `setupCatSearch`'s field when there are
-    more than ten. The field narrows the OPTIONS, never the rows; a miss is
-    `fbar-menu__opt--miss`, as in the legacy script. Escape with a query
-    clears it rather than closing the menu. */
 function CatOptions({
   label,
   match,
@@ -179,14 +200,24 @@ function CatOptions({
   picked,
   counts,
   single = false,
+  display = (v: string) => v,
   onToggle,
   onFilter,
 }: CatOptionsProps) {
   const [q, setQ] = useState('')
-  const needle = q.trim().toLowerCase()
-  const searchable = options.length > CAT_SEARCH_MIN
-  const hit = (v: string) => !needle || v.toLowerCase().trim().includes(needle)
+  const arrowFocus = useRef(false)
+  const needle = q.trim()
+  const searchable = options.length > QUICK_FILTER_THRESHOLD
+  const hit = (v: string) => matchesAllTerms(display(v), needle)
   const shown = options.filter(hit).length
+  const optClass = (v: string) =>
+    [
+      'fbar-menu__opt',
+      searchable && !hit(v) ? 'fbar-menu__opt--miss' : '',
+      counts && (counts.get(v) ?? 0) === 0 ? 'fbar-menu__opt--empty' : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
 
   useLayoutEffect(() => {
     onFilter()
@@ -196,14 +227,14 @@ function CatOptions({
     <>
       {searchable && (
         <div className="fbar-cat__search">
-          <input
+          <SearchInput
             type="search"
-            className="fbar-cat__searchinput"
             placeholder="Search…"
             autoComplete="off"
             aria-label={`Search ${label} options`}
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            disableDebounce
+            onValueChange={setQ}
             onKeyDown={(e) => {
               if (e.key === 'Escape' && q) {
                 e.stopPropagation()
@@ -216,7 +247,7 @@ function CatOptions({
       {onMatchChange && (
         <div className="fbar-cat__match">
           <span className="fbar-cat__match-label">{matchLabel}</span>
-          <ToggleGroup
+          <Segmented
             type="single"
             size="small"
             aria-label={`${label}: match any or all`}
@@ -225,9 +256,9 @@ function CatOptions({
               if (next === 'any' || next === 'all') onMatchChange(next)
             }}
           >
-            <ToggleGroup.Item value="any">Any</ToggleGroup.Item>
-            <ToggleGroup.Item value="all">All</ToggleGroup.Item>
-          </ToggleGroup>
+            <Segmented.Item value="any">Any</Segmented.Item>
+            <Segmented.Item value="all">All</Segmented.Item>
+          </Segmented>
         </div>
       )}
       {onMatchChange && match === 'all' && picked.length > 0 && (
@@ -235,34 +266,44 @@ function CatOptions({
           Only values found together with the ticked ones. Choose Any to see all.
         </p>
       )}
-      {options.map((v) => (
-        <label
-          className={[
-            'fbar-menu__opt',
-            searchable && !hit(v) ? 'fbar-menu__opt--miss' : '',
-            counts && (counts.get(v) ?? 0) === 0 ? 'fbar-menu__opt--empty' : '',
-          ]
-            .filter(Boolean)
-            .join(' ')}
-          key={v}
+      {single ? (
+        <RadioGroup
+          orientation="vertical"
+          className="fbar-menu__radios"
+          aria-label={label}
+          value={picked[0] ?? null}
+          onValueChange={onToggle}
         >
-          {single ? (
-            <input
-              type="radio"
-              name={`fbar-${label}`}
-              checked={picked.includes(v)}
-              onChange={() => onToggle(v)}
-              onClick={() => {
-                if (picked.includes(v)) onToggle(v)
+          {options.map((v) => (
+            <RadioGroup.Item
+              className={optClass(v)}
+              key={v}
+              value={v}
+              onFocus={() => {
+                arrowFocus.current = true
+                queueMicrotask(() => {
+                  arrowFocus.current = false
+                })
               }}
-            />
-          ) : (
-            <input type="checkbox" checked={picked.includes(v)} onChange={() => onToggle(v)} />
-          )}
-          <span className="fbar-menu__opt-text">{v}</span>
-          {counts && <span className="fbar-menu__opt-n">{counts.get(v) ?? 0}</span>}
-        </label>
-      ))}
+              onClick={(e) => {
+                if (e.currentTarget.dataset.quiet !== undefined) e.preventDefault()
+                else if (!arrowFocus.current && picked.includes(v)) onToggle(v)
+              }}
+            >
+              <span className="fbar-menu__opt-text">{display(v)}</span>
+              {counts && <span className="fbar-menu__opt-n">{counts.get(v) ?? 0}</span>}
+            </RadioGroup.Item>
+          ))}
+        </RadioGroup>
+      ) : (
+        options.map((v) => (
+          <Label className={optClass(v)} key={v}>
+            <Checkbox checked={picked.includes(v)} onCheckedChange={() => onToggle(v)} />
+            <span className="fbar-menu__opt-text">{display(v)}</span>
+            {counts && <span className="fbar-menu__opt-n">{counts.get(v) ?? 0}</span>}
+          </Label>
+        ))
+      )}
       {searchable && (
         <div className="fbar-cat__none" role="status" hidden={shown !== 0}>
           No matches
@@ -297,15 +338,22 @@ export function FacetFilter<T>({
   menu,
   counts = false,
   trigger = 'filter',
+  disabled = false,
 }: FacetFilterProps<T>) {
   const own = useFacetMenu()
-  const { open, setOpen, openCat, setOpenCat, single } = menu ?? own
+  const { open, setOpen, openCat, setOpenCat, single, openAt } = menu ?? own
+  const onlyFacet = facets.length === 1 ? facets[0] : undefined
+  const toggleMenu = () => {
+    if (open || !onlyFacet) setOpen(!open)
+    else openAt(onlyFacet.key)
+  }
   const root = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const menuEl = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(false)
   const openedByHover = useRef(false)
   const focusPop = useRef(false)
+  const pointer = usePointerOpen()
   const popEl = useRef<HTMLDivElement>(null)
   const n = appliedCount(selection)
 
@@ -341,16 +389,17 @@ export function FacetFilter<T>({
   // A chip edit lands on the category's search field, else its first option,
   // as `openCategory` does.
   useEffect(() => {
-    if (open && single) popEl.current?.querySelector('input')?.focus()
+    if (open && single) focusQuietly(popEl.current?.querySelector<HTMLElement>(POP_FOCUS))
   }, [open, single, openCat])
 
   useEffect(() => {
     if (!focusPop.current) return
     focusPop.current = false
-    popEl.current?.querySelector<HTMLInputElement>('input')?.focus()
+    focusQuietly(popEl.current?.querySelector<HTMLElement>(POP_FOCUS))
   }, [openCat])
 
   const onMenuKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented) return
     const menuNode = menuEl.current
     const target = event.target as HTMLElement
     if (!menuNode) return
@@ -366,7 +415,7 @@ export function FacetFilter<T>({
         event.preventDefault()
         const key = target.closest<HTMLElement>('.fbar-cat')?.dataset.cat
         if (!key) return
-        if (openCat === key) popEl.current?.querySelector<HTMLInputElement>('input')?.focus()
+        if (openCat === key) focusQuietly(popEl.current?.querySelector<HTMLElement>(POP_FOCUS))
         else {
           focusPop.current = true
           setOpenCat(key)
@@ -375,17 +424,16 @@ export function FacetFilter<T>({
       return
     }
     if (!inPop || !popEl.current) return
-    const isBox =
-      target instanceof HTMLInputElement && (target.type === 'checkbox' || target.type === 'radio')
+    const isBox = target.matches(BOX)
     const boxes = Array.from(
-      popEl.current.querySelectorAll<HTMLInputElement>(
-        '.fbar-menu__opt:not(.fbar-menu__opt--miss) input',
+      popEl.current.querySelectorAll<HTMLElement>(
+        `.fbar-menu__opt:not(.fbar-menu__opt--miss) :is(${BOX})`,
       ),
     )
     if (!isBox) {
       if (event.key === 'ArrowDown' && boxes[0]) {
         event.preventDefault()
-        boxes[0].focus()
+        focusQuietly(boxes[0])
       }
       return
     }
@@ -397,8 +445,8 @@ export function FacetFilter<T>({
       catButton?.focus()
     } else if (move !== 0) {
       event.preventDefault()
-      const i = boxes.indexOf(target as HTMLInputElement)
-      boxes[(i + move + boxes.length) % boxes.length]?.focus()
+      const i = boxes.indexOf(target)
+      focusQuietly(boxes[(i + move + boxes.length) % boxes.length])
     }
   }
 
@@ -408,9 +456,9 @@ export function FacetFilter<T>({
     if (open && !single && !menuEl.current?.contains(active))
       menuEl.current?.querySelector<HTMLButtonElement>('.fbar-cat__btn')?.focus()
     if (!open && wasOpen.current && (active === document.body || active === null))
-      button.current?.focus()
+      returnFocus(button.current, pointer.openedByPointer())
     wasOpen.current = open
-  }, [open, single])
+  }, [open, single, pointer])
 
   useEffect(() => {
     if (!open) return
@@ -431,53 +479,49 @@ export function FacetFilter<T>({
   return (
     <div className="fbar-filter" ref={root}>
       {trigger === 'add' ? (
-        <button
+        <ToolbarButton
           ref={button}
-          type="button"
-          className={n > 0 ? 'fbar-filter__add fbar-filter__add--icon' : 'fbar-filter__add'}
+          iconOnly={n > 0}
+          icon={<Plus aria-hidden size={16} />}
           aria-haspopup="true"
           aria-expanded={open}
           aria-label={n > 0 ? 'Add filter' : undefined}
           title={n > 0 ? 'Add filter' : undefined}
-          onClick={() => setOpen(!open)}
+          active={n > 0}
+          onClick={toggleMenu}
+          {...pointer.triggerProps}
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <path d="M12 5v14M5 12h14" />
-          </svg>
           {n > 0 ? null : 'Add filter'}
-        </button>
-      ) : (
-        <button
+        </ToolbarButton>
+      ) : trigger === 'icon' ? (
+        <ToolbarButton
           ref={button}
-          type="button"
-          className={n > 0 ? 'fbar-filter__btn is-active' : 'fbar-filter__btn'}
+          iconOnly
+          icon={<ListFilter aria-hidden size={16} />}
           aria-haspopup="true"
           aria-expanded={open}
-          onClick={() => setOpen(!open)}
+          aria-label={n > 0 ? `Filter, ${n} applied` : 'Filter'}
+          title="Filter"
+          active={n > 0}
+          disabled={disabled}
+          onClick={toggleMenu}
+          {...pointer.triggerProps}
+        />
+      ) : (
+        <ToolbarButton
+          ref={button}
+          icon={<ListFilter aria-hidden size={16} />}
+          aria-haspopup="true"
+          aria-expanded={open}
+          aria-label={n > 0 ? `Filter, ${n} applied` : undefined}
+          active={n > 0}
+          count={n}
+          disabled={disabled}
+          onClick={toggleMenu}
+          {...pointer.triggerProps}
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M4 5h16M7 12h10M10 19h4" />
-          </svg>
-          Filter{' '}
-          <span className="fbar-filter__n" hidden={n === 0}>
-            {n}
-          </span>
-        </button>
+          Filter
+        </ToolbarButton>
       )}
       {open && (
         <div
@@ -492,16 +536,18 @@ export function FacetFilter<T>({
         >
           {facets.map((f) => {
             const picked = selection[f.key] ?? []
-            const optionCounts = counts
-              ? facetCounts(
-                  applyFacets(
-                    rows,
-                    facets.filter((other) => other.key !== f.key || f.match === 'all'),
-                    selection,
-                  ),
-                  f,
-                )
-              : undefined
+            const optionCounts = f.counts
+              ? new Map(Object.entries(f.counts))
+              : counts
+                ? facetCounts(
+                    applyFacets(
+                      rows,
+                      facets.filter((other) => other.key !== f.key || f.match === 'all'),
+                      selection,
+                    ),
+                    f,
+                  )
+                : undefined
             const options = facetOptions(rows, f, picked).filter(
               (v) =>
                 !optionCounts ||
@@ -511,6 +557,23 @@ export function FacetFilter<T>({
             )
             if (options.length === 0) return null
             const catOpen = openCat === f.key
+            if (f.toggle) {
+              return (
+                <Label className="fbar-cat fbar-cat__toggle" data-cat={f.key} key={f.key}>
+                  <Checkbox
+                    checked={picked.length > 0}
+                    onCheckedChange={() =>
+                      onChange(
+                        picked.length > 0
+                          ? without(selection, f.key)
+                          : { ...selection, [f.key]: [options[0]!] },
+                      )
+                    }
+                  />
+                  <span className="fbar-cat__label">{f.label}</span>
+                </Label>
+              )
+            }
             return (
               <div
                 className={single && catOpen ? 'fbar-cat is-single' : 'fbar-cat'}
@@ -522,8 +585,9 @@ export function FacetFilter<T>({
                   setOpenCat(f.key)
                 }}
               >
-                <button
-                  type="button"
+                <ButtonInline
+                  variant="custom"
+                  color="custom"
                   className="fbar-cat__btn"
                   aria-haspopup="true"
                   aria-expanded={catOpen}
@@ -556,7 +620,7 @@ export function FacetFilter<T>({
                       />
                     </svg>
                   </span>
-                </button>
+                </ButtonInline>
                 {catOpen && (
                   <div className="fbar-cat__pop" ref={popEl}>
                     <CatOptions
@@ -568,6 +632,7 @@ export function FacetFilter<T>({
                       picked={picked}
                       counts={optionCounts}
                       single={f.single}
+                      display={facetDisplay(f, options)}
                       onToggle={(v) =>
                         onChange(
                           f.single
@@ -585,12 +650,12 @@ export function FacetFilter<T>({
             )
           })}
           <div className="fbar-menu__foot">
-            <button type="button" onClick={() => onChange({})}>
+            <ButtonInline variant="custom" color="custom" onClick={() => onChange({})}>
               Clear
-            </button>
-            <button type="button" onClick={() => setOpen(false)}>
+            </ButtonInline>
+            <ButtonInline variant="custom" color="custom" onClick={() => setOpen(false)}>
               Done
-            </button>
+            </ButtonInline>
           </div>
         </div>
       )}
@@ -621,36 +686,46 @@ export function FacetChips<T>({
   return (
     <div className="fbar-chips">
       {applied.map((f) => {
-        const vals = selection[f.key] ?? []
+        const picked = selection[f.key] ?? []
+        const vals = picked.map(
+          facetDisplay(f, [...(f.options ?? []), ...Object.keys(f.counts ?? {}), ...picked]),
+        )
         const label = chipLabel(f, vals.length)
-        const full = `${label}: ${vals.join(', ')}`
+        const full = f.toggle ? label : `${label}: ${vals.join(', ')}`
         return (
           <span className="fbar-chip" data-chip={f.key} key={f.key}>
-            <button
-              type="button"
+            <ButtonInline
+              variant="custom"
+              color="custom"
               className="fbar-chip__edit"
               title={full}
               aria-label={`Edit filter — ${full}`}
               onClick={() => onEdit?.(f.key)}
             >
-              <span className="fbar-chip__label">{label}:</span>
-              <span className="fbar-chip__vals">{chipValues(vals)}</span>
-            </button>
-            <button
-              type="button"
+              <span className="fbar-chip__label">{f.toggle ? label : `${label}:`}</span>
+              {f.toggle ? null : <span className="fbar-chip__vals">{chipValues(vals)}</span>}
+            </ButtonInline>
+            <ButtonInline
+              variant="custom"
+              color="custom"
               className="fbar-chip__x"
               aria-label={`Clear ${f.label} filter`}
               onClick={() => onChange(without(selection, f.key))}
             >
               ×
-            </button>
+            </ButtonInline>
           </span>
         )
       })}
       {clearAll && (
-        <button type="button" className="fbar-chips__clear" onClick={() => onChange({})}>
+        <ButtonInline
+          variant="custom"
+          color="custom"
+          className="fbar-chips__clear"
+          onClick={() => onChange({})}
+        >
           Clear all
-        </button>
+        </ButtonInline>
       )}
     </div>
   )
@@ -667,6 +742,7 @@ export interface ExclusiveFacetFilterProps {
       single to point at. */
   controls?: string
   variant?: 'segmented' | 'cards'
+  compact?: boolean
 }
 
 export function ExclusiveFacetFilter({
@@ -675,6 +751,7 @@ export function ExclusiveFacetFilter({
   onChange,
   controls,
   variant = 'segmented',
+  compact = false,
 }: ExclusiveFacetFilterProps) {
   const has = (v: string) => facet.options.some((o) => o.value === v)
   const current = has(value)
@@ -697,15 +774,17 @@ export function ExclusiveFacetFilter({
 
   if (variant === 'cards') {
     return (
-      <ToggleGroup
+      <Segmented
         type="single"
-        className="fbar-exclusive-cards"
+        className={
+          compact ? 'fbar-exclusive-cards fbar-exclusive-cards--compact' : 'fbar-exclusive-cards'
+        }
         aria-label={facet.label}
         value={current === undefined ? undefined : toItem(current)}
         onValueChange={handleValueChange}
       >
         {facet.options.map((o, i) => (
-          <ToggleGroup.Item
+          <Segmented.Item
             key={o.value}
             value={String(i)}
             className="fbar-exclusive-cards__opt"
@@ -714,24 +793,19 @@ export function ExclusiveFacetFilter({
           >
             <span className="fbar-exclusive-cards__text">
               <span className="fbar-exclusive-cards__head">
-                {o.tone && (
-                  <span
-                    className={`fbar-exclusive-cards__dot fbar-exclusive-cards__dot--${o.tone}`}
-                    aria-hidden="true"
-                  />
-                )}
+                {o.tone && <StatusMark tone={OPTION_TONE[o.tone]} bare />}
                 <span className="fbar-exclusive-cards__value">{o.count}</span>
               </span>{' '}
               <span className="fbar-exclusive-cards__label">{o.label}</span>
             </span>
-          </ToggleGroup.Item>
+          </Segmented.Item>
         ))}
-      </ToggleGroup>
+      </Segmented>
     )
   }
 
   return (
-    <ToggleGroup
+    <Segmented
       type="single"
       size="small"
       className="fbar-exclusive"
@@ -740,7 +814,7 @@ export function ExclusiveFacetFilter({
       onValueChange={handleValueChange}
     >
       {facet.options.map((o, i) => (
-        <ToggleGroup.Item
+        <Segmented.Item
           key={o.value}
           value={String(i)}
           className="fbar-exclusive__opt"
@@ -752,9 +826,9 @@ export function ExclusiveFacetFilter({
         >
           {o.label}
           {o.count !== undefined && <span className="fbar-exclusive__count">{o.count}</span>}
-        </ToggleGroup.Item>
+        </Segmented.Item>
       ))}
-    </ToggleGroup>
+    </Segmented>
   )
 }
 
@@ -768,8 +842,9 @@ export interface FacetToggleProps {
 
 export function FacetToggle({ label, pressed, onChange, icon, count }: FacetToggleProps) {
   return (
-    <button
-      type="button"
+    <ButtonInline
+      variant="custom"
+      color="custom"
       className={pressed ? 'fbar-toggle is-active' : 'fbar-toggle'}
       aria-pressed={pressed}
       onClick={() => onChange(!pressed)}
@@ -782,7 +857,7 @@ export function FacetToggle({ label, pressed, onChange, icon, count }: FacetTogg
           <span className="fbar-toggle__n">{count}</span>
         </>
       )}
-    </button>
+    </ButtonInline>
   )
 }
 
@@ -824,12 +899,13 @@ export function FilterTabs({ label, tabs, value, onChange }: FilterTabsProps) {
       {tabs.map((t, i) => {
         const active = i === current
         return (
-          <button
+          <ButtonInline
             key={t.value}
+            variant="custom"
+            color="custom"
             ref={(el) => {
               refs.current[i] = el
             }}
-            type="button"
             role="radio"
             aria-checked={active}
             tabIndex={active ? 0 : -1}
@@ -844,7 +920,7 @@ export function FilterTabs({ label, tabs, value, onChange }: FilterTabsProps) {
                 <span className="fbar-seg__n">{t.count}</span>
               </>
             )}
-          </button>
+          </ButtonInline>
         )
       })}
     </div>

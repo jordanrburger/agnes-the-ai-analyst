@@ -1,0 +1,14 @@
+{
+  "path": "/certified-queries",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Certified queries",
+    "chrome": "app",
+    "guard": "metric_governance",
+    "admin": false
+  },
+  "gate": {}
+}

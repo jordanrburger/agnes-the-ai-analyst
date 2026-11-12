@@ -41,22 +41,22 @@ def graph_client(seeded_app, duckdb_backend_pinned, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_ingest_404s_when_flag_off(seeded_app):
-    r = seeded_app["client"].post("/api/graph/ingest", json={}, headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 404
-
-
-def test_corrections_get_404s_when_flag_off(seeded_app):
-    r = seeded_app["client"].get("/api/graph/corrections", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 404
-
-
-def test_corrections_put_404s_when_flag_off(seeded_app):
-    r = seeded_app["client"].put(
-        "/api/graph/corrections/fact/f_x",
-        json={"verdict": "wrong", "reason": "x"},
-        headers=_auth(seeded_app["admin_token"]),
-    )
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    [
+        pytest.param("post", "/api/graph/ingest", {"json": {}}, id="ingest"),
+        pytest.param("get", "/api/graph/corrections", {}, id="corrections_get"),
+        pytest.param(
+            "put",
+            "/api/graph/corrections/fact/f_x",
+            {"json": {"verdict": "wrong", "reason": "x"}},
+            id="corrections_put",
+        ),
+        pytest.param("get", "/api/graph/ingest-runs", {}, id="ingest_runs"),
+    ],
+)
+def test_write_route_404s_when_flag_off(seeded_app, method, path, kwargs):
+    r = seeded_app["client"].request(method, path, headers=_auth(seeded_app["admin_token"]), **kwargs)
     assert r.status_code == 404
 
 
@@ -65,13 +65,28 @@ def test_corrections_put_404s_when_flag_off(seeded_app):
 # ---------------------------------------------------------------------------
 
 
-def test_ingest_requires_authentication(graph_client):
-    r = graph_client["client"].post("/api/graph/ingest", json={})
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    [
+        pytest.param("post", "/api/graph/ingest", {"json": {}}, id="ingest"),
+        pytest.param("get", "/api/graph/corrections", {}, id="corrections_get"),
+        pytest.param("get", "/api/graph/ingest-runs", {}, id="ingest_runs"),
+    ],
+)
+def test_write_route_anon_401(graph_client, method, path, kwargs):
+    r = graph_client["client"].request(method, path, **kwargs)
     assert r.status_code == 401
 
 
-def test_ingest_requires_admin_not_just_any_caller(graph_client):
-    r = graph_client["client"].post("/api/graph/ingest", json={}, headers=_auth(graph_client["analyst_token"]))
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    [
+        pytest.param("post", "/api/graph/ingest", {"json": {}}, id="ingest"),
+        pytest.param("get", "/api/graph/ingest-runs", {}, id="ingest_runs"),
+    ],
+)
+def test_write_route_requires_admin(graph_client, method, path, kwargs):
+    r = graph_client["client"].request(method, path, headers=_auth(graph_client["analyst_token"]), **kwargs)
     assert r.status_code == 403
 
 
@@ -85,11 +100,6 @@ def test_corrections_crud_requires_admin(graph_client):
     assert delete.status_code == 403
     get = graph_client["client"].get("/api/graph/corrections", headers=headers)
     assert get.status_code == 403
-
-
-def test_corrections_get_anon_401(graph_client):
-    r = graph_client["client"].get("/api/graph/corrections")
-    assert r.status_code == 401
 
 
 def test_scheduler_token_passes_the_admin_gate_on_ingest(graph_client, monkeypatch):
@@ -117,19 +127,23 @@ def test_scheduler_token_passes_the_admin_gate_on_corrections_export(graph_clien
 # ---------------------------------------------------------------------------
 
 
-def test_ingest_fails_clean_on_duckdb(graph_client):
-    r = graph_client["client"].post("/api/graph/ingest", json={}, headers=_auth(graph_client["admin_token"]))
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    [
+        pytest.param("post", "/api/graph/ingest", {"json": {}}, id="ingest"),
+        pytest.param(
+            "put",
+            "/api/graph/corrections/fact/f_x",
+            {"json": {"verdict": "wrong", "reason": "hallucinated"}},
+            id="corrections_put",
+        ),
+        pytest.param("get", "/api/graph/ingest-runs", {}, id="ingest_runs"),
+    ],
+)
+def test_write_route_fails_clean_on_duckdb(graph_client, method, path, kwargs):
+    r = graph_client["client"].request(method, path, headers=_auth(graph_client["admin_token"]), **kwargs)
     assert r.status_code == 501, r.text
     assert r.json()["error"] == "requires_postgres_backend"
-
-
-def test_corrections_put_fails_clean_on_duckdb(graph_client):
-    r = graph_client["client"].put(
-        "/api/graph/corrections/fact/f_x",
-        json={"verdict": "wrong", "reason": "hallucinated"},
-        headers=_auth(graph_client["admin_token"]),
-    )
-    assert r.status_code == 501, r.text
 
 
 # ---------------------------------------------------------------------------
@@ -137,144 +151,63 @@ def test_corrections_put_fails_clean_on_duckdb(graph_client):
 # ---------------------------------------------------------------------------
 
 
-def test_corrections_put_invalid_verdict_is_422(graph_client):
-    r = graph_client["client"].put(
-        "/api/graph/corrections/fact/f_x",
-        json={"verdict": "maybe", "reason": "x"},
-        headers=_auth(graph_client["admin_token"]),
-    )
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    [
+        pytest.param(
+            "put",
+            "/api/graph/corrections/fact/f_x",
+            {"json": {"verdict": "maybe", "reason": "x"}},
+            id="corrections_put_invalid_verdict",
+        ),
+        pytest.param(
+            "put",
+            "/api/graph/corrections/widget/f_x",
+            {"json": {"verdict": "wrong", "reason": "x"}},
+            id="corrections_put_invalid_subject_kind",
+        ),
+        pytest.param(
+            "put",
+            "/api/graph/corrections/fact/f_x",
+            {"json": {"verdict": "wrong", "reason": ""}},
+            id="corrections_put_empty_reason",
+        ),
+        pytest.param("get", "/api/graph/ingest-runs", {"params": {"limit": 0}}, id="ingest_runs_invalid_limit"),
+        pytest.param(
+            "post",
+            "/api/graph/ingest",
+            {"json": {"anonymization": {"declared": "not-a-bool"}}},
+            id="ingest_malformed_anonymization_declared",
+        ),
+        pytest.param(
+            "post",
+            "/api/graph/ingest",
+            {"json": {"anonymization": {"scopes": {"col_a": {"docs_anonymized": -1}}}}},
+            id="ingest_malformed_anonymization_scope_count",
+        ),
+        pytest.param(
+            "post",
+            "/api/graph/ingest",
+            {"json": {"llm_usage": {"input_tokens": -5}}},
+            id="ingest_malformed_llm_usage_negative_token_count",
+        ),
+        pytest.param(
+            "post",
+            "/api/graph/ingest",
+            {"json": {"llm_usage": {"wall_seconds": "not-a-number"}}},
+            id="ingest_malformed_llm_usage_wall_seconds_wrong_type",
+        ),
+        pytest.param(
+            "post",
+            "/api/graph/ingest",
+            {"json": {"llm_usage": {"models": "claude-sonnet-4"}}},
+            id="ingest_malformed_llm_usage_models_wrong_type",
+        ),
+    ],
+)
+def test_write_request_validation_is_422(graph_client, method, path, kwargs):
+    r = graph_client["client"].request(method, path, headers=_auth(graph_client["admin_token"]), **kwargs)
     assert r.status_code == 422
-
-
-def test_corrections_put_invalid_subject_kind_is_422(graph_client):
-    r = graph_client["client"].put(
-        "/api/graph/corrections/widget/f_x",
-        json={"verdict": "wrong", "reason": "x"},
-        headers=_auth(graph_client["admin_token"]),
-    )
-    assert r.status_code == 422
-
-
-def test_corrections_put_empty_reason_is_422(graph_client):
-    r = graph_client["client"].put(
-        "/api/graph/corrections/fact/f_x",
-        json={"verdict": "wrong", "reason": ""},
-        headers=_auth(graph_client["admin_token"]),
-    )
-    assert r.status_code == 422
-
-
-# ---------------------------------------------------------------------------
-# GET /api/graph/ingest-runs — persisted run reports (spec §7.2/§13.2), the
-# source card's data. Same DuckDB-side split as every other route on this
-# router: flag/auth/fail-clean here, real reads in
-# tests/db_pg/test_graph_ingest_runs_pg.py + the E2E extension in
-# tests/db_pg/test_graph_ingest_pg.py.
-# ---------------------------------------------------------------------------
-
-
-def test_ingest_runs_404s_when_flag_off(seeded_app):
-    r = seeded_app["client"].get("/api/graph/ingest-runs", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 404
-
-
-def test_ingest_runs_anon_401(graph_client):
-    r = graph_client["client"].get("/api/graph/ingest-runs")
-    assert r.status_code == 401
-
-
-def test_ingest_runs_requires_admin_not_just_any_caller(graph_client):
-    r = graph_client["client"].get("/api/graph/ingest-runs", headers=_auth(graph_client["analyst_token"]))
-    assert r.status_code == 403
-
-
-def test_ingest_runs_fails_clean_on_duckdb(graph_client):
-    r = graph_client["client"].get("/api/graph/ingest-runs", headers=_auth(graph_client["admin_token"]))
-    assert r.status_code == 501, r.text
-    assert r.json()["error"] == "requires_postgres_backend"
-
-
-def test_ingest_runs_invalid_limit_is_422(graph_client):
-    r = graph_client["client"].get(
-        "/api/graph/ingest-runs", params={"limit": 0}, headers=_auth(graph_client["admin_token"])
-    )
-    assert r.status_code == 422
-
-
-# ---------------------------------------------------------------------------
-# `anonymization` block on POST /api/graph/ingest (spec §9.2) — additive,
-# optional, validated BEFORE the PG-only repo call, so a malformed block
-# 422s cleanly even on the DuckDB backend.
-# ---------------------------------------------------------------------------
-
-
-def test_ingest_malformed_anonymization_declared_is_422(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/ingest",
-        json={"anonymization": {"declared": "not-a-bool"}},
-        headers=_auth(graph_client["admin_token"]),
-    )
-    assert r.status_code == 422
-
-
-def test_ingest_malformed_anonymization_scope_count_is_422(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/ingest",
-        json={"anonymization": {"scopes": {"col_a": {"docs_anonymized": -1}}}},
-        headers=_auth(graph_client["admin_token"]),
-    )
-    assert r.status_code == 422
-
-
-def test_ingest_omitted_anonymization_is_fine_pre_pg(graph_client):
-    """No `anonymization` key at all — the field is optional; the request
-    still validates and only fails past the gate at the PG-only repo call,
-    same as every other bare ingest request against the DuckDB backend."""
-    r = graph_client["client"].post("/api/graph/ingest", json={}, headers=_auth(graph_client["admin_token"]))
-    assert r.status_code == 501, r.text
-
-
-# ---------------------------------------------------------------------------
-# `llm_usage` block on POST /api/graph/ingest (cost-visibility) — additive,
-# optional, strictly typed (same posture as `anonymization` above), validated
-# BEFORE the PG-only repo call, so a malformed block 422s cleanly even on the
-# DuckDB backend.
-# ---------------------------------------------------------------------------
-
-
-def test_ingest_malformed_llm_usage_negative_token_count_is_422(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/ingest",
-        json={"llm_usage": {"input_tokens": -5}},
-        headers=_auth(graph_client["admin_token"]),
-    )
-    assert r.status_code == 422
-
-
-def test_ingest_malformed_llm_usage_wall_seconds_wrong_type_is_422(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/ingest",
-        json={"llm_usage": {"wall_seconds": "not-a-number"}},
-        headers=_auth(graph_client["admin_token"]),
-    )
-    assert r.status_code == 422
-
-
-def test_ingest_malformed_llm_usage_models_wrong_type_is_422(graph_client):
-    r = graph_client["client"].post(
-        "/api/graph/ingest",
-        json={"llm_usage": {"models": "claude-sonnet-4"}},  # must be a list, not a bare string
-        headers=_auth(graph_client["admin_token"]),
-    )
-    assert r.status_code == 422
-
-
-def test_ingest_omitted_llm_usage_is_fine_pre_pg(graph_client):
-    """No `llm_usage` key at all — the field is optional; the request still
-    validates and only fails past the gate at the PG-only repo call, same as
-    every other bare ingest request against the DuckDB backend."""
-    r = graph_client["client"].post("/api/graph/ingest", json={}, headers=_auth(graph_client["admin_token"]))
-    assert r.status_code == 501, r.text
 
 
 def test_ingest_well_formed_llm_usage_is_fine_pre_pg(graph_client):

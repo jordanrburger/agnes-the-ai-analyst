@@ -1,0 +1,142 @@
+{
+  "p00-front": {
+    "base_version": 7,
+    "html_sha256": "8a71f967234a4cdd6c4cf88073dea7160eddc945f492eb6d335980e8ffbd7303",
+    "md_sha256": "fc9e7a9f03d45ece85a604bc3887b3ec91cbb1f4eac0c310517553628fa6fd87",
+    "meta_sha256": "4ded764b417e7351ec83929fd2f3092c1a59afaa0ecf62772e41e964fc4da1e6",
+    "published_at": "2026-10-12T11:01:25Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/bWASUKrSLH1jDo-mpfUpT78M",
+    "version": 8
+  },
+  "p01-ask-agnes": {
+    "base_version": 7,
+    "html_sha256": "486dc8f718840970c05f393247cca18ca5042184d432352c8955a416527dacba",
+    "md_sha256": "13a040cd650ee175cee3587f78c2ead2e8fe292d094c8da8dc3934fd853c91e1",
+    "meta_sha256": "8f78d82a31b66097e944e6b3afb6afab9cf09d8ae0aacda00ede2aee32a224fa",
+    "published_at": "2026-10-12T11:01:29Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/IzXx9fF9z1XIInDjU67bP0lW",
+    "version": 8
+  },
+  "p02-trusted-data": {
+    "base_version": 7,
+    "html_sha256": "f74451b2e55fcd46ed8b916a451d38c1a6abad804018e630fbb5c2bc2769d737",
+    "md_sha256": "9cbe7e60f41694d3b15374db46f08545a4a1f7b60dc07d420d9ea3bc3c2aba01",
+    "meta_sha256": "7a0c16ee6c5208aaaeeeec3fad88f03d0231bd7861b92d853471bcefb32a2062",
+    "published_at": "2026-10-12T11:01:33Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/nqFJpzTrx1sKTFmd3E0rMpo6",
+    "version": 8
+  },
+  "p03-trusted-numbers": {
+    "base_version": 7,
+    "html_sha256": "b1b6f753d99a752d9a540e80b0576cfd6559bf258ccdd220910f7c0bf9063dbf",
+    "md_sha256": "a620f085e1b913a86b8d84d3e8f698559336ba2a3bae6de4223539faa8fab10b",
+    "meta_sha256": "28b0bc24f50b9bdd9618fa3f6b135d89221c9824347a0f74eb9950ed42c1935d",
+    "published_at": "2026-10-12T11:01:37Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/Ei4N-cWnWT3BoHgKWH_28bLZ",
+    "version": 8
+  },
+  "p04-company-knowledge": {
+    "base_version": 7,
+    "html_sha256": "dca4aac978589c7775c01fd26878ade307539f8c3140cf79f5c140e4468f1159",
+    "md_sha256": "8a1bf5456b0cf6fb387377034afadb3cdce571e6fc2dae17f3d375ebfcd0a7a3",
+    "meta_sha256": "9b10990c2ff474421c7a01e94f81fc8b1ab18fe3eb3fa9df76e9a8332c2f7523",
+    "published_at": "2026-10-12T11:01:42Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/xOWjHTe0o4xO4EWzQ0hUBQQ1",
+    "version": 8
+  },
+  "p05-agents": {
+    "base_version": 7,
+    "html_sha256": "d7579b7a8323bf658f8a8237094d172213aa28f8a04e89ec08d2c0dfbb61f800",
+    "md_sha256": "4b61cd4cc083c439896f1de4a239e0ef7ce4784a0d14b8b3b287c8800036a505",
+    "meta_sha256": "cf1944783d2db7abd3ced23175c52c41f3a580a1d437ba8d62cb8105900e1ade",
+    "published_at": "2026-10-12T11:01:46Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/zO7qdxjP3EwfD3P2ayfqng6c",
+    "version": 8
+  },
+  "p06-artifacts": {
+    "base_version": 7,
+    "html_sha256": "946ce3e3b5b17ba9f965daacd5b0c1f01aa73d90d863146cb0320248163a3999",
+    "md_sha256": "6f3be8efc3d8e709db97f35603a52700f42a44628d671dfba1e4889e501c25cc",
+    "meta_sha256": "cb5f76cd460a003a9ac25b561e17f511355a0c80b46ace6e19be059a7445fcfd",
+    "published_at": "2026-10-12T11:01:50Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/rk_8KNBoc-EQQUahoJXkTzKG",
+    "version": 8
+  },
+  "p07-data-apps": {
+    "base_version": 7,
+    "html_sha256": "189dd71d7c9335a35a8c53e23ee792094ab022465f679da1d7d4f740035613b2",
+    "md_sha256": "6e9ba8f67b445410f6f4878bbac6e86404fd43f8773f25eb333b1bcdadaea5c6",
+    "meta_sha256": "ac89182305c3dcec244a4242f52a67a367d1a616fefb8cc6357cd3a00b99ba1b",
+    "published_at": "2026-10-12T11:01:54Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/4uIVA5B_ZsaRw7yRY7Rdem6r",
+    "version": 8
+  },
+  "p08-skills-and-plugins": {
+    "base_version": 7,
+    "html_sha256": "ddff7465a91645e4049f42523df533741c8edcf2d51343ddc08244bf1ba1eb13",
+    "md_sha256": "365bfc6d0f0cbd177e2d33e67ad821d5d74cc28a9e8c0d4589b228408f602126",
+    "meta_sha256": "f3ac4db7fab93ba5b0cf3c24e192a30eb25a8c6355f537c7dd74f7f18e951121",
+    "published_at": "2026-10-12T11:01:58Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/Z7EI659CzSy5JSyBQyH3Icud",
+    "version": 8
+  },
+  "p09-your-tools": {
+    "base_version": 7,
+    "html_sha256": "83193535fc730127f63114f7fcabf9e5fdaea0b8b260844bbdbd9ca587d7c30a",
+    "md_sha256": "499e643e6025bf26fe70f737f7a227ef2911c619ec40f88d6bf78d551e031262",
+    "meta_sha256": "ce9aac74a5bb7943f01005b239a33ec343bb0a7091b29df4bfcdaec4b2328d23",
+    "published_at": "2026-10-12T11:02:02Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/WeOADVCr4Pztp4Q4MHVrGAvN",
+    "version": 8
+  },
+  "p10-governance": {
+    "base_version": 7,
+    "html_sha256": "b41d619b13deba7d7686b48e53350a157e59b111d22ed8168b3d84dbcbc9ef93",
+    "md_sha256": "8e86d8759697791267e30aef76ff084e0e1452971731dee45f3db7a99cbe4ec5",
+    "meta_sha256": "adf45fffe5187cb6fc062e98e1e9ae86dcbfb372982632c03a029bf41f50203e",
+    "published_at": "2026-10-12T11:02:06Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/6fbl4lFD9WJD3nBMcNUP9DX1",
+    "version": 8
+  },
+  "p11-agent-wallet": {
+    "base_version": 7,
+    "html_sha256": "4557bff1614719d8685f926598b2fa059675681366257dc0cccd389cc4e44296",
+    "md_sha256": "f3ea977cce0b1525682855ac0cb1d6201699344ac27d3fecb56de487257c0194",
+    "meta_sha256": "25fb44172a3d04e65f3846b7963612cfd213ec1573679be7a6bfbfc344f60fa0",
+    "published_at": "2026-10-12T11:02:10Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/RCwPXqt8CyrV6C5Bcw_rhZNp",
+    "version": 8
+  },
+  "t-technical-deep-dive": {
+    "base_version": 6,
+    "html_sha256": "db28c0fd09361423fc6405cc97bb14f68b3a159ab60ee6478698c822b8d9db99",
+    "md_sha256": "789eb5a3717973f123c38962de3619f93ced4884d64cbeebde7fdc3932690fbc",
+    "meta_sha256": "3d3f7356d5b3e664419776359dc3221ea0ba863e12212373ade3836c15b6b869",
+    "published_at": "2026-10-12T11:02:13Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/rngokzipDZAJFMCis1RsFoYf",
+    "version": 7
+  },
+  "whats-new": {
+    "base_version": 2,
+    "html_sha256": "321026938125217985317df22ba94a7feb8aaf6fd228e645ca1f9b9e0b3341f2",
+    "md_sha256": "227cb4ce0e09b5cb298864a6a23d7f71d92d8d3b475620ec0915a088f7490a5a",
+    "meta_sha256": "a7fc64e2b0cc67fae4ec0bc617a6d105126b912cf7c03ea17714e82a748ff03b",
+    "published_at": "2026-10-12T11:02:18Z",
+    "state": "live",
+    "url": "https://artifacts.agnes.keboola.dev/p/onkt4BatYWUK9vGFbghWBlZ4",
+    "version": 3
+  }
+}

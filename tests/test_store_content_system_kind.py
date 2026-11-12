@@ -33,8 +33,11 @@ def _put(client, headers, entity_id, payload):  # noqa: F811
 def test_a_style_publishes_and_gets_a_new_version(client):  # noqa: F811
     _, headers = _login(client)
     entity_id = _create(client, headers, _style_payload())
+    before = client.get(f"/api/store/entities/{entity_id}", headers=headers).json()["version"]
     resp = _put(client, headers, entity_id, _style_payload() | {"purpose": "Write so a busy reader understands."})
     assert resp.status_code == 200, resp.text
+    assert resp.json()["id"] == entity_id
+    assert resp.json()["version"] != before
 
 
 def test_a_structure_cannot_become_a_style_through_the_payload_endpoint(client):  # noqa: F811

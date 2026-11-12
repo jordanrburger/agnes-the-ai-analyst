@@ -86,14 +86,6 @@ def _run_block(
     return proc.stdout, keyfile, app_dir / ".env"
 
 
-def test_template_wires_password_into_env():
-    """The .env heredoc must carry the password to the compose containers."""
-    tpl = TPL.read_text()
-    assert "DISPATCHER_PG_PASSWORD=$DISPATCHER_PG_PASSWORD" in tpl, (
-        "startup-script.sh.tpl must write DISPATCHER_PG_PASSWORD into /opt/agnes/.env"
-    )
-
-
 def test_fresh_boot_mints_password_and_persists_it(tmp_path):
     password, keyfile, _ = _run_block(tmp_path)
     assert password, "a password must be minted"

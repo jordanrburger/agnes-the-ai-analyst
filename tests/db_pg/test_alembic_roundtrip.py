@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg.snapshot import snapshot_schema
+from tests.db_pg.snapshot import _table_snapshot, snapshot_schema
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -79,43 +79,90 @@ def test_full_chain_roundtrip(pg_engine):
     )
 
 
-@pytest.mark.parametrize("revision_id", [r.revision for r in _list_revisions()])
-def test_pairwise_roundtrip(pg_engine, revision_id):
-    """For every revision N: upgrade to N, snapshot, upgrade to N+1,
-    downgrade to N, snapshot — should match.
-
-    Catches "single-step" downgrade failures that the full-chain test
-    might miss when later upgrades happen to mask earlier botches.
-
-    Skipped for the head revision (no N+1).
-    """
-    from alembic import command
+def _roundtrip_pairs() -> dict[str, str]:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
-    cfg_for_listing = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg_for_listing.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    script = ScriptDirectory.from_config(cfg_for_listing)
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    script = ScriptDirectory.from_config(cfg)
 
-    next_rev = None
-    for r in script.walk_revisions():
-        if r.down_revision == revision_id:
-            next_rev = r.revision
+    pairs: dict[str, str] = {}
+    for revision_id in [r.revision for r in _list_revisions()]:
+        for r in script.walk_revisions():
+            if r.down_revision == revision_id:
+                pairs[revision_id] = r.revision
+                break
+    return pairs
+
+
+@pytest.mark.timeout(600)
+def test_pairwise_roundtrip(pg_engine):
+    from alembic import command
+
+    pairs = _roundtrip_pairs()
+    assert pairs, "no revision pairs found; the walk would check nothing"
+    cfg = _alembic_config(str(pg_engine.url))
+
+    covered: list[tuple[str, str]] = []
+    failures: list[str] = []
+    aborted_at: str | None = None
+
+    for revision_id in [r.revision for r in _list_revisions()]:
+        try:
+            command.upgrade(cfg, revision_id)
+        except Exception as exc:
+            failures.append(f"{revision_id}: upgrade failed: {exc!r}")
+            aborted_at = revision_id
             break
 
-    if next_rev is None:
-        pytest.skip(f"{revision_id} is head; no N+1 to pair with")
+        next_rev = pairs.get(revision_id)
+        if next_rev is None:
+            continue
+        covered.append((revision_id, next_rev))
+        pair = f"{next_rev} -> {revision_id}"
+        try:
+            snap_at_n = snapshot_schema(pg_engine)
+            command.upgrade(cfg, next_rev)
+            command.downgrade(cfg, revision_id)
+            snap_after = snapshot_schema(pg_engine)
+        except Exception as exc:
+            failures.append(f"downgrade {pair}: raised {exc!r}")
+            try:
+                command.upgrade(cfg, revision_id)
+            except Exception:
+                aborted_at = revision_id
+                break
+            continue
+        if snap_at_n != snap_after:
+            failures.append(
+                f"downgrade {pair} did not restore the schema; diff between "
+                f"snapshots indicates a botched downgrade body"
+            )
 
-    cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, revision_id)
-    snap_at_n = snapshot_schema(pg_engine)
-    command.upgrade(cfg, next_rev)
-    command.downgrade(cfg, revision_id)
-    snap_after = snapshot_schema(pg_engine)
-    assert snap_at_n == snap_after, (
-        f"downgrade {next_rev} → {revision_id} did not restore the schema; "
-        f"diff between snapshots indicates a botched downgrade body"
+    if aborted_at is not None:
+        failures.append(
+            f"walk aborted at {aborted_at}; later pairs were not checked"
+        )
+    assert not failures, "pairwise round-trip failures:\n" + "\n".join(
+        f"  - {f}" for f in failures
     )
+    assert sorted(covered) == sorted(pairs.items()), (
+        "the linear walk did not cover exactly the pairs the pairing rule defines"
+    )
+
+
+def test_bulk_snapshot_equals_per_table_snapshot_at_head(pg_engine):
+    from alembic import command
+
+    command.upgrade(_alembic_config(str(pg_engine.url)), "head")
+
+    inspector = sa.inspect(pg_engine)
+    tables = sorted(t for t in inspector.get_table_names(schema="public") if t != "alembic_version")
+    assert tables
+    reference = {t: _table_snapshot(inspector, t) for t in tables}
+
+    assert snapshot_schema(pg_engine) == reference
 
 
 def test_no_model_migration_drift(pg_engine):
@@ -140,7 +187,7 @@ def test_no_model_migration_drift(pg_engine):
     command.upgrade(cfg, "head")
 
     try:
-        from src.db_pg import Base
+        from src.db_pg import Base, compare_column_type
     except ImportError:
         pytest.skip("src.db_pg not present yet; drift test waits for Phase D")
         return
@@ -149,7 +196,7 @@ def test_no_model_migration_drift(pg_engine):
         mc = MigrationContext.configure(
             conn,
             opts={
-                "compare_type": True,
+                "compare_type": compare_column_type,
                 "compare_server_default": True,
                 "include_schemas": False,
             },
@@ -176,3 +223,70 @@ def _is_alembic_table_diff(diff_entry) -> bool:
             name = getattr(tbl, "name", None) or (tbl if isinstance(tbl, str) else "")
             return name == "alembic_version"
     return False
+
+
+def _section_migration():
+    import importlib.util
+
+    path = REPO_ROOT / "migrations" / "versions" / "0481_artifact_search_sections.py"
+    spec = importlib.util.spec_from_file_location("_section_migration_0470", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _rebuild_section_table(engine, module) -> None:
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    with engine.begin() as conn:
+        conn.execute(sa.text("DROP TABLE artifact_search_sections"))
+        with Operations.context(MigrationContext.configure(conn)):
+            module.upgrade()
+
+
+def _embedding_type(engine) -> str | None:
+    from src.repositories.artifact_search_sections_pg import _EMBEDDING_TYPE
+
+    with engine.connect() as conn:
+        return conn.execute(sa.text(_EMBEDDING_TYPE)).scalar()
+
+
+def _skip_without_pgvector(engine) -> None:
+    with engine.connect() as conn:
+        available = conn.execute(sa.text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).first()
+    if available is None:
+        pytest.skip("pgvector is not installed on the test Postgres server, so the vector branch cannot run")
+
+
+def test_section_embedding_without_pgvector_is_real_array_and_converts_once_it_arrives(pg_engine_at_head, monkeypatch):
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+
+    from src.db_pg import Base, compare_column_type
+    from src.repositories.artifact_search_sections_pg import ArtifactSearchSectionsPgRepository
+
+    module = _section_migration()
+    monkeypatch.setattr(module, "_vector_available", lambda bind: False)
+    _rebuild_section_table(pg_engine_at_head, module)
+
+    assert _embedding_type(pg_engine_at_head) == "real[]"
+    with pg_engine_at_head.connect() as conn:
+        context = MigrationContext.configure(conn, opts={"compare_type": compare_column_type})
+        diff = compare_metadata(context, Base.metadata)
+    assert [d for d in diff if "artifact_search_sections" in str(d)] == []
+    repo = ArtifactSearchSectionsPgRepository(pg_engine_at_head)
+    assert repo.vector_enabled() is False
+
+    _skip_without_pgvector(pg_engine_at_head)
+    assert repo.enable_vector() is True
+    assert str(_embedding_type(pg_engine_at_head)).startswith("vector")
+    assert repo.vector_enabled() is True
+    with pg_engine_at_head.connect() as conn:
+        assert conn.execute(sa.text("SELECT CAST('[1,2,3]' AS vector)::text")).scalar() == "[1,2,3]"
+
+
+def test_section_embedding_is_vector_when_pgvector_is_installable(pg_engine_at_head):
+    _skip_without_pgvector(pg_engine_at_head)
+    _rebuild_section_table(pg_engine_at_head, _section_migration())
+    assert str(_embedding_type(pg_engine_at_head)).startswith("vector")

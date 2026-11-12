@@ -6,7 +6,7 @@
       "id": "aaaaaaaa-0000-0000-0000-000000000001",
       "attributes": {
         "name": "orders_model",
-        "sqlDialect": "SNOWFLAKE",
+        "sql_dialect": "Snowflake",
         "description": "Core order metrics and dimensions."
       }
     },
@@ -15,7 +15,7 @@
       "id": "bbbbbbbb-0000-0000-0000-000000000002",
       "attributes": {
         "name": "customers_model",
-        "sqlDialect": "SNOWFLAKE"
+        "sql_dialect": "Snowflake"
       }
     }
   ],

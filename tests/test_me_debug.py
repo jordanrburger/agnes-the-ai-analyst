@@ -168,16 +168,8 @@ class TestRefetchDryRun:
         )
         assert resp.status_code == 200, resp.text
         data = resp.json()
-        # On the keyless-DWD branch, fetch_user_groups returns [] on missing
-        # subject (legacy fail-soft as empty list); on the prefix-mapping
-        # branch it returns None. Tolerate either — endpoint reports
-        # soft_failed=True when None, False+empty list when [].
-        if data["soft_failed"]:
-            assert data["fetched"] == []
-        else:
-            # Real path returned [] — also a valid shape; assert no writes
-            # happened by virtue of applied=False + DB snapshot below.
-            assert data["fetched"] == []
+        assert data["soft_failed"] is True
+        assert data["fetched"] == []
         assert data["applied"] is False
 
     def test_403_without_csrf_token(self, fresh_db, monkeypatch):
@@ -212,3 +204,24 @@ class TestRefetchDryRun:
             headers=_CSRF_HEADERS,
         )
         assert resp.status_code == 403
+
+
+def test_profile_omits_cookie_diagnostics_when_bearer_authenticates(fresh_db):
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    try:
+        alice_id, alice_token = _make_user_and_session(conn, "alice@example.com")
+        _bob_id, bob_token = _make_user_and_session(conn, "bob@example.com")
+    finally:
+        conn.close()
+
+    client = _client()
+    client.cookies.set("access_token", bob_token)
+    resp = client.get("/api/me/profile", headers={"Authorization": f"Bearer {alice_token}"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["account"]["id"] == alice_id
+    assert body["session_claims"] is None
+    assert body["token_fingerprint"] is None

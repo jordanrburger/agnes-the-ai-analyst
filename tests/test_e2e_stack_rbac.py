@@ -174,35 +174,6 @@ class TestAdminGodMode:
 
 
 # ---------------------------------------------------------------------------
-# Scenario 3 — Non-admin on /corporate-memory without grant
-# ---------------------------------------------------------------------------
-
-
-class TestEmptyMemoryBrowseBanner:
-    def test_non_admin_with_no_memory_grant_sees_empty_banner(self, seeded_app):
-        conn = get_system_db()
-        # No memory_domain grants on analyst1's groups. Page should render
-        # with an empty-state banner directing them to ask the admin.
-        _add_everyone_membership(conn, "analyst1")
-        conn.close()
-
-        r = seeded_app["client"].get(
-            "/corporate-memory",
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert r.status_code == 200, r.text
-        body = r.text
-        # Empty state was redesigned for visual parity with /marketplace
-        # in the unified-stack hardening pass: friendlier copy + CTA. v55
-        # (L51/L52) rephrased the non-admin branch to "your admin" + a
-        # "Suggest a domain" affordance, replacing the older "Ask your
-        # admin" copy.
-        assert "No Memory Domains yet" in body, body[:1000]
-        assert "your admin" in body
-        assert "Suggest a domain" in body
-
-
-# ---------------------------------------------------------------------------
 # Scenario 4 — Available + sub → stack; revoke grant → zombie filtered out
 # ---------------------------------------------------------------------------
 

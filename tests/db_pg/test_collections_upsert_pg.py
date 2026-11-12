@@ -19,27 +19,18 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORPUS_ID = "col_test"
 
 
-def _setup_pg(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    with pg_engine.begin() as conn:
+def _setup_pg(pg_engine_at_head, monkeypatch):
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, :by)"),
             {"id": CORPUS_ID, "slug": "test", "name": "Test", "by": "u"},
         )
 
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -51,8 +42,8 @@ def _setup_pg(pg_engine, monkeypatch):
 
 
 @pytest.fixture
-def pg_repos(pg_engine, monkeypatch):
-    return _setup_pg(pg_engine, monkeypatch)
+def pg_repos(pg_engine_at_head, monkeypatch):
+    return _setup_pg(pg_engine_at_head, monkeypatch)
 
 
 def test_new_file_with_stable_id_creates_row_and_mapping(pg_repos):
@@ -319,13 +310,13 @@ def test_resync_same_stable_id_content_changed_resets_and_purges(pg_repos):
 
 
 @pytest.fixture
-def pg_repos_facts(pg_engine, monkeypatch, tmp_path):
+def pg_repos_facts(pg_engine_at_head, monkeypatch, tmp_path):
     """``pg_repos`` with the (default-off) facts flag enabled, so the claim
     purge + orphan sweep hooks in ``_purge_children_and_content`` actually
     run."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    return _setup_pg(pg_engine, monkeypatch)
+    return _setup_pg(pg_engine_at_head, monkeypatch)
 
 
 def _seed_claim_on(repo, *, file_id: str, natural_key: str, sha: str, quote: str) -> str:
@@ -355,7 +346,7 @@ def _node_exists(engine, fact_id: str) -> bool:
         return conn.execute(sa.text("SELECT 1 FROM nodes WHERE id = :i"), {"i": fact_id}).first() is not None
 
 
-def test_content_changed_replace_purges_that_documents_claims(pg_repos_facts, pg_engine):
+def test_content_changed_replace_purges_that_documents_claims(pg_repos_facts, pg_engine_at_head):
     """Spec §6 "content changed": the row keeps its id, but a claim quotes a
     verbatim span of the OLD bytes — bytes that no longer exist once the sha
     moves (the old blob is refcount-deleted). Nothing in the read path
@@ -373,7 +364,7 @@ def test_content_changed_replace_purges_that_documents_claims(pg_repos_facts, pg
     from src.repositories.graph_pg import GraphPgRepository
 
     sources_repo = pg_repos_facts.corpus_file_sources_repo()
-    repo = GraphPgRepository(pg_engine)
+    repo = GraphPgRepository(pg_engine_at_head)
 
     def _upsert(sha: str) -> tuple[str, int]:
         fid, _, claims_purged = _upsert_corpus_file(
@@ -416,19 +407,19 @@ def test_content_changed_replace_purges_that_documents_claims(pg_repos_facts, pg
         repo, file_id=other_file, natural_key="engagement:kept", sha="other-sha", quote="Still true."
     )
 
-    assert _claim_count(pg_engine, file_id) == 1
+    assert _claim_count(pg_engine_at_head, file_id) == 1
 
     file_id2, second_purged = _upsert("v2-sha")
     assert file_id2 == file_id, "the row id is still preserved — that is the point of §6"
     assert second_purged == 1, "the upload response's purge signal must count the claim just dropped"
 
-    assert _claim_count(pg_engine, file_id) == 0, "claims quoting replaced bytes must not survive the replace"
-    assert not _node_exists(pg_engine, doomed), "a subject left with zero claims must be swept"
-    assert _claim_count(pg_engine, other_file) == 1
-    assert _node_exists(pg_engine, survivor)
+    assert _claim_count(pg_engine_at_head, file_id) == 0, "claims quoting replaced bytes must not survive the replace"
+    assert not _node_exists(pg_engine_at_head, doomed), "a subject left with zero claims must be swept"
+    assert _claim_count(pg_engine_at_head, other_file) == 1
+    assert _node_exists(pg_engine_at_head, survivor)
 
 
-def test_unchanged_content_resync_keeps_claims(pg_repos_facts, pg_engine):
+def test_unchanged_content_resync_keeps_claims(pg_repos_facts, pg_engine_at_head):
     """The other half of the same rule, and lifecycle row C3: an unchanged
     re-sync (or a pure rename) must NOT touch claims — that is exactly the
     destruction §6 preserved the row id to prevent. Guards the purge above
@@ -437,7 +428,7 @@ def test_unchanged_content_resync_keeps_claims(pg_repos_facts, pg_engine):
     from src.repositories.graph_pg import GraphPgRepository
 
     sources_repo = pg_repos_facts.corpus_file_sources_repo()
-    repo = GraphPgRepository(pg_engine)
+    repo = GraphPgRepository(pg_engine_at_head)
 
     def _upsert(filename: str, path: str) -> tuple[str, int]:
         fid, _, claims_purged = _upsert_corpus_file(
@@ -461,8 +452,8 @@ def test_unchanged_content_resync_keeps_claims(pg_repos_facts, pg_engine):
     renamed_id, renamed_purged = _upsert("renamed.md", "docs/renamed.md")
     assert renamed_id == file_id
     assert renamed_purged == 0, "a rename purges nothing — the purge signal must not false-positive"
-    assert _claim_count(pg_engine, file_id) == 1, "a rename must not destroy claims"
-    assert _node_exists(pg_engine, fact_id)
+    assert _claim_count(pg_engine_at_head, file_id) == 1, "a rename must not destroy claims"
+    assert _node_exists(pg_engine_at_head, fact_id)
 
 
 def test_manual_path_reupload_of_crawler_anchored_file_preserves_id(pg_repos):
@@ -554,14 +545,14 @@ def test_unreferenced_old_blob_is_cleaned_up_after_content_change(pg_repos, tmp_
     del file_id
 
 
-def test_upload_files_endpoint_with_source_stable_id_end_to_end(pg_engine, monkeypatch, tmp_path):
+def test_upload_files_endpoint_with_source_stable_id_end_to_end(pg_engine_at_head, monkeypatch, tmp_path):
     """HTTP round trip proving the form-field wiring itself, on the real PG
     backend."""
     import io
 
     from ._parity_sweep_util import build_seeded_client
 
-    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
     auth = {"Authorization": f"Bearer {admin_token}"}
 
     cr = client.post("/api/collections", json={"name": "PG Upsert E2E"}, headers=auth)
@@ -582,17 +573,17 @@ def test_upload_files_endpoint_with_source_stable_id_end_to_end(pg_engine, monke
     assert factory.corpus_file_sources_repo().resolve(corpus_id, "graph:e2e-1") == file_id
 
 
-def _e2e_client(pg_engine, monkeypatch, tmp_path):
+def _e2e_client(pg_engine_at_head, monkeypatch, tmp_path):
     from ._parity_sweep_util import build_seeded_client
 
-    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
     auth = {"Authorization": f"Bearer {admin_token}"}
     cr = client.post("/api/collections", json={"name": "PG Preflight"}, headers=auth)
     assert cr.status_code == 201, cr.text
     return client, auth, cr.json()["id"]
 
 
-def test_cross_anchor_collision_in_one_batch_rejected(pg_engine, monkeypatch, tmp_path):
+def test_cross_anchor_collision_in_one_batch_rejected(pg_engine_at_head, monkeypatch, tmp_path):
     """The per-key guards compare `paths` against itself and
     `source_stable_ids` against itself, but the match is stable_id FIRST then
     path — so a batch where file 1's stable id and file 2's path resolve to
@@ -602,7 +593,7 @@ def test_cross_anchor_collision_in_one_batch_rejected(pg_engine, monkeypatch, tm
     the batch (Devin Review on #1655)."""
     import io
 
-    client, auth, corpus_id = _e2e_client(pg_engine, monkeypatch, tmp_path)
+    client, auth, corpus_id = _e2e_client(pg_engine_at_head, monkeypatch, tmp_path)
 
     first = client.post(
         f"/api/collections/{corpus_id}/files",
@@ -635,7 +626,7 @@ def test_cross_anchor_collision_in_one_batch_rejected(pg_engine, monkeypatch, tm
     assert rows[0]["size_bytes"] == len(b"original")
 
 
-def test_stable_id_match_onto_a_path_owned_by_another_row_is_refused(pg_engine, monkeypatch, tmp_path):
+def test_stable_id_match_onto_a_path_owned_by_another_row_is_refused(pg_engine_at_head, monkeypatch, tmp_path):
     """A stable-id match resolves row R while the upload's `path` is already
     held by a DIFFERENT row: `update_in_place` issues an unconditional UPDATE
     and violates the `(corpus_id, path)` unique index — an unhandled
@@ -644,7 +635,7 @@ def test_stable_id_match_onto_a_path_owned_by_another_row_is_refused(pg_engine, 
     (Devin Review on #1655)."""
     import io
 
-    client, auth, corpus_id = _e2e_client(pg_engine, monkeypatch, tmp_path)
+    client, auth, corpus_id = _e2e_client(pg_engine_at_head, monkeypatch, tmp_path)
 
     anchored = client.post(
         f"/api/collections/{corpus_id}/files",
@@ -682,12 +673,12 @@ def test_stable_id_match_onto_a_path_owned_by_another_row_is_refused(pg_engine, 
     assert by_path["docs/b.md"]["size_bytes"] == len(b"occupier")
 
 
-def test_preflight_allows_a_stable_id_move_onto_a_free_path(pg_engine, monkeypatch, tmp_path):
+def test_preflight_allows_a_stable_id_move_onto_a_free_path(pg_engine_at_head, monkeypatch, tmp_path):
     """Negative control: the ordinary crawler move — same stable id, new path
     nobody holds — must still succeed and keep the row id."""
     import io
 
-    client, auth, corpus_id = _e2e_client(pg_engine, monkeypatch, tmp_path)
+    client, auth, corpus_id = _e2e_client(pg_engine_at_head, monkeypatch, tmp_path)
 
     first = client.post(
         f"/api/collections/{corpus_id}/files",
@@ -709,7 +700,7 @@ def test_preflight_allows_a_stable_id_move_onto_a_free_path(pg_engine, monkeypat
     assert moved.json()[0]["path"] == "docs/moved/a.md"
 
 
-def test_content_changed_reupload_on_api_plane_uses_one_ordered_job(pg_engine, monkeypatch, tmp_path):
+def test_content_changed_reupload_on_api_plane_uses_one_ordered_job(pg_engine_at_head, monkeypatch, tmp_path):
     """A content-changed re-upload keeps the row id, and the derived
     `table_id` is derived from that id — so on a process WITHOUT the worker
     role, enqueueing a bare derived purge while scheduling `ingest_file`
@@ -723,7 +714,7 @@ def test_content_changed_reupload_on_api_plane_uses_one_ordered_job(pg_engine, m
 
     import sqlalchemy as _sa
 
-    client, auth, corpus_id = _e2e_client(pg_engine, monkeypatch, tmp_path)
+    client, auth, corpus_id = _e2e_client(pg_engine_at_head, monkeypatch, tmp_path)
 
     first = client.post(
         f"/api/collections/{corpus_id}/files",
@@ -740,7 +731,7 @@ def test_content_changed_reupload_on_api_plane_uses_one_ordered_job(pg_engine, m
     real_role_enabled = roles.role_enabled
     monkeypatch.setattr(roles, "role_enabled", lambda r: False if r is roles.Role.WORKER else real_role_enabled(r))
 
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(_sa.text("DELETE FROM jobs WHERE kind = 'collections-purge'"))
 
     second = client.post(
@@ -754,7 +745,7 @@ def test_content_changed_reupload_on_api_plane_uses_one_ordered_job(pg_engine, m
 
     import json
 
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         jobs = (
             conn.execute(_sa.text("SELECT payload_json FROM jobs WHERE kind = 'collections-purge' ORDER BY created_at"))
             .scalars()
@@ -775,7 +766,7 @@ def test_content_changed_reupload_on_api_plane_uses_one_ordered_job(pg_engine, m
     assert row["processing_status"] == "pending", "ingest must be left to the worker plane's ordered job"
 
 
-def test_upload_response_signals_a_content_change_purge(pg_engine, monkeypatch, tmp_path):
+def test_upload_response_signals_a_content_change_purge(pg_engine_at_head, monkeypatch, tmp_path):
     """Coupled bug (spec §8, live-verified): the producer's ingest idempotence
     has no signal that an upload purged a file's claims, so it reports
     "already shipped" and the claims stay missing until a forced run. The
@@ -784,7 +775,7 @@ def test_upload_response_signals_a_content_change_purge(pg_engine, monkeypatch, 
     import io
 
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    client, auth, corpus_id = _e2e_client(pg_engine, monkeypatch, tmp_path)
+    client, auth, corpus_id = _e2e_client(pg_engine_at_head, monkeypatch, tmp_path)
 
     first = client.post(
         f"/api/collections/{corpus_id}/files",
@@ -798,7 +789,7 @@ def test_upload_response_signals_a_content_change_purge(pg_engine, monkeypatch, 
 
     from src.repositories.graph_pg import GraphPgRepository
 
-    repo = GraphPgRepository(pg_engine)
+    repo = GraphPgRepository(pg_engine_at_head)
     fact_id = repo.create_node(type="engagement")
     repo.add_alias(fact_id=fact_id, type="engagement", natural_key="engagement:purge-e2e")
     repo.add_claim(

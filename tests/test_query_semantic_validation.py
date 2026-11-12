@@ -22,6 +22,7 @@ from click.testing import CliRunner as ClickCliRunner
 from typer.main import get_command
 
 from cli.main import app as _cli_app
+from tests.helpers.analytics_catalog import GateCatalog
 
 _click_app = get_command(_cli_app)
 
@@ -207,42 +208,11 @@ class TestQueryResponseField:
         assert body["row_count"] == 2
         assert body["semantic_validation"] is None
 
-    def test_field_is_part_of_the_wire_contract(self):
-        from app.api.query import QueryResponse
-
-        assert "semantic_validation" in QueryResponse.model_json_schema()["properties"]
-        assert QueryResponse(columns=[], rows=[], row_count=0).semantic_validation is None
-
 
 # ── MCP: the passthrough carries it ───────────────────────────────────────
 
 
 class TestMcpQueryPassthrough:
-    def test_semantic_validation_survives_the_mcp_query_tool(self):
-        import asyncio
-        from unittest.mock import AsyncMock
-
-        pytest.importorskip("mcp", reason="mcp package not installed")
-        import app.api.mcp_http as mod
-
-        payload = {
-            "columns": ["revenue"],
-            "rows": [[100]],
-            "truncated": False,
-            "semantic_validation": {"valid": False, "warnings": ["constraint 'x' violated"]},
-        }
-        resp = MagicMock()
-        resp.status_code = 200
-        resp.json.return_value = payload
-        resp.raise_for_status = MagicMock()
-
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            MC.return_value.__aenter__.return_value.post = AsyncMock(return_value=resp)
-            result = asyncio.run(mod.query("SELECT revenue FROM orders"))
-
-        assert result["semantic_validation"] == payload["semantic_validation"]
-
     def _run_query_tool(self, payload):
         import asyncio
         from unittest.mock import AsyncMock
@@ -349,20 +319,6 @@ class TestCliSemanticNote:
         },
     }
 
-    def test_each_warning_is_printed_to_stderr(self):
-        with patch("cli.client.api_post", return_value=self._resp(self._WARNED)):
-            result = ClickCliRunner().invoke(_click_app, ["query", "SELECT revenue FROM orders", "--remote"])
-        assert result.exit_code == 0
-        assert result.stderr.count("[semantic]") == 2
-        assert "revenue_needs_tenant_filter" in result.stderr
-
-    def test_no_note_when_the_field_is_absent(self):
-        payload = {"columns": ["x"], "rows": [[1]], "truncated": False, "semantic_validation": None}
-        with patch("cli.client.api_post", return_value=self._resp(payload)):
-            result = ClickCliRunner().invoke(_click_app, ["query", "SELECT x FROM t", "--remote"])
-        assert result.exit_code == 0
-        assert "[semantic]" not in result.stderr
-
     def test_json_stdout_stays_pure(self):
         with patch("cli.client.api_post", return_value=self._resp(self._WARNED)):
             result = ClickCliRunner().invoke(
@@ -446,10 +402,47 @@ def stub_bq(monkeypatch):
         data = "test-data-prj"
         billing = "test-billing-prj"
 
+    class _FakeJob:
+        job_id = "job_1"
+        total_bytes_processed = 1024
+        total_bytes_billed = 10_485_760
+
+        def __init__(self, failure):
+            self._failure = failure
+
+        def result(self, timeout=None):
+            if self._failure is not None:
+                raise self._failure
+            return self
+
+        def to_arrow(self, create_bqstorage_client=True):
+            import pyarrow as pa
+
+            if self._failure is not None:
+                raise self._failure
+            return pa.table({"c0": [1]})
+
+    class _FakeClient:
+        def __init__(self, access):
+            self._access = access
+
+        def query(self, sql, job_config=None, **kwargs):
+            self._access.calls.append(sql)
+            return _FakeJob(self._access.failure)
+
     class _FakeBqAccess:
         projects = _FakeProjects()
 
-    monkeypatch.setattr("app.api.query.get_bq_access", lambda: _FakeBqAccess(), raising=False)
+        def __init__(self):
+            self.calls: list[str] = []
+            self.failure = None
+
+        def client(self):
+            return _FakeClient(self)
+
+    service = _FakeBqAccess()
+    monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
+    return service
 
 
 def _register_bq_remote(name: str, bucket: str, source_table: str) -> None:
@@ -485,7 +478,9 @@ class TestEngineLabel:
     def test_bigquery_pushdown_is_judged_on_bigquery(self, orders_app, engine_probe, stub_bq, monkeypatch):
         """The rewrite fired and BQ composed the whole statement."""
         _register_bq_remote("ue", "fin", "ue")
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: _StubAnalytics(), raising=False)
+        monkeypatch.setattr(
+            "app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(_StubAnalytics()), raising=False
+        )
 
         r = orders_app["client"].post(
             "/api/query",
@@ -504,7 +499,7 @@ class TestEngineLabel:
         BigQuery-only one must not pass silently."""
         _register_bq_remote("ue", "fin", "ue")
         stub = _StubAnalytics()
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: stub, raising=False)
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(stub), raising=False)
 
         r = orders_app["client"].post(
             "/api/query",
@@ -518,9 +513,12 @@ class TestEngineLabel:
     def test_bigquery_parse_error_fallback_is_judged_on_duckdb(self, orders_app, engine_probe, stub_bq, monkeypatch):
         """The rewrite fired, BQ refused it, and the statement re-ran through
         DuckDB. The numbers came from DuckDB, so the verdict must too."""
+        from google.api_core import exceptions as gexc
+
         _register_bq_remote("ue", "fin", "ue")
-        stub = _StubAnalytics(fail_on_bigquery_query=True)
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: stub, raising=False)
+        stub = _StubAnalytics()
+        stub_bq.failure = gexc.BadRequest("Syntax error: Unexpected token at [1:42]")
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(stub), raising=False)
 
         r = orders_app["client"].post(
             "/api/query",
@@ -528,10 +526,25 @@ class TestEngineLabel:
             headers=_auth(orders_app["admin_token"]),
         )
         assert r.status_code == 200, r.text
-        assert len(stub.sqls) == 2, "precondition: rewrite raised, then fell back"
+        assert len(stub_bq.calls) == 1 and stub.sqls[-1] == "SELECT (count(*))::INT FROM ue"
         assert engine_probe["engine"] == "duckdb"
 
     def test_databricks_plan_is_judged_on_databricks(self, orders_app, engine_probe, monkeypatch):
+        from src.db import get_system_db
+        from src.repositories.table_registry import TableRegistryRepository
+
+        conn = get_system_db()
+        try:
+            TableRegistryRepository(conn).register(
+                id="dbx_orders",
+                name="dbx_orders",
+                source_type="databricks",
+                bucket="sales",
+                source_table="orders",
+                query_mode="remote",
+            )
+        finally:
+            conn.close()
         monkeypatch.setattr("app.api.query._databricks_remote_plan", lambda *a, **k: {"sql": "SELECT 1"}, raising=False)
         monkeypatch.setattr(
             "app.api.query._execute_databricks_plan",

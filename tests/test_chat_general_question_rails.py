@@ -185,9 +185,6 @@ def test_the_persona_rail_names_the_picture_channel_too():
 
 @pytest.mark.parametrize("heading", [GENERAL_HEADING, PICTURES_HEADING])
 def test_the_bundled_file_matches_the_sandbox_render(heading: str):
-    """Same guarantee as ``test_the_charts_sandbox_wording_does_not_drift``:
-    the two files share no source, so an edit to one forgotten in the other
-    would leave the two sandbox paths disagreeing with no failure anywhere."""
     bundled = _section(_read(WORKSPACE_CLAUDE_MD), heading)
     rendered = _section(_rendered_server_default_claude_md(is_sandbox=True), heading)
     assert bundled == rendered, (
@@ -215,3 +212,14 @@ def test_the_persona_rail_says_it_holds_regardless_of_the_persona():
     """Every appended rail opens with the same sentence, so an author reading
     their persona's rendered prompt knows which parts they cannot remove."""
     assert "holds regardless of the persona" in _collapse_ws(agent_profile.GENERAL_QUESTION_RAILS)
+
+
+def test_a_persona_is_told_to_file_and_tell_only_while_the_switch_is_on(monkeypatch):
+    from app import switches
+
+    monkeypatch.setenv("AGNES_FACTS_ENABLED", "0")
+    row = _agent_row(system_prompt="You write poems.")
+    assert "report_cant_answer" not in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
+    assert agent_profile.CANT_ANSWER_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md

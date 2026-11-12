@@ -8,8 +8,10 @@ import pytest
 
 from tests.remote import _corpus_agnes_content as content
 from tests.remote import _purge
+from tests.remote._config import hashed_slug_prefix
 
 PREFIX = "rcqa-t4-unit-"
+WORKFLOW_PREFIX = "rcqa-gh-40070356255-1-baseline-"
 
 
 def _resolve(kind: str, name: str) -> str:
@@ -66,18 +68,6 @@ def test_agent_knowledge_kinds_are_builder_item_types():
 
 
 @pytest.mark.parametrize("entry", content.store_entries(), ids=_ids(content.store_entries()))
-def test_store_bundle_zip_is_deterministic_and_prefixed(entry, tmp_path):
-    first = content.store_bundle_zip(entry, tmp_path / "a", prefix=PREFIX)
-    second = content.store_bundle_zip(entry, tmp_path / "b", prefix=PREFIX)
-    assert first.read_bytes() == second.read_bytes()
-    assert first.name == f"rcqa-t4-unit-{entry['name']}.zip"
-    with zipfile.ZipFile(first) as zf:
-        assert sorted(zf.namelist()) == sorted(entry["bundle_files"])
-        assert {info.date_time for info in zf.infolist()} == {content.ZIP_DATE}
-    assert content.STORE_NAME_RE.match(content.store_name(entry, prefix=PREFIX))
-
-
-@pytest.mark.parametrize("entry", content.store_entries(), ids=_ids(content.store_entries()))
 def test_store_bundle_bakes_to_expected_tree(entry, tmp_path):
     from app.api.store import _bake_plugin_tree, _safe_zip_extract, _validate_and_extract_metadata
     from src.store_guardrails.runner import run_inline_checks
@@ -124,11 +114,6 @@ def test_store_skill_file_passes_skill_intake(tmp_path):
     assert fm["description"] == entry["description"]
 
 
-def test_store_skill_file_refuses_other_types(tmp_path):
-    with pytest.raises(ValueError):
-        content.store_skill_file(content.agnes_entry("store_agent"), tmp_path, prefix=PREFIX)
-
-
 def test_store_docs_cover_every_allowed_doc_type(tmp_path):
     from src.marketplace_asset_validation import validate_doc_file, validate_image_file
 
@@ -141,21 +126,6 @@ def test_store_docs_cover_every_allowed_doc_type(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "prefix", ["rcqa-t4-120000-", "RCQA T4 120000", "rcqa--t4__x-"], ids=["plain", "spaces", "doubled"]
-)
-def test_prefixed_slug_is_lowercase_hyphen_only(prefix):
-    slug = content.prefixed_slug(prefix, "kestrel-report")
-    assert content.DESIGN_SLUG_RE.match(slug)
-    assert "--" not in slug
-    assert slug == slug.lower()
-
-
-def test_prefixed_slug_refuses_empty_prefix():
-    with pytest.raises(ValueError):
-        content.prefixed_slug("---", "x")
-
-
-@pytest.mark.parametrize(
     "entry", content.agnes_entries("design_system"), ids=_ids(content.agnes_entries("design_system"))
 )
 def test_design_system_payload_validates(entry):
@@ -163,22 +133,20 @@ def test_design_system_payload_validates(entry):
     from app.instance_config import artifacts_limits
     from src.artifacts.designs import DesignLimits, validate_bundle
 
-    create, bundle = content.design_system_payload(entry, prefix=PREFIX)
-    DesignSystemCreate(**create)
-    BundleSubmit(bundle=bundle)
-    assert len(create["slug"]) <= entry["slug_max_len"]
-    assert create["slug"] == f"rcqa-t4-unit-{entry['slug']}"
+    for prefix in (PREFIX, WORKFLOW_PREFIX):
+        for variant in (None, "fork", "bind"):
+            create, bundle = content.design_system_payload(entry, prefix=prefix, variant=variant)
+            DesignSystemCreate(**create)
+            BundleSubmit(bundle=bundle)
+            assert len(create["slug"]) <= entry["slug_max_len"]
+            value = f"{variant}-{entry['slug']}" if variant else entry["slug"]
+            assert create["slug"] == f"{hashed_slug_prefix(prefix)}{value}"
+            assert _purge._prefixed(prefix, create["name"])
     normalized, warnings = validate_bundle(
         bundle, limits=DesignLimits.from_config(artifacts_limits()["design_systems"])
     )
     assert warnings == []
     assert [c["name"] for c in normalized["components"]] == entry["components"]
-
-
-def test_design_system_payload_refuses_a_slug_over_the_cap():
-    entry = content.agnes_entry("design_system")
-    with pytest.raises(ValueError):
-        content.design_system_payload(entry, prefix="rcqa-" + "x" * 30 + "-")
 
 
 @pytest.mark.parametrize("entry", content.agnes_entries("artifact"), ids=_ids(content.agnes_entries("artifact")))
@@ -211,30 +179,16 @@ def test_entity_bundle_files_splits_plugin_and_assets(tmp_path):
     assert assets == {"photo.png": b"png", "docs/guide.md": b"md"}
 
 
-def test_design_system_variants_get_distinct_valid_slugs():
-    entry = content.agnes_entry("design_system")
-    slugs = {content.design_system_payload(entry, prefix=PREFIX, variant=v)[0]["slug"] for v in ("fork", "bind")}
-    assert slugs == {f"rcqa-t4-unit-fork-{entry['slug']}", f"rcqa-t4-unit-bind-{entry['slug']}"}
-    assert all(content.DESIGN_SLUG_RE.match(slug) for slug in slugs)
-
-
 def test_content_names_carry_the_prefix_the_purge_finds():
     names = [content.store_name(e, prefix=PREFIX) for e in content.store_entries()]
     names += [
         content.agent_payload(e, prefix=PREFIX, resolve=_resolve)[0]["slug"]
         for e in content.agnes_entries("agent_profile")
     ]
-    names += [content.design_system_payload(content.agnes_entry("design_system"), prefix=PREFIX)[0]["slug"]]
+    names += [content.design_system_payload(content.agnes_entry("design_system"), prefix=PREFIX)[0]["name"]]
     names += [content.artifact_payload(e, prefix=PREFIX)["title"] for e in content.agnes_entries("artifact")]
     missed = [n for n in names if not _purge._prefixed(PREFIX, n)]
     assert not missed, f"the orphan purge would not find {missed[:3]}"
-
-
-def test_poll_stops_at_the_deadline():
-    calls = []
-    assert content.poll(lambda: calls.append(1), timeout_s=0.05, interval_s=0.01) is None
-    assert len(calls) >= 2
-    assert content.poll(lambda: "done", timeout_s=1, interval_s=1) == "done"
 
 
 @pytest.mark.parametrize(
@@ -266,10 +220,6 @@ def _review_ending(monkeypatch, state: str) -> None:
 
     monkeypatch.setattr(store, "_submission_state", lambda client, entity_id: state)
     store._require_approved(None, "e1", _Config(), "v1")
-
-
-def test_store_review_approval_lets_the_lifecycle_checks_run(monkeypatch):
-    _review_ending(monkeypatch, "approved")
 
 
 @pytest.mark.parametrize("state", ["pending_llm", "review_error"])

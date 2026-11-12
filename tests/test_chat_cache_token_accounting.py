@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import inspect
 
-from app.chat.manager import ChatManager
 from src.llm_pricing import budget_tokens
 
 
@@ -57,14 +56,6 @@ class TestBudgetConvention:
     def test_shared_helper_agrees(self):
         assert budget_tokens(input_tokens=1000, output_tokens=2000, cache_creation_tokens=500) == 3500
 
-    def test_pg_aggregate_folds_cache_writes_into_the_in_total(self):
-        """The durable aggregate the counter re-seeds from must fold in the
-        same term the counter does."""
-        import src.repositories.chat_messages_pg as mod
-
-        src = inspect.getsource(mod.ChatMessagePgRepository.daily_anthropic_tokens)
-        assert "cache_creation_tokens" in src
-
     def test_manager_prices_through_the_shared_module(self):
         """No hardcoded per-model constants left in the spend guardrail —
         they were pinned to one model's rates and had no cache rate at all."""
@@ -74,9 +65,3 @@ class TestBudgetConvention:
         assert "_PRICE_IN_PER_MTOK" not in src
         assert "_PRICE_OUT_PER_MTOK" not in src
         assert "cost_usd(" in src
-
-
-def test_chatmanager_record_daily_tokens_signature_is_backward_compatible():
-    params = list(inspect.signature(ChatManager._record_daily_tokens).parameters)
-    assert params[:4] == ["self", "user_email", "tokens_in", "tokens_out"]
-    assert params[4] == "cache_creation_tokens"

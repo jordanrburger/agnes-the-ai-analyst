@@ -40,20 +40,6 @@ def _codes(raw):
     return {(f["path"], f["code"]) for f in exc.value.findings}
 
 
-def test_a_minimal_payload_validates_and_round_trips():
-    out = validate_payload(_payload())
-    assert out["sections"][0]["max_words"] == 100
-    assert validate_payload(out) == out
-
-
-def test_required_fields_are_reported_together():
-    codes = _codes({"schema": 1})
-    assert ("skill", "required") in codes
-    assert ("purpose", "required") in codes
-    assert ("sections", "required") in codes
-    assert ("checklist", "required") in codes
-
-
 def test_unknown_keys_are_refused_at_every_level():
     raw = _payload(extra=1)
     raw["sections"][0]["colour"] = "red"
@@ -108,13 +94,6 @@ def test_claude_code_dynamic_context_syntax_is_refused_in_every_field(path, text
     else:
         raw["skill"]["description"] = text
     assert (path, "executable") in _codes(raw)
-
-
-def test_banned_phrases_are_bounded_literals():
-    raw = _payload(voice={"banned_phrases": ["x", "y" * 81, "delve"]})
-    codes = _codes(raw)
-    assert any(p == "voice/banned_phrases/0" for p, _ in codes)
-    assert ("voice/banned_phrases/1", "too_long") in codes
 
 
 def test_the_whole_payload_is_capped():

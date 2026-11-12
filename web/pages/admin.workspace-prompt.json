@@ -1,0 +1,7 @@
+{
+  "path": "/admin/workspace-prompt",
+  "gate": {
+    "skip": "Permanent (308) alias for /admin/prompts; no page of its own. /admin/prompts is gated directly.",
+    "redirectOnly": true
+  }
+}

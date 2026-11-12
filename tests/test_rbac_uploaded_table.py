@@ -158,3 +158,44 @@ def test_data_package_membership_also_grants_access(setup_db):
 
     assert can_access_table(_u("other1"), setup_db["table_id"], conn) is True
     assert setup_db["table_id"] in get_accessible_tables(_u("other1"), conn)
+
+
+def test_stack_scoped_admin_reads_tables_of_collections_they_own_or_are_shared(setup_db):
+    from app.resource_types import ResourceType
+    from src.rbac import can_access_table, get_accessible_tables
+    from src.repositories import file_corpora_repo, table_registry_repo
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+
+    conn = setup_db["conn"]
+    own_corpus = file_corpora_repo().create(
+        name="Admin Upload", slug="admin-upload", description=None, created_by="admin1"
+    )
+    own_table = f"collection_{own_corpus}_hours_abcd1234"
+    table_registry_repo().register(
+        id=own_table, name="hours", registered_by="admin1", source_type="collection", bucket=own_corpus
+    )
+    team_corpus = file_corpora_repo().create(
+        name="Team Upload", slug="team-upload", description=None, created_by="other1"
+    )
+    team_table = f"collection_{team_corpus}_teams_abcd1234"
+    table_registry_repo().register(
+        id=team_table, name="teams", registered_by="other1", source_type="collection", bucket=team_corpus
+    )
+    UserGroupMembersRepository(conn).add_member("admin1", setup_db["analysts_gid"], source="admin", added_by="test")
+    ResourceGrantsRepository(conn).create(
+        group_id=setup_db["analysts_gid"],
+        resource_type=ResourceType.COLLECTION.value,
+        resource_id=team_corpus,
+        assigned_by="admin1",
+    )
+    stack_admin = {"id": "admin1", "credential_surface": "stack"}
+
+    visible = get_accessible_tables(stack_admin, conn)
+    assert visible is not None
+    assert own_table in visible
+    assert team_table in visible
+    assert setup_db["table_id"] not in visible
+    assert can_access_table(stack_admin, own_table, conn) is True
+    assert can_access_table(stack_admin, team_table, conn) is True
+    assert can_access_table(stack_admin, setup_db["table_id"], conn) is False

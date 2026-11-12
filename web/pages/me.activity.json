@@ -1,0 +1,13 @@
+{
+  "path": "/me/activity",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Activity center",
+    "chrome": "app",
+    "admin": false
+  },
+  "gate": {}
+}

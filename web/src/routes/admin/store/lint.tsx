@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import { IndexPage } from '../../../patterns'
 import { storeLintApi } from '../../../features/store-lint/api'
 import {
@@ -12,6 +12,7 @@ import {
 } from '../../../features/store-lint/columns'
 import { LintToolbar } from '../../../features/store-lint/Toolbar'
 import type { LintFinding } from '../../../features/store-lint/types'
+import { humanError } from '../../../api/errorMessages'
 
 const SUBTITLE =
   'Advisory craft findings across published skills. Findings never block publication — they flag bloat, weak triggers, and likely duplicates for authors and curators.'
@@ -48,7 +49,6 @@ function StoreLintRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => storeLintApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const navigate = Route.useNavigate()
   // Normalised again here: the root route validates nothing, so its raw
   // search is merged into this route's.
@@ -62,6 +62,7 @@ function StoreLintRoute() {
   // by the first's — React Query's own `isPending` reports only the most
   // recent mutation call, which would disable the wrong row's button.
   const [writing, setWriting] = useState<readonly string[]>([])
+  const [term, setTerm] = useState('')
   const beginWrite = useCallback((target: string) => {
     setWriting((current) => [...current, target])
   }, [])
@@ -75,8 +76,8 @@ function StoreLintRoute() {
   })
 
   useEffect(() => {
-    if (findings.error) toast('Failed to load findings: ' + findings.error.message, 'error')
-  }, [findings.error, toast])
+    if (findings.error) toast('Failed to load findings: ' + humanError(findings.error), 'error')
+  }, [findings.error])
 
   const invalidateAll = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY_PREFIX })
 
@@ -101,7 +102,7 @@ function StoreLintRoute() {
       )
       return invalidateAll()
     },
-    onError: (e: Error) => toast('Audit failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Audit failed: ' + humanError(e), 'error'),
   })
 
   const dismiss = useMutation({
@@ -113,7 +114,7 @@ function StoreLintRoute() {
       toast('Dismissed.', 'success')
       return invalidateAll()
     },
-    onError: (e: Error) => toast('Dismiss failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Dismiss failed: ' + humanError(e), 'error'),
   })
 
   return (
@@ -130,6 +131,7 @@ function StoreLintRoute() {
             includeDismissed={includeDismissed}
             onToggleDismissed={() =>
               void navigate({
+                resetScroll: false,
                 search: includeDismissed ? {} : { include_dismissed: true },
               })
             }
@@ -142,6 +144,19 @@ function StoreLintRoute() {
         isPending: findings.isPending,
         isError: findings.isError,
         error: findings.error,
+      }}
+      search={{
+        label: 'Search findings',
+        placeholder: 'Search by skill, rule or message…',
+        value: term,
+        onChange: setTerm,
+        searchText: (f: LintFinding) => [
+          f.entity_name,
+          f.entity_id,
+          f.rule_id,
+          f.message,
+          f.severity,
+        ],
       }}
       body={{
         columns: LINT_FINDING_COLUMNS,
@@ -161,8 +176,6 @@ function StoreLintRoute() {
           failed: findings.error ? 'Failed to load: ' + findings.error.message : undefined,
         },
       }}
-    >
-      <ToastStack toasts={toasts} />
-    </IndexPage>
+    ></IndexPage>
   )
 }

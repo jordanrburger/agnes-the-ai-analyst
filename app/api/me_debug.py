@@ -1,4 +1,4 @@
-"""Session-diagnostic data-assembly helpers for the /me/profile troubleshooting section.
+"""Session-diagnostic data-assembly helpers for the /settings/profile troubleshooting section.
 
 Hard rules — designed so even if the env flag accidentally lands in
 production, no sensitive material leaks:

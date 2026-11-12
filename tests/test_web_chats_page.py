@@ -16,7 +16,6 @@ Three contracts are guarded here:
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,12 +25,9 @@ from fastapi.testclient import TestClient
 from app.chat.types import Surface
 
 STATIC = Path(__file__).resolve().parents[1] / "app" / "web" / "static"
-TEMPLATES = Path(__file__).resolve().parents[1] / "app" / "web" / "templates"
 RAIL_JS = STATIC / "js" / "rail_history.js"
 CHAT_JS = STATIC / "js" / "chat.js"
-PAGE_JS = STATIC / "js" / "chats_page.js"
 MENU_JS = STATIC / "js" / "components" / "chat_row_menu.js"
-TOOLBAR_JS = STATIC / "js" / "filter_toolbar.js"
 
 
 @pytest.fixture
@@ -52,9 +48,8 @@ def web_client(tmp_path, monkeypatch, shared_app):
     # here), so wire the two pieces the page + its endpoints read: a real repo
     # over the test system DB, and a manager whose only method they touch is
     # `kill` (archive and delete both stop the sandbox first).
-    from src.db import get_system_db
-
     from app.chat.persistence import ChatRepository
+    from src.db import get_system_db
 
     app.state.chat_repo = ChatRepository(get_system_db())
 
@@ -120,16 +115,6 @@ def _seed(
     return s.id
 
 
-def _row(html: str, session_id: str) -> str:
-    """The one row's opening tag for a session — enough to assert its data-*.
-
-    A <div>, not a <tr>: the list is deliberately not a table (see the note in
-    chats.html), and the filter engine works over any element set."""
-    m = re.search(r"<div[^>]*data-item-id=\"" + re.escape(session_id) + r"\"[^>]*>", html)
-    assert m, f"no row rendered for {session_id}"
-    return m.group(0)
-
-
 # ── Who answered ──────────────────────────────────────────────────────────
 
 
@@ -162,252 +147,88 @@ class TestTheAgentCell:
 
         return agents_repo().get_or_create_default("admin1")["id"]
 
-    def test_a_named_agent_wears_its_own_initials(self, web_client, admin_cookie, monkeypatch):
+    def test_a_named_agent_link_opens_on_the_agents_page(self, web_client, admin_cookie, monkeypatch):
         _enable_chat(web_client, monkeypatch)
         self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
-        sid = _seed(web_client, title="Q3 churn", agent_id="agt_dh")
+        sid = _seed(web_client, title="Q3 churn", agent_id="agt_dh", messages=2)
 
-        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
-
-        assert "agent-mark--named" in cell
-        assert ">DH" in cell, "letters are what tell two agents apart at a glance"
-        assert "Delivery Health" in cell
-
-    def test_the_default_agent_wears_the_glyph_and_the_instance_name(self, web_client, admin_cookie, monkeypatch):
-        """Its row is literally named "Default", which answers "who am I talking
-        to" with the mechanism — so the instance's own brand is the answer, and
-        the mark is a glyph because there is no specific agent to name."""
-        _enable_chat(web_client, monkeypatch)
-        from src.repositories import agents_repo
-
-        default_id = agents_repo().get_or_create_default("admin1")["id"]
-        sid = _seed(web_client, title="Which tables have no owner?", agent_id=default_id)
-
-        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
-
-        assert "agent-mark--default" in cell
-        assert "agent-mark-ico" in cell, "the default agent wears a glyph, never letters"
-        assert "Default" not in cell
-
-    def test_a_deleted_agent_keeps_its_name_and_says_it_is_gone(self, web_client, admin_cookie, monkeypatch):
-        """The regression. Agents are soft-deleted, so the name is still there
-        to show; the old code threw it away and claimed the default agent."""
-        _enable_chat(web_client, monkeypatch)
-        from src.repositories import agents_repo
-
-        self._agent(web_client, id="agt_rq", name="Revenue QA", slug="revenue-qa")
-        agents_repo().soft_delete("agt_rq")
-        sid = _seed(web_client, title="Revenue reconciliation", agent_id="agt_rq")
-
-        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
-
-        assert "Revenue QA" in cell
-        assert "removed" in cell
-        assert "agent-mark--gone" in cell
-
-    def test_a_conversation_from_before_agents_reads_as_the_default_one(self, web_client, admin_cookie, monkeypatch):
-        """A session predating `chat_sessions.agent_id`. It ran on the default
-        agent — back then there was one chat and it was that one — so it wears
-        the default mark and the instance's name.
-
-        The stricter reading ("we do not know who answered") is true about the
-        COLUMN and false about the world, and it left every pre-agents
-        conversation with a blank where its mark belongs plus a "Not recorded"
-        bucket in the agent filter."""
-        _enable_chat(web_client, monkeypatch)
-        sid = _seed(web_client, title="From before agents existed")
-
-        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
-
-        assert "agent-mark--default" in cell
-        assert "agent-mark-ico" in cell
-        assert "Not recorded" not in cell
-
-    def test_a_preview_session_is_not_listed_at_all(self, web_client, admin_cookie, monkeypatch):
-        """A /skills Preview runs as a scratch agent the builder calls "a single
-        invisible row" and every agent listing filters out. Its SESSION was the
-        one place that machinery reached the caller's own history, where it read
-        as an ordinary chat nobody could explain."""
-        _enable_chat(web_client, monkeypatch)
-        self._agent(web_client, id="agt_scratch", name="Template preview", slug="template-preview", status="scratch")
-        sid = _seed(web_client, title="Preview scratch turn", agent_id="agt_scratch")
-
-        html = web_client.get("/chats", cookies=admin_cookie).text
-
-        assert sid not in html
-        assert "Preview scratch turn" not in html
-
-    def test_a_cli_session_is_not_called_automated(self, web_client, admin_cookie, monkeypatch):
-        """`agnes chat <slug>` opens a `Surface.API` session exactly as a
-        schedule does. Keying "nobody started this" on the SURFACE therefore
-        told someone the conversation they were typing in their terminal was
-        machine-generated — and dropped it out of their own sidebar."""
-        _enable_chat(web_client, monkeypatch)
-        sid = _seed(web_client, title="Terminal session", surface=Surface.API)
-
-        html = web_client.get("/chats", cookies=admin_cookie).text
-        row = _row(html, sid)
-
-        assert 'data-surface="api"' in row
-        assert "CLI / API" in html, "the surface should be named plainly"
-        assert "Automated" not in html, (
-            "an API-surface session is labelled automated again — the transport "
-            "cannot answer whether anybody started it"
+        by_agent = web_client.get("/chat?agent=delivery-health", cookies=admin_cookie, follow_redirects=False)
+        by_session = web_client.get(f"/chat?session={sid}", cookies=admin_cookie, follow_redirects=False)
+        asking = web_client.get(
+            "/chat?agent=delivery-health&q=Why%20did%20churn%20rise%3F", cookies=admin_cookie, follow_redirects=False
         )
 
-    def test_a_genuinely_unattended_run_says_so(self, web_client, admin_cookie, monkeypatch):
-        """Which it is comes from the RUN's own trigger. `agent_runs` is
-        Postgres-only, so this drives the resolver directly — on the DuckDB
-        backend these tests run on it is correctly always empty."""
-        import app.chat.agent_display as display
+        assert by_agent.headers["location"] == "/agents?open=agt_dh"
+        assert by_session.headers["location"] == "/agents?open=agt_dh"
+        assert asking.headers["location"] == "/agents?open=agt_dh&ask=Why%20did%20churn%20rise%3F"
 
+    def test_an_earlier_conversation_carries_its_session_to_the_agents_page(
+        self, web_client, admin_cookie, monkeypatch
+    ):
         _enable_chat(web_client, monkeypatch)
-        sid = _seed(web_client, title="Pipeline sweep", surface=Surface.API)
-        # The router imports this inside the handler, so the source module is
-        # where it is looked up at call time.
-        monkeypatch.setattr(display, "unattended_session_ids", lambda ids: {sid})
+        self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
+        earlier = _seed(web_client, title="Old", agent_id="agt_dh", messages=2, archived=True)
+        _seed(web_client, title="Current", agent_id="agt_dh", messages=2)
 
-        html = web_client.get("/chats", cookies=admin_cookie).text
+        r = web_client.get(f"/chat?session={earlier}", cookies=admin_cookie, follow_redirects=False)
 
-        assert "Automated" in html
+        assert r.headers["location"] == f"/agents?open=agt_dh&session={earlier}"
+
+    @staticmethod
+    def _as_topic(web_client, monkeypatch, sid, *, topics_on=True):
+        import dataclasses
+
+        import app.chat.agent_conversations as conversations
+
+        repo = web_client.app.state.chat_repo
+        real = repo.get_session
+
+        def get_session(session_id):
+            session = real(session_id)
+            if session is None or session_id != sid:
+                return session
+            if dataclasses.is_dataclass(session):
+                return dataclasses.replace(session, agent_thread="topic")
+            return session.model_copy(update={"agent_thread": "topic"})
+
+        monkeypatch.setattr(repo, "get_session", get_session)
+        monkeypatch.setattr(conversations, "topics_enabled", lambda: topics_on)
+
+    def test_a_topic_link_opens_the_topic_on_the_agents_page(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
+        topic = _seed(web_client, title="Q3 churn", agent_id="agt_dh", messages=2)
+        self._as_topic(web_client, monkeypatch, topic)
+
+        r = web_client.get(f"/chat?session={topic}", cookies=admin_cookie, follow_redirects=False)
+
+        assert r.headers["location"] == f"/agents?open=agt_dh&session={topic}"
+
+    def test_a_topic_link_stays_in_chat_when_topics_are_off(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
+        topic = _seed(web_client, title="Q3 churn", agent_id="agt_dh", messages=2)
+        self._as_topic(web_client, monkeypatch, topic, topics_on=False)
+
+        r = web_client.get(f"/chat?session={topic}", cookies=admin_cookie, follow_redirects=False)
+
+        assert f"session={topic}" not in r.headers.get("location", "")
+
+    def test_a_topic_link_stays_in_chat_when_the_agent_is_not_yours_to_run(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, uid="someone-else", id="agt_x", name="Not Shared", slug="not-shared")
+        topic = _seed(web_client, title="Q3 churn", agent_id="agt_x", messages=2)
+        self._as_topic(web_client, monkeypatch, topic)
+
+        r = web_client.get(f"/chat?session={topic}", cookies=admin_cookie, follow_redirects=False)
+
+        assert f"session={topic}" not in r.headers.get("location", "")
 
 
 # ── The page ──────────────────────────────────────────────────────────────
 
 
 class TestChatsPage:
-    def test_page_is_chat_gated_like_the_chat_page(self, web_client, admin_cookie, monkeypatch):
-        """No grant (or chat disabled) → bounced home, not 403: same contract as
-        /chat, whose rail link is hidden for these callers too. This guards the
-        direct URL hit."""
-        web_client.app.state.chat_config = SimpleNamespace(enabled=False)
-        resp = web_client.get("/chats", cookies=admin_cookie, follow_redirects=False)
-        assert resp.status_code == 307, "same redirect the chat page issues"
-        assert resp.headers["location"] == "/"
-
-        # The route resolves the gate through the module at call time, so
-        # patching the attribute is enough (no dependency override needed).
-        import app.auth.access as access
-
-        monkeypatch.setattr(access, "can_access", lambda *a, **k: False)
-        web_client.app.state.chat_config = SimpleNamespace(enabled=True)
-        resp = web_client.get("/chats", cookies=admin_cookie, follow_redirects=False)
-        assert resp.status_code == 307
-
-    def test_empty_state_names_the_thing_to_do(self, web_client, admin_cookie, monkeypatch):
-        _enable_chat(web_client, monkeypatch)
-        html = web_client.get("/chats", cookies=admin_cookie).text
-        assert "No conversations yet" in html
-        # A dead end is the one thing an empty state may not be.
-        assert 'href="/chat"' in html
-        # No list, no select-all, no bulk bar over nothing.
-        assert 'id="ch-list"' not in html
-        assert 'id="ch-select-all"' not in html
-
-    def test_rows_carry_the_data_the_toolbar_filters_on(self, web_client, admin_cookie, monkeypatch):
-        _enable_chat(web_client, monkeypatch)
-        sid = _seed(web_client, title="Revenue deep dive", messages=4)
-        html = web_client.get("/chats", cookies=admin_cookie).text
-        row = _row(html, sid)
-        # Search, sort keys and the lifecycle state — the whole client-side
-        # contract.
-        assert 'data-search="revenue deep dive' in row
-        assert 'data-name="revenue deep dive"' in row
-        assert "data-updated=" in row
-        assert 'data-status="all|active"' in row
-        assert 'data-owned="1"' in row
-        # The row IS the link to the conversation.
-        assert f'data-href="/chat?session={sid}"' in row
-        # The agent is a filterable key on the row — it is the one fact about a
-        # conversation that its title cannot give you. This fixture seeds a
-        # session with no `agent_id`, which is the pre-agents case and reads as
-        # the DEFAULT agent's: before that column there was one chat and it was
-        # that one.
-        assert 'data-agent-label="Agnes"' in row
-        assert "Default agent" not in html, (
-            "the old label is back — it was ALSO what a conversation with a deleted "
-            "agent fell through to, which made it a false claim about who answered"
-        )
-        assert "Not recorded" not in html, (
-            "a pre-agents conversation reads as unknown again — true of the column, "
-            "false about the world, and it costs every such row its mark"
-        )
-        # The message count is NOT: it says nothing about which conversation this
-        # is, and a column of small numbers is the kind of furniture that made
-        # the list read as a table.
-        assert "data-messages" not in row
-        assert ">Messages<" not in html
-
-    def test_the_row_carries_its_state_and_its_attributes_separately(self, web_client, admin_cookie, monkeypatch):
-        """Two dimensions, two attributes on the row. `data-status` is the
-        LIFECYCLE STATE the Show radios filter on — `active` on every live row
-        (the facet's resting value, which is what keeps the archive out of the
-        default list without a special case in the engine) and `all` on every
-        row, so the option of that name can mean what it says.
-
-        `data-pinned` / `data-shared` are ATTRIBUTES and stay out of it: they
-        are their own toggle facets, and archiving a conversation does not unpin
-        it, so a pinned archived row is real and "Pinned only" has to reach it.
-        Putting them in the state set is what made "All + Shared" a combination
-        with no meaning."""
-        _enable_chat(web_client, monkeypatch)
-        live = _seed(web_client, title="Live one")
-        pinned_live = _seed(web_client, title="Pinned live one", pinned=True)
-        gone = _seed(web_client, title="Old one", archived=True)
-        html = web_client.get("/chats", cookies=admin_cookie).text
-        assert 'data-status="all|active"' in _row(html, live)
-        assert 'data-status="all|active"' in _row(html, pinned_live)
-        assert 'data-pinned="1"' in _row(html, pinned_live)
-        assert 'data-status="all|archived"' in _row(html, gone)
-        assert "pinned" not in _row(html, gone) and "shared" not in _row(html, gone)
-        # ...and the archived one is still LISTED. Before this page there was no
-        # surface that showed an archived conversation at all, which is what made
-        # the old soft-delete a one-way door.
-        assert "Old one" in html
-        # The option tallies: `all` is the whole list because that is what the
-        # option shows, and the attribute tally spans the archive because that
-        # is the scope its toggle has.
-        assert 'data-opt-count="all">3</span>' in html
-        assert 'data-opt-count="active">2</span>' in html
-        assert 'data-opt-count="archived">1</span>' in html
-        assert 'data-opt-count="pinned">1</span>' in html
-
-    def test_archiving_unpins_and_an_archived_row_never_reads_as_pinned(self, web_client, admin_cookie, monkeypatch):
-        """The invariant, end to end. A pin means "keep this at the top of my
-        list" and archiving means "this is not in my list", so the two cannot
-        both hold: archiving clears the pin.
-
-        The read side normalises as well, which is what makes a row written
-        BEFORE this invariant conform without a data migration (the DuckDB
-        schema ladder is frozen, so there is no step to carry one)."""
-        _enable_chat(web_client, monkeypatch)
-        sid = _seed(web_client, title="Pinned then archived", pinned=True)
-        repo = web_client.app.state.chat_repo
-
-        html = web_client.get("/chats", cookies=admin_cookie).text
-        assert 'data-pinned="1"' in _row(html, sid)
-
-        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
-        assert r.status_code == 200, r.text
-        assert repo.get_session(sid).pinned_at is None, "archiving must clear the pin"
-
-        html = web_client.get("/chats", cookies=admin_cookie).text
-        row = _row(html, sid)
-        assert 'data-status="all|archived"' in row
-        assert "data-pinned" not in row
-        # Nothing is pinned any more, so the option is not rendered at all — the
-        # "an option that cannot change the list is a dead end" rule.
-        assert 'data-facet="pinned"' not in html
-
-        # A row still pinned in the database — written before the invariant —
-        # is normalised on read rather than migrated. `set_pinned` is used
-        # directly because the endpoint now refuses exactly this.
-        repo.set_pinned(sid, True)
-        assert repo.get_session(sid).pinned_at is not None, "the DB row really is pinned"
-        html = web_client.get("/chats", cookies=admin_cookie).text
-        assert "data-pinned" not in _row(html, sid), "legacy pinned+archived reads as unpinned"
-        assert 'data-facet="pinned"' not in html
-
     def test_pinning_an_archived_conversation_is_refused(self, web_client, admin_cookie, monkeypatch):
         """409, not a silent success: the API is the other way the contradictory
         state could be created. Unpinning stays allowed, so a row pinned before
@@ -425,176 +246,6 @@ class TestChatsPage:
         live = _seed(web_client, title="Still going")
         r = web_client.put(f"/api/chat/sessions/{live}/pin", json={"pinned": True}, cookies=admin_cookie)
         assert r.status_code == 200, r.text
-
-    def test_an_option_that_cannot_change_the_list_is_not_rendered(self, web_client, admin_cookie, monkeypatch):
-        """The rule the Agent and Source categories already follow. "Shared 0"
-        sat in the menu as a row whose only possible effect was to empty the
-        page — not a filter, a dead end.
-
-        The WRAPPER goes with the last of its options, and it has to be the
-        template that decides: a CSS guard cannot, because `:empty` is false for
-        an element containing whitespace and Jinja leaves plenty — so
-        `.ch-onlys:not(:empty)` matched a wrapper with zero option rows and
-        painted its divider and 10px of margin over nothing."""
-        _enable_chat(web_client, monkeypatch)
-        _seed(web_client, title="Just mine")
-        html = web_client.get("/chats", cookies=admin_cookie).text
-        assert 'data-facet="pinned"' not in html, "nothing is pinned, so no Pinned only row"
-        assert 'data-facet="shared"' not in html, "nothing is shared, so no Shared only row"
-        assert 'class="ch-onlys"' not in html, "and no empty wrapper left behind"
-        # The state radios always render: one of them is always the answer.
-        for key in ("active", "archived", "all"):
-            assert f'data-facet="status" value="{key}"' in html
-
-        # One qualifying option brings the wrapper back — with a role and an
-        # accessible name, so its checkboxes are announced as part of "Show"
-        # the way the radios above them are.
-        _seed(web_client, title="Kept handy", pinned=True)
-        html = web_client.get("/chats", cookies=admin_cookie).text
-        assert 'class="ch-onlys" role="group" aria-labelledby="ch-status-label"' in html
-        assert 'data-facet="pinned"' in html
-        assert 'data-facet="shared"' not in html, "still nothing shared"
-
-    def test_the_no_results_panel_does_not_point_at_views_that_no_longer_exist(self):
-        """It read "Try a different search term, or another view" — there are no
-        views to send anyone to since the four became two filter groups. It now
-        names the two things that can actually be narrowing the list, and its
-        button says what it clears (`data-fbar-reset` clears the search box too,
-        which the Filter menu's own Clear deliberately does not)."""
-        html = (TEMPLATES / "chats.html").read_text(encoding="utf-8")
-        panel = html.split('id="ch-noresults"', 1)[1].split("</div>", 1)[0]
-        assert "another view" not in panel
-        assert "Try a shorter search term, or take a filter off above." in panel
-        assert ">Clear search and filters<" in panel
-
-    def test_pinned_row_is_marked_and_leads_the_list(self, web_client, admin_cookie, monkeypatch):
-        _enable_chat(web_client, monkeypatch)
-        _seed(web_client, title="Just chatting")
-        pin = _seed(web_client, title="The pinned one", pinned=True)
-        html = web_client.get("/chats", cookies=admin_cookie).text
-        row = _row(html, pin)
-        assert 'data-pinned="1"' in row
-        assert 'data-status="all|active"' in row, "pinned is an attribute, not a state"
-        # Pinned first, the same order the rail uses, so the page opens on the
-        # ordering the caller already knows.
-        assert html.index("The pinned one") < html.index("Just chatting")
-
-    def test_the_show_block_is_two_groups_in_the_filter_menu(self, web_client, admin_cookie, monkeypatch):
-        """The FIRST thing in the Filter popover, and TWO groups rather than one
-        list of four — because the four were never four of a kind.
-
-        `Archived` is a lifecycle STATE (live or archived, never both, hidden
-        until asked for); `Pinned` and `Shared` are ATTRIBUTES a conversation
-        carries on either side of it. Crammed into one control they produced
-        combinations that answer nothing — as segments (exactly one on) "my
-        pinned ones in the archive" was unaskable; as one OR-group `All` was a
-        superset of `Shared`, so ticking both said nothing extra. Now: radios for
-        the state, checkboxes for the attributes, ANDed. The engine is executed
-        over these values in tests/test_web_chats_filter_clear.py."""
-        _enable_chat(web_client, monkeypatch)
-        _seed(web_client, title="Something", pinned=True)
-        html = web_client.get("/chats", cookies=admin_cookie).text
-        menu = html.split('id="ch-filter-menu"', 1)[1].split("</div>\n    </div>", 1)[0]
-        for key, label in (("active", "Active"), ("archived", "Archived"), ("all", "All")):
-            assert f'type="radio" name="ch-status" data-facet="status" value="{key}"' in menu
-            assert f'<span class="fbar-menu__opt-text">{label}</span>' in menu
-            assert f'data-opt-count="{key}"' in menu
-        # The resting option is checked, so the group is never in a "no choice"
-        # state the engine would have to invent a meaning for.
-        assert 'value="active"\n                   checked' in menu or 'value="active" checked' in menu.replace(
-            "\n                   ", " "
-        )
-        # The attributes are CHECKBOXES, in their own group, under the state.
-        assert 'type="checkbox" data-facet="pinned" value="1"' in menu
-        assert '<span class="fbar-menu__opt-text">Pinned only</span>' in menu
-        assert menu.index('class="ch-viewsel"') < menu.index('class="ch-onlys"')
-        # Both groups come FIRST, above the optional refinements.
-        assert menu.index('class="ch-onlys"') < menu.index("fbar-menu__foot")
-        # No segmented control anywhere on the page any more — not on the bar,
-        # not in the menu. Anchored on the bar's aria-label rather than its class
-        # list: the class list carries opt-in modifiers (`fbar--ranked`) that
-        # this test has no view on.
-        bar = html.split('aria-label="Search, filter and sort chats"', 1)[1].split('id="ch-filter-menu"', 1)[0]
-        assert "fbar-seg__btn" not in bar
-        assert "fbar-seg__btn" not in html and 'data-own="' not in html
-        # The bespoke "· Archived" label on the Filter button is gone with them:
-        # the chips beside the count say what is applied, and unlike the label
-        # they can be clicked off.
-        assert 'id="ch-filter-view"' not in html
-        assert 'id="ch-chips"' in html
-        # Search and sort — and NO view toggle: this page has one projection, so
-        # `.fbar-view` is absent from the bar and `view` from the engine config.
-        assert 'id="ch-search"' in html
-        assert 'id="ch-sort"' in html
-        assert "fbar-view" not in html
-        assert 'data-view="grid"' not in html and 'data-view="table"' not in html
-        assert 'id="ch-grid"' not in html
-        # Sorting is the toolbar's <select> — there are no column headers to
-        # click, because the list is not a table.
-        for order in ("updated_desc", "name_asc", "agent_asc"):
-            assert f'value="{order}"' in html
-        assert "data-sort-key" not in html
-        assert "<table" not in html.split('id="ch-list"', 1)[1], "the list must not be a table"
-
-    def test_multi_select_and_bulk_actions_are_rendered(self, web_client, admin_cookie, monkeypatch):
-        _enable_chat(web_client, monkeypatch)
-        _seed(web_client, title="One")
-        html = web_client.get("/chats", cookies=admin_cookie).text
-        assert 'id="ch-select-all"' in html
-        assert 'class="ch-check"' in html
-        for action in ("pin", "unpin", "archive", "restore", "delete"):
-            assert f'data-bulk="{action}"' in html
-        assert 'id="ch-bulk"' in html and "hidden" in html.split('id="ch-bulk"')[1][:40]
-
-    def test_toolbar_is_the_shared_component_with_librarys_placement(self, web_client, admin_cookie, monkeypatch):
-        """One toolbar, not a lookalike: the page renders the SHARED component
-        /library renders — the same `.fbar`, opted into the same `.fbar--ranked`
-        rank treatment (filter_toolbar.css) — in a browsing block at the head of
-        its list, and places its two page-level controls the way /library does:
-        search at the LEFT end of the controls row, the primary action at the
-        RIGHT end, with the narrowing controls between them. The header is the
-        page's name and nothing else.
-
-        This asserted the floating `.fbar-dock` until TCRD-280. The dock was
-        bought for a real property — controls reachable at row 200 as much as at
-        row 1 — but it floats over the FOOT of the page, so it covered the last
-        rows on every screen and put the controls below the list they narrow.
-        /library left it in #1751 and /chats was the only caller still on it.
-        The assertion is INVERTED rather than deleted: the dock must not come
-        back to this page by accident, and the two pages must not drift apart
-        again."""
-        _enable_chat(web_client, monkeypatch)
-        _seed(web_client, title="Something")
-        html = web_client.get("/chats", cookies=admin_cookie).text
-        assert "fbar-dock" not in html, "the toolbar heads the list; it does not float over its foot"
-        assert 'class="ch-browse"' in html
-        assert "fbar--ranked" in html, "the shared rank treatment, not a page-local copy of it"
-        # Bounded by the state line, which is the next landmark after the row.
-        bar = html.split('aria-label="Search, filter and sort chats"', 1)[1].split('class="ch-listhead"', 1)[0]
-        assert 'id="ch-search"' in bar, "search rides the toolbar, not the header"
-        assert 'class="cc-btn cc-btn--primary ch-new"' in bar, "the primary action closes the row"
-        assert bar.index('id="ch-search"') < bar.index('id="ch-filter-btn"') < bar.index("ch-new")
-        # The state line is BELOW the controls, against the list it describes —
-        # the dock had the chips ABOVE the bar, which was right only while the
-        # bar itself sat under the list.
-        assert html.index('id="ch-count"') > html.index('id="ch-search"')
-        assert html.index('id="ch-chips"') > html.index('id="ch-count"')
-        head = html.split('class="ch-head"', 1)[1].split("</div>", 2)[0]
-        assert "ch-search" not in head and "ch-new" not in head
-
-    def test_page_rides_the_design_system_shell_and_shared_toolbar(self):
-        """No bespoke chrome and no second filter engine: the page extends the
-        index shell and loads the SHARED toolbar + row menu, which is what keeps
-        it and /library reading as one product."""
-        text = (TEMPLATES / "chats.html").read_text(encoding="utf-8")
-        assert '{% extends "base_index.html" %}' in text
-        assert "css/filter_toolbar.css" in text
-        assert "js/filter_toolbar.js" in text
-        assert "js/components/chat_row_menu.js" in text
-        assert "js/chats_page.js" in text
-        # Page CSS is a sheet, not inline in the body (design-system contract).
-        assert "css/chats.css" in text
-        assert (STATIC / "css" / "chats.css").exists()
 
 
 # ── Archive / restore / delete ────────────────────────────────────────────
@@ -827,11 +478,14 @@ class TestArchiveRestoreDelete:
         repo.archive_session(sid)
 
         free_during_delete: list[bool] = []
-        real_conn = repo._conn
+        real_conn = repo._shared_conn
 
         class _ProbingConn:
             def __init__(self, inner):
                 self._inner = inner
+
+            def cursor(self):
+                return self
 
             def __getattr__(self, name):
                 return getattr(self._inner, name)
@@ -1556,386 +1210,9 @@ class TestMutationResponsesAreTyped:
 # ── The page's own client-side contract ───────────────────────────────────
 
 
-class TestChatsPageScript:
-    def test_actions_use_the_existing_per_session_endpoints(self):
-        js = PAGE_JS.read_text(encoding="utf-8")
-        for path in ("/pin", "/title", "/archived", "/permanent"):
-            assert path in js, f"chats_page.js must call {path}"
-        assert "promptModal" in js, "rename must use the app-wide modal"
-        assert "confirmModal" in js and "danger: true" in js, "delete must be confirmed, destructively"
-        # Archive is reversible, so it is deliberately NOT confirmed — only the
-        # delete path may reach confirmDelete.
-        assert js.count("confirmDelete(") >= 2
-
-    def test_rows_update_in_place_rather_than_reloading(self):
-        """A reload would throw away the search term, segment and sort the caller
-        set up to find these rows — on a tidy-up surface that is most of the work
-        they had done."""
-        js = PAGE_JS.read_text(encoding="utf-8")
-        assert "location.reload" not in js
-        assert "toolbar.refresh()" in js
-        # The bucket set is DERIVED from the row's state flags, so the client and
-        # the server cannot disagree about which view a row belongs to.
-        assert "function syncBuckets" in js
-
-    def test_selection_cannot_survive_a_filter_invisibly(self):
-        """A bulk action must never reach a row the caller can no longer see."""
-        js = PAGE_JS.read_text(encoding="utf-8")
-        assert "syncSelection();" in js.split("onApply:", 1)[1], "the engine's apply hook must re-sync it"
-        assert "r.hidden" in js
-
-    def test_shared_with_me_rows_offer_no_owner_actions(self):
-        """Pin / rename / archive / delete are owner-only server-side (404), so a
-        co-drive conversation someone else owns must show none of them — and no
-        checkbox, or a bulk action would silently skip it."""
-        text = (TEMPLATES / "chats.html").read_text(encoding="utf-8")
-        assert "{% if c.owned %}" in text
-        assert "Shared with you" in text
-        js = PAGE_JS.read_text(encoding="utf-8")
-        assert 'dataset.owned === "1"' in js
-
-    def test_every_mutation_refreshes_the_rail(self):
-        """The rail sits BESIDE this page and lists the same conversations, so
-        anything that moves here has to move there. It did not: an archived
-        conversation went on sitting in the rail's Pinned shelf, and a rename or
-        a delete was just as stale, until the next full page load — because
-        `rail_history.js`'s `load()` was module-private and nothing on the page
-        could reach it.
-
-        The refresh rides `afterMutation`, the single funnel every action on this
-        page already goes through (archive, restore, pin, unpin, rename, delete,
-        and every bulk equivalent), rather than being bolted onto each one."""
-        page = PAGE_JS.read_text(encoding="utf-8")
-        fn = page[page.index("function afterMutation(source)") : page.index("// ---- Feedback for one row's action")]
-        assert "window.railChatHistory.reload()" in fn
-        assert "if (source !== FROM_RAIL && window.railChatHistory && window.railChatHistory.reload)" in fn
-
-        rail = RAIL_JS.read_text(encoding="utf-8")
-        assert "window.railChatHistory = Object.assign(" in rail, "merged, so railChatSections survives"
-        assert "{ reload: load }" in rail
-
-    def test_archiving_offers_an_undo_and_restoring_does_not(self):
-        """Archive is the one row action whose result LEAVES THE VIEW while
-        being reversible, so it is the one that earns a toast: without it the row
-        simply vanished, and undoing a click meant opening Filter, choosing
-        Archived, finding the row and hitting Restore.
-
-        Restore gets none — it happens while the caller is deliberately looking
-        AT the archive, having gone there to do exactly this, so the row leaving
-        is the confirmation and an Undo would only offer to re-archive it.
-
-        It rides the shared `showUndoToast` every admin delete already uses, so
-        the app keeps ONE undo affordance."""
-        page = PAGE_JS.read_text(encoding="utf-8")
-        assert "function announceUndo" in page
-        assert "window.showUndoToast" in page
-        # Absent helper → no toast, never a broken action.
-        assert 'if (typeof window.showUndoToast !== "function") return;' in page
-
-        archive = page[page.index("onArchive: function ()") : page.index("onRestore: function ()")]
-        assert "announceUndo(" in archive
-        restore = page[page.index("onRestore: function ()") : page.index("onDelete: function ()")]
-        assert "announceUndo(" not in restore
-
-        # The bulk equivalent announces ONCE for the batch, and only on a clean
-        # run — an Undo over a half-failed batch would promise to put back rows
-        # that never moved.
-        assert "function runBulk(label, targets, action, onAllDone)" in page
-        assert "if (onAllDone) onAllDone();" in page
-        bulk = page[page.index('} else if (kind === "archive")') : page.index('} else if (kind === "restore")')]
-        assert "announceUndo(" in bulk
-        assert "Promise.all(going.map(" in bulk, "undo puts back exactly the rows this action moved"
-
-    def test_the_shared_undo_toast_accepts_a_callback(self):
-        """/chats un-archives with `PUT .../archived {archived:false}`, which the
-        helper's POST-to-a-URL form cannot express. The two forms report failure
-        differently and must not be conflated: a URL is judged on `response.ok`,
-        a callback on whether its promise settles. Reading `.ok` off a callback's
-        result would break the common case, since the app's own `api()` throws on
-        non-2xx and resolves with parsed JSON that has no `ok` at all."""
-        html = (TEMPLATES / "_app_scripts.html").read_text(encoding="utf-8")
-        toast = html[html.index("window.showUndoToast = function") :]
-        assert "if (typeof restoreUrl === 'function') {" in toast
-        assert "await restoreUrl();   // rejects on failure; nothing to inspect" in toast
-        # The URL form keeps its own check.
-        assert "if (!r.ok) {" in toast
-
-    def test_bulk_failure_does_not_lose_the_rest(self):
-        """One failure among ten must not abort the other nine — allSettled
-        semantics, not a Promise.all that rejects on the first error."""
-        js = PAGE_JS.read_text(encoding="utf-8")
-        assert "function runBulk" in js
-        assert ".catch(function () {" in js
-
-    def test_row_menu_reads_its_row_at_open_time(self):
-        """The page updates rows in place, so a `session` snapshot taken when the
-        menu was built would offer "Pin" on a row it had just pinned."""
-        menu = MENU_JS.read_text(encoding="utf-8")
-        assert "function buildActions" in menu
-        assert "open(btn, buildActions())" in menu
-        # Archive and Restore are one wiring, chosen from the row's own state.
-        assert "s.archived && opts.onRestore" in menu
-        assert "!s.archived && opts.onArchive" in menu
-
-    def test_no_pin_control_anywhere_on_an_archived_row(self):
-        """Pinned and archived are contradictory states, so neither control
-        offers either direction on an archived row.
-
-        A pin means "keep this at the top of my list"; archiving means "this is
-        not in my list". The state is therefore prevented at the source —
-        `archive_session` clears `pinned_at`, the pin endpoint refuses a pin on
-        an archived row, and `_chats_rows` never presents one as pinned — which
-        is why there is no Unpin branch to keep here either: an archived row
-        never carries `data-pinned` for a control to act on."""
-        menu = MENU_JS.read_text(encoding="utf-8")
-        assert "if (!s.archived) {" in menu
-        assert '{ id: "pin", label: s.pinned ? "Unpin" : "Pin"' in menu
-        page = PAGE_JS.read_text(encoding="utf-8")
-        # The bulk bar's availability check AND its action, both gated.
-        assert page.count('r.dataset.pinned !== "1" && r.dataset.archived !== "1"') == 2
-        # Archiving in place drops the pin too, or the row keeps a glyph and a
-        # `data-pinned` that a reload would not reproduce.
-        assert 'if (archived && row.dataset.pinned === "1") setRowPinned(row, false);' in page
-
-    def test_menu_offers_archive_only_where_a_caller_supplies_it(self):
-        """Delete in the shared menu means PERMANENT delete, so the component
-        offers it only to a caller that passes a real delete handler. The rail
-        and the chat page's action is the soft-archive `DELETE /sessions/{id}`,
-        so they wire it as Archive and pass no `onDelete`: a "Delete" item on
-        them was a destructive label on a reversible action."""
-        menu = MENU_JS.read_text(encoding="utf-8")
-        assert "if (opts.onDelete) {" in menu, "Delete must be offered only where a caller wires it"
-        for path in (RAIL_JS, CHAT_JS):
-            js = path.read_text(encoding="utf-8")
-            assert "onArchive: () => archiveSession(" in js, f"{path.name} must offer its soft delete as Archive"
-            assert "onDelete" not in js, f"{path.name} has no permanent delete to offer"
-
-    @staticmethod
-    def _body(js: str, signature: str) -> str:
-        """The source of one function, from its signature to the next function
-        at the same (or lower) indentation — enough to see the confirmation
-        copy and the request it guards side by side."""
-        start = js.index(signature)
-        line = js[js.rindex("\n", 0, start) + 1 : start]
-        indent = line[: len(line) - len(line.lstrip())]
-        end = js.find("\n" + indent + "}\n", start)
-        assert end > start, f"could not find the end of {signature!r}"
-        return js[start:end]
-
-    def test_confirmation_copy_matches_the_route_it_guards(self):
-        """Each "are you sure" dialog must promise what its request does.
-
-        The rail and chat-page menus used to say `"<name>" will be permanently
-        deleted.` over `DELETE /api/chat/sessions/{id}` — which archives. Pin
-        each dialog to its route: the soft route's copy says Archive and names
-        where to restore it; only copy guarding `/permanent` may say
-        "permanently deleted"."""
-        for path in (RAIL_JS, CHAT_JS):
-            body = self._body(path.read_text(encoding="utf-8"), "function archiveSession(")
-            assert "/api/chat/sessions/${" in body and '{ method: "DELETE" }' in body
-            assert "/permanent" not in body, f"{path.name}: archive must call the soft route"
-            assert 'title: "Archive conversation?"' in body
-            assert 'confirmText: "Archive"' in body
-            assert "danger: false" in body, f"{path.name}: a reversible action must not look destructive"
-            assert "Chats → Archived" in body, f"{path.name}: the copy must say where to restore it"
-            assert "permanent" not in body.lower().replace("/permanent", ""), (
-                f"{path.name}: archive copy must not promise a permanent delete"
-            )
-        page = PAGE_JS.read_text(encoding="utf-8")
-        destroy = self._body(page, "function destroy(")
-        assert '"/permanent"' in destroy, "/chats Delete must call the hard-delete route"
-        confirm = self._body(page, "function confirmDelete(")
-        assert "will be permanently deleted" in confirm
-        assert "Archive it instead" in confirm, "/chats Delete copy must offer Archive as the alternative"
-        # And the /chats row menu's Delete runs exactly that pair.
-        on_delete = page[page.index("onDelete: function ()") :]
-        on_delete = on_delete[: on_delete.index("});")]
-        assert "confirmDelete(1" in on_delete and "destroy(row)" in on_delete
-
-    def test_segments_multi_is_documented_in_the_shared_engine(self):
-        """The non-exclusive segment mode is a shared-engine feature, not a
-        page-local fork of the filter code."""
-        js = TOOLBAR_JS.read_text(encoding="utf-8")
-        assert "segMulti" in js
-        assert "multi: true" in js
-        # `all` stops being a wildcard in that mode — the whole reason archived
-        # rows can be excluded from the default view.
-        assert "segValue === 'all' && !segMulti" in js
-
-
 # ── Nothing in the list may be unreachable ────────────────────────────────
 #
 # The default view excludes archived conversations, so the count read "7 of 27
 # chats" with no control anywhere near it and a search for a hidden chat's own
 # title returned nothing: twenty conversations that were put away looked
 # exactly like twenty that were lost (#1974).
-
-
-class TestNothingIsUnreachable:
-    def test_search_looks_past_the_show_filter_not_just_inside_it(self):
-        """A search is a request for one named thing. A filter that hides it makes
-        the thing unfindable, not merely unlisted — so on /chats the search
-        outranks the Show filter. Per-FACET and opt-in (`spansSearch`), which is
-        why it does not leak to Agent or Source: those the reader set on purpose.
-
-        This rode `segments.searchSpansSegments` until the four views became a
-        facet; the option went with them, since /library's tabs — the one
-        remaining `segments` caller — are a real scope and mean it. The
-        behaviour is executed, not just grepped, in
-        tests/test_web_chats_filter_clear.py."""
-        js = TOOLBAR_JS.read_text(encoding="utf-8")
-        assert "searchSpansSegments" not in js and "segSpansOnSearch" not in js
-        facet = js[js.index("function facetMatch(row)") : js.index("function has(allowed, value)")]
-        assert "if (f.spansSearch && searchActive()) continue;" in facet
-        # It has to come BEFORE the facet's own test, or it never runs.
-        assert facet.index("f.spansSearch") < facet.index("f.whenEmpty")
-
-        page = PAGE_JS.read_text(encoding="utf-8")
-        assert "spansSearch: true" in page, "/chats' state facet is what opts in"
-        assert page.index('key: "status"') < page.index("spansSearch: true")
-        # NOT on the attribute toggles or the categories — those the reader set.
-        assert page.index("spansSearch: true") < page.index('key: "pinned"')
-
-    def test_the_count_has_a_control_behind_it(self):
-        """ "7 of 27" is a filter's readout; without something to click it reads
-        as a fault. The way into the archived view sits beside the number that
-        raises the question, not only inside the Filter menu."""
-        html = (TEMPLATES / "chats.html").read_text(encoding="utf-8")
-        assert 'id="ch-show-archived"' in html
-        assert html.index('id="ch-count"') < html.index('id="ch-show-archived"'), (
-            "the control belongs next to the count it explains"
-        )
-        page = PAGE_JS.read_text(encoding="utf-8")
-        fn = page[page.index("function syncHiddenNote()") : page.index("// ---- Show-option counts")]
-        # Goes through the engine, so this and choosing Archived in the menu are
-        # the same act — including growing the chip that takes it back off.
-        assert 'toolbar.setFacet("status", "archived", true)' in page
-        assert '"Show " + archived + " archived"' in fn
-        # Shown ONLY while nothing is applied: that is the state with no control
-        # on screen saying the archive exists, and the only one in which this
-        # control's own number is the number you would actually get.
-        assert 'statusValue() === "active" && !anyFacetApplied() && !searching && archived > 0' in fn
-        # …and recomputed after an action, or archiving the last chat leaves a
-        # control offering an archive with nothing in it.
-        counts = page[page.index("function updateSegmentCounts()") :]
-        assert "syncHiddenNote();" in counts[: counts.index("\n  }")]
-
-    def test_the_engine_exposes_the_facet_setter_it_needs(self):
-        js = TOOLBAR_JS.read_text(encoding="utf-8")
-        api = js[js.index("    return {\n      apply: apply") :]
-        assert "setFacet: setFacet," in api[: api.index("};")]
-        # `setSegment` stays exposed for /library's tabs.
-        assert "setSegment: setSegment," in api[: api.index("};")]
-
-
-# ── The rail is a working set now ─────────────────────────────────────────
-
-
-class TestRailWorkingSet:
-    def test_rail_caps_recents_under_a_chats_destination(self, web_client, admin_cookie, monkeypatch):
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        _enable_chat(web_client, monkeypatch)
-        rail = web_client.get("/library", cookies=admin_cookie).text
-        rail = rail.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-        assert ">Chats<" in rail and ">Recent chats<" not in rail and ">Pinned<" not in rail
-        assert "Show less" not in rail and "rail-history-more" not in rail
-        recent = rail.split('id="rail-chats"', 1)[1].split("</section>", 1)[0]
-        assert '<a class="rail-history-all" href="/chats">View all</a>' in recent
-        assert recent.index('class="rail-history-all"') < recent.index('id="chat-list"'), "View all heads the feed"
-        assert 'id="nav-chats"' in rail
-        chats_at = rail.index('id="nav-chats"')
-        assert rail.index('id="new-chat"') < chats_at, "verb then noun: New chat, then Chats"
-        zone = rail[rail.index('class="rail-nav rail-nav-top"') : rail.index('class="rail-nav rail-nav-browse"')]
-        assert 'id="nav-chats"' in zone, "the stand-in must survive the collapse the lists don't"
-        assert "rail-i--collapsed-only" in zone
-
-    def test_chats_row_is_active_on_the_page_it_leads_to(self, web_client, admin_cookie, monkeypatch):
-        """`.on` in the rail means "you are looking at this". /chats is a
-        destination like Library or Agents, so it takes the tint there — and only
-        there. On /chat the pre-conversation state belongs to New chat above it,
-        and an open conversation is marked in the list below; a Chats row lit on
-        either would put a second you-are-here marker in the column.
-
-        (The link this row replaced deliberately took NO active state, because a
-        quiet footer link tinted like a nav row read as a fourth destination. Now
-        that it IS a destination, the tint is the honest signal.)"""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        _enable_chat(web_client, monkeypatch)
-        _seed(web_client, title="Something")
-
-        def _classes(path: str) -> list[str]:
-            rail = web_client.get(path, cookies=admin_cookie).text
-            rail = rail.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-            row = rail[rail.index('id="nav-chats"') - 200 : rail.index('id="nav-chats"')]
-            return row[row.rindex('class="') + 7 :].split('"')[0].split()
-
-        assert "on" in _classes("/chats")
-        assert "on" not in _classes("/chat")
-        assert "on" not in _classes("/library")
-
-    def test_both_renderers_cap_the_feed_and_pins_share_the_budget(self):
-        for path in (RAIL_JS, CHAT_JS):
-            js = path.read_text(encoding="utf-8")
-            assert "RAIL_RECENT_LIMIT" in js, f"{path.name} must cap the rail's recent feed"
-            assert re.search(r"RAIL_RECENT_LIMIT\s*=\s*20", js), f"{path.name}: same limit in both renderers"
-            assert "slice(0, RAIL_RECENT_LIMIT)" in js
-        rail_js = RAIL_JS.read_text(encoding="utf-8")
-        assert "function capChats()" in rail_js, "one ten-row budget across pins and recents"
-        assert "for (const s of dated.slice(0, RAIL_RECENT_LIMIT))" in rail_js
-        assert "for (const s of pinned) pinnedList.appendChild" in rail_js
-        chat_js = CHAT_JS.read_text(encoding="utf-8")
-        assert "shown.filter(s => !s.pinned && !_isBackgroundRun(s)).slice(0, RAIL_RECENT_LIMIT)" in chat_js
-        assert "for (const s of shown.filter(s => s.pinned)) pinnedUl.appendChild" in chat_js
-
-    def test_rail_renders_no_date_group_headers(self):
-        """At five rows a date header labels a boundary the list is too short to
-        have — "Older" sat inside a section already labelled "Recent". Topnav
-        keeps its five buckets, so the grouping helper stays, topnav-only."""
-        rail_js = RAIL_JS.read_text(encoding="utf-8")
-        assert "cloud-chat-list-group-header" not in rail_js
-        assert "groupByDate" not in rail_js
-        chat_js = CHAT_JS.read_text(encoding="utf-8")
-        assert "Earlier this week" in chat_js, "topnav keeps its date buckets"
-        assert "boundaryLabel" not in chat_js, "the rail's two-bucket variant is retired"
-        css = (STATIC / "css" / "rail.css").read_text(encoding="utf-8")
-        assert 'html[data-ui-layout="rail"] .rail-history .cloud-chat-list-group-header {' not in css
-
-    # `test_topnav_reaches_the_page_too` was here: the topnav's conversations
-    # column carried its own "View all chats" link, because the rail's link was
-    # the rail's alone. Wave 0 (2026-08) retired that chrome, and the rail
-    # answers reachability with a Chats DESTINATION ROW rather than a link
-    # inside the conversation region — deliberately, since a way out cannot
-    # live in the one part of the rail that collapse hides. That row is pinned
-    # by tests/test_ui_layout_theme.py::TestRailChatsDestination.
-
-
-def test_a_sidebar_change_reaches_the_chats_list_in_place():
-    from pathlib import Path
-
-    static = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js"
-    rail = (static / "rail_history.js").read_text()
-    for change in ("announceChange({ id, pinned })", "announceChange({ id: s.id, title })", "announceChange({ id, archived: true })"):
-        assert change in rail, change
-    page = (static / "chats_page.js").read_text()
-    listener = page.split('document.addEventListener("agnes:chat-session-changed"', 1)[1].split("});", 1)[0]
-    assert "setRowPinned(row, change.pinned)" in listener
-    assert "setRowTitle(row, change.title)" in listener
-    assert "setRowArchived(row, true)" in listener
-    assert "afterMutation(FROM_RAIL)" in listener, "settle the page without bouncing the change back to the rail"
-    assert "source !== FROM_RAIL && window.railChatHistory" in page
-
-
-def test_a_row_menu_action_hands_focus_back():
-    from pathlib import Path
-
-    menu = (Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js" / "components" / "chat_row_menu.js").read_text()
-    assert "}).then(() => returnFocus(from, inRail, list));" in menu
-    ret = menu.split("function returnFocus(from, inRail, list) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "active !== document.body) return;" in ret, "never steal focus the user already moved"
-    assert "isShown(from) ? from : null" in ret, "a row a filter just hid cannot take focus"
-    assert "b.dataset.sessionId === sid && isShown(b)" in ret, "a re-rendered row is found again by its conversation"
-    assert 'const scope = inRail ? document.querySelector(".rail") : list;' in ret, "never hand focus to the same chat in the other list, which may be about to re-render"
-    assert 'getElementById("rail-chats-toggle")' in ret, "an archived rail row hands focus to the Chats heading"
-    assert 'list.querySelectorAll(".chat-rowmenu-btn")).find(isShown)' in ret, "elsewhere the nearest visible row takes it"
-    assert "el.getClientRects().length > 0" in menu
-    assert "btn.dataset.sessionId = String(opts.session.id)" in menu

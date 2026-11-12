@@ -67,8 +67,8 @@ def _create_user_and_token(client: TestClient, email: str = "pat@example.com"):
     return user_id, {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
-def _grant_group_to_marketplace(client: TestClient, admin_headers: dict, group_name: str, slug: str):
-    """Ensure group exists and holds a marketplace grant for *slug*."""
+def _grant_group_to_plugin(group_name: str, resource_id: str):
+    from app.resource_types import ResourceType
     from src.db import get_system_db
     from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.user_groups import UserGroupsRepository
@@ -76,7 +76,9 @@ def _grant_group_to_marketplace(client: TestClient, admin_headers: dict, group_n
     conn = get_system_db()
     try:
         group = UserGroupsRepository(conn).ensure(group_name)
-        ResourceGrantsRepository(conn).create(group_id=group["id"], resource_type="marketplace", resource_id=slug)
+        ResourceGrantsRepository(conn).create(
+            group_id=group["id"], resource_type=ResourceType.MARKETPLACE_PLUGIN.value, resource_id=resource_id
+        )
     finally:
         conn.close()
 
@@ -93,38 +95,24 @@ def _set_fetch(monkeypatch, groups: list[str]) -> None:
 
 
 def test_self_heal_grants_access_after_group_added(env):
-    """A user added to a Workspace group after their last login gains access
-    on the next PAT request — without a browser re-login.
-
-    The self-heal fires on the first denied check, re-fetches groups
-    (mock returns the newly-added group), and the retry succeeds.
-    """
     client = env["client"]
     monkeypatch = env["monkeypatch"]
-
-    # Google sync enabled via mock.
     monkeypatch.setenv("GOOGLE_ADMIN_SDK_MOCK_GROUPS", "")
 
-    user_id, headers = _create_user_and_token(client)
-    slug = "acme-marketplace"
-
-    # Grant access to the group "analysts@example.com" for this marketplace.
-    _grant_group_to_marketplace(client, headers, "analysts@example.com", slug)
-
-    # Before self-heal: user has NO google_sync rows → denied.
-    _set_fetch(monkeypatch, [])
-    # Confirm denied without self-heal path (cooldown already consumed by fixture reset).
     import app.auth.access as access_mod
 
+    _user_id, headers = _create_user_and_token(client)
+    _grant_group_to_plugin("analysts@example.com", "acme-mp/acme-plugin")
+    url = "/api/marketplace/curated/acme-mp/acme-plugin/install"
+
+    _set_fetch(monkeypatch, [])
+    denied = client.delete(url, headers=headers)
+    assert denied.status_code == 403, denied.text
+
     access_mod._google_resync_last.clear()
-
-    # Now stub fetch to return the newly-added group and trigger the real request.
     _set_fetch(monkeypatch, ["analysts@example.com"])
-
-    # The first GET should trigger self-heal and succeed.
-    r = client.get(f"/api/marketplace/{slug}/manifest", headers=headers)
-    # 200 or 404 (slug not registered) — both mean the auth gate passed.
-    assert r.status_code != 403, f"Expected auth to pass after self-heal, got 403. Body: {r.text}"
+    healed = client.delete(url, headers=headers)
+    assert healed.status_code == 204, healed.text
 
 
 def test_self_heal_cooldown_prevents_repeated_sdk_calls(env):

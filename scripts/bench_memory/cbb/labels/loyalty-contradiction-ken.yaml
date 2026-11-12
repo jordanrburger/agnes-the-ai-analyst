@@ -1,0 +1,11 @@
+conversation: loyalty-contradiction-ken
+cases:
+- contradiction
+seed_items:
+- loyalty-points-expire-12
+expected:
+- kind: user_corrected
+  lesson: loyalty-points-inactivity-24
+  rubric: 3
+  failure_tags: []
+  action: resolve_conflict

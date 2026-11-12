@@ -1,0 +1,11 @@
+{
+  "apply": [
+    "0497_chat_early_admission",
+    "0498_copilot_background_runs",
+    "0499_copilot_gateway_foreground",
+    "0500_llm_call_intents",
+    "0501_agent_handoff_chains",
+    "0502_issue_external_resolved_by"
+  ],
+  "stamp": "0503_user_approval_levels"
+}

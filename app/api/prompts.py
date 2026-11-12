@@ -44,10 +44,11 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Literal, Optional
+from typing import Any, Dict, Literal, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from jinja2 import TemplateError
 from pydantic import BaseModel, Field
 
@@ -151,7 +152,7 @@ def _reject_token_placeholder(content: str) -> None:
     """400 when install-prompt content references the retired ``{token}``.
 
     The renderer stopped substituting `{token}` when the PAT handoff moved
-    to the install guide's own login-token step (/how-it-works#cli, and
+    to the install guide's own login-token step (/home#cli, and
     /home's step 4): the token is saved to ~/.agnes/token before the prompt
     is generated, and the prompt body must stay token-free. Content still
     carrying the placeholder would emit the literal string `{token}` and
@@ -302,6 +303,26 @@ class BindGitRequest(BaseModel):
     git_path: str = Field(..., min_length=1, max_length=1024)
 
 
+class StatusResponse(BaseModel):
+    status: str
+    reread_notice: Optional[Dict[str, Any]] = None
+
+
+class SourceResponse(BaseModel):
+    status: str
+    source_mode: str
+
+
+class BindGitResponse(BaseModel):
+    status: str
+    source_mode: str
+    git_path: str
+
+
+class PreviewResponse(BaseModel):
+    content: str
+
+
 class PreviewRequest(BaseModel):
     content: str = Field(..., min_length=1, max_length=200_000)
     # "setup": the prompt as /setup renders it for THIS admin (today's preview).
@@ -431,7 +452,7 @@ async def get_prompt(
     )
 
 
-@router.put("/api/admin/prompts/{kind}")
+@router.put("/api/admin/prompts/{kind}", response_model=StatusResponse)
 async def put_prompt(
     kind: str,
     payload: PromptPutRequest,
@@ -453,6 +474,10 @@ async def put_prompt(
         )
     _validate_template(kind, payload.content)
     repo.set(payload.content, updated_by=user["email"])
+    if kind == "facts-extraction":
+        from connectors.sharepoint.facts_counts import reread_notice
+
+        return {"status": "ok", "reread_notice": await run_in_threadpool(reread_notice)}
     return {"status": "ok"}
 
 
@@ -476,7 +501,7 @@ async def reset_prompt(
     return Response(status_code=204)
 
 
-@router.post("/api/admin/prompts/{kind}/source")
+@router.post("/api/admin/prompts/{kind}/source", response_model=SourceResponse)
 async def set_source(
     kind: str,
     payload: SourceRequest,
@@ -502,7 +527,7 @@ async def set_source(
     return {"status": "ok", "source_mode": payload.mode}
 
 
-@router.post("/api/admin/prompts/{kind}/bind-git")
+@router.post("/api/admin/prompts/{kind}/bind-git", response_model=BindGitResponse)
 async def bind_git(
     kind: str,
     payload: BindGitRequest,
@@ -563,7 +588,7 @@ async def bind_git(
     return {"status": "ok", "source_mode": "git", "git_path": payload.git_path}
 
 
-@router.post("/api/admin/prompts/{kind}/preview")
+@router.post("/api/admin/prompts/{kind}/preview", response_model=PreviewResponse)
 async def preview_prompt(
     kind: str,
     payload: PreviewRequest,

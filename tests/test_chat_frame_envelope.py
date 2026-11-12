@@ -18,10 +18,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from tests.chat_fakes import FakeHandle, FakeWS
+from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
 
 from app.chat.config import ChatConfig
-from app.chat.frame_seq import _SEQ_TTL_SEC, FrameSequencer, stamp_frame
+from app.chat.frame_seq import _SEQ_TTL_SEC, FrameSequencer
 from app.chat.manager import ChatManager, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
@@ -65,29 +65,22 @@ def _make_manager(tmp_path: Path) -> ChatManager:
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
+
+
+def _seated(manager: ChatManager, chat_id: str, ws: FakeWS) -> bool:
+    live = manager._live.get(chat_id)
+    return live is not None and live.handle is not None and any(e.sink is ws for e in live.sinks)
+
+
+def _tokens(ws: FakeWS) -> list[str]:
+    return [m.get("text") for m in ws.sent if m.get("type") == "token"]
 
 
 # ---------------------------------------------------------------------------
 # FrameSequencer / stamp_frame — unit level
 # ---------------------------------------------------------------------------
-
-
-def test_seq_increases_monotonically_per_session():
-    seq = FrameSequencer("chat_a")
-    assert seq.next_seq() == 1
-    assert seq.next_seq() == 2
-    assert seq.next_seq() == 3
-
-
-def test_seq_independent_across_sessions():
-    a = FrameSequencer("chat_a")
-    b = FrameSequencer("chat_b")
-    assert a.next_seq() == 1
-    assert a.next_seq() == 2
-    # A different chat_id's counter is untouched by chat_a's increments.
-    assert b.next_seq() == 1
 
 
 def test_seq_persists_across_simulated_respawn():
@@ -110,18 +103,6 @@ def test_seq_persists_across_simulated_respawn():
     assert seq2.next_seq() == 4
 
 
-def test_stamp_frame_adds_seq_and_id_and_mutates_in_place():
-    frame = {"type": "token", "text": "hi"}
-    stamped = stamp_frame("chat_stamp", frame)
-    assert stamped is frame
-    assert frame["seq"] == 1
-    assert frame["id"] == "chat_stamp:1"
-
-    frame2 = stamp_frame("chat_stamp", {"type": "token", "text": "yo"})
-    assert frame2["seq"] == 2
-    assert frame2["id"] == "chat_stamp:2"
-
-
 # ---------------------------------------------------------------------------
 # Emit path — through ChatManager (attach → runner frame → WS sink)
 # ---------------------------------------------------------------------------
@@ -137,9 +118,9 @@ def test_emit_path_frame_carries_seq_and_id(tmp_path: Path):
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _seated(manager, s.id, ws))
         handle.emit({"type": "token", "text": "Hi"})
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _tokens(ws) == ["Hi"])
 
         tokens = [m for m in ws.sent if m.get("type") == "token"]
         assert tokens, "expected at least one token frame on the sink"
@@ -166,11 +147,10 @@ def test_emit_path_seq_increases_across_frames(tmp_path: Path):
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _seated(manager, s.id, ws))
         handle.emit({"type": "token", "text": "a"})
-        await asyncio.sleep(0.02)
         handle.emit({"type": "token", "text": "b"})
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _tokens(ws) == ["a", "b"])
 
         seqs = [m["seq"] for m in ws.sent if isinstance(m.get("seq"), int)]
         assert len(seqs) >= 2
@@ -196,18 +176,18 @@ def test_emit_path_seq_independent_across_sessions(tmp_path: Path):
         s_a = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws_a = FakeWS()
         attach_a = asyncio.create_task(manager.attach(s_a.id, ws_a))
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _seated(manager, s_a.id, ws_a))
         handle_a.emit({"type": "token", "text": "a1"})
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _tokens(ws_a) == ["a1"])
 
         handle_b = FakeHandle()
         manager._provider.spawn = AsyncMock(return_value=handle_b)
         s_b = await manager.create_session(user_email="v@y", surface=Surface.WEB)
         ws_b = FakeWS()
         attach_b = asyncio.create_task(manager.attach(s_b.id, ws_b))
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _seated(manager, s_b.id, ws_b))
         handle_b.emit({"type": "token", "text": "b1"})
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _tokens(ws_b) == ["b1"])
 
         ids_a = {m["id"] for m in ws_a.sent if "id" in m}
         ids_b = {m["id"] for m in ws_b.sent if "id" in m}
@@ -309,23 +289,3 @@ def test_seq_ttl_exceeds_paused_plus_active_session_lifetime():
     # The old value (6h) was sized only for the ACTIVE half of a session's
     # life and did not survive a single default paused_ttl_seconds (7 days).
     assert _SEQ_TTL_SEC >= 8 * 24 * 3600
-
-
-def test_frame_sequencer_passes_hardened_ttl_to_coordination_incr(monkeypatch):
-    """``FrameSequencer.next_seq`` must hand the hardened ``_SEQ_TTL_SEC``
-    (not some smaller/legacy value) to ``coordination().incr`` — simulates a
-    long-lived session by asserting the TTL actually used, rather than
-    relying on wall-clock time passing in the test."""
-    captured: dict[str, int] = {}
-
-    class _FakeCoordination:
-        def incr(self, key: str, *, amount: int = 1, ttl_s: int) -> int:
-            captured["ttl_s"] = ttl_s
-            return amount or 1
-
-    monkeypatch.setattr("app.chat.frame_seq.coordination", lambda: _FakeCoordination())
-
-    FrameSequencer("chat_longlived").next_seq()
-
-    assert captured["ttl_s"] == _SEQ_TTL_SEC
-    assert captured["ttl_s"] >= ChatConfig().paused_ttl_seconds

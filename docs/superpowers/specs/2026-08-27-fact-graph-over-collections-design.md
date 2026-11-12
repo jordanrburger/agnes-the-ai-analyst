@@ -1669,9 +1669,9 @@ bug).
 4. **Write path** — ingest per §7.2 with the gate at the door; corrections;
    run report; orphan sweep as a post-step.
 5. **Measurement harness** (EQ0, EQ3, EQ9) before more surface. It lives
-   in `scripts/eval/` with fixtures (the frozen prompt strings, the planted
-   ground truth) under `tests/fixtures/eval/` — committed under the header's
-   scope-note waiver. Step 1's ontology translation is a one-off script
+   in `scripts/eval/` with synthetic fixtures under `tests/fixtures/eval/`; no
+   customer prompt, rubric or document is committed there (the evaluator
+   design of 2026-10-14 removed the earlier workbook fixtures). Step 1's ontology translation is a one-off script
    posting through the semantic-model API (the builder UI is step 9, not a
    dependency).
 6. **Query surface** — the three tools across REST/CLI/MCP with caps.

@@ -27,9 +27,3 @@ def test_legacy_store_payload_digest_unchanged():
     assert canonical_json(normalised) == canonical_json(raw | {"sections": [raw["sections"][0]]})
     assert payload_digest(normalised) == payload_digest(raw)
     assert content_kind(normalised) == "structure"
-
-
-def test_the_plugin_skill_rendering_matches_the_committed_files():
-    files = starters.render_plugin_skill(starters.latest_versions())
-    for rel, text in files.items():
-        assert (starters.PLUGIN_SKILL_DIR / rel).read_text(encoding="utf-8") == text

@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
@@ -40,17 +41,18 @@ function DocumentationPageRoute() {
       nav={(doc) => pageNav(siblings.data?.pages ?? [], doc.slug)}
       footer={() => (
         <>
-          Can't find what you need? Ask {brandShort} in <a href="/chat">chat</a> — it reads this
-          documentation too — or <a href="/documentation">search all pages</a>.
+          Can't find what you need? Ask {brandShort} in <AppLink href="/chat">chat</AppLink> — it
+          reads this documentation too — or{' '}
+          <AppLink href="/documentation">search all pages</AppLink>.
         </>
       )}
-      loading={<StateView state="loading" message="Loading documentation…" />}
+      loading="Loading documentation…"
       failed={<StateView state="failed" message="Failed to load this page." />}
       notFound={
         <StateView
           state="not_found"
           message="Documentation page not found."
-          action={<a href="/documentation">Browse documentation</a>}
+          action={<AppLink href="/documentation">Browse documentation</AppLink>}
         />
       }
     />

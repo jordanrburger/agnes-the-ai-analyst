@@ -7,6 +7,7 @@ import { errorText } from '../format'
 import { noticeColumns } from './columns'
 import { NOTICE_KINDS } from './kinds'
 import { NOTICE_STATUSES, type NoticeSearch, type NoticeStatus } from './search'
+import { pluralWord } from '../../../patterns/pluralize'
 
 const ANY_KIND = 'any'
 const ANY_STATUS = 'all'
@@ -44,7 +45,7 @@ function LiveNote({ liveCount }: { liveCount?: number }) {
       ? 'Live conditions appear at the top of the page while they last.'
       : liveCount === 0
         ? 'No live conditions right now.'
-        : `${liveCount} live ${liveCount === 1 ? 'condition is' : 'conditions are'} shown at the top of the page while ${liveCount === 1 ? 'it lasts' : 'they last'}.`
+        : `${liveCount} live ${pluralWord(liveCount, 'condition is', 'conditions are')} shown at the top of the page while ${pluralWord(liveCount, 'it lasts', 'they last')}.`
   return (
     <section aria-label="Live conditions and the notice log">
       <Note tone="neutral">
@@ -95,7 +96,6 @@ export function NoticesPanel({
             <Select
               id="wallet-notice-kind"
               aria-label="Notice kind"
-              sizing="small"
               items={KIND_ITEMS}
               value={kind || ANY_KIND}
               onValueChange={(value) =>
@@ -105,7 +105,6 @@ export function NoticesPanel({
             <Select
               id="wallet-notice-status"
               aria-label="Notice status"
-              sizing="small"
               items={STATUS_ITEMS}
               value={status ?? ANY_STATUS}
               onValueChange={(value) =>
@@ -116,7 +115,7 @@ export function NoticesPanel({
               }
             />
             {filtered && (
-              <Button type="button" variant="outline" size="small" onClick={() => onSearch({})}>
+              <Button type="button" variant="secondary" size="small" onClick={() => onSearch({})}>
                 Clear filters
               </Button>
             )}
@@ -147,7 +146,7 @@ export function NoticesPanel({
       {notices.hasNextPage && (
         <Button
           type="button"
-          variant="outline"
+          variant="secondary"
           size="small"
           disabled={notices.isFetchingNextPage}
           onClick={() => void notices.fetchNextPage()}

@@ -9,7 +9,7 @@ agent may read, explain and propose; a person acts on the Wallet page
 
 | Role | Granted by | Can |
 |---|---|---|
-| Instance admin | Admin group | wallet key and chain endpoint (`agnes admin wallet key generate|set|delete`, `rpc set [--network]`, `secrets`), switches and `wallet.*` settings in server configuration, plus everything a manager can |
+| Instance admin | Admin group | wallet key and chain endpoint (`agnes admin wallet key generate|set|delete`, `rpc set [--network]`, `secrets`), switches and `wallet.*` settings in Instance settings, plus everything a manager can |
 | Finance manager | Agent Wallet grant `default` | all reads and exports; allowances (set, freeze, unfreeze), merchants (block, promote with ceilings, unblock), wallet freeze, unfreeze and `resume-scan`, revoking anyone's mandate, revoking, narrowing, locking, reprovisioning and testing purchased access; acknowledging and resolving notices |
 | Finance investigator | grant `finance-investigate` | all reads and exports; acknowledging and resolving notices; no spending control |
 | Finance reader | grant `finance-read` | all reads and exports; no controls, no acknowledging |
@@ -44,7 +44,7 @@ control and never present a proposal as done.
 | `chain_unavailable` lasting | admin | the chain endpoint points at the wrong network or is down; fix it with `rpc set` |
 | `allowance_missing`, `allowance_*_exhausted`, `user_frozen`, `allowance_frozen` | finance manager | `agnes admin wallet allowance set <email> --daily ... --monthly ...` or `allowance unfreeze` |
 | `merchant_blocked`, `merchant_budget_exhausted` | finance manager | `merchant unblock`, or a higher ceiling with `merchant promote` |
-| `over_instance_ceiling` | admin | `wallet.max_purchase_usd` in server configuration |
+| `over_instance_ceiling` | admin | `wallet.max_purchase_usd` in Instance settings |
 | `intent_check_unavailable` lasting | admin | the intent check's model provider |
 | `access_revoked`, `sharing_locked` | finance manager | a deliberate decision; revocation is final |
 

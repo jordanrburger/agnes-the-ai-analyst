@@ -1,17 +1,20 @@
-import { Badge, StatusDot, Truncated } from '@keboola/design'
+import { AppLink } from '../../patterns/AppLink'
+import { Badge, Truncated } from '@keboola/design'
 import { GitForkIcon, PackageIcon } from '@keboola/design/icons'
-import { RowActions, type Column, type RowAction } from '../../patterns'
-import { fmtDate, safeHttpUrl, shortRef, shortSha, urlParts } from './format'
+import {
+  RowActions,
+  StatusMark,
+  Timestamp,
+  formatTimestamp,
+  type Column,
+  type RowAction,
+} from '../../patterns'
+import { safeHttpUrl, shortRef, shortSha, urlParts } from './format'
 import type { Marketplace } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
-export function matchesFilter(m: Marketplace, filter: string): boolean {
-  const q = filter.trim().toLowerCase()
-  if (!q) return true
-  return (
-    (m.id ?? '').toLowerCase().includes(q) ||
-    (m.name ?? '').toLowerCase().includes(q) ||
-    (m.url ?? '').toLowerCase().includes(q)
-  )
+export function searchText(m: Marketplace): string[] {
+  return [m.id ?? '', m.name ?? '', m.url ?? '']
 }
 
 function LastSync({ m }: { m: Marketplace }) {
@@ -22,16 +25,15 @@ function LastSync({ m }: { m: Marketplace }) {
   }
   if (m.last_error) {
     return (
-      <Badge variant="pill" color="red" title={m.last_error}>
-        failed {fmtDate(m.last_synced_at)}
-      </Badge>
+      <span title={m.last_error}>
+        <StatusMark tone="failed" label="Failed" /> <Timestamp value={m.last_synced_at} />
+      </span>
     )
   }
   if (m.last_synced_at) {
     return (
-      <span className="tw:inline-flex tw:items-center tw:gap-1.5 tw:whitespace-nowrap">
-        <StatusDot status="success" size="large" className="tw:size-2.5" />
-        {fmtDate(m.last_synced_at)}
+      <span className="tw:whitespace-nowrap">
+        <Timestamp value={m.last_synced_at} />
       </span>
     )
   }
@@ -100,9 +102,9 @@ function UrlCell({ m }: { m: Marketplace }) {
   return (
     <>
       {href ? (
-        <a href={href} target="_blank" rel="noopener noreferrer" className="tw:block">
+        <AppLink href={href} external className="tw:block">
           {label}
-        </a>
+        </AppLink>
       ) : (
         label
       )}
@@ -127,27 +129,46 @@ function UrlCell({ m }: { m: Marketplace }) {
   )
 }
 
+export function tokenExpiryLabel(m: Marketplace): string | null {
+  if (!m.has_token) return null
+  if (m.token_expiry_status === 'expired')
+    return `expired ${formatTimestamp(m.token_expires_at?.slice(0, 10), { dateOnly: true }) || '—'}`
+  if (m.token_expiry_status === 'expiring') {
+    const days = m.token_expires_in_days ?? 0
+    return days <= 0 ? 'expires today' : `expires in ${pluralize(days, 'day')}`
+  }
+  if (m.token_expiry_status === 'ok')
+    return `expires ${formatTimestamp(m.token_expires_at?.slice(0, 10), { dateOnly: true }) || '—'}`
+  return 'expiry not recorded'
+}
+
 function TokenCell({ m }: { m: Marketplace }) {
+  const expiry = tokenExpiryLabel(m)
   const title = m.has_token
     ? `Authenticated via ${m.token_env || 'PAT'}${m.token_set_by ? ` — set by ${m.token_set_by}` : ''}${
-        m.token_set_at ? ` on ${fmtDate(m.token_set_at)}` : ''
-      }`
+        m.token_set_at ? ` on ${formatTimestamp(m.token_set_at)}` : ''
+      }${expiry ? ` — ${expiry}` : ''}`
     : 'Public / no token'
+  const alert = m.token_expiry_status === 'expired' || m.token_expiry_status === 'expiring'
   return (
     <>
-      <span title={title}>
-        <StatusDot
-          status={m.has_token ? 'success' : 'neutral'}
-          size="large"
-          label={title}
-          className={m.has_token ? 'tw:size-2.5' : 'tw:size-2.5 tw:bg-border'}
-        />
+      <span title={title} className={m.has_token ? undefined : 'tw:text-muted-foreground'}>
+        {m.has_token ? 'Set' : 'None'}
       </span>
       {m.has_token && m.token_set_by && (
         <small>
-          {m.token_set_by.split('@')[0]} · {fmtDate(m.token_set_at)}
+          {m.token_set_by.split('@')[0]} · <Timestamp value={m.token_set_at} />
         </small>
       )}
+      {alert && expiry && (
+        <span title="Rotate the token in Edit and record the new expiry; the nightly sync fails once the host rejects the old one">
+          <StatusMark
+            tone={m.token_expiry_status === 'expired' ? 'failed' : 'needs-you'}
+            label={`Token ${expiry}`}
+          />
+        </span>
+      )}
+      {m.has_token && m.token_expiry_status === 'ok' && expiry && <small>{expiry}</small>}
     </>
   )
 }
@@ -165,14 +186,7 @@ export const MARKETPLACE_COLUMNS: Column<Marketplace>[] = [
     id: 'plugins',
     header: 'Plugins',
     headTitle: 'Plugins discovered in .claude-plugin/marketplace.json on last sync',
-    cell: (m) =>
-      m.plugin_count > 0 ? (
-        <Badge variant="pill" color="green-inverse">
-          {m.plugin_count}
-        </Badge>
-      ) : (
-        <span>0</span>
-      ),
+    cell: (m) => <span>{m.plugin_count}</span>,
   },
   {
     id: 'last_sync',
@@ -187,7 +201,8 @@ export const MARKETPLACE_COLUMNS: Column<Marketplace>[] = [
   {
     id: 'token',
     header: 'Token',
-    headTitle: 'Auth token persisted to .env_overlay (not the DB)',
+    headTitle:
+      'Auth token persisted to the instance vault (never the DB), who set it, and when it expires',
     cell: (m) => <TokenCell m={m} />,
   },
 ]

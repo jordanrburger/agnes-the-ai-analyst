@@ -35,11 +35,13 @@ from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.auth.access import can_access
+from app.auth.access import can_access, is_user_admin
 from app.auth.dependencies import get_current_user
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.services.stack_resolver import StackResolver
+from src.sharepoint_access import turn_marks
+from src.sharepoint_access.scope import read_scope_for_request
 
 logger = logging.getLogger(__name__)
 
@@ -207,6 +209,38 @@ async def browse_stack(
     return {"items": items}
 
 
+def _resource_candidates(rt: ResourceType, reference: str) -> list[dict]:
+    from src.repositories import data_packages_repo, memory_domains_repo
+
+    repo = data_packages_repo() if rt == ResourceType.DATA_PACKAGE else memory_domains_repo()
+    candidates: dict[str, dict] = {}
+    for row in (repo.get(reference), repo.get_by_slug(reference)):
+        if row:
+            candidates.setdefault(row["id"], row)
+    return list(candidates.values())
+
+
+def _resolve_resource_id(rt: ResourceType, reference: str, visible: set[str] | None) -> str | None:
+    ids = [row["id"] for row in _resource_candidates(rt, reference) if visible is None or row["id"] in visible]
+    if len(ids) > 1:
+        raise HTTPException(status_code=409, detail="ambiguous_resource_reference")
+    return ids[0] if ids else None
+
+
+def _visible_ids(user: dict, rt: ResourceType) -> set[str] | None:
+    if is_user_admin(user["id"]):
+        return None
+    return {e.id for e in StackResolver().browse(user["id"], rt)}
+
+
+def _drop_subscriptions_to_hidden(user: dict, rt: ResourceType, reference: str) -> None:
+    from src.repositories import user_stack_subscriptions_repo
+
+    candidates = _resource_candidates(rt, reference)
+    if len(candidates) == 1:
+        user_stack_subscriptions_repo().unsubscribe(user["id"], str(rt), candidates[0]["id"])
+
+
 def subscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
     """The mutation body of ``POST /api/stack/subscribe`` — see the route's
     own docstring for the auto-membership vs. classic semantics.
@@ -216,6 +250,13 @@ def subscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
     never re-implementing the RBAC check (``can_access``) or the resolver
     write. The route below is now a thin HTTP wrapper over this."""
     _reject_co_session(user)
+    visible = _visible_ids(user, rt)
+    resolved = _resolve_resource_id(rt, resource_id, visible)
+    if resolved is None:
+        if visible is None:
+            raise HTTPException(status_code=404, detail="no_such_resource")
+        raise HTTPException(status_code=403, detail="no_grant")
+    resource_id = resolved
     if not can_access(user["id"], rt.value, resource_id):
         raise HTTPException(status_code=403, detail="no_grant")
     resolver = StackResolver()
@@ -234,6 +275,14 @@ def unsubscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None
     """The mutation body of ``DELETE /api/stack/subscription/{type}/{id}``
     — see :func:`subscribe_resource`'s docstring for why this is extracted."""
     _reject_co_session(user)
+    visible = _visible_ids(user, rt)
+    resolved = _resolve_resource_id(rt, resource_id, visible)
+    if resolved is None:
+        if visible is None:
+            raise HTTPException(status_code=404, detail="no_such_resource")
+        _drop_subscriptions_to_hidden(user, rt, resource_id)
+        return
+    resource_id = resolved
     resolver = StackResolver()
     resolver.remove_from_stack(user["id"], rt, resource_id)
     _emit_event(
@@ -312,7 +361,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
     SAME service function in-process for the `files` kind, never
     re-implementing the ``can_access_collection`` RBAC check."""
     _reject_co_session(user)
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
     from app.services.artefact_access import (
         build_artefact_access_context,
         collection_visibility,
@@ -322,10 +371,8 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
 
     uid = user["id"]
     col = file_corpora_repo().get(corpus_id)
-    if not col:
+    if not col or not can_user_access_collection(user, corpus_id):
         raise HTTPException(status_code=404, detail="artefact_not_found")
-    if not can_access_collection(uid, corpus_id):
-        raise HTTPException(status_code=403, detail="no_access")
 
     user_stack_subscriptions_repo().subscribe(uid, ResourceType.COLLECTION.value, corpus_id)
     _emit_event(event_type="stack.artefact_add", user=user, props={"resource_id": corpus_id})
@@ -336,17 +383,18 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
     # Local import — the card normalizer lives in app/web/router.py (the web
     # page that owns its presentation contract); deferred to request time to
     # avoid a module-load-order dependency between the two routers.
-    from app.web.router import _catalog_card_stack_artefact
+    from app.web.library_index import catalog_card_stack_artefact
 
     cf_repo = corpus_files_repo()
     try:
-        files = cf_repo.list_for_corpus(corpus_id)
+        files = cf_repo.list_for_corpus(corpus_id, scope=read_scope_for_request(user))
     except Exception:
         files = []
     file_count = len(files)
     first_file = None
     if file_count == 1:
         f0 = files[0]
+        turn_marks.note_files([f0.get("id")])
         first_file = {
             "filename": f0.get("filename"),
             "file_type": f0.get("file_type"),
@@ -354,7 +402,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
         }
     ctx = build_artefact_access_context(uid)
     visibility, visibility_label = collection_visibility(ctx, corpus_id)
-    card = _catalog_card_stack_artefact(
+    card = catalog_card_stack_artefact(
         {**col, "file_count": file_count, "first_file": first_file},
         visibility=visibility,
         visibility_label=visibility_label,
@@ -380,9 +428,10 @@ async def add_artefact_to_stack(
     user: dict = Depends(get_current_user),
 ):
     """Add an artifact (a ``file_corpora`` collection) to the caller's Stack
-    so the default agent can use it. 404 if the collection doesn't exist
-    (or is soft-deleted); 403 if the caller cannot access it (not owned, not
-    shared with one of their groups, not workspace-published). Idempotent —
+    so the default agent can use it. 404 if the collection doesn't exist,
+    is soft-deleted, or the caller cannot access it (not owned, not shared
+    with one of their groups, not workspace-published): the same answer for
+    all three, so the route cannot confirm a collection exists. Idempotent —
     adding an already-in-stack artifact just re-confirms membership.
 
     Returns the same catalog-card shape My Stack renders (``card``), so the

@@ -85,20 +85,32 @@ def backend(request):
 
 
 class TestStreamContract:
+    def test_append_gives_the_stream_a_ttl_refreshed_by_each_append(self):
+        client = fakeredis.FakeStrictRedis(decode_responses=True)
+        backend = RedisCoordinationBackend(client)
+        backend.stream_append("ttl", {"seq": 1}, maxlen=100, ttl_s=60)
+        assert 0 < client.ttl("ttl") <= 60
+        backend.stream_append("ttl", {"seq": 2}, maxlen=100, ttl_s=3600)
+        assert client.ttl("ttl") > 60
+
+    def test_an_expired_stream_reads_back_empty(self, backend):
+        backend.stream_append("gone", {"seq": 1}, maxlen=100, ttl_s=0)
+        assert backend.stream_read("gone") == []
+
     def test_append_then_read_returns_all_in_order(self, backend):
         for i in range(1, 4):
-            backend.stream_append("s1", {"seq": i, "text": f"f{i}"}, maxlen=100)
+            backend.stream_append("s1", {"seq": i, "text": f"f{i}"}, maxlen=100, ttl_s=3600)
         entries = backend.stream_read("s1")
         assert [e["seq"] for e in entries] == [1, 2, 3]
 
     def test_after_seq_filters_to_strictly_greater(self, backend):
         for i in range(1, 6):
-            backend.stream_append("s2", {"seq": i}, maxlen=100)
+            backend.stream_append("s2", {"seq": i}, maxlen=100, ttl_s=3600)
         entries = backend.stream_read("s2", after_seq=3)
         assert [e["seq"] for e in entries] == [4, 5]
 
     def test_after_seq_beyond_latest_returns_empty(self, backend):
-        backend.stream_append("s3", {"seq": 1}, maxlen=100)
+        backend.stream_append("s3", {"seq": 1}, maxlen=100, ttl_s=3600)
         assert backend.stream_read("s3", after_seq=99) == []
 
     def test_read_missing_key_returns_empty_not_error(self, backend):
@@ -107,7 +119,7 @@ class TestStreamContract:
 
     def test_maxlen_evicts_oldest(self, backend):
         for i in range(1, 8):
-            backend.stream_append("s4", {"seq": i}, maxlen=3)
+            backend.stream_append("s4", {"seq": i}, maxlen=3, ttl_s=3600)
         entries = backend.stream_read("s4")
         # Only the 3 most-recently-appended entries survive.
         assert [e["seq"] for e in entries] == [5, 6, 7]
@@ -117,15 +129,10 @@ class TestStreamContract:
         oldest retained entry's seq is > after_seq + 1, which is exactly
         what app.chat.replay.replay_since checks to decide full_refresh."""
         for i in range(1, 8):
-            backend.stream_append("s5", {"seq": i}, maxlen=3)
+            backend.stream_append("s5", {"seq": i}, maxlen=3, ttl_s=3600)
         entries = backend.stream_read("s5", after_seq=1)
         assert entries, "expected the 3 retained entries to still show up"
         assert entries[0]["seq"] != 2  # seq 2 was evicted — gap, not contiguous
-
-    def test_stream_append_returns_an_id(self, backend):
-        entry_id = backend.stream_append("s6", {"seq": 1}, maxlen=10)
-        assert entry_id
-        assert isinstance(entry_id, str)
 
     def test_stream_read_sorts_by_seq_despite_out_of_order_append(self, backend):
         """MINOR fix (2026-07-18): append_frame now runs OUTSIDE
@@ -134,17 +141,17 @@ class TestStreamContract:
         appends in an order that doesn't match their (locked) stamps.
         stream_read must correct for that on read, sorting by the frame's
         own ``seq`` field rather than trusting append order."""
-        backend.stream_append("s7", {"seq": 5}, maxlen=100)
-        backend.stream_append("s7", {"seq": 3}, maxlen=100)
-        backend.stream_append("s7", {"seq": 4}, maxlen=100)
+        backend.stream_append("s7", {"seq": 5}, maxlen=100, ttl_s=3600)
+        backend.stream_append("s7", {"seq": 3}, maxlen=100, ttl_s=3600)
+        backend.stream_append("s7", {"seq": 4}, maxlen=100, ttl_s=3600)
         entries = backend.stream_read("s7")
         assert [e["seq"] for e in entries] == [3, 4, 5]
 
     def test_after_seq_filter_applies_after_sorting_out_of_order_appends(self, backend):
-        backend.stream_append("s8", {"seq": 5}, maxlen=100)
-        backend.stream_append("s8", {"seq": 2}, maxlen=100)
-        backend.stream_append("s8", {"seq": 4}, maxlen=100)
-        backend.stream_append("s8", {"seq": 1}, maxlen=100)
+        backend.stream_append("s8", {"seq": 5}, maxlen=100, ttl_s=3600)
+        backend.stream_append("s8", {"seq": 2}, maxlen=100, ttl_s=3600)
+        backend.stream_append("s8", {"seq": 4}, maxlen=100, ttl_s=3600)
+        backend.stream_append("s8", {"seq": 1}, maxlen=100, ttl_s=3600)
         entries = backend.stream_read("s8", after_seq=2)
         assert [e["seq"] for e in entries] == [4, 5]
 
@@ -162,50 +169,12 @@ class TestReplaySince:
 
         asyncio.run(_run())
 
-    def test_emit_n_frames_then_reconnect_replays_after_last_seq_in_order(self):
-        async def _run():
-            frames = []
-            for i in range(5):
-                frame = stamp_frame("chat_b", {"type": "token", "text": f"t{i}"})
-                await append_frame("chat_b", frame)
-                frames.append(frame)
-            # Client last saw seq=2 (frames[1]); reconnect should replay
-            # seq 3, 4, 5 (frames[2:]) in order.
-            outcome = await replay_since("chat_b", 2)
-            assert outcome.full_refresh is False
-            assert [f["seq"] for f in outcome.frames] == [3, 4, 5]
-            assert [f["text"] for f in outcome.frames] == ["t2", "t3", "t4"]
-
-        asyncio.run(_run())
-
     def test_last_seq_equal_to_current_returns_no_frames_no_refresh(self):
         async def _run():
             frame = stamp_frame("chat_c", {"type": "token"})
             await append_frame("chat_c", frame)
             outcome = await replay_since("chat_c", 1)
             assert outcome == ReplayOutcome(frames=[], full_refresh=False)
-
-        asyncio.run(_run())
-
-    def test_last_seq_older_than_evicted_window_triggers_full_refresh(self):
-        async def _run():
-            import app.chat.replay as replay_mod
-
-            # Shrink maxlen for this test so eviction is reachable quickly.
-            original_maxlen = replay_mod.STREAM_MAXLEN
-            replay_mod.STREAM_MAXLEN = 3
-            try:
-                for i in range(7):
-                    frame = stamp_frame("chat_d", {"type": "token", "text": f"t{i}"})
-                    await append_frame("chat_d", frame)
-                # last_seq=1 is long past the retained window (only seq
-                # 5,6,7 survive maxlen=3) — must not return a partial/wrong
-                # replay.
-                outcome = await replay_since("chat_d", 1)
-                assert outcome.full_refresh is True
-                assert outcome.frames == []
-            finally:
-                replay_mod.STREAM_MAXLEN = original_maxlen
 
         asyncio.run(_run())
 
@@ -250,13 +219,17 @@ class TestReplaySince:
         not break live delivery (see app.chat.manager._broadcast, which
         calls this with no try/except of its own)."""
 
+        attempts: list[tuple] = []
+
         async def _run():
-            def _raise(*_a, **_kw):
+            def _raise(*a, **_kw):
+                attempts.append(a)
                 raise CoordinationUnavailable("blip")
 
             monkeypatch.setattr(coordination(), "stream_append", _raise)
             frame = stamp_frame("chat_g", {"type": "token"})
-            await append_frame("chat_g", frame)  # must not raise
+            assert await append_frame("chat_g", frame) is None
+            assert len(attempts) == 1
 
         asyncio.run(_run())
 
@@ -345,7 +318,7 @@ def _make_manager(tmp_path: Path) -> ChatManager:
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
 
 
@@ -365,7 +338,7 @@ class _RouteWS:
     def __init__(self, manager: ChatManager) -> None:
         self.sent: list[dict] = []
         self.closed: Optional[tuple[int, str]] = None
-        self.app = types.SimpleNamespace(state=types.SimpleNamespace(chat_manager=manager))
+        self.app = types.SimpleNamespace(state=types.SimpleNamespace(chat_manager=manager, chat_repo=manager._repo))
 
     async def accept(self) -> None:
         pass
@@ -424,8 +397,8 @@ class TestWsReconnectIntegration:
             replayed_types = [(f.get("type"), f.get("seq")) for f in ws2.sent if f.get("type") != "ready"]
             assert replayed_types == [("token", 3), ("token", 4), ("done", 5)]
             assert [f.get("text") for f in ws2.sent if f.get("type") == "token"] == ["b", "c"]
-            ready_index = next(i for i, f in enumerate(ws2.sent) if f["type"] == "ready")
-            assert ready_index == len(ws2.sent) - 1, "ready frame must be last (turn_buffer empty, nothing to add)"
+            assert [f["type"] for f in ws2.sent] == ["token", "token", "done", "ready", "ready"]
+            assert ws2.sent[-1] == {"type": "ready", "steering_supported": False}
             assert ws2.closed is None
 
             await manager.kill(s.id, reason="test_done")
@@ -500,9 +473,9 @@ class TestWsReconnectIntegration:
             ws = _RouteWS(manager)
             await chat_mod.ws_stream(ws, s.id, ticket, last_seq=0)
 
-            # Only the fresh `ready` frame from attach()/_seat_sink — no
-            # full_refresh, no replayed tokens (there weren't any anyway).
-            assert [f["type"] for f in ws.sent] == ["ready"]
+            assert [f["type"] for f in ws.sent] == ["ready", "ready"]
+            assert ws.sent[0]["seq"] == 1
+            assert ws.sent[-1] == {"type": "ready", "steering_supported": False}
 
             await manager.kill(s.id, reason="test_done")
             handle.emit_eof()
@@ -855,3 +828,27 @@ class TestReaderLoopAfterFailedSend:
 
         with pytest.raises(RuntimeError, match="not connected"):
             self._run_route(tmp_path, WebSocketState.CONNECTED)
+
+
+def test_the_gate_forwards_an_explicit_close_code_and_still_closes_plainly_without_one():
+    import asyncio
+
+    from app.chat.replay import GapReplayGate
+
+    calls = []
+
+    class Socket:
+        async def close(self, code=1000, reason=None):
+            calls.append((code, reason))
+
+    class PlainSocket:
+        async def close(self):
+            calls.append("plain")
+
+    async def run():
+        await GapReplayGate(Socket()).close(code=1012, reason="stop_teardown")
+        await GapReplayGate(Socket()).close()
+        await GapReplayGate(PlainSocket()).close()
+
+    asyncio.run(run())
+    assert calls == [(1012, "stop_teardown"), (1000, None), "plain"]

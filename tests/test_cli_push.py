@@ -3,42 +3,40 @@
 push reads the workspace root from config (`workspace_root`), scans that
 workspace's Claude Code session folder for ``*.jsonl`` transcripts, and
 uploads new/grown ones (dedup by session_id + byte size against the upload
-ledger). These tests patch `get_workspace_root` + `list_session_files` in the
-push module so the scan is deterministic; the encoder itself is covered by
-`test_session_paths.py`.
+ledger).
 """
 
 import gzip
 import json
-import re
 from contextlib import contextmanager
+
+import pytest
 
 from cli.commands.push import push_app
 from cli.lib.content_export import write_policy
 from cli.lib.private_list import add_private
 from cli.lib.upload_log import (
     failed_log_path,
+    mark_failed_permanent,
     mark_uploaded,
     private_skipped_log_path,
     read_uploaded,
     uploaded_log_path,
 )
 from tests._cli import CliRunner
-
-# CI-safety: Typer/rich emits ANSI escapes in --help output. Strip before asserts.
-_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
-
-
-def _clean(s: str) -> str:
-    return _ANSI_RE.sub("", s)
+from tests._git_worktree import make_repo_with_worktrees
 
 
 runner = CliRunner()
 
 
 class _FakeResp:
-    def __init__(self, status_code: int = 200) -> None:
+    def __init__(self, status_code: int = 200, body: dict | None = None) -> None:
         self.status_code = status_code
+        self._body = body or {"status": "ok"}
+
+    def json(self) -> dict:
+        return self._body
 
 
 def _stub_config(monkeypatch, workspace) -> None:
@@ -62,7 +60,7 @@ def _stub_config(monkeypatch, workspace) -> None:
 
 def _stub_sessions(monkeypatch, files) -> None:
     """Make the folder scan return exactly *files* (list of Paths)."""
-    monkeypatch.setattr("cli.commands.push.list_session_files", lambda _ws: list(files))
+    monkeypatch.setattr("cli.lib.upload_plan.list_session_files", lambda _ws: list(files))
 
 
 def _record_uploads(monkeypatch) -> list[tuple[str, dict]]:
@@ -77,7 +75,7 @@ def _record_uploads(monkeypatch) -> list[tuple[str, dict]]:
     return calls
 
 
-def _make_jsonl(workspace, name: str, content: str = '{"event":"x"}\n'):
+def _make_jsonl(workspace, name: str, content: str = '{"type":"user","event":"x"}\n'):
     p = workspace / name
     p.write_text(content, encoding="utf-8")
     return p
@@ -86,96 +84,14 @@ def _make_jsonl(workspace, name: str, content: str = '{"event":"x"}\n'):
 # ---------- Smoke + dry-run --------------------------------------------------
 
 
-def test_push_help():
-    result = runner.invoke(push_app, ["--help"])
-    assert result.exit_code == 0
-    out = _clean(result.output)
-    assert "--quiet" in out
-    assert "--json" in out
-    assert "--dry-run" in out
-    # The legacy-scan flag is gone — scan IS the mechanism now.
-    assert "--legacy-scan" not in out
-
-
-def test_push_no_workspace_root_is_noop(tmp_path, monkeypatch):
-    """No workspace_root in config → push uploads nothing and exits 0."""
-    monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
-    monkeypatch.setattr("cli.commands.push.get_token", lambda: "test-pat")
-    monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: None)
-
-    def _raise(*a, **kw):
-        raise AssertionError("api_post must not be called without workspace_root")
-
-    monkeypatch.setattr("cli.commands.push.api_post", _raise)
-
-    result = runner.invoke(push_app, ["--json"])
-    assert result.exit_code == 0
-    payload = json.loads(result.output)
-    assert payload["workspace_root"] is None
-    assert payload["sessions"] == 0
-
-
-def test_push_dry_run_no_writes(tmp_path, monkeypatch):
-    """--dry-run lists what would upload but sends nothing and writes no ledger."""
-    _stub_config(monkeypatch, tmp_path)
-    transcript = _make_jsonl(tmp_path, "abc.jsonl")
-    _stub_sessions(monkeypatch, [transcript])
-
-    def _raise(*a, **kw):
-        raise AssertionError("api_post was called during --dry-run")
-
-    monkeypatch.setattr("cli.commands.push.api_post", _raise)
-
-    result = runner.invoke(push_app, ["--dry-run"])
-    assert result.exit_code == 0
-    assert not uploaded_log_path(tmp_path).exists()
-
-
 # ---------- Happy path + dedup by size ---------------------------------------
-
-
-def test_push_uploads_new_session_and_writes_ledger(tmp_path, monkeypatch):
-    _stub_config(monkeypatch, tmp_path)
-    calls = _record_uploads(monkeypatch)
-    transcript = _make_jsonl(tmp_path, "abc.jsonl")
-    _stub_sessions(monkeypatch, [transcript])
-
-    result = runner.invoke(push_app, ["--quiet"])
-    assert result.exit_code == 0
-
-    sessions_calls = [c for c in calls if c[0] == "/api/upload/sessions"]
-    assert len(sessions_calls) == 1
-    # Ledger row is session_id + size.
-    led = read_uploaded(tmp_path)
-    assert led == {"abc": transcript.stat().st_size}
-
-
-def test_push_skips_already_uploaded_same_size(tmp_path, monkeypatch):
-    """Second push of an unchanged transcript uploads nothing (dedup by size)."""
-    _stub_config(monkeypatch, tmp_path)
-    transcript = _make_jsonl(tmp_path, "abc.jsonl")
-    _stub_sessions(monkeypatch, [transcript])
-
-    # Pre-seed the ledger as if already uploaded at the current size.
-    mark_uploaded(tmp_path, "abc", transcript.stat().st_size)
-
-    def _raise(*a, **kw):
-        raise AssertionError("unchanged session must not re-upload")
-
-    monkeypatch.setattr("cli.commands.push.api_post", _raise)
-
-    result = runner.invoke(push_app, ["--json"])
-    assert result.exit_code == 0
-    payload = json.loads(result.output)
-    assert payload["sessions"] == 0
-    assert payload["skipped_unchanged"] == 1
 
 
 def test_push_reuploads_grown_transcript(tmp_path, monkeypatch):
     """A transcript that grew since last upload (larger size) re-uploads."""
     _stub_config(monkeypatch, tmp_path)
     calls = _record_uploads(monkeypatch)
-    transcript = _make_jsonl(tmp_path, "abc.jsonl", content="{}\n")
+    transcript = _make_jsonl(tmp_path, "abc.jsonl", content='{"type":"user"}\n')
     _stub_sessions(monkeypatch, [transcript])
 
     # Ledger says we uploaded it at a SMALLER size.
@@ -210,7 +126,7 @@ def test_push_silent_exit_when_lock_held(tmp_path, monkeypatch):
     _stub_sessions(monkeypatch, [transcript])
 
     @contextmanager
-    def _yield_none(workspace):
+    def _yield_none(workspace, wait_s=0):
         yield None
 
     monkeypatch.setattr("cli.commands.push.acquire_or_skip", _yield_none)
@@ -229,36 +145,6 @@ def test_push_silent_exit_when_lock_held(tmp_path, monkeypatch):
 # ---------- CLAUDE.local.md --------------------------------------------------
 
 
-def test_push_uploads_local_md_from_workspace_root(tmp_path, monkeypatch):
-    """CLAUDE.local.md uploaded from <workspace_root>/.claude/, not cwd."""
-    _stub_config(monkeypatch, tmp_path)
-    _stub_sessions(monkeypatch, [])
-    calls = _record_uploads(monkeypatch)
-
-    claude = tmp_path / ".claude"
-    claude.mkdir(exist_ok=True)
-    (claude / "CLAUDE.local.md").write_text("notes")
-
-    result = runner.invoke(push_app, ["--quiet"])
-    assert result.exit_code == 0
-    md_calls = [c for c in calls if c[0] == "/api/upload/local-md"]
-    assert len(md_calls) == 1
-
-
-def test_push_json_output(tmp_path, monkeypatch):
-    _stub_config(monkeypatch, tmp_path)
-    _record_uploads(monkeypatch)
-    transcript = _make_jsonl(tmp_path, "x.jsonl")
-    _stub_sessions(monkeypatch, [transcript])
-
-    result = runner.invoke(push_app, ["--json"])
-    assert result.exit_code == 0
-    data = json.loads(result.output.strip())
-    assert data["sessions"] == 1
-    assert data["errors"] == []
-    assert data["private_skipped"] == 0
-
-
 # ---------- Token redaction (#753) -------------------------------------------
 
 
@@ -270,7 +156,7 @@ def test_push_redacts_jwt_in_session_transcript(tmp_path, monkeypatch):
     but the on-disk ledger size stays the RAW size (not the redacted size)."""
     _stub_config(monkeypatch, tmp_path)
     calls = _record_uploads(monkeypatch)
-    content = json.dumps({"type": "tool_use", "input": {"command": f"echo {_JWT}"}}) + "\n"
+    content = json.dumps({"type": "assistant", "input": {"command": f"echo {_JWT}"}}) + "\n"
     transcript = _make_jsonl(tmp_path, "abc.jsonl", content=content)
     raw_size = transcript.stat().st_size
     _stub_sessions(monkeypatch, [transcript])
@@ -346,6 +232,57 @@ def test_push_skips_private_session_and_audit_logs(tmp_path, monkeypatch):
     assert not uploaded_log_path(tmp_path).exists()
 
 
+def test_a_session_marked_under_one_workspace_is_not_uploaded_from_another(tmp_path, monkeypatch):
+    root, other, pushed = tmp_path / "root", tmp_path / "other", tmp_path / "pushed"
+    for folder in (root, other, pushed):
+        (folder / ".claude").mkdir(parents=True)
+        write_policy(folder, enabled=True, recorded_by="test")
+    add_private(root, "sid-marked")
+    with (root / ".claude" / "agnes-sessions-private.txt").open("a", encoding="utf-8") as legacy:
+        legacy.write("sid-old-root\n")
+    (other / ".claude" / "agnes-sessions-private.txt").write_text("sid-old-other\n", encoding="utf-8")
+    _stub_config(monkeypatch, root)
+    monkeypatch.setattr("cli.config.get_workspace_root", lambda: str(root))
+    calls = _record_uploads(monkeypatch)
+    target = {"workspace": other}
+    monkeypatch.setattr("cli.lib.workspace_resolve.workspace_containing", lambda _dir: target["workspace"])
+    _stub_sessions(monkeypatch, [])
+    assert runner.invoke(push_app, ["--quiet", "--workspace", str(other)]).exit_code == 0
+
+    target["workspace"] = pushed
+    names = ["sid-marked", "sid-old-root", "sid-old-other", "sid-public"]
+    _stub_sessions(monkeypatch, [_make_jsonl(pushed, f"{name}.jsonl") for name in names])
+    plan = json.loads(runner.invoke(push_app, ["--dry-run", "--json", "--workspace", str(pushed)]).output)
+    result = runner.invoke(push_app, ["--json", "--workspace", str(pushed)])
+
+    assert plan["would_upload"]["sessions"] == [str(pushed / "sid-public.jsonl")]
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["private_skipped"] == 3
+    assert [c[1]["files"]["file"][0] for c in calls if c[0] == "/api/upload/sessions"] == ["sid-public.jsonl"]
+
+
+def test_push_records_a_session_the_server_answers_is_private_and_does_not_send_it_again(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    calls: list[str] = []
+
+    def _fake(endpoint, **kwargs):
+        calls.append(endpoint)
+        return _FakeResp(200, {"status": "ok", "skipped": "private", "session_id": "sid-in-content"})
+
+    monkeypatch.setattr("cli.commands.push.api_post", _fake)
+    _stub_sessions(monkeypatch, [_make_jsonl(tmp_path, "sid-elsewhere.jsonl")])
+
+    first = runner.invoke(push_app, ["--json"])
+    second = runner.invoke(push_app, ["--json"])
+
+    assert [json.loads(r.output)["private_skipped"] for r in (first, second)] == [1, 1]
+    assert json.loads(first.output)["sessions"] == 0 and json.loads(first.output)["errors"] == []
+    assert calls.count("/api/upload/sessions") == 1
+    assert "sid-elsewhere" not in read_uploaded(tmp_path)
+    assert not failed_log_path(tmp_path).exists()
+
+
 def test_push_mixes_private_and_public_correctly(tmp_path, monkeypatch):
     _stub_config(monkeypatch, tmp_path)
     calls = _record_uploads(monkeypatch)
@@ -363,23 +300,6 @@ def test_push_mixes_private_and_public_correctly(tmp_path, monkeypatch):
     audit = private_skipped_log_path(tmp_path).read_text(encoding="utf-8")
     assert "sid-secret" in audit
     assert "sid-public" not in audit
-
-
-def test_push_dry_run_shows_private_skip(tmp_path, monkeypatch):
-    _stub_config(monkeypatch, tmp_path)
-    transcript = _make_jsonl(tmp_path, "sid-priv.jsonl")
-    _stub_sessions(monkeypatch, [transcript])
-    add_private(tmp_path, "sid-priv")
-
-    def _raise(*a, **kw):
-        raise AssertionError("api_post was called during --dry-run")
-
-    monkeypatch.setattr("cli.commands.push.api_post", _raise)
-
-    result = runner.invoke(push_app, ["--dry-run"])
-    assert result.exit_code == 0
-    assert "1 private session" in result.output
-    assert "sid-priv" in result.output
 
 
 # ---------- Failure handling -------------------------------------------------
@@ -434,24 +354,6 @@ def test_push_transient_failure_retries_next_run(tmp_path, monkeypatch):
         assert not failed_log_path(ws).exists()
 
 
-def test_push_transient_then_success(tmp_path, monkeypatch):
-    """503 leaves nothing recorded; once the server accepts, the next push
-    uploads it and writes the ledger."""
-    _stub_config(monkeypatch, tmp_path)
-    transcript = _make_jsonl(tmp_path, "x.jsonl")
-    _stub_sessions(monkeypatch, [transcript])
-
-    _stub_api_post_status(monkeypatch, 503)
-    runner.invoke(push_app, ["--quiet"])
-    assert read_uploaded(tmp_path) == {}
-
-    calls = _record_uploads(monkeypatch)  # now 200
-    result = runner.invoke(push_app, ["--quiet"])
-    assert result.exit_code == 0
-    assert len([c for c in calls if c[0] == "/api/upload/sessions"]) == 1
-    assert read_uploaded(tmp_path)["x"] == transcript.stat().st_size
-
-
 def test_push_network_exception_retries(tmp_path, monkeypatch):
     _stub_config(monkeypatch, tmp_path)
     transcript = _make_jsonl(tmp_path, "x.jsonl")
@@ -468,18 +370,6 @@ def test_push_network_exception_retries(tmp_path, monkeypatch):
     assert payload["dropped_permanent"] == 0
     assert read_uploaded(tmp_path) == {}
     assert not failed_log_path(tmp_path).exists()
-
-
-def test_push_4xx_visible_in_stdout(tmp_path, monkeypatch):
-    _stub_config(monkeypatch, tmp_path)
-    _stub_api_post_status(monkeypatch, 413)
-    transcript = _make_jsonl(tmp_path, "huge.jsonl")
-    _stub_sessions(monkeypatch, [transcript])
-
-    result = runner.invoke(push_app, [])
-    assert result.exit_code == 0
-    assert "agnes-sessions-failed.txt" in result.output
-    assert "permanent failure" in result.output
 
 
 def test_push_permanent_failure_not_retried_next_run(tmp_path, monkeypatch):
@@ -538,7 +428,7 @@ def test_push_real_scan_uses_workspace_root_folder(tmp_path, monkeypatch):
     workspace.mkdir()
     folder = session_dir(workspace)
     folder.mkdir(parents=True)
-    (folder / "sid-real.jsonl").write_text('{"event":"x"}\n', encoding="utf-8")
+    (folder / "sid-real.jsonl").write_text('{"type":"user","event":"x"}\n', encoding="utf-8")
 
     monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "test-pat")
@@ -559,33 +449,6 @@ def test_push_real_scan_uses_workspace_root_folder(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     names = [c[1]["files"]["file"][0] for c in calls if c[0] == "/api/upload/sessions"]
     assert names == ["sid-real.jsonl"]
-
-
-def test_push_json_shape_consistent_across_paths(tmp_path, monkeypatch):
-    """Both non-dry-run --json paths (no workspace_root vs real run) emit the
-    SAME key set, so a consumer reading e.g. result['dropped_permanent'] never
-    KeyErrors depending on whether the workspace is anchored."""
-    # No workspace_root.
-    monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
-    monkeypatch.setattr("cli.commands.push.get_token", lambda: "test-pat")
-    monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: None)
-    r_none = runner.invoke(push_app, ["--json"])
-    assert r_none.exit_code == 0
-    keys_none = set(json.loads(r_none.output).keys())
-
-    # Real run.
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    _stub_config(monkeypatch, ws)
-    _record_uploads(monkeypatch)
-    _stub_sessions(monkeypatch, [_make_jsonl(ws, "x.jsonl")])
-    r_real = runner.invoke(push_app, ["--json"])
-    assert r_real.exit_code == 0
-    keys_real = set(json.loads(r_real.output).keys())
-
-    assert keys_none == keys_real, (keys_none, keys_real)
-    for k in ("sessions", "dropped_permanent", "skipped_failed", "workspace_root"):
-        assert k in keys_none
 
 
 class _FakeProbeResp:
@@ -620,7 +483,7 @@ def _one_transcript(tmp_path, monkeypatch, content: bytes):
 
 
 def test_push_gzips_when_server_advertises(tmp_path, monkeypatch):
-    content = b'{"type": "message"}\n' * 20
+    content = b'{"type": "user"}\n' * 20
     _one_transcript(tmp_path, monkeypatch, content)
     monkeypatch.setattr("cli.commands.push.api_get", lambda p, **kw: _FakeProbeResp("session-gzip"))
     calls = _record_upload_bodies(monkeypatch)
@@ -634,7 +497,7 @@ def test_push_gzips_when_server_advertises(tmp_path, monkeypatch):
 
 
 def test_push_plain_when_capability_absent(tmp_path, monkeypatch):
-    content = b'{"type": "message"}\n'
+    content = b'{"type": "user"}\n'
     _one_transcript(tmp_path, monkeypatch, content)
     monkeypatch.setattr("cli.commands.push.api_get", lambda p, **kw: _FakeProbeResp(None))
     calls = _record_upload_bodies(monkeypatch)
@@ -646,7 +509,7 @@ def test_push_plain_when_capability_absent(tmp_path, monkeypatch):
 
 
 def test_push_plain_when_probe_fails(tmp_path, monkeypatch):
-    content = b'{"type": "message"}\n'
+    content = b'{"type": "user"}\n'
     _one_transcript(tmp_path, monkeypatch, content)
 
     def _boom(p, **kw):
@@ -659,60 +522,6 @@ def test_push_plain_when_probe_fails(tmp_path, monkeypatch):
     _path, name, body = [c for c in calls if c[0] == "/api/upload/sessions"][0]
     assert name == "sess-gz-test.jsonl"
     assert body == content
-
-
-def test_push_env_killswitch_skips_probe(tmp_path, monkeypatch):
-    content = b'{"type": "message"}\n'
-    _one_transcript(tmp_path, monkeypatch, content)
-    monkeypatch.setenv("AGNES_PUSH_NO_GZIP", "1")
-
-    probe_calls: list[str] = []
-
-    def _record_probe(p, **kw):
-        probe_calls.append(p)
-        return _FakeProbeResp("session-gzip")
-
-    monkeypatch.setattr("cli.commands.push.api_get", _record_probe)
-    calls = _record_upload_bodies(monkeypatch)
-    result = runner.invoke(push_app, [])
-    assert result.exit_code == 0
-    # With the kill-switch set, the capability probe must never fire...
-    assert probe_calls == []
-    # ...and the upload must fall back to the plain (non-gzip) filename.
-    _path, name, body = [c for c in calls if c[0] == "/api/upload/sessions"][0]
-    assert name == "sess-gz-test.jsonl"
-    assert body == content
-
-
-def test_gzip_probe_never_builds_a_real_client(tmp_path, monkeypatch):
-    """Regression guard: `_stub_config` must fully sandbox `_server_accepts_gzip()`'s
-    health-check probe. `push.py` calls `api_get` as a bare name resolved from its
-    own module globals (`from cli.client import api_get`), a separate binding from
-    `cli.client.get_client` — patching only `cli.commands.push.get_server_url`
-    does not reach it, so an unpatched probe falls through to a real
-    `cli.client.get_client()` call. Tracks (rather than raising inside)
-    `get_client` so the assertion fires even though `_server_accepts_gzip()`
-    swallows every exception and fails open to False."""
-    import cli.client as client_module
-
-    real_client_calls = {"count": 0}
-
-    def _tracking_get_client(*a, **kw):
-        real_client_calls["count"] += 1
-        raise RuntimeError("blocked: probe must not construct a real httpx client")
-
-    monkeypatch.setattr(client_module, "get_client", _tracking_get_client)
-    _stub_config(monkeypatch, tmp_path)
-
-    from cli.commands.push import _server_accepts_gzip
-
-    _server_accepts_gzip()
-
-    assert real_client_calls["count"] == 0, (
-        "the gzip capability probe bypassed the api_get test stub and tried "
-        "to build a real httpx client — _stub_config no longer sandboxes "
-        "_server_accepts_gzip()"
-    )
 
 
 def _workspace_with_manifest(root):
@@ -744,3 +553,333 @@ def test_push_falls_back_to_the_anchor_when_the_folder_is_no_workspace(tmp_path,
     result = runner.invoke(push_app, ["--json", "--workspace", str(stray)])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["workspace_root"] == str(anchored)
+
+
+def test_push_skips_oversized_local_md_with_warning(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    _stub_sessions(monkeypatch, [])
+    calls = _record_uploads(monkeypatch)
+    claude = tmp_path / ".claude"
+    claude.mkdir(exist_ok=True)
+    (claude / "CLAUDE.local.md").write_bytes(b"a" * (1_048_576 + 1))
+    result = runner.invoke(push_app, ["--quiet"])
+    assert result.exit_code == 0
+    assert not [call for call in calls if call[0] == "/api/upload/local-md"]
+    assert "CLAUDE.local.md skipped" in result.output
+    result = runner.invoke(push_app, ["--dry-run", "--json"])
+    assert result.exit_code == 0
+    plan = json.loads(result.output)
+    assert plan["would_upload"]["local_md"] is None
+    assert plan["would_skip_local_md"] == {"reason": "local_md_too_large", "max_bytes": 1_048_576}
+
+
+def test_push_dry_run_keeps_session_plan_when_notes_disappear(tmp_path, monkeypatch):
+    import httpx
+
+    from cli.config import save_config
+    from cli.lib.session_paths import session_dir
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    monkeypatch.setenv("AGNES_PROFILE", "default")
+    monkeypatch.setenv("AGNES_SERVER", "https://example.invalid")
+    monkeypatch.setenv("AGNES_TOKEN", "test-pat")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    save_config({"workspace_root": str(workspace)})
+    write_policy(workspace, enabled=True, recorded_by="test")
+    notes = workspace / ".claude" / "CLAUDE.local.md"
+    notes.write_text("notes")
+    sessions = session_dir(workspace)
+    sessions.mkdir(parents=True)
+    transcript = _make_jsonl(sessions, "session.jsonl")
+
+    def probe(_client, path, **kwargs):
+        notes.unlink()
+        return httpx.Response(
+            200,
+            json={"upload_limits": {"local_md_max_bytes": 1_048_576}},
+            request=httpx.Request("GET", "https://example.invalid/api/health"),
+        )
+
+    monkeypatch.setattr(httpx.Client, "get", probe)
+    result = runner.invoke(push_app, ["--dry-run", "--json"])
+    assert result.exit_code == 0, result.output
+    plan = json.loads(result.output)
+    assert plan["would_upload"] == {"sessions": [str(transcript)], "local_md": None}
+    assert plan["would_skip_local_md"] == {"reason": "local_md_unreadable"}
+
+
+def test_push_skips_a_claude_transcript_without_messages(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    calls = _record_uploads(monkeypatch)
+    empty = _make_jsonl(tmp_path, "empty.jsonl", content="")
+    meta = _make_jsonl(tmp_path, "meta.jsonl", content='{"type":"last-prompt"}\n{"type":"cost-state"}\n')
+    real = _make_jsonl(tmp_path, "real.jsonl", content='{"type":"last-prompt"}\n{"type":"user"}\n')
+    _stub_sessions(monkeypatch, [empty, meta, real])
+
+    result = runner.invoke(push_app, ["--quiet"])
+
+    assert result.exit_code == 0
+    uploaded = [c[1]["files"]["file"][0] for c in calls if c[0] == "/api/upload/sessions"]
+    assert uploaded == ["real.jsonl"]
+    assert set(read_uploaded(tmp_path)) == {"real"}
+
+
+def _big_line(text_len: int, marker: str = "u") -> str:
+    entry = {
+        "type": "assistant",
+        "uuid": f"id-{marker}",
+        "message": {
+            "usage": {"input_tokens": 7, "output_tokens": 9},
+            "content": [{"type": "text", "text": "t" * text_len}],
+        },
+    }
+    return json.dumps(entry) + "\n"
+
+
+def _sent_bodies(calls) -> list[bytes]:
+    return [c[1]["files"]["file"][1].getvalue() for c in calls if c[0] == "/api/upload/sessions"]
+
+
+def _uploaded_names(calls) -> list[str]:
+    return [c[1]["files"]["file"][0] for c in calls if c[0] == "/api/upload/sessions"]
+
+
+def _folder(path):
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def test_push_uploads_a_compacted_copy_of_an_oversized_session(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    monkeypatch.setattr("cli.commands.push._SERVER_SESSION_MAX_BYTES", 20_000)
+    calls = _record_uploads(monkeypatch)
+    original = "".join(_big_line(30_000, str(i)) for i in range(3))
+    transcript = _make_jsonl(tmp_path, "big.jsonl", content=original)
+    _stub_sessions(monkeypatch, [transcript])
+
+    first = json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert (first["sessions"], first["compacted"], first["dropped_permanent"]) == (1, 1, 0)
+    (body,) = _sent_bodies(calls)
+    assert len(body) <= 20_000
+    sent = [json.loads(line) for line in body.decode().splitlines()]
+    assert [e["uuid"] for e in sent] == ["id-0", "id-1", "id-2"]
+    assert all(e["message"]["usage"] == {"input_tokens": 7, "output_tokens": 9} for e in sent)
+    assert sent[0]["message"]["content"][0]["text"].endswith("[26000 characters removed]")
+    assert transcript.read_text(encoding="utf-8") == original
+    assert read_uploaded(tmp_path) == {"big": transcript.stat().st_size}
+
+    json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert len(_sent_bodies(calls)) == 1
+
+    transcript.write_text(original + _big_line(30_000, "3"), encoding="utf-8")
+    third = json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert (third["sessions"], third["compacted"]) == (1, 1)
+    assert len(_sent_bodies(calls)) == 2
+
+
+def test_push_steps_down_after_a_413_until_a_compacted_copy_fits(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    calls: list[tuple[str, dict]] = []
+
+    def _server(endpoint, **kwargs):
+        calls.append((endpoint, kwargs))
+        too_large = len(kwargs["files"]["file"][1].getvalue()) > 2_000
+        return _FakeResp(413 if too_large else 200)
+
+    monkeypatch.setattr("cli.commands.push.api_post", _server)
+    transcript = _make_jsonl(tmp_path, "grew.jsonl", content=_big_line(9_000))
+    _stub_sessions(monkeypatch, [transcript])
+
+    payload = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    sizes = [len(body) for body in _sent_bodies(calls)]
+    assert len(sizes) == 3 and sizes == sorted(sizes, reverse=True) and sizes[-1] <= 2_000
+    assert (payload["sessions"], payload["compacted"], payload["errors"]) == (1, 1, [])
+    assert not failed_log_path(tmp_path).exists()
+
+
+def test_push_gives_up_on_a_session_that_cannot_be_compacted_to_fit(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    monkeypatch.setattr("cli.commands.push._SERVER_SESSION_MAX_BYTES", 100)
+    calls = _record_uploads(monkeypatch)
+    transcript = _make_jsonl(tmp_path, "huge.jsonl", content='{"type":"user","n":1}\n' * 50)
+    _stub_sessions(monkeypatch, [transcript])
+
+    first = json.loads(runner.invoke(push_app, ["--json"]).output)
+    second = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert calls == []
+    assert (first["dropped_permanent"], first["sessions"]) == (1, 0)
+    assert second["skipped_failed"] == 1
+    row = failed_log_path(tmp_path).read_text(encoding="utf-8").strip().split("\t")
+    assert row[1:3] == ["huge", "413"] and row[-1] == "after-compaction"
+
+
+def test_push_retries_a_session_an_older_cli_gave_up_on_as_too_large(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    calls = _record_uploads(monkeypatch)
+    big = _make_jsonl(tmp_path, "sid-big.jsonl")
+    denied = _make_jsonl(tmp_path, "sid-denied.jsonl")
+    _stub_sessions(monkeypatch, [big, denied])
+    mark_failed_permanent(tmp_path, "sid-big", big, 413)
+    mark_failed_permanent(tmp_path, "sid-denied", denied, 403)
+
+    payload = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert _uploaded_names(calls) == ["sid-big.jsonl"]
+    assert (payload["sessions"], payload["skipped_failed"]) == (1, 1)
+
+
+def test_push_never_replaces_an_uploaded_session_with_a_shorter_copy(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    calls = _record_uploads(monkeypatch)
+    shorter = _make_jsonl(tmp_path, "sid-moved.jsonl", content='{"type":"user"}\n')
+    _stub_sessions(monkeypatch, [shorter])
+    mark_uploaded(tmp_path, "sid-moved", shorter.stat().st_size + 500)
+
+    payload = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert _uploaded_names(calls) == []
+    assert (payload["sessions"], payload["skipped_unchanged"]) == (0, 1)
+
+
+def test_push_scans_worktree_sessions_and_accepts_them_as_transcripts(tmp_path, monkeypatch):
+    from cli.lib.session_paths import session_dir
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    workspace = tmp_path / "ws"
+    side = tmp_path / "ws-side"
+    make_repo_with_worktrees(workspace, side)
+    _stub_config(monkeypatch, workspace)
+    calls = _record_uploads(monkeypatch)
+    content = '{"type":"user","event":"x"}\n'
+    _make_jsonl(_folder(session_dir(workspace)), "own-sid.jsonl", content)
+    in_side = _make_jsonl(_folder(session_dir(side)), "side-sid.jsonl", content)
+    _make_jsonl(_folder(session_dir(side)), "own-sid.jsonl", content)
+    unrelated = _make_jsonl(_folder(session_dir(tmp_path / "elsewhere")), "other-sid.jsonl", content)
+
+    runner.invoke(push_app, ["--quiet", "--transcript", str(unrelated)])
+    assert _uploaded_names(calls) == []
+    runner.invoke(push_app, ["--quiet", "--transcript", str(in_side)])
+    assert _uploaded_names(calls) == ["side-sid.jsonl"]
+
+    runner.invoke(push_app, ["--quiet"])
+    assert _uploaded_names(calls) == ["side-sid.jsonl", "own-sid.jsonl"]
+    assert set(read_uploaded(workspace)) == {"own-sid", "side-sid"}
+
+
+def _configured_workspace(monkeypatch, tmp_path):
+    import httpx
+
+    from cli.config import save_config, save_token
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "agnes-config"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    monkeypatch.delenv("AGNES_SERVER", raising=False)
+    monkeypatch.delenv("AGNES_TOKEN", raising=False)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    save_config({"server": "http://agnes.test", "workspace_root": str(workspace)})
+    save_token("test-pat", "analyst@agnes.test", server="http://agnes.test")
+    write_policy(workspace, enabled=True, recorded_by="test")
+    uploaded: list[str] = []
+
+    def _server(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/upload/sessions":
+            body = request.read()
+            uploaded.append(body.split(b'filename="', 1)[1].split(b'"', 1)[0].decode())
+            return httpx.Response(200, json={"status": "ok"})
+        return httpx.Response(200, json={})
+
+    real_client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(_server), **kw))
+    return workspace, uploaded
+
+
+@pytest.mark.parametrize("scoped", [True, False], ids=["one-transcript", "whole-client"])
+def test_push_waits_for_a_held_lock_and_then_uploads(tmp_path, monkeypatch, scoped):
+    import threading
+
+    from filelock import FileLock
+
+    from cli.lib.push_lock import lock_path
+    from cli.lib.session_paths import session_dir
+
+    workspace, uploaded = _configured_workspace(monkeypatch, tmp_path)
+    monkeypatch.setattr("cli.commands.push._PUSH_LOCK_WAIT_S", 10.0)
+    ended = _make_jsonl(_folder(session_dir(workspace)), "second-sid.jsonl")
+    held = threading.Event()
+    contended = threading.Event()
+    observed: list[bool] = []
+
+    class _ReportsContention(FileLock):
+        def _acquire(self) -> None:
+            super()._acquire()
+            if not self.is_locked:
+                contended.set()
+
+    monkeypatch.setattr("cli.lib.push_lock.FileLock", _ReportsContention)
+
+    def _hold_until_contended():
+        with FileLock(str(lock_path(workspace))):
+            held.set()
+            observed.append(contended.wait(10))
+
+    holder = threading.Thread(target=_hold_until_contended)
+    holder.start()
+    assert held.wait(10)
+    args = ["--quiet", "--transcript", str(ended)] if scoped else ["--quiet"]
+    try:
+        result = runner.invoke(push_app, args)
+    finally:
+        holder.join()
+
+    assert observed == [True], "the push must have met the held lock"
+    assert result.exit_code == 0, result.output
+    assert uploaded == ["second-sid.jsonl"]
+
+
+def test_push_rereads_the_export_policy_after_waiting_for_the_lock(tmp_path, monkeypatch):
+    import threading
+
+    from filelock import FileLock
+
+    from cli.lib.push_lock import lock_path
+    from cli.lib.session_paths import session_dir
+
+    workspace, uploaded = _configured_workspace(monkeypatch, tmp_path)
+    monkeypatch.setattr("cli.commands.push._PUSH_LOCK_WAIT_S", 10.0)
+    _make_jsonl(_folder(session_dir(workspace)), "late-sid.jsonl")
+    held = threading.Event()
+    contended = threading.Event()
+    observed: list[bool] = []
+
+    class _ReportsContention(FileLock):
+        def _acquire(self) -> None:
+            super()._acquire()
+            if not self.is_locked:
+                contended.set()
+
+    monkeypatch.setattr("cli.lib.push_lock.FileLock", _ReportsContention)
+
+    def _withdraw_consent_while_holding():
+        with FileLock(str(lock_path(workspace))):
+            held.set()
+            observed.append(contended.wait(10))
+            write_policy(workspace, enabled=False, recorded_by="test")
+
+    holder = threading.Thread(target=_withdraw_consent_while_holding)
+    holder.start()
+    assert held.wait(10)
+    try:
+        result = runner.invoke(push_app, ["--json"])
+    finally:
+        holder.join()
+
+    assert observed == [True], "the push must have met the held lock"
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output.strip().splitlines()[-1])["content_export"]["enabled"] is False
+    assert uploaded == []

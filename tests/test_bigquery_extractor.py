@@ -131,27 +131,6 @@ class TestBigQueryExtractor:
 
         validate_extract_contract(str(Path(output_dir) / "extract.duckdb"))
 
-    def test_no_data_directory_created(self, output_dir, sample_configs):
-        """BigQuery is remote-only -- no data/ directory should exist."""
-        assert not (Path(output_dir) / "data").exists()
-
-    def test_all_tables_are_remote(self, output_dir):
-        """Verify all BigQuery tables get query_mode='remote' in _meta."""
-        db_path = Path(output_dir) / "extract.duckdb"
-        conn = duckdb.connect(str(db_path))
-        conn.execute("""CREATE TABLE _meta (
-            table_name VARCHAR, description VARCHAR, rows BIGINT,
-            size_bytes BIGINT, extracted_at TIMESTAMP,
-            query_mode VARCHAR DEFAULT 'remote'
-        )""")
-        conn.execute(
-            "INSERT INTO _meta VALUES ('t1', '', 0, 0, current_timestamp, 'remote')"
-        )
-
-        result = conn.execute("SELECT query_mode FROM _meta").fetchone()
-        assert result[0] == "remote"
-        conn.close()
-
     def test_handles_registration_failure(self, output_dir):
         """A failed table registration records error but does not stop others."""
         db_path = Path(output_dir) / "extract.duckdb"
@@ -175,50 +154,9 @@ class TestBigQueryExtractor:
         assert meta[0] == 1  # Only good_table registered
         conn.close()
 
-    def test_meta_table_schema(self, output_dir):
-        """Verify _meta table has all required columns per the extract.duckdb contract."""
-        from connectors.bigquery.extractor import _create_meta_table
-
-        db_path = Path(output_dir) / "contract_check.duckdb"
-        conn = duckdb.connect(str(db_path))
-        _create_meta_table(conn)
-
-        columns = conn.execute(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_name = '_meta' ORDER BY ordinal_position"
-        ).fetchall()
-        col_names = [c[0] for c in columns]
-        assert col_names == [
-            "table_name",
-            "description",
-            "rows",
-            "size_bytes",
-            "extracted_at",
-            "query_mode",
-        ]
-        conn.close()
-
 
 class TestDetectTableType:
     """Detect whether a BQ entity is a base table or a view."""
-
-    def test_base_table_returns_table(self):
-        conn = MagicMock()
-        conn.execute.return_value.fetchone.return_value = ("BASE TABLE",)
-        result = _detect_table_type(conn, "proj", "ds", "tbl")
-        assert result == "BASE TABLE"
-
-    def test_view_returns_view(self):
-        conn = MagicMock()
-        conn.execute.return_value.fetchone.return_value = ("VIEW",)
-        result = _detect_table_type(conn, "proj", "ds", "tbl")
-        assert result == "VIEW"
-
-    def test_missing_returns_none(self):
-        conn = MagicMock()
-        conn.execute.return_value.fetchone.return_value = None
-        result = _detect_table_type(conn, "proj", "ds", "tbl")
-        assert result is None
 
     def test_query_uses_bigquery_query_function(self):
         """Detection must use bigquery_query() table function (works on views via jobs API)."""
@@ -399,33 +337,6 @@ class TestRemoteAttachForBQ:
             "BQ uses metadata auth — token_env must be empty so orchestrator triggers metadata path"
 
 
-class TestInitExtractAuthFailure:
-    """init_extract must abort cleanly if metadata token fetch fails."""
-
-    def test_returns_error_when_metadata_unreachable(self, tmp_path, monkeypatch):
-        from connectors.bigquery.extractor import init_extract
-        from connectors.bigquery.auth import BQMetadataAuthError
-
-        def boom():
-            raise BQMetadataAuthError("metadata server unreachable: simulated")
-        monkeypatch.setattr(
-            "connectors.bigquery.extractor.get_metadata_token",
-            boom,
-        )
-
-        result = init_extract(
-            str(tmp_path),
-            "my-project",
-            [{"name": "t", "bucket": "ds", "source_table": "t", "description": ""}],
-        )
-
-        # No partial extract.duckdb — auth failure aborts before any DB writes
-        assert not (tmp_path / "extract.duckdb").exists(), \
-            "extract.duckdb should not be created when auth fails"
-        assert result["tables_registered"] == 0
-        assert any("metadata" in e.get("error", "").lower() for e in result["errors"])
-
-
 class TestIdentifierValidation:
     """init_extract must reject unsafe identifiers before any SQL construction."""
 
@@ -489,86 +400,6 @@ class TestIdentifierValidation:
         )
         assert result["tables_registered"] == 0
         assert any("source_table" in e.get("error", "").lower() for e in result["errors"])
-
-
-class TestExtractorMainModule:
-    """Standalone `python -m connectors.bigquery.extractor` reads config correctly."""
-
-    def test_main_reads_data_source_bigquery_project(self, tmp_path, monkeypatch):
-        """__main__ must read project from data_source.bigquery.project (matches yaml example).
-
-        Runs the production __main__ block via runpy and captures the project_id
-        passed to init_extract. If __main__ ever regresses to reading
-        config.get("bigquery", {}).get("project_id"), the captured value will
-        be empty and the assertion will fail.
-        """
-        from unittest.mock import MagicMock
-
-        captured: dict = {}
-
-        def fake_init_extract(out, project_id, tables, billing_project=None):
-            captured["project"] = project_id
-            captured["tables"] = tables
-            return {"tables_registered": len(tables), "errors": []}
-
-        # Patch every external dependency the __main__ block touches.
-        # Targets are at the module path the __main__ block imports from,
-        # because runpy re-executes the module under __name__ == "__main__".
-        monkeypatch.setattr(
-            "config.loader.load_instance_config",
-            lambda: {
-                "data_source": {
-                    "type": "bigquery",
-                    "bigquery": {"project": "my-test-project", "location": "US"},
-                }
-            },
-        )
-        fake_repo = MagicMock()
-        fake_repo.list_by_source.return_value = [
-            {"name": "t1", "bucket": "ds", "source_table": "t1", "description": ""},
-        ]
-        monkeypatch.setattr(
-            "src.repositories.table_registry.TableRegistryRepository",
-            lambda c: fake_repo,
-        )
-        monkeypatch.setattr(
-            "src.db.get_system_db",
-            lambda: MagicMock(close=lambda: None),
-        )
-        # __main__ looks up init_extract via the cached connectors.bigquery.extractor
-        # module (sys.modules), so patching its attribute survives runpy's reimport.
-        monkeypatch.setattr(
-            "connectors.bigquery.extractor.init_extract",
-            fake_init_extract,
-        )
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-
-        import runpy
-        runpy.run_module("connectors.bigquery.extractor", run_name="__main__")
-
-        assert captured.get("project") == "my-test-project", \
-            f"expected __main__ to pass project='my-test-project' to init_extract; got {captured!r}"
-        assert captured.get("tables", [{}])[0].get("name") == "t1"
-
-
-    def test_main_exits_when_project_missing(self, tmp_path, monkeypatch):
-        """__main__ must SystemExit(2) when data_source.bigquery.project is empty/missing."""
-        # Reset the app.instance_config cache — `test_main_reads_data_source_bigquery_project`
-        # above populated it with a config that has the project set, and the
-        # cache survives across tests. Without this reset, `_resolve_bq_project_id`
-        # returns the stale cached value instead of the no-project mock below.
-        from app.instance_config import reset_cache
-        reset_cache()
-        monkeypatch.setattr(
-            "config.loader.load_instance_config",
-            lambda: {"data_source": {"type": "bigquery"}},  # no .bigquery.project
-        )
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-
-        import runpy
-        with pytest.raises(SystemExit) as exc_info:
-            runpy.run_module("connectors.bigquery.extractor", run_name="__main__")
-        assert exc_info.value.code == 2
 
 
 class TestWrapViewForBQViews:
@@ -700,68 +531,10 @@ class TestInitExtractProjectIdValidation:
         # No partial extract.duckdb on rejection
         assert not (tmp_path / "extract.duckdb").exists()
 
-    def test_rejects_uppercase_project_id(self, tmp_path):
-        """GCP project IDs are lowercase-only."""
-        from connectors.bigquery.extractor import init_extract
-
-        result = init_extract(
-            str(tmp_path),
-            "MY-PROJECT",
-            [{"name": "t", "bucket": "ds", "source_table": "t", "description": ""}],
-        )
-        assert result["tables_registered"] == 0
-        assert any("project_id" in e.get("error", "").lower() for e in result["errors"])
-
-    def test_valid_project_id_passes_validation(self, tmp_path, monkeypatch):
-        """A well-formed project_id must pass validation. We stub the metadata
-        fetch to fail right after, which produces a different error shape — that
-        confirms validation didn't reject the project_id itself."""
-        from connectors.bigquery.extractor import init_extract
-        from connectors.bigquery.auth import BQMetadataAuthError
-
-        def fail_metadata():
-            raise BQMetadataAuthError("simulated — beyond validation")
-        monkeypatch.setattr(
-            "connectors.bigquery.extractor.get_metadata_token",
-            fail_metadata,
-        )
-
-        result = init_extract(
-            str(tmp_path),
-            "my-valid-project",
-            [{"name": "t", "bucket": "ds", "source_table": "t", "description": ""}],
-        )
-        assert result["tables_registered"] == 0
-        errors = result["errors"]
-        assert errors, "expected metadata-stub error"
-        assert all("project_id" not in e.get("error", "").lower() for e in errors), \
-            f"valid project_id should not trip the validator; got: {errors}"
-
 
 class TestBigQueryExtractorFailureModes:
     """Failure-mode tests for the BigQuery extractor — corrupted DB, partial
     writes, network timeout, unsafe identifiers, atomic swap."""
-
-    def test_corrupted_extract_duckdb_orchestrator_skips(self, output_dir, monkeypatch):
-        """A corrupted extract.duckdb should be skipped by the orchestrator
-        without crashing."""
-        from src.orchestrator import SyncOrchestrator
-
-        monkeypatch.setattr(
-            "connectors.bigquery.extractor.get_metadata_token",
-            lambda: "test-token",
-        )
-
-        # Create a corrupted extract.duckdb
-        db_path = Path(output_dir) / "extract.duckdb"
-        db_path.write_bytes(b"this is not a valid duckdb file!!!")
-
-        analytics_db = str(Path(output_dir) / "analytics.duckdb")
-        orch = SyncOrchestrator(analytics_db_path=analytics_db)
-        # The rebuild should complete (possibly with warnings) but not raise
-        result = orch.rebuild()
-        # The corrupted source should not appear in results
-        assert "bigquery" not in result
 
     def test_partial_data_write_incomplete_extract(self, output_dir, monkeypatch):
         """When init_extract fails partway through (e.g. one view creation

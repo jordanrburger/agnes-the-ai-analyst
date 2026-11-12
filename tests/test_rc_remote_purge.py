@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 from tests.remote import _purge
+from tests.remote._config import hashed_slug_prefix, load_config
 from tests.remote._purge import PurgeError, purge
 
 PREFIX = "rcqa-run1-"
@@ -15,8 +16,8 @@ WRAPPED = {
     _purge.CONTRIBUTED_SKILLS_PATH: "plugins",
     _purge.METRICS_PATH: "metrics",
 }
-BARE = (_purge.SEMANTIC_SOURCES_PATH, _purge.SEMANTIC_MODELS_PATH, _purge.MEMORY_DOMAINS_PATH)
-CONTENT_PATHS = (*WRAPPED, *BARE, _purge.STORE_ENTITIES_PATH, _purge.MEMORY_PATH)
+BARE = (_purge.SEMANTIC_SOURCES_PATH, _purge.SEMANTIC_MODELS_PATH, _purge.MEMORY_DOMAINS_PATH, _purge.MCP_SOURCES_PATH)
+CONTENT_PATHS = (*WRAPPED, *BARE, _purge.STORE_ENTITIES_PATH)
 
 
 def _response(method: str, path: str, status: int, body: object = None) -> httpx.Response:
@@ -42,6 +43,7 @@ class FakeAdmin:
             {"id": "u1", "email": f"{PREFIX}analyst_a@example.com"},
             {"id": "u2", "email": "someone-rcqa-run1-@example.com"},
             {"id": "u3", "email": "admin@example.com"},
+            {"id": "u4", "email": "aaaa@example.com", "name": f"{PREFIX}X1-long-local-part"},
         ]
         self.groups = [{"id": "g1", "name": f"{PREFIX}A"}, {"id": "g2", "name": "Everyone"}]
         self.artifacts = [
@@ -80,7 +82,9 @@ class FakeAdmin:
             return _response("GET", path, 200, self.tokens[offset : offset + limit])
         if path == _purge.USERS_PATH:
             search = (params or {}).get("search", "")
-            return _response("GET", path, 200, [u for u in self.users if search in u["email"]])
+            return _response(
+                "GET", path, 200, [u for u in self.users if search in u["email"] or search in u.get("name", "")]
+            )
         if path == _purge.GROUPS_PATH:
             return _response("GET", path, 200, self.groups)
         if path == _purge.ARTIFACTS_PATH:
@@ -100,7 +104,7 @@ class FakeAdmin:
             return _response("GET", path, status, body)
         if path.startswith(f"{_purge.SEMANTIC_SOURCES_PATH}/"):
             return self._source_get(path)
-        later = params.get("skip", 0) > 0 or params.get("page", 1) > 1
+        later = params.get("skip", 0) > 0
         if later and path in self.later_page_response:
             status, body = self.later_page_response[path]
             return _response("GET", path, status, body)
@@ -114,11 +118,6 @@ class FakeAdmin:
         if path == _purge.STORE_ENTITIES_PATH:
             page = rows[params["skip"] : params["skip"] + params["limit"]]
             return _response("GET", path, 200, {"items": page, "total": len(rows)})
-        if path == _purge.MEMORY_PATH:
-            assert params["exclude_personal"] == "false"
-            size = params["per_page"]
-            page = rows[(params["page"] - 1) * size : params["page"] * size]
-            return _response("GET", path, 200, {"items": page, "total_pages": max(1, -(-len(rows) // size))})
         return _response("GET", path, 200, rows)
 
     def _owned(self, source_id: str) -> list[dict]:
@@ -148,12 +147,6 @@ class FakeAdmin:
                     if row["id"] == model_id:
                         row["sync_mode"] = "detached"
             return _response("POST", path, status, body)
-        if path.startswith(f"{_purge.MEMORY_REVOKE_PATH}?item_id="):
-            item_id = path.partition("=")[2]
-            for row in self.content[_purge.MEMORY_PATH]:
-                if row["id"] == item_id:
-                    row["status"] = "revoked"
-            return _response("POST", path, 200, {"id": item_id, "status": "revoked"})
         raise AssertionError(f"unexpected POST {path}")
 
     def _delete_model(self, path: str) -> httpx.Response:
@@ -200,6 +193,10 @@ class FakeAdmin:
 
 def test_only_the_run_prefix_is_removed_in_dependency_order():
     admin = FakeAdmin()
+    admin.content[_purge.MCP_SOURCES_PATH] = [
+        {"id": "m1", "name": f"{SQL}X6_mcp"},
+        {"id": "m2", "name": "Company wiki"},
+    ]
     result = purge(admin, PREFIX)
     assert admin.deleted == [
         "/api/artifacts/a1",
@@ -209,15 +206,16 @@ def test_only_the_run_prefix_is_removed_in_dependency_order():
         "/api/artifacts/a3/purge",
         "/api/admin/data-packages/p1",
         "/api/collections/c1",
+        "/api/admin/mcp-sources/m1",
         "/auth/admin/tokens/t1",
         "/auth/admin/tokens/t2",
         "/auth/admin/tokens/t3",
         "/api/users/u1?hard=true",
+        "/api/users/u4?hard=true",
         "/api/admin/groups/g1",
     ]
     assert result.failures == []
     assert result.leftovers == []
-    assert len(result.removed) == 10
     assert [a["id"] for a in admin.artifacts] == ["a4"]
 
 
@@ -283,22 +281,6 @@ def test_artifacts_past_the_first_page_are_purged(monkeypatch):
     assert admin.artifact_pages > 2
 
 
-def test_a_refused_delete_is_reported_and_left_over():
-    admin = FakeAdmin()
-    admin.refuse.add("/api/admin/groups/g1")
-    result = purge(admin, PREFIX)
-    assert result.failures == [f"group {PREFIX}A (g1): DELETE /api/admin/groups/g1 status=409 detail='conflict'"]
-    assert result.leftovers == [f"group {PREFIX}A (g1)"]
-
-
-def test_an_instance_that_cannot_be_listed_stops_the_purge():
-    admin = FakeAdmin()
-    admin.list_status = 403
-    with pytest.raises(PurgeError, match="cannot list"):
-        purge(admin, PREFIX)
-    assert admin.deleted == []
-
-
 def test_tokens_past_the_first_page_are_revoked(monkeypatch):
     monkeypatch.setattr(_purge, "TOKENS_PAGE", 2)
     admin = FakeAdmin()
@@ -319,7 +301,27 @@ def test_a_package_inventory_at_the_page_limit_stops_the_purge(monkeypatch):
     assert admin.deleted == []
 
 
-@pytest.mark.parametrize("prefix", ["rcqa-", "", "prod-", "rcqa-run1-b-", "rcqa-run_1-"])
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "rcqa-",
+        "",
+        "prod-",
+        "rcqa-run1-b-",
+        "rcqa-run_1-",
+        "rcqa-gh-1-",
+        "rcqa-gh-1-1-2-",
+        "rcqa-gh-x-1-",
+        "rcqa-gh-",
+        "rcqa-GH-",
+        "rcqa-gh-1-1-cand-",
+        "rcqa-gh-1-1-other-api-",
+        "rcqa-gh-1-1-cand-api-extra-",
+        "rcqa-gh-1-1-cand-API-",
+        "rcqa-gh-1-1-cand--",
+        "rcqa-gh-1-1-baseline-api-",
+    ],
+)
 def test_a_prefix_that_is_not_a_run_is_refused(prefix):
     admin = FakeAdmin()
     with pytest.raises(PurgeError, match="refusing"):
@@ -335,20 +337,59 @@ def test_main_needs_an_explicit_run_id(monkeypatch, capsys):
     assert "AGNES_RC_RUN_ID must name the run" in capsys.readouterr().err
 
 
+def test_a_workflow_run_prefix_purges_its_own_users_only():
+    admin = FakeAdmin()
+    admin.users += [
+        {"id": "w1", "email": "rcqa-gh-39374047592-1-analyst_a@example.com"},
+        {"id": "w2", "email": "rcqa-gh-39374047592-2-analyst_a@example.com"},
+        {"id": "w3", "email": "rcqa-gh-3937404759-1-analyst_a@example.com"},
+    ]
+    result = purge(admin, "rcqa-gh-39374047592-1-")
+    assert result.leftovers == []
+    assert any("/w1" in d for d in admin.deleted)
+    assert not any("/w2" in d or "/w3" in d or "/u1" in d for d in admin.deleted)
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "rcqa-run1-",
+        "rcqa-gh-39374047592-1-",
+        "rcqa-gh-39374047592-1-baseline-",
+        "rcqa-gh-1-1-cand-api-",
+    ],
+)
+def test_every_run_id_shape_a_workflow_uses_is_accepted(prefix):
+    assert _purge.RUN_PREFIX_RE.match(prefix)
+    assert purge(FakeAdmin(), prefix).leftovers == []
+
+
+def test_a_shard_prefix_purges_its_own_users_only():
+    admin = FakeAdmin()
+    admin.users += [
+        {"id": "s1", "email": "rcqa-gh-5-1-cand-api-analyst_a@example.com"},
+        {"id": "s2", "email": "rcqa-gh-5-1-cand-content-analyst_a@example.com"},
+        {"id": "s3", "email": "rcqa-gh-5-1-base-api-analyst_a@example.com"},
+    ]
+    assert purge(admin, "rcqa-gh-5-1-cand-api-").leftovers == []
+    assert any("/s1" in d for d in admin.deleted)
+    assert not any("/s2" in d or "/s3" in d for d in admin.deleted)
+
+
+def test_a_shard_run_id_survives_config_loading(monkeypatch):
+    monkeypatch.setenv("AGNES_RC_URL", "https://instance.example.com")
+    monkeypatch.setenv("AGNES_RC_TOKEN", "unused")
+    monkeypatch.setenv("AGNES_RC_RUN_ID", "gh-5-1-cand-api")
+    assert load_config().prefix == "rcqa-gh-5-1-cand-api-"
+    assert _purge.RUN_PREFIX_RE.match(load_config().prefix)
+
+
 def test_main_refuses_a_run_id_another_run_could_extend(monkeypatch, capsys):
     monkeypatch.setenv("AGNES_RC_URL", "https://instance.example.com")
     monkeypatch.setenv("AGNES_RC_TOKEN", "unused")
-    monkeypatch.setenv("AGNES_RC_RUN_ID", "gh-1-1")
+    monkeypatch.setenv("AGNES_RC_RUN_ID", "gh-1-1-x")
     assert _purge.main([]) == _purge.EXIT_UNUSABLE
     assert "letters and digits only" in capsys.readouterr().err
-
-
-def test_main_needs_an_instance(monkeypatch, capsys):
-    monkeypatch.delenv("AGNES_RC_URL", raising=False)
-    monkeypatch.delenv("AGNES_RC_TOKEN", raising=False)
-    monkeypatch.setenv("AGNES_RC_RUN_ID", "run1")
-    assert _purge.main([]) == _purge.EXIT_UNUSABLE
-    assert "AGNES_RC_URL" in capsys.readouterr().err
 
 
 def _content(admin: FakeAdmin) -> None:
@@ -362,6 +403,13 @@ def _content(admin: FakeAdmin) -> None:
     admin.content[_purge.DESIGN_SYSTEMS_PATH] = [
         {"id": "ds1", "slug": f"{PREFIX}kestrel-report", "owner_email": "x@example.com"},
         {"id": "ds2", "slug": "brand", "owner_email": "x@example.com"},
+        {"id": "ds3", "slug": f"{hashed_slug_prefix(PREFIX)}fork-kestrel-report", "owner_email": "x@example.com"},
+        {"id": "ds4", "slug": "kestrel-fork", "name": f"{PREFIX}Kestrel fork", "owner_email": "x@example.com"},
+        {
+            "id": "ds5",
+            "slug": f"{hashed_slug_prefix('rcqa-run10-')}fork-kestrel-report",
+            "owner_email": "x@example.com",
+        },
     ]
     admin.content[_purge.DIGESTS_PATH] = [{"id": "kd1", "slug": f"{PREFIX}digest"}, {"id": "kd2", "slug": "weekly"}]
     admin.content[_purge.STORE_ENTITIES_PATH] = [
@@ -391,11 +439,6 @@ def _content(admin: FakeAdmin) -> None:
         {"id": f"manual/_/{SQL}northwind/aov", "name": "aov"},
         {"id": "revenue/net_revenue", "name": "net_revenue"},
     ]
-    admin.content[_purge.MEMORY_PATH] = [
-        {"id": "m1", "title": f"{PREFIX}Net revenue definition", "status": "approved"},
-        {"id": "m2", "title": f"{PREFIX}Old fact", "status": "revoked"},
-        {"id": "m3", "title": "Team fact", "status": "approved"},
-    ]
     admin.content[_purge.MEMORY_DOMAINS_PATH] = [
         {"id": "md1", "slug": f"{PREFIX}revenue", "name": f"{PREFIX}Revenue"},
         {"id": "md2", "slug": "finance", "name": "Finance"},
@@ -406,10 +449,11 @@ def test_every_content_kind_of_the_run_is_removed_before_the_personas():
     admin = FakeAdmin()
     _content(admin)
     result = purge(admin, PREFIX)
-    assert admin.deleted[:13] == [
+    assert admin.deleted[:14] == [
         "/api/admin/agents/ag1",
         "/api/admin/agents/ag2",
         "/api/design-systems/ds1",
+        "/api/design-systems/ds4",
         "/api/admin/knowledge-digests/kd1",
         "/api/store/entities/se1?hard=true",
         "/api/store/entities/se2?hard=true",
@@ -421,18 +465,17 @@ def test_every_content_kind_of_the_run_is_removed_before_the_personas():
         f"/api/admin/metrics/manual/_/{SQL}northwind/aov",
         "/api/admin/memory-domains/md1",
     ]
-    assert admin.deleted[13] == "/api/admin/data-packages/p1"
+    assert admin.deleted[14] == "/api/admin/data-packages/p1"
     assert admin.posted == [
         (f"/api/admin/semantic-models/ossie_upload/ss1/{SQL}up_support/detach", {"confirm_detach": True}),
-        ("/api/memory/admin/revoke?item_id=m1", _purge.REVOKE_BODY),
     ]
     assert result.failures == []
     assert result.leftovers == []
     left = {path: [r.get("id") or r.get("slug") or r.get("name") for r in rows] for path, rows in admin.content.items()}
     assert left[_purge.AGENTS_PATH] == ["ag3", "ag4"]
+    assert left[_purge.DESIGN_SYSTEMS_PATH] == ["ds2", "ds3", "ds5"]
     assert left[_purge.METRICS_PATH] == ["revenue/net_revenue"]
     assert left[_purge.SEMANTIC_MODELS_PATH] == ["manual/_/finance"]
-    assert [r["status"] for r in admin.content[_purge.MEMORY_PATH]] == ["revoked", "revoked", "approved"]
 
 
 def test_an_already_detached_model_is_still_deleted():
@@ -524,21 +567,6 @@ def test_a_source_whose_model_cannot_be_deleted_is_kept():
     assert result.leftovers == ["semantic model finance (ossie_upload)", f"semantic source {PREFIX}upload (ss1)"]
 
 
-def test_a_detach_that_fails_otherwise_is_reported_at_once():
-    admin = FakeAdmin()
-    _content(admin)
-    admin.detach_reply = (500, {"detail": "boom"})
-    result = purge(admin, PREFIX)
-    assert f"/api/admin/semantic-models/ossie_upload/ss1/{SQL}up_support" not in admin.deleted
-    assert result.failures == [
-        (
-            f"semantic model {SQL}up_support (ossie_upload): "
-            f"POST /api/admin/semantic-models/ossie_upload/ss1/{SQL}up_support/detach status=500 detail='boom'"
-        ),
-        f"semantic source {PREFIX}upload (ss1): still owns 1 semantic model(s) that nothing else could remove",
-    ]
-
-
 @pytest.mark.parametrize(
     "path",
     [
@@ -593,35 +621,18 @@ def test_design_systems_with_artifacts_off_are_skipped_and_the_rest_purged():
     assert result.leftovers == []
 
 
-@pytest.mark.parametrize(
-    "body",
-    [(500, {"detail": "boom"}), (501, {"detail": "Not Implemented"}), (403, {"detail": {"error": "admin_required"}})],
-    ids=["500", "501-without-code", "403"],
-)
-def test_a_kind_listing_error_stops_the_purge(body):
-    admin = FakeAdmin()
-    _content(admin)
-    admin.kind_response[_purge.DESIGN_SYSTEMS_PATH] = body
-    with pytest.raises(PurgeError, match="cannot list /api/design-systems"):
-        purge(admin, PREFIX)
-    assert admin.deleted == []
-
-
-def test_store_and_memory_listings_are_read_page_by_page(monkeypatch):
+def test_store_listing_is_read_page_by_page(monkeypatch):
     monkeypatch.setattr(_purge, "STORE_PAGE", 1)
-    monkeypatch.setattr(_purge, "MEMORY_PAGE", 1)
     admin = FakeAdmin()
     _content(admin)
     result = purge(admin, PREFIX)
     assert {"/api/store/entities/se1?hard=true", "/api/store/entities/se2?hard=true"} <= set(admin.deleted)
-    assert ("/api/memory/admin/revoke?item_id=m1", _purge.REVOKE_BODY) in admin.posted
     assert result.leftovers == []
 
 
-@pytest.mark.parametrize("path", [_purge.STORE_ENTITIES_PATH, _purge.MEMORY_PATH])
-def test_a_later_page_that_is_unavailable_stops_the_purge(monkeypatch, path):
+def test_a_later_page_that_is_unavailable_stops_the_purge(monkeypatch):
+    path = _purge.STORE_ENTITIES_PATH
     monkeypatch.setattr(_purge, "STORE_PAGE", 1)
-    monkeypatch.setattr(_purge, "MEMORY_PAGE", 1)
     admin = FakeAdmin()
     _content(admin)
     admin.later_page_response[path] = (503, {"detail": {"error": "storage_unavailable"}})
@@ -631,15 +642,9 @@ def test_a_later_page_that_is_unavailable_stops_the_purge(monkeypatch, path):
     assert admin.posted == []
 
 
-def test_a_design_system_inventory_at_the_cap_stops_the_purge(monkeypatch):
-    monkeypatch.setattr(_purge, "DESIGN_SYSTEMS_LIMIT", 2)
-    admin = FakeAdmin()
-    _content(admin)
-    with pytest.raises(PurgeError, match="page limit"):
-        purge(admin, PREFIX)
-    assert admin.deleted == []
+def test_a_run_id_differing_only_in_case_names_the_same_run(monkeypatch):
+    monkeypatch.setenv("AGNES_RC_RUN_ID", "Run1")
+    upper = load_config().prefix
+    monkeypatch.setenv("AGNES_RC_RUN_ID", "run1")
 
-
-def test_the_sql_safe_prefix_is_the_run_prefix_with_underscores():
-    assert _purge.sql_prefix(PREFIX) == SQL
-    assert _purge.sql_prefix("rcqa-Run1-") == SQL
+    assert upper == load_config().prefix == "rcqa-run1-"

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from tests._pkce import loopback_query, new_pkce, start_body
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -27,17 +29,15 @@ class TestSetupCodeMint:
         client = seeded_app["client"]
         # Mint a PAT the ordinary way (browser-loopback exchange), then try
         # to use IT to mint a setup code.
+        verifier, challenge = new_pkce()
         r = client.post(
             "/cli/auth/start",
-            data={"port": 54321, "state": "s" * 24},
+            json=start_body(challenge),
             headers=_auth(seeded_app["admin_token"]),
-            follow_redirects=False,
         )
-        assert r.status_code == 303
-        from urllib.parse import parse_qs, urlparse
-
-        code = parse_qs(urlparse(r.headers["location"]).query)["code"][0]
-        exch = client.post("/cli/auth/exchange", json={"code": code})
+        assert r.status_code == 200
+        code = loopback_query(r.json()["redirect_url"])["code"]
+        exch = client.post("/cli/auth/exchange", json={"code": code, "code_verifier": verifier})
         assert exch.status_code == 200
         pat = exch.json()["token"]
 
@@ -83,6 +83,17 @@ class TestSetupCodeExchange:
         assert first.status_code == 200
         second = client.post("/cli/auth/exchange", json={"code": code})
         assert second.status_code == 400
+
+    def test_setup_code_redeemed_with_a_verifier_fails_and_stays_redeemable(self, seeded_app):
+        client = seeded_app["client"]
+        verifier, _ = new_pkce()
+        mint = client.post("/api/me/setup-code", headers=_auth(seeded_app["admin_token"]))
+        code = mint.json()["code"]
+
+        downgraded = client.post("/cli/auth/exchange", json={"code": code, "code_verifier": verifier})
+        assert downgraded.status_code == 400
+        plain = client.post("/cli/auth/exchange", json={"code": code})
+        assert plain.status_code == 200, plain.text
 
     def test_expiry_is_honoured(self, seeded_app, monkeypatch):
         """A code minted with an already-elapsed TTL must not exchange."""

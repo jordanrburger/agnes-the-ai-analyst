@@ -1,0 +1,15 @@
+{
+  "path": "/auth/logout",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Log out",
+    "chrome": "bare",
+    "admin": false,
+    "public": true,
+    "redirect": "signed_out_login"
+  },
+  "gate": {}
+}

@@ -21,6 +21,7 @@ from tests.test_apps_runner_kai_gateway import (  # noqa: F401 — fixtures
     _create,
     _fill_pool,
     gateway,
+    shared_credentials,
 )
 
 HEAVY = "registry.example/kai-sandbox-heavy:1.0.0"
@@ -39,7 +40,7 @@ def test_a_mapped_template_runs_its_image(gateway, monkeypatch):  # noqa: F811
     assert r.json()["templateID"] == "python-heavy"
 
 
-def test_the_default_labels_run_the_default_image(gateway, monkeypatch):  # noqa: F811
+def test_the_default_labels_run_the_default_image(gateway, monkeypatch, shared_credentials):  # noqa: F811
     client, fake, *_ = gateway
     _images(monkeypatch, {"python-heavy": HEAVY})
     for template in ("kai", "kai-sandbox", ""):
@@ -85,7 +86,7 @@ def test_a_malformed_map_is_ignored_not_fatal(gateway, monkeypatch):  # noqa: F8
     assert _create(client, templateID="kai").status_code == 201
 
 
-def test_a_template_create_never_adopts_a_default_image_spare(gateway, monkeypatch):  # noqa: F811
+def test_a_template_create_never_adopts_a_default_image_spare(gateway, monkeypatch, shared_credentials):  # noqa: F811
     client, fake, *_ = gateway
     monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
     _images(monkeypatch, {"python-heavy": HEAVY})

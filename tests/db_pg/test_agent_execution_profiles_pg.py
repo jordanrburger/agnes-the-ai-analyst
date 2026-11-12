@@ -77,6 +77,7 @@ class TestOwnerWrites:
             "max_turns": 40,
             "tool_timeout_s": 300,
             "run_budget_usd": 2.5,
+            "max_run_minutes": 25,
         }
         r = _put(env, body)
         assert r.status_code == 200, r.text
@@ -91,6 +92,8 @@ class TestOwnerWrites:
         got = env["client"].get(_url(env), headers=_h(env["analyst_token"]))
         assert got.status_code == 200
         assert got.json()["profile"]["tool_timeout_s"] == 300
+        assert got.json()["profile"]["max_run_minutes"] == 25
+        assert got.json()["effective"]["max_run_minutes"] == 25
 
     @pytest.mark.parametrize(
         ("body", "code"),

@@ -105,7 +105,7 @@ def _open(repo, *, everyone=False, groups=(), renew=None):
     cred, _ = repo.open_operation(
         adapter="apify",
         buying_agent_id="ag_x",
-        funding_user_id="ua",
+        manager_user_id="ua",
         idempotency_key=uuid.uuid4().hex,
         fingerprint="f",
         amount_atomic=1_000_000,
@@ -142,7 +142,7 @@ def _caller(user_id, agent_id):
     return WalletCaller(
         user_id=user_id,
         agent_id=agent_id,
-        funding_user_id=user_id,
+        spender_user_id=user_id,
         human=False,
         session_id="sess-1",
         turn_id="turn-1",
@@ -224,10 +224,16 @@ def test_outcomes_ok_error_timeout_cancelled_too_large(env, monkeypatch):
     hanging = FakeApify(token=TOKEN, delay_s=5)
 
     async def cancel_midway():
+        reached = asyncio.Event()
+
+        async def signalling(scope, receive, send):
+            reached.set()
+            await hanging(scope, receive, send)
+
         task = asyncio.create_task(
-            execute("apify_search_actors", SEARCH, _owner(), inner=httpx2.ASGITransport(app=hanging))
+            execute("apify_search_actors", SEARCH, _owner(), inner=httpx2.ASGITransport(app=signalling))
         )
-        await asyncio.sleep(0.5)
+        await reached.wait()
         task.cancel()
         await task
 
@@ -253,7 +259,7 @@ def test_finance_test_refuses_mutating_tool_itself(env):
     tester = WalletCaller(
         user_id="fin",
         agent_id=None,
-        funding_user_id="fin",
+        spender_user_id="fin",
         human=True,
         session_id=None,
         turn_id=None,
@@ -596,26 +602,30 @@ def test_sdk_transport_rpc_errors_stay_code_only(env, code, expected):
 
 
 def test_cancel_during_prepare_finalizes_the_row(env, monkeypatch):
-    import time
+    import threading
 
     from src.wallet import access_executor
 
     access = _access()
     real = access_executor._purchase_id
+    preparing = threading.Event()
+    proceed = threading.Event()
 
-    def slow(credential_id):
-        time.sleep(1)
+    def held(credential_id):
+        preparing.set()
+        proceed.wait(10)
         return real(credential_id)
 
-    monkeypatch.setattr(access_executor, "_purchase_id", slow)
+    monkeypatch.setattr(access_executor, "_purchase_id", held)
     fake = FakeApify(token=TOKEN)
 
     async def cancel_midway():
         task = asyncio.create_task(
             access_executor.execute("apify_search_actors", SEARCH, _owner(), inner=httpx2.ASGITransport(app=fake))
         )
-        await asyncio.sleep(0.3)
+        assert await asyncio.to_thread(preparing.wait, 10)
         task.cancel()
+        proceed.set()
         await task
 
     with pytest.raises(asyncio.CancelledError):

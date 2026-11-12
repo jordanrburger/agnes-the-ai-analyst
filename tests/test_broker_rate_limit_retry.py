@@ -176,7 +176,14 @@ def test_sustained_429_is_returned_after_the_retry_budget(broker_app, monkeypatc
     monkeypatch.setattr(
         broker_mod.httpx,
         "AsyncClient",
-        _scripted_client([_FakeResp(429, {"retry-after": "1"})], attempts),
+        _scripted_client(
+            [
+                _FakeResp(
+                    429, {"retry-after": "1", "x-should-retry": "false", "x-agnes-budget-refusal": "budget_exhausted"}
+                )
+            ],
+            attempts,
+        ),
     )
 
     r = _call_broker(broker_app)
@@ -186,6 +193,8 @@ def test_sustained_429_is_returned_after_the_retry_budget(broker_app, monkeypatc
     # The caller still learns when to come back — this header is what the
     # in-sandbox SDK's own backoff reads, and dropping it was the original bug.
     assert r.headers.get("retry-after") == "1"
+    assert "x-should-retry" not in r.headers
+    assert "x-agnes-budget-refusal" not in r.headers
 
 
 def test_a_non_429_error_is_not_retried(broker_app, monkeypatch, fast_retry):
@@ -198,13 +207,6 @@ def test_a_non_429_error_is_not_retried(broker_app, monkeypatch, fast_retry):
 
     assert r.status_code == 500
     assert len(attempts) == 1, attempts
-
-
-def test_sustained_rate_limiting_is_an_operator_signal():
-    """A 429 that survives the retries is sustained quota exhaustion, not a
-    blip. Without it in the diagnostic statuses the only person who finds out
-    is whoever's chat happens to be open."""
-    assert 429 in broker_mod._LLM_DIAG_STATUSES
 
 
 def test_agnes_own_budget_refusal_never_reaches_the_retry_loop(broker_app, broker_agent_session, monkeypatch):
@@ -255,3 +257,26 @@ def test_agnes_own_budget_refusal_never_reaches_the_retry_loop(broker_app, broke
     assert r.json()["detail"]["code"] == "budget_exhausted"
     assert attempts == [], "the budget refusal must not reach the upstream forward"
     assert r.headers.get("retry-after") is None, "a budget exhaustion must never invite an auto-retry"
+    assert r.headers["x-should-retry"] == "false"
+    assert r.headers["x-agnes-budget-refusal"] == "budget_exhausted"
+    from app.api.broker_agent_policy import consume_budget_refusal, session_budget_refusal
+
+    assert consume_budget_refusal(ctx["session_id"]) == "budget_exhausted"
+    assert session_budget_refusal(ctx["session_id"], 60) == "budget_exhausted"
+
+    from app.chat.kai_engine_provider import KaiEngineProvider
+    from tests.test_kai_engine_provider import FakeEngine, _drain_until_done, _mint_factory, _send, _spawn
+
+    async def _kai_turn():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider, ctx["session_id"])
+        await _send(handle, {"type": "user_msg", "text": "Reply PONG."})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        return frames, engine
+
+    frames, engine = asyncio.run(_kai_turn())
+    assert [f["kind"] for f in frames if f["type"] == "error"] == ["budget_exhausted"]
+    assert engine.chat_requests == []
+    assert frames[-1]["type"] == "done"

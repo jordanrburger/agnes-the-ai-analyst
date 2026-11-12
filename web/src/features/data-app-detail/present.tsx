@@ -1,0 +1,88 @@
+import { Badge, Link } from '@keboola/design'
+import type { ReactNode } from 'react'
+import {
+  Timestamp,
+  parseTimestamp,
+  type PageHeaderFact,
+  type PageHeaderStatus,
+} from '../../patterns'
+import { runStatus, sentenceWord, type StatusTone } from '../../patterns/statusWords'
+import { NOT_PUBLISHED, appStatus as listStatus, isUnpublished } from '../artifacts-filters/appRows'
+import { ownerOf } from '../data-apps-index/types'
+import type { DataAppDetail } from './types'
+
+const VISIBILITY_LABEL: Record<DataAppDetail['visibility'], string> = {
+  private: 'Private',
+  shared: 'Specific groups',
+  workspace: 'Everyone',
+}
+
+export function sharingReadout(app: DataAppDetail): string {
+  return VISIBILITY_LABEL[app.visibility]
+}
+
+export function appState(app: Pick<DataAppDetail, 'state' | 'state_label'>): {
+  tone: StatusTone
+  label: string
+} {
+  if (app.state === 'running') return { label: 'Running', tone: 'ready' }
+  if (app.state === 'failed' || app.state === 'error') return { label: 'Failed', tone: 'failed' }
+  if (app.state === 'stopped') return { label: 'Stopped', tone: 'stopped' }
+  if (app.state === 'deploying') return { label: 'Deploying', tone: 'running' }
+  if (app.state === 'sleeping') return { label: 'Sleeping', tone: 'paused' }
+  return { label: sentenceWord(app.state_label || app.state), tone: 'draft' }
+}
+
+export function jobRunMark(status: string): { tone: StatusTone; label: string } {
+  return runStatus(status === 'timed_out' || status === 'lost' ? 'failed' : status, null)
+}
+
+export function linkedBadge(app: Pick<DataAppDetail, 'kind'>): ReactNode {
+  return app.kind === 'linked' ? <Badge color="gray-inverse">Linked</Badge> : undefined
+}
+
+export function appStatus(app: DataAppDetail): PageHeaderStatus | undefined {
+  const mark = listStatus(app)
+  if (mark) return { label: mark.label, tone: mark.tone }
+  if (isUnpublished(app)) return { label: NOT_PUBLISHED, tone: 'draft' }
+  return undefined
+}
+
+export function appStatusLabel(app: DataAppDetail): string {
+  const status = appStatus(app)
+  if (status && 'label' in status) return status.label
+  if (app.kind === 'linked') return 'Linked'
+  return !app.state || app.state === 'running' ? 'Ready' : appState(app).label
+}
+
+export function appFacts(app: DataAppDetail): PageHeaderFact[] {
+  const owner = ownerOf(app)
+  const facts: PageHeaderFact[] = [
+    owner ? { label: 'Owner', value: owner } : { label: 'Source', value: 'Keboola' },
+  ]
+  if (app.data_package_ids.length > 0) {
+    facts.push({
+      label: 'Data packages',
+      value: String(app.data_package_ids.length),
+      hint: app.data_package_ids.join(', '),
+    })
+  }
+  if (app.kind === 'hosted' && parseTimestamp(app.last_deploy_at)) {
+    facts.push({
+      label: 'Deployed',
+      value: <Timestamp value={app.last_deploy_at} />,
+    })
+  }
+  facts.push({
+    label: 'URL',
+    wide: true,
+    value: app.reachable ? (
+      <Link href={app.url} title={app.url}>
+        {app.url} ↗
+      </Link>
+    ) : (
+      <code title={app.url}>{app.url}</code>
+    ),
+  })
+  return facts
+}

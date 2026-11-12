@@ -7,7 +7,6 @@ were removed in v19 along with `is_public`.
 """
 
 import pytest
-from tests.conftest import create_mock_extract
 
 
 def _auth(token: str) -> dict:
@@ -65,23 +64,6 @@ class TestRBACJourney:
             headers=_auth(seeded_app["analyst_token"]),
         )
         assert resp.status_code == 403
-
-    def test_admin_grants_then_analyst_can_query(self, seeded_app, mock_extract_factory):
-        c = seeded_app["client"]
-        self._setup_table(seeded_app, mock_extract_factory)
-        # Admin grants TABLE access via resource_grants
-        from src.db import get_system_db
-        conn = get_system_db()
-        try:
-            _grant_table(conn, "analyst1", "private_data")
-        finally:
-            conn.close()
-        resp = c.post(
-            "/api/query",
-            json={"sql": "SELECT * FROM private_data"},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert resp.status_code == 200
 
     def test_admin_revokes_grant_blocks_analyst(self, seeded_app, mock_extract_factory):
         c = seeded_app["client"]

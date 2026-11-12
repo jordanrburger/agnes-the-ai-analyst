@@ -37,7 +37,6 @@ def cfg(monkeypatch):
     monkeypatch.setattr(sp, "build_facets_processor", build)
     monkeypatch.setitem(sp._CONFIG_DEPENDENT_BUILDERS, "facets", build)
     monkeypatch.setattr(sp, "facets_config_fingerprint", fingerprint)
-    monkeypatch.setattr(sp, "build_verification_processor", lambda: (_ for _ in ()).throw(RuntimeError("no llm")))
     sp._build_registry.cache_clear()
     sp._built_for.clear()
     yield state
@@ -82,4 +81,9 @@ def test_turning_it_back_on_builds_again(cfg):
 
 
 def test_other_processors_are_untouched(cfg):
-    assert sp.get_processor("usage") is sp.get_processor("usage")
+    usage = sp.get_processor("usage")
+    first = sp.get_processor("facets")
+    cfg["cfg"] = {**cfg["cfg"], "model": "m2"}
+    assert sp.get_processor("facets") is not first
+    assert sp.get_processor("facets").tag == "m2/5"
+    assert sp.get_processor("usage") is usage

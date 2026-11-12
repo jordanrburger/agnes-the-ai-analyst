@@ -1,0 +1,14 @@
+{
+  "path": "/admin/contribute-skill",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Contribute a skill",
+    "chrome": "admin",
+    "guard": "contribute_skill",
+    "admin": true
+  },
+  "gate": {}
+}

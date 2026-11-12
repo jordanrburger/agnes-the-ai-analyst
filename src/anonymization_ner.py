@@ -90,7 +90,7 @@ KIND_COMPANY = "company"
 _KINDS = frozenset({KIND_PERSON, KIND_COMPANY})
 
 # Model default when neither instance.yaml nor the caller says otherwise.
-FALLBACK_MODEL = "claude-haiku-4-5"
+FALLBACK_MODEL = "claude-haiku-5-5"
 
 # Per-call input budget. ~30k characters is roughly 8-10k tokens of Czech or
 # English markdown — comfortably inside every model's window while keeping a
@@ -470,6 +470,26 @@ def parse_entities(reply: str, chunk: str) -> tuple[list[Any], int]:
 
 
 def default_model() -> str:
+    if self_hosted_endpoint() is not None:
+        return legacy_default_model()
+    from connectors.llm.routing import route_model
+
+    return route_model("anonymization", "ner_detect", legacy_model=legacy_default_model())
+
+
+def extraction_legacy_model(raw: str) -> str:
+    from connectors.llm.factory import resolve_model_tier
+
+    return resolve_model_tier(raw) if raw else legacy_default_model()
+
+
+def routed_extraction_model(raw: str) -> str:
+    from connectors.llm.routing import route_model
+
+    return route_model("extraction", legacy_model=extraction_legacy_model(raw))
+
+
+def legacy_default_model() -> str:
     """Resolve the detector's model from instance config.
 
     A configured self-hosted endpoint wins outright and its model id is used
@@ -481,9 +501,7 @@ def default_model() -> str:
     branch simply does not go through it — the endpoint is the authority on
     what it serves.
 
-    Otherwise: ``corporate_memory.extraction.model`` (where corporate-memory
-    extraction reads its own) wins, then a top-level ``extraction.model``,
-    then :data:`FALLBACK_MODEL`. Tier names (``haiku``/``sonnet``/``opus``)
+    Otherwise: ``extraction.model``, then :data:`FALLBACK_MODEL`. Tier names (``haiku``/``sonnet``/``opus``)
     are resolved to concrete ids by the shared factory, and a typo raises
     there rather than at first call.
     """
@@ -495,11 +513,9 @@ def default_model() -> str:
     try:
         from app.instance_config import get_value
 
-        for path in (("corporate_memory", "extraction", "model"), ("extraction", "model")):
-            value = get_value(*path, default="")
-            if isinstance(value, str) and value.strip():
-                raw = value.strip()
-                break
+        value = get_value("extraction", "model", default="")
+        if isinstance(value, str) and value.strip():
+            raw = value.strip()
     except Exception:  # noqa: BLE001 — no config package/instance.yaml is fine
         raw = ""
     if not raw:
@@ -742,7 +758,13 @@ def resolve_llm_provider(*own_setting_path: str) -> tuple[str, str]:
     return "anthropic", "ai.provider"
 
 
-def build_client(model: str, timeout_s: float, *, own_setting_path: tuple[str, ...] = ()) -> tuple[Any, str]:
+def build_client(
+    model: str,
+    timeout_s: float,
+    *,
+    own_setting_path: tuple[str, ...] = (),
+    resolved_provider: str | None = None,
+) -> tuple[Any, str]:
     """Build the Anthropic (direct or Vertex) client for ``model``; returns
     ``(client, model)``.
 
@@ -767,7 +789,7 @@ def build_client(model: str, timeout_s: float, *, own_setting_path: tuple[str, .
     somewhere that cannot read them and silently override an operator's
     explicit per-stage model choice.
     """
-    provider, _source = resolve_llm_provider(*own_setting_path)
+    provider = resolved_provider or resolve_llm_provider(*own_setting_path)[0]
 
     if provider == "vertex":
         vertex = _vertex_config()
@@ -965,10 +987,6 @@ class LLMDetector:
         self._client = client
         self._call_model = self.model if client is not None else None
         self._sleep = sleep
-        # Sampling params were removed on the 4.6+ families (400 on send) but
-        # are the determinism knob on Haiku 4.5, the default here. Rather than
-        # hard-code a model table that ages, send temperature=0 and drop it
-        # for the life of this detector the first time a model rejects it.
         self._send_temperature = True
 
     # -- client ------------------------------------------------------------
@@ -1003,7 +1021,9 @@ class LLMDetector:
             ],
             "messages": [{"role": "user", "content": _USER_TEMPLATE.format(chunk=chunk)}],
         }
-        if self._send_temperature:
+        if model.startswith("claude-"):
+            kwargs["thinking"] = {"type": "disabled"}
+        elif self._send_temperature:
             kwargs["temperature"] = 0
         from src.observability import llm_context, trace_generation
         from src.observability.llm_tracing import provider_label
@@ -1038,6 +1058,7 @@ class LLMDetector:
                         purpose="ner_detect",
                         usage=None,
                         error_type="temperature_rejected",
+                        error_reason="unsupported_parameter",
                     )
                     self._send_temperature = False
                     kwargs.pop("temperature", None)

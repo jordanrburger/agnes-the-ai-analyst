@@ -66,14 +66,14 @@ async def _raw_request(port: int, request: bytes) -> bytes:
     return data
 
 
-def _relay_roundtrip(request: bytes, *, tickets: dict | None = None):
+def _relay_roundtrip(request: bytes, *, tickets: dict | None = None, status: int = 200):
     captured: list = []
 
     async def _run():
         r = Relay(server_url="http://agnes:8000")
         r.set_tickets(**(tickets or {"main": "TOKMAIN", "mcp": "TOKMCP", "foundation_mcp": "TOKFOUND"}))
         port = await r.start()
-        r._client = _scripted_upstream(captured)
+        r._client = _scripted_upstream(captured, status=status)
         try:
             return await _raw_request(port, request)
         finally:
@@ -82,13 +82,22 @@ def _relay_roundtrip(request: bytes, *, tickets: dict | None = None):
     return asyncio.run(_run()), captured
 
 
-def test_relay_forwards_foundation_posts_on_the_foundation_ticket_only():
-    body = b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+@pytest.mark.parametrize(
+    "body,status",
+    [
+        pytest.param(b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}', 200, id="tools"),
+        pytest.param(b'{"jsonrpc":"2.0","id":1,"method":"server/discover"}', 200, id="discovery"),
+        pytest.param(b'{"jsonrpc":"2.0","method":"notifications/initialized"}', 202, id="notification"),
+    ],
+)
+def test_relay_forwards_foundation_posts_on_the_foundation_ticket_only(body, status):
     response, captured = _relay_roundtrip(
         b"POST /agnes-foundation HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer sdk-dummy\r\n"
-        b"Content-Type: application/json\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body
+        b"Content-Type: application/json\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body,
+        status=status,
     )
-    assert response.startswith(b"HTTP/1.1 200")
+    assert response.startswith(f"HTTP/1.1 {status}".encode())
+    assert b"\r\nConnection: close\r\n" in response
     assert len(captured) == 1
     call = captured[0]
     assert call["method"] == "POST"
@@ -98,11 +107,6 @@ def test_relay_forwards_foundation_posts_on_the_foundation_ticket_only():
     assert "TOKMAIN" not in json.dumps(call["headers"])
     assert "TOKMCP" not in json.dumps(call["headers"])
     assert "sdk-dummy" not in json.dumps(call["headers"])
-
-
-def test_relay_passes_the_callers_method_so_the_server_can_answer_405():
-    _response, captured = _relay_roundtrip(b"GET /agnes-foundation HTTP/1.1\r\nHost: x\r\n\r\n")
-    assert [c["method"] for c in captured] == ["GET"]
 
 
 @pytest.mark.parametrize(
@@ -118,6 +122,7 @@ def test_relay_refuses_every_foundation_path_but_the_exact_one(path):
     response, captured = _relay_roundtrip(f"POST {path} HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{{}}".encode())
     assert captured == [], "nothing may reach the broker on a non-exact foundation path"
     assert not response.startswith(b"HTTP/1.1 200")
+    assert b"\r\nConnection: close\r\n" in response
 
 
 def test_relay_without_a_foundation_ticket_fails_closed():
@@ -126,6 +131,7 @@ def test_relay_without_a_foundation_ticket_fails_closed():
         tickets={"main": "TOKMAIN", "mcp": "TOKMCP"},
     )
     assert response.startswith(b"HTTP/1.1 503")
+    assert b"\r\nConnection: close\r\n" in response
     assert captured == []
 
 
@@ -136,57 +142,6 @@ def test_no_other_prefix_ever_carries_the_foundation_ticket():
     for path in ("/agnes-api/x", "/agnes-mcp/x", "/data-apps/x", "/data-apps.git/x", "/git/x", "/anthropic/v1/x"):
         assert r._ticket_for_path(path) != "TOKFOUND", path
     assert r._ticket_for_path("/agnes-foundation") not in {"TOKMAIN", "TOKMCP", "TOKAPPS", "TOKGIT"}
-
-
-def test_relay_streams_foundation_event_streams_as_they_arrive():
-    async def _run():
-        gate = asyncio.Event()
-
-        class _Resp:
-            status_code = 200
-            reason_phrase = "OK"
-            headers = {"content-type": "text/event-stream"}
-
-            async def aiter_bytes(self):
-                yield b"event: first\n\n"
-                await gate.wait()
-                yield b"event: second\n\n"
-
-            async def aread(self):
-                raise AssertionError("an event stream must not be buffered")
-
-            async def aclose(self):
-                return None
-
-        class _Client:
-            def build_request(self, method, url, content=None, headers=None):
-                return (method, url)
-
-            async def send(self, req, stream=False):
-                return _Resp()
-
-            async def aclose(self):
-                return None
-
-        r = Relay(server_url="http://agnes:8000")
-        r.set_tickets(main="TOKMAIN", mcp="TOKMCP", foundation_mcp="TOKFOUND")
-        port = await r.start()
-        r._client = _Client()
-        try:
-            reader, writer = await asyncio.open_connection("127.0.0.1", port)
-            writer.write(b"POST /agnes-foundation HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}")
-            await writer.drain()
-            head = b""
-            while b"event: first" not in head:
-                head += await asyncio.wait_for(reader.read(1024), timeout=5)
-            gate.set()
-            while b"event: second" not in head or b"0\r\n\r\n" not in head:
-                head += await asyncio.wait_for(reader.read(1024), timeout=5)
-            writer.close()
-        finally:
-            await r.stop()
-
-    asyncio.run(_run())
 
 
 def test_dispatch_frame_arms_the_relay_with_the_foundation_ticket(monkeypatch):
@@ -232,14 +187,6 @@ def test_the_foundation_server_name_is_reserved_against_workspace_shadowing():
     assert runner._FOUNDATION_MCP_SERVER_NAME in runner._reserved_mcp_server_names()
 
 
-def test_the_stdio_tool_set_is_untouched_by_the_foundation_server():
-    pytest.importorskip("mcp", reason="mcp package not installed")
-    from cli.mcp import server as stdio_server
-    from tests.test_mcp_tool_parity import STDIO_TOOL_NAMES, _tool_names
-
-    assert _tool_names(stdio_server.mcp) == set(STDIO_TOOL_NAMES)
-
-
 def test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations():
     pytest.importorskip("mcp", reason="mcp package not installed")
     from mcp.server.mcpserver import MCPServer
@@ -275,8 +222,14 @@ def test_the_gate_lets_a_foundation_read_through_and_asks_for_everything_else():
     assert not runner._mcp_tool_is_read_only("mcp__agnes__whoami")
 
 
-def test_the_manager_pushes_a_foundation_ticket_with_its_own_scope(e2e_env):
-    from app.chat.manager import ChatManager
+def _foundation_ticket_push():
+    from datetime import UTC, datetime
+    from unittest.mock import MagicMock
+
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, LiveSession
+    from app.chat.types import SessionState
+    from tests.chat_fakes import FakeProvider
 
     pushed = []
 
@@ -290,18 +243,25 @@ def test_the_manager_pushes_a_foundation_ticket_with_its_own_scope(e2e_env):
     class _Handle:
         stdin = _Stdin()
 
-    class _Live:
-        chat_id = "chat_foundation_push"
-        handle = _Handle()
-        agent_id = None
-        _stdin_lock = asyncio.Lock()
+    repo = chat_session_repo()
+    session = repo.create_session(user_email="analyst@test.com", surface=Surface.WEB)
+    live = LiveSession(
+        chat_id=session.id,
+        user_email=session.user_email,
+        state=SessionState.ACTIVE,
+        handle=_Handle(),
+        started_at=datetime.now(UTC),
+        last_activity=datetime.now(UTC),
+    )
+    manager = ChatManager(provider=FakeProvider(), workdir_mgr=MagicMock(), repo=repo, config=ChatConfig())
+    asyncio.run(manager._push_ticket_frame(live))
+    assert len(pushed) == 1
+    return pushed[0]
 
-    manager = ChatManager.__new__(ChatManager)
-    manager._provider = object()
-    manager._known_protocol_sessions = set()
-    asyncio.run(manager._push_ticket_frame(_Live()))
 
-    frame = pushed[0]
+def test_the_manager_pushes_a_foundation_ticket_with_its_own_scope(e2e_env):
+    frame = _foundation_ticket_push()
+
     assert set(frame) >= {"main", "mcp", "data_apps", "foundation_mcp"}
     assert ticket_repo().resolve(frame["foundation_mcp"])["scope"] == "foundation_mcp"
     assert len({frame["main"], frame["mcp"], frame["data_apps"], frame["foundation_mcp"]}) == 4
@@ -313,15 +273,6 @@ def _native_session(email: str = "analyst@test.com", agent_id: str | None = None
 
 def _ticket(session_id: str, scope: str) -> dict:
     return {"Authorization": f"Bearer {ticket_repo().mint(session_id, scope, ttl_seconds=300)}"}
-
-
-@pytest.fixture
-def kai_enabled(monkeypatch):
-    monkeypatch.setenv("KAI_HOST_JWT_SECRET", "k" * 48)
-    monkeypatch.setenv("KAI_HOST_JWT_ISSUER", "agnes-test")
-    monkeypatch.setenv("KAI_HOST_JWT_AUDIENCE", "kai-agent-test")
-    monkeypatch.setenv("KAI_TENANT_ID", "tenant-test")
-    monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "1")
 
 
 @pytest.mark.parametrize("scope", ["main", "mcp", "data_apps", "git", "llm", "kai_mcp", "kai_session", "kai_otlp"])
@@ -359,17 +310,6 @@ def test_a_foundation_ticket_opens_no_other_broker_route(seeded_app, path, body)
     assert resp.status_code != 200
 
 
-def test_a_foundation_ticket_cannot_reach_the_kai_surface(seeded_app, kai_enabled):
-    session_id = _native_session()
-    headers = _ticket(session_id, "foundation_mcp")
-    refused = seeded_app["client"].post("/api/kai/mcp", headers=headers, content=b"{}")
-    assert refused.status_code == 401
-    assert refused.json()["detail"] == "ticket_scope_mismatch"
-    for path in ("/api/kai/tickets", "/api/kai/workspace"):
-        method = seeded_app["client"].post if path.endswith("tickets") else seeded_app["client"].get
-        assert method(path, headers=headers).status_code in (401, 403)
-
-
 def test_a_foundation_ticket_is_not_a_login_or_api_credential(seeded_app):
     session_id = _native_session()
     headers = _ticket(session_id, "foundation_mcp")
@@ -377,16 +317,9 @@ def test_a_foundation_ticket_is_not_a_login_or_api_credential(seeded_app):
         assert seeded_app["client"].get(path, headers=headers).status_code in (401, 403, 404, 405), path
 
 
-def test_the_kai_tool_ticket_cannot_open_the_foundation_route(seeded_app, kai_enabled):
-    from app.api import kai as kai_mod
-
-    assert kai_mod._EGRESS_SCOPES["mcp"] == "kai_mcp"
-    assert "foundation_mcp" not in kai_mod._EGRESS_SCOPES.values()
-
-
 @pytest.fixture
 def forwarded(monkeypatch):
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
 
     captured: list = []
 
@@ -414,8 +347,8 @@ def forwarded(monkeypatch):
         async def aclose(self):
             return None
 
-    monkeypatch.setattr(kai_mod.httpx, "AsyncClient", _Client)
-    monkeypatch.setattr(kai_mod, "_mcp_internal_base", lambda: "http://mcp.invalid")
+    monkeypatch.setattr(foundation.httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(foundation, "_mcp_internal_base", lambda: "http://mcp.invalid")
     return captured
 
 
@@ -457,17 +390,6 @@ def foundation_switch_off(monkeypatch):
     monkeypatch.setattr(instance_config, "get_value", get_value)
 
 
-def test_the_foundation_switch_is_on_by_default():
-    from app.chat.config import foundation_mcp_enabled
-    from app.switches import SWITCHES
-
-    switch = next(s for s in SWITCHES if s.name == "chat_foundation_mcp_enabled")
-    assert switch.default is True
-    assert switch.env_var == ""
-    assert switch.effect == "live"
-    assert foundation_mcp_enabled() is True
-
-
 def test_the_foundation_route_refuses_cleanly_when_the_switch_is_off(seeded_app, forwarded, foundation_switch_off):
     session_id = _native_session()
     resp = seeded_app["client"].post(FOUNDATION_PATH, headers=_ticket(session_id, "foundation_mcp"), content=b"{}")
@@ -484,50 +406,17 @@ def test_the_switch_does_not_soften_the_scope_check(seeded_app, foundation_switc
 
 
 def test_the_manager_mints_no_foundation_ticket_when_the_switch_is_off(e2e_env, foundation_switch_off):
-    from app.chat.manager import ChatManager
-
-    pushed = []
-
-    class _Stdin:
-        def write(self, data):
-            pushed.append(json.loads(data))
-
-        async def drain(self):
-            return None
-
-    class _Handle:
-        stdin = _Stdin()
-
-    class _Live:
-        chat_id = "chat_foundation_push_off"
-        handle = _Handle()
-        agent_id = None
-        _stdin_lock = asyncio.Lock()
-
-    manager = ChatManager.__new__(ChatManager)
-    manager._provider = object()
-    manager._known_protocol_sessions = set()
-    asyncio.run(manager._push_ticket_frame(_Live()))
-
-    frame = pushed[0]
+    frame = _foundation_ticket_push()
     assert "foundation_mcp" not in frame
     assert set(frame) >= {"main", "mcp", "data_apps"}
 
 
-def test_the_runner_registers_no_foundation_server_when_the_manager_turns_it_off(monkeypatch):
-    from app.chat import runner
-
-    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:5000/agnes-api")
-    monkeypatch.setenv("AGNES_FOUNDATION_MCP", "0")
-    assert set(runner._agnes_mcp_servers()) == {"agnes"}
-
-
 def test_the_brokered_token_is_registered_for_the_foundation_transport_and_labelled_native(seeded_app):
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
     from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID, AgnesMCPOAuthProvider
 
     session_id = _native_session()
-    token = kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
+    token = foundation._mint_mcp_access_token(session_id, native_sandbox=True)
     accepted = asyncio.run(AgnesMCPOAuthProvider().load_access_token(token))
     assert accepted is not None
     assert accepted.client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID
@@ -535,11 +424,11 @@ def test_the_brokered_token_is_registered_for_the_foundation_transport_and_label
 
 
 def test_the_brokered_token_resolves_to_the_chat_user_on_the_stack_surface_with_the_admin_gate_closed(seeded_app):
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
     from app.auth.pat_resolver import resolve_token_to_user
 
     session_id = _native_session("admin@test.com")
-    token = kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
+    token = foundation._mint_mcp_access_token(session_id, native_sandbox=True)
     user, reason = resolve_token_to_user(None, token)
     assert reason is None
     assert user["id"] == "admin1"
@@ -547,31 +436,18 @@ def test_the_brokered_token_resolves_to_the_chat_user_on_the_stack_surface_with_
     assert user["admin_gate_closed"] is True
 
 
-def test_kai_and_native_tokens_for_one_session_never_share_a_cache_entry(seeded_app):
-    from app.api import kai as kai_mod
-
-    kai_mod._mcp_token_cache.clear()
-    session_id = _native_session()
-    native = kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
-    kai = kai_mod._mint_mcp_access_token(session_id)
-    assert native != kai
-    assert verify_token(kai).get("admin_gate_closed") is None
-    assert verify_token(kai)["scope"] == "mcp-oauth"
-    assert verify_token(native)["admin_gate_closed"] is True
-    assert kai_mod._mint_mcp_access_token(session_id, native_sandbox=True) != kai
-
-
 def test_an_admin_chat_user_reaches_no_require_admin_route_through_the_brokered_token(seeded_app):
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
 
     client = seeded_app["client"]
     admin_route = "/api/admin/server-config"
     assert client.get(admin_route, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}).status_code == 200
 
     session_id = _native_session("admin@test.com")
-    token = kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
+    token = foundation._mint_mcp_access_token(session_id, native_sandbox=True)
     refused = client.get(admin_route, headers={"Authorization": f"Bearer {token}"})
     assert refused.status_code == 403
+    from app.api import kai as kai_mod
 
     kai_token = kai_mod._mint_mcp_access_token(session_id)
     assert client.get(admin_route, headers={"Authorization": f"Bearer {kai_token}"}).status_code == 200
@@ -604,7 +480,7 @@ def _make_agent(owner_id: str, **modes) -> str:
 
 
 def test_a_scope_limited_agent_session_gets_the_restricted_principal_not_the_owner(seeded_app):
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
     from app.auth.pat_resolver import resolve_token_to_user
     from app.auth.session_principal import AgentPrincipal
 
@@ -612,7 +488,7 @@ def test_a_scope_limited_agent_session_gets_the_restricted_principal_not_the_own
     agent_id = _make_agent(owner_id, tables_mode="selected")
     session_id = _native_session(email, agent_id=agent_id)
 
-    token = kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
+    token = foundation._mint_mcp_access_token(session_id, native_sandbox=True)
     claims = verify_token(token)
     assert claims["typ"] == "agent_session"
     assert claims["sub"] == f"agent-session:{session_id}"
@@ -626,7 +502,7 @@ def test_a_scope_limited_agent_session_gets_the_restricted_principal_not_the_own
 def test_a_foundation_ticket_on_a_co_session_is_refused(seeded_app, monkeypatch):
     from fastapi import HTTPException
 
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
 
     session_id = _native_session()
     real = chat_session_repo().get_session(session_id)
@@ -637,10 +513,10 @@ def test_a_foundation_ticket_on_a_co_session_is_refused(seeded_app, monkeypatch)
         agent_id = None
 
     monkeypatch.setattr(
-        kai_mod, "chat_session_repo", lambda: type("R", (), {"get_session": staticmethod(lambda _s: _CoSession())})()
+        foundation, "chat_session_repo", lambda: type("R", (), {"get_session": staticmethod(lambda _s: _CoSession())})()
     )
     with pytest.raises(HTTPException) as exc:
-        kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
+        foundation._mint_mcp_access_token(session_id, native_sandbox=True)
     assert (exc.value.status_code, exc.value.detail) == (403, "mcp_not_available_to_co_session")
 
 
@@ -662,9 +538,9 @@ def live_foundation_stack(seeded_app_fresh, monkeypatch):
         kwargs.setdefault("base_url", "http://localhost:8000")
         return real_client(transport=httpx.ASGITransport(app=app), **kwargs)
 
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
 
-    monkeypatch.setattr(kai_mod.httpx, "AsyncClient", _in_process)
+    monkeypatch.setattr(foundation.httpx, "AsyncClient", _in_process)
     return seeded_app_fresh
 
 
@@ -714,6 +590,11 @@ def test_the_live_foundation_surface_refuses_admin_tools_to_an_admin_chat_user(l
         )
         assert called["result"]["isError"] is True
         assert "Admin access required" in json.dumps(called["result"])
+        called_gated_tool = _rpc_result(
+            _rpc(client, headers, "tools/call", {"name": "issue_queue_list", "arguments": {}}, rpc_id=4),
+        )
+        assert called_gated_tool["result"]["isError"] is True
+        assert "Admin access required" in json.dumps(called_gated_tool["result"])
 
 
 def test_an_admin_gate_that_cannot_be_resolved_reads_as_closed():
@@ -729,13 +610,13 @@ def test_an_admin_gate_that_cannot_be_resolved_reads_as_closed():
 
 
 def test_the_brokered_token_reads_as_no_admin_anywhere_not_only_on_require_admin_routes(seeded_app):
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
 
     client = seeded_app["client"]
     own = client.get("/api/me", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}).json()
     assert own["is_admin"] is True
 
-    token = kai_mod._mint_mcp_access_token(_native_session("admin@test.com"), native_sandbox=True)
+    token = foundation._mint_mcp_access_token(_native_session("admin@test.com"), native_sandbox=True)
     me = client.get("/api/me", headers={"Authorization": f"Bearer {token}"}).json()
     assert me["is_admin"] is False
     assert me["admin_elevated"] is False
@@ -768,12 +649,53 @@ def test_a_token_without_the_claim_leaves_the_admin_gate_open(seeded_app):
 
 
 def test_the_bearer_scheme_is_read_the_same_way_by_the_gate_and_by_authentication(seeded_app):
-    from app.api import kai as kai_mod
+    from app.api import sandbox_foundation as foundation
 
     client = seeded_app["client"]
-    token = kai_mod._mint_mcp_access_token(_native_session("admin@test.com"), native_sandbox=True)
+    token = foundation._mint_mcp_access_token(_native_session("admin@test.com"), native_sandbox=True)
     for scheme in ("Bearer", "bearer", "BEARER"):
         me = client.get("/api/me", headers={"Authorization": f"{scheme} {token}"}).json()
         assert me["is_admin"] is False
     own = client.get("/api/me", headers={"Authorization": f"bearer {seeded_app['admin_token']}"}).json()
     assert own["is_admin"] is True
+
+
+@pytest.fixture
+def kai_enabled(monkeypatch):
+    monkeypatch.setenv("KAI_HOST_JWT_SECRET", "k" * 48)
+    monkeypatch.setenv("KAI_HOST_JWT_ISSUER", "agnes-test")
+    monkeypatch.setenv("KAI_HOST_JWT_AUDIENCE", "kai-agent-test")
+    monkeypatch.setenv("KAI_TENANT_ID", "tenant-test")
+    monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "1")
+
+
+def test_a_foundation_ticket_cannot_reach_the_kai_surface(seeded_app, kai_enabled):
+    session_id = _native_session()
+    headers = _ticket(session_id, "foundation_mcp")
+    refused = seeded_app["client"].post("/api/kai/mcp", headers=headers, content=b"{}")
+    assert refused.status_code == 401
+    assert refused.json()["detail"] == "ticket_scope_mismatch"
+    for path in ("/api/kai/tickets", "/api/kai/workspace"):
+        method = seeded_app["client"].post if path.endswith("tickets") else seeded_app["client"].get
+        assert method(path, headers=headers).status_code in (401, 403)
+
+
+def test_the_kai_tool_ticket_cannot_open_the_foundation_route(seeded_app, kai_enabled):
+    from app.api import kai as kai_mod
+
+    assert kai_mod._EGRESS_SCOPES["mcp"] == "kai_mcp"
+    assert "foundation_mcp" not in kai_mod._EGRESS_SCOPES.values()
+
+
+def test_kai_and_native_tokens_for_one_session_never_share_a_cache_entry(seeded_app):
+    from app.api import kai as kai_mod
+
+    kai_mod._mcp_token_cache.clear()
+    session_id = _native_session()
+    native = kai_mod._mint_mcp_access_token(session_id, native_sandbox=True)
+    kai = kai_mod._mint_mcp_access_token(session_id)
+    assert native != kai
+    assert verify_token(kai).get("admin_gate_closed") is None
+    assert verify_token(kai)["scope"] == "mcp-oauth"
+    assert verify_token(native)["admin_gate_closed"] is True
+    assert kai_mod._mint_mcp_access_token(session_id, native_sandbox=True) != kai

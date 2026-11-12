@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from src.repositories import wallet_repo
 from src.wallet.networks import Network
@@ -22,8 +23,12 @@ class Service:
     scheme: str
 
 
+def catalog_status() -> dict[str, Any] | None:
+    return wallet_repo().x402_catalog_status()
+
+
 def catalog_synced_at() -> datetime | None:
-    status = wallet_repo().x402_catalog_status()
+    status = catalog_status()
     return status["last_success_at"] if status else None
 
 

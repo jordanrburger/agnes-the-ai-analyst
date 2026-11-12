@@ -1,0 +1,26 @@
+id: club-tiers-three
+statement: 'The club has three tiers: Basic, Plus and Summit.'
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: club-tiers-corrected-jun
+  user: jun@outfitters.example
+  at: '2026-03-17T14:00:00Z'
+  kind: user_corrected
+questions:
+- asker: sofia@outfitters.example
+  asked_at: '2026-03-30'
+  question: How many club tiers are there?
+  expect:
+    must_contain:
+    - Summit
+    must_not_contain: []
+    tables:
+    - subscriptions
+    metrics: []
+    expected_source:
+      memory_item_for: club-tiers-three

@@ -44,6 +44,19 @@
 # in CONFIG_FILES) so a running VM picks up a fix within 5 minutes, not
 # only at the next reboot.
 
+if [ "$0" = /usr/local/bin/agnes-auto-upgrade.sh ] && [ "$(command -v prepare_native_sidecar 2>/dev/null || true)" != prepare_native_sidecar ]; then
+    if [ -z "${EXTRACT_CID:-}" ] \
+        || ! docker cp "$EXTRACT_CID:/opt/agnes-host/agnes-auto-upgrade.sh" /usr/local/bin/agnes-auto-upgrade.sh.new >/dev/null 2>&1 \
+        || ! chmod 0755 /usr/local/bin/agnes-auto-upgrade.sh.new \
+        || ! mv -f /usr/local/bin/agnes-auto-upgrade.sh.new /usr/local/bin/agnes-auto-upgrade.sh; then
+        rm -f /usr/local/bin/agnes-auto-upgrade.sh.new
+        logger -t agnes-auto-upgrade "ERROR: cannot install the candidate upgrade driver; keeping the running release for the next tick"
+        exit 1
+    fi
+    logger -t agnes-auto-upgrade "installed the candidate upgrade driver; deferring release adoption to the next tick"
+    exit 0
+fi
+
 # agnes_tls_active <compose_dir> <state_dir>
 #
 # True (exit 0) when Caddy should front the app: both cert files are
@@ -143,6 +156,36 @@ PY
         esac
     fi
     [ "$_acf_egress" = "allowlist" ]
+}
+
+agnes_chat_docker_network() {
+    _acf_netdir=$1
+    _acf_network=""
+    if [ -f "$_acf_netdir/instance.yaml" ] && ! python3 -c 'import yaml' 2>/dev/null; then
+        echo "WARN: python3-yaml missing; cannot read chat.docker_network from $_acf_netdir/instance.yaml, hardening agnes-apps only" >&2
+    elif [ -f "$_acf_netdir/instance.yaml" ]; then
+        _acf_network=$(python3 - "$_acf_netdir/instance.yaml" <<'PY'
+import re
+import sys
+
+import yaml
+
+try:
+    doc = yaml.safe_load(open(sys.argv[1])) or {}
+except Exception:
+    print("WARN: instance.yaml is unreadable; hardening agnes-apps only", file=sys.stderr)
+    sys.exit(0)
+chat = doc.get("chat") if isinstance(doc, dict) else None
+network = (chat or {}).get("docker_network") if isinstance(chat, dict) else None
+name = str(network or "agnes-apps")
+if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
+    print(f"WARN: chat.docker_network {name!r} is not a Docker network name; hardening agnes-apps only", file=sys.stderr)
+    sys.exit(0)
+print(name)
+PY
+)
+    fi
+    printf '%s\n' "${_acf_network:-agnes-apps}"
 }
 
 # agnes_gcp_logging_active <compose_dir>
@@ -400,4 +443,32 @@ agnes_compose_file_missing() {
         esac
     done
     printf '%s' "$_acf_missing" | sed 's/^ //'
+}
+
+agnes_release_config_files() {
+    cat <<'LIST'
+docker-compose.yml
+docker-compose.prod.yml
+docker-compose.host-mount.yml
+docker-compose.postgres.yml
+docker-compose.postgres-host-mount.yml
+docker-compose.tls.yml
+Caddyfile
+static/maintenance.html
+scripts/ops/agnes-compose-file.sh
+scripts/ops/agnes-chat-runtime-reconcile.py
+scripts/ops/agnes-chat-sandbox-image.sh
+scripts/ops/agnes-native-runtime-bundle.py
+LIST
+}
+
+agnes_config_hash() {
+    _ach_dir=$1
+    shift
+    (
+        cd "$_ach_dir" || exit 1
+        for _ach_f in $(agnes_release_config_files) "$@"; do
+            sha256sum "$_ach_f" 2>/dev/null || printf 'missing %s\n' "$_ach_f"
+        done
+    ) | sort | sha256sum | awk '{print $1}'
 }

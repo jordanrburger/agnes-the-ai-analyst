@@ -1,0 +1,14 @@
+{
+  "path": "/admin/semantic-layer",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Semantic layer health",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {}
+}

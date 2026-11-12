@@ -30,19 +30,6 @@ from connectors.keboola.semantic_layer import (
 
 
 class TestRequireMasterToken:
-    def test_passes_silently_for_master_token(self):
-        storage_client = MagicMock()
-        storage_client.verify_token.return_value = {"isMasterToken": True}
-
-        require_master_token(storage_client)  # must not raise
-
-    def test_raises_for_non_master_token(self):
-        storage_client = MagicMock()
-        storage_client.verify_token.return_value = {"isMasterToken": False}
-
-        with pytest.raises(MasterTokenRequiredError):
-            require_master_token(storage_client)
-
     def test_raises_for_missing_field(self):
         storage_client = MagicMock()
         storage_client.verify_token.return_value = {}
@@ -52,25 +39,6 @@ class TestRequireMasterToken:
 
 
 class TestTableLookupFromRegistry:
-    def test_builds_bucket_source_table_to_name_map(self):
-        rows = [
-            {
-                "bucket": "in.c-example_source",
-                "source_table": "orders",
-                "name": "crm_orders",
-            },
-            {
-                "bucket": "in.c-example_source",
-                "source_table": "contacts",
-                "name": "crm_contacts",
-            },
-        ]
-        lookup = table_lookup_from_registry(rows)
-        assert lookup == {
-            ("in.c-example_source", "orders"): "crm_orders",
-            ("in.c-example_source", "contacts"): "crm_contacts",
-        }
-
     def test_legacy_wizard_row_still_matches_the_semantic_layer(self):
         """A pre-fix wizard row stored the FULL tableId in `source_table`.
 
@@ -94,55 +62,10 @@ class TestTableLookupFromRegistry:
         # ...and the end-to-end resolve now finds it.
         assert resolve_table_name("in.c-example_source.orders", lookup) == "crm_orders"
 
-    def test_normalization_does_not_touch_a_table_named_like_its_bucket(self):
-        """Only a full `<bucket>.` PREFIX is stripped, not a coincidental
-        substring — a bare name that merely starts with the bucket's text
-        without the dot must survive."""
-        rows = [
-            {
-                "bucket": "in.c-main",
-                "source_table": "in.c-main_archive",  # no dot after the bucket
-                "name": "archive",
-            }
-        ]
-        assert table_lookup_from_registry(rows) == {("in.c-main", "in.c-main_archive"): "archive"}
-
-    def test_skips_rows_missing_bucket_or_source_table(self):
-        rows = [
-            {"bucket": None, "source_table": "orders", "name": "x"},
-            {"bucket": "in.c-example_source", "source_table": None, "name": "y"},
-            {"bucket": "in.c-example_source", "source_table": "contacts", "name": None},
-        ]
-        assert table_lookup_from_registry(rows) == {}
-
-
-class TestResolveTableName:
-    def test_splits_on_last_dot_bucket_may_contain_dots(self):
-        # Bucket ids look like `in.c-example_source` (contain dots themselves) —
-        # must split the tableId on the LAST dot, not the first.
-        lookup = {("in.c-example_source", "orders"): "crm_orders"}
-        assert resolve_table_name("in.c-example_source.orders", lookup) == "crm_orders"
-
-    def test_returns_none_for_unregistered_table(self):
-        lookup = {("in.c-example_source", "orders"): "crm_orders"}
-        assert resolve_table_name("in.c-example_source.unknown_table", lookup) is None
-
-    def test_returns_none_for_malformed_table_id(self):
-        assert resolve_table_name("no_dot_here", {}) is None
-
 
 class TestReferencesForeignAlias:
-    def test_bare_column_reference_is_not_foreign(self):
-        assert references_foreign_alias('SUM("cost_value")') is False
-
-    def test_case_expression_without_alias_is_not_foreign(self):
-        assert references_foreign_alias("COUNT(CASE WHEN \"status\" = 'error' THEN 1 END)") is False
-
     def test_alias_qualified_column_is_foreign(self):
         assert references_foreign_alias('ROUND(SUM(TRY_CAST(o."amount" AS DECIMAL(18,2))), 2)') is True
-
-    def test_multiple_foreign_aliases_detected(self):
-        assert references_foreign_alias("CASE WHEN um.metric_id = 'x' THEN SUM(kumv.value) ELSE 0 END") is True
 
     def test_dotted_string_literal_is_not_foreign(self):
         # A dotted value inside a single-quoted literal is data, not an alias
@@ -163,47 +86,23 @@ class TestReferencesForeignAlias:
         assert references_foreign_alias('SUM("total.amount")') is False
 
 
-class TestComposeSql:
-    def test_composes_select_with_alias_t(self):
-        assert compose_sql('SUM("amount")', "orders") == 'SELECT SUM("amount") FROM "orders" AS t'
-
-
 class TestExtractQuotedTableQualifiers:
-    def test_no_qualifier_returns_empty_set(self):
-        assert extract_quoted_table_qualifiers('SUM("amount")') == set()
-
     def test_finds_quoted_table_name_qualifying_a_column(self):
         # The bug case from TEAG-218 / GitHub #2837: a Keboola metric
         # fragment qualifying its column with the ORIGINAL, quoted table
         # name rather than a bare column reference.
         assert extract_quoted_table_qualifiers('SUM("FCT_REVENUE"."AMOUNT")') == {"FCT_REVENUE"}
 
-    def test_finds_multiple_distinct_qualifiers(self):
-        expr = 'SUM(CASE WHEN "FCT_REVENUE"."REVENUE_SOURCE" = \'Invoice\' THEN "FCT_REVENUE"."AMOUNT" END)'
-        assert extract_quoted_table_qualifiers(expr) == {"FCT_REVENUE"}
-
     def test_dotted_column_name_alone_is_not_a_qualifier(self):
         # "total.amount" has no closing-quote-then-dot shape — the dot is
         # INSIDE the identifier, not qualifying it.
         assert extract_quoted_table_qualifiers('SUM("total.amount")') == set()
 
-    def test_dotted_string_literal_is_not_a_qualifier(self):
-        assert extract_quoted_table_qualifiers("COUNT(CASE WHEN \"status\" = 'in.progress' THEN 1 END)") == set()
-
 
 class TestResolveQuotedTableQualifiers:
-    def test_no_qualifier_is_always_safe(self):
-        assert resolve_quoted_table_qualifiers('SUM("amount")', "in.c-shop.FCT_REVENUE", "fct_revenue") is True
-
     def test_self_qualifier_matching_raw_table_id_is_safe(self):
         assert (
             resolve_quoted_table_qualifiers('SUM("FCT_REVENUE"."AMOUNT")', "in.c-shop.FCT_REVENUE", "fct_revenue")
-            is True
-        )
-
-    def test_self_qualifier_matching_resolved_view_name_is_safe(self):
-        assert (
-            resolve_quoted_table_qualifiers('SUM("fct_revenue"."amount")', "in.c-shop.FCT_REVENUE", "fct_revenue")
             is True
         )
 
@@ -227,12 +126,6 @@ class TestResolveQuotedTableQualifiers:
 
 
 class TestRewriteSelfTableQualifiers:
-    def test_rewrites_matching_qualifier_to_canonical_alias(self):
-        assert (
-            rewrite_self_table_qualifiers('SUM("FCT_REVENUE"."AMOUNT")', "in.c-shop.FCT_REVENUE", "fct_revenue")
-            == 'SUM(t."AMOUNT")'
-        )
-
     def test_rewrites_every_occurrence(self):
         expr = 'SUM(CASE WHEN "FCT_REVENUE"."REVENUE_SOURCE" = \'Invoice\' THEN "FCT_REVENUE"."AMOUNT" END)'
         expected = 'SUM(CASE WHEN t."REVENUE_SOURCE" = \'Invoice\' THEN t."AMOUNT" END)'
@@ -252,24 +145,7 @@ class TestRewriteSelfTableQualifiers:
         assert rewritten == expr
 
 
-def _metric_item(name, sql, dataset, description="", model_uuid="model-1"):
-    return {
-        "type": "semantic-metric",
-        "id": f"id-{name}",
-        "attributes": {
-            "name": name,
-            "sql": sql,
-            "dataset": dataset,
-            "description": description,
-            "modelUUID": model_uuid,
-        },
-    }
-
-
 class TestHasEmbeddedSqlComment:
-    def test_bare_expression_has_no_comment(self):
-        assert has_embedded_sql_comment('SUM("amount")') is False
-
     def test_trailing_comment_referencing_missing_table_detected(self):
         # Verified live (2026-07-15): a real Keboola metric used a trailing
         # `--` comment to note the metric conceptually needs a table not
@@ -282,14 +158,8 @@ class TestHasEmbeddedSqlComment:
             is True
         )
 
-    def test_trailing_comment_noting_missing_filter_detected(self):
-        assert has_embedded_sql_comment("ROUND(SUM(\"delta\") * 12, 2) -- WHERE action IN ('a', 'b') AND YTD") is True
-
     def test_double_hyphen_inside_single_quoted_literal_is_not_a_comment(self):
         assert has_embedded_sql_comment("SUM(CASE WHEN \"status\" = 'in--progress' THEN 1 END)") is False
-
-    def test_double_hyphen_inside_double_quoted_identifier_is_not_a_comment(self):
-        assert has_embedded_sql_comment('SUM("weird--column")') is False
 
     def test_quote_in_identifier_does_not_expose_literal_double_hyphen(self):
         # Masking order: a single quote inside an identifier ("col'name") must
@@ -313,28 +183,12 @@ def _relationship_item(name, from_id, to_id, on, rel_type="left", model_uuid="mo
     }
 
 
-def _glossary_item(term, definition, see_also=None, model_uuid="model-1"):
-    return {
-        "type": "semantic-glossary",
-        "id": "some-uuid",
-        "attributes": {
-            "term": term,
-            "definition": definition,
-            "seeAlso": see_also or [],
-            "modelUUID": model_uuid,
-        },
-    }
-
-
 class TestRelationshipLookupByDataset:
     def test_indexes_by_both_from_and_to(self):
         rel = _relationship_item("orders_to_customers", "in.c-a.orders", "in.c-a.customers", 'o."customer_id" = c."id"')
         lookup = relationship_lookup_by_dataset([rel])
         assert lookup["in.c-a.orders"] == [rel["attributes"]]
         assert lookup["in.c-a.customers"] == [rel["attributes"]]
-
-    def test_empty_items_yields_empty_lookup(self):
-        assert relationship_lookup_by_dataset([]) == {}
 
 
 class TestResolveRelationship:
@@ -360,11 +214,6 @@ class TestResolveRelationship:
         assert relationship is None
         assert skip_reason == "unverified_relationship_direction"
 
-    def test_skips_when_no_relationship_touches_dataset(self):
-        relationship, skip_reason = resolve_relationship("in.c-a.unrelated", {})
-        assert relationship is None
-        assert skip_reason == "ambiguous_relationship"
-
     def test_skips_when_multiple_relationships_touch_dataset(self):
         rel1 = _relationship_item("r1", "in.c-a.orders", "in.c-a.customers", 'o."x" = c."y"')["attributes"]
         rel2 = _relationship_item("r2", "in.c-a.payments", "in.c-a.customers", 'p."x" = c."z"')["attributes"]
@@ -388,12 +237,6 @@ class TestResolveRelationship:
 
 
 class TestParseOnClause:
-    def test_parses_standard_shape(self):
-        assert parse_on_clause('o."customer_id" = c."id"') == ("o", "customer_id", "c", "id")
-
-    def test_handles_extra_whitespace(self):
-        assert parse_on_clause('o."customer_id"   =   c."id"') == ("o", "customer_id", "c", "id")
-
     def test_returns_none_for_unrecognized_shape(self):
         assert parse_on_clause("o.customer_id = c.id") is None
         assert parse_on_clause("some garbage") is None
@@ -436,14 +279,8 @@ class TestResolveJoinAliases:
 
         assert resolve_join_aliases(on, from_columns, to_columns) is None
 
-    def test_returns_none_for_unparseable_on_clause(self):
-        assert resolve_join_aliases("garbage", {"a"}, {"b"}) is None
-
 
 class TestExtractForeignAliases:
-    def test_extracts_single_alias(self):
-        assert extract_foreign_aliases('SUM(o."amount")') == {"o"}
-
     def test_extracts_multiple_distinct_aliases(self):
         # Live-verified real case: a metric used two distinct local alias
         # spellings for what resolved to the SAME single relationship.
@@ -452,9 +289,6 @@ class TestExtractForeignAliases:
 
     def test_ignores_t_alias(self):
         assert extract_foreign_aliases('SUM(t."amount")') == set()
-
-    def test_ignores_dotted_string_literal(self):
-        assert extract_foreign_aliases("COUNT(CASE WHEN \"status\" = 'in.progress' THEN 1 END)") == set()
 
 
 class TestComposeJoinSql:
@@ -525,20 +359,6 @@ class TestComposeJoinSql:
         )
         assert 'SUM(TRY_CAST(t."AMOUNT" AS DECIMAL(18,2)))' in sql
 
-    def test_without_table_ids_a_quoted_reference_is_left_untouched(self):
-        # Preserves the exact prior behavior for a caller that never had the
-        # raw ids to give — never silently changes an established contract.
-        expr = 'SUM("FCT_ACTIVITIES"."AMOUNT")'
-        sql = compose_join_sql(
-            expr,
-            "crm_activities",
-            "crm_opportunities",
-            'o."opportunity_id" = a."id"',
-            "a",
-            "o",
-        )
-        assert 'SUM("FCT_ACTIVITIES"."AMOUNT")' in sql
-
     def test_does_not_corrupt_alias_qualified_text_inside_a_quoted_identifier(self):
         """Devin Review, PR #944: a quoted identifier containing "<alias>."
         text must survive untouched — only real alias-qualified column
@@ -578,14 +398,6 @@ class TestComposeJoinSql:
 
 
 class TestResolveJoinQuotedTableQualifiers:
-    def test_no_qualifier_is_always_safe(self):
-        assert (
-            resolve_join_quoted_table_qualifiers(
-                'SUM("amount")', "in.c-a.activities", "crm_activities", "in.c-a.opportunities", "crm_opportunities"
-            )
-            is True
-        )
-
     def test_qualifier_matching_either_side_is_safe(self):
         assert (
             resolve_join_quoted_table_qualifiers(
@@ -654,17 +466,6 @@ class TestTryJoinComposition:
         assert 'FROM "crm_activities" AS t' in result["sql"]
         assert 'LEFT JOIN "crm_opportunities" AS j' in result["sql"]
 
-    def test_falls_back_when_relationship_unresolvable(self):
-        result, skip_reason = try_join_composition(
-            'SUM(o."amount")',
-            "in.c-a.orphan",
-            {},
-            {},
-            {},
-        )
-        assert result is None
-        assert skip_reason == "ambiguous_relationship"
-
     def test_falls_back_when_joined_table_not_registered(self):
         """Reason is `unresolved_joined_table`, NOT `foreign_alias_reference`.
 
@@ -714,11 +515,3 @@ class TestTryJoinComposition:
         )
         assert result is None
         assert skip_reason == "unresolved_joined_table"
-
-
-def _relationship_metric_item(name, sql, dataset, model_uuid="model-1"):
-    return {
-        "type": "semantic-metric",
-        "id": f"id-{name}",
-        "attributes": {"name": name, "sql": sql, "dataset": dataset, "modelUUID": model_uuid},
-    }

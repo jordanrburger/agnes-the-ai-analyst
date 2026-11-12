@@ -9,11 +9,12 @@ from app.chat.thumbnail_gate import GateSaturated, ThumbnailGate
 
 
 async def _test_acquire_then_release_cycles() -> None:
-    gate = ThumbnailGate(workers=1, waiters=1, timeout=0.2)
-    await gate.acquire()
-    gate.release()
-    await gate.acquire()
-    gate.release()
+    gate = ThumbnailGate(workers=1, waiters=0, timeout=0.2)
+    for _ in range(2):
+        await gate.acquire()
+        with pytest.raises(GateSaturated):
+            await gate.acquire()
+        gate.release()
 
 
 async def _test_times_out_when_no_permit_frees() -> None:

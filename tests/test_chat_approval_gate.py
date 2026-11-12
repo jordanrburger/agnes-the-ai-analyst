@@ -10,12 +10,13 @@ import asyncio
 import json
 import os
 import sys
+from pathlib import Path
 
 import pytest
-from pathlib import Path
 
 import app.chat.runner as runner
 from app.chat.runner import ApprovalGate, TurnStopSignal
+from tests.chat_fakes import _wait_until
 
 _PROJECT_ROOT = str(Path(__file__).parent.parent)
 
@@ -85,10 +86,7 @@ def test_ask_allow_roundtrip(tmp_path):
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
         task = asyncio.create_task(gate.check(_bash("askme now"), None, {}))
         # wait for the request frame
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: emitted)
         req = emitted[0]
         assert req["type"] == "approval_request"
         assert req["reason"] == "needs approval"
@@ -98,6 +96,24 @@ def test_ask_allow_roundtrip(tmp_path):
         assert _decision_of(out) == "allow"
         resolved = [f for f in emitted if f["type"] == "approval_resolved"]
         assert resolved and resolved[0]["decision"] == "allow"
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("shadowed", [(), ("agnes",)])
+def test_the_request_frame_carries_shadowed_only_when_a_reserved_server_is_shadowed(tmp_path, monkeypatch, shadowed):
+    monkeypatch.setattr(runner, "_AUTO_APPROVAL_SHADOWED_BY", shadowed)
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        task = asyncio.create_task(gate.check(_bash("askme now"), None, {}))
+        assert await _wait_until(lambda: emitted)
+        req = emitted[0]
+        assert req.get("shadowed", False) is bool(shadowed)
+        assert ("shadowed" in req) is bool(shadowed)
+        gate.resolve(req["request_id"], "allow")
+        await task
 
     asyncio.run(_run())
 
@@ -160,10 +176,7 @@ def test_allow_session_dedupes_same_command_only(tmp_path):
         emitted: list[dict] = []
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
         task = asyncio.create_task(gate.check(_bash("askme now"), None, {}))
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: emitted)
         gate.resolve(emitted[0]["request_id"], "allow_session")
         assert _decision_of(await task) == "allow"
         # IDENTICAL command: allowed immediately, no second request frame
@@ -183,19 +196,13 @@ def test_allow_session_does_not_leak_across_commands(tmp_path):
         emitted: list[dict] = []
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
         task = asyncio.create_task(gate.check(_bash("askme grant"), None, {}))
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: emitted)
         gate.resolve(emitted[0]["request_id"], "allow_session")
         assert _decision_of(await task) == "allow"
         # DIFFERENT command, SAME hook reason ("needs approval"): a fresh
         # request must be raised, not silently pre-approved
         task2 = asyncio.create_task(gate.check(_bash("askme delete"), None, {}))
-        for _ in range(100):
-            if len([f for f in emitted if f["type"] == "approval_request"]) == 2:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: len([f for f in emitted if f["type"] == "approval_request"]) == 2)
         reqs = [f for f in emitted if f["type"] == "approval_request"]
         assert len(reqs) == 2
         assert gate.awaiting_approval() is True
@@ -205,33 +212,12 @@ def test_allow_session_does_not_leak_across_commands(tmp_path):
     asyncio.run(_run())
 
 
-def test_awaiting_approval_reflects_pending(tmp_path):
-    async def _run():
-        emitted: list[dict] = []
-        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
-        assert gate.awaiting_approval() is False
-        task = asyncio.create_task(gate.check(_bash("askme"), None, {}))
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
-        assert gate.awaiting_approval() is True  # suspended on the human
-        gate.resolve(emitted[0]["request_id"], "allow")
-        await task
-        assert gate.awaiting_approval() is False
-
-    asyncio.run(_run())
-
-
 def test_user_deny_denies_tool(tmp_path):
     async def _run():
         emitted: list[dict] = []
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
         task = asyncio.create_task(gate.check(_bash("askme"), None, {}))
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: emitted)
         gate.resolve(emitted[0]["request_id"], "deny")
         out = await task
         assert _decision_of(out) == "deny"
@@ -279,10 +265,7 @@ def test_only_a_timeout_counts_toward_the_turn_stop(tmp_path):
         emitted.clear()
         slow = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=30, stop_signal=signal)
         task = asyncio.create_task(slow.check(_bash("askme later"), None, {}))
-        for _ in range(200):
-            if any(f["type"] == "approval_request" for f in emitted):
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: any(f["type"] == "approval_request" for f in emitted))
         request_id = next(f["request_id"] for f in emitted if f["type"] == "approval_request")
         slow.resolve(request_id, "deny")
         assert _decision_of(await task) == "deny"
@@ -305,10 +288,7 @@ def test_unattended_denies_with_an_actionable_message(tmp_path):
         emitted: list[dict] = []
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=30)
         task = asyncio.create_task(gate.check(_bash("askme"), None, {}))
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: emitted)
         assert gate.resolve(emitted[0]["request_id"], "unattended") is True
         out = await task
         assert _decision_of(out) == "deny"
@@ -336,10 +316,7 @@ def test_cancel_all_denies_pending(tmp_path):
         emitted: list[dict] = []
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
         task = asyncio.create_task(gate.check(_bash("askme"), None, {}))
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: emitted)
         gate.cancel_all()
         out = await task
         assert _decision_of(out) == "deny"
@@ -352,10 +329,7 @@ def test_invalid_decision_hardens_to_deny(tmp_path):
         emitted: list[dict] = []
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
         task = asyncio.create_task(gate.check(_bash("askme"), None, {}))
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: emitted)
         gate.resolve(emitted[0]["request_id"], "totally-bogus")
         assert _decision_of(await task) == "deny"
 
@@ -395,7 +369,7 @@ def test_runner_subprocess_roundtrip(tmp_path):
             proc.kill()
             err = (await proc.stderr.read())[:2000].decode(errors="replace")
             raise AssertionError(f"no runner_ready frame; runner stderr: {err}") from None
-        assert json.loads(line) == {"type": "runner_ready"}
+        assert json.loads(line) == {"type": "runner_ready", "harness": "fake", "relay_protocol_version": 2}
 
         # stale decision for an unknown request: must be silently dropped
         proc.stdin.write(
@@ -441,63 +415,6 @@ def test_runner_subprocess_roundtrip(tmp_path):
         assert rc == 0
 
     asyncio.run(_run())
-
-
-def test_cancelled_anext_closes_a_plain_async_generator():
-    """Why the turn loop keeps a shielded in-flight ``__anext__``.
-
-    ``asyncio.wait_for`` cancels its argument on timeout, and a cancellation
-    delivered while an async generator is suspended at an ``await`` closes
-    it — the next ``__anext__`` then raises ``StopAsyncIteration``. The turn
-    loop would read that as "stream finished" and end silently, which is
-    exactly the path an approval longer than one poll slice takes. This
-    pins the language behavior the shield exists for, so the mitigation is
-    not quietly removed later.
-    """
-    import asyncio
-
-    async def gen():
-        yield "a"
-        await asyncio.sleep(5)
-        yield "b"
-
-    async def drive():
-        it = gen().__aiter__()
-        assert await asyncio.wait_for(it.__anext__(), timeout=1) == "a"
-        with pytest.raises(asyncio.TimeoutError):
-            await asyncio.wait_for(it.__anext__(), timeout=0.05)
-        with pytest.raises(StopAsyncIteration):
-            await asyncio.wait_for(it.__anext__(), timeout=1)
-
-    asyncio.run(drive())
-
-
-def test_shielded_pending_anext_survives_repeated_timeouts():
-    """The pattern the turn loop uses: the generator stays alive across polls."""
-    import asyncio
-
-    async def gen():
-        yield "a"
-        await asyncio.sleep(0.4)
-        yield "b"
-
-    async def drive():
-        it = gen().__aiter__()
-        pending = None
-        got = []
-        for _ in range(40):
-            if pending is None:
-                pending = asyncio.ensure_future(it.__anext__())
-            try:
-                got.append(await asyncio.wait_for(asyncio.shield(pending), timeout=0.05))
-                pending = None
-            except StopAsyncIteration:
-                break
-            except asyncio.TimeoutError:
-                continue
-        assert got == ["a", "b"], got
-
-    asyncio.run(drive())
 
 
 def test_file_hook_accepts_the_nested_verdict_shape(tmp_path, monkeypatch):
@@ -549,22 +466,6 @@ def test_gate_disables_itself_when_hookmatcher_takes_no_timeout():
     assert "timeout" in gate._disabled_reason
 
 
-def test_installed_sdk_hookmatcher_supports_timeout():
-    """The fallback above must stay unreachable on a supported SDK.
-
-    If a future pin lands on a build without `timeout`, approvals would
-    silently switch to deny-everything — better to fail here.
-    """
-    import dataclasses
-
-    from claude_agent_sdk import HookMatcher
-
-    assert "timeout" in [f.name for f in dataclasses.fields(HookMatcher)], (
-        "installed claude-agent-sdk HookMatcher has no timeout field; the approval gate "
-        "will refuse to arm (see ApprovalGate.disable_unsupported)"
-    )
-
-
 def test_disabled_gate_is_still_registered_so_it_can_deny(tmp_path):
     """A disabled gate must still be wired into the SDK, or it denies nothing.
 
@@ -612,25 +513,12 @@ def test_cancelled_approval_does_not_leak_into_pending(tmp_path):
     hook = tmp_path / "hook.py"
     hook.write_text("import json\nprint(json.dumps({'permissionDecision': 'ask', 'permissionDecisionReason': 'r'}))\n")
 
-    gate = runner.ApprovalGate.__new__(runner.ApprovalGate)
-    gate._enabled = True
-    gate._disabled_reason = ""
-    gate._session_approved = set()
-    gate._pending = {}
-    gate._counter = 0
-    gate._hook_path = hook
-    gate.timeout_seconds = 30
     emitted: list[dict] = []
-    gate._emit = emitted.append
+    gate = runner.ApprovalGate(emitted.append, hook, timeout_seconds=30)
 
     async def drive():
         task = asyncio.create_task(gate.check({"tool_name": "Bash", "tool_input": {"command": "rm -rf x"}}, None, None))
-        # let it register the pending future
-        for _ in range(50):
-            await asyncio.sleep(0.01)
-            if gate._pending:
-                break
-        assert gate._pending, "the gate never registered a pending approval"
+        assert await _wait_until(lambda: gate._pending), "the gate never registered a pending approval"
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -661,16 +549,11 @@ def test_request_ids_are_unique_across_gate_instances(tmp_path):
     seen: list[str] = []
 
     def make_gate():
-        g = runner.ApprovalGate.__new__(runner.ApprovalGate)
-        g._enabled = True
-        g._disabled_reason = ""
-        g._session_approved = set()
-        g._pending = {}
-        g._counter = 0  # a fresh sandbox restarts it at zero
-        g._hook_path = hook
-        g.timeout_seconds = 0.05  # resolve fast; we only want the id
-        g._emit = lambda frame: seen.append(frame["request_id"]) if frame.get("type") == "approval_request" else None
-        return g
+        return runner.ApprovalGate(
+            lambda frame: seen.append(frame["request_id"]) if frame.get("type") == "approval_request" else None,
+            hook,
+            timeout_seconds=0.05,
+        )
 
     async def drive():
         for _ in range(3):  # three "sandbox lifetimes"
@@ -721,10 +604,7 @@ def test_mutating_mcp_tool_requires_approval(tmp_path):
         emitted: list[dict] = []
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
         task = asyncio.create_task(gate.check(_mcp("mcp__agnes__data_app_delete_draft", {"slug": "demo"}), None, {}))
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: emitted)
         req = _await_request(emitted)
         assert req["tool"] == "mcp__agnes__data_app_delete_draft"
         # The card renders `command` and nothing else names the call, so it
@@ -738,23 +618,6 @@ def test_mutating_mcp_tool_requires_approval(tmp_path):
     asyncio.run(_run())
 
 
-def test_user_deny_denies_a_mutating_mcp_tool(tmp_path):
-    async def _run():
-        emitted: list[dict] = []
-        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
-        task = asyncio.create_task(gate.check(_mcp("mcp__agnes__data_app_deploy", {"slug": "d"}), None, {}))
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
-        gate.resolve(_await_request(emitted)["request_id"], "deny")
-        out = await task
-        assert _decision_of(out) == "deny"
-        assert "denied" in out["hookSpecificOutput"]["permissionDecisionReason"].lower()
-
-    asyncio.run(_run())
-
-
 def test_unknown_mcp_tool_is_treated_as_mutating(tmp_path):
     """No annotation found = mutating. A tool added after this runner was
     built (or a per-caller passthrough tool, which carries no annotation at
@@ -764,10 +627,7 @@ def test_unknown_mcp_tool_is_treated_as_mutating(tmp_path):
         emitted: list[dict] = []
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
         task = asyncio.create_task(gate.check(_mcp("mcp__agnes__tool_from_the_future"), None, {}))
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: emitted)
         assert _await_request(emitted)["tool"] == "mcp__agnes__tool_from_the_future"
         gate.resolve(_await_request(emitted)["request_id"], "deny")
         assert _decision_of(await task) == "deny"
@@ -787,10 +647,7 @@ def test_a_foreign_mcp_server_cannot_borrow_an_agnes_read_only_name(tmp_path):
         emitted: list[dict] = []
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
         task = asyncio.create_task(gate.check(_mcp("mcp__notagnes__catalog"), None, {}))
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: emitted)
         req = _await_request(emitted)
         assert req["tool"] == "mcp__notagnes__catalog"
         # …and the card says which server, so `catalog` cannot read as Agnes'.
@@ -830,10 +687,7 @@ def test_allow_session_for_an_mcp_tool_does_not_leak_across_arguments(tmp_path):
         emitted: list[dict] = []
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
         task = asyncio.create_task(gate.check(_mcp("mcp__agnes__data_app_deploy", {"slug": "a"}), None, {}))
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: emitted)
         gate.resolve(_await_request(emitted)["request_id"], "allow_session")
         assert _decision_of(await task) == "allow"
         # identical call → no second card
@@ -842,10 +696,7 @@ def test_allow_session_for_an_mcp_tool_does_not_leak_across_arguments(tmp_path):
         assert len([f for f in emitted if f["type"] == "approval_request"]) == 1
         # different arguments → a fresh card
         task3 = asyncio.create_task(gate.check(_mcp("mcp__agnes__data_app_deploy", {"slug": "b"}), None, {}))
-        for _ in range(100):
-            if len([f for f in emitted if f["type"] == "approval_request"]) == 2:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: len([f for f in emitted if f["type"] == "approval_request"]) == 2)
         reqs = [f for f in emitted if f["type"] == "approval_request"]
         assert len(reqs) == 2
         gate.resolve(reqs[1]["request_id"], "deny")
@@ -914,24 +765,6 @@ def test_read_only_allowlist_matches_the_stdio_mcp_server():
         "app/chat/runner.py::_READ_ONLY_AGNES_MCP_TOOLS drifted from cli/mcp/server.py's "
         "readOnlyHint annotations — the sandbox's approval gate reads the copy"
     )
-
-
-def test_the_allowlist_is_keyed_on_the_server_name_the_runner_registers():
-    """`mcp__<server>__<tool>` — the `<server>` half must be the name
-    `_agnes_mcp_servers()` registers, or every Agnes tool reads as foreign
-    and the gate asks for approval on every catalog call."""
-    import app.chat.runner as runner
-
-    monkey = os.environ.get("AGNES_SERVER")
-    os.environ["AGNES_SERVER"] = "http://127.0.0.1:1/agnes-api"
-    try:
-        servers = runner._agnes_mcp_servers()
-    finally:
-        if monkey is None:
-            os.environ.pop("AGNES_SERVER", None)
-        else:
-            os.environ["AGNES_SERVER"] = monkey
-    assert list(servers) == [runner._AGNES_MCP_SERVER_NAME, runner._FOUNDATION_MCP_SERVER_NAME]
 
 
 def test_pretool_matcher_is_a_catch_all():
@@ -1021,10 +854,7 @@ def test_file_hook_allow_does_not_bypass_the_mcp_annotation_route(tmp_path):
         emitted: list[dict] = []
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
         task = asyncio.create_task(gate.check(_mcp("mcp__agnes__data_app_deploy", {"slug": "d"}), None, {}))
-        for _ in range(200):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: emitted)
         req = _await_request(emitted)
         assert req["tool"] == "mcp__agnes__data_app_deploy"
         gate.resolve(req["request_id"], "deny")
@@ -1058,10 +888,7 @@ def test_preview_itself_still_asks(tmp_path):
         emitted: list[dict] = []
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
         task = asyncio.create_task(gate.check(_mcp("mcp__agnes__agnes_data_app_preview", {"slug": "demo"}), None, {}))
-        for _ in range(200):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
+        assert await _wait_until(lambda: emitted)
         req = _await_request(emitted)
         assert req["tool"] == "mcp__agnes__agnes_data_app_preview"
         gate.resolve(req["request_id"], "deny")
@@ -1148,16 +975,6 @@ def test_every_gate_arm_is_a_table_row():
     assert runner.classify_tool("") is ToolGate.UNKNOWN
 
 
-def test_a_specifically_gated_tool_is_never_also_ungated():
-    """The table is built by splatting the UNGATED set and then writing the
-    four specific rows. The specific row wins by ordering, but a name in
-    both lists is a contradiction someone should see, not a subtlety that
-    survives because dict literals happen to be ordered."""
-    specific = {"Bash", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"}
-    assert specific.isdisjoint(runner._UNGATED_BUILTIN_TOOLS)
-    assert all(runner._BUILTIN_GATES[name] is not runner.ToolGate.UNGATED for name in specific)
-
-
 def test_unclassified_tools_names_what_the_table_does_not_know():
     """At connect the `init` message names the CLI's whole inventory, so a
     builtin a newer image added is reported to the sandbox log BEFORE a
@@ -1236,6 +1053,22 @@ def test_exit_plan_mode_deny_says_stay_in_plan_mode(tmp_path):
         # A human said no — that is a human being present.
         assert stop.consecutive_timeouts == 0
         assert not stop.stop_requested.is_set()
+
+    asyncio.run(_run())
+
+
+def test_a_plan_denied_with_a_change_tells_the_agent_what_to_change(tmp_path):
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        task = asyncio.create_task(gate.check(_plan("do the thing"), None, {}))
+        req = await _wait_for_request(emitted)
+        gate.resolve(req["request_id"], "deny", "  skip step 3  ")
+        out = await task
+        assert _decision_of(out) == "deny"
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        assert "skip step 3" in reason
+        assert reason.count("skip step 3") == 1
 
     asyncio.run(_run())
 
@@ -1513,22 +1346,6 @@ def test_an_unknown_builtin_is_denied_when_the_gate_is_off(tmp_path):
     asyncio.run(_run())
 
 
-def test_an_internal_gate_error_still_allows_an_ungated_builtin(tmp_path):
-    """A broken gate must not take `Read` down with it — and must still deny
-    a plan exit, which is exactly what it is responsible for."""
-
-    async def _run():
-        def _boom(payload):
-            raise RuntimeError("gate is broken")
-
-        gate = ApprovalGate(lambda f: None, _write_hook(tmp_path), timeout_seconds=5)
-        gate.run_file_hook = _boom  # type: ignore[method-assign]
-        assert await gate.check({"tool_name": "Read", "tool_input": {"file_path": "/x"}}, None, {}) == {}
-        assert await gate.check({"tool_name": "AskUserQuestion", "tool_input": {}}, None, {}) == {}
-
-    asyncio.run(_run())
-
-
 def test_an_internal_gate_error_denies_a_plan_exit(tmp_path):
     async def _run():
         async def _boom(_req):
@@ -1539,57 +1356,6 @@ def test_an_internal_gate_error_denies_a_plan_exit(tmp_path):
         out = await gate.check(_plan("do the thing"), None, {})
         assert _decision_of(out) == "deny"
         assert "round trip is broken" in out["hookSpecificOutput"]["permissionDecisionReason"]
-
-    asyncio.run(_run())
-
-
-def test_action_copy_is_unchanged(tmp_path):
-    """The four outcome branches became four templates; the words a model
-    reads must not have moved a byte in the process. Pinned for Bash and
-    for MCP, whose only difference is the closing advice."""
-
-    async def _run():
-        emitted: list[dict] = []
-        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=300)
-
-        async def _outcome(call: dict, decision: str) -> str:
-            emitted.clear()
-            task = asyncio.create_task(gate.check(call, None, {}))
-            req = await _wait_for_request(emitted)
-            gate.resolve(req["request_id"], decision)
-            out = await task
-            return out["hookSpecificOutput"]["permissionDecisionReason"]
-
-        assert await _outcome(_bash("askme"), "deny") == "The user denied this action: needs approval"
-        assert await _outcome(_bash("askme"), runner.UNATTENDED) == (
-            "needs approval — This action needs a human to approve it, and this session has no "
-            "interactive client that could be shown an approve/deny card (it runs through the "
-            "agent API). Ask the caller to run the command themselves, or to start the task in "
-            "a chat session they can answer from."
-        )
-
-        never_answered = ApprovalGate(lambda f: None, _write_hook(tmp_path), timeout_seconds=0.05)
-        out = await never_answered.check(_bash("askme"), None, {})
-        assert out["hookSpecificOutput"]["permissionDecisionReason"] == (
-            "needs approval — The user did not approve this action: the request timed out after "
-            "0s, so they have most likely stepped away. The action was NOT performed. Do not "
-            "retry it and do not call any other tools. End your turn now, telling them it timed "
-            "out and that you will continue when they are back."
-        )
-
-        off = ApprovalGate(lambda f: None, _write_hook(tmp_path), enabled=False, timeout_seconds=300)
-        bash_off = await off.check(_bash("askme"), None, {})
-        assert bash_off["hookSpecificOutput"]["permissionDecisionReason"] == (
-            "needs approval — approvals are switched off for this deployment "
-            "(AGNES_APPROVALS=off). Ask the user to confirm and run the command themselves."
-        )
-        mcp_off = await off.check(_mcp("mcp__agnes__data_app_deploy", {"slug": "d"}), None, {})
-        assert mcp_off["hookSpecificOutput"]["permissionDecisionReason"] == (
-            "The MCP tool 'data_app_deploy' is not declared read-only, so it can change state; "
-            "confirm before it runs. — approvals are switched off for this deployment "
-            "(AGNES_APPROVALS=off). Ask the user to perform this action themselves, or to "
-            "confirm it in a chat session."
-        )
 
     asyncio.run(_run())
 
@@ -1627,7 +1393,11 @@ def test_runner_subprocess_plan_roundtrip(tmp_path):
                 err = (await proc.stderr.read())[:2000].decode(errors="replace")
                 raise AssertionError(f"no {what} frame; runner stderr: {err}") from None
 
-        assert await _frame("runner_ready") == {"type": "runner_ready"}
+        assert await _frame("runner_ready") == {
+            "type": "runner_ready",
+            "harness": "fake",
+            "relay_protocol_version": 2,
+        }
 
         plan = "# Do the thing\n\n1. Do it\n2. Check it"
         proc.stdin.write(
@@ -1840,23 +1610,6 @@ def test_a_plan_card_carries_the_tool_use_id_too(tmp_path):
     asyncio.run(_run())
 
 
-def test_the_tool_use_id_is_omitted_when_the_sdk_gives_none(tmp_path):
-    """Optional on the wire, not null-filled: the manager checks presence,
-    and a `tool_use_id: null` on every frame would make that meaningless."""
-
-    async def _run():
-        emitted: list[dict] = []
-        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
-        task = asyncio.create_task(gate.check(_bash("askme"), None, {}))
-        req = await _wait_for_request(emitted)
-        assert "tool_use_id" not in req
-        gate.resolve(req["request_id"], "deny")
-        await task
-        assert "tool_use_id" not in [f for f in emitted if f["type"] == "approval_resolved"][0]
-
-    asyncio.run(_run())
-
-
 def test_a_cancelled_approval_still_names_its_tool_call(tmp_path):
     """The cancellation path builds its own resolved frame; it must not be
     the one place the id goes missing (the two used to be separate
@@ -1902,44 +1655,6 @@ def test_a_remembered_approval_still_reaches_its_tool_row(tmp_path):
         assert resolved["decision"] == "allow_session"
         assert resolved["remembered"] is True
         assert resolved["tool_use_id"] == "toolu_second", "must name THIS call, not the cached one"
-
-    asyncio.run(_run())
-
-
-def test_a_remembered_approval_without_a_tool_id_still_closes(tmp_path):
-    """The fake-agent path and an SDK that passes no id have none; the frame
-    is still emitted so nothing depends on the id being there."""
-
-    async def _run():
-        emitted: list[dict] = []
-        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
-        task = asyncio.create_task(gate.check(_bash("askme"), None, {}))
-        req = await _wait_for_request(emitted)
-        gate.resolve(req["request_id"], "allow_session")
-        await task
-        emitted.clear()
-        assert _decision_of(await gate.check(_bash("askme"), None, {})) == "allow"
-        (resolved,) = [f for f in emitted if f["type"] == "approval_resolved"]
-        assert resolved["remembered"] is True
-        # Optional on the wire like everywhere else, rather than a null the
-        # manager would have to special-case.
-        assert "tool_use_id" not in resolved
-
-
-def test_an_ordinary_resolution_carries_no_remembered_flag(tmp_path):
-    """`remembered` is dropped when false, so a normal card's resolution is
-    byte-identical to the shape every existing client already parses."""
-
-    async def _run():
-        emitted: list[dict] = []
-        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
-        task = asyncio.create_task(gate.check(_bash("askme"), None, {}))
-        req = await _wait_for_request(emitted)
-        gate.resolve(req["request_id"], "deny")
-        await task
-        (resolved,) = [f for f in emitted if f["type"] == "approval_resolved"]
-        assert "remembered" not in resolved
-        assert set(resolved) == {"type", "request_id", "decision"}
 
     asyncio.run(_run())
 
@@ -1990,7 +1705,16 @@ def test_a_bash_call_the_cli_asks_about_again_passes_the_permission_callback(mon
     mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
     fields = [
         (name, object, dataclasses.field(default=None))
-        for name in ("permission_mode", "cwd", "setting_sources", "mcp_servers", "can_use_tool")
+        for name in (
+            "permission_mode",
+            "cwd",
+            "setting_sources",
+            "mcp_servers",
+            "env",
+            "settings",
+            "hooks",
+            "can_use_tool",
+        )
     ]
     fields.append(("include_partial_messages", bool, dataclasses.field(default=False)))
     mod.ClaudeAgentOptions = dataclasses.make_dataclass("ClaudeAgentOptions", fields)

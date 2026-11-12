@@ -48,6 +48,16 @@ _EXEMPT: dict[str, str] = {
         "distinguishable from a made-up one on the proxy itself. Rate-limited. "
         "See app/api/data_apps_proxy.py::tls_check"
     ),
+    "/api/v1/files/shared/{token}": (
+        "signed share link for an agent-produced file — a browser or desktop "
+        "client opens it with no Authorization header, so the link is the "
+        "credential. The handler verifies the HS256 server-key token (typ "
+        "`agent_file_link`, short exp from `agent_runtime.file_link_ttl_s`) and "
+        "re-checks against live state that the minting user is active and still "
+        "owns the session and that the path still resolves, answering every "
+        "failure with the same 404. Read-only (GET, no mutation), so no CSRF "
+        "token applies. See app/api/agent_runtime.py::download_shared_agent_file"
+    ),
     "/api/support/changes": (
         "inbound receiver for the configured external support tracker — the "
         "caller is a machine, not a person, so there is no session or PAT to "
@@ -59,7 +69,25 @@ _EXEMPT: dict[str, str] = {
         "/api/webhooks/sharepoint/{connection_id} and /webhooks/jira. See "
         "app/api/support.py::receive_support_changes"
     ),
+    "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": (
+        "signed download link for a reporter's file over the support transport's "
+        "attachment cap, followed from the support tracker by someone with no account "
+        "on this instance. Admission is an HMAC-SHA256 signature over the report, the "
+        "upload and the expiry (30 days), compared in constant time before any "
+        "repository is resolved; bad, expired and deleted all answer 404; served as an "
+        "attachment only; audit-logged. See app/api/issues.py::download_linked_upload"
+    ),
+    "/api/issue-screenshot-links/{issue_id}/{expires}/{signature}": (
+        "signed view link for a report's screenshot, carried by the operator chat mirror "
+        "to channel readers who are neither the reporter nor an admin. Admission is an "
+        "HMAC-SHA256 signature over the report and the expiry (30 days), compared in "
+        "constant time before any repository is resolved; bad, expired and deleted all "
+        "answer 404; only the stored PNG is served; audit-logged. See "
+        "app/api/issues.py::view_linked_screenshot"
+    ),
     "/api/version": "build/version info — public, no secrets (app/api/health.py)",
+    "/api/auth/login-options": "signed-out sign-in page data — offered providers and branding, no secrets (app/api/login_options.py)",
+    "/api/setup/install": "signed-out /setup page data — server URL, version and CLI profile name; the setup script only for a signed-in caller (app/api/setup_install.py)",
     "/api/sync/status": (
         "public sync-in-flight probe used by the host auto-upgrade cron to avoid "
         "killing a running extractor mid-flight; documented no-auth-by-design in "
@@ -68,6 +96,28 @@ _EXEMPT: dict[str, str] = {
     "/api/slack/events": "Slack webhook — authenticated via verify_slack_signature (HMAC), not a session/JWT",
     "/api/slack/commands": "Slack webhook — authenticated via verify_slack_signature (HMAC), not a session/JWT",
     "/api/slack/interactivity": "Slack webhook — authenticated via verify_slack_signature (HMAC), not a session/JWT",
+    "/api/teams/messages": "Teams webhook - authenticated by the Bot Framework token (bot_framework_claims), not a session/JWT",
+    "/api/voice/twilio/incoming": (
+        "Twilio voice webhook — authenticated by the X-Twilio-Signature HMAC over the public URL and form "
+        "params under the vault's Twilio auth token, plus an AccountSid match, verified in the handler body"
+    ),
+    "/api/voice/twilio/status": (
+        "Twilio status callback — same X-Twilio-Signature HMAC and AccountSid check as "
+        "/api/voice/twilio/incoming, verified in the handler body"
+    ),
+    "/api/voice/twilio/outbound/opening": (
+        "Twilio Gather callback of a workflow phone call - same X-Twilio-Signature HMAC (over the action URL "
+        "including its query) and AccountSid check as /api/voice/twilio/incoming, plus the call correlation, "
+        "numbers and direction, verified in the handler body"
+    ),
+    "/api/voice/twilio/extension": (
+        "Twilio Gather callback on the switchboard — same X-Twilio-Signature HMAC (over the action URL "
+        "including its query) and AccountSid check as /api/voice/twilio/incoming, verified in the handler body"
+    ),
+    "/api/voice/twilio/pin": (
+        "Twilio Gather callback for a PIN-protected agent — same X-Twilio-Signature HMAC and AccountSid "
+        "check as /api/voice/twilio/incoming, verified in the handler body"
+    ),
     "/api/auth/exchange-setup-token": (
         "the one deliberately unauthenticated bootstrap endpoint — exchanges a "
         "one-time setup token for a PAT; documented in app/api/cowork_bundle.py's "
@@ -122,6 +172,11 @@ _EXEMPT: dict[str, str] = {
         "src/agent_triggers.py, plus the agents.inbound_triggers.enabled gate "
         "(404 when off, default off). Same webhook class as the Slack and "
         "SharePoint receivers. See app/api/agent_triggers.py::fire_trigger"
+    ),
+    "/api/v1/workflow-triggers/{artifact_id}/fire": (
+        "inbound workflow-trigger receiver: an external system is the caller, so there is no session or PAT to "
+        "require. Admission is the delivery's signature under this workflow's own secret, compared with "
+        "hmac.compare_digest on bytes in src/agent_triggers.py, plus the agent_workflows switch (404 when off)"
     ),
     "/api/webhooks/sharepoint/{connection_id}": (
         "Microsoft Graph change-notification receiver — Graph is the caller, so "
@@ -224,6 +279,111 @@ def test_all_routes_authenticated():
         "Depends(require_broker_ticket) to the route, or — only if it is genuinely "
         "public or authenticated outside the Depends chain (webhook signature, "
         "liveness probe) — add it to _EXEMPT above with a documented reason."
+    )
+
+
+_RESOLVED_BEFORE_AUTH_OK: dict[str, str] = {
+    "app.auth.dependencies._get_db": "opens the connection, refuses nothing",
+    "src.request_memo.request_memo_scope": "opens the per-request memo, refuses nothing",
+    "app.auth.provider_registry.require_provider.<locals>._dep": (
+        "sign-in provider state is public anyway: GET /api/auth/login-options lists the enabled providers"
+    ),
+    "app.api.kai._require_mcp_surface": (
+        "503 means the embedded engine is not on this instance; decided before any ticket is inspected on purpose"
+    ),
+}
+
+
+def _resolution_order(dependant, acc):
+    for sub in dependant.dependencies:
+        _resolution_order(sub, acc)
+        acc.append(sub.call)
+    return acc
+
+
+def test_auth_resolves_before_feature_gates():
+    """On an authenticated /api/* route nothing that can refuse the request
+    resolves before authentication, so an anonymous caller gets 401 and
+    never learns which features are switched off (TEAG-549). A feature gate
+    takes ``Depends(get_current_user)`` (or ``require_admin`` on an
+    admin-only surface), as ``require_artifacts_enabled`` does."""
+    from app.api.broker import require_broker_ticket
+    from app.api.kai import _require_session_credential
+    from app.api.otlp import require_otlp_principal
+    from app.auth.access import require_admin
+    from app.auth.dependencies import get_current_user, require_session_token
+
+    auth_calls = (
+        require_admin,
+        get_current_user,
+        require_session_token,
+        require_broker_ticket,
+        _require_session_credential,
+        require_otlp_principal,
+    )
+
+    offenders = []
+    for route in _live_api_routes():
+        if route.path in _EXEMPT or not _is_authenticated(route.dependant, auth_calls):
+            continue
+        for call in _resolution_order(route.dependant, []):
+            if call in auth_calls:
+                break
+            name = f"{call.__module__}.{getattr(call, '__qualname__', repr(call))}"
+            if name not in _RESOLVED_BEFORE_AUTH_OK:
+                offenders.append(f"{sorted(route.methods)} {route.path}: {name}")
+                break
+
+    assert not offenders, (
+        f"{len(offenders)} route(s) resolve a dependency before authentication:\n  "
+        + "\n  ".join(sorted(offenders))
+        + "\n\nGive the dependency a Depends(get_current_user) (or Depends(require_admin)) parameter."
+    )
+
+
+def test_admin_check_resolves_before_feature_gates_on_admin_routes():
+    from app.api.ui_previews import _person
+    from app.auth.access import require_admin
+    from app.auth.dependencies import (
+        get_current_user,
+        reject_keboola_header_credential,
+        require_human_credential,
+        require_person_credential,
+        require_session_token,
+    )
+    from app.auth.super_admin import require_audit_log_access, require_super_admin, require_transcript_access
+
+    admin_gates = (require_admin, require_super_admin, require_transcript_access, require_audit_log_access)
+    credential_checks = (
+        get_current_user,
+        require_session_token,
+        require_person_credential,
+        require_human_credential,
+        reject_keboola_header_credential,
+        _person,
+    )
+
+    offenders = []
+    for route in _live_api_routes():
+        calls = _resolution_order(route.dependant, [])
+        if not any(call in admin_gates for call in calls):
+            continue
+        for call in calls:
+            if call in admin_gates:
+                break
+            if call in credential_checks:
+                continue
+            name = f"{call.__module__}.{getattr(call, '__qualname__', repr(call))}"
+            if name not in _RESOLVED_BEFORE_AUTH_OK:
+                offenders.append(f"{sorted(route.methods)} {route.path}: {name}")
+                break
+
+    assert not offenders, (
+        f"{len(offenders)} admin route(s) resolve a dependency before the admin check, so a non-admin "
+        "learns that a feature is off instead of getting 403:\n  "
+        + "\n  ".join(sorted(offenders))
+        + "\n\nPut Depends(require_admin) before the gate: first in the route's dependencies, or on an "
+        "admin router whose dependencies start with it."
     )
 
 

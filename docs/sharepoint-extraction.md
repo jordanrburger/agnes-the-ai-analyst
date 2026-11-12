@@ -75,10 +75,17 @@ libraries / folders). Per scope, two decisions that matter later:
   honors WHO has access, never WHAT they may do with it: Agnes is a
   read-only consumer of SharePoint content, so a Graph role (`read`/`write`/
   `owner`) is never read — every honored principal simply gets read access.
-  Flip `access_mode` on many already-confirmed scopes at once with
-  `agnes admin sharepoint scope set-mode <id> --all|--scope <source_scope_id>
-  --mode manual|mirrored` — the fast path for turning mirroring on across a
-  large site split into hundreds of bulk-added scopes.
+  **Mirrored mode is retired for new scopes** (#4176): switching a scope to
+  it removed every file of the scope (the unique-permission probe answered
+  "unknown" for every item, #3633), and switching back did not restore them.
+  Asking for `mirrored` on a scope that is not already mirrored answers
+  `409 mirrored_mode_retired`; a scope already mirrored keeps working and can
+  be switched to `manual` with `agnes admin sharepoint scope set-mode <id>
+  --all|--scope <source_scope_id> --mode manual`. The broken-inheritance
+  subtree sweep no longer runs (no schedule, `POST …/subtree-sweep` answers
+  `409 subtree_sweep_retired`, a queued job is a no-op); exclusions it
+  already recorded stay on their scopes. SharePoint document-level
+  access (#3787) replaces mirroring.
 - **site groups** (Owners/Members/Visitors, or a custom one) are not
   enumerable through the app-only Graph surface the connector uses, so a
   mirrored scope granting one honors nobody by default — map it to one or
@@ -194,6 +201,47 @@ spot-check shows pseudonyms, not names.
   nothing but a 429 storm — the report on that (now closed) planning row
   names `mode: "inline (planner fallback)"` and why.
 
+  **Folder scopes are sized from what the crawler already holds under
+  them, and small shards are bundled (#2954).** A folder scope used to be compared against its
+  whole drive's total, so on a large drive holding hundreds of folder
+  scopes none looked small: every one was split into packed folder shards
+  plus a remainder. One such connection planned 996 shards for an
+  incremental run of 982 changed documents, and at a few minutes of fixed
+  cost per shard the run took most of a day. Now:
+  - A folder scope is planned from the number of files the crawler already
+    holds a cTag for under it. That count is summed over every target the
+    last persisted plan gave the scope, so it works when many scopes share
+    one collection. If it fits under `shard_target_docs`, the scope gets
+    one whole-subtree shard, with no listing or Search call. A scope with
+    no crawl history falls back to the Graph sizing.
+  - Every single-target shard with a sized estimate (a small scope's whole
+    subtree, or a split scope's packed folder) is then packed with others
+    into bundles of at most `shard_target_docs` expected documents and 25
+    targets each. Each target keeps its own scope (collection, filter,
+    exclusions) and its own crawl-state row, so bundling never moves a
+    cursor.
+  - Remainder shards, and shards of unknown size, are never bundled. If a
+    scope is removed after planning, its bundle skips it (reported under
+    `scope_errors`) and still crawls the other scopes.
+  - `shard_target_docs` is therefore also the lever for how many jobs an
+    incremental run fans out to: raising it packs more small scopes into
+    each job.
+  - A shard that ingested nothing no longer queues a streamed facts pass.
+  - The connection-level cTag seed (what the crawler recorded before
+    sharding) is kept after a sharded run rather than cleared. A file
+    matched through it is copied into its target's own row. Clearing the
+    seed made the next bare walk (a re-plan, a 410, `resync`) download and
+    convert again every file last seen before sharding.
+
+  An existing connection keeps reusing its persisted plan. Trigger one run
+  with `force_replan` after upgrading to adopt the new planning. A scope
+  that was split before is now one whole-subtree target, keyed on the
+  scope's own root, which is the key its old remainder shard already
+  used. It therefore resumes from the remainder's cursor rather than
+  walking the subtree from scratch. On that re-plan it also inherits the
+  retired packed targets' per-file state (cTags and retry entries), so a
+  later deletion of a file a packed folder used to own is still applied.
+
   **Visibility from the first second.** The parent `extraction_runs` row
   opens with `phase="planning"` BEFORE any Graph call — the fleet
   dashboard and source card show "planning k/N folders" (checkpointed as
@@ -217,6 +265,12 @@ spot-check shows pseudonyms, not names.
   `{mode: "inline"|"sharded", target_docs, signal, shards: [{drive_id,
   index, label, signal, expected, targets_count}], loose_root_files}` —
   `expected` is a live count, always shown "≈", never exact.
+  - `index` numbers the shards of that FRESH plan. It matches the
+    persisted plan's numbering only when the next trigger re-plans
+    (`force_replan`, `resync`, or a changed scope set).
+  - To re-run a shard of the plan a run actually used (`POST …/extract
+    {"shards": [i]}`), take its index from that run's
+    `GET …/extraction/status` shard list, not from a preview.
 
   **Per-site operator controls fan out to every shard unchanged:**
   - `resync` drops every shard's cursor AND the persisted plan itself, so
@@ -419,7 +473,10 @@ swept automatically:
    grammar — `"every 15m"`/`"every 1h"`, `"daily HH:MM[,HH:MM,...]"` (UTC), or
    `"cron <5-field expr>"` (UTC) — and the sweep starts polling every
    SharePoint connection on that cadence, checked independently against each
-   connection's own last-run stamp.
+   connection's own last-run stamp. Set it in `instance.yaml` /
+   `/admin/server-config`, not only in `SCHEDULER_EXTRACTION_SCHEDULE`: that
+   env var registers the scheduler row, but `run-due` itself reads the yaml
+   value and answers `no_schedule_configured` without it.
 2. **A connection's own `extraction.crawl.schedule` (D.16) narrows —  it
    never widens — what the sweep does for THAT connection**, once the
    instance-wide switch above has turned the sweep on at all:
@@ -461,6 +518,147 @@ cadence configured (the sweep is not running at all, so there is nothing to
 estimate). It is a display estimate only; the actual due-check re-evaluates
 fresh on every sweep tick.
 
+### Files deleted in SharePoint
+
+A crawl with a stored delta link learns about a deleted file from the
+`deleted` row Graph sends, and removes the document. A listing that starts
+without a delta link (the first crawl, a resync, `force_reprocess`, the
+restart after `410 Gone`) gets no such rows: it lists only what exists now.
+When that listing reaches its delta link, the crawler compares it with the
+Collection and removes, through the same delete path, every document the
+target owns that the listing did not return. The run report counts them as
+`reconciled_deleted` (#3536).
+
+- **What a target owns.** A folder target owns the documents under its
+  folder. A drive target owns the whole drive, minus the root folders of the
+  other Scopes (of any connection) that feed the same Collection from the
+  same drive. A shard owns its root, minus the roots of its sibling shards.
+- **Graph confirms each removal.** Before removing a candidate, the
+  crawler reads the item once (`GET /drives/{drive}/items/{id}`). The
+  document is removed when the item is gone (`404`), sits on another drive,
+  or no longer lies under the root folder of any Scope that feeds the
+  Collection. That last check walks the item's parent folders by id, so a
+  renamed Scope root never misleads it; an item whose parent Graph does not
+  name is kept, and each folder is looked up at most once per target. A file moved to another folder the
+  same Collection is fed from (a sibling shard's folder, another Scope's
+  folder) is kept, and the crawl that lists its new place updates its path.
+  This costs one call per candidate plus one per parent level when the file
+  still exists, and candidates are rare.
+- **Root paths.** Each folder Scope row stores the drive-relative path of its
+  root folder as `rel_root`. The crawler writes it on every crawl of its
+  connection, so a renamed root is picked up at the next crawl. The
+  reconcile reads the other Scopes' roots from there, with no Graph call.
+- **Nothing is removed** when the listing was stopped, timed out, failed or
+  was refused access; when the target's own Scope no longer feeds the
+  Collection by the end of the listing; for a document written after the
+  listing began; when
+  a folder target's folder moved during the listing; for an anonymised or a
+  site Scope; when the same Collection is also fed from another drive, by a
+  whole-drive Scope on the same drive, or by a folder Scope with no stored
+  `rel_root` yet; and for documents routed to a Permission Zone Collection.
+  Each skip logs a warning that names the target.
+- **A resync interrupted after its first page** resumes from the saved
+  `nextLink` and does not reconcile; the next full listing does.
+- **A reconcile that does not finish** (stopped, timed out, a Graph or
+  database error) drops the target's new delta link before the error goes up,
+  so the next crawl lists the target in full again and reconciles it then.
+  The deadline and the Stop request are checked before every candidate.
+- **After the upgrade that brought this**, documents whose deletes were lost
+  earlier disappear at the next resync of each connection, once every
+  connection that feeds the same Collection has crawled at least once (that
+  crawl stores its Scopes' `rel_root`).
+
+### Folder Reindex (any reader, one folder)
+
+A reader of a Collection can reindex one of its folders from the Library
+(`/library/{slug}?q=<folder>`), with `agnes collections reindex-folder`, or
+through the `collection_folder_reindex` MCP tool (#3622). It is the answer to
+"I just uploaded files and the background sync has not picked them up", and it
+works while the connection's crawl is running, queued or hung.
+
+- **What runs.** A `sharepoint-folder-reindex` job lists the folder with
+  Graph folder delta, without a stored delta link, and sends each item through
+  the crawler's own per-file pipeline (`crawl_subtree`, the same seam shard
+  children use). A file counts as unchanged when any crawl state row of the
+  connection (the connection-level row or a shard's own row) stores its
+  current cTag; those rows are read, never written. A file only a reindex
+  indexed has no stored cTag, so the next reindex downloads it again until a
+  crawl records it. Because the listing is complete and bare, the deletion reconcile
+  above removes the folder's documents whose files are gone.
+- **What it never touches.** The connection's crawl state (delta links,
+  cTags, failed-item backlog), its `extraction_runs` rows, its run
+  generation and its stop flag. The next crawl downloads the reindexed files
+  once more, finds the same content hash and does nothing with them.
+- **Where it runs.** On the `interactive` worker lane: two slots that every
+  process serving the `extraction` lane spawns by itself. There is no
+  `AGNES_WORKER_LANES` token for it and no compose change; only the
+  folder-reindex kind may use it, so a hung crawl or a busy LIGHT lane never
+  delays a reindex. A process that does not serve `extraction` does not run
+  it, and the Library offers the button only when `sharepoint.enabled` is on
+  and the converter dependencies are installed.
+- **Dedupe and limits.** The idempotency key is
+  `sharepoint-folder-reindex:{connection}:{folder_item_id}`, so repeated
+  clicks share one job. A Library page opened while a reindex of that exact
+  folder is queued or running gets its job id and follows it, so a reload
+  keeps the progress. The job times out after 15 minutes. Above 5,000 and
+  50,000 indexed files under the folder, the request is refused with
+  `409 folder_is_large` until it carries `confirm_large: true`: the Library
+  asks the person when they click the button, the CLI needs `--yes`, and the
+  MCP tool tells the agent to ask the user before it calls again.
+- **Who may ask.** Any reader of the Collection, for a folder the Collection
+  already shows, inside its own Scope or Permission Zone, and only when the
+  caller can read every Collection the folder's files are routed to. Every
+  refusal answers the same `404 folder_not_reindexable`; the reason is logged.
+  An agent principal is authorized through its own effective scope for every
+  destination, and the audit record names the agent; when the job starts, the
+  agent's authority is resolved again. The request is audited as
+  `collection.folder_reindex_requested`. When the job starts it checks again:
+  the folder must still be at the requested path, route to the same
+  Collections, and the requester must still read all of them; otherwise the
+  job fails with `folder_moved`, `destinations_changed` or `access_revoked`.
+  A reader can tell from the answer (202 or 404) whether a folder they see
+  holds a Permission Zone they cannot read; nothing else about it is revealed.
+- **From a pasted link.** A SharePoint URL (address bar, library view or
+  "Copy link") is accepted instead of a path, in the Library search box, the
+  CLI and the MCP tool. Its host must be the host of a drive feeding the
+  Collection (checked with `GET /drives/{id}?$select=webUrl` before the link
+  is sent anywhere); Graph `/shares/u!{base64url}/driveItem` then resolves it
+  to the folder, which needs no indexed file yet. The same Scope, Zone and
+  destination checks apply, and every refusal is still the same 404.
+- **Which Scope.** The folder maps to the Scope whose stored `rel_root` holds
+  it (the deeper one wins when two do), with no Graph call; one call then
+  finds the folder's item id. A stale `rel_root` is refreshed from Graph and
+  the lookup retried once. A pasted link picks the Scope the same way, among
+  every connection's Scopes on the link's drive, and runs through the
+  connection that owns it. A folder that only a site Scope feeds is not
+  offered: the site's drives are not enumerated yet (#3864).
+- **New items with their own permissions** are treated as the crawl treats
+  them: the reindex applies the Scope's `excluded_subtrees` and does not probe
+  new items itself. The planned probe waits on #3633 (Graph rejects the
+  unique-permission probe the subtree sweep uses).
+- **"Files up to date as of".** The later of two starts: the latest
+  top-level `extraction_runs` row of the folder's connection that ended
+  `done`, reported no `scope_errors` entry for the folder's Scope and is not
+  a partial shard rerun (`report.partial_shard_rerun`, written when an admin
+  re-runs selected shards); and the latest `done` reindex of this folder or a
+  folder above it, in this Collection, with no failed files.
+- **Facts.** With `extraction.facts.stream_every` above 0, the reindex
+  queues the same streamed facts pass a crawl does at its end, so facts follow
+  even while the crawl is hung. With it at 0 (the default), facts for the
+  reindexed files come with the next crawl's chained facts pass.
+- **Permission Zones inside the folder.** New and changed files inside a Zone
+  are routed to the Zone's Collection, but a file deleted inside a Zone is not
+  removed by the reindex; the full listing does not remove it either yet
+  (#3536).
+- **Notification.** When the job finishes or fails, the person who asked
+  (for an agent request, the person driving the agent) gets an inbox
+  notification of kind `folder_reindex` with the counts or a plain reason,
+  linking back to the folder in the Library. The worker sends it only once
+  the job row is final (`done`, or `failed` with no retry left, including a
+  job the lease reaper finalizes), never for an attempt that will be
+  retried. A request deduplicated onto a running job does not add its
+  caller: the notice goes to whoever started the job.
+
 ## 6. Optional LLM stages (each a cost switch, default off)
 
 | Stage | Switch | What it buys | Cost order |
@@ -468,6 +666,11 @@ fresh on every sweep tick.
 | LLM name detection | `extraction.anonymization.detector: "llm"` | recall on names regex can't pattern-match | ~$5 / 1 000 docs (Haiku) |
 | Scan OCR | `extraction.scan_ocr.enabled` | text from image-only PDFs | ~$0.006 / page (triaged — see below) |
 | Facts extraction | `extraction.facts.enabled` (+ `graph.enabled`) | knowledge-graph facts with verbatim evidence | ~$0.05 / doc (Haiku), measured live — see `config/instance.yaml.example`'s `facts` block |
+
+Scan OCR also reads an image-only PDF uploaded to a collection when the
+rollout switch `library_upload_scan_ocr` is on as well, with the same
+settings, triage and cost. For an upload the path patterns below match the
+file name, as an upload has no folder path.
 
 **Scan OCR triages a document before paying to transcribe all of it**
 (`extraction.scan_ocr.triage`, on by default once `scan_ocr.enabled` is —
@@ -502,6 +705,65 @@ the full bill. The run report's new `scan_ocr` block —
 `{previewed, continued, stopped, pages_transcribed, stop_reasons: {…}}` —
 is what an operator reads to see the split; `ocr_usage` (tokens/cost) keeps
 working unchanged alongside it.
+
+#### Sizing the bill before switching scan OCR on
+
+Two numbers decide whether the spend is worth approving, and both are
+already recorded on the instance before OCR has ever run:
+
+1. **The backlog** — every document that converted with no text and sits in
+   a connection's `convert_empty` backlog. `retry-empty` replays all of it
+   the moment OCR is on, so this is a one-off bill.
+2. **The run-rate** — how many such documents arrive per day, from when each
+   backlog entry was first seen. This is the ongoing bill.
+
+`scripts/scan_ocr_backlog_report.py` reports both, per connection, without
+writing anything:
+
+```bash
+# through the admin API (backlog per connection; run-rate from the window's run reports)
+AGNES_ADMIN_TOKEN=... python scripts/scan_ocr_backlog_report.py --base-url https://<host>
+
+# through the database (first-seen run-rate, a per-day histogram and size buckets)
+DATABASE_URL=postgresql://... python scripts/scan_ocr_backlog_report.py --json report.json
+```
+
+The API path only issues `GET`s. The database path starts every transaction
+read-only (`default_transaction_read_only` as a libpq startup option) and
+issues only `SELECT`s; for a hard guarantee give it a read-only role. Secrets
+stay off argv: `--token` takes `env:NAME` only and `--dsn` refuses a literal
+that embeds a password (`env:NAME` or `DATABASE_URL`). Connection names are
+hashed unless `--no-redact` is passed, and document paths are never printed.
+
+The two sources measure the run-rate differently. The database path reads the
+`first_seen_at` each backlog entry was recorded with, so it is the number of
+*new* empty-text documents per day. The admin API has no first-seen date to
+offer, so that path counts the `convert_empty` outcomes in the run reports
+whose run started inside the window — a document re-crawled by a `resync`
+counts once per run — and the report says so under its RUN-RATE line. Both
+are honest lower bounds where the data is capped, and the report marks them
+with `≥`: each crawl-state kind of a connection (the connection-level
+`crawl` state, plus one per delta unit on a sharded site) holds at most
+5 000 backlog entries (the oldest are evicted), and the API's backlog count
+covers the connection-level state only, so a sharded site is sized through
+the database, the API's window reads at most 500 runs, and a run's
+itemised failure list is cut at 5 000. A document that later converted with
+text leaves the backlog, so the database run-rate is new demand net of what
+a re-crawl already resolved; a connection whose breakdown cannot be read is
+reported as unknown and left out of the totals rather than counted as zero.
+
+Page counts do not exist before OCR has run, so pages are estimated from file
+size (`--bytes-per-page`, default 100 kB) when the backlog entry carries one
+and from `--pages-per-doc` (default 10) otherwise; `--input-tokens-per-page`
+and `--output-tokens-per-page` are the per-page token assumptions. Prices
+come from the table `/admin/usage` bills with (`src/llm_pricing.py`) for a
+Haiku-class and a Sonnet-class model, plus any `--model` you name, as a
+**floor** (triage on, every document stops after `preview_pages`) and a
+**ceiling** (every document transcribed up to `max_pages`). The real bill
+lands between the two; the first day's `scan_ocr` block in the run report
+(`continued` vs `stopped`) says where. Plug the report's numbers into
+`backlog pages × price per page` once and `daily pages × price per page`
+ongoing.
 
 **A document that converted with no text is not a permanent dead end.**
 Every `convert_empty` outcome (typically an unreadable scan, most often
@@ -550,6 +812,15 @@ run` · `Certificate expired`, folded in that severity order) sits beside
 five absolute numbers (Indexed, Not indexed, Facts, Shared with, Spent)
 and a live line while a run is going (`N of ≈ M files · rate files/min ·
 about ETA left`, or `Extracting facts · N of M` during the facts phase).
+The Indexed tile follows the status poll's connection-wide
+`indexed_documents`, and the Runs panel's row is the **Latest run**, named
+by its kind (`crawl`, a retry, a forced reprocess, a full re-crawl — the
+status payload's per-run `trigger`) with the connection's own indexed total
+beside it: after a targeted retry its counters describe that one run, not
+the connection. The Facts panel's "Rejected facts (last pass)" reads the
+newest facts-ingest run report touching THIS connection's own scope
+collections (`graph_ingest_runs_repo().latest_for_corpus_ids_by_key`),
+never the newest run on the instance.
 The live line's rate reads `GET …/extraction/status`'s `files_per_min`
 (the fleet view's own windowed-rate computation, `_files_per_min`); the
 `Queued` rung reads the new `crawl_job` field — the queued/running
@@ -688,8 +959,7 @@ Facts extraction normally runs as the tail of a crawl (`corpus-extraction`),
 so a document only gets a model call once it has been crawled and ingested
 in the SAME run. To (re)build the graph over a corpus that is already
 indexed — after turning `extraction.facts.enabled` on for the first time
-over an existing connection, or after a prompt/ontology change — trigger it
-on its own, with its own wall-clock budget
+over an existing connection — trigger it on its own, with its own wall-clock budget
 (`extraction.facts.run_timeout_s`, independent of the crawl's own
 `extraction.timeout_s`): source card → **Run a facts pass** (next to
 **Run extraction now**; disabled, with the reason, while either switch is
@@ -700,6 +970,72 @@ overrides the budget for that one run). The pass is incremental — indexed
 documents without up-to-date facts — so it is safe to repeat, and it runs
 alongside a crawl; while one is queued or running the card's Run row says
 so and the button is locked.
+
+**A re-read is explicit.** A pass reads a document that is new, or whose content
+or document date changed. A changed ontology, prompt (admin override or shipped
+default) or model reaches those documents only; the ledger's `model` and
+`prompt_fingerprint` are compared only in a run an admin starts. Existing
+ledgers need no migration: the fingerprint's inputs did not change, and a normal
+pass does not compare them.
+
+| Change | Documents already read |
+|---|---|
+| Attribute added or removed | Stay. New and changed documents get it. |
+| Description or rule line reworded, prompt edited | Stay. Offered as a re-read, because it could shift what is extracted. |
+| New Entity Type or Relationship Type | Stay, and were not read for the new type. Offered as a re-read, with the count and cost. |
+| Type removed | Stay. Re-reading adds nothing; new documents stop producing it, and its existing Claims remain. |
+| Model changed, or the default moved at an upgrade | Stay. New and changed documents use the new model. |
+| Default prompt changed in a release | Stay. A better default reaches them only through a re-read. |
+
+The source card and `GET …/extraction/status` show the standing count
+(`facts_older_version_documents`). Edit responses carry it too: `reread_notice`
+on `POST /api/admin/semantic-models`, `POST /api/admin/ontology/drafts/{id}/save`
+and `PUT /api/admin/prompts/facts-extraction`, and `warnings` on `POST
+/api/admin/server-config` when the resolved model changes. To re-read,
+`agnes admin sharepoint facts-extract <id> --reread`: the API answers `409
+facts_reread_confirmation_required` with `documents`, `estimated_cost_usd` and
+`cost_basis`, and starts only when the same count comes back as
+`confirm_documents`. It needs `extraction.facts.enabled`.
+
+**A trial on named documents needs no switch.** `--doc-id` runs with
+`extraction.facts.enabled` off, turns on no chaining, runs as one job, and reads
+only named documents inside the connection's collections and scope. It compares
+the model and fingerprint, so a prompt test reads the document. `graph.enabled`
+is still required. A confirmed re-read and a trial each write
+`sharepoint_facts.extraction_triggered` with `mode`, `documents`,
+`estimated_cost_usd` and `cost_basis`.
+
+**Every route into extraction has the same two limits**, checked in
+`run_facts_extraction`: the scheduled sweep, webhook crawls, manual runs,
+retry-empty, a sharded crawl's parent, streamed passes and folder reindexes.
+
+- `extraction.facts.max_documents_per_pass` (default 1000, 0 = off, read on
+  every pass) limits one pass. Past it the pass stops with `interrupted_reason:
+  document_limit` and `documents_left`, and does not continue. A pass that timed
+  out continues with what is left of its limit; a fan-out splits the limit
+  across its partitions and does not continue while a limit is set. A confirmed
+  re-read uses its confirmed count instead and runs as one job, which continues
+  after a timeout until that count is used up, so every confirmed document gets
+  read. It reads more slowly than a fan-out. A re-read or a trial refuses with
+  `409 facts_extraction_already_running` while any pass for the connection is
+  queued or running, because a whole-ledger save would overwrite a partition's
+  progress. A batch pass that used up its limit and timed out continues only to
+  collect what it submitted. A corpus trigger that arrives during a trial or
+  re-read dedupes onto it and reads nothing new, and status says so
+  (`facts_pass_skipped`) until the next corpus pass starts. Nothing is recorded
+  while `extraction.facts.enabled` is off, because no corpus pass could run.
+- The `extraction_facts_spend_cap` switch and
+  `extraction.facts.daily_spend_cap_usd` cap one UTC day across the instance.
+  The figure is `llm_calls` for workload `extraction`, purposes
+  `facts_extraction`, `facts_retry` and `facts_batch`, checked at most every 5
+  seconds. At the cap in-flight calls finish, the pass completes with
+  `interrupted_reason: spend_cap`, manual triggers answer `409
+  facts_spend_cap_reached` and streamed enqueues skip; nothing restarts by
+  itself. If the ledger cannot be read, or the amount is not a usable number, the pass stops with
+  `spend_cap_unreadable`. On with no amount caps nothing, and
+  `facts_spend_cap.status` says `no_cap_set`. It can overshoot by the calls in
+  flight, and batch results count only once collected, so the document limit is
+  what bounds a batch pass.
 
 **A pass continues itself until the ledger is done.** A single pass over a
 large backlog can exceed `run_timeout_s` — it stops between documents
@@ -718,7 +1054,167 @@ are still pending and whether a pass is currently chasing them ("N pending
 · continuing" vs. "N pending · not running") — the second phrase is the
 one that means an operator should intervene.
 
+### Long tables in parts
+
+One call per document caps a document's facts at what fits in one reply
+(16,000 output tokens). A price list of a few hundred rows needs more than
+that, so the reply is cut off or the model stops early, and most rows
+produce no facts. The `extraction_facts_table_parts` switch (off by
+default) reads such a table in parts:
+
+- A markdown table with more than `extraction.facts.table_part_rows` rows
+  (default 50), or more than `extraction.facts.table_part_chars` characters
+  of rows (default 10000), is cut into table parts, each a run of rows. Text before the table
+  goes with the first table part and text after it with the last.
+- Every table part after the first starts with the document's opening text (what
+  comes before its first table, up to 1,500 characters) and then the table's
+  header row and separator, all copied from the document, so each call knows
+  whose table it is and what the columns are. The metadata row says which part
+  it is (`"part": "2 of 5"`). The system prompt is the same block for every call,
+  so the prompt cache can serve it; on Haiku 5.5 each part read about 1,800
+  system-prompt tokens from the cache.
+- Each part is checked against the whole document's text, so a quote of a
+  row or of the header passes the verbatim gate in any part.
+- The facts of all parts are merged under the one document. A node that
+  several parts name comes back once, by its id, with the evidence of every
+  part; an edge is merged the same way by its endpoints and type.
+- Each part has its own response-cache entry and its own corrective retry. A
+  reply cut off at the output limit is counted per part
+  (`facts_replies_truncated`).
+- A table part whose rows yield no fact is a failure the reply doesn't
+  announce: no truncation, no failed quote, just no facts. A part counts as
+  empty when none of its facts quotes text that is in one of its own rows
+  and nowhere else in the part. A name the opening text, the header or the
+  text after the table also carries doesn't count as row evidence, and only
+  facts that pass the quote check count. Each part is judged on its own
+  facts, never on another part's, and on its final facts, after any
+  corrective retry, so a part that retry fills is not reported empty. An empty part is
+  read once more, with a note that its rows are data, as an ordinary sync
+  call in either transport. If it is still empty, the run report counts it
+  in `table_parts_empty`, the document's state entry lists it under
+  `empty_parts`, and the pass logs the document and the part. It is not a
+  failed quote, because a table nothing in the ontology covers (a rota, a
+  lookup list) is empty for a good reason, and the document still counts
+  as done. The retry costs at most one extra call per part. The retry follows `extraction.facts.retry_mode`: `off` turns it off
+  too. The retry's reply has its own response-cache entry, next to each
+  part's.
+- The document is done only when every part's call succeeded. A part that
+  fails fails the document (sync transport, where the parts that did answer
+  stay in the response cache for the next pass) or sends the whole document
+  back for another batch attempt (batch transport).
+
+- The run report counts `docs_in_parts` and `document_parts`; the usage and
+  cost cover every part, and `documents` still counts the document once.
+  Each part's `llm_calls` row carries the document's id.
+
+Both keys are read on every pass. A table split by ingest's chunk windows is
+still found, because the split works on lines. A document whose one table
+yields more than 5,000 claims is still refused by the ingest claim cap.
+
+### Relationships stated by table rows
+
+A table states facts row by row, but a row puts two names side by side
+without a sentence between them, so the prompt's co-occurrence rule (two
+names together state no relationship) made the model emit the entities of a
+row and drop the relationship between them. A spec sheet with a
+`| Product | Material |` table came back as product and material nodes with
+no edge. The `extraction_facts_table_relationships` switch (off by default,
+`extraction.facts.table_relationships_enabled`) adds one rule to the system
+prompt, after the extraction rules and before the ontology:
+
+- The model reads every table to its last row. Without the rule it skipped
+  some tables entirely: in Test B, 9 of 1,300 spec sheets came back with
+  the product and no material at all. Every cell naming an entity of an
+  ontology entity type yields that node, in every row.
+- When a row names an entity of a relationship type's source type and, in
+  another cell, one of its target type, and the column headers fit that
+  relationship, the row states it: the model emits the edge for every such
+  row, and one edge per entity when a cell names several.
+- The rule names no column and no type. It points at the ontology's own
+  `relationship types:` list, where every type is rendered as
+  `name: source -> target`, so it applies to whatever an instance's ontology
+  relates: a deal and its client, an engagement and its people, a contract
+  and its supplier.
+- The quote is the row, verbatim, from its first cell's text through the
+  last cell the edge needs, `|` separators as they appear (the leading `|` is
+  trimmed before the quote check). Over 240 characters, the quote is the span
+  from one endpoint's cell to the other's. The verbatim gate is unchanged.
+- The relationship type is the one whose name and description say what the
+  header says. A header naming a former, proposed, alternative, competing or
+  compared value states a relationship only when the ontology has a type for
+  exactly that; the model never falls back to the closest type.
+
+The rule is part of the system prompt, so it applies with an admin prompt
+override too, and switching it changes the prompt fingerprint: new and
+changed documents get it, and documents already done are read again only by
+a run an admin starts. The switch is read on every pass.
+
+### Coverage manifest
+
+Nothing used to record what a document said that extraction didn't keep. A
+fact the model never emitted, or one the quote check dropped, left no trace:
+`facts_quotes_dropped` counts refused quotes, but not which row or sentence
+lost its fact, and a fact the model withdrew on its corrective retry was
+counted nowhere. The `extraction_facts_coverage_manifest` switch (off by
+default, `extraction.facts.coverage_manifest_enabled`, read for every
+document) records a coverage manifest for each document a pass extracts.
+
+The manifest is computed in `connectors/sharepoint/facts_coverage.py` from
+three inputs: the text the model was sent (the document's chunks joined, cut
+to what the pass sent), and the document's final kept nodes and edges. It is
+computed once both transports have finished every retry and part, at the
+point where the document is handed to ingest. It needs no model call and no
+ontology, so it costs nothing and runs the same way on-prem.
+
+- The text is cut into units: markdown table rows, table headers, headings
+  and sentences. Each kept quote is located in the text, and a unit is
+  *quoted* when a kept quote overlaps it.
+- **`table_row`**: a table row no kept fact *ties*, meaning no edge, and no
+  node with an attribute beyond its name, quotes the row and names two of
+  its cells. A row quoted only by a node still counts.
+- **`amount`**: a currency amount, a percentage, "x out of y" or a number
+  with a unit that matches no kept attribute value.
+- **`id`**: an id-like code (`P-0110`, `IR-2021-0186`) that is the slug or
+  value of no kept claim.
+- **`person`**: an initial or reversed name form ("C. Eriksen", "Kovac,
+  Stefan") in no kept name or quote. Western name forms only.
+- Per table it records rows, rows quoted, rows tied, column count and a
+  layout fingerprint: a hash of the column count and the normalised header.
+- For a document read in [table parts](#long-tables-in-parts) it also records
+  each part's rows and rows tied. A part none of whose rows is tied is
+  counted in `coverage_parts_untied`. Every part counted in
+  `table_parts_empty` (no fact quotes its rows) is also untied. A part whose
+  rows are quoted only by nodes is untied but not empty.
+
+The manifest is stored in the Postgres-only `extraction_coverage` table,
+keyed by connection, document, content hash and job. Storing a document's
+manifest deletes its older ones in the same transaction, so the table holds
+one row per connection and document, however often it is re-extracted. It
+holds counts and,
+for each flag, its kind and character offsets (the flagged span and its
+unit) only, never copied text, so a restricted document's content can't
+leak through it. The repository refuses a flag with any other field. A read
+of one document's manifest goes through the same document access rule as
+its files (`ReadScope.readable_files`): a caller who can't read the document
+gets nothing. The row has an empty `second_pass` column for a later targeted
+second pass over the flagged units.
+
+The run report gains `coverage_docs`, `coverage_docs_flagged`,
+`coverage_rows_untied`, `coverage_parts_untied`, `coverage_flags_by_kind`
+and `coverage_failures`. They are `null` when the switch was off for the
+whole pass. A manifest that can't be computed or stored is logged and
+counted in `coverage_failures`; it never fails or holds up the document. The admin extraction
+page shows documents flagged and rows untied beside the facts count.
+
+On Test B (5,000 synthetic documents), the four kinds flag 1,768 units in
+828 documents, about 1% of the text, and cover 97.8% of the missing facts
+the cases need, at about 83% precision against an incomplete truth file.
+On a real corpus, tables that merge cells, have no header or spill across
+pages will tie rows less well. The manifest finds only what is missing,
+never a wrong value.
+
 ### Parallel passes (TCRD-296 gap #67)
+
 
 A facts pass used to take ONE advisory lock per CONNECTION — fine for
 several small connections, but a live incident merged seven parallel
@@ -840,7 +1336,11 @@ terminal. Each connection's own `GET …/extraction/status` gains
 `provider_limit` (the active condition, if any, matching THAT connection's
 resolved facts provider) — the source card's facts line renders it as
 "paused: provider limit" in place of the ordinary "N pending · continuing/
-not running" wording. A condition written by scan OCR (below) carries an
+not running" wording. Every one of these surfaces lists only a condition
+that still suppresses work — uncleared AND within its cooldown, the same
+test the streamed trigger applies. An uncleared row past its cooldown
+pauses nothing, so it is not shown; it stays in the table as a record until
+a clean pass for its provider clears it. A condition written by scan OCR (below) carries an
 `ocr_`-prefixed `reason` (`ocr_workspace_limit`, `ocr_http_400`, …) — the
 only thing distinguishing it from a facts-authored row in that shared,
 kindless table — and every rendering surface reads that prefix to say "OCR
@@ -875,7 +1375,11 @@ and `POST …/extraction/retry-empty` replays them once an operator fixes the
 provider. The run report's `scan_ocr` block gains `disabled_reason`/
 `provider_error` alongside its triage counters, and the SAME fleet-level
 condition mechanism above is written (`ocr_`-prefixed reason) so the pause
-is visible fleet-wide, not just in that one crawl's own report. A 429
+is visible fleet-wide, not just in that one crawl's own report. The first
+scan-OCR call a provider answers in a run that has not paused itself clears
+the `ocr_`-prefixed conditions for that provider, so an OCR condition does
+not wait for a facts pass that may never run on an instance whose facts
+stage is idle. A 429
 `classify_provider_limit_error` recognizes as `quota_exceeded` still gets
 its full retry ladder first — same as the facts pass — since a 429 is
 retryable-SHAPED and might be a transient spike rather than a zero-
@@ -979,6 +1483,185 @@ facts-extraction pass — chained or standalone — holds the connection's
 facts-pass lock, since that pass upserts the whole ledger payload on its
 own schedule.
 
+**Concurrent batches share exact-key Entities.** Creating a previously
+unknown natural-key alias takes a transaction-scoped lock and repeats the
+lookup after acquiring it. Concurrent batches therefore reuse the Node
+created for that key; an existing alias needs no creation lock. Each
+`ingest_batch` Relationship transaction resolves its two endpoints in sorted
+identifier order, then restores the original direction, so reciprocal
+Relationships between new endpoints do not acquire those locks in reverse
+order. This does not merge existing duplicates or match spelling variants.
+The ordering guarantee covers this ingestion path, not every multi-alias
+writer in the graph.
+
+**Starting fact extraction from a date.** Fact extraction reads every
+pending document of a connection, oldest first: a document never extracted
+counts as pending as well as one that changed. So turning extraction on for
+a connection with a large indexed backlog reads that backlog before it
+reaches new documents. With the `facts_extract_since` switch on, `agnes
+admin sharepoint facts-config <connection_id> --extract-since 2026-11-10`
+keeps documents last changed in SharePoint before that date out of every
+pass, the crawl's chained pass, a streamed pass and a manual one alike.
+They are counted as `docs_skipped_before_since` in the pass report, are not
+counted as pending, and get no entry in the facts ledger. A document with
+no known change date is held back too. A trial run on named documents
+still reads them. `--clear-extract-since` removes the date, and the held-back
+documents are pending again on the next pass.
+
+**Keeping folders out of the fact graph.** Some folders hold documents
+that are not the organization's own, such as a diligence data room, whose
+customer lists and contracts would otherwise turn into clients, people and
+tools. With the `facts_exclude_paths` switch on, `agnes admin sharepoint
+facts-config <connection_id> --exclude-path '*/data room/*'` (repeatable;
+the list replaces the stored one, `--clear-exclude-paths` removes it) keeps
+every matching document out of fact extraction; the documents stay
+searchable as text. Patterns are globs matched case-insensitively against
+the whole stored path: `*` is any run of characters, `/` included, and `?`
+one character. On a collection marked anonymize that is the anonymized path.
+Excluded documents are counted as `docs_skipped_excluded` in the pass report
+and marked `skipped-excluded` in the facts ledger, so they stop counting as
+pending; removing the pattern brings them back on the next pass. A new exclusion does not remove
+what those documents already contributed: `agnes admin sharepoint
+facts-prune-excluded <connection_id> --dry-run` counts it, and the same
+command without `--dry-run` deletes those claims in batches, then removes
+the nodes and edges left without evidence. It can be stopped and run again,
+and the dry run's counts are what the real run deletes. The command waits up
+to 600 seconds for each request, and a smaller `--batch` makes each request
+shorter. A request that timed out may still be running on the server, so before
+running the command again, repeat the dry run until its `claims` count stops
+falling. A run overlapping a request still in progress is untested.
+
+Every pass walks each collection its connection routes into, so with two
+connections on one collection a file excluded by only one of them is still
+extracted by the other. A prune therefore removes a file's evidence from a
+shared collection only when every connection routing into it excludes the
+file: at least one pattern from each must match. A collection where another
+connection has no exclude paths can match nothing, and the response counts it
+as `shared_collections_skipped`, which is what a dry run reporting zero files
+usually means. Set the patterns on each connection first. The command refuses
+while a facts pass or a submitted batch is in progress for any connection
+feeding a collection it would prune.
+
+A prune does not always clear every claim from excluded files. Byte-identical
+copies in one collection share a document id, and their claims all sit on one
+copy: indexed first, then the lowest file id. When that copy is excluded and
+another copy is not, and that copy is indexed or already extracted, its claims are the kept copy's only evidence. Deleting them
+would lose that evidence for good: the kept copy's ledger entry stays `done`,
+later passes skip it, and `reset-no-claims` does not pick it up. So the prune
+leaves such a file in place on purpose and reports it as `files_kept_for_copy`
+and `claims_kept_for_copy`, in a dry run and on the final call. Both read the
+facts ledger. The real run imports a connection's legacy ledger file into
+Postgres first; a dry run reads that file without importing it, so it writes
+nothing and the two count the same. These facts can
+keep citing the excluded path, and a re-extraction of the kept copy after a model
+or prompt change lands on the excluded file again. Once every copy is excluded,
+or the kept copy is gone or was never extracted and is not indexed, the next
+prune removes the claims, because such a copy will be extracted on its own once
+it is indexed.
+
+**Rehearsing a prune.** `scripts/ops/facts_prune_rehearsal.py` runs the same
+selection, delete and sweep code against a scratch database restored from a
+dump, without the app or connection config, and prints wall time and counts:
+
+```bash
+python3 scripts/ops/facts_prune_rehearsal.py --dsn "$SCRATCH_DSN" --corpus-id <collection> \
+  --exclude-path '*/data room/*' [--apply] [--batch 2000] [--sweep-limit 20000] [--json report.json]
+```
+
+Without `--apply` it only counts, in a read-only transaction. It refuses a
+database named `agnes`, the production default. It takes one pattern list, so
+it matches a prune exactly when every connection on the collection holds those
+patterns; with differing lists, it counts more than the real prune would.
+
+Its counts include `files_kept_for_copy` and `claims_kept_for_copy`. It refuses
+when `corpus_file_sources` has no rows, because the selection depends on it.
+Restore `sharepoint_connection_state` too: without the facts ledger in it, a copy
+that is being re-indexed does not count as kept, and the rehearsal counts more
+claims to delete than the real prune.
+
+Restore the whole schema first, then the data of the tables below. A plain
+`pg_dump -t` leaves out the trigger functions, so the `claims` triggers would
+not restore and the delete would look faster than it is:
+
+```bash
+pg_dump --schema-only --no-owner --no-privileges "$SOURCE_DSN" | psql "$SCRATCH_DSN"
+pg_dump --data-only --disable-triggers \
+  -t corpus_files -t corpus_file_sources -t sharepoint_connection_state -t sp_file_bindings -t claims -t nodes -t edges \
+  -t node_aliases -t node_alias_sources -t node_alias_file_sources \
+  -t node_collection_membership -t edge_collection_membership \
+  -t node_collection_type_counts -t graph_collection_stats \
+  -t node_collection_acl_membership \
+  "$SOURCE_DSN" | psql "$SCRATCH_DSN"
+```
+
+A prune writes eleven of these and reads `corpus_files`, `corpus_file_sources`
+and `sp_file_bindings`. `--disable-triggers` needs a
+superuser on the scratch database. Without it the restore fails: the `claims`
+trigger cannot find its helper functions under `pg_dump`'s empty search path, and
+`sp_file_bindings` references `sp_drives` and `sp_acl_sets`, which are not dumped.
+`source_connections` stays empty, because the script takes its patterns as
+arguments.
+
+The nightly `agnes-postgres.dump` from `agnes-db-backup.sh` works too: it is a
+custom-format dump of the whole database, so the same list applies at restore
+time, with no change to the running instance. It needs disk for the whole dump,
+not just these tables:
+
+```bash
+pg_restore --schema-only --no-owner --no-privileges -d "$SCRATCH_DSN" agnes-postgres.dump
+pg_restore --data-only --disable-triggers -t corpus_files -t corpus_file_sources [...] \
+  -d "$SCRATCH_DSN" agnes-postgres.dump
+```
+
+Dump every table whole. The orphan sweep covers the entire graph, so a partial
+`claims` would make it delete nodes and edges that still have evidence.
+
+**Dated claims.** Every claim a pass writes carries a `document_date`, which
+the graph's "latest date wins" attribute rule and the newest-first evidence
+order read. It comes from the document's path first: the filename, then each
+folder up from it, is searched for a full date (`2026-05-14`, `20260514`,
+`2026_05_14`) or a year and month (`202605_Project …`, `2026-05`, read as the
+first of that month); an impossible date is ignored. When no path segment
+carries one, the date is the day SharePoint last modified the file
+(`lastModifiedDateTime`), which every crawl records per file in
+`corpus_file_sources.source_modified_at`, including on files whose content
+has not changed. Files ingested before that column existed get their modified
+time on the next crawl that lists them; `agnes admin sharepoint extract
+<connection_id> --resync` lists every file again without downloading any.
+Claims written before this change keep no date until their documents are
+extracted again.
+
+**Only the ontology's types reach the graph.** Before a document's facts
+are sent to ingest, every node whose type is not one of the ontology's
+entity types, every edge whose type is not one of its relationship types,
+and every edge whose endpoint id starts with a type the ontology does not
+have (`for_client:acme`, which ingest would otherwise create as a node of
+type `for_client`) is dropped and counted as `facts_dropped_off_ontology`
+in the pass report. The extraction prompt already asks for this; the check
+makes it hold when the model ignores it.
+
+## Parent folder suggestion
+
+One scope per subfolder never reaches a subfolder created later; a scope on
+the parent folder does, since a folder scope crawls its whole subtree and
+the remainder shard picks up anything created after planning. With the
+`sharepoint_parent_scope_proposal` rollout switch on, Agnes suggests the
+parent when three or more, and at least half, of its subfolders are scopes
+and neither the parent nor any folder above it is a scope:
+
+- The connect flow's Scope step adds a note per such parent, from the
+  folders the tree has loaded, with **Use … instead** (confirms the
+  parent, anonymized when any of the subfolder scopes was, then removes the
+  subfolder scopes) and **Not now**.
+- `POST …/scopes/bulk` returns `parent_scope_proposals` for the parents of
+  the paths it created or skipped, and `agnes admin sharepoint scope
+  bulk-add` prints each as a suggestion line.
+
+Nothing is confirmed automatically. Nested scopes are not deduplicated by
+the shard planner, so a parent added next to its subfolder scopes crawls
+those subfolders twice until the subfolder scopes are removed; the connect
+flow's swap removes them, and the CLI suggestion says to.
+
 ## Verifying completeness
 
 "Did we really get everything?" is a live Graph Search count compared
@@ -1012,6 +1695,15 @@ crawl is active still answers, just labeled `provisional: true` — a
 snapshot mid-crawl, not a settled number. `agnes admin sharepoint
 completeness <connection_id> [--min-modified YYYY-MM-DD] [--refresh]
 [--json]` is the same check from a terminal.
+
+**Uncovered folders.** The crawler, the delta walk and webhooks only
+see items inside a confirmed scope. A connection confirmed as many folder
+scopes under one parent (one scope per customer folder, say) never crawls a
+folder created next to them later. The report lists such folders as
+`uncovered_folders`: for each parent that holds two or more folder scopes and
+is not inside a scope itself, every child folder that is not a scope. Add the
+ones you want as scopes; exclude paths do not help, because they only apply
+to fact extraction, not to the crawl.
 
 Answers on both app-state backends (crawl state, `corpus_files` and the job
 queue are all backend-agnostic — unlike run history above, this does NOT

@@ -63,8 +63,8 @@ def _is_person(user_id: str) -> bool:
 
 def is_manager(access: dict, caller: WalletCaller) -> bool:
     if caller.agent_id is not None:
-        return caller.agent_id == access["buying_agent_id"] and caller.funding_user_id == access["funding_user_id"]
-    return caller.human and caller.user_id == access["funding_user_id"]
+        return caller.agent_id == access["buying_agent_id"] and caller.spender_user_id == access["manager_user_id"]
+    return caller.human and caller.user_id == access["manager_user_id"]
 
 
 def parse_sharing(values: Iterable[str]) -> SharingSpec:
@@ -84,8 +84,8 @@ def parse_sharing(values: Iterable[str]) -> SharingSpec:
     return SharingSpec(everyone=everyone, group_ids=frozenset(groups))
 
 
-def check_reach(funding_user_id: str, spec: SharingSpec) -> None:
-    if spec.group_ids and not spec.group_ids <= _groups(funding_user_id):
+def check_reach(manager_user_id: str, spec: SharingSpec) -> None:
+    if spec.group_ids and not spec.group_ids <= _groups(manager_user_id):
         raise WalletRefused(Refusal.sharing_beyond_reach)
 
 
@@ -102,8 +102,8 @@ def set_sharing(access_id: str, spec: SharingSpec, caller: WalletCaller) -> Shar
         raise WalletRefused(Refusal.access_not_found)
     if not is_manager(access, caller):
         raise WalletRefused(Refusal.not_access_manager)
-    funding_user_id = access["funding_user_id"]
-    if not _user_active(funding_user_id):
+    manager_user_id = access["manager_user_id"]
+    if not _user_active(manager_user_id):
         raise WalletRefused(Refusal.sharing_beyond_reach)
     return _sharing_outcome(
         repo.apply_sharing(
@@ -113,7 +113,7 @@ def set_sharing(access_id: str, spec: SharingSpec, caller: WalletCaller) -> Shar
             by=caller.user_id,
             actor="manager",
             lock=False,
-            reach_group_ids=_groups(funding_user_id),
+            reach_group_ids=_groups(manager_user_id),
         )
     )
 
@@ -155,7 +155,7 @@ def _check_state(access: dict, now: datetime) -> None:
     expires_at = access.get("expires_at")
     if status == "expired" or (status == "active" and expires_at is not None and expires_at <= now):
         raise AccessDenied("access_expired")
-    if status != "active" or not _user_active(access["funding_user_id"]):
+    if status != "active" or not _user_active(access["manager_user_id"]):
         raise AccessDenied("access_not_active")
 
 
@@ -191,12 +191,12 @@ def _memoized() -> _Lookups:
 
 
 def _share_basis(access: dict, caller: WalletCaller, lookups: _Lookups = _DIRECT) -> AuthorizationBasis:
-    if access["share_everyone"] and lookups.is_person(str(caller.funding_user_id)):
+    if access["share_everyone"] and lookups.is_person(str(caller.spender_user_id)):
         return AuthorizationBasis("everyone", frozenset())
     access_groups = frozenset(access.get("group_ids") or ())
     if access_groups:
-        candidates = lookups.groups(str(caller.funding_user_id)) & access_groups
-        shared = candidates & lookups.groups(access["funding_user_id"]) if candidates else frozenset()
+        candidates = lookups.groups(str(caller.spender_user_id)) & access_groups
+        shared = candidates & lookups.groups(access["manager_user_id"]) if candidates else frozenset()
         if shared:
             return AuthorizationBasis("group", shared)
     raise AccessDenied("access_not_shared_with_you")
@@ -205,7 +205,7 @@ def _share_basis(access: dict, caller: WalletCaller, lookups: _Lookups = _DIRECT
 def _reach_basis(access: dict, caller: WalletCaller, lookups: _Lookups = _DIRECT) -> AuthorizationBasis:
     if is_manager(access, caller):
         return AuthorizationBasis("owner", frozenset())
-    if not caller.funding_user_id:
+    if not caller.spender_user_id:
         raise AccessDenied("caller_unresolved")
     basis = _share_basis(access, caller, lookups)
     if caller.agent_id is not None:

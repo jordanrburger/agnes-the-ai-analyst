@@ -1,0 +1,13 @@
+{
+  "path": "/admin/server-config/{area}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Instance settings",
+    "chrome": "admin",
+    "admin": true,
+    "entity": "server_config_area"
+  }
+}

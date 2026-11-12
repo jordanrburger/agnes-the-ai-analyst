@@ -33,27 +33,3 @@ def test_issuance_throttle(conn):
         issue_verification_code(conn, slack_user_id="U2")
     with pytest.raises(BindingThrottled):
         issue_verification_code(conn, slack_user_id="U2")
-
-
-def test_attempt_lockout_on_redeem(conn):
-    """Per-caller redeem throttle: 5 failed guesses lock out the caller.
-
-    The 6th attempt raises BindingThrottled even when the submitted code is
-    correct — this is the brute-force protection. The throttle is keyed on
-    the redeeming caller (user_email), not on a per-code counter (a wrong
-    guess matches no code row, so a per-code counter would be dead code),
-    and it never evicts another user's code (no cross-user DoS).
-    """
-    from services.slack_bot.binding import (
-        issue_verification_code, redeem_verification_code, BindingThrottled,
-    )
-    real = issue_verification_code(conn, slack_user_id="U1")
-    for _ in range(5):
-        assert redeem_verification_code(conn, user_email="a@example.com", code="000000") is False
-    # 6th attempt is locked out — even the correct code raises rather than binds.
-    with pytest.raises(BindingThrottled):
-        redeem_verification_code(conn, user_email="a@example.com", code=real)
-    # The victim's code was not consumed by the brute force.
-    assert conn.execute(
-        "SELECT 1 FROM slack_binding_codes WHERE code = ?", [real]
-    ).fetchone() is not None

@@ -308,6 +308,10 @@ def summarize_components(plugin_dir: Path) -> list[dict[str, Any]]:
     return _comp_rows(list(_iter_components(plugin_dir)))
 
 
+def component_descriptions(plugin_dir: Path) -> dict[str, str]:
+    return {comp["file"]: str(comp["description"]) for comp in _iter_components(plugin_dir) if comp.get("description")}
+
+
 def check_submission_description(description: str | None) -> dict[str, Any]:
     """Evaluate the form-level description (the one on the marketplace tile).
 

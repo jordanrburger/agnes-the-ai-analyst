@@ -1,8 +1,21 @@
+import AgnesCore
 import Foundation
 
 public struct ChatSuggestionSource: Decodable, Equatable, Sendable {
   public let kind: String
   public let id: String
+  public let label: String?
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    kind = c.value(.kind, default: "")
+    id = c.value(.id, default: "")
+    let named = (try? c.decodeIfPresent(String.self, forKey: .label))
+      ?? (try? c.decodeIfPresent(String.self, forKey: .name))
+    label = named.flatMap { $0.isEmpty ? nil : $0 }
+  }
+
+  enum CodingKeys: String, CodingKey { case kind, id, label, name }
 }
 
 public struct ChatSuggestionAction: Decodable, Equatable, Sendable {
@@ -38,6 +51,11 @@ public struct ChatSuggestion: Decodable, Equatable, Sendable, Identifiable {
   /// verified read-only) — this used to be dropped, so the desktop chips
   /// carried no assistive detail line.
   public let description: String?
+
+  public var provenance: String? {
+    guard let source = sources.first?.label, !label.contains(source) else { return nil }
+    return Vocabulary.chatSuggestionFrom(source: source)
+  }
 
   /// Only a `prompt` suggestion with text can be sent by this version.
   public var promptText: String? {

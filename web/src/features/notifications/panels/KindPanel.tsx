@@ -1,0 +1,137 @@
+import type { ApiClient } from '../../../api/client'
+import type { NotificationItem } from '../api'
+import { AgentSharedPanel } from './AgentSharedPanel'
+import { DeclinesPanel } from './DeclinesPanel'
+import { MentionPanel } from './MentionPanel'
+import { OwnershipOfferPanel } from './OwnershipOfferPanel'
+import { ReviewQueuePanel } from './ReviewQueuePanel'
+import type { PanelSpec } from './panelFor'
+import { SharePanel } from './SharePanel'
+import { ShareRequestPanel } from './ShareRequestPanel'
+import { SharingDecisionPanel } from './SharingDecisionPanel'
+
+export interface KindPanelProps {
+  api: ApiClient
+  item: NotificationItem
+  panel: PanelSpec
+  agentProfiles: boolean
+  now: Date
+  onMarkRead: (item: NotificationItem) => void
+  onViewDetails: (artifactId: string) => void
+  onOpenPage: (item: NotificationItem, href: string) => void
+  onLeave: (href: string) => void
+}
+
+export function KindPanel({
+  api,
+  item,
+  panel,
+  agentProfiles,
+  now,
+  onMarkRead,
+  onViewDetails,
+  onOpenPage,
+  onLeave,
+}: KindPanelProps) {
+  if (panel.name === 'mention') {
+    return (
+      <MentionPanel
+        key={item.id}
+        api={api}
+        item={item}
+        artifactId={panel.artifactId}
+        threadId={panel.threadId}
+        replyId={panel.replyId}
+        openUrl={panel.openUrl}
+        now={now}
+        onMarkRead={onMarkRead}
+      />
+    )
+  }
+  if (panel.name === 'review_queue') {
+    return (
+      <ReviewQueuePanel
+        key={item.id}
+        api={api}
+        item={item}
+        onOpenPage={onOpenPage}
+        onMarkRead={onMarkRead}
+      />
+    )
+  }
+  if (panel.name === 'share_request') {
+    return (
+      <ShareRequestPanel
+        key={item.id}
+        api={api}
+        item={item}
+        requestId={panel.requestId}
+        onLeave={onLeave}
+      />
+    )
+  }
+  if (panel.name === 'ownership_offer') {
+    return (
+      <OwnershipOfferPanel
+        key={item.id}
+        api={api}
+        item={item}
+        transferId={panel.transferId}
+        now={now}
+      />
+    )
+  }
+  if (panel.name === 'agent_shared') {
+    return (
+      <AgentSharedPanel
+        key={item.id}
+        api={api}
+        item={item}
+        agentId={panel.agentId}
+        agentProfiles={agentProfiles}
+        now={now}
+        onOpenPage={onOpenPage}
+        onMarkRead={onMarkRead}
+      />
+    )
+  }
+  if (panel.name === 'declines') {
+    return (
+      <DeclinesPanel
+        key={item.id}
+        api={api}
+        item={item}
+        agentId={panel.agentId}
+        now={now}
+        onOpenPage={onOpenPage}
+        onMarkRead={onMarkRead}
+      />
+    )
+  }
+  if (panel.name === 'sharing') {
+    return (
+      <SharingDecisionPanel
+        key={item.id}
+        api={api}
+        item={item}
+        agentId={panel.agentId}
+        kind={panel.kind}
+        now={now}
+        onOpenPage={onOpenPage}
+        onMarkRead={onMarkRead}
+      />
+    )
+  }
+  return (
+    <SharePanel
+      key={item.id}
+      api={api}
+      item={item}
+      artifactId={panel.artifactId}
+      openUrl={panel.openUrl}
+      now={now}
+      onMarkRead={onMarkRead}
+      onViewDetails={() => onViewDetails(panel.artifactId)}
+    />
+  )
+}

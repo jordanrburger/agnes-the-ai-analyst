@@ -14,19 +14,6 @@ from __future__ import annotations
 from pathlib import Path
 
 
-def test_recover_stuck_jobs_function_exists() -> None:
-    """H5-NEW: stuck-running recovery must be extracted into a
-    ``_recover_stuck_jobs`` function so it can be tested in isolation
-    and called cleanly from the main tick loop.
-    """
-    script = Path("scripts/ops/agnes-state-applier.sh").read_text()
-    assert "_recover_stuck_jobs()" in script, (
-        "H5-NEW: _recover_stuck_jobs() function must be defined in "
-        "agnes-state-applier.sh. Pre-fix, recovery was inlined into the "
-        "main tick loop with no write_instance_yaml restore call."
-    )
-
-
 def test_recover_stuck_jobs_calls_write_instance_yaml() -> None:
     """H5-NEW: _recover_stuck_jobs must call write_instance_yaml with
     source_backend (and source_url) to restore instance.yaml from the

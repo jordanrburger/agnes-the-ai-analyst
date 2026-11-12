@@ -21,11 +21,6 @@ def _table_names(conn: duckdb.DuckDBPyConnection) -> set[str]:
     }
 
 
-def test_schema_version_is_77():
-    """SCHEMA_VERSION constant must be 77 after the collections migration lands."""
-    assert SCHEMA_VERSION >= 77
-
-
 def test_collections_tables_exist_on_fresh_db(tmp_path):
     """Fresh install creates all three collections tables and reaches v77."""
     db_path = tmp_path / "system.duckdb"

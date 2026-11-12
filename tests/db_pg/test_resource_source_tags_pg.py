@@ -1,37 +1,17 @@
-"""PG-side tests for ``ResourceSourceTagsPgRepository``.
-
-PG-ONLY by construction (A3 PG-first ratchet — CLAUDE.md -> "Dual-backend
-discipline"): ``resource_source_tags`` landed after the DuckDB app-state
-backend was frozen, so there is no DuckDB sibling to parametrize against and
-no cross-engine contract test to write. Shaped after
-``tests/db_pg/test_mcp_sources_contract.py``'s PG half /
-``tests/db_pg/test_memory_domains_pg.py`` — alembic upgrade head, then drive
-the repository directly.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.resource_source_tags_pg import ResourceSourceTagsPgRepository
 
-    return ResourceSourceTagsPgRepository(pg_engine)
+    return ResourceSourceTagsPgRepository(pg_engine_at_head)
 
 
 def test_create_returns_the_row(repo):

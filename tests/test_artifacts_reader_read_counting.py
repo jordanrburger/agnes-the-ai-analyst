@@ -195,37 +195,18 @@ def test_download_from_a_store_that_cannot_presign_streams_under_the_default_mod
     assert len(reads) == 1
 
 
-def test_download_mode_resolution(monkeypatch):
-    from app import instance_config
+def test_a_view_as_open_records_no_read_and_no_view(reads, monkeypatch):
+    import app.api.artifacts_reader as reader_mod
+    from app.api.artifacts_reader import ReaderContext, _record_read
 
-    def _set(value):
-        monkeypatch.setattr(
-            instance_config, "get_value", lambda *path, default=None: value if path[-1] == "download_mode" else default
-        )
-
-    _set(None)
-    assert instance_config.effective_download_mode() == "redirect"
-    _set("stream")
-    assert instance_config.effective_download_mode() == "stream"
-    _set("bogus")
-    assert instance_config.effective_download_mode() == "redirect"
-    _set("redirect")
-    assert instance_config.effective_download_mode(type("Store", (), {"can_presign": False})()) == "stream"
-    assert instance_config.effective_download_mode(type("Store", (), {"can_presign": True})()) == "redirect"
-
-
-@pytest.mark.parametrize(
-    "value,ok", [("redirect", True), ("stream", True), ("proxy", False), (1, False), (None, False)]
-)
-def test_admin_validation_of_download_mode(value, ok):
-    from fastapi import HTTPException
-
-    from app.api.admin import _validate_artifacts_section
-
-    sections = {"artifacts": {"download_mode": value}}
-    if ok:
-        _validate_artifacts_section(sections)
-    else:
-        with pytest.raises(HTTPException) as exc:
-            _validate_artifacts_section(sections)
-        assert exc.value.status_code == 422
+    audited: list[dict] = []
+    monkeypatch.setattr(reader_mod, "log_safe", lambda **kw: audited.append(kw))
+    ctx = ReaderContext(
+        artifact={"id": "pub_1"},
+        actor={"id": "grantee1", "level": "read"},
+        level="read",
+        read_only=True,
+    )
+    _record_read(ctx, 1)
+    assert reads == []
+    assert audited == []

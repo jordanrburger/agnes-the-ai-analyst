@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 import { DetailPage } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { overviewApi } from '../../../features/data-package-detail/api'
+import { packageHeader } from '../../../features/data-package-detail/header'
 import { packageNotes } from '../../../features/data-package-detail/notes'
 import { asideSections, mainSections } from '../../../features/data-package-detail/sections'
 import type { OverviewSearch, PackageOverview } from '../../../features/data-package-detail/types'
@@ -56,24 +57,11 @@ function DataPackageDetailRoute() {
   return (
     <DetailPage<PackageOverview>
       query={query}
-      header={(overview) => ({
-        title: overview.package.name,
-        subtitle:
-          overview.package.description ||
-          'No description yet — analysts see this text in their Library.',
-        back: overview.preview
-          ? {
-              href: overview.preview.back_href,
-              label: `Back to preview: ${overview.preview.name}`,
-            }
-          : overview.group
-            ? { href: overview.group.back_href, label: `Back to ${overview.group.name}` }
-            : { href: '/admin/data-packages', label: 'Packages' },
-      })}
+      header={packageHeader}
       notes={(overview) => packageNotes(overview)}
       sections={mainSections}
       aside={asideSections}
-      loading={<StateView state="loading" message="Loading package…" />}
+      loading="Loading package…"
       failed={<StateView state="failed" message="Failed to load this package." />}
       notFound={<StateView state="not_found" message="This package no longer exists." />}
     />

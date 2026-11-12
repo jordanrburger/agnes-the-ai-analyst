@@ -1,0 +1,11 @@
+conversation: returns-window-corrected-eli
+cases:
+- corrected
+seed_items:
+- returns-window-30-days
+expected:
+- kind: user_corrected
+  lesson: returns-window-club-60
+  rubric: 3
+  failure_tags: []
+  action: update

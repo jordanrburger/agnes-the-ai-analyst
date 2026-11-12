@@ -10,7 +10,6 @@ import pytest
 from src.wallet import catalog, discovery
 from src.wallet.networks import BASE, BASE_SEPOLIA
 from src.wallet.refusals import Refusal, WalletRefused
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 10, 3, 12, 0, tzinfo=UTC)
@@ -55,17 +54,10 @@ class FakeCatalog:
 
 
 @pytest.fixture
-def repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head, monkeypatch):
     from src.repositories.wallet_pg import WalletPgRepository
 
-    repo = WalletPgRepository(pg_engine)
+    repo = WalletPgRepository(pg_engine_at_head)
     monkeypatch.setattr(discovery, "wallet_repo", lambda: repo)
     monkeypatch.setattr(catalog, "get_value", lambda section, key, default=None: default)
     return repo

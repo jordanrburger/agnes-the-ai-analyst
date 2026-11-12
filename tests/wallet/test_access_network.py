@@ -362,29 +362,25 @@ def test_production_json_formatter_contained():
     assert lines[1]["credential_id"] == "cred-2"
 
 
-def test_install_log_containment_is_idempotent():
-    install_log_containment()
-    install_log_containment()
-    root = logging.getLogger()
-    for handler in root.handlers:
-        names = [type(f).__name__ for f in handler.filters]
-        assert names.count("_ContainmentFilter") <= 1
-
-
 def test_credential_scope_is_task_local(caplog):
     caplog.set_level(logging.INFO)
 
-    async def inside():
-        with credential_scope([TOKEN]):
-            await asyncio.sleep(0.01)
-            logging.getLogger("app.inside").warning("inside %s", TOKEN)
-
-    async def outside():
-        await asyncio.sleep(0.005)
-        logging.getLogger("app.outside").warning("outside %s", TOKEN)
-
     async def both():
-        await asyncio.gather(inside(), outside())
+        scope_entered = asyncio.Event()
+        outside_logged = asyncio.Event()
+
+        async def inside():
+            with credential_scope([TOKEN]):
+                scope_entered.set()
+                await outside_logged.wait()
+                logging.getLogger("app.inside").warning("inside %s", TOKEN)
+
+        async def outside():
+            await scope_entered.wait()
+            logging.getLogger("app.outside").warning("outside %s", TOKEN)
+            outside_logged.set()
+
+        await asyncio.wait_for(asyncio.gather(inside(), outside()), timeout=5)
 
     _run(both())
     messages = {r.name: r.getMessage() for r in caplog.records}

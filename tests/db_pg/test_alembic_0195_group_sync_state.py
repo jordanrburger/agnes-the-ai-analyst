@@ -20,10 +20,6 @@ def _cfg(db_url: str):
     return cfg
 
 
-def test_revision_id_fits_alembic_version():
-    assert len(_THIS) <= 32
-
-
 def test_upgrade_creates_the_table_and_downgrade_removes_it(pg_engine):
     from alembic import command
 

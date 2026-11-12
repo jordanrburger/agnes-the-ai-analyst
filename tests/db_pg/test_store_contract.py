@@ -11,14 +11,11 @@ Follows the pattern established in test_audit_contract.py.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from unittest.mock import patch
 
-import duckdb
 import pytest
 import sqlalchemy as sa
-
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._system_db import migrated_system_db
 
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
@@ -26,15 +23,13 @@ from tests.db_pg._schema_replay import migrate_to_head
 
 
 def _make_duckdb_repos(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
     from src.repositories.store_entities import StoreEntitiesRepository
     from src.repositories.store_submissions import StoreSubmissionsRepository
     from src.repositories.user_store_installs import UserStoreInstallsRepository
     from src.repositories.users import UserRepository
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return {
         "registry": MarketplaceRegistryRepository(conn),
         "entities": StoreEntitiesRepository(conn),
@@ -44,16 +39,8 @@ def _make_duckdb_repos(tmp_path):
     }, conn
 
 
-def _make_pg_repos(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repos(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -75,7 +62,7 @@ def _make_pg_repos(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def store_repos(request, tmp_path, pg_engine, monkeypatch):
+def store_repos(request, tmp_path, monkeypatch):
     """Yields ``(repos_dict, raw_conn_or_None, backend)`` for both backends."""
     backend = request.param
     if backend == "duckdb":
@@ -84,7 +71,8 @@ def store_repos(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repos, _ = _make_pg_repos(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repos, _ = _make_pg_repos(pg_engine_at_head, monkeypatch)
         yield repos, None, backend
 
 
@@ -351,6 +339,79 @@ def test_list_approved_synthetic_types_maps_type(store_repos):
     assert result == {"my-agent-by-alice": "agent"}
 
 
+def test_list_deliverable_identities_covers_every_deliverable_status(store_repos):
+    repos, _, _ = store_repos
+    repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
+    for entity_id, entity_type, status in (
+        ("entity-approved", "plugin", "approved"),
+        ("entity-archived", "skill", "archived"),
+        ("entity-hidden", "agent", "hidden"),
+        ("entity-pending", "skill", "pending"),
+    ):
+        _make_entity(
+            repos["entities"],
+            id=entity_id,
+            type=entity_type,
+            name=entity_id,
+            synthetic_name=f"{entity_id}-by-alice",
+            visibility_status=status,
+        )
+    assert repos["entities"].list_deliverable_identities() == [
+        ("entity-approved", "entity-approved-by-alice", "plugin"),
+        ("entity-archived", "entity-archived-by-alice", "skill"),
+        ("entity-hidden", "entity-hidden-by-alice", "agent"),
+    ]
+
+
+def test_list_contribution_facts_carries_owner_and_version_uploads(store_repos):
+    repos, _, _ = store_repos
+    repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
+    _make_entity(repos["entities"], id="entity-live", name="live", visibility_status="approved")
+    _make_entity(repos["entities"], id="entity-pending", name="pending", visibility_status="pending")
+    repos["entities"].append_version_history(
+        "entity-live", version_hash="v2", sha256=None, size=None, submission_id=None, created_by="user-2"
+    )
+    past = datetime.now(UTC) - timedelta(days=1)
+    future = datetime.now(UTC) + timedelta(days=1)
+
+    rows = repos["entities"].list_contribution_facts(past, [])
+
+    assert [(r["id"], r["type"], r["synthetic_name"], r["owner_user_id"], r["owner_username"]) for r in rows] == [
+        ("entity-live", "skill", "live-by-alice", "user-1", "alice")
+    ]
+    assert rows[0]["created_at"] is not None
+    assert [(v["n"], v["created_by"]) for v in rows[0]["version_history"]] == [(1, "user-1"), (2, "user-2")]
+    assert all(v["created_at"] for v in rows[0]["version_history"])
+    assert repos["entities"].list_contribution_facts(future, []) == []
+    assert [r["id"] for r in repos["entities"].list_contribution_facts(future, ["live-by-alice"])] == ["entity-live"]
+
+    published = repos["submissions"].create(
+        submitter_id="user-2",
+        submitter_email=None,
+        type="skill",
+        name="live",
+        version="v3",
+        status="approved",
+        entity_id="entity-live",
+    )
+    repos["submissions"].create(
+        submitter_id="user-2",
+        submitter_email=None,
+        type="skill",
+        name="live",
+        version="v4",
+        status="blocked_llm",
+        entity_id="entity-live",
+    )
+    [live] = repos["entities"].list_contribution_facts(past, [])
+    assert live["published_submission_ids"] == [published]
+    assert live["name"] == "live"
+
+    _make_entity(repos["entities"], id="entity-old", name="old", visibility_status="approved")
+    repos["entities"].archive("entity-old", by_user_id="user-1")
+    assert [r["id"] for r in repos["entities"].list_contribution_facts(future, ["old-by-alice"])] == ["entity-old"]
+
+
 def test_install_plugin_creates_row(store_repos):
     repos, _, _ = store_repos
     repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
@@ -418,6 +479,16 @@ def test_submission_lifecycle_pending_to_approved(store_repos):
 
     row2 = repos["submissions"].get(sub_id)
     assert row2["status"] == "approved"
+
+
+def test_list_submitters_one_row_per_submitter(store_repos):
+    repos, _, _ = store_repos
+    subs = repos["submissions"]
+    subs.create(submitter_id="u1", submitter_email=None, type="skill", name="a", version="1", status="approved")
+    subs.create(submitter_id="u2", submitter_email="ana@example.com", type="skill", name="b", version="1", status="approved")
+    subs.create(submitter_id="u2", submitter_email="zed@example.com", type="agent", name="c", version="1", status="approved")
+    rows = [(r["submitter_id"], r["submitter_email"]) for r in subs.list_submitters()]
+    assert rows == [("u1", None), ("u2", "zed@example.com")]
 
 
 def test_submission_terminal_status_not_overwritten(store_repos):
@@ -1001,6 +1072,40 @@ def test_submission_delete_removes_row(store_repos):
     # Idempotent: deleting a gone row reports False on both backends.
     removed2 = repos["submissions"].delete(sub_id)
     assert removed2 is False
+
+
+def test_submission_recent_reviews_newest_first_with_findings(store_repos):
+    repos, conn, backend = store_repos
+    repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
+    _make_entity(repos["entities"])
+    common = {
+        "submitter_id": "user-1",
+        "submitter_email": "alice@x.com",
+        "type": "skill",
+        "name": "my-skill",
+        "entity_id": "entity-1",
+    }
+
+    older_id = repos["submissions"].create(
+        **common, version="v1", status="blocked_llm", llm_findings={"risk_level": "high"}, bundle_sha256="aaa"
+    )
+    _backdate_created_at(repos, conn, backend, older_id, datetime.now(UTC) - timedelta(hours=2))
+    newer_id = repos["submissions"].create(
+        **common, version="v2", status="approved", llm_findings={"risk_level": "safe"}, bundle_sha256="bbb"
+    )
+    repos["submissions"].create(**common, version="v3", status="pending_llm")
+    current_id = repos["submissions"].create(
+        **common, version="v4", status="pending_llm", llm_findings={"risk_level": "low"}
+    )
+
+    rows = repos["submissions"].recent_reviews("entity-1", exclude_id=current_id, limit=5)
+    assert [(r["id"], r["bundle_sha256"], r["llm_findings"]) for r in rows] == [
+        (newer_id, "bbb", {"risk_level": "safe"}),
+        (older_id, "aaa", {"risk_level": "high"}),
+    ]
+    assert [r["id"] for r in repos["submissions"].recent_reviews("entity-1", exclude_id=current_id, limit=1)] == [
+        newer_id
+    ]
 
 
 def test_submission_list_for_entity_newest_first(store_repos):

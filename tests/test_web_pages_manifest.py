@@ -7,7 +7,7 @@ Deps:   pytest, scripts/list_web_routes.py (loaded by path), shared_app
 Tested: —
 
 Key responsibilities:
-- ``web/gates/pages.json`` lists exactly the GET HTML routes of the web UI: a
+- the ``gate`` records in ``web/pages/*.json`` list exactly the GET HTML routes of the web UI: a
   page added or removed in ``app/web`` without re-running
   ``scripts/list_web_routes.py --write`` fails here with the fix named. A
   parameterized route (one with a ``{param}`` segment) is the one opt-in
@@ -25,15 +25,23 @@ Design constraints:
 from __future__ import annotations
 
 import importlib.util
-import json
 from pathlib import Path
 
 import pytest
 from starlette.concurrency import run_in_threadpool
 
+from app.web import page_registry
+
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "list_web_routes.py"
-FIX = "run: .venv/bin/python scripts/list_web_routes.py --write  (then review and commit web/gates/pages.json)"
+FIX = "run: .venv/bin/python scripts/list_web_routes.py --write  (then review and commit web/pages/)"
+
+
+def _isolated_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    pages_dir, config = tmp_path / "pages", tmp_path / "config.json"
+    monkeypatch.setattr(page_registry, "PAGES_DIR", pages_dir)
+    monkeypatch.setattr(page_registry, "GATE_CONFIG", config)
+    return pages_dir, config
 
 
 def _render_page(name: str):
@@ -59,27 +67,22 @@ def routes_mod():
     return mod
 
 
-def test_manifest_exists(routes_mod) -> None:
-    assert routes_mod.PAGES_JSON.exists(), f"web/gates/pages.json is missing — {FIX}"
-
-
 def test_manifest_matches_router(routes_mod, shared_app) -> None:
-    current = json.loads(routes_mod.PAGES_JSON.read_text(encoding="utf-8"))
+    current = page_registry.gate_document()
     added, removed = routes_mod.drift(
         current,
         routes_mod.html_page_paths(shared_app),
         param_routes=routes_mod.html_param_page_paths(shared_app),
     )
     assert not added and not removed, (
-        f"web/gates/pages.json is out of step with app/web — pages missing from the manifest: {added}; "
+        f"the gate records in web/pages are out of step with app/web — pages missing from the manifest: {added}; "
         f"manifest entries with no route: {removed}. {FIX}"
     )
 
 
 def test_manifest_entries_have_gate_shape(routes_mod) -> None:
-    current = json.loads(routes_mod.PAGES_JSON.read_text(encoding="utf-8"))
+    current = page_registry.gate_document()
     assert current["viewport"] == {"width": 1280, "height": 800}
-    assert isinstance(current["globalMasks"], list)
     seen: set[str] = set()
     for entry in current["pages"]:
         path = entry["path"]
@@ -91,61 +94,23 @@ def test_manifest_entries_have_gate_shape(routes_mod) -> None:
             assert entry.get("seed"), f"{path}: a templated manifest entry needs a 'seed'"
         assert path not in seen, f"duplicate manifest entry for {path}"
         seen.add(path)
-        assert isinstance(entry["maxDiffRatio"], (int, float)) and 0 <= entry["maxDiffRatio"] <= 1, path
-        assert isinstance(entry["masks"], list), path
-        if entry["maxDiffRatio"] > routes_mod.DEFAULT_MAX_DIFF_RATIO or entry["masks"] or "skip" in entry:
-            assert entry.get("reason") or entry.get("skip"), (
-                f"{path}: a raised maxDiffRatio, a mask, or a skip needs a 'reason' (or a 'skip' text)"
-            )
-        if "skipParity" in entry:
-            # `skipParity` IS its prose: it waives only the pixel comparison, so the page stays
-            # in the axe audit and the manifest must say why the CAPTURE cannot be trusted. A
-            # page that cannot render at all carries `skip` instead; carrying both says nothing
-            # about which one the reader should believe.
-            assert isinstance(entry["skipParity"], str) and entry["skipParity"].strip(), path
-            assert "skip" not in entry, (
-                f"{path}: 'skip' and 'skipParity' together — a page that never renders needs only the 'skip'"
-            )
-
-
-def test_merge_keeps_a_parity_only_waiver(routes_mod) -> None:
-    """``skipParity`` survives a regeneration, like every other hand-written field.
-
-    It is preserved today because ``merged_manifest`` copies the whole entry, so this reads as a
-    tautology — which is the point: the one field the writer OWNS (``redirectOnly``) is popped by
-    name, and the next field to need that treatment would be added the same way. A waiver silently
-    dropped by ``--write`` would put the page back in the parity gate as a red check nobody asked
-    for, and the obvious repair is to re-add the waiver rather than to notice the writer ate it.
-    """
-    current = {
-        "viewport": {"width": 1280, "height": 800},
-        "globalMasks": [],
-        "pages": [{"path": "/tall", "maxDiffRatio": 0.001, "masks": [], "skipParity": "too tall"}],
-    }
-    merged = routes_mod.merged_manifest(current, ["/tall"])
-    assert merged["pages"][0]["skipParity"] == "too tall"
-
-
-def test_excluded_prefixes_never_listed(routes_mod, shared_app) -> None:
-    for path in routes_mod.html_page_paths(shared_app):
-        assert not path.startswith(routes_mod.EXCLUDED_PREFIXES), path
+        if "skip" in entry:
+            assert entry["skip"].strip(), f"{path}: a skip needs its reason as the 'skip' text"
 
 
 def test_merge_keeps_tuning_and_drops_dead_pages(routes_mod) -> None:
     current = {
         "viewport": {"width": 1280, "height": 800},
-        "globalMasks": ["#toast-stack"],
         "pages": [
-            {"path": "/a", "maxDiffRatio": 0.02, "masks": [".clock"], "reason": "live clock"},
-            {"path": "/gone", "maxDiffRatio": 0.001, "masks": []},
+            {"path": "/a", "settleMs": 900, "reason": "slow chart"},
+            {"path": "/gone"},
         ],
     }
     merged = routes_mod.merged_manifest(current, ["/a", "/b"])
     by_path = {p["path"]: p for p in merged["pages"]}
     assert set(by_path) == {"/a", "/b"}
-    assert by_path["/a"]["maxDiffRatio"] == 0.02 and by_path["/a"]["masks"] == [".clock"]
-    assert by_path["/b"] == {"path": "/b", "maxDiffRatio": routes_mod.DEFAULT_MAX_DIFF_RATIO, "masks": []}
-    assert merged["globalMasks"] == ["#toast-stack"]
+    assert by_path["/a"]["settleMs"] == 900 and by_path["/a"]["reason"] == "slow chart"
+    assert by_path["/b"] == {"path": "/b"}
 
 
 def test_seeded_param_entry_survives_regeneration(routes_mod) -> None:
@@ -154,8 +119,6 @@ def test_seeded_param_entry_survives_regeneration(routes_mod) -> None:
             {
                 "path": "/admin/data-packages/{package_id}",
                 "seed": "data-package",
-                "maxDiffRatio": 0.001,
-                "masks": [],
             }
         ]
     }
@@ -171,13 +134,13 @@ def test_seeded_param_entry_survives_regeneration(routes_mod) -> None:
 
 
 def test_unseeded_param_entry_is_dropped(routes_mod) -> None:
-    current = {"pages": [{"path": "/admin/data-packages/{package_id}", "maxDiffRatio": 0.001, "masks": []}]}
+    current = {"pages": [{"path": "/admin/data-packages/{package_id}"}]}
     merged = routes_mod.merged_manifest(current, [], param_routes=["/admin/data-packages/{package_id}"])
     assert merged["pages"] == []
 
 
 def test_param_entry_for_a_dead_route_is_dropped(routes_mod) -> None:
-    current = {"pages": [{"path": "/admin/gone/{x}", "seed": "s", "maxDiffRatio": 0.001, "masks": []}]}
+    current = {"pages": [{"path": "/admin/gone/{x}", "seed": "s"}]}
     assert routes_mod.merged_manifest(current, [], param_routes=[])["pages"] == []
 
 
@@ -193,7 +156,7 @@ def test_no_page_renders_html_without_declaring_it(routes_mod, shared_app) -> No
     undeclared = routes_mod.undeclared_html_routes(shared_app)
     assert not undeclared, (
         f"these app/web GET routes render HTML but do not declare it, so they never reach "
-        f"web/gates/pages.json and no gate covers them: {undeclared}. Add "
+        f"web/pages and no gate covers them: {undeclared}. Add "
         f"`response_class=HTMLResponse` to the route decorator, then {FIX}"
     )
 
@@ -241,7 +204,7 @@ def test_write_still_reports_a_page_that_renders_html_without_declaring_it(
     """Regenerating the manifest is exactly when an invisible page has to be named.
 
     ``--write`` is what an author runs after adding a page, and an undeclared HTML route is the
-    one page ``--write`` cannot fix: it never reaches ``pages.json``, so the command would print
+    one page ``--write`` cannot fix: it never reaches ``web/pages``, so the command would print
     a count and exit 0 about a page no gate covers, and the author would hear about it only from
     a later pytest run — or from a reviewer.
     """
@@ -263,16 +226,15 @@ def test_write_still_reports_a_page_that_renders_html_without_declaring_it(
     stub.get("/reports")(reports)
     stub.get("/proper", response_class=HTMLResponse)(proper)
 
-    manifest = tmp_path / "pages.json"
+    pages_dir, config = _isolated_registry(tmp_path, monkeypatch)
     monkeypatch.setattr(app.main, "create_app", lambda: stub)
-    monkeypatch.setattr(routes_mod, "PAGES_JSON", manifest)
 
     code = routes_mod.main(["--write"])
 
     captured = capsys.readouterr()
-    assert manifest.exists(), "--write must still write the manifest it can generate"
-    assert json.loads(manifest.read_text())["pages"] == [
-        {"path": "/proper", "maxDiffRatio": routes_mod.DEFAULT_MAX_DIFF_RATIO, "masks": []}
+    assert config.exists(), "--write must still write the manifest it can generate"
+    assert page_registry.gate_document(pages_dir, config)["pages"] == [
+        {"path": "/proper"}
     ]
     assert "/reports" in captured.err, captured.err + captured.out
     assert code == 1, "an undeclared HTML page is a red result in --write mode too"
@@ -373,7 +335,7 @@ def test_redirect_only_paths_follows_a_renderer_handed_to_the_threadpool(routes_
 
 def test_every_recorded_alias_is_still_an_alias(routes_mod, shared_app) -> None:
     """The real manifest's ``redirectOnly`` entries against the real app."""
-    current = json.loads(routes_mod.PAGES_JSON.read_text(encoding="utf-8"))
+    current = page_registry.gate_document()
     now_renders, newly_alias = routes_mod.redirect_drift(current, routes_mod.redirect_only_paths(shared_app))
     assert not now_renders, (
         f"these paths are recorded as redirect-only but render a page now, while keeping the "
@@ -386,7 +348,7 @@ def test_the_app_really_has_aliases_to_classify(routes_mod, shared_app) -> None:
     """Discrimination: the guard above would pass just as well on a classifier that found none."""
     aliases = routes_mod.redirect_only_paths(shared_app)
     assert len(aliases) > 5, aliases
-    current = json.loads(routes_mod.PAGES_JSON.read_text(encoding="utf-8"))
+    current = page_registry.gate_document()
     unskipped = [e["path"] for e in current["pages"] if e.get("redirectOnly") and not e.get("skip")]
     assert not unskipped, f"a path that only redirects cannot be gated — give it a 'skip': {unskipped}"
 
@@ -400,17 +362,18 @@ def test_a_converted_alias_is_a_red_check_rather_than_a_quiet_skip(routes_mod, m
     """
     import app.main
 
-    manifest = tmp_path / "pages.json"
-    monkeypatch.setattr(routes_mod, "PAGES_JSON", manifest)
+    pages_dir, config = _isolated_registry(tmp_path, monkeypatch)
     monkeypatch.setattr(app.main, "create_app", lambda: _alias_app(dashboard_renders=False))
     assert routes_mod.main(["--write"]) == 0
-    recorded = {p["path"]: p for p in json.loads(manifest.read_text())["pages"]}
+    recorded = {p["path"]: p for p in page_registry.gate_document(pages_dir, config)["pages"]}
     assert recorded["/dashboard"]["redirectOnly"] is True
     assert "redirectOnly" not in recorded["/library"]
 
     # A human adds the skip the alias needs, then someone gives the path a template.
     recorded["/dashboard"]["skip"] = "Never renders a page: 302 alias for /library."
-    manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "pages": list(recorded.values())}))
+    page_registry.write_gate_document(
+        {**page_registry.gate_document(pages_dir, config), "pages": list(recorded.values())}, pages_dir, config
+    )
     monkeypatch.setattr(app.main, "create_app", lambda: _alias_app(dashboard_renders=True))
 
     assert routes_mod.main([]) == 1
@@ -418,6 +381,6 @@ def test_a_converted_alias_is_a_red_check_rather_than_a_quiet_skip(routes_mod, m
 
     # --write clears the flag; the author is told to drop the skip, and the page joins the gates.
     assert routes_mod.main(["--write"]) == 0
-    after = {p["path"]: p for p in json.loads(manifest.read_text())["pages"]}
+    after = {p["path"]: p for p in page_registry.gate_document(pages_dir, config)["pages"]}
     assert "redirectOnly" not in after["/dashboard"]
     assert after["/dashboard"]["skip"], "--write owns the classification, never the human's prose"

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+from src import mcp_source_health
 from src.repositories import mcp_sources_repo, system_secrets_repo, wallet_access_repo, wallet_repo
 from src.repositories.wallet_access_pg import OperationLost, recovery_secret_name
 from src.wallet.access_adapters import (
@@ -197,6 +198,10 @@ def sync_projection(access_id: str) -> None:
             enabled=enabled,
         )
         repo.set_projection_enabled(access_id, enabled, conn=conn)
+    current = repo.active_credential(access_id)
+    payer = current["payer_user_id"] if current else access.get("manager_user_id")
+    mcp_source_health.record_creator(access["mcp_source_id"], "agent", access.get("buying_agent_id"), funded_by=payer)
+    mcp_source_health.reset_for(access["mcp_source_id"])
     if active is None or active["projection_done"]:
         return
     if active["recovery_status"] is not None:

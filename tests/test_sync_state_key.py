@@ -82,9 +82,9 @@ def test_registry_and_table_delivery_agree_on_sync_status(seeded_app):
     assert reg_row["last_sync"] is not None
     assert reg_row["last_sync_status"] == "ok"
 
-    from app.web.router import _table_delivery
+    from app.web.source_state import table_delivery
 
-    delivery = _table_delivery()
+    delivery = table_delivery()
     assert delivery.get(table_id, {}).get("last_sync") is not None
 
 
@@ -173,21 +173,3 @@ def test_backfill_skips_collision_with_existing_row(tmp_path):
 # ---------------------------------------------------------------------------
 # /admin/tables Sync column
 # ---------------------------------------------------------------------------
-
-
-def test_admin_tables_renders_sync_column(seeded_app):
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
-    assert r.status_code == 200
-    html = r.text
-    assert "<th>Sync</th>" in html
-    # The pill-rendering helper and its full status vocabulary (matching
-    # admin_sync.html's `.status-pill`) — proves the column reuses the
-    # /api/admin/registry fields the page already fetches, not a second
-    # request.
-    assert "function renderSyncPill(t)" in html
-    assert "t.last_sync_status" in html
-    assert "tbl-sync-pill--ok" in html
-    assert "tbl-sync-pill--error" in html
-    assert "tbl-sync-pill--pending" in html

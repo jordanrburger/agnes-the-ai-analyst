@@ -1,0 +1,16 @@
+{
+  "path": "/cli/auth/start",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Authorize CLI",
+    "chrome": "app",
+    "admin": false,
+    "private": true
+  },
+  "gate": {
+    "seed": "cli-auth-form"
+  }
+}

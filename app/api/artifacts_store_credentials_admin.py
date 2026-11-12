@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.super_admin import require_super_admin
 from app.instance_config import (
     ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME,
     ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME,
@@ -73,7 +74,7 @@ async def get_store_credentials(user: dict = Depends(require_admin)) -> StoreCre
 
 @router.put("", response_model=StoreCredentialsStatus)
 async def set_store_credentials(
-    body: StoreCredentialsBody, user: dict = Depends(require_admin)
+    body: StoreCredentialsBody, user: dict = Depends(require_super_admin)
 ) -> StoreCredentialsStatus:
     """Store (or rotate) the artifact object store's key pair in the vault, both
     rows in one transaction. Write-only: both values are required, never
@@ -107,7 +108,7 @@ async def set_store_credentials(
 
 
 @router.delete("", status_code=204)
-async def clear_store_credentials(user: dict = Depends(require_admin)) -> None:
+def clear_store_credentials(user: dict = Depends(require_super_admin)) -> None:
     """Drop both vault rows in one transaction. The store falls back to the
     legacy environment source, or to the S3 client's own credential chain."""
     try:

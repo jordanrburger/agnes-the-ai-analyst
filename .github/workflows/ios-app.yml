@@ -1,0 +1,80 @@
+name: iOS app
+
+on:
+  push:
+    branches: [main, "feature/**"]
+    paths:
+      - "clients/ios/**"
+      - "clients/macos/Package.swift"
+      - "clients/macos/Sources/AgnesCore/**"
+      - "clients/shared/**"
+      - "clients/macos/scripts/gen-vocabulary.sh"
+      - ".github/workflows/ios-app.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "clients/ios/**"
+      - "clients/macos/Package.swift"
+      - "clients/macos/Sources/AgnesCore/**"
+      - "clients/shared/**"
+      - "clients/macos/scripts/gen-vocabulary.sh"
+      - ".github/workflows/ios-app.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ios-app-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build and test the iPhone app
+    runs-on: macos-15
+    env:
+      XCODEGEN_VERSION: "2.46.0"
+      XCODEGEN_SHA256: "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806"
+    defaults:
+      run:
+        working-directory: clients/ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install XcodeGen
+        run: |
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          curl -fsSL -o "$archive" "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  $archive" | shasum -a 256 -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP/xcodegen"
+          binary="$(find "$RUNNER_TEMP/xcodegen" -path '*/bin/xcodegen' -type f | head -n 1)"
+          test -x "$binary"
+          echo "$(dirname "$binary")" >> "$GITHUB_PATH"
+
+      - name: Generate the Xcode project
+        run: |
+          xcodegen --version
+          xcodegen generate
+
+      - name: Pick an iPhone simulator
+        run: |
+          udid="$(xcrun simctl list devices available --json \
+            | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | startswith("iPhone"))][0].udid')"
+          test -n "$udid" && test "$udid" != "null"
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+
+      - name: Build for testing
+        run: |
+          xcodebuild build-for-testing \
+            -project AgnesPhone.xcodeproj -scheme AgnesPhone \
+            -destination "id=$SIMULATOR_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Run the unit tests
+        run: |
+          xcodebuild test-without-building \
+            -project AgnesPhone.xcodeproj -scheme AgnesPhone \
+            -destination "id=$SIMULATOR_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO

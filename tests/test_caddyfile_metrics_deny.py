@@ -63,7 +63,7 @@ def test_health_probes_stay_reachable():
 
 def test_app_reverse_proxy_untouched():
     block = _primary_site_block(_text())
-    assert "reverse_proxy app:8000" in block
+    assert "reverse_proxy {$AGNES_API_UPSTREAM:app:8000}" in block
 
 
 def test_metrics_not_reachable_via_alias_mcp_passthrough():

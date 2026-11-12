@@ -1,0 +1,18 @@
+{
+  "path": "/agents",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Agents",
+    "chrome": "app",
+    "admin": false,
+    "guard": "agent_profiles",
+    "redirect": "agents_builder",
+    "full_width": true,
+    "app_screen": true,
+    "sheet": true
+  },
+  "gate": {}
+}

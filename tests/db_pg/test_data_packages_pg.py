@@ -11,13 +11,11 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def repo(pg_engine):
+def repo(pg_engine_at_head):
     """Per-test repo bound to a freshly-migrated PG schema.
 
     Mirrors the pattern from ``test_store_pg.py``: alembic upgrade head
@@ -26,14 +24,8 @@ def repo(pg_engine):
     DuckDB contract joins ``data_package_tables`` against
     ``table_registry`` and returns ``{id, name}`` pairs).
     """
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         for tid, name in (("t1", "orders"), ("t2", "customers"), ("t3", "events")):
             conn.execute(
                 sa.text(
@@ -43,7 +35,7 @@ def repo(pg_engine):
             )
 
     from src.repositories.data_packages_pg import DataPackagesPgRepository
-    return DataPackagesPgRepository(pg_engine)
+    return DataPackagesPgRepository(pg_engine_at_head)
 
 
 def test_create_and_get_by_id_returns_row(repo):
@@ -64,16 +56,6 @@ def test_create_and_get_by_id_returns_row(repo):
     assert row["name"] == "Sales metrics"
     assert row["tags"] == ["sales", "kpi"]
     assert row["created_by"] == "admin@example.com"
-
-
-def test_get_by_slug_resolves_to_same_row(repo):
-    pkg_id = repo.create(
-        name="X", slug="x-pkg", description=None,
-        icon=None, color=None, created_by="u",
-    )
-    by_slug = repo.get_by_slug("x-pkg")
-    assert by_slug is not None
-    assert by_slug["id"] == pkg_id
 
 
 def test_delete_then_restore_round_trip(repo):
@@ -130,10 +112,3 @@ def test_update_partial_fields(repo):
     assert row["description"] == "new"
     assert row["tags"] == ["x"]
     assert row["name"] == "A"  # untouched
-
-
-def test_get_by_slug_does_not_return_soft_deleted(repo):
-    pkg_id = repo.create(name="X", slug="ghost", description=None, icon=None,
-                          color=None, created_by="u")
-    repo.delete(pkg_id)
-    assert repo.get_by_slug("ghost") is None

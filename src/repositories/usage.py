@@ -5,18 +5,24 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from datetime import UTC, date, datetime, timedelta
+from itertools import repeat
 from typing import Any
 
 import duckdb
 
 from services.session_processors.usage_lib import (
     _MARKETPLACE_30D_TRACKER,
+    _MARKETPLACE_ATTRIBUTION_TRACKER,
+    MARKETPLACE_ATTRIBUTION_VERSION,
     WINDOW_30D_REFRESH_SECONDS,
     _aggregate_events,
 )
+from src.marketplace_item_index import BareNameIndex, load_bare_name_index
+from src.query_deadline import arm_query_deadline
 from src.repository_errors import RequiresPostgresBackend
+from src.session_telemetry.folder import folder_counts
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +35,146 @@ _GROUP_BY_COLUMNS = {
     "source": ("source", "source"),
     "ref_id": ("ref_id", "ref_id"),
 }
+
+
+def _activity_params(since: datetime, user_id: str | None = None) -> dict:
+    params: dict = {
+        "since": since,
+        "since_day": (since.astimezone(UTC) if since.tzinfo else since).date(),
+        "today": datetime.now(UTC).date(),
+    }
+    if user_id is not None:
+        params["user_id"] = user_id
+    return params
+
+
+_ACTIVITY_ROLLUP = """
+    per_session AS (
+        SELECT user_id, session, BOOL_OR(counted) AS counted, SUM(tokens) AS tokens, SUM(prompts) AS prompts
+        FROM active
+        GROUP BY user_id, session
+    ),
+    day_counts AS (
+        SELECT user_id, COUNT(*) AS active_days
+        FROM (SELECT DISTINCT user_id, day FROM active WHERE counted) d
+        GROUP BY user_id
+    ),
+    days AS (
+        SELECT
+            user_id,
+            SUM(CASE WHEN counted THEN 1 ELSE 0 END) AS sessions,
+            COALESCE(SUM(tokens), 0) AS tokens,
+            COALESCE(SUM(prompts), 0) AS prompts,
+            SUM(CASE WHEN prompts > 0 THEN 1 ELSE 0 END) AS prompted_sessions
+        FROM per_session
+        GROUP BY user_id
+    ),
+    tools AS (
+        SELECT a.user_id, COALESCE(SUM(o.distinct_tools), 0) AS tools_used
+        FROM active_sessions a
+        JOIN (
+            SELECT user_id, session, MAX(distinct_tools) AS distinct_tools FROM owned GROUP BY user_id, session
+        ) o ON o.user_id = a.user_id AND o.session = a.session
+        GROUP BY a.user_id
+    )
+    SELECT
+        d.user_id,
+        COALESCE(c.active_days, 0) AS active_days,
+        d.sessions,
+        d.prompts,
+        d.prompted_sessions,
+        COALESCE(t.tools_used, 0) AS tools_used,
+        d.tokens
+    FROM days d
+    LEFT JOIN day_counts c ON c.user_id = d.user_id
+    LEFT JOIN tools t ON t.user_id = d.user_id
+    ORDER BY prompts DESC, tokens DESC, active_days DESC, sessions DESC
+"""
+
+_ACTIVITY_BY_DAY = """
+    SELECT day, COUNT(DISTINCT CASE WHEN counted THEN session END), COALESCE(SUM(prompts), 0)
+    FROM active
+    GROUP BY day
+    ORDER BY 1
+"""
+
+
+def _activity_rows(rows: Sequence) -> list[dict]:
+    return [
+        {
+            "user_id": r[0],
+            "active_days": int(r[1] or 0),
+            "sessions": int(r[2] or 0),
+            "prompts": int(r[3] or 0),
+            "prompted_sessions": int(r[4] or 0),
+            "tools_used": int(r[5] or 0),
+            "tokens": int(r[6] or 0),
+        }
+        for r in rows
+    ]
+
+
+def _activity_days(rows: Sequence) -> list[dict]:
+    return [{"day": d.isoformat(), "sessions": int(n), "prompts": int(p)} for d, n, p in rows]
+
+
+_ACTIVE_FROM_TOKEN_GROUPS = """active AS (
+            SELECT
+                user_id,
+                session,
+                day,
+                basis <> 'prompt' AS counted,
+                input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens AS tokens,
+                prompts
+            FROM token_groups
+        )"""
+
+_TOKEN_GROUPS = """
+    SELECT
+        user_id,
+        session,
+        day,
+        model,
+        basis,
+        SUM(turns),
+        SUM(input_tokens),
+        SUM(output_tokens),
+        SUM(cache_read_tokens),
+        SUM(cache_creation_tokens),
+        SUM(long_prompt_input_tokens),
+        SUM(long_prompt_output_tokens),
+        SUM(long_prompt_cache_read_tokens),
+        SUM(long_prompt_cache_creation_tokens),
+        SUM(prompts)
+    FROM token_groups
+    GROUP BY user_id, session, day, model, basis
+    ORDER BY user_id, session, day, basis, model
+"""
+
+
+def _token_group_rows(rows: Sequence) -> list[dict]:
+    return [
+        {
+            "user_id": r[0],
+            "session": r[1],
+            "day": r[2].isoformat() if hasattr(r[2], "isoformat") else str(r[2]),
+            "model": r[3],
+            "basis": r[4],
+            "turns": None if r[5] is None else int(r[5]),
+            "input": int(r[6] or 0),
+            "output": int(r[7] or 0),
+            "cache_read": int(r[8] or 0),
+            "cache_creation": int(r[9] or 0),
+            "long_prompt": {
+                "input": int(r[10] or 0),
+                "output": int(r[11] or 0),
+                "cache_read": int(r[12] or 0),
+                "cache_creation": int(r[13] or 0),
+            },
+            "prompts": int(r[14] or 0),
+        }
+        for r in rows
+    ]
 
 
 class UsageRepository:
@@ -117,67 +263,131 @@ class UsageRepository:
         ).fetchall()
         return {r[0]: int(r[1]) for r in rows}
 
-    def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
-        """Per-user activity aggregate over ``usage_session_summary`` for
-        ``started_at >= since``, grouped by ``user_id`` (legacy rows with no
-        ``user_id`` are excluded — same rule as ``list_sessions_for_user_self``).
-
-        Powers two surfaces on ``/me/activity``: the caller's own "Your
-        activity" strip (``user_id`` narrows to a single row, cheaper than
-        scanning every user) and, behind the ``activity_leaderboard`` switch,
-        the cross-user community leaderboard (``user_id=None`` returns every
-        active user). Sibling of ``summary_top_users`` / ``summary_dau``,
-        which answer a similar "who is active" question over
-        ``usage_events`` instead of session summaries.
-
-        ``tools_used`` sums each session's own ``distinct_tools`` count (tool
-        variety observed *within that one session*) across every session in
-        the window — an approximation of "how many different tools you
-        reached for", not a true period-wide distinct count re-derived from
-        tool-name events: a person who reaches for the same tool across many
-        sessions is counted every time, so this trends with breadth of
-        activity rather than a strict unique-tool tally.
-        """
-        where = ["user_id IS NOT NULL", "started_at >= ?"]
-        params: list = [since]
-        if user_id is not None:
-            where.append("user_id = ?")
-            params.append(user_id)
-        rows = self.conn.execute(
-            f"""
+    _ACTIVE_SESSION_DAYS = """
+        owned AS (
             SELECT
                 user_id,
-                COUNT(DISTINCT CAST(started_at AS DATE)) AS active_days,
-                COUNT(*) AS sessions,
-                COALESCE(SUM(user_messages), 0) AS prompts,
-                SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions,
-                COALESCE(SUM(distinct_tools), 0) AS tools_used
+                session_file AS session,
+                started_at,
+                ended_at,
+                user_messages,
+                distinct_tools,
+                primary_model,
+                COALESCE(input_tokens, 0) AS input_tokens,
+                COALESCE(output_tokens, 0) AS output_tokens,
+                COALESCE(cache_read_tokens, 0) AS cache_read_tokens,
+                COALESCE(cache_creation_tokens, 0) AS cache_creation_tokens
             FROM usage_session_summary
-            WHERE {" AND ".join(where)}
-            GROUP BY user_id
-            ORDER BY active_days DESC, sessions DESC
-            """,
-            params,
-        ).fetchall()
-        return [
-            {
-                "user_id": r[0],
-                "active_days": int(r[1] or 0),
-                "sessions": int(r[2] or 0),
-                "prompts": int(r[3] or 0),
-                "prompted_sessions": int(r[4] or 0),
-                "tools_used": int(r[5] or 0),
-            }
-            for r in rows
-        ]
+            WHERE user_id IS NOT NULL {user_filter}
+        ),
+        summaries AS (
+            SELECT
+                *,
+                CAST(started_at AS DATE) AS start_day,
+                GREATEST(
+                    CAST(started_at AS DATE),
+                    LEAST(CAST(GREATEST(started_at, COALESCE(ended_at, started_at)) AS DATE), CAST($today AS DATE))
+                ) AS end_day,
+                started_at >= $since AS in_window
+            FROM owned
+            WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= $since
+        ),
+        span_days AS (
+            SELECT s.*, d.day, d.day = s.start_day AND s.in_window AS priced
+            FROM summaries s, LATERAL (
+                SELECT CAST(unnest(generate_series(
+                    CAST(GREATEST(s.start_day, CAST($since_day AS DATE)) AS TIMESTAMP),
+                    CAST(s.end_day AS TIMESTAMP),
+                    INTERVAL 1 DAY
+                )) AS DATE) AS day
+            ) d
+        ),
+        token_groups AS (
+            SELECT
+                user_id,
+                session,
+                day,
+                CASE WHEN priced THEN primary_model END AS model,
+                CASE WHEN priced THEN 'session' ELSE 'span' END AS basis,
+                CAST(NULL AS BIGINT) AS turns,
+                CASE WHEN priced THEN input_tokens ELSE 0 END AS input_tokens,
+                CASE WHEN priced THEN output_tokens ELSE 0 END AS output_tokens,
+                CASE WHEN priced THEN cache_read_tokens ELSE 0 END AS cache_read_tokens,
+                CASE WHEN priced THEN cache_creation_tokens ELSE 0 END AS cache_creation_tokens,
+                0 AS long_prompt_input_tokens,
+                0 AS long_prompt_output_tokens,
+                0 AS long_prompt_cache_read_tokens,
+                0 AS long_prompt_cache_creation_tokens,
+                CASE WHEN priced THEN COALESCE(user_messages, 0) ELSE 0 END AS prompts
+            FROM span_days
+        ),
+        {active},
+        active_sessions AS (
+            SELECT DISTINCT user_id, session FROM active WHERE counted
+        )
+    """
+
+    def _active_session_days(
+        self, since: datetime, user_id: str | None = None, *, user_ids: Sequence[str] | None = None
+    ) -> tuple[str, dict]:
+        params = _activity_params(since, user_id)
+        if user_ids is not None:
+            params["user_ids"] = list(user_ids)
+            user_filter = "AND list_contains($user_ids, user_id)"
+        else:
+            user_filter = "" if user_id is None else "AND user_id = $user_id"
+        return self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter, active=_ACTIVE_FROM_TOKEN_GROUPS), params
+
+    def activity_token_groups(self, since: datetime, user_ids: Sequence[str] | None = None) -> list[dict]:
+        if user_ids is not None and not user_ids:
+            return []
+        ctes, params = self._active_session_days(since, user_ids=user_ids)
+        return _token_group_rows(self.conn.execute(f"WITH {ctes} {_TOKEN_GROUPS}", params).fetchall())
+
+    def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
+        """Per-user activity over ``[since, now)``, grouped by ``user_id``
+        (legacy rows with no ``user_id`` are excluded, the same rule as
+        ``list_sessions_for_user_self``).
+
+        DuckDB has no ``usage_turns``, so a session counts on every day from
+        its ``started_at`` to its ``ended_at`` that falls in the window:
+        ``active_days`` and ``sessions`` cover every session active in the
+        window, even one that started before it, and ``tools_used`` sums
+        ``distinct_tools`` over those same sessions. ``prompts``,
+        ``prompted_sessions`` and ``tokens`` stay keyed on session start,
+        because a summary cannot say when inside the session they happened.
+        The Postgres sibling places days and tokens by turn time instead.
+
+        Powers two surfaces on ``/me/activity``: the caller's own "Your
+        activity" strip (``user_id`` narrows to a single row) and, behind the
+        ``activity_leaderboard`` switch, the cross-user community leaderboard
+        (``user_id=None`` returns every active user).
+
+        ``tools_used`` is an approximation of "how many different tools you
+        reached for", not a true period-wide distinct count: a tool used in
+        many sessions is counted every time.
+        """
+        ctes, params = self._active_session_days(since, user_id)
+        return _activity_rows(self.conn.execute(f"WITH {ctes}, {_ACTIVITY_ROLLUP}", params).fetchall())
+
+    def summary_activity_by_day(self, user_id: str | None, since: datetime) -> list[dict]:
+        """Sessions active and prompts on each day of ``[since, now)`` for one
+        user: sessions by the rule of :meth:`summary_active_days_by_user`,
+        prompts on the day their session started. Days with neither are
+        absent."""
+        ctes, params = self._active_session_days(since, user_id)
+        return _activity_days(self.conn.execute(f"WITH {ctes} {_ACTIVITY_BY_DAY}", params).fetchall())
 
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         """Percentile latency per audit action over the window. Uses
         approx_quantile; on failure falls back to pulling raw durations and
         computing percentiles in Python."""
+        from src.audit_events import OWNER_ONLY_ACTIONS
+
+        owner_only = sorted(OWNER_ONLY_ACTIONS)
         try:
             rows = self.conn.execute(
-                """SELECT action,
+                f"""SELECT action,
                           approx_quantile(duration_ms, 0.5)  AS p50,
                           approx_quantile(duration_ms, 0.95) AS p95,
                           approx_quantile(duration_ms, 0.99) AS p99,
@@ -185,9 +395,10 @@ class UsageRepository:
                           COUNT(*) AS n
                    FROM audit_log
                    WHERE timestamp >= ? AND duration_ms IS NOT NULL AND duration_ms > 0
+                     AND action NOT IN ({",".join("?" for _ in owner_only)})
                    GROUP BY action HAVING n >= 5
                    ORDER BY p95 DESC LIMIT ?""",
-                [cutoff, limit],
+                [cutoff, *owner_only, limit],
             ).fetchall()
             return [
                 {
@@ -541,37 +752,43 @@ class UsageRepository:
             params.append(filters["source"])
         return " AND ".join(where), params
 
-    def count_events_export(self, filters: dict) -> int:
-        """Row count for the admin export's audit-log entry."""
+    def export_events(self, filters: dict, *, timeout_ms: int) -> tuple[list[str], Generator[tuple]]:
         where_sql, params = self._export_where(filters)
-        row = self.conn.execute(f"SELECT COUNT(*) FROM usage_events WHERE {where_sql}", params).fetchone()
-        return int(row[0] or 0)
+        deadline = arm_query_deadline(self.conn, timeout_ms / 1000)
+        try:
+            rel = self.conn.execute(
+                f"SELECT * FROM usage_events WHERE {where_sql} ORDER BY occurred_at",
+                params,
+            )
+            cols = [d[0] for d in rel.description]
+            rows = rel.fetchall()
+        except duckdb.InterruptException as exc:
+            raise TimeoutError(f"export exceeded {timeout_ms} ms") from exc
+        finally:
+            if deadline is not None:
+                deadline.cancel()
+        return cols, (row for row in rows)
 
-    def export_events(self, filters: dict) -> tuple[list[str], list[tuple]]:
-        """Full-width usage_events read for the admin export.
-
-        Returns ``(columns, rows)`` ordered by occurred_at. Fully
-        materialised — the export is an occasional admin action and the
-        events table is bounded by retention pruning.
-        """
-        where_sql, params = self._export_where(filters)
-        rel = self.conn.execute(
-            f"SELECT * FROM usage_events WHERE {where_sql} ORDER BY occurred_at",
-            params,
-        )
-        cols = [d[0] for d in rel.description]
-        return cols, rel.fetchall()
-
-    def execute_readonly_select(self, sql: str) -> tuple[list[str], list[tuple]]:
+    def execute_readonly_select(self, sql: str, *, max_rows: int, timeout_ms: int) -> tuple[list[str], list[tuple]]:
         """Execute a caller-validated SELECT (usage.ask) on this backend.
 
         The caller MUST pass the statement through
         ``src.usage_ask.validate_select_only`` first — this method adds no
         validation of its own. Returns ``(columns, rows)``.
         """
-        rel = self.conn.execute(sql)
-        cols = [d[0] for d in rel.description]
-        return cols, rel.fetchall()
+        self.conn.execute("BEGIN TRANSACTION")
+        deadline = arm_query_deadline(self.conn, timeout_ms / 1000)
+        try:
+            rel = self.conn.execute(sql)
+            cols = [d[0] for d in rel.description]
+            rows = rel.fetchmany(max_rows)
+        except duckdb.InterruptException as exc:
+            raise TimeoutError(f"query exceeded {timeout_ms} ms") from exc
+        finally:
+            if deadline is not None:
+                deadline.cancel()
+            self.conn.execute("ROLLBACK")
+        return cols, rows
 
     # ------------------------------------------------------------------
     # /home status frame (DuckDB).  Source: app.api.me.compute_home_stats.
@@ -589,28 +806,33 @@ class UsageRepository:
         sess = self.conn.execute(
             """
             SELECT
-                COUNT(*)                                 AS sessions,
-                COALESCE(SUM(user_messages), 0)          AS prompts,
-                COALESCE(SUM(input_tokens), 0)            AS input_tokens,
-                COALESCE(SUM(output_tokens), 0)           AS output_tokens,
-                COALESCE(SUM(cache_read_tokens), 0)       AS cache_read,
-                COALESCE(SUM(cache_creation_tokens), 0)   AS cache_creation
-            FROM usage_session_summary
-            WHERE (user_id = ? OR username = ?)
-              AND started_at >= ?
+                COUNT(*) FILTER (WHERE counted)                          AS sessions,
+                COALESCE(SUM(user_messages) FILTER (WHERE counted), 0)   AS prompts,
+                COALESCE(SUM(input_tokens) FILTER (WHERE counted), 0)    AS input_tokens,
+                COALESCE(SUM(output_tokens) FILTER (WHERE counted), 0)   AS output_tokens,
+                COALESCE(SUM(cache_read_tokens) FILTER (WHERE counted), 0) AS cache_read,
+                COALESCE(SUM(cache_creation_tokens) FILTER (WHERE counted), 0) AS cache_creation,
+                LIST(session_file ORDER BY session_file)                 AS files,
+                LIST(counted ORDER BY session_file)                      AS counted
+            FROM (
+                SELECT *, started_at >= $since AS counted FROM usage_session_summary
+                WHERE (user_id = $uid OR username = $uname)
+                  AND (started_at >= $since OR ended_at >= $since)
+            )
             """,
-            [user_id, username, since],
-        ).fetchone()
-        proj = self.conn.execute(
+            {"uid": user_id, "uname": username, "since": since},
+        ).fetchone() or (0, 0, 0, 0, 0, 0, None, None)
+        cwds = self.conn.execute(
             """
-            SELECT COUNT(DISTINCT cwd) FROM usage_events
+            SELECT DISTINCT session_file, cwd FROM usage_events
             WHERE (user_id = ? OR username = ?)
               AND cwd IS NOT NULL
               AND occurred_at >= ?
             """,
             [user_id, username, since],
-        ).fetchone()
-        sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess)
+        ).fetchall()
+        sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess[:6])
+        projects, covered = folder_counts(zip(sess[6] or [], repeat(None), sess[7] or []), cwds)
         return {
             "sessions": sessions,
             "prompts": prompts,
@@ -618,7 +840,8 @@ class UsageRepository:
             "output_tokens": output_t,
             "cache_read": cache_read,
             "cache_creation": cache_creation,
-            "projects": int(proj[0] or 0),
+            "projects": projects,
+            "projects_covered": covered,
         }
 
     # ------------------------------------------------------------------
@@ -790,20 +1013,69 @@ class UsageRepository:
         )
 
     def sessions_list(self, filters: dict, *, sort_col: str, direction: str, limit: int, offset: int) -> list[dict]:
+        return self.sessions_page(filters, sort_col=sort_col, direction=direction, limit=limit, offset=offset)[0]
+
+    def sessions_page(
+        self,
+        filters: dict,
+        *,
+        sort_col: str,
+        direction: str,
+        limit: int,
+        offset: int = 0,
+        after: tuple | None = None,
+    ) -> tuple[list[dict], tuple | None]:
         where_sql, params = self._sessions_where(filters)
         col = self._SESSION_SORT_KEYS.get(sort_col, "started_at")
         direction = "ASC" if direction.upper() == "ASC" else "DESC"
+        if after is None:
+            fetched = self._session_rows(
+                where_sql,
+                params,
+                col=col,
+                order=f"{col} {direction} NULLS LAST, session_file",
+                limit=limit + 1,
+                offset=offset,
+            )
+        else:
+            value, last_file = after
+            cmp = "<" if direction == "DESC" else ">"
+            fetched = []
+            if value is not None:
+                fetched = self._session_rows(
+                    f"{where_sql} AND {col} {cmp}= ? AND ({col} {cmp} ? OR session_file > ?)",
+                    [*params, value, value, last_file],
+                    col=col,
+                    order=f"{col} {direction}, session_file",
+                    limit=limit + 1,
+                )
+            if len(fetched) <= limit:
+                tail, tail_params = (" AND session_file > ?", [last_file]) if value is None else ("", [])
+                fetched += self._session_rows(
+                    f"{where_sql} AND {col} IS NULL{tail}",
+                    [*params, *tail_params],
+                    col=col,
+                    order="session_file",
+                    limit=limit + 1 - len(fetched),
+                )
+        page = fetched[:limit]
+        next_key = (page[-1][1], page[-1][0]["session_file"]) if len(fetched) > limit else None
+        return [row for row, _ in page], next_key
+
+    def _session_rows(
+        self, where_sql: str, params: list, *, col: str, order: str, limit: int, offset: int = 0
+    ) -> list[tuple[dict, Any]]:
         rows = self.conn.execute(
-            f"""SELECT {",".join(self._SESSION_COLS)}, ({self._CALLS_SUM}) AS tool_calls_total
+            f"""SELECT {",".join(self._SESSION_COLS)}, ({self._CALLS_SUM}) AS tool_calls_total, {col} AS sort_value
                FROM usage_session_summary WHERE {where_sql}
-               ORDER BY {col} {direction}
+               ORDER BY {order}
                LIMIT ? OFFSET ?""",
-            params + [limit, offset],
+            [*params, limit, offset],
         ).fetchall()
         # `tool_calls_total` rides along as a DERIVED column — which columns
         # add up to "all tool calls" depends on the row's processor version
         # (see `_CALLS_SUM`), and no client should re-derive that.
-        return [dict(zip([*self._SESSION_COLS, "tool_calls_total"], r, strict=False)) for r in rows]
+        return [(dict(zip([*self._SESSION_COLS, "tool_calls_total"], r[:-1], strict=True)), r[-1]) for r in rows]
 
     def sessions_kpis(self, filters: dict) -> dict:
         where_sql, params = self._sessions_where(filters)
@@ -967,6 +1239,9 @@ class UsageRepository:
                 "cache_read_tokens": int(r[4] or 0),
                 "cache_creation_tokens": int(r[5] or 0),
                 "measured_sessions": int(r[6] or 0),
+                "long_prompt": dict.fromkeys(
+                    ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"), 0
+                ),
             }
             for r in rows
         ]
@@ -1056,13 +1331,13 @@ class UsageRepository:
         users = self.conn.execute(
             "SELECT username, COUNT(*) AS n FROM usage_session_summary "
             f"WHERE {anchor_col} >= ? AND username IS NOT NULL "
-            "GROUP BY username ORDER BY n DESC LIMIT 50",
+            "GROUP BY username ORDER BY n DESC",
             [since],
         ).fetchall()
         models = self.conn.execute(
             "SELECT primary_model, COUNT(*) AS n FROM usage_session_summary "
             f"WHERE {anchor_col} >= ? AND primary_model IS NOT NULL "
-            "GROUP BY primary_model ORDER BY n DESC LIMIT 30",
+            "GROUP BY primary_model ORDER BY n DESC",
             [since],
         ).fetchall()
         sources = self.conn.execute(
@@ -1199,88 +1474,12 @@ class UsageRepository:
     # Keyed on ``user_id`` (see list_sessions_for_user_self).
     # ------------------------------------------------------------------
 
-    def tokens_daily_series(self, user_id: str, days: int, since: datetime | None = None) -> list[dict]:
-        """Per-day token sums. ``since`` is the window's opening instant
-        (the Activity center's calendar-day ``period_start``); without it the
-        window is the rolling last ``days`` days, as before."""
-        if since is not None:
-            window, params = "started_at >= ?", [user_id, since]
-        else:
-            window, params = "started_at >= current_timestamp - INTERVAL (?) DAY", [user_id, days]
-        rows = self.conn.execute(
-            f"""
-            SELECT
-                CAST(started_at AS DATE) AS day,
-                COALESCE(SUM(input_tokens), 0)          AS input_tokens,
-                COALESCE(SUM(output_tokens), 0)         AS output_tokens,
-                COALESCE(SUM(cache_read_tokens), 0)     AS cache_read,
-                COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation,
-                COUNT(*) AS sessions
-            FROM usage_session_summary
-            WHERE user_id = ?
-              AND {window}
-            GROUP BY 1
-            ORDER BY 1
-            """,
-            params,
-        ).fetchall()
-        return [
-            {
-                "day": d.isoformat() if hasattr(d, "isoformat") else str(d),
-                "input": int(i or 0),
-                "output": int(o or 0),
-                "cache_read": int(cr or 0),
-                "cache_creation": int(cc or 0),
-                "sessions": int(s or 0),
-                "total": int((i or 0) + (o or 0) + (cr or 0) + (cc or 0)),
-            }
-            for (d, i, o, cr, cc, s) in rows
-        ]
-
-    def tokens_by_model(self, user_id: str) -> list[dict]:
-        rows = self.conn.execute(
-            """
-            SELECT
-                COALESCE(primary_model, '(unknown)') AS model,
-                COALESCE(SUM(input_tokens), 0)          AS input_tokens,
-                COALESCE(SUM(output_tokens), 0)         AS output_tokens,
-                COALESCE(SUM(cache_read_tokens), 0)     AS cache_read,
-                COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation,
-                COUNT(*) AS sessions
-            FROM usage_session_summary
-            WHERE user_id = ?
-            GROUP BY 1
-            ORDER BY (
-                COALESCE(SUM(input_tokens), 0)
-                + COALESCE(SUM(output_tokens), 0)
-                + COALESCE(SUM(cache_read_tokens), 0)
-                + COALESCE(SUM(cache_creation_tokens), 0)
-            ) DESC
-            """,
-            [user_id],
-        ).fetchall()
-        return [
-            {
-                "model": m,
-                "input": int(i or 0),
-                "output": int(o or 0),
-                "cache_read": int(cr or 0),
-                "cache_creation": int(cc or 0),
-                "sessions": int(s or 0),
-                "total": int((i or 0) + (o or 0) + (cr or 0) + (cc or 0)),
-            }
-            for (m, i, o, cr, cc, s) in rows
-        ]
-
     def tokens_top_sessions(self, user_id: str, limit: int = 10, since: datetime | None = None) -> list[dict]:
-        """The caller's heaviest sessions by total tokens. ``since`` narrows
-        to sessions started at or after it — the Activity center's period —
-        and ``None`` keeps the lifetime read older callers rely on."""
         where = ["user_id = ?"]
         params: list = [user_id]
         if since is not None:
-            where.append("started_at >= ?")
-            params.append(since)
+            where.append("(started_at >= ? OR ended_at >= ?)")
+            params.extend([since, since])
         params.append(limit)
         rows = self.conn.execute(
             f"""
@@ -1312,89 +1511,6 @@ class UsageRepository:
             }
             for (sf, sid, st, pm, i, o, cr, cc, tt) in rows
         ]
-
-    def tokens_by_model_for_users(self, since, user_ids: list) -> list[dict]:
-        """Windowed per-model token sums for one or more users, in ONE query.
-
-        Exists because the windowed by-model read used to be a Python fold
-        over each user's FULL session list — fine for one user's own page,
-        ruinous for a leaderboard that repeated it per row (Devin Review on
-        #2375: ~3-4 reads per row, one of them unpaginated, up to 100 rows).
-
-        Keyed on ``user_id`` only, like every pricing read: a legacy row with
-        no id has no user to attribute spend to. Rows are grouped by
-        ``(user_id, primary_model)`` because prices are per model, and a
-        caller that needs one number sums the priced groups rather than
-        pricing a lump total.
-
-        **No ``REAL_SESSION_PREDICATE``, deliberately.** That predicate drops
-        an EMPTY ``<synthetic>`` placeholder (synthetic, no tool calls, no
-        active time) and belongs to the ADOPTION reads — ``adoption_kpis``,
-        ``adoption_top_users``, ``adoption_user_kpis`` and the two series —
-        which count activity. Not one of the four summary reads the per-user
-        pricing path uses applies it (``tokens_totals``, ``tokens_by_model``,
-        ``tokens_daily_series``, ``list_sessions_for_user_self``), so adding
-        it here made the leaderboard's cost column drop a token-bearing
-        placeholder that the drill-down's cost still prices — the two
-        surfaces disagreeing about one user's spend in one window (Devin
-        review on #2520). Whether such a row should be priced at all is a
-        real question; it is the same question for both surfaces and belongs
-        in the change that moves both.
-        """
-        if not user_ids:
-            return []
-        placeholders = ", ".join("?" for _ in user_ids)
-        rows = self.conn.execute(
-            f"""
-            SELECT user_id, primary_model,
-                   COALESCE(SUM(input_tokens), 0),
-                   COALESCE(SUM(output_tokens), 0),
-                   COALESCE(SUM(cache_read_tokens), 0),
-                   COALESCE(SUM(cache_creation_tokens), 0),
-                   COUNT(*)
-              FROM usage_session_summary
-             WHERE started_at >= ?
-               AND user_id IN ({placeholders})
-            GROUP BY user_id, primary_model
-            """,
-            [since, *user_ids],
-        ).fetchall()
-        return [
-            {
-                "user_id": r[0],
-                "model": r[1],
-                "input": int(r[2] or 0),
-                "output": int(r[3] or 0),
-                "cache_read": int(r[4] or 0),
-                "cache_creation": int(r[5] or 0),
-                "sessions": int(r[6] or 0),
-            }
-            for r in rows
-        ]
-
-    def tokens_totals(self, user_id: str) -> dict:
-        row = self.conn.execute(
-            """
-            SELECT
-                COALESCE(SUM(input_tokens), 0),
-                COALESCE(SUM(output_tokens), 0),
-                COALESCE(SUM(cache_read_tokens), 0),
-                COALESCE(SUM(cache_creation_tokens), 0),
-                COUNT(*)
-            FROM usage_session_summary
-            WHERE user_id = ?
-            """,
-            [user_id],
-        ).fetchone()
-        ti, to, tcr, tcc, tses = row or (0, 0, 0, 0, 0)
-        return {
-            "input": int(ti or 0),
-            "output": int(to or 0),
-            "cache_read": int(tcr or 0),
-            "cache_creation": int(tcc or 0),
-            "total": int((ti or 0) + (to or 0) + (tcr or 0) + (tcc or 0)),
-            "sessions": int(tses or 0),
-        }
 
     # ------------------------------------------------------------------
     # adoption dashboard reads (DuckDB).  Mirrored in UsagePgRepository.
@@ -1467,7 +1583,8 @@ class UsageRepository:
                        COUNT(*),
                        COALESCE(SUM(user_messages), 0),
                        COALESCE(SUM({self._TOKEN_SUM}), 0),
-                       COALESCE(SUM({self._CALLS_SUM}), 0)
+                       COALESCE(SUM({self._CALLS_SUM}), 0),
+                       COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0)
                   FROM usage_session_summary
                   WHERE CAST(started_at AS DATE) >= ?
                     AND {self.REAL_SESSION_PREDICATE}
@@ -1482,6 +1599,7 @@ class UsageRepository:
                 "prompts": int(r[4] or 0),
                 "tokens": int(r[5] or 0),
                 "tool_calls": int(r[6] or 0),
+                "unattributed_prompts": int(r[7] or 0),
             }
             for r in rows
         }
@@ -1543,6 +1661,23 @@ class UsageRepository:
         ).fetchall()
         return [{"skill_name": r[0], "invocations": int(r[1]), "distinct_users": int(r[2])} for r in rows]
 
+    def activity_top_skills(self, since: datetime, limit: int = 10, *, min_users: int) -> list[dict]:
+        rows = self.conn.execute(
+            """SELECT skill_name, COUNT(*) AS n,
+                      COUNT(DISTINCT user_id) AS users,
+                      COUNT(DISTINCT CASE WHEN source IN ('curated', 'flea')
+                                          THEN source || ':' || COALESCE(ref_id, '') END),
+                      MIN(CASE WHEN source IN ('curated', 'flea') THEN source END),
+                      MIN(CASE WHEN source IN ('curated', 'flea') THEN COALESCE(ref_id, '') END)
+                 FROM usage_events
+                 WHERE occurred_at >= ? AND skill_name IS NOT NULL
+                 GROUP BY skill_name
+                 HAVING COUNT(DISTINCT user_id) >= ?
+                 ORDER BY n DESC, skill_name LIMIT ?""",
+            [since, min_users, limit],
+        ).fetchall()
+        return [_top_skill_row(r) for r in rows]
+
     # ── per-user variants (one user_id + legacy username) ──────────────
 
     def adoption_user_kpis(self, since: datetime, user_id: str, username: str) -> dict:
@@ -1603,7 +1738,8 @@ class UsageRepository:
                        COUNT(*),
                        COALESCE(SUM(user_messages), 0),
                        COALESCE(SUM({self._TOKEN_SUM}), 0),
-                       COALESCE(SUM({self._CALLS_SUM}), 0)
+                       COALESCE(SUM({self._CALLS_SUM}), 0),
+                       COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0)
                   FROM usage_session_summary
                   WHERE CAST(started_at AS DATE) >= ?
                     AND (user_id = ? OR username = ?)
@@ -1619,6 +1755,7 @@ class UsageRepository:
                 "prompts": int(r[4] or 0),
                 "tokens": int(r[5] or 0),
                 "tool_calls": int(r[6] or 0),
+                "unattributed_prompts": int(r[7] or 0),
             }
             for r in rows
         }
@@ -1694,6 +1831,49 @@ class UsageRepository:
             sql, [[r.get(c) if c != "processor_version" else processor_version for c in cols] for r in rows]
         )
         return len(rows)
+
+    def replace_session_events(self, session_file: str, rows: list[dict], *, processor_version: int) -> int:
+        self.conn.execute("DROP TABLE IF EXISTS _usage_fresh_events")
+        self.conn.execute(
+            "CREATE TEMP TABLE _usage_fresh_events "
+            "(id VARCHAR, source VARCHAR, ref_id VARCHAR, processor_version INTEGER, is_error BOOLEAN)"
+        )
+        try:
+            if rows:
+                self.conn.executemany(
+                    "INSERT INTO _usage_fresh_events VALUES (?, ?, ?, ?, ?)",
+                    [
+                        [r.get("id"), r.get("source"), r.get("ref_id"), processor_version, bool(r.get("is_error"))]
+                        for r in rows
+                    ],
+                )
+            self.conn.execute(
+                """
+                DELETE FROM usage_events
+                WHERE session_file = ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM _usage_fresh_events f
+                      WHERE f.id = usage_events.id
+                        AND f.source IS NOT DISTINCT FROM usage_events.source
+                        AND f.ref_id IS NOT DISTINCT FROM usage_events.ref_id
+                        AND f.processor_version = usage_events.processor_version
+                  )
+                """,
+                [session_file],
+            )
+            self.conn.execute(
+                """
+                UPDATE usage_events SET is_error = f.is_error
+                FROM _usage_fresh_events f
+                WHERE usage_events.id = f.id
+                  AND usage_events.session_file = ?
+                  AND usage_events.is_error IS DISTINCT FROM f.is_error
+                """,
+                [session_file],
+            )
+        finally:
+            self.conn.execute("DROP TABLE IF EXISTS _usage_fresh_events")
+        return self.upsert_events(rows, processor_version=processor_version)
 
     def upsert_summary(self, summary: dict, *, processor_version: int) -> None:
         """Upsert on session_file PK.
@@ -2013,10 +2193,10 @@ class UsageRepository:
             ):
                 deleted = self.conn.execute(f"DELETE FROM {table} RETURNING 1").fetchall()
                 out[key] = len(deleted)
-            self.conn.execute("COMMIT")
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
+        self.conn.execute("COMMIT")
         return out
 
     # ------------------------------------------------------------------
@@ -2043,6 +2223,43 @@ class UsageRepository:
         }
         flea_plugins = {synthetic for synthetic, ent_type in flea_entities.items() if ent_type == "plugin"}
         return curated_plugins, flea_entities, flea_plugins
+
+    def _bare_name_index(self) -> BareNameIndex | None:
+        try:
+            curated = [
+                (r[0], r[1], r[2])
+                for r in self.conn.execute("SELECT marketplace_id, name, raw FROM marketplace_plugins").fetchall()
+            ]
+            flea = [
+                (r[0], r[1], r[2])
+                for r in self.conn.execute(
+                    "SELECT id, synthetic_name, type FROM store_entities WHERE visibility_status='approved'"
+                ).fetchall()
+            ]
+        except Exception:
+            logger.warning("usage rollup: marketplace registry unreadable, bare names stay unattributed", exc_info=True)
+            return None
+        return load_bare_name_index(curated, flea)
+
+    def _attribution_upgrade_due(self) -> bool:
+        row = self.conn.execute(
+            "SELECT items_extracted FROM session_processor_state WHERE processor_name = ? AND session_file = '__rollup__'",
+            [_MARKETPLACE_ATTRIBUTION_TRACKER],
+        ).fetchone()
+        return row is None or row[0] is None or row[0] < MARKETPLACE_ATTRIBUTION_VERSION
+
+    def _mark_attribution_upgraded(self) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO session_processor_state
+                (processor_name, session_file, username, processed_at, items_extracted)
+            VALUES (?, '__rollup__', 'system', ?, ?)
+            ON CONFLICT (processor_name, session_file) DO UPDATE SET
+                processed_at = EXCLUDED.processed_at,
+                items_extracted = EXCLUDED.items_extracted
+            """,
+            [_MARKETPLACE_ATTRIBUTION_TRACKER, datetime.now(UTC), MARKETPLACE_ATTRIBUTION_VERSION],
+        )
 
     def _last_30d_due(self) -> bool:
         row = self.conn.execute(
@@ -2110,24 +2327,35 @@ class UsageRepository:
         self.conn.execute("DROP TABLE _rollup_fresh_keys")
 
     def _rebuild_window(
-        self, period_label: str, cutoff_day, curated_plugins: set, flea_entities: dict, flea_plugins: set
+        self,
+        period_label: str,
+        cutoff_day,
+        curated_plugins: set,
+        flea_entities: dict,
+        flea_plugins: set,
+        bare_index: BareNameIndex | None = None,
     ) -> None:
         events = self.conn.execute(
             """
             SELECT
-                CAST(occurred_at AS DATE) AS day,
+                CAST(NULL AS DATE) AS day,
                 user_id,
-                is_error,
                 skill_name,
                 subagent_type,
                 command_name,
-                event_type
+                event_type,
+                COUNT(*) AS invocations,
+                SUM(CASE WHEN is_error THEN 1 ELSE 0 END) AS errors
             FROM usage_events
             WHERE CAST(occurred_at AS DATE) >= ?
+              AND (skill_name IS NOT NULL OR subagent_type IS NOT NULL OR command_name IS NOT NULL)
+            GROUP BY 1, user_id, skill_name, subagent_type, command_name, event_type
             """,
             [cutoff_day],
         ).fetchall()
-        buckets = _aggregate_events(events, curated_plugins, flea_entities, flea_plugins, group_by_day=False)
+        buckets = _aggregate_events(
+            events, curated_plugins, flea_entities, flea_plugins, group_by_day=False, bare_index=bare_index
+        )
         # DuckDB 1.5.4: a DELETE of the whole period_label followed by a bulk
         # re-INSERT of overlapping keys in the same transaction can hit an
         # internal PRIMARY KEY index assertion (duplicate-key false positive)
@@ -2167,7 +2395,9 @@ class UsageRepository:
                 [period_label],
             )
 
-    def rebuild_rollups(self, *, since_day: date | None = None, force_30d: bool = False) -> None:
+    def rebuild_rollups(
+        self, *, since_day: date | None = None, force_30d: bool = False, upgrade_attribution: bool = False
+    ) -> None:
         """Rebuild marketplace + legacy tool rollups from usage_events.
 
         ``since_day=None`` triggers a FULL rebuild: the effective cutoff
@@ -2180,6 +2410,7 @@ class UsageRepository:
         All updates run in a single transaction so a partial failure never
         leaves the rollup set inconsistent.
         """
+        bare_index = self._bare_name_index()
         try:
             # The PG sibling wraps these same reads in its engine.begin()
             # block; keep them inside the transaction here too so both
@@ -2187,6 +2418,15 @@ class UsageRepository:
             # the same isolation.
             self.conn.execute("BEGIN")
 
+            stamp_attribution = (
+                upgrade_attribution
+                and bare_index is not None
+                and bare_index.complete
+                and self._attribution_upgrade_due()
+            )
+            if stamp_attribution:
+                since_day = None
+                force_30d = True
             if since_day is None:
                 row = self.conn.execute("SELECT MIN(CAST(occurred_at AS DATE)) FROM usage_events").fetchone()
                 since_day = row[0] if row and row[0] else datetime.now(UTC).date()
@@ -2256,18 +2496,21 @@ class UsageRepository:
                 SELECT
                     CAST(occurred_at AS DATE) AS day,
                     user_id,
-                    is_error,
                     skill_name,
                     subagent_type,
                     command_name,
-                    event_type
+                    event_type,
+                    COUNT(*) AS invocations,
+                    SUM(CASE WHEN is_error THEN 1 ELSE 0 END) AS errors
                 FROM usage_events
                 WHERE CAST(occurred_at AS DATE) >= ?
+                  AND (skill_name IS NOT NULL OR subagent_type IS NOT NULL OR command_name IS NOT NULL)
+                GROUP BY 1, user_id, skill_name, subagent_type, command_name, event_type
                 """,
                 [since_day],
             ).fetchall()
             daily_buckets = _aggregate_events(
-                daily_events, curated_plugins, flea_entities, flea_plugins, group_by_day=True
+                daily_events, curated_plugins, flea_entities, flea_plugins, group_by_day=True, bare_index=bare_index
             )
             # Same DELETE-then-bulk-INSERT-of-overlapping-keys hazard as
             # usage_tool_daily above — see that comment. ON CONFLICT DO
@@ -2306,13 +2549,16 @@ class UsageRepository:
 
             # ---- usage_marketplace_item_window period_label='last_7d' (full) ----
             cutoff_7d = (datetime.now(UTC) - timedelta(days=7)).date()
-            self._rebuild_window("last_7d", cutoff_7d, curated_plugins, flea_entities, flea_plugins)
+            self._rebuild_window("last_7d", cutoff_7d, curated_plugins, flea_entities, flea_plugins, bare_index)
 
             # ---- usage_marketplace_item_window period_label='last_30d' (hourly) ----
             if do_30d:
                 cutoff_30d = (datetime.now(UTC) - timedelta(days=30)).date()
-                self._rebuild_window("last_30d", cutoff_30d, curated_plugins, flea_entities, flea_plugins)
+                self._rebuild_window("last_30d", cutoff_30d, curated_plugins, flea_entities, flea_plugins, bare_index)
                 self._mark_last_30d_refreshed()
+
+            if stamp_attribution:
+                self._mark_attribution_upgraded()
 
             self.conn.execute("COMMIT")
         except Exception:
@@ -2321,6 +2567,17 @@ class UsageRepository:
             except Exception:
                 pass
             raise
+
+
+def _top_skill_row(r: Sequence) -> dict:
+    attributed = int(r[3] or 0) == 1
+    return {
+        "skill_name": r[0],
+        "invocations": int(r[1]),
+        "distinct_users": int(r[2]),
+        "source": r[4] if attributed else None,
+        "ref_id": (r[5] or None) if attributed else None,
+    }
 
 
 def _decode_props(raw) -> dict:
@@ -2574,9 +2831,12 @@ def _merge_frequency(raw_rows: list, identity_keys: dict[str, str]) -> list[dict
 
 def _slow_actions_from_raw(raw_rows: list, limit: int) -> list[dict]:
     """Compute p50/p95/p99/max per action from (action, duration_ms) rows."""
+    from src.audit_events import OWNER_ONLY_ACTIONS
+
     action_durations: dict[str, list[float]] = {}
     for action, duration_ms in raw_rows:
-        action_durations.setdefault(action, []).append(float(duration_ms))
+        if action not in OWNER_ONLY_ACTIONS:
+            action_durations.setdefault(action, []).append(float(duration_ms))
     out = []
     for action, vals in action_durations.items():
         if len(vals) < 5:

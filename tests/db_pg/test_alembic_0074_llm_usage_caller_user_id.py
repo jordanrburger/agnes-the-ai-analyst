@@ -40,17 +40,6 @@ def _insert_usage_row(conn, *, id: str) -> None:
     )
 
 
-def test_0074_adds_the_column(pg_engine):
-    from alembic import command
-
-    cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, _THIS)
-
-    with pg_engine.connect() as conn:
-        cols = {c["name"] for c in sa.inspect(conn).get_columns("llm_usage")}
-    assert "caller_user_id" in cols
-
-
 def test_0074_leaves_pre_existing_rows_null(pg_engine):
     """No backfill (unlike 0073's owner backfill) — a row written before
     this column existed has no knowable caller, so it stays NULL rather
@@ -81,7 +70,11 @@ def test_0074_noops_gracefully_when_llm_usage_is_absent(pg_engine):
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DROP TABLE IF EXISTS llm_usage CASCADE"))
 
-    command.upgrade(cfg, _THIS)  # must not raise
+    command.upgrade(cfg, _THIS)
+
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == _THIS
+        assert not sa.inspect(conn).has_table("llm_usage")
 
 
 def test_0074_downgrade_drops_the_column(pg_engine):

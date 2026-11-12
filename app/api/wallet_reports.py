@@ -116,6 +116,7 @@ class ReconciliationCurrent(BaseModel):
     halted_reason: str | None
     checked_through: datetime | None
     scan_failure: ScanFailure | None
+    scan_failure_detail: str | None
     scan_failed_at: datetime | None
 
 
@@ -249,8 +250,9 @@ def wallet_reconciliation(
     read yet, a non-zero difference is expected and is not money gone missing. `checked_through` is the time of the
     last block read; `reconciliation_status` is `delayed` when the last check or that block is older than the stale
     threshold. `scan_failure` is a short code for why the last scan failed (`provider_refused_range`,
-    `provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`) and `scan_failed_at` the
-    first failure of the streak; both are null after a scan succeeds.
+    `provider_capacity_insufficient`, `provider_unavailable`, `provider_rate_limited`, `not_configured`, `other`),
+    `scan_failure_detail` the provider's sanitized answer as plain text, and `scan_failed_at` the first failure of
+    the streak; all three are null after a scan succeeds.
     """
     now = datetime.now(UTC)
     start, end = _period(since, until, now)
@@ -319,6 +321,7 @@ def wallet_reconciliation(
             "halted_reason": snapshot.halted_reason,
             "checked_through": snapshot.cursor_time,
             "scan_failure": snapshot.scan_failure,
+            "scan_failure_detail": snapshot.scan_failure_detail,
             "scan_failed_at": snapshot.scan_failed_at,
         },
         "asset": ASSET,

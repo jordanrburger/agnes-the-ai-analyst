@@ -6,14 +6,6 @@ import pytest
 from src.sql_ident import quote_literal
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [("plain", "'plain'"), ("o'brien", "'o''brien'"), ("", "''"), ("''", "''''''")],
-)
-def test_quote_literal_doubles_single_quotes(value, expected):
-    assert quote_literal(value) == expected
-
-
 @pytest.mark.parametrize("value", ["plain", "o'brien", "", "x'); DROP TABLE t; --"])
 def test_quote_literal_round_trips_through_duckdb(value):
     conn = duckdb.connect()

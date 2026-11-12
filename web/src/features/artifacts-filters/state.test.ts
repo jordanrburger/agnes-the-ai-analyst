@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest'
+import { formatTimestamp } from '../../patterns'
 import { applyFacets } from '../../patterns/facets'
-import type { ArtifactRowData } from '../artifacts-preview/types'
+import type { ArtifactRowData } from './types'
 import { dateText } from './columns'
 import { editedBuckets, rowFacets } from './rowFacets'
+import { findSystem } from './Systems'
+import type { ContentSystemRow } from './ContentSystems'
+import type { DesignSystemRow } from './DesignSystems'
 import {
   clearFilters,
-  currentPageLink,
   isFiltered,
   isSentToMe,
   listQuery,
   nextSearch,
+  ownerIdsToNames,
   placeOf,
   searchHref,
   selectionOf,
@@ -56,6 +60,15 @@ describe('validateSearch', () => {
     expect(nextSearch({ live: true, data: 'Static' } as never)).toEqual({ data: 'Static' })
   })
 
+  it('reads the keyword chips on an artifact page as a topic filter', () => {
+    expect(validateSearch({ keyword: 'pricing' })).toEqual({ topic: 'pricing' })
+    expect(validateSearch({ keyword: ' Revenue   Q3 ' })).toEqual({ topic: 'revenue q3' })
+    expect(validateSearch({ keyword: 'pricing', topic: 'churn' })).toEqual({
+      topic: 'churn,pricing',
+    })
+    expect(nextSearch({ keyword: 'pricing', topic: 'churn' } as never)).toEqual({ topic: 'churn' })
+  })
+
   it('ignores status values that are not a status', () => {
     expect(validateSearch({ status: 'constructor' })).toEqual({})
     expect(validateSearch({ status: '__proto__' })).toEqual({})
@@ -65,12 +78,27 @@ describe('validateSearch', () => {
     expect(validateSearch({ v: 'v123', view: 'mine' })).toEqual({ view: 'mine', v: 'v123' })
   })
 
-  it('treats design systems as a place with only a search', () => {
-    expect(validateSearch({ view: 'design-systems', q: 'memo', owner: 'You', live: '1' })).toEqual({
-      view: 'design-systems',
+  it('treats systems as a place with only a search', () => {
+    expect(validateSearch({ view: 'systems', q: 'memo', owner: 'You', live: '1' })).toEqual({
+      view: 'systems',
       q: 'memo',
     })
-    expect(placeOf({ view: 'design-systems' })).toBe('design-systems')
+    expect(placeOf({ view: 'systems' })).toBe('systems')
+  })
+
+  it('opens old design and content system links on the Systems tab', () => {
+    expect(validateSearch({ view: 'design-systems', sel: 'brand' })).toEqual({
+      view: 'systems',
+      sel: 'design:brand',
+    })
+    expect(validateSearch({ view: 'content-systems', sel: 'data-report' })).toEqual({
+      view: 'systems',
+      sel: 'content:data-report',
+    })
+    expect(validateSearch({ view: 'content-systems', q: 'report' })).toEqual({
+      view: 'systems',
+      q: 'report',
+    })
   })
 
   it('treats tags as a filter of several values, matching all of them unless asked for any', () => {
@@ -113,11 +141,12 @@ describe('sorting and loading', () => {
     expect(sortOf({ sort: 'title' })).toBe('title')
   })
 
-  it('asks the server only for the place and the search, and filters the rest in the browser', () => {
+  it('asks the server for the place, the search and one topic, and filters the rest in the browser', () => {
     expect(listQuery({ view: 'mine', topic: 'pricing', state: 'Draft', q: 'x' })).toEqual({
       view: 'mine',
       include_trashed: false,
       q: 'x',
+      keyword: 'pricing',
       limit: 200,
       offset: 0,
       sort: 'relevance',
@@ -127,6 +156,8 @@ describe('sorting and loading', () => {
       status: 'trashed',
     })
     expect(listQuery({ watching: true }).watching).toBe(true)
+    expect(listQuery({ topic: 'pricing,churn' }).keyword).toBeUndefined()
+    expect(listQuery({ topic: 'pricing,churn', topicmatch: 'all' }).keyword).toBe('pricing')
   })
 })
 
@@ -143,6 +174,13 @@ describe('filters', () => {
     const comma = withSelection({}, { owner: ['Raman, Priya', 'You'] })
     expect(comma.owner).toBe('Raman\\, Priya,You')
     expect(selectionOf(comma)).toEqual({ owner: ['Raman, Priya', 'You'] })
+  })
+
+  it('turns an owner id from an old bookmark into the owner filter people see', () => {
+    const rows = [{ owner_user_id: 'u-7', owner_name: 'Priya Raman' }] as ArtifactRowData[]
+    const name = (row: ArtifactRowData) => row.owner_name ?? ''
+    expect(ownerIdsToNames('u-7', rows, name)).toBe('Priya Raman')
+    expect(ownerIdsToNames('Priya Raman', rows, name)).toBeUndefined()
   })
 
   it('clearing every filter keeps the place and the sort', () => {
@@ -192,25 +230,18 @@ describe('filters', () => {
 })
 
 describe('links', () => {
-  it('links back to the current page and builds shareable addresses', () => {
-    expect(currentPageLink({ view: 'mine', topic: 'pricing', watching: true })).toBe(
-      '/artifacts?view=mine&keyword=pricing&watching=1',
-    )
-    expect(currentPageLink({ topic: 'a,b', tags: 'x', data: 'Live data' })).toBe(
-      '/artifacts?tag=x&live=1',
-    )
-    expect(searchHref({ watching: true })).toBe('/artifacts-filters?watching=true')
-    expect(searchHref({})).toBe('/artifacts-filters')
+  it('builds shareable addresses', () => {
+    expect(searchHref({ watching: true })).toBe('/artifacts?watching=true')
+    expect(searchHref({})).toBe('/artifacts')
   })
 })
 
 describe('dateText', () => {
-  it('uses one relative style everywhere, with the full date on hover', () => {
+  it('uses the shared timestamp format, with the exact time on hover', () => {
     const now = new Date('2026-10-05T12:00:00Z')
-    expect(dateText('2026-10-05T10:00:00Z', now).label).toBe('2 h ago')
-    expect(dateText('2026-10-02T12:00:00Z', now).label).toBe('3 d ago')
-    expect(dateText('2026-09-05T12:00:00Z', now).label).toBe('1 mo ago')
-    expect(dateText('2025-09-05T12:00:00Z', now).label).toBe('1 y ago')
+    expect(dateText('2026-10-05T10:00:00Z', now).label).toBe(
+      formatTimestamp('2026-10-05T10:00:00Z', { now }),
+    )
     expect(dateText('2026-09-05T12:00:00Z', now).title).toMatch(/2026/)
     expect(dateText(null, now).label).toBe('—')
   })
@@ -236,13 +267,31 @@ describe('display layout', () => {
     expect(layoutOf(parseDisplay({ group: 'none', hidden: ['created'] }))).toBe('list')
     expect(isDefaultDisplay({ group: 'none', hidden: ['created'], layout: 'grid' })).toBe(false)
   })
+
+  it('keeps Opens hidden for choices saved before it existed, and shown once ticked', async () => {
+    const { parseDisplay, isDefaultDisplay, shows, storedDisplay } = await import('./Display')
+    const old = parseDisplay({ group: 'none', hidden: ['created'] })
+    expect(shows(old, 'opens')).toBe(false)
+    expect(isDefaultDisplay(old)).toBe(true)
+    const ticked = { ...old, hidden: ['created' as const] }
+    expect(shows(parseDisplay(JSON.parse(JSON.stringify(storedDisplay(ticked)))), 'opens')).toBe(
+      true,
+    )
+  })
 })
 
-describe('content systems tab', () => {
-  it('keeps only a search on the content systems tab, like design systems', async () => {
+describe('systems tab', () => {
+  it('keeps only a search on the systems tab', async () => {
     const { validateSearch, placeOf } = await import('./state')
-    const search = validateSearch({ view: 'content-systems', q: 'report', state: 'Final' })
-    expect(search).toEqual({ view: 'content-systems', q: 'report' })
-    expect(placeOf(search)).toBe('content-systems')
+    const search = validateSearch({ view: 'systems', q: 'report', state: 'Final' })
+    expect(search).toEqual({ view: 'systems', q: 'report' })
+    expect(placeOf(search)).toBe('systems')
+  })
+
+  it('opens the kind that was selected when a design system and a content system share a slug', () => {
+    const design = [{ id: 'ds_1', slug: 'data-report' } as DesignSystemRow]
+    const content = [{ ref: 'agnes/data-report@2', kind: 'starter' } as ContentSystemRow]
+    expect(findSystem('content:data-report', design, content)?.kind).toBe('content')
+    expect(findSystem('design:data-report', design, content)?.kind).toBe('design')
   })
 })

@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import pytest
 
+from tests._slack_vault import slack_vault_fixture  # noqa: F401
 from tests._system_db import migrated_system_db
+from tests.chat_fakes import _wait_until
 
 
 @pytest.fixture(autouse=True)
@@ -42,11 +45,12 @@ def test_send_ephemeral_posts_to_response_url(monkeypatch):
     asyncio.run(snd.send_ephemeral("https://hooks.slack/r/1", "hi", blocks=None))
     assert posted["url"] == "https://hooks.slack/r/1"
     assert posted["json"]["response_type"] == "ephemeral"
+    assert posted["json"]["replace_original"] is False
     assert posted["json"]["text"] == "hi"
     assert "blocks" not in posted["json"]
 
 
-def test_open_im_returns_channel_id(monkeypatch):
+def test_open_im_returns_channel_id(monkeypatch, slack_vault):
     from services.slack_bot import sender as snd
 
     class _FakeResp:
@@ -63,24 +67,24 @@ def test_open_im_returns_channel_id(monkeypatch):
             assert json == {"users": "U123"}
             return _FakeResp()
 
-    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+    slack_vault(SLACK_BOT_TOKEN="xoxb-test")
     monkeypatch.setattr(snd.httpx, "AsyncClient", _FakeClient)
     got = asyncio.run(snd.open_im("U123"))
     assert got == "D777"
 
 
-def test_open_im_returns_none_without_token(monkeypatch):
+def test_open_im_returns_none_without_token(monkeypatch, slack_vault):
     from services.slack_bot import sender as snd
-    monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+    slack_vault()
     assert asyncio.run(snd.open_im("U123")) is None
 
 
-def _sign_ok(monkeypatch):
+def _sign_ok(monkeypatch, slack_vault):
     import services.slack_bot.sigverify as sv
     monkeypatch.setattr(sv, "verify_slack_signature", lambda *a, **k: True)
     import app.api.slack as slack_api
     monkeypatch.setattr(slack_api, "verify_slack_signature", lambda *a, **k: True)
-    monkeypatch.setenv("SLACK_SIGNING_SECRET", "shhh")
+    slack_vault(SLACK_SIGNING_SECRET="shhh")
 
 
 def _make_client(monkeypatch, scheduled):
@@ -100,10 +104,10 @@ def _make_client(monkeypatch, scheduled):
     return TestClient(app)
 
 
-def test_commands_bad_signature_401(monkeypatch):
+def test_commands_bad_signature_401(monkeypatch, slack_vault):
     import app.api.slack as slack_api
     monkeypatch.setattr(slack_api, "verify_slack_signature", lambda *a, **k: False)
-    monkeypatch.setenv("SLACK_SIGNING_SECRET", "shhh")
+    slack_vault(SLACK_SIGNING_SECRET="shhh")
     scheduled: list = []
     client = _make_client(monkeypatch, scheduled)
     r = client.post("/api/slack/commands", data={"command": "/agnes", "text": "hi"})
@@ -111,8 +115,8 @@ def test_commands_bad_signature_401(monkeypatch):
     assert scheduled == []  # forged command never dispatched
 
 
-def test_commands_help_is_synchronous(monkeypatch):
-    _sign_ok(monkeypatch)
+def test_commands_help_is_synchronous(monkeypatch, slack_vault):
+    _sign_ok(monkeypatch, slack_vault)
     scheduled: list = []
     client = _make_client(monkeypatch, scheduled)
     r = client.post(
@@ -125,8 +129,8 @@ def test_commands_help_is_synchronous(monkeypatch):
     assert scheduled == []  # help did no async work
 
 
-def test_commands_schedules_dispatch(monkeypatch):
-    _sign_ok(monkeypatch)
+def test_commands_schedules_dispatch(monkeypatch, slack_vault):
+    _sign_ok(monkeypatch, slack_vault)
     scheduled: list = []
     client = _make_client(monkeypatch, scheduled)
     r = client.post(
@@ -144,7 +148,7 @@ def _agnes_app(monkeypatch, *, bound=True, can_chat=True):
     from types import SimpleNamespace
     from src.db import _ensure_schema, get_system_db
     from app.chat.persistence import ChatRepository
-    from app.chat.types import ChatSession, Surface
+    from app.chat.types import ChatSession
     from datetime import datetime, timezone
     from services.slack_bot.binding import _ensure_table
 
@@ -189,7 +193,7 @@ def _agnes_app(monkeypatch, *, bound=True, can_chat=True):
         list_live=lambda: [], create_session=create_session, attach=attach,
         wait_until_live=wait_until_live,
         send_user_message=send_user_message,
-        _config=SimpleNamespace(concurrency_per_user=3),
+        config=SimpleNamespace(concurrency_per_user=3),
         _created=created, _attached=attached, _sent=sent,
     )
     app = SimpleNamespace(state=SimpleNamespace(
@@ -216,7 +220,7 @@ def test_agnes_happy_path_keys_on_im_channel(monkeypatch):
 
     async def _run():
         await cmds.dispatch_command(app, cmd)
-        import asyncio as _a; await _a.sleep(0.1)
+        await _wait_until(lambda: eph == [("https://r/1", "the answer")])
     __import__("asyncio").run(_run())
 
     mgr = app.state.chat_manager
@@ -333,14 +337,15 @@ def test_agnes_new_no_existing_still_confirms(monkeypatch):
     cmd = {"command": "/agnes-new", "text": "", "user_id": "U1",
            "channel_id": "C1", "response_url": "https://r/6"}
     __import__("asyncio").run(cmds.dispatch_command(app, cmd))
-    assert eph  # always confirms
+    assert [url for url, _ in eph] == ["https://r/6"]
+    assert eph[0][1].startswith("No active Agnes session to archive")
 
 
 def test_agnes_status_reports_count_and_cap(monkeypatch):
     app, cmds = _agnes_app(monkeypatch)
     mgr = app.state.chat_manager
     mgr.active_count_for_user = lambda email: 2
-    mgr._config = __import__("types").SimpleNamespace(concurrency_per_user=3)
+    mgr.config = __import__("types").SimpleNamespace(concurrency_per_user=3)
     eph: list = []
     async def fake_eph(url, text, blocks=None): eph.append((url, text))
     monkeypatch.setattr(cmds, "send_ephemeral", fake_eph)
@@ -455,15 +460,19 @@ def test_help_body_is_nonempty_and_lists_commands():
     assert "/agnes-status" in body
 
 
-def test_dispatch_command_routes_unknown_to_noop():
+def test_dispatch_command_routes_unknown_to_noop(caplog):
     """Unknown command must not raise — log + return."""
     from services.slack_bot import commands as cmds
 
     cmd = {"command": "/nope", "text": "", "user_id": "U1",
            "channel_id": "C1", "response_url": "https://r/x"}
 
-    # Should complete without raising.
-    asyncio.run(cmds.dispatch_command(app=object(), cmd=cmd))
+    with caplog.at_level(logging.INFO, logger=cmds.logger.name):
+        asyncio.run(cmds.dispatch_command(app=object(), cmd=cmd))
+
+    assert [r.getMessage() for r in caplog.records if r.name == cmds.logger.name] == [
+        "unknown slash command: /nope"
+    ]
 
 
 def test_run_logged_swallows_and_posts_ephemeral(monkeypatch):
@@ -489,11 +498,19 @@ def test_run_logged_swallows_and_posts_ephemeral(monkeypatch):
 def test_run_logged_no_response_url_still_swallows(monkeypatch):
     from services.slack_bot import commands as cmds
 
+    sent: list[tuple[str, str]] = []
+
+    async def fake_send(url, text, blocks=None):
+        sent.append((url, text))
+
+    monkeypatch.setattr(cmds, "send_ephemeral", fake_send)
+
     async def _boom():
         raise RuntimeError("kaboom")
 
     # No response_url → nothing posted, but still no raise.
     asyncio.run(cmds._run_logged(_boom(), response_url=None))
+    assert sent == []
 
 
 def test_ephemeral_command_sink_forwards_error(monkeypatch):

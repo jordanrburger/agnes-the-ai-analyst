@@ -11,6 +11,7 @@ because the E2E image is the one the gates run against.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -38,7 +39,7 @@ def _rules(path: Path) -> list[str]:
 @pytest.mark.parametrize("dockerfile", ["Dockerfile", "tests/e2e/Dockerfile.e2e"])
 def test_image_builds_and_copies_the_spa_bundle(dockerfile: str) -> None:
     body = Path(dockerfile).read_text(encoding="utf-8")
-    assert "FROM node:22-alpine AS web" in body, (
+    assert re.search(r"^FROM node:22-alpine(@sha256:[0-9a-f]{64})? AS web$", body, re.MULTILINE), (
         f"{dockerfile} has no `web` stage. The SPA bundle cannot arrive any other way — "
         "app/web/static/spa/ is excluded from every build context."
     )

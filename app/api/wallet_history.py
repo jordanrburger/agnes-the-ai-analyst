@@ -10,9 +10,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from app.api.wallet_caller import CallerNotResolved, _mcp_bridge_session_id, resolve
-from app.api.wallet_refs import AgentRef, agent_ref
+from app.api.wallet_refs import AgentRef, PersonRef, agent_ref, person_ref
 from app.auth.access import require_wallet_spending_enabled
-from app.auth.dependencies import _is_person_token_payload, get_current_user, is_local_dev_mode
+from app.auth.dependencies import is_person_token_payload, get_current_user, is_local_dev_mode
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
@@ -33,7 +33,7 @@ UNTRUSTED_FIELDS = ["merchant.display_name", "merchant.origin", "purpose", "reso
 
 @dataclass(frozen=True)
 class HistoryScope:
-    funding_user_id: str
+    user_id: str
     agent_id: str | None
 
     @property
@@ -61,6 +61,8 @@ class HistoryPurchase(BaseModel):
     resolved_at: datetime | None
     agent: AgentRef
     mandate_id: str
+    payer: PersonRef
+    spent_by: PersonRef
     merchant: HistoryMerchant | None
     resource_url: str
     purpose: str | None
@@ -113,7 +115,7 @@ def resolve_history_scope(request: Request, user: Any) -> HistoryScope:
             caller = resolve(request, user)
         except CallerNotResolved:
             raise _refuse("wallet_history_not_available", "This agent run has no funding user.") from None
-        return HistoryScope(funding_user_id=str(caller.funding_user_id), agent_id=caller.agent_id)
+        return HistoryScope(user_id=str(caller.spender_user_id), agent_id=caller.agent_id)
     if not isinstance(user, dict) or not user.get("id"):
         raise _refuse("wallet_history_not_available", "This credential cannot read purchase history.")
     state = getattr(request, "state", None)
@@ -129,17 +131,17 @@ def resolve_history_scope(request: Request, user: Any) -> HistoryScope:
                 caller = resolve(request, user)
             except CallerNotResolved:
                 raise _refuse("wallet_history_not_available", "This agent run has no funding user.") from None
-            return HistoryScope(funding_user_id=str(caller.funding_user_id), agent_id=caller.agent_id)
-        return HistoryScope(funding_user_id=str(user["id"]), agent_id=None)
+            return HistoryScope(user_id=str(caller.spender_user_id), agent_id=caller.agent_id)
+        return HistoryScope(user_id=str(user["id"]), agent_id=None)
     if not payload and is_local_dev_mode():
-        return HistoryScope(funding_user_id=str(user["id"]), agent_id=None)
-    if not _is_person_token_payload(payload):
+        return HistoryScope(user_id=str(user["id"]), agent_id=None)
+    if not is_person_token_payload(payload):
         raise _refuse(
             "wallet_history_not_available",
             "Purchase history is available to a signed-in person or their own personal access token, "
             "not to a connector or sandbox credential that is not bound to a conversation.",
         )
-    return HistoryScope(funding_user_id=str(user["id"]), agent_id=None)
+    return HistoryScope(user_id=str(user["id"]), agent_id=None)
 
 
 def _utc(value: datetime | None) -> datetime | None:
@@ -193,6 +195,18 @@ def _item(row: dict[str, Any]) -> dict[str, Any]:
         "resolved_at": row["resolved_at"],
         "agent": agent_ref(row["agent_id"], name=row["agent_name"], exists=row["agent_exists"]),
         "mandate_id": row["mandate_id"],
+        "payer": person_ref(
+            row["funding_user_id"],
+            name=row["funding_user_name"],
+            email=row["funding_user_email"],
+            exists=row["funding_user_exists"],
+        ),
+        "spent_by": person_ref(
+            row["spent_by_user_id"],
+            name=row["spent_by_name"],
+            email=row["spent_by_email"],
+            exists=row["spent_by_exists"],
+        ),
         "merchant": merchant,
         "resource_url": safe_resource_url(row["url"]),
         "purpose": row["purpose"],
@@ -238,7 +252,7 @@ def list_my_purchases(
     states = tuple(sorted(set(status)))
     applied = {
         "scope": scope.view["kind"],
-        "funding_user_id": scope.funding_user_id,
+        "user_id": scope.user_id,
         "agent_id": effective_agent,
         "status": list(states),
         "since": since,
@@ -252,7 +266,7 @@ def list_my_purchases(
         except InvalidCursor:
             raise HTTPException(status_code=422, detail={"code": "invalid_cursor"}) from None
     purchase_filter = PurchaseFilter(
-        user_id=scope.funding_user_id, agent_id=effective_agent, states=states, since=since, until=until
+        party_user_id=scope.user_id, agent_id=effective_agent, states=states, since=since, until=until
     )
     try:
         history = wallet_finance_repo().purchase_history(purchase_filter, after=after, limit=limit)

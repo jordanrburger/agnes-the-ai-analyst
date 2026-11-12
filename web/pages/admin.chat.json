@@ -1,0 +1,13 @@
+{
+  "path": "/admin/chat",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Chat runners",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
+}

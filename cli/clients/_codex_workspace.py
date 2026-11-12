@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import stat
+import sys
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -21,6 +25,7 @@ WRITABLE_ROOTS = ["~/.config/agnes", "~/.agnes"]
 SANDBOX_TABLE = "sandbox_workspace_write"
 PROXY_TABLE = "features.network_proxy"
 _SKILL_LINK_PREFIX = "../../.claude/skills/"
+SKILL_COPY_MARKER = ".agnes-skill-copy"
 
 
 def _split_lines(text: str) -> tuple[list[str], list[str]]:
@@ -190,21 +195,102 @@ def restore_claude_md(workspace: Path) -> list[str]:
     return changed
 
 
+def _create_junction(target: str, link: str) -> None:
+    import _winapi
+
+    _winapi.CreateJunction(target, link)
+
+
+def _is_junction(path: Path) -> bool:
+    probe = getattr(os.path, "isjunction", None)
+    if probe is not None:
+        return bool(probe(path))
+    if sys.platform != "win32" or os.path.islink(path):
+        return False
+    try:
+        attributes = os.lstat(path).st_file_attributes
+    except (OSError, AttributeError):
+        return False
+    return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _junction_target(path: Path) -> str:
+    return os.readlink(path)
+
+
+def _is_skill_copy(path: Path) -> bool:
+    if path.is_symlink() or _is_junction(path):
+        return False
+    return path.is_dir() and (path / SKILL_COPY_MARKER).is_file()
+
+
+def _junction_points_at_skill(workspace: Path, entry: Path) -> bool:
+    target = _junction_target(entry).removeprefix("\\\\?\\")
+    expected = workspace / ".claude" / "skills" / entry.name
+    return os.path.normcase(os.path.normpath(target)) == os.path.normcase(os.path.normpath(expected))
+
+
+def _is_owned_skill_entry(workspace: Path, entry: Path) -> bool:
+    if entry.is_symlink():
+        return os.readlink(entry).startswith(_SKILL_LINK_PREFIX)
+    if _is_junction(entry):
+        return _junction_points_at_skill(workspace, entry)
+    return _is_skill_copy(entry)
+
+
+def _remove_skill_entry(entry: Path) -> None:
+    if entry.is_symlink():
+        entry.unlink()
+    elif _is_junction(entry):
+        os.rmdir(entry)
+    elif _is_skill_copy(entry):
+        shutil.rmtree(entry)
+
+
+def _create_skill_entry(skill: Path, link: Path) -> None:
+    if sys.platform != "win32":
+        os.symlink(_SKILL_LINK_PREFIX + skill.name, link)
+        return
+    try:
+        _create_junction(str(skill), str(link))
+        return
+    except OSError:
+        pass
+    shutil.copytree(skill, link)
+    (link / SKILL_COPY_MARKER).write_text("copied by agnes from .claude/skills\n", encoding="utf-8")
+
+
+def _links_to_skill(workspace: Path, skill: Path, link: Path) -> bool:
+    if link.is_symlink():
+        return os.readlink(link) == _SKILL_LINK_PREFIX + skill.name
+    return _is_junction(link) and _junction_points_at_skill(workspace, link)
+
+
 def link_skills(workspace: Path) -> list[str]:
     target_dir = workspace / ".agents" / "skills"
     target_dir.mkdir(parents=True, exist_ok=True)
-    for entry in target_dir.iterdir():
-        if entry.is_symlink() and not entry.exists():
-            entry.unlink()
     source = workspace / ".claude" / "skills"
+    for entry in target_dir.iterdir():
+        dangling_link = entry.is_symlink() and not entry.exists()
+        dangling_junction = (
+            _is_junction(entry) and not entry.exists() and _junction_points_at_skill(workspace, entry)
+        )
+        dangling = dangling_link or dangling_junction
+        retired = _is_skill_copy(entry) and not (source / entry.name).is_dir()
+        if dangling or retired:
+            _remove_skill_entry(entry)
     names: list[str] = []
     if source.is_dir():
         for skill in sorted(p for p in source.iterdir() if p.is_dir()):
             link = target_dir / skill.name
-            if link.is_symlink() or not link.exists():
-                if link.is_symlink():
-                    link.unlink()
-                os.symlink(_SKILL_LINK_PREFIX + skill.name, link)
+            if _links_to_skill(workspace, skill, link):
+                names.append(skill.name)
+                continue
+            ours = link.is_symlink() or _is_skill_copy(link)
+            if ours or not link.exists():
+                if ours:
+                    _remove_skill_entry(link)
+                _create_skill_entry(skill, link)
                 names.append(skill.name)
     return names
 
@@ -214,8 +300,8 @@ def unlink_skills(workspace: Path) -> list[str]:
     removed: list[str] = []
     if target_dir.is_dir():
         for entry in target_dir.iterdir():
-            if entry.is_symlink() and os.readlink(entry).startswith(_SKILL_LINK_PREFIX):
-                entry.unlink()
+            if _is_owned_skill_entry(workspace, entry):
+                _remove_skill_entry(entry)
                 removed.append(entry.name)
     for directory in (target_dir, workspace / ".agents"):
         try:
@@ -231,32 +317,38 @@ def host_of(server_url: str) -> str:
     return f"{host}:{parts.port}" if host and parts.port else host
 
 
-def cli_access_body(host: str) -> tuple[str, str, str]:
-    roots = ", ".join(json.dumps(r) for r in WRITABLE_ROOTS)
-    sandbox = f"writable_roots = [{roots}]\nnetwork_access = true\n"
-    proxy = "enabled = true\ndomains = { " + json.dumps(host) + ' = "allow" }\n'
-    return sandbox, proxy, host
+def _network_on_this_platform() -> bool:
+    return sys.platform != "win32"
 
 
 def write_cli_access(config_path: Path, host: str) -> None:
     if not host:
         raise ValueError("cannot grant CLI access without a server host")
-    _toml.set_value(config_path, PROXY_TABLE, "enabled", True)
-    _toml.merge_inline_map(config_path, PROXY_TABLE, "domains", {host: "allow"})
+    network = _network_on_this_platform()
+    if network:
+        _toml.set_value(config_path, PROXY_TABLE, "enabled", True)
+        _toml.merge_inline_map(config_path, PROXY_TABLE, "domains", {host: "allow"})
     _toml.append_list_values(config_path, SANDBOX_TABLE, "writable_roots", WRITABLE_ROOTS)
-    _toml.set_value(config_path, SANDBOX_TABLE, "network_access", True)
+    if network:
+        _toml.set_value(config_path, SANDBOX_TABLE, "network_access", True)
+
+
+def _added(before: dict, after: dict, key: str, value: object) -> bool:
+    return before.get(key) != value and after.get(key) == value
 
 
 def grant_cli_access(config_path: Path, host: str) -> dict:
     sandbox = _toml.table(config_path, SANDBOX_TABLE) or {}
     proxy = _toml.table(config_path, PROXY_TABLE) or {}
     write_cli_access(config_path, host)
+    sandbox_now = _toml.table(config_path, SANDBOX_TABLE) or {}
+    proxy_now = _toml.table(config_path, PROXY_TABLE) or {}
     return {
         "host": host,
         "roots": [r for r in WRITABLE_ROOTS if r not in (sandbox.get("writable_roots") or [])],
-        "network_access": sandbox.get("network_access") is not True,
-        "proxy_enabled": proxy.get("enabled") is not True,
-        "domain": (proxy.get("domains") or {}).get(host) != "allow",
+        "network_access": _added(sandbox, sandbox_now, "network_access", True),
+        "proxy_enabled": _added(proxy, proxy_now, "enabled", True),
+        "domain": _added(proxy.get("domains") or {}, proxy_now.get("domains") or {}, host, "allow"),
     }
 
 
@@ -275,6 +367,27 @@ def revoke_cli_access(config_path: Path, grant: dict) -> None:
         _toml.remove_key(config_path, SANDBOX_TABLE, "network_access")
 
 
+def _reusable(previous: dict, host: str) -> bool:
+    stale_network = not _network_on_this_platform() and any(
+        previous.get(k) for k in ("network_access", "proxy_enabled", "domain")
+    )
+    return previous.get("host") == host and not stale_network
+
+
+def _regrant(
+    config_path: Path, host: str, previous: dict | None, store: Callable[[dict | None], None]
+) -> ArtifactState:
+    if previous is not None:
+        if _reusable(previous, host):
+            state = cli_access_state(config_path, host)
+            if state.state != "missing":
+                return state
+        revoke_cli_access(config_path, previous)
+        store(None)
+    store(grant_cli_access(config_path, host))
+    return cli_access_state(config_path, host)
+
+
 def cli_access_state(config_path: Path, host: str) -> ArtifactState:
     try:
         sandbox = _toml.table(config_path, SANDBOX_TABLE) or {}
@@ -282,6 +395,29 @@ def cli_access_state(config_path: Path, host: str) -> ArtifactState:
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "cli_access", "unknown", f"cannot parse {config_path}: {exc}")
     roots_ok = all(r in (sandbox.get("writable_roots") or []) for r in WRITABLE_ROOTS)
+    if roots_ok and host and not _network_on_this_platform():
+        if proxy.get("enabled") is True:
+            return ArtifactState(
+                "codex",
+                "cli_access",
+                "drifted",
+                f"[{PROXY_TABLE}] is enabled in {config_path}: on Windows Codex can refuse every sandboxed command",
+                f"remove `enabled` from [{PROXY_TABLE}] in {config_path}",
+            )
+        if sandbox.get("network_access") is True:
+            return ArtifactState(
+                "codex",
+                "cli_access",
+                "ok",
+                f"network_access is on in {config_path}, set outside Agnes: Codex commands have open network",
+            )
+        return ArtifactState(
+            "codex",
+            "cli_access",
+            "degraded",
+            f"writable roots only in {config_path}: on Windows an `agnes` call from inside Codex needs your approval",
+            "approve the `agnes` call when Codex asks",
+        )
     proxy_ok = proxy.get("enabled") is True and (proxy.get("domains") or {}).get(host) == "allow"
     if roots_ok and proxy_ok and sandbox.get("network_access") is True:
         return ArtifactState("codex", "cli_access", "ok", f"{host} allowed in {config_path}")
@@ -328,18 +464,10 @@ def converge_cli_access(workspace: Path, server_url: str) -> ArtifactState:
     host = host_of(server_url)
     if not host:
         return ArtifactState("codex", "cli_access", "unknown", f"no host in server URL {server_url!r}")
-    previous = _workspace_grant(workspace)
     try:
-        if previous is not None and previous.get("host") == host and cli_access_state(config_path, host).state == "ok":
-            return ArtifactState("codex", "cli_access", "ok", f"{host} allowed in {config_path}")
-        if previous is not None:
-            revoke_cli_access(config_path, previous)
-            _store_workspace_grant(workspace, None)
-        grant = grant_cli_access(config_path, host)
+        return _regrant(config_path, host, _workspace_grant(workspace), lambda g: _store_workspace_grant(workspace, g))
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "cli_access", "unknown", f"cannot parse {config_path}: {exc} — left untouched")
-    _store_workspace_grant(workspace, grant)
-    return ArtifactState("codex", "cli_access", "ok", f"{host} allowed in {config_path}")
 
 
 MARKER_RECORD = "agnes-root-marker.json"
@@ -636,20 +764,10 @@ def global_cli_access(user_config: Path) -> ArtifactState:
     host = host_of(get_server_url())
     if not host:
         return ArtifactState("codex", "cli_access", "unknown", "no host in the configured server URL")
-    previous = _stored_grant()
     try:
-        if previous is not None and previous.get("host") == host:
-            state = cli_access_state(user_config, host)
-            if state.state == "ok":
-                return state
-        if previous is not None:
-            revoke_cli_access(user_config, previous)
-            save_config({GRANT_KEY: None})
-        grant = grant_cli_access(user_config, host)
+        return _regrant(user_config, host, _stored_grant(), lambda g: save_config({GRANT_KEY: g}))
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "cli_access", "unknown", f"cannot parse {user_config}: {exc} — left untouched")
-    save_config({GRANT_KEY: grant})
-    return ArtifactState("codex", "cli_access", "ok", f"{host} allowed in {user_config}")
 
 
 def remove_global_cli_access(user_config: Path) -> ArtifactState | None:

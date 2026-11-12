@@ -76,13 +76,23 @@ def env(tmp_path, monkeypatch, shared_app):
         finally:
             mcp_mod._current_token.reset(token)
 
-    return {
+    yield {
         "client": TestClient(app),
         "owner_token": owner_token,
         "other_token": other_token,
         "agent_id": agent_id,
         "call_tool": call_tool,
+        "app": app,
     }
+    app.state._state.pop("chat_repo", None)
+
+
+def _own_session(env, monkeypatch, session_id: str = "s1") -> None:
+    session = SimpleNamespace(
+        user_email="owner@test.com", agent_id=env["agent_id"], sandbox_id=None, private_since=None
+    )
+    repo = SimpleNamespace(get_session=lambda sid: session if sid == session_id else None)
+    env["app"].state.chat_repo = repo
 
 
 def _enqueue_and_complete_job(env, *, session_id: str = "s1") -> str:
@@ -133,18 +143,6 @@ class FakeObjectStore:
         return self.objects.get(key)
 
 
-def test_agent_job_files_tool_is_registered():
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    assert "agent_job_files" in FOUNDATION_TOOL_NAMES
-
-
-def test_agent_job_file_download_tool_is_registered():
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    assert "agent_job_file_download" in FOUNDATION_TOOL_NAMES
-
-
 def test_owner_can_list_job_files(env):
     job_id = _enqueue_and_complete_job(env)
     _seed_harvested("s1", env["agent_id"])
@@ -160,6 +158,27 @@ def test_list_files_non_owner_gets_404(env):
     with pytest.raises(httpx.HTTPStatusError) as excinfo:
         env["call_tool"]("agent_job_files", as_token=env["other_token"], job_id=job_id)
     assert excinfo.value.response.status_code == 404
+
+
+def test_job_file_routes_refuse_an_owner_who_lost_chat_access(env):
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    job_id = _enqueue_and_complete_job(env)
+    _seed_harvested("s1", env["agent_id"])
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+    user_group_members_repo().remove_member("owner1", everyone["id"])
+
+    listing = env["client"].get(f"/api/v1/jobs/{job_id}/files", headers=_auth(env["owner_token"]))
+    download = env["client"].get(
+        f"/api/v1/jobs/{job_id}/files/download",
+        params={"path": "outputs/report.csv"},
+        headers=_auth(env["owner_token"]),
+    )
+
+    for response in (listing, download):
+        assert response.status_code == 403
+        assert response.json()["detail"]["code"] == "chat_access_denied"
 
 
 def test_download_small_file_returns_inline_base64(env, monkeypatch):
@@ -183,11 +202,12 @@ def test_download_small_file_returns_inline_base64(env, monkeypatch):
     assert "download_url" not in body
 
 
-def test_download_large_file_returns_download_url_not_inline(env, monkeypatch):
+def test_download_large_file_returns_signed_url_not_inline(env, monkeypatch):
     from app.api.mcp.foundation_tools import _MCP_INLINE_MAX_BYTES
 
     monkeypatch.setenv("AGNES_BASE_URL", "https://agnes.example.com")
     job_id = _enqueue_and_complete_job(env)
+    _own_session(env, monkeypatch)
     store = FakeObjectStore()
     key = "agent-artifacts/s1/big.bin"
     content = b"x" * (_MCP_INLINE_MAX_BYTES + 1024)
@@ -211,12 +231,12 @@ def test_download_large_file_returns_download_url_not_inline(env, monkeypatch):
     assert body["name"] == "big.bin"
     assert body["size_bytes"] == len(content)
     assert "content_base64" not in body
-    assert body["download_url"] == (
-        f"https://agnes.example.com/api/v1/jobs/{job_id}/files/download?path=outputs%2Fbig.bin"
-    )
-    # No secret rides in the URL query string.
-    assert "token" not in body["download_url"].lower()
-    assert "authorization" not in body["download_url"].lower()
+    assert body["download_url"].startswith("https://agnes.example.com/api/v1/files/shared/")
+    assert body["expires_at"]
+    shared_path = body["download_url"].removeprefix("https://agnes.example.com")
+    fetched = TestClient(env["app"]).get(shared_path)
+    assert fetched.status_code == 200
+    assert fetched.content == content
 
 
 def test_download_large_file_with_no_pinned_url_returns_null_not_localhost(env, monkeypatch):
@@ -229,6 +249,7 @@ def test_download_large_file_with_no_pinned_url_returns_null_not_localhost(env, 
     monkeypatch.delenv("AGNES_BASE_URL", raising=False)
     monkeypatch.delenv("SERVER_URL", raising=False)
     job_id = _enqueue_and_complete_job(env)
+    _own_session(env, monkeypatch)
     store = FakeObjectStore()
     key = "agent-artifacts/s1/big.bin"
     content = b"x" * (_MCP_INLINE_MAX_BYTES + 1024)

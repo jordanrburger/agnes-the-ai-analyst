@@ -2,19 +2,18 @@ from __future__ import annotations
 
 import http.server
 import json
+import os
 import subprocess
 import threading
 import time
+from types import SimpleNamespace
 
-import httpx
 import pytest
 
 from tests.remote.codex._cli_install import CliInstall, CliUnavailable, install_cli
-from tests.remote.codex._driver import CodexDriver, parse_exec
+from tests.remote.codex._driver import CodexDriver, _AppServer, parse_exec
 from tests.remote.codex._env import isolated_env, read_invocations, write_logging_launcher
-from tests.remote.codex._fake_model import FakeModel, mcp_call, shell_call
 from tests.remote.codex.conftest import find_codex
-from tests.remote.codex.record_manual import main as record_manual
 
 
 def test_env_scrubs_claude_and_anthropic_and_isolates_home(tmp_path, monkeypatch):
@@ -41,21 +40,6 @@ def test_logging_launcher_records_each_call_and_passes_through(tmp_path):
     rows = read_invocations(log)
     assert rows[0]["args"] == ["push", "--quiet", "a b"]
     assert rows[0]["ts"] > 0 and "parent" in rows[0]
-
-
-def test_fake_model_serves_steps_in_order_then_finishes(tmp_path):
-    model = FakeModel(tmp_path, [shell_call("echo 1"), mcp_call("agnes", "disk_info", {})])
-    try:
-        url = f"http://127.0.0.1:{model.port}/v1/responses"
-        first = httpx.post(url, json={"input": []}).text
-        assert "exec_command" in first
-        second = httpx.post(url, json={"input": [{"type": "custom_tool_call_output", "output": "x"}]}).text
-        assert "mcp__agnes__disk_info" in second
-        done = httpx.post(url, json={"input": [{"type": "a_output"}, {"type": "b_output", "output": "y"}]}).text
-        assert "E2E-DONE" in done
-        assert model.tool_outputs() == [json.dumps(None), json.dumps("y")]
-    finally:
-        model.stop()
 
 
 def test_driver_kills_the_process_group_on_timeout(tmp_path):
@@ -134,36 +118,6 @@ def test_find_codex_explains_a_missing_or_old_binary(tmp_path):
     assert path == new and version == "0.159.2"
 
 
-def test_record_manual_appends_a_manual_row_and_keeps_existing_rows(tmp_path, monkeypatch, capsys):
-    results = tmp_path / "out" / "results.json"
-    existing = {"id": "tests/remote/codex/test_00_smoke.py::test_x", "state": "passed", "client": "codex-cli"}
-    results.parent.mkdir()
-    results.write_text(json.dumps({"meta": {"target": "https://example.com"}, "results": [existing]}))
-    monkeypatch.setenv("AGNES_RC_CODEX_RESULTS", str(results))
-    argv = ["--scenario", "D.2", "--state", "passed", "--area", "7", "--note", "hooks ran", "--evidence", "a.png"]
-    assert record_manual(argv) == 0
-    assert record_manual([*argv[:3], "failed", "--note", "re-run"]) == 0
-    assert record_manual(["--scenario", "D.V1", "--state", "skipped", "--client", "codex-cli", "--area", "9"]) == 0
-    data = json.loads(results.read_text())
-    assert data["meta"] == {"target": "https://example.com"}
-    assert data["results"][0] == existing
-    rows = {r["id"]: r for r in data["results"][1:]}
-    assert set(rows) == {"manual::codex-desktop::D.2", "manual::codex-cli::D.V1"}
-    desktop = rows["manual::codex-desktop::D.2"]
-    assert desktop["state"] == "failed" and desktop["reason"] == "re-run" and desktop["client"] == "codex-desktop"
-    assert rows["manual::codex-cli::D.V1"]["area"] == 9
-    assert "manual::codex-cli::D.V1" in capsys.readouterr().out
-
-
-def test_record_manual_creates_the_results_file(tmp_path, monkeypatch):
-    results = tmp_path / "fresh" / "results.json"
-    monkeypatch.setenv("AGNES_RC_CODEX_RESULTS", str(results))
-    record_manual(["--scenario", "D.1", "--state", "known_issue", "--evidence", "s1.png", "s2.png"])
-    row = json.loads(results.read_text())["results"][0]
-    assert row["id"] == "manual::codex-desktop::D.1"
-    assert row["evidence"]["files"] == ["s1.png", "s2.png"] and row["duration_s"] is None
-
-
 def test_launcher_records_its_pid(tmp_path):
     real = tmp_path / "real.sh"
     real.write_text("#!/bin/sh\necho $$\n")
@@ -227,3 +181,15 @@ def test_results_plugin_marks_a_teardown_failure_and_writes_an_empty_selected_ru
     empty.pytest_collection_finish(SimpleNamespace(items=[item]))
     empty.pytest_sessionfinish(None)
     assert [r["id"] for r in json.loads((tmp_path / "results.json").read_text())["results"]] == ["manual::x"]
+
+
+def test_app_server_reader_sees_every_line_of_one_write():
+    read_end, write_end = os.pipe()
+    os.write(write_end, b'{"method": "thread/status/changed"}\n{"method": "turn/completed"}\n')
+    with os.fdopen(read_end) as stdout:
+        try:
+            session = _AppServer(SimpleNamespace(stdout=stdout))
+            finished = session.pump(lambda m: bool(m) and m.get("method") == "turn/completed", 5)
+        finally:
+            os.close(write_end)
+    assert finished == {"method": "turn/completed"}

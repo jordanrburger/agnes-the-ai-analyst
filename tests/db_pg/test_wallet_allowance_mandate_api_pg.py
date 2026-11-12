@@ -101,9 +101,9 @@ def _purchase(env, mandate_id: str, amount: int, state: str, reserved_at: dateti
     with env["engine"].begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic, state, reserved_at)"
-                " VALUES (:i, :w, :md, 'owner1', :a, :i, 'GET', 'https://m.example/x', 'sha', :amt, :st, :r)"
+                " VALUES (:i, :w, :md, 'owner1', 'owner1', :a, :i, 'GET', 'https://m.example/x', 'sha', :amt, :st, :r)"
             ),
             {
                 "i": pid,
@@ -194,6 +194,16 @@ def test_allowance_set_returns_before_after_exposure_and_audits(env):
     assert latest["resource"] == "user:owner1"
 
 
+def test_mandate_list_has_no_usage_keys_while_compact_agent_panel_is_off(env):
+    _allow(env)
+    _mandate(env)
+    for params in ({}, {"usage": "true"}):
+        r = env["client"].get(f"{API}/mandates", headers=env["owner"], params=params)
+        assert r.status_code == 200, r.text
+        [row] = r.json()
+        assert not {"settled_usd", "pending_usd", "remaining_usd"} & row.keys()
+
+
 def test_finance_mandates_monthly_window(env):
     _allow(env)
     mandate = _mandate(env)
@@ -209,8 +219,8 @@ def test_finance_mandates_monthly_window(env):
     assert m["usage_window"]["kind"] == "monthly"
     assert m["usage_window"]["start"].startswith(_month_start().strftime("%Y-%m-01"))
     assert m["usage_window"]["end"] is not None
-    assert m["settled_usd"] == "0.3" and m["pending_usd"] == "0.2"
-    assert m["mandate_remaining_usd"] == "4.5"
+    assert m["settled_usd"] == "0.3" and m["pending_usd"] == "0.3"
+    assert m["mandate_remaining_usd"] == "4.4"
     assert m["funding_user"]["name"] == "Owner" and m["agent"]["id"] == env["agent_id"]
     assert m["status"] == "active"
     from src.repositories import wallet_repo

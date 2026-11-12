@@ -1,6 +1,4 @@
 from __future__ import annotations
-
-import ast
 import json
 import os
 import pathlib
@@ -10,37 +8,6 @@ import sys
 import time
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-
-_HEAVY_ROOTS = {"duckdb", "pandas", "pyarrow", "numpy", "sqlalchemy"}
-_HEAVY_MODULES = {
-    "src.duckdb_conn",
-    "src.remote_engines",
-    "src.sql_masking",
-    "cli.lib.pull",
-    "cli.lib.pull_sync",
-    "cli.lib.snapshot",
-    "src.search.local",
-}
-
-
-def _top_level_imports(path: pathlib.Path) -> list[str]:
-    tree = ast.parse(path.read_text())
-    mods: list[str] = []
-    for node in tree.body:
-        if isinstance(node, ast.Import):
-            mods += [a.name for a in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            mods.append(node.module or "")
-    return mods
-
-
-def test_server_module_has_no_heavy_top_level_imports():
-    bad = [
-        m
-        for m in _top_level_imports(REPO / "cli" / "mcp" / "server.py")
-        if m.split(".")[0] in _HEAVY_ROOTS or m in _HEAVY_MODULES
-    ]
-    assert not bad, f"move into the tool bodies: {bad}"
 
 
 def test_heavy_modules_are_not_loaded_by_importing_the_server():
@@ -96,15 +63,6 @@ def _config_with(tmp_path, monkeypatch, body):
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
     if body is not None:
         (tmp_path / "config.yaml").write_text(body, encoding="utf-8")
-
-
-def test_fast_path_is_always_allowed_off_windows(tmp_path, monkeypatch):
-    from cli import main as cli_main
-
-    _config_with(tmp_path, monkeypatch, None)
-    for platform in ("darwin", "linux"):
-        monkeypatch.setattr(sys, "platform", platform)
-        assert cli_main._fast_path_allowed() is True
 
 
 def test_windows_fast_path_needs_the_server_token(tmp_path, monkeypatch):

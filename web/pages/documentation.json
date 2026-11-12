@@ -1,0 +1,13 @@
+{
+  "path": "/documentation",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Documentation",
+    "chrome": "app",
+    "admin": false
+  },
+  "gate": {}
+}

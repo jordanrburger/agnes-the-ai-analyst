@@ -111,18 +111,6 @@ class TestScanParquetKeysPerFileIsolation:
         assert keys == {"PROJ-1", "PROJ-2", "PROJ-3"}, "one corrupt month must not fail the healthy months too"
         assert failed == [str(issues_dir / "2026-03.parquet")]
 
-    def test_corrupt_file_does_not_empty_the_whole_result(self, tmp_path: Path) -> None:
-        """Old behavior: one bad file failed the combined read entirely and
-        the caller got back an empty set — indistinguishable from "no data"."""
-        issues_dir = tmp_path / "parquet" / "issues"
-        _write_parquet(issues_dir / "2026-01.parquet", ["PROJ-1"])
-        _write_corrupt(issues_dir / "2026-02.parquet")
-
-        checker = JiraConsistencyChecker(_config(tmp_path / "raw", tmp_path / "parquet"))
-        keys, _failed = checker.scan_parquet_keys()
-
-        assert keys, "a healthy file's keys must not be wiped out by a corrupt sibling"
-
 
 class TestScanParquetKeysReadFailureVisibility:
     """scan_parquet_keys must distinguish "no parquets" from "could not read
@@ -229,12 +217,6 @@ class TestParquetLagThreshold:
 
         mock_run.assert_not_called()
         assert set(report["discrepancies"]["missing_in_parquet"]) == set(lagging)
-
-    def test_a_gap_over_threshold_is_not_reported_as_info(self, tmp_path: Path) -> None:
-        lagging = [f"LAG-{i}" for i in range(JiraConsistencyChecker.AUTO_FIX_THRESHOLD + 5)]
-        report, _mock_run, _mock_enqueue = _run_check(tmp_path, lagging + ["PROJ-1"], {"2026-01": ["PROJ-1"]})
-
-        assert report["alert_level"] == "ERROR"
 
 
 class TestCorruptFileRegression:

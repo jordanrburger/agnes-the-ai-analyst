@@ -57,7 +57,7 @@ def native(tmp_path: Path):
         provider=AsyncMock(),
         workdir_mgr=_workdir_mgr(tmp_path, repo),
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
     return mgr, repo
 

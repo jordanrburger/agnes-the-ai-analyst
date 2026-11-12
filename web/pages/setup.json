@@ -1,0 +1,14 @@
+{
+  "path": "/setup",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Setup",
+    "chrome": "bare",
+    "admin": false,
+    "public": true
+  },
+  "gate": {}
+}

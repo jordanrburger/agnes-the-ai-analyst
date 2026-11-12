@@ -1,0 +1,15 @@
+{
+  "path": "/privacy",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Privacy",
+    "chrome": "bare",
+    "admin": false,
+    "public": true,
+    "redirect": "privacy_policy"
+  },
+  "gate": {}
+}

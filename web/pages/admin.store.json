@@ -1,0 +1,14 @@
+{
+  "path": "/admin/store",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Store moderation",
+    "chrome": "admin",
+    "guard": "store_moderation",
+    "admin": true
+  },
+  "gate": {}
+}

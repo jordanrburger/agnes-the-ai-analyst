@@ -1,0 +1,14 @@
+{
+  "path": "/settings/api",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "API & CLI",
+    "chrome": "app",
+    "full_width": true,
+    "admin": false
+  },
+  "gate": {}
+}

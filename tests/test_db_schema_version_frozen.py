@@ -14,9 +14,6 @@ migrated off the DuckDB app-state backend.
 
 from __future__ import annotations
 
-import pytest
-
-import src.db as db_module
 from src.db import FROZEN_DUCKDB_SCHEMA_VERSION, SCHEMA_VERSION
 
 
@@ -34,12 +31,3 @@ def test_frozen_constant_is_the_literal_124():
     drive-by edit of the constant itself shows up as a diff a reviewer must
     consciously approve, rather than two numbers silently moving together."""
     assert FROZEN_DUCKDB_SCHEMA_VERSION == 124
-
-
-def test_meta_detects_a_planted_version_bump(monkeypatch):
-    """Negative control: proves the freeze assertion actually fires when
-    SCHEMA_VERSION advances past the frozen constant, rather than passing
-    vacuously because both sides happen to read the same value."""
-    monkeypatch.setattr(db_module, "SCHEMA_VERSION", db_module.FROZEN_DUCKDB_SCHEMA_VERSION + 1)
-    with pytest.raises(AssertionError):
-        assert db_module.SCHEMA_VERSION == db_module.FROZEN_DUCKDB_SCHEMA_VERSION

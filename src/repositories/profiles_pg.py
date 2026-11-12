@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+from src.profile_json import profile_json_safe
 
 
 class ProfilePgRepository:
@@ -27,7 +28,7 @@ class ProfilePgRepository:
                          profile = EXCLUDED.profile,
                          profiled_at = EXCLUDED.profiled_at"""
                 ),
-                {"t": table_id, "p": json.dumps(profile), "now": now},
+                {"t": table_id, "p": json.dumps(profile_json_safe(profile), allow_nan=False), "now": now},
             )
 
     def get(self, table_id: str) -> Optional[Dict[str, Any]]:

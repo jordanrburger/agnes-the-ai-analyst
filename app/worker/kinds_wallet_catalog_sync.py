@@ -7,6 +7,10 @@ from typing import Any
 from src.repositories import wallet_repo
 
 
+class WalletCatalogSyncFailed(RuntimeError):
+    pass
+
+
 def _wallet_enabled() -> bool:
     from app.switches import switch_value
 
@@ -22,4 +26,7 @@ def run_wallet_catalog_sync(payload: dict) -> dict[str, Any]:
         return {"status": "skipped", "reason": "wallet_disabled"}
     from src.wallet.catalog import sync_catalog
 
-    return asdict(sync_catalog(wallet_repo(), datetime.now(UTC)))
+    report = sync_catalog(wallet_repo(), datetime.now(UTC))
+    if report.status == "failed":
+        raise WalletCatalogSyncFailed(report.error or "catalog sync failed")
+    return asdict(report)

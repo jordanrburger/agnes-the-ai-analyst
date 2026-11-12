@@ -182,11 +182,21 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from app.api.admin_sharepoint_models import (
+    SCOPE_RESPONSE,
+    SCOPES_RESPONSE,
+    SEARCH_RESPONSE,
+    TREE_RESPONSE,
+    ScopeRemovalOut,
+)
+
 from app.auth.access import require_admin, require_graph_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
 from src.collection_sources import SPLIT_PART_NAME_RE
+from app.api.facts_run_options import FactsExtractionRunOptions, audit_facts_run, facts_run_plan
 from src.audit_helpers import log_safe
+from connectors.sharepoint.access.gates import ExtractionOutcome, all_drives_content_managed
 from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL, acl_snapshot_kind, aggregate_acl_snapshot, zone_rows
 from connectors.sharepoint.graph_client import (
     SharePointGraphError,
@@ -204,8 +214,10 @@ from connectors.sharepoint.graph_client import (
     search_document_count,
     search_folders,
 )
+from connectors.sharepoint.parent_scope import propose_parent_scopes
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
-from connectors.sharepoint.site_split import format_group_name, pack_folders_into_groups
+from connectors.sharepoint.site_split import bulk_scope_id, format_group_name, pack_folders_into_groups
+from connectors.sharepoint.webhook_secret import store_rotated_secret
 from src.repositories import (
     connection_secrets_repo,
     corpus_file_events_repo,
@@ -226,7 +238,7 @@ GRANT_SOURCE = "sharepoint_wizard"
 logger = logging.getLogger(__name__)
 
 
-def _require_sharepoint_enabled() -> None:
+def _require_sharepoint_enabled(admin: dict = Depends(require_admin)) -> None:
     """Router-level dependency: refuse the whole SharePoint admin surface
     with a typed ``409 feature_disabled`` when the ``sharepoint`` switch
     (``app/switches.py``) is off.
@@ -341,24 +353,6 @@ class ConfirmScopeBody(BaseModel):
     # ``400 invalid_min_modified`` for anything that is not a parseable ISO
     # date.
     min_modified: Optional[str] = None
-
-
-class ScopeCollectionRef(BaseModel):
-    """The collection a scope maps to — same trio ``_scope_out`` projects."""
-
-    id: str
-    slug: str
-    name: str
-
-
-class ScopeRemovalOut(BaseModel):
-    """What untick did to the scope's collection (see :func:`remove_scope`):
-    ``collection_kept=True`` carries the kept collection's ref so the wizard
-    can point the admin at the Library for the deliberate delete; ``False``
-    means it was empty and tidied away (or already gone)."""
-
-    collection_kept: bool
-    collection: Optional[ScopeCollectionRef] = None
 
 
 class AddManualSiteBody(BaseModel):
@@ -582,7 +576,7 @@ class SplitApplyBody(BaseModel):
 #: ``Sites.Selected`` a bookmarked ``manual_sites`` entry is how the clone
 #: resolves the site AT ALL (``/sites`` enumeration 403s), and the other two
 #: are inert bookkeeping until the clone has scopes/subscriptions of its own.
-_CLONE_EXCLUDED_CONFIG_KEYS = ("scopes", "extraction")
+_CLONE_EXCLUDED_CONFIG_KEYS = ("scopes", "extraction", "webhook_subscriptions")
 
 #: Upper bound on ``SplitApplyBody.n`` / the ``split-plan`` preview's ``n``
 #: query param — see :class:`SplitApplyBody`'s own docstring for why.
@@ -793,6 +787,24 @@ async def _annotate_unique_permissions(token: str, drive_id: str, items: List[Di
 def _scopes(row: Dict[str, Any]) -> List[Dict[str, Any]]:
     scopes = (row.get("config") or {}).get("scopes")
     return list(scopes) if isinstance(scopes, list) else []
+
+
+MIRRORED_MODE_RETIRED_MESSAGE = (
+    "Mirrored access mode is retired: switching a scope to it removed the scope's documents. "
+    "A scope that is already mirrored keeps working and can be switched to manual. "
+    "SharePoint permissions will be enforced per document by the document access model instead."
+)
+
+
+def _refuse_new_mirrored_scopes(scope_ids: List[str]) -> None:
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "error": "mirrored_mode_retired",
+            "message": MIRRORED_MODE_RETIRED_MESSAGE,
+            "source_scope_ids": scope_ids,
+        },
+    )
 
 
 def _inferred_drive_id(row: Dict[str, Any], drive_id: Optional[str]) -> str:
@@ -1232,10 +1244,9 @@ def _extraction_readiness() -> Tuple[bool, Optional[Dict[str, str]]]:
         }
 
     try:
-        import markitdown  # noqa: F401
-        import pypdfium2  # noqa: F401
+        from src.ingest.convert import import_conversion_backends
 
-        import src.ingest.convert  # noqa: F401
+        import_conversion_backends()
     except ImportError:
         return False, {
             "error": "extraction_dependencies_missing",
@@ -1313,7 +1324,7 @@ def _extraction_schedule_config() -> Optional[str]:
     return raw or None
 
 
-def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetime) -> bool:
+def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetime) -> ExtractionOutcome | None:
     """Evaluate one SharePoint connection against the extraction cadence
     and, if due, enqueue ``corpus-extraction`` for it.
 
@@ -1331,25 +1342,23 @@ def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetim
     (:func:`src.scheduler.is_table_due`) against THIS connection's own
     ``config.extraction.last_run_at`` — no second scheduling mechanism.
 
-    Returns ``True`` iff this call actually consumed the tick (a fresh
-    enqueue OR a dedup against an already in-flight job for this connection
-    — the "backlog" case, mirroring ``app/api/agent_schedules.py::
-    _dispatch_if_due``'s same-shape guard so a stuck previous run doesn't
-    get re-logged every tick); ``False`` when off, or not due yet.
     """
     from connectors.sharepoint.crawler import CRAWL_SCHEDULE_INSTANCE, CRAWL_SCHEDULE_OFF, resolve_crawl_schedule
     from src.scheduler import is_table_due
 
     own_schedule, _source = resolve_crawl_schedule(row)
     if own_schedule == CRAWL_SCHEDULE_OFF:
-        return False
+        return None
     if own_schedule != CRAWL_SCHEDULE_INSTANCE:
         schedule = own_schedule
 
     extraction_state = (row.get("config") or {}).get("extraction") or {}
     last_run_at = extraction_state.get("last_run_at")
     if not is_table_due(schedule, last_run_at, now=now):
-        return False
+        return None
+
+    if all_drives_content_managed(row):
+        return ExtractionOutcome.CONTENT_MANAGED
 
     from app.worker.registry import job_max_attempts
     from src.repositories import jobs_repo
@@ -1368,7 +1377,7 @@ def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetim
             job["id"],
         )
     _record_extraction_dispatch(row, job["id"])
-    return True
+    return ExtractionOutcome.DISPATCHED
 
 
 # ---------------------------------------------------------------------------
@@ -1376,7 +1385,7 @@ def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetim
 # ---------------------------------------------------------------------------
 
 
-@router.get("/connections/{connection_id}/tree")
+@router.get("/connections/{connection_id}/tree", **TREE_RESPONSE)
 async def browse_tree(
     connection_id: str,
     site_id: Optional[str] = None,
@@ -1607,7 +1616,7 @@ _SEARCH_MAX_VISITED_CAP = 20000
 _SEARCH_TRUNCATED_HINT = "Scope the search to a site or folder, or narrow the pattern."
 
 
-@router.get("/connections/{connection_id}/tree/search")
+@router.get("/connections/{connection_id}/tree/search", **SEARCH_RESPONSE)
 async def search_tree(
     connection_id: str,
     q: str = Query(..., min_length=2),
@@ -1743,8 +1752,8 @@ def read_acl_snapshot(
     return result
 
 
-@router.get("/connections/{connection_id}/scopes")
-async def list_scopes(
+@router.get("/connections/{connection_id}/scopes", **SCOPES_RESPONSE)
+def list_scopes(
     connection_id: str,
     user: dict = Depends(require_admin),
 ):
@@ -1781,30 +1790,15 @@ def facts_graph_counts(
     than computed as part of ``/admin/data-sources`` itself (perf
     follow-up, 2026-09-03 live finding).
 
-    Production incident, same day, immediately after the fix above shipped:
     ``graph_repo().count_visible_nodes_for_collections``/``count_visible_
-    edges_for_collections`` are correct and deliberately per-collection —
-    each is one query PER corpus_id, because the caller's own readable set
-    is resolved once but the count itself is a genuinely separate,
-    security-scoped read every time (see their own docstrings). Scoping the
-    call to one connection (this endpoint's whole reason to exist) was not
-    enough on an instance with ~390 collections: a `pg_stat_activity`
-    sample during the outage showed ONE of these CTEs running 250-316s —
-    long enough to starve the shared Postgres connection pool for minutes,
-    which is what actually took the whole app down (every other request
-    needing a connection queued behind it), not an event-loop-blocking bug
-    in this handler's own dispatch (proved by
-    `tests/test_admin_sharepoint.py::TestFactsGraphCountsDoesNotBlockThe
-    EventLoop`, which keeps a slow repo call from delaying a concurrent
-    `/healthz` — that dispatch was always correct; the query cost itself
-    was not survivable). Replaced with ``graph_repo().approximate_counts_
-    for_collections`` — one flat, indexed `GROUP BY` over `claims`, no
-    per-caller visibility resolution, capped at a 5s `statement_timeout` so
-    a pathological corpus_id list fails fast instead of repeating the
-    incident (see that method's own docstring for exactly what it does not
-    account for). ``graph_counts_kind: "approximate"`` names the tradeoff
-    in the response rather than silently passing off a cheaper number as
-    the old row-visibility-filtered one.
+    edges_for_collections`` are one query PER corpus_id; on an instance with
+    ~390 collections one of them ran 250-316s and starved the shared
+    Postgres pool (production incident, 2026-09-03). An admin who reads every
+    collection reads ``graph_repo().approximate_counts_for_collections`` — one
+    flat, indexed `GROUP BY` over `claims`, capped at a 5s `statement_timeout`,
+    also while a Source Record kind refuses, since these are document counts.
+    Any other caller, or all-evidence mode while a kind refuses, gets null
+    counts and ``graph_counts_kind: "unavailable"``: the exact count is the incident.
 
     Plain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O
     (Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) — a
@@ -1818,15 +1812,18 @@ def facts_graph_counts(
         return {"facts": 0, "edges": 0, "graph_counts_kind": "approximate"}
 
     from src.repositories import graph_repo
+    from src.sharepoint_access.scope import read_scope_for_request
 
+    if not read_scope_for_request(_user).document_evidence_open:
+        return {"facts": None, "edges": None, "graph_counts_kind": "unavailable"}
     counts = graph_repo().approximate_counts_for_collections(scope_ids)
     nodes_count = sum(c["facts"] for c in counts.values())
     edges_count = sum(c["edges"] for c in counts.values())
     return {"facts": nodes_count, "edges": edges_count, "graph_counts_kind": "approximate"}
 
 
-@router.post("/connections/{connection_id}/scopes", status_code=201)
-async def confirm_scope(
+@router.post("/connections/{connection_id}/scopes", status_code=201, **SCOPE_RESPONSE)
+def confirm_scope(
     connection_id: str,
     body: ConfirmScopeBody,
     user: dict = Depends(require_admin),
@@ -1854,7 +1851,9 @@ async def confirm_scope(
     grant at all, which is what keeps a rename or an anonymize toggle from
     stripping access as a side effect.
 
-    ``access_mode='mirrored'`` (spec §2.5) opts this scope into the
+    ``access_mode='mirrored'`` is retired: it answers ``409
+    mirrored_mode_retired`` unless this scope is already mirrored, in which
+    case re-confirming it keeps it in the
     ``sharepoint-acl-sync`` job's reconciliation and REQUIRES ``drive_id``
     (``400 missing_drive_id`` otherwise — the sync needs both a drive id and
     an item id to address the scope root on Graph). Switching an already-
@@ -1883,6 +1882,11 @@ async def confirm_scope(
     anything that is not a parseable ISO ``YYYY-MM-DD`` date.
     """
     row = _sharepoint_connection_or_404(connection_id)
+
+    if body.access_mode == "mirrored":
+        current = next((s for s in _scopes(row) if s.get("source_scope_id") == body.source_scope_id), None)
+        if (current or {}).get("access_mode") != "mirrored":
+            _refuse_new_mirrored_scopes([body.source_scope_id])
 
     if body.access_mode == "mirrored" and not body.drive_id:
         raise HTTPException(
@@ -2168,8 +2172,8 @@ async def bulk_add_scopes(
     item (:func:`connectors.sharepoint.graph_client.get_item_by_path`) and
     write a scope row for it, same shape :func:`confirm_scope` writes
     (``access_mode=body.access_mode`` — ``"manual"`` unless the caller
-    passes ``"mirrored"`` (2026-09 fix; every scope this call creates gets
-    the SAME mode, never a per-path choice) — and
+    passes ``"mirrored"``, which is retired and answers ``409
+    mirrored_mode_retired`` before anything is created — and
     ``include_excluded_subtrees=False``, the same default a single manual
     confirm gets; #2032 made these round-trip through list/confirm and this
     endpoint honours the same contract) — minus the wizard's own
@@ -2213,13 +2217,12 @@ async def bulk_add_scopes(
     before that point is still persisted (already-report paths are not
     rolled back by a later path's outage).
 
-    ``drive_id`` is required unless this connection already has at least
-    one scope with one set (reused from the first match) — a brand-new
-    connection with zero scopes (:func:`clone_connection`'s own starting
-    point) must supply it explicitly (``400 drive_id_required``
-    otherwise); a malformed one is a typed ``422`` (see
-    :func:`_validate_graph_id`), same as ``POST …/scopes``'s own
-    ``drive_id``.
+    ``drive_id`` is required unless this connection already has a scope
+    with one set (reused from the first match): ``400 drive_id_required``
+    otherwise, a typed ``422`` when malformed (:func:`_validate_graph_id`).
+
+    With ``sharepoint_parent_scope_proposal`` on, ``parent_scope_proposals``
+    lists parents of these paths where most subfolders are now scopes.
 
     ``collection_id``/``collection`` (mutually exclusive — ``400
     both_collection_id_and_collection``) route every scope THIS call
@@ -2233,6 +2236,8 @@ async def bulk_add_scopes(
     existing scope.
     """
     row = _sharepoint_connection_or_404(connection_id)
+    if body.access_mode == "mirrored":
+        _refuse_new_mirrored_scopes([])
     _validate_min_modified(body.min_modified)
 
     if body.collection_id and body.collection:
@@ -2316,7 +2321,7 @@ async def bulk_add_scopes(
                 failed.append({"path": path, "reason": reason})
                 continue
 
-            source_scope_id = item["id"]
+            source_scope_id = bulk_scope_id(drive_id, path, item["id"])
             if source_scope_id in existing_by_id:
                 skipped.append({"path": path, "source_scope_id": source_scope_id, "reason": "already_present"})
                 continue
@@ -2376,7 +2381,7 @@ async def bulk_add_scopes(
         result="success",
     )
 
-    return {"created": created, "skipped": skipped, "failed": failed}
+    return await propose_parent_scopes({"created": created, "skipped": skipped, "failed": failed}, token, scopes)
 
 
 @router.patch("/connections/{connection_id}/scopes/bulk")
@@ -2386,9 +2391,11 @@ async def set_scopes_mode(
     user: dict = Depends(require_admin),
 ):
     """Flip ``access_mode`` on many of this connection's EXISTING scopes in
-    one call — the fast path for turning ACL mirroring on (or off) across a
+    one call — the fast path for turning ACL mirroring off across a
     site split across hundreds of bulk-added scopes, without a
-    ``POST …/scopes`` round trip per scope (2026-09 fix).
+    ``POST …/scopes`` round trip per scope (2026-09 fix). Mirrored mode is
+    retired: asking for ``mirrored`` answers ``409 mirrored_mode_retired``
+    and touches nothing when any selected scope is not already mirrored.
 
     Selection: ``source_scope_ids`` (a specific list) XOR ``all: true``
     (every scope on the connection) — ``400 both_source_scope_ids_and_all``
@@ -2438,6 +2445,12 @@ async def set_scopes_mode(
         else list(body.source_scope_ids or [])
     )
     by_id = {s.get("source_scope_id"): s for s in scopes}
+    if body.access_mode == "mirrored":
+        not_mirrored = [
+            sid for sid in target_ids if sid in by_id and (by_id[sid].get("access_mode") or "manual") != "mirrored"
+        ]
+        if not_mirrored:
+            _refuse_new_mirrored_scopes(not_mirrored)
     grants = resource_grants_repo()
 
     updated: List[str] = []
@@ -4025,21 +4038,19 @@ async def rotate_webhook_secret(
     notification signed with the old secret is dropped silently by the
     receiver until you do.
 
-    Unlike the outbound-webhook secret, this one is NOT hidden after
-    creation: it lives in this connection's own ``config.webhook_secret``
-    (see ``SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS``), the same trust
-    boundary ``config.tenant_id``/``client_id`` already sit behind, so any
-    admin who can ``GET`` this connection can also read it back later. That
-    is an admin-to-admin visibility question, not a public one — the
-    receiver route (``app/api/sharepoint_webhooks.py``) never returns it and
-    verifies every notification's ``clientState`` against it in constant
-    time.
+    Until the connection reads walked libraries in the ``document`` read
+    model the secret lives in this connection's own ``config.webhook_secret``
+    and is returned here; from then on (or once a vault row exists) it is
+    written to the vault and never returned
+    (``{"webhook_url", "has_secret": true}``). The receiver verifies every
+    notification's ``clientState`` against it in constant time.
     """
     row = _sharepoint_connection_or_404(connection_id)
     secret = secrets.token_hex(32)
-    new_config = {**(row.get("config") or {}), "webhook_secret": secret}
-    source_connections_repo().update(connection_id, config=new_config)
-
+    vaulted = store_rotated_secret(connection_id, secret)
+    if not vaulted:
+        new_config = {**(row.get("config") or {}), "webhook_secret": secret}
+        source_connections_repo().update(connection_id, config=new_config)
     webhook_url = f"{public_base_url(request=request)}/api/webhooks/sharepoint/{connection_id}"
     log_safe(
         user_id=user.get("id"),
@@ -4047,7 +4058,7 @@ async def rotate_webhook_secret(
         resource=f"source_connection:{connection_id}",
     )
     logger.info("sharepoint connection %s: webhook secret rotated", connection_id)
-    return {"webhook_url": webhook_url, "secret": secret}
+    return {"webhook_url": webhook_url, **({"has_secret": True} if vaulted else {"secret": secret})}
 
 
 class ExtractionRunOptions(BaseModel):
@@ -4509,7 +4520,9 @@ def _trigger_shard_rerun(
     if options.timeout_s is not None:
         rerun_payload["timeout_s"] = options.timeout_s
 
-    result = _enqueue_shard_plan(connection_id, named, rerun_payload, run_generation=run_generation)
+    result = _enqueue_shard_plan(
+        connection_id, named, rerun_payload, run_generation=run_generation, partial_shard_rerun=True
+    )
     _record_extraction_dispatch(row, result["parent_run_id"])
     logger.info(
         "sharepoint connection %s: re-running %d shard(s) %s (parent run %s)",
@@ -4799,88 +4812,33 @@ async def trigger_acl_sync(
     return {"job_id": job["id"], "status": job["status"]}
 
 
-def _sweep_idempotency_key(connection_id: str) -> str:
-    """A STABLE per-connection idempotency key for the
-    ``sharepoint-subtree-sweep`` job — mirrors
-    :func:`_acl_sync_idempotency_key`'s shape so a manual "re-check subtrees
-    now" and any other in-flight sweep for the same connection can never
-    both be queued at once."""
-    return f"sharepoint-subtree-sweep:{connection_id}"
-
-
 @router.post("/connections/{connection_id}/subtree-sweep", status_code=202)
 async def trigger_subtree_sweep(
     connection_id: str,
     _user: dict = Depends(require_admin),
 ):
-    """Admin-triggered one-off run of the ``sharepoint-subtree-sweep`` job
-    for this connection (2026-08-31 plan, Task 8's "re-check subtrees now")
-    — enqueues ``connectors.sharepoint.acl_sync.run_subtree_sweep`` (via
-    ``app/worker/kinds.py::_run_sharepoint_subtree_sweep``) with
-    ``{"connection_id": connection_id}``, the SAME mechanics as
-    :func:`trigger_acl_sync`. The explicit-connection payload also bypasses
-    the job's own per-connection ``acl_sync.sweep_interval_days`` due-guard
-    (:func:`connectors.sharepoint.acl_sync._sweep_due`), so this always
-    triggers a real sweep, never a same-day no-op.
-
-    404 on an unknown/non-sharepoint connection BEFORE any other work. The
-    router-level ``sharepoint.enabled`` gate (``_require_sharepoint_enabled``
-    above) already refuses the whole surface with ``409 feature_disabled``
-    when the connector is off, so there is no separate per-route check here.
-
-    Deduped on a STABLE per-connection idempotency key
-    (:func:`_sweep_idempotency_key`) — a second trigger while one is already
-    queued/running for this connection gets ``409 sweep_already_running``
-    instead of a second job.
-    """
+    """Retired: always ``409 subtree_sweep_retired``. The subtree sweep
+    removed documents whose permissions it could not classify, so it no
+    longer runs on demand or on a schedule. Exclusions it already recorded
+    stay on their scopes. ``404`` on an unknown or non-SharePoint
+    connection first."""
     _sharepoint_connection_or_404(connection_id)
-
-    from src.repositories import jobs_repo
-
-    job = jobs_repo().enqueue(
-        "sharepoint-subtree-sweep",
-        {"connection_id": connection_id},
-        idempotency_key=_sweep_idempotency_key(connection_id),
-    )
-    if job["deduped"]:
-        raise HTTPException(
-            status_code=409,
-            detail={"error": "sweep_already_running", "job_id": job["id"]},
-        )
-
-    logger.info("sharepoint connection %s: subtree-sweep job %s enqueued (manual trigger)", connection_id, job["id"])
-    return {"job_id": job["id"], "status": job["status"]}
-
-
-class FactsExtractionRunOptions(BaseModel):
-    """Optional per-run overrides for one manual facts-extraction trigger.
-    The body itself is optional — a bare ``POST`` runs over the whole
-    corpus with the configured budget, mirroring :class:`ExtractionRunOptions`'s
-    "absent means configured" contract for the crawl trigger."""
-
-    doc_ids: Optional[List[str]] = Field(
-        None,
-        description=(
-            "Narrow the pass to these documents only (corpus_file_sources.source_doc_id) "
-            "— the 'test one document against a prompt change' path, never persisted "
-            "beyond this one run."
-        ),
-    )
-    timeout_s: Optional[int] = Field(
-        None,
-        ge=0,
-        le=86400,
-        description=(
-            "Hard ceiling for this one run, seconds (0 = unbounded). Its OWN budget — "
-            "see connectors.sharepoint.facts_extraction.run_standalone_facts_extraction's "
-            "docstring for why this is never the crawl's extraction.timeout_s."
-        ),
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "error": "subtree_sweep_retired",
+            "message": (
+                "The subtree sweep is retired: it removed documents it could not classify. "
+                "Existing exclusions stay as they are; SharePoint permissions will be enforced "
+                "per document by the document access model instead."
+            ),
+        },
     )
 
 
 def _facts_extraction_idempotency_key(connection_id: str) -> str:
     """A STABLE per-connection idempotency key for the
-    ``sharepoint-facts-extraction`` job — mirrors :func:`_sweep_idempotency_key`'s
+    ``sharepoint-facts-extraction`` job — mirrors :func:`_acl_sync_idempotency_key`'s
     shape so a manual "run facts extraction now" and any other in-flight
     pass for the same connection can never both be queued at once, and so
     this job kind can never dedup against ``corpus-extraction`` or any
@@ -4955,7 +4913,10 @@ async def trigger_facts_extraction(
     cleanly — never a job that fails later in a worker — with ``409
     facts_extraction_disabled`` when either of the stage's two switches
     (``extraction.facts.enabled``, ``graph.enabled``) is off; see
-    :func:`_facts_extraction_readiness`.
+    :func:`_facts_extraction_readiness`. ``doc_ids`` runs with
+    ``extraction.facts.enabled`` off. ``409 facts_spend_cap_reached`` when the
+    daily spend cap stops extraction. ``reread`` needs a matching
+    ``confirm_documents``; see :class:`FactsExtractionRunOptions`.
 
     Deduped on the STABLE per-connection (or per-partition, TCRD-296 gap
     #67) idempotency key (:func:`_facts_extraction_idempotency_key`),
@@ -4974,19 +4935,9 @@ async def trigger_facts_extraction(
     """
     _sharepoint_connection_or_404(connection_id)
 
-    usable, error = _facts_extraction_readiness()
-    if not usable:
-        raise HTTPException(status_code=409, detail=error)
-
     from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
 
-    extra_payload: Dict[str, Any] = {}
-    if options is not None:
-        if options.doc_ids is not None:
-            extra_payload["doc_ids"] = options.doc_ids
-        if options.timeout_s is not None:
-            extra_payload["timeout_s"] = options.timeout_s
-
+    extra_payload, audit_params = facts_run_plan(connection_id, options)
     jobs = enqueue_facts_extraction_passes(connection_id, extra_payload=extra_payload or None)
     if all(job["deduped"] for job in jobs):
         raise HTTPException(
@@ -5004,6 +4955,7 @@ async def trigger_facts_extraction(
         ", ".join(job["id"] for job in jobs),
         len(jobs),
     )
+    audit_facts_run(_user, connection_id, audit_params)
     return {
         "job_id": jobs[0]["id"],
         "status": jobs[0]["status"],
@@ -5105,13 +5057,10 @@ async def run_due_extraction(
     ``extraction.schedule`` is configured (absent/empty = off, same
     default posture as ``sharepoint.enabled``).
 
-    A clean, typed no-op (never an error) when the feature isn't usable —
-    ``sharepoint.enabled`` is false, the ``extraction`` extra is missing, or
-    no schedule is configured — since this endpoint, once registered, fires
-    UNCONDITIONALLY on its own cadence; the JOB HANDLER
-    (``_run_corpus_extraction``) raises on the same conditions because a
-    ``corpus-extraction`` job only ever exists because something explicitly
-    enqueued it, but this sweep is what decides whether to enqueue at all.
+    A clean, typed no-op (never an error) when the feature isn't usable or
+    no schedule is configured. With ``read_model: document``, a due
+    connection whose drives the content delta all manages is listed under
+    ``skipped_connections`` instead of being crawled.
     """
     usable, error = _extraction_readiness()
     schedule = _extraction_schedule_config()
@@ -5125,16 +5074,20 @@ async def run_due_extraction(
 
     now = datetime.now(timezone.utc)
     dispatched: List[str] = []
+    skipped: list[dict[str, str]] = []
     for row in source_connections_repo().list(source_type="sharepoint"):
         try:
-            if _dispatch_extraction_if_due(row, schedule, now):
+            outcome = _dispatch_extraction_if_due(row, schedule, now)
+            if outcome is ExtractionOutcome.DISPATCHED:
                 dispatched.append(row["id"])
+            elif outcome is ExtractionOutcome.CONTENT_MANAGED:
+                skipped.append({"connection_id": row["id"], "reason": outcome.value})
         except Exception:
             # Never let one bad connection abort the sweep — mirrors
             # app/api/agent_schedules.py::run_due_agent_schedules.
             logger.exception("extraction:run-due — connection %s failed; continuing sweep", row.get("id"))
 
-    return {"dispatched": dispatched, "count": len(dispatched)}
+    return {"dispatched": dispatched, "count": len(dispatched), "skipped_connections": skipped}
 
 
 # ---------------------------------------------------------------------------

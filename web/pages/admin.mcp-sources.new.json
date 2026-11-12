@@ -1,0 +1,13 @@
+{
+  "path": "/admin/mcp-sources/new",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "New MCP source",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
+}

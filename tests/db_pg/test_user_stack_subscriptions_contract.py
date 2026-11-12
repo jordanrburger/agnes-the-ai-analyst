@@ -18,10 +18,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -32,27 +30,17 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.user_stack_subscriptions import (
         UserStackSubscriptionsRepository,
     )
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return UserStackSubscriptionsRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    """Run migrations on the per-test PG engine, then return a PG repo."""
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -65,7 +53,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     """Yields a user_stack_subscriptions repo bound to either DuckDB or PG."""
     backend = request.param
     if backend == "duckdb":
@@ -74,7 +62,8 @@ def repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo
 
 
@@ -152,6 +141,10 @@ def test_list_users_subscribed_to(repo):
 
     assert repo.list_users_subscribed_to("data_package", "pkg_2") == ["alice"]
     assert repo.list_users_subscribed_to("data_package", "missing") == []
+
+    many = repo.list_users_subscribed_to_many("data_package", ["pkg_1", "pkg_2", "missing", "pkg_1"])
+    assert {k: sorted(v) for k, v in many.items()} == {"pkg_1": ["alice", "bob"], "pkg_2": ["alice"], "missing": []}
+    assert repo.list_users_subscribed_to_many("data_package", []) == {}
 
 
 # ---------------------------------------------------------------------------

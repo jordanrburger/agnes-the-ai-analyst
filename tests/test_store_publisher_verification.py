@@ -495,7 +495,7 @@ def test_required_rejected_on_user_published_entity(fresh_db):
     assert "organization-published" in r.json()["detail"]
 
 
-def test_required_org_entity_installs_for_group_members_and_locks(fresh_db):
+def test_required_org_entity_installs_for_group_members_and_locks(fresh_db, monkeypatch):
     """The lock has to have something behind it: a Required org item is
     materialized into each member's installs, and the member cannot remove it."""
     from src.db import close_system_db, get_system_db
@@ -544,6 +544,21 @@ def test_required_org_entity_installs_for_group_members_and_locks(fresh_db):
     r2 = client.delete("/api/store/entities/e1/install", cookies={"access_token": anna_sess})
     assert r2.status_code == 409
     assert r2.json()["detail"] == "entity_required"
+    stack = client.get("/api/my-stack", cookies={"access_token": anna_sess}).json()
+    assert [e["is_required"] for e in stack["store"] if e["entity_id"] == "e1"] == [True]
+
+    def library_row():
+        page = client.get("/api/library/page", cookies={"access_token": anna_sess}).json()
+        return next(r for sec in page["sections"] for r in sec["rows"] if r["id"] == "e1")
+
+    monkeypatch.setattr("app.instance_config.get_plugins_destination_enabled", lambda: False)
+    assert library_row()["page"]["stack_locked"] is False
+
+    monkeypatch.setattr("app.instance_config.get_plugins_destination_enabled", lambda: True)
+    row = library_row()
+    assert row["page"]["stack_locked"] is True
+    assert row["access"]["requirement"] == "required"
+    assert row["access"]["actions"]["remove"]["available"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -655,20 +670,20 @@ def test_show_unverified_trust_global_respects_the_off_switch(monkeypatch):
     it centrally removes both failure modes, because no per-route value is left
     to forget.
     """
-    from app.web.router import _show_unverified_trust
+    from app.web.route_helpers import show_unverified_trust
 
     monkeypatch.setenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", "false")
-    assert not _show_unverified_trust(), "the off switch must actually turn it off"
+    assert not show_unverified_trust(), "the off switch must actually turn it off"
 
     monkeypatch.setenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", "true")
-    assert _show_unverified_trust()
+    assert show_unverified_trust()
 
     # Absent config is ON: the Library states all three provenance levels rather
     # than leaving every unverified row bare. Upgrade parity for a default blue
     # instance comes from the paper gate on `mark()`, not from this flag — see
     # tests/test_feature_flags.py::test_positive_trust_vocabulary_is_on_by_default.
     monkeypatch.delenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", raising=False)
-    assert _show_unverified_trust()
+    assert show_unverified_trust()
 
 
 def test_no_template_applies_a_jinja_default_to_the_unverified_trust_flag():
@@ -722,8 +737,9 @@ def test_a_verdict_tells_the_author_with_an_inbox_envelope(fresh_db, monkeypatch
     assert r.status_code == 200, r.text
     [(user, payload)] = calls
     assert user == uid
-    assert payload["title"] == "Changes were requested on “Note 1”"
+    assert payload["title"] == "Note 1"
+    assert payload["body"] == "Changes requested"
     assert payload["url"] == "/marketplace/flea/e-note"
     assert payload["event_key"].startswith("store_verification:e-note:changes_requested:")
     assert payload["target_type"] == "store_entity" and payload["target_id"] == "e-note"
-    assert "private reviewer remark" not in payload["title"]
+    assert "private reviewer remark" not in payload["title"] + payload["body"]

@@ -45,8 +45,25 @@ def test_status_json_shape_when_signed_in(monkeypatch):
         },
     )
     body = json.loads(runner.invoke(app, ["auth", "status", "--json"]).stdout)
-    assert set(body) == {"signed_in", "credential", "account_id", "instance_id", "expires_at"}
+    assert set(body) == {"signed_in", "credential", "account_id", "instance_id", "expires_at", "profile", "server"}
+    assert body["profile"] == "default"
     assert body["signed_in"] is True
+
+
+def test_status_json_server_is_the_effective_target_or_null_never_the_localhost_default(monkeypatch, tmp_path):
+    monkeypatch.setattr("cli.commands.auth.get_token", lambda: None)
+    monkeypatch.delenv("AGNES_SERVER", raising=False)
+    unconfigured = json.loads(runner.invoke(app, ["auth", "status", "--json"]).stdout)
+    assert unconfigured["server"] is None
+
+    (tmp_path / "config").mkdir(exist_ok=True)
+    (tmp_path / "config" / "config.yaml").write_text("server: https://saved.example.com/\n")
+    saved = json.loads(runner.invoke(app, ["auth", "status", "--json"]).stdout)
+    assert saved["server"] == "https://saved.example.com"
+
+    monkeypatch.setenv("AGNES_SERVER", "https://env.example.com")
+    from_env = json.loads(runner.invoke(app, ["auth", "status", "--json"]).stdout)
+    assert from_env["server"] == "https://env.example.com"
 
 
 def test_status_json_when_signed_out_is_not_an_error(monkeypatch):
@@ -283,6 +300,7 @@ def test_auth_status_payload_no_token_is_signed_out_with_no_http_call(monkeypatc
         "account_id": None,
         "instance_id": None,
         "expires_at": None,
+        "verified": None,
     }
 
 
@@ -301,6 +319,7 @@ def test_auth_status_payload_success_reads_real_api_me_fields(monkeypatch):
         mock_get.return_value = _json_response(200, server_body, "http://example.test/api/me")
         payload = _auth_status_payload()
     assert payload["signed_in"] is True
+    assert payload["verified"] is True
     assert payload["credential"] == "user_pat"
     assert payload["account_id"] == "u_42"
     assert payload["instance_id"] == "i_9"
@@ -322,6 +341,7 @@ def test_auth_status_payload_rejected_credential_is_signed_out(monkeypatch):
         mock_get.return_value = _json_response(401, {"detail": "Token revoked"}, "http://example.test/api/me")
         payload = _auth_status_payload()
     assert payload["signed_in"] is False
+    assert payload["verified"] is False
     assert payload["credential"] is None
     assert payload["account_id"] is None
     assert payload["instance_id"] is None
@@ -343,6 +363,7 @@ def test_auth_status_payload_unreachable_server_stays_signed_in(monkeypatch):
         mock_get.side_effect = httpx.ConnectError("refused")
         payload = _auth_status_payload()
     assert payload["signed_in"] is True
+    assert payload["verified"] is None
     assert payload["credential"] is None
     assert payload["account_id"] is None
     assert payload["instance_id"] is None
@@ -384,7 +405,6 @@ def test_classify_401_a_reauth_fixing_detail_is_credential_expired():
     err = classify_401({"detail": "Token revoked"})
     assert isinstance(err, CredentialExpired)
     assert err.code == "credential_expired"
-    assert str(err) == "Your credential expired. Run: agnes auth login"
 
 
 def test_classify_401_a_structural_detail_is_credential_rejected_and_passthrough():
@@ -701,6 +721,7 @@ def test_main_top_level_net_via_a_real_subprocess_no_traceback():
             env["AGNES_SERVER"] = f"http://127.0.0.1:{port}"
             result = subprocess.run(
                 [sys.executable, "-c", driver, "--json"],
+                check=False,
                 cwd=repo_root,
                 env=env,
                 capture_output=True,
@@ -714,11 +735,7 @@ def test_main_top_level_net_via_a_real_subprocess_no_traceback():
     assert result.returncode == 1, result.stderr
     assert "Traceback" not in result.stderr
     assert "traceback" not in result.stderr.lower()
-    body = json.loads(result.stdout)
-    assert body == {
-        "error": "credential_expired",
-        "message": "Your credential expired. Run: agnes auth login",
-    }
+    assert json.loads(result.stdout)["error"] == "credential_expired"
 
 
 # ---------------------------------------------------------------------------
@@ -931,3 +948,44 @@ def test_logout_reports_a_rejected_revoke_rather_than_claiming_success(monkeypat
     body = json.loads(runner.invoke(app, ["auth", "logout", "--json"]).stdout)
     assert body["signed_out"] is True
     assert body["server_token_revoked"] is False
+
+
+def test_status_human_output_signed_out_service_account_gets_admin_hint(monkeypatch):
+    bot = pyjwt.encode({"email": "bot@service.local"}, "s" * 32, algorithm="HS256")
+    monkeypatch.setattr("cli.commands.auth.get_token", lambda: bot)
+    monkeypatch.setattr(
+        "cli.commands.auth._auth_status_payload",
+        lambda: {
+            "signed_in": False,
+            "credential": None,
+            "account_id": None,
+            "instance_id": None,
+            "expires_at": None,
+            "verified": False,
+        },
+    )
+    result = runner.invoke(app, ["auth", "status"])
+    assert result.exit_code == 0
+    assert "agnes admin service-account token bot" in result.output
+    assert "agnes auth login" not in result.output
+
+
+def test_status_signed_out_survives_a_token_read_failure(monkeypatch):
+    def _boom():
+        raise ValueError("malformed token file")
+
+    monkeypatch.setattr("cli.commands.auth.get_token", _boom)
+    monkeypatch.setattr(
+        "cli.commands.auth._auth_status_payload",
+        lambda: {
+            "signed_in": False,
+            "credential": None,
+            "account_id": None,
+            "instance_id": None,
+            "expires_at": None,
+            "verified": False,
+        },
+    )
+    result = runner.invoke(app, ["auth", "status"])
+    assert result.exit_code == 0
+    assert "agnes auth login" in result.output

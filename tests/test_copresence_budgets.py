@@ -72,7 +72,7 @@ def _make_manager(tmp_path: Path) -> ChatManager:
         provider=provider,
         workdir_mgr=wdm,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=5),
+        config=ChatConfig(enabled=True, concurrency_per_user=5, provider="docker"),
     )
 
 
@@ -271,25 +271,6 @@ def test_leaver_sink_receives_zero_frames_after_leave(co_manager_live):
     asyncio.run(_run())
 
 
-def test_add_sink_rejects_non_participant(co_manager_live):
-    mgr, live, owner, collab = co_manager_live
-
-    class _Sink:
-        frames: list = []
-
-        async def send_json(self, f):
-            self.frames.append(f)
-
-        async def close(self):
-            pass
-
-    async def _run():
-        with pytest.raises(PermissionError):
-            await mgr.add_sink(live.chat_id, _Sink(), "stranger@example.com")
-
-    asyncio.run(_run())
-
-
 class _BlockingHandle:
     """Handle whose wait() blocks until kill(), then returns a non-zero rc —
     so a parked _wait_for_exit_and_respawn would treat the kill as a crash."""
@@ -352,11 +333,9 @@ def test_leave_does_not_double_respawn(co_manager_live, monkeypatch, tmp_path):
         await asyncio.sleep(0)  # let it park on the blocking wait()
 
         await mgr.leave_session(live.chat_id, collab)
-        # Give any errant crash-driven respawn a chance to fire if the bug exists.
-        await asyncio.sleep(0.05)
+        await asyncio.wait({wait_task}, timeout=5)
 
-        # The original wait task must have been cancelled by the respawn.
-        assert wait_task.done()
+        assert wait_task.cancelled()
         # Teardown so the fresh wait task / pump don't leak.
         live.state = SessionState.DEAD
         if live.handle is not None:

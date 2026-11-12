@@ -82,12 +82,6 @@ def test_csr_does_not_duplicate_a_host_equal_to_the_primary(tmp_path):
     assert out.count("DNS:") == 1
 
 
-def test_rotator_reads_the_two_hosts_from_the_env_file():
-    text = ROTATE.read_text()
-    assert 'AGNES_ARTIFACTS_HOST="$(_env_get AGNES_ARTIFACTS_HOST)"' in text
-    assert 'DOMAIN_ALIAS="$(_env_get DOMAIN_ALIAS)"' in text
-
-
 def _run(tmp_path: Path, body: str, **env: str) -> subprocess.CompletedProcess:
     cert_dir = tmp_path / "certs"
     cert_dir.mkdir(exist_ok=True)

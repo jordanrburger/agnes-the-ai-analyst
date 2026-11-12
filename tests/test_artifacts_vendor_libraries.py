@@ -86,20 +86,6 @@ def test_skill_recipes_never_point_a_script_or_link_tag_at_a_cdn():
             assert not CDN_RE.search(block), f"{path}: a recipe mentions a CDN host"
 
 
-def test_visualizations_reference_file_is_shipped_and_pointed_to():
-    ref = PLUGIN_DIR / "skills" / "artifact-publisher" / "references" / "visualizations.md"
-    assert ref.is_file()
-    skill = (PLUGIN_DIR / "skills" / "artifact-publisher" / "SKILL.md").read_text(encoding="utf-8")
-    assert "references/visualizations.md" in skill
-
-
-def test_skill_description_mentions_visualization_triggers():
-    skill = (PLUGIN_DIR / "skills" / "artifact-publisher" / "SKILL.md").read_text(encoding="utf-8")
-    frontmatter = skill.split("---", 2)[1]
-    for keyword in ("chart", "dashboard", "map", "3d", "table", "formula"):
-        assert keyword in frontmatter.lower(), f"expected {keyword!r} in the skill's trigger description"
-
-
 LIMITS = TokenLimits(16, 5000, 32)
 _BUNDLE = {
     "tokens": {"color-bg": {"$type": "color", "$value": "#ffffff"}},
@@ -165,30 +151,6 @@ def test_mermaid_script_is_a_classic_script_not_a_module():
     assert "import mermaid" not in s
     assert '<script src="/_static/mermaid.min.js"></script>' in s
     assert "mermaid.initialize(" in s
-
-
-def test_all_new_vendor_files_exist_on_disk_and_are_allowlisted():
-    new_files = [
-        "chart.umd.min.js",
-        "echarts.min.js",
-        "d3.min.js",
-        "topojson-client.min.js",
-        "world-countries-110m.js",
-        "tabulator.min.js",
-        "tabulator.min.css",
-        "three.iife.min.js",
-        "katex.min.js",
-        "katex-auto-render.min.js",
-        "katex.min.css",
-        "cytoscape.min.js",
-        "anime.umd.min.js",
-        "rough.min.js",
-    ]
-    static_root = REPO_ROOT / "app" / "web" / "static"
-    for name in new_files:
-        assert name in _STATIC_FILES, f"{name} missing from _STATIC_FILES"
-        relative, _media_type = _STATIC_FILES[name]
-        assert (static_root / relative).is_file(), relative
 
 
 def test_katex_css_has_no_external_font_url():

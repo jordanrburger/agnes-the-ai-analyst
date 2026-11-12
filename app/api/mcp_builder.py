@@ -47,6 +47,7 @@ from app.api.builder_core import (
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
     BuilderMessage,
+    BuilderSlotOut,
     Slot,
     history_prompt_section,
     is_opening_turn,
@@ -165,7 +166,7 @@ Rules:
   partial one, and never correct one. A plausible wrong endpoint is worse than
   no endpoint.
 - NEVER put a secret in a field or in your reply. `auth_secret_env` is the NAME
-  of an environment variable (like ACME_MCP_TOKEN), never the token itself. If
+  of an environment variable (like DATABRICKS_TOKEN), never the token itself. If
   the admin pastes a token, tell them to put it in the vault field instead and
   give you the variable name.
 - You cannot see the server's tools until it has been introspected, and you
@@ -201,6 +202,25 @@ class McpTurnRequest(BaseModel):
     message: str = Field(default="", max_length=MAX_MESSAGE_CHARS)
     history: List[BuilderMessage] = Field(default_factory=list)
     draft: Optional[McpDraft] = None
+
+
+class McpPatch(BaseModel):
+    name: Optional[str] = None
+    transport: Optional[str] = None
+    url: Optional[str] = None
+    command: Optional[str] = None
+    args: Optional[List[str]] = None
+    auth_method: Optional[str] = None
+    auth_secret_env: Optional[str] = None
+    scope: Optional[str] = None
+
+
+class McpTurnResponse(BaseModel):
+    reply: str
+    patch: McpPatch
+    suggestions: List[str]
+    engine: str
+    slots: List[BuilderSlotOut]
 
 
 def _schema() -> Dict[str, Any]:
@@ -345,18 +365,23 @@ def _stub_turn(message: str, draft: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _llm_turn(
-    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
-) -> Dict[str, Any]:
+def _build_extractor() -> Any:
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
-    from src.observability.llm_context import llm_context
+    from connectors.llm import create_routed_extractor
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
-    extractor = create_extractor_from_env_or_config((instance_config or {}).get("ai"))
+    return create_routed_extractor("builder", purpose="mcp_builder_turn", ai_config=(instance_config or {}).get("ai"))
+
+
+def _llm_turn(
+    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
+) -> Dict[str, Any]:
+    from src.observability.llm_context import llm_context
+
+    extractor = _build_extractor()
     with llm_context(workload="builder", purpose="mcp_builder_turn", user_id=user_id, subject_id=subject_id):
         return extractor.extract_json(
             prompt=prompt,
@@ -367,7 +392,11 @@ def _llm_turn(
         )
 
 
-@router.post("/builder/turn")
+@router.post(
+    "/builder/turn",
+    response_model=McpTurnResponse,
+    response_model_exclude_unset=True,
+)
 async def mcp_builder_turn(payload: McpTurnRequest, user: dict = Depends(require_admin)):
     """Run one turn of the MCP builder. Proposes into the panel; writes nothing.
 
@@ -401,7 +430,7 @@ async def mcp_builder_turn(payload: McpTurnRequest, user: dict = Depends(require
                 detail={
                     "kind": "builder_llm_unavailable",
                     "hint": "No AI credential is configured on this instance — "
-                    "fill the connection in by hand, or set one up in server config.",
+                    "fill the connection in by hand, or set one up in Instance settings.",
                 },
             ) from e
         except Exception as e:

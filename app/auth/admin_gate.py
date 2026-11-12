@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import contextvars
 from contextvars import ContextVar, Token
-from typing import Optional
+from typing import Any, Callable, Optional, TypeVar
+
+T = TypeVar("T")
 
 _closed_subject: ContextVar[Optional[str]] = ContextVar("agnes_admin_gate_closed_subject", default=None)
 
@@ -19,3 +22,13 @@ def is_admin_closed_subject(subject_user_id: Optional[str]) -> bool:
     if closed is None:
         return False
     return subject_user_id is None or str(subject_user_id) == closed
+
+
+def run_with_gate_state(closed_subject_user_id: Optional[str], fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    context = contextvars.copy_context()
+
+    def isolated() -> T:
+        _closed_subject.set(closed_subject_user_id)
+        return fn(*args, **kwargs)
+
+    return context.run(isolated)

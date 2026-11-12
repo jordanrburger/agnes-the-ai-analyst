@@ -1,0 +1,27 @@
+id: net-sales-after-returns
+statement: Net sales are order revenue after discounts minus refunded returns, and a refund is netted out in the month it
+  is paid, not the month of the original order.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: net-sales-taught-ravi
+  user: ravi@outfitters.example
+  at: '2026-03-05T09:02:00Z'
+  kind: user_taught
+questions:
+- asker: omar@outfitters.example
+  asked_at: '2026-03-22'
+  question: What were net sales in February, and how are returns handled?
+  expect:
+    must_contain:
+    - refund
+    must_not_contain: []
+    tables: []
+    metrics:
+    - revenue/net_sales
+    expected_source:
+      memory_item_for: net-sales-after-returns

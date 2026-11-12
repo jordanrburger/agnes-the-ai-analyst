@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
@@ -20,7 +21,9 @@ import { useWalletApi } from '../shell/useWalletOverview'
 import { AsOf, ContainmentDialog, agentLabel, personLabel, utcText, type ControlState } from '../ui'
 import { mandateColumns } from './columns'
 import { MandateFilters, type MandateFilterNames } from './MandateFilters'
+import { PaymentWindowNote } from './PaymentWindow'
 import type { MandateIdKey, MandateSearch } from './search'
+import { pluralize } from '../../../patterns/pluralize'
 
 export interface MandatesPanelProps {
   client: MandatesApi
@@ -51,13 +54,13 @@ function namesFromRows(rows: FinanceMandate[]): MandateFilterNames {
 }
 
 function countLabel(total: number): string {
-  return `${total} ${total === 1 ? 'mandate' : 'mandates'}`
+  return pluralize(total, 'mandate')
 }
 
 function CreationNote() {
   return (
     <p role="note" aria-label="Where mandates come from" className="tw:text-muted-foreground">
-      People give their agents Spending Mandates on <a href="/agents">Agents</a> or with{' '}
+      People give their agents Spending Mandates on <AppLink href="/agents">Agents</AppLink> or with{' '}
       <code>agnes wallet mandate create</code>. Here you can see and revoke them.
     </p>
   )
@@ -82,6 +85,7 @@ export function RevokeMandate({
     enabled: result === null,
   })
   const revoke = useMutation({
+    meta: { errorShownInline: true },
     mutationFn: (reason: string) => client.revoke(mandate.id, reason),
     onSuccess: (r) => {
       setResult(r)
@@ -171,6 +175,7 @@ export function MandatesPanel({
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <CreationNote />
+      {loaded[0] && <PaymentWindowNote mandate={loaded[0]} />}
       <MandateFilters
         search={search}
         onChange={onSearch}
@@ -212,7 +217,7 @@ export function MandatesPanel({
                 {hasNextPage ? (
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="secondary"
                     size="small"
                     disabled={isFetchingNextPage}
                     onClick={() => void fetchNextPage()}

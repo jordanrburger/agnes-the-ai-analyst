@@ -6,7 +6,6 @@ set app.state.chat_config manually, and override get_current_user.
 
 from __future__ import annotations
 
-import re
 from types import SimpleNamespace
 
 import pytest
@@ -20,7 +19,7 @@ TEST_USER = {"id": "user1", "email": "alice@test.com", "is_admin": False}
 
 def _make_app(*, chat_enabled: bool = True) -> FastAPI:
     """Build a minimal FastAPI test app with the web router attached."""
-    from app.web.router import router as web_router
+    from app.web.server_routes import router as web_router
 
     app = FastAPI()
     app.include_router(web_router)
@@ -82,52 +81,21 @@ def logged_in_user():
 # ---------------------------------------------------------------------------
 
 
-def test_chat_route_html(api_client: TestClient, logged_in_user):
-    r = api_client.get("/chat")
-    assert r.status_code == 200
-    assert "text/html" in r.headers["content-type"]
-    # Template renders `Chat — {{ config.INSTANCE_NAME or (instance_brand or
-    # 'Agnes') }}` — the brand fallback fires here because the test env has
-    # no instance.yaml. Substring assertion so a real INSTANCE_NAME (e.g.
-    # "Agnes Dev") in a deployed env also passes.
-    assert "<title>Chat — " in r.text
-    # Page must go through _build_context so the Agnes chrome renders —
-    # otherwise the four base stylesheets get empty href= and the nav
-    # block short-circuits on `{% if session.user %}`. Pin both.
-    # The chrome is the rail since Wave 0 (2026-08); `class="app-header"` was
-    # the retired topnav's marker.
-    assert 'class="rail"' in r.text
-    assert "/static/style-custom.css" in r.text
-    assert 'class="chat-page-body"' in r.text
 
 
-def test_chat_route_composer_renders_without_legacy_welcome_cards(api_client: TestClient, logged_in_user):
-    """chat.html is single-surface now (no more ``ui_layout`` branching): the
-    composer form always renders, and the frozen pre-redesign capability-cards
-    partial (deleted alongside the topnav chrome) never does."""
-    r = api_client.get("/chat")
-    assert r.status_code == 200
-    assert 'id="chat-form"' in r.text
-    # Markers unique to the deleted legacy partial — proves it isn't reachable
-    # by any remaining code path, not just that the literal filename is gone.
-    assert "cloud-chat-cap-card" not in r.text
-    assert "What can I help you with?" not in r.text
-    # The dashboard empty state (its replacement) is what actually renders.
-    assert 'id="chat-capabilities"' in r.text
-    # The hero's h1 — the name of whoever is answering — plus the composer.
-    #
-    # This used to be `"Ask" in text and "anything" in text`, which passed on
-    # the copy inside the hidden "No suggested actions yet" panel ("Ask Agnes
-    # anything below, or add more relevant sources…"). That panel is deleted:
-    # it was a dead end for members, who cannot add sources. The assertion had
-    # never been reading a heading.
-    assert 'class="cld-identity"' in r.text
-    assert 'id="chat-input"' in r.text
+def test_the_chat_page_guard_follows_the_chat_config_and_the_grant(monkeypatch):
+    import app.auth.access as _access
+    from app.web.spa import _chat_page_available
 
+    def request(enabled):
+        return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(chat_config=SimpleNamespace(enabled=enabled))))
 
-def test_chat_route_redirects_when_disabled(api_client_chat_disabled: TestClient, logged_in_user):
-    r = api_client_chat_disabled.get("/chat", follow_redirects=False)
-    assert r.status_code in (302, 307)
+    monkeypatch.setattr(_access, "can_access", lambda *a, **k: True)
+    assert _chat_page_available(request(True), TEST_USER) is True
+    assert _chat_page_available(request(False), TEST_USER) is False
+    assert _chat_page_available(request(True), None) is False
+    monkeypatch.setattr(_access, "can_access", lambda *a, **k: False)
+    assert _chat_page_available(request(True), TEST_USER) is False
 
 
 def test_can_chat_computed_without_conn_threaded():
@@ -235,110 +203,6 @@ def test_can_chat_hidden_for_admin_without_explicit_grant(monkeypatch):
     assert ctx["can_chat"] is False
 
 
-class TestSkillUploadDialogDestinations:
-    """The chat Skill/Agent/Plugin dialog offers its destinations inline.
-
-    It used to be a Store-only "quick submit" that deferred metadata editing to
-    ``/store/upload`` — a route that no longer exists (the full form moved to
-    ``/store/new``), so the dialog pointed twice at a 404 and gave the uploader
-    no say in where the bundle landed.
-    """
-
-    def test_no_dead_store_upload_link(self, api_client: TestClient):
-        r = api_client.get("/chat")
-        assert r.status_code == 200
-        assert "/store/upload" not in r.text, (
-            "chat dialog links to /store/upload, which 404s — the full upload form is /store/new"
-        )
-        assert 'href="/store/new"' in r.text
-
-    def test_three_destination_checkboxes_with_private_default(self, api_client: TestClient):
-        r = api_client.get("/chat")
-        body = r.text
-        # Library: stated but not negotiable — every upload lands there.
-        assert 'id="chat-store-library"' in body
-        lib = body.split('id="chat-store-library"')[1].split(">")[0]
-        assert "checked" in lib and "disabled" in lib
-        # Stack: a real choice, pre-checked.
-        assert 'id="chat-store-stack"' in body
-        stack = body.split('id="chat-store-stack"')[1].split(">")[0]
-        assert "checked" in stack
-        assert "disabled" not in stack
-        # Sharing: a real choice, and OFF by default — private is the default
-        # for anything uploaded through chat.
-        assert 'id="chat-store-share"' in body
-        share = body.split('id="chat-store-share"')[1].split(">")[0]
-        assert "checked" not in share, "chat uploads must default to private, not shared"
-
-    def test_dialog_no_longer_titled_submit_to_the_store(self, api_client: TestClient):
-        """Title has to match what the default action does (a private Library
-        save), or the dialog promises a publish the checkboxes didn't ask for."""
-        body = api_client.get("/chat").text
-        assert "Submit to the Store" not in body
-        assert "Upload a Skill, Agent, or Plugin" in body
-
-
-def test_studio_page_keeps_chat_nav_tab(api_client: TestClient, logged_in_user, monkeypatch):
-    """Regression: the Studio landing page (``/admin/studio``) renders via the
-    reduced-context ``_chrome_ctx`` builder, which used to omit ``can_chat``.
-    The header's ``{% if can_chat %}`` gate then evaluated undefined→falsy and
-    the Chat nav tab disappeared the moment you clicked Studio — even though the
-    user had chat access (patched True by the autouse fixture). It must stay.
-    """
-    # Studio is off by default since the admin cleanup, and the route then
-    # redirects home — this regression is about the CHROME the page renders,
-    # so it needs the page to render at all.
-    monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
-    r = api_client.get("/admin/studio")
-    assert r.status_code == 200
-    # Chat destination present (the thing that regressed) …
-    # `data-tour` anchors went with the guided tour and the topnav chrome in
-    # Wave 0 (2026-08); the rail's rows are matched on their href.
-    assert 'href="/chat"' in r.text
-    # … alongside the rail's own rows, proving we didn't just render a bare
-    # page with no chrome at all.
-    assert 'href="/library"' in r.text
-    # And the header carries a real brand object, not the 'Data Analyst Portal'
-    # fallback that a missing ``config`` produced on _chrome_ctx pages.
-    assert "Data Analyst Portal" not in r.text
-
-
-def test_chrome_ctx_matches_build_context_can_chat_and_config():
-    """Anti-drift unit test: the two chrome builders must agree on ``can_chat``
-    and both must provide ``config`` for the SAME user. Divergence here is
-    exactly what hid the Chat tab (and flipped the brand) on the Studio pages,
-    so pin them together.
-    """
-    from types import SimpleNamespace as _NS
-
-    from starlette.requests import Request
-
-    from app.web.router import _build_context, _chrome_ctx
-
-    app = _NS(state=_NS(chat_config=_NS(enabled=True)))
-    scope = {
-        "type": "http",
-        "app": app,
-        "method": "GET",
-        "path": "/admin/studio",
-        "query_string": b"",
-        "headers": [],
-        "server": ("test", 80),
-        "scheme": "http",
-        "client": ("1.2.3.4", 9),
-    }
-    request = Request(scope)
-
-    full = _build_context(request, user=TEST_USER)
-    chrome = _chrome_ctx(request, TEST_USER)
-
-    # can_chat is patched True by the autouse fixture; the point is that the two
-    # builders return the SAME value, not the specific truthiness.
-    assert chrome["can_chat"] == full["can_chat"] is True
-    # Both expose a config object with the branding attributes the header reads.
-    assert chrome["config"] is not None
-    assert hasattr(chrome["config"], "INSTANCE_NAME")
-    assert hasattr(chrome["config"], "LOGO_SVG")
 
 
 def test_build_context_is_a_superset_of_chrome_ctx():
@@ -409,92 +273,23 @@ class TestWebJourneyMetricsFlag:
     in this test environment, since ``_active_backend()`` — the thing every
     repo factory consults — calls the exact same global ``use_pg()``."""
 
-    def test_true_when_switch_on_and_backend_is_postgres(self, monkeypatch):
-        from app.web.router import _web_journey_metrics_enabled
+    @pytest.mark.parametrize(
+        ("switch_on", "backend_is_pg", "expected"),
+        [
+            pytest.param(True, True, True, id="true_when_switch_on_and_backend_is_postgres"),
+            pytest.param(False, True, False, id="false_when_switch_off_even_with_postgres_backend"),
+            pytest.param(True, False, False, id="false_when_backend_is_duckdb_even_with_switch_on"),
+        ],
+    )
+    def test_flag_truth_table(self, monkeypatch, switch_on, backend_is_pg, expected):
+        from app.web.page_flags import web_journey_metrics_enabled
 
-        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-        assert _web_journey_metrics_enabled() is True
-
-    def test_false_when_switch_off_even_with_postgres_backend(self, monkeypatch):
-        from app.web.router import _web_journey_metrics_enabled
-
-        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-        assert _web_journey_metrics_enabled() is False
-
-    def test_false_when_backend_is_duckdb_even_with_switch_on(self, monkeypatch):
-        """The switch alone is not enough — a DuckDB-backed instance must
-        never enable this, since the ingest route can only 501 there."""
-        from app.web.router import _web_journey_metrics_enabled
-
-        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: False)
-        assert _web_journey_metrics_enabled() is False
+        monkeypatch.setattr("app.switches.switch_value", lambda name: switch_on)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: backend_is_pg)
+        assert web_journey_metrics_enabled() is expected
 
 
-class TestWebJourneyMetricsBodyStamp:
-    """``data-web-journey-metrics`` on ``<body>`` renders straight from
-    ``_web_journey_metrics_enabled()`` — proven at HTTP level for the one
-    combination reachable on a real, DuckDB-backed test instance (switch off
-    and switch on both resolve "0" here, since the backend is never
-    Postgres in this suite); the switch x Postgres-backend truth table
-    itself is ``TestWebJourneyMetricsFlag`` above."""
-
-    def test_stamped_0_when_switch_off(self, api_client: TestClient, monkeypatch):
-        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
-        body = api_client.get("/chat").text
-        assert 'data-web-journey-metrics="0"' in body
-
-    def test_stamped_0_when_backend_is_duckdb_even_with_switch_on(self, api_client: TestClient, monkeypatch):
-        """The switch alone is not enough — a DuckDB-backed instance must
-        never stamp "1", since the ingest route can only 501 there."""
-        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: False)
-        body = api_client.get("/chat").text
-        assert 'data-web-journey-metrics="0"' in body
 
 
-class TestUserMemoryBodyStamp:
-    def test_stamped_off_by_default(self, api_client: TestClient):
-        body = api_client.get("/chat").text
-        assert 'data-user-memory="0"' in body
-        assert 'data-user-memory-notes="0"' in body
-
-    def test_stamped_on_with_the_note_count(self, api_client: TestClient, monkeypatch):
-        monkeypatch.setattr("app.chat.user_memory.composer_state", lambda user_id: {"on": True, "notes": 3})
-        body = api_client.get("/chat").text
-        assert 'data-user-memory="1"' in body
-        assert 'data-user-memory-notes="3"' in body
 
 
-class TestMemoryControlMarkup:
-    def test_the_four_elements_are_drawn_hidden(self, api_client: TestClient):
-        body = api_client.get("/chat").text
-        for element_id in ("chat-memory-toggle", "chat-memory-chip", "chat-memory-hint", "chat-thread-memory"):
-            tag = re.search(r'<[^>]*id="%s"[^>]*>' % element_id, body)
-            assert tag is not None, element_id
-            assert " hidden" in tag.group(0), element_id
-
-    def test_label_is_fixed_and_the_hint_is_a_polite_live_region(self, api_client: TestClient):
-        body = api_client.get("/chat").text
-        assert 'aria-label="Chat without memory"' in body
-        assert re.search(r'<p[^>]*id="chat-memory-hint"[^>]*aria-live="polite"', body)
-
-
-class TestArtifactMenuEntry:
-    """The "+" menu's Artifact item opens a picker backed by ``GET /api/artifacts``,
-    which answers ``404 artifacts_disabled`` while the ``artifacts`` switch is off —
-    so the entry is drawn only while the switch is on."""
-
-    def test_menu_has_no_artifact_entry_while_artifacts_are_off(self, api_client: TestClient, monkeypatch):
-        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
-        body = api_client.get("/chat").text
-        assert 'id="chat-plus-menu"' in body
-        assert 'data-upload-action="artifact"' not in body
-        assert 'data-upload-action="data"' in body
-
-    def test_menu_offers_the_artifact_entry_once_artifacts_are_on(self, api_client: TestClient, monkeypatch):
-        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
-        body = api_client.get("/chat").text
-        assert 'data-upload-action="artifact"' in body

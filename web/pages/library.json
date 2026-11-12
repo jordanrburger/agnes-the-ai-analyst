@@ -1,0 +1,18 @@
+{
+  "path": "/library",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Library",
+    "chrome": "app",
+    "admin": false,
+    "sheet": true,
+    "full_width": true,
+    "redirect": "library_named"
+  },
+  "gate": {
+    "seed": "library-connected"
+  }
+}

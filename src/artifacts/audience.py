@@ -66,6 +66,62 @@ def reaches_everyone(artifact: dict, *, visibility: str | None = None, instance_
     return vis == "public" or (vis == "instance" and aud == "everyone")
 
 
+def ended_targets(artifact_id: str) -> set[tuple[str, str]]:
+    from src.repositories import RequiresPostgresBackend, artifact_access_ends_repo
+
+    try:
+        rows = artifact_access_ends_repo().list_for(artifact_id)
+    except RequiresPostgresBackend:
+        return set()
+    return {(str(r["target_kind"]), str(r["target_id"])) for r in rows if r.get("ended")}
+
+
+def live_reach(
+    artifact: dict,
+    grant_group_ids: Iterable[str] | None = None,
+    grant_user_ids: Iterable[str] | None = None,
+    *,
+    visibility: str | None = None,
+    instance_audience: str | None = None,
+    inactive: set[tuple[str, str]] | None = None,
+) -> dict:
+    from src.artifacts.access_ends import EVERYONE, GROUP, PUBLIC_LINK, USER
+    from src.grant_scopes import EVERYONE_TARGET_ID
+
+    if inactive is None:
+        inactive = ended_targets(str(artifact["id"]))
+    if not inactive:
+        return {
+            "grant_group_ids": grant_group_ids,
+            "grant_user_ids": grant_user_ids,
+            "visibility": visibility,
+            "instance_audience": instance_audience,
+        }
+    vis = visibility if visibility is not None else artifact.get("visibility")
+    aud = instance_audience if instance_audience is not None else artifact.get("instance_audience")
+    if vis == "public" and (PUBLIC_LINK, "") in inactive:
+        vis, aud = "instance", "shared"
+    everyone_out = (EVERYONE, "") in inactive
+    if vis == "instance" and aud == "everyone" and everyone_out:
+        aud = "shared"
+    if grant_group_ids is None:
+        from src.artifacts.service import service
+
+        grant_group_ids = service().share_group_ids(str(artifact["id"]))
+    if grant_user_ids is None:
+        from src.repositories import artifacts_repo
+
+        grant_user_ids = artifacts_repo().share_user_ids(str(artifact["id"]))
+    everyone_ids = {EVERYONE_TARGET_ID, everyone_group_id()}
+    groups = [
+        g
+        for g in grant_group_ids
+        if g and (GROUP, str(g)) not in inactive and not (everyone_out and str(g) in everyone_ids)
+    ]
+    users = [u for u in grant_user_ids if (USER, str(u)) not in inactive]
+    return {"grant_group_ids": groups, "grant_user_ids": users, "visibility": vis, "instance_audience": aud}
+
+
 def effective_audience(
     artifact: dict,
     grant_group_ids: Iterable[str] | None = None,
@@ -134,6 +190,12 @@ def audience_covers(
     return not uncovered_users(artifact, audience, grant_user_ids)
 
 
+def live_audience_covers(artifact: dict) -> bool:
+    if (artifact.get("data_mode") or "none") != "shared":
+        return True
+    return audience_covers(artifact, **live_reach(artifact))
+
+
 def owner_covered(artifact: dict, allowed_group_ids: Iterable[str]) -> bool:
     """Whether the account's allowed groups cover the artifact's OWNER.
 
@@ -153,7 +215,7 @@ def owner_covered(artifact: dict, allowed_group_ids: Iterable[str]) -> bool:
     groups = _member_group_ids(str(owner))
     if allowed & groups:
         return True
-    return _is_admin(groups)
+    return _is_admin(groups) or _is_super_admin(str(owner))
 
 
 def _member_group_ids(user_id: str) -> set[str]:
@@ -171,6 +233,12 @@ def _is_admin(group_ids: set[str]) -> bool:
 
     admin = _get_group_id_by_name(SYSTEM_ADMIN_GROUP)
     return admin is not None and str(admin) in group_ids
+
+
+def _is_super_admin(user_id: str) -> bool:
+    from app.auth.super_admin import is_super_admin_in_mode
+
+    return is_super_admin_in_mode(user_id)
 
 
 def uncovered_groups(
@@ -226,7 +294,7 @@ def uncovered_users(
         groups = _member_group_ids(uid)
         if allowed & groups:
             continue
-        if _is_admin(groups):
+        if _is_admin(groups) or _is_super_admin(uid):
             continue
         uncovered.append(uid)
     return uncovered
@@ -235,7 +303,7 @@ def uncovered_users(
 def require_audience(artifact: dict, *, status_code: int = 409) -> None:
     """Raise ``audience_exceeded`` unless the backing account covers the
     artifact's current audience — the check every data call makes."""
-    if not audience_covers(artifact):
+    if not live_audience_covers(artifact):
         raise ArtifactError(
             "audience_exceeded",
             status_code,

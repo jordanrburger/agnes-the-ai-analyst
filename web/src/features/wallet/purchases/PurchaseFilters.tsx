@@ -208,7 +208,7 @@ export function PurchaseFilters({
           <Button
             key={preset.id}
             type="button"
-            variant="outline"
+            variant="secondary"
             size="small"
             onClick={() => onChange(preset.apply(search))}
           >
@@ -216,7 +216,7 @@ export function PurchaseFilters({
           </Button>
         ))}
         {isFiltered(search) && (
-          <Button type="button" variant="outline" size="small" onClick={() => onChange({})}>
+          <Button type="button" variant="secondary" size="small" onClick={() => onChange({})}>
             Clear filters
           </Button>
         )}
@@ -287,7 +287,7 @@ export function PurchaseFilters({
             <li key={chip.key}>
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 size="small"
                 aria-label={`Remove filter ${chip.label}`}
                 onClick={() => onChange(chip.remove)}

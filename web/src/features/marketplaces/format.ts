@@ -1,12 +1,10 @@
+import { formatTimestamp } from '../../patterns'
 import type { Marketplace } from './types'
 
-export function fmtDate(s: string | null | undefined): string {
-  if (!s) return '—'
-  try {
-    return new Date(s).toLocaleString() || '—'
-  } catch {
-    return s
-  }
+export function dateInputValue(s: string | null | undefined): string {
+  if (!s) return ''
+  const d = new Date(s)
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10)
 }
 
 export function shortSha(s: string | null | undefined): string {
@@ -23,7 +21,7 @@ export function nextNightlySync(): string {
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 3, 0, 0),
   )
   if (next <= now) next.setUTCDate(next.getUTCDate() + 1)
-  return new Date(next.toISOString()).toLocaleString()
+  return formatTimestamp(next, { mode: 'absolute' })
 }
 
 export interface SyncScheduleFacts {
@@ -41,8 +39,8 @@ export function syncScheduleFacts(m: Marketplace | null | undefined): SyncSchedu
     !m || !m.last_synced_at
       ? 'Never synced yet.'
       : m.last_error
-        ? `Last attempt ${fmtDate(m.last_synced_at)} failed.`
-        : `Last synced ${fmtDate(m.last_synced_at)}.`
+        ? `Last attempt ${formatTimestamp(m.last_synced_at)} failed.`
+        : `Last synced ${formatTimestamp(m.last_synced_at)}.`
   return {
     syncable: true,
     cadence: 'Daily at 03:00 UTC',

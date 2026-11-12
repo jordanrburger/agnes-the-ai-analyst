@@ -10,9 +10,23 @@ from ``src.db_pg`` and adds it to the ``__all__`` re-export below.
 from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
+from src.models.admin_queue_notification_state import AdminQueueNotificationState
+from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
+from src.models.agent_exchanges import AgentChannel, AgentExchange, AgentExchangePolicy, AgentThreadWatch
+from src.models.agent_handoffs import AgentHandoff, AgentHandoffPermission
 from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.agent_avatars import AgentAvatar
+from src.models.agent_instruction_revisions import AgentInstructionRevision
+from src.models.agent_pauses import AgentPause
+from src.models.agent_run_shadows import AgentRunShadow
+from src.models.agent_settings_versions import AgentPriorities, AgentSettingsVersion
+from src.models.agent_settings_changes import AgentSettingsChange
+from src.models.agent_questions import AgentContact, AgentQuestion
+from src.models.cant_answer_reports import CantAnswerReport
+from src.models.agent_tasks import AgentTask, AgentTaskRun
 from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
+from src.models.copilot_background_runs import CopilotBackgroundRun
 from src.models.agent_tool_approvals import AgentToolApproval
 from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
 from src.models.agents import (
@@ -28,6 +42,7 @@ from src.models.agents import (
     LlmUsage,
 )
 from src.models.artifact_access_requests import ArtifactAccessRequest
+from src.models.artifact_ownership_transfers import ArtifactOwnershipTransfer
 from src.models.artifacts import (
     Artifact,
     ArtifactBlobDeletion,
@@ -37,9 +52,13 @@ from src.models.artifacts import (
     ArtifactCounter,
     ArtifactDataSnapshot,
     ArtifactDecision,
+    ArtifactEditorAssistSpend,
+    ArtifactEvent,
     ArtifactExpiryNotice,
+    ArtifactFollow,
     ArtifactGrant,
     ArtifactLink,
+    ArtifactMetricUsage,
     ArtifactRead,
     ArtifactSearchIndex,
     ArtifactUsageEvent,
@@ -50,33 +69,85 @@ from src.models.artifacts import (
     ArtifactWatch,
     ArtifactWatchChannel,
     ArtifactWebhook,
+    ArtifactWorkingCopy,
+    PersonalAgentSetting,
 )
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
+from src.models.chat_channels import (
+    ChatChannel,
+    ChatChannelArtifactGrant,
+    ChatChannelContextBlock,
+    ChatChannelContextPolicy,
+    ChatChannelContribution,
+    ChatChannelContributionGuardRail,
+    ChatChannelContributionUse,
+    ChatChannelGuardRail,
+    ChatChannelGuardRailQuestion,
+    ChatChannelInvitation,
+    ChatChannelMember,
+    ChatChannelMemberGuardRail,
+    ChatChannelMemberRequest,
+    ChatChannelMessage,
+    ChatChannelReadMark,
+    ChatChannelScopeItem,
+    ChatChannelThread,
+    ChatChannelToolCall,
+    ChatChannelTurn,
+)
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_turn_outputs import ChatTurnOutput
+from src.models.chat_turns import ChatOwner, ChatTurn
+from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
-from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
+from src.models.client_sessions import (
+    ClientIdentity,
+    ClientSession,
+    ClientSessionEvent,
+    ClientSessionProjection,
+    OtlpInboxRow,
+    TelemetryBatch,
+)
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
+from src.models.company_decisions import CompanyDecision
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
+from src.models.data_app_collaborators import DataAppCollaborator
+from src.models.data_app_deployments import DataAppDeployment
+from src.models.data_app_files import DataAppFile
+from src.models.data_app_jobs import DataAppJob, DataAppJobRun
 from src.models.data_app_tables import DataAppTable
+from src.models.data_app_path_usage_days import DataAppPathUsageDay
+from src.models.data_app_usage_days import DataAppUsageDay
 from src.models.data_apps import DataApp
+from src.models.knowledge_repositories import (
+    KnowledgeRepository,
+    KnowledgeRepositoryChunk,
+    KnowledgeRepositoryFile,
+    KnowledgeRepositoryLink,
+)
+from src.models.knowledge_repository_leases import KnowledgeRepositoryLease
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
+from src.models.agent_action_policy import AgentActionTool
 from src.models.agent_connection_sign_ins import AgentConnectionSignIn
 from src.models.content_system_example_imports import ContentSystemExampleImport
 from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
 from src.models.extraction import ExtractionRun
 from src.models.extraction_conditions import ExtractionCondition
+from src.models.extraction_coverage import ExtractionCoverage
 from src.models.graph_collection_stats import (
     EdgeCollectionMembership,
     NodeCollectionMembership,
     GraphCollectionStats,
     NodeCollectionTypeCounts,
 )
-from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
+from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasFileSource, NodeAliasSource, IngestRun
+from src.models.graph_merge import GraphMergeLog, GraphMergeRetainedClaim
 from src.models.facts_llm_cache import FactsLlmCache
+from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
+from src.models.directory import OrgSource, UserOrgAttributes
 from src.models.source_access import (
     BigQueryEnforcementEpoch,
     MaterializedResultBases,
@@ -84,22 +155,17 @@ from src.models.source_access import (
     SourceUserCredential,
 )
 from src.models.group_sync_state import GroupSyncState
+from src.models.home_layouts import HomeLayout
+from src.models.home_pins import HomePin
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
+from src.models.issue_triage import IssueReleasedKey, IssueResponderMove, IssueTriage, IssueTriageRubric
 from src.models.jobs import Job
 from src.models.knowledge import (
-    KnowledgeContradiction,
-    KnowledgeItem,
-    KnowledgeItemDomain,
-    KnowledgeItemFollowUp,
-    KnowledgeItemRelation,
-    KnowledgeItemUserDismissed,
-    KnowledgeVote,
     MemoryDomain,
     MemoryDomainSuggestion,
-    VerificationEvidence,
 )
 from src.models.knowledge_digests import KnowledgeDigest
-from src.models.llm_observability import ChatMessageFeedback, LlmCall
+from src.models.llm_observability import ChatMessageFeedback, LlmCall, LlmCallIntent
 from src.models.lookup import (
     BqMetadataCache,
     ColumnMetadata,
@@ -117,9 +183,20 @@ from src.models.mcp import (
     ToolGrant,
     ToolRegistry,
 )
+from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
+from src.models.mcp_source_instructions import MCPSourceInstructions
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
+from src.models.mcp_source_status import MCPSourceStatus
+from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
 from src.models.memory_detection_runs import MemoryDetectionRun
-from src.models.memory_signals import MemorySignal, MemorySignalCapture
+from src.models.memory_items import (
+    MemoryItem,
+    MemoryItemDismissal,
+    MemoryItemDomain,
+    MemoryItemRevision,
+    MemoryItemUsage,
+)
+from src.models.memory_signals import MemoryOpenQuestion, MemoryOpenQuestionGroup, MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
     PendingCode,
@@ -127,11 +204,37 @@ from src.models.misc import (
     TableProfile,
     TelegramLink,
 )
-from src.models.notifications import Notification
+from src.models.certified_queries import (
+    ArtifactCertifiedQueryUsage,
+    CertifiedQuery,
+    CertifiedQueryCertification,
+    CertifiedQueryCheck,
+)
+from src.models.metric_approvals import MetricApproval, MetricExecutionPolicy, MetricOwner, MetricReferenceLink
+from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
+from src.models.personal_agent import (
+    PersonalAgent,
+    PersonalAgentBatch,
+    PersonalAgentDigest,
+    PersonalAgentDigestItem,
+    PersonalAgentDisposition,
+    PersonalAgentIntent,
+    PersonalAgentMissedReport,
+    PersonalAgentNote,
+    PersonalAgentNotice,
+    PersonalAgentOutbox,
+    PersonalAgentRule,
+    PersonalAgentSpend,
+)
+from src.models.ops_export import OpsExportState
+from src.models.otlp_ledger import OtlpLockWaitMinute, OtlpOutcomeMinute, OtlpRejectedTokenMinute
+from src.models.product_events import McpClientName, ProductEvent, ProductEventsState
+from src.models.push import PushDelivery, PushDevice
 from src.models.process_restart import ProcessRestartRequest
+from src.models.standing_instructions import StandingInstruction, StandingInstructionRevision
 from src.models.rbac import (
     ResourceGrant,
     User,
@@ -140,12 +243,16 @@ from src.models.rbac import (
 )
 from src.models.recipes import Recipe
 from src.models.semantic import DataPackageSemanticModel, SemanticModel, SemanticSource
+from src.models.semantic_annotations import SemanticAnnotation
 from src.models.semantic_coverage import ResourceSourceTag
-from src.models.semantic_feedback import SemanticFeedback
+from src.models.semantic_feedback import SemanticFeedback, SemanticFeedbackOccurrence, SemanticFeedbackVote
 from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
+from src.models.session_failure_issues import SessionFailureIssue, SessionFailureIssueConversation
 from src.models.session_saved_views import SessionSavedView
+from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
+from src.models.session_topic_findings import SessionTopicFinding
 from src.models.session_topics import (
     SessionFacetEmbedding,
     SessionTopic,
@@ -153,10 +260,14 @@ from src.models.session_topics import (
     SessionTopicRun,
 )
 from src.models.share_requests import ShareRequest
+from src.models.connection_access_requests import ConnectionAccessRequest
+from src.models.sharepoint_access import SpContentDependency
 from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem
 from src.models.sso import SsoConfig, UserExternalIdentity
 from src.models.store import (
     MarketplacePlugin,
+    MarketplacePluginHistory,
+    MarketplacePluginVersionEvent,
     MarketplaceRegistry,
     StoreEntity,
     StoreEntityVote,
@@ -179,8 +290,23 @@ from src.models.telemetry import (
     UsageTurn,
     UserObservabilityView,
 )
+from src.models.teams import TeamsBindingCode, TeamsIdentity, TeamsThread
 from src.models.user_journey import UserJourneyState
+from src.models.user_memory_settings import UserMemorySetting
+from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
+from src.models.voice import (
+    AgentInstructionArtifact,
+    AgentVoiceExtension,
+    AgentVoiceSettings,
+    PhoneEnrolmentChallenge,
+    UserPhoneNumber,
+    UserPhonePin,
+    VoiceCall,
+    VoiceCallTranscriptChunk,
+    VoiceDtmfFailure,
+)
 from src.models.vault import SystemSecret
+from src.models.voice_outbound import VoiceOutboundCall
 from src.models.wallet import (
     Merchant,
     SpendingMandate,
@@ -193,9 +319,63 @@ from src.models.wallet import (
 )
 from src.models.wallet_access import AccessCredential, AccessUsage, PurchasedAccess, PurchasedAccessGroup
 from src.models.web_journeys import WebJourneySample
+from src.models.workflows import (
+    Workflow,
+    WorkflowActivation,
+    WorkflowApproval,
+    WorkflowAttempt,
+    WorkflowBudgetReservation,
+    WorkflowConsent,
+    WorkflowCursor,
+    WorkflowDeputy,
+    WorkflowDeputyEvent,
+    WorkflowEventKey,
+    WorkflowEventOutbox,
+    WorkflowEventRevision,
+    WorkflowEventWebhook,
+    WorkflowInvocation,
+    WorkflowReceipt,
+    WorkflowReceiptEvent,
+    WorkflowRun,
+    WorkflowRunEventSequence,
+    WorkflowRunInput,
+    WorkflowStepRun,
+    WorkflowTrigger,
+    WorkflowTriggerDelivery,
+    WorkflowVersion,
+)
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AgentActionTool",
+    "AgentConnectionSignIn",
+    "AgentSettingsChange",
+    "GraphMergeLog",
+    "GraphMergeRetainedClaim",
+    "Workflow",
+    "WorkflowActivation",
+    "WorkflowApproval",
+    "WorkflowAttempt",
+    "WorkflowBudgetReservation",
+    "WorkflowConsent",
+    "WorkflowCursor",
+    "WorkflowDeputy",
+    "WorkflowDeputyEvent",
+    "WorkflowEventKey",
+    "WorkflowEventOutbox",
+    "WorkflowEventRevision",
+    "WorkflowEventWebhook",
+    "WorkflowInvocation",
+    "WorkflowReceipt",
+    "WorkflowReceiptEvent",
+    "WorkflowRun",
+    "WorkflowRunEventSequence",
+    "WorkflowRunInput",
+    "WorkflowStepRun",
+    "WorkflowTrigger",
+    "WorkflowTriggerDelivery",
+    "WorkflowVersion",
+    "AgentInstructionRevision",
     "AccessCredential",
     "AccessUsage",
     "PurchasedAccess",
@@ -211,9 +391,26 @@ __all__ = [
     "AccessPolicyRevision",
     "Agent",
     "AgentArtifact",
+    "AgentChannel",
     "AgentCredential",
+    "AgentExchange",
+    "AgentExchangePolicy",
+    "AgentHandoff",
+    "AgentHandoffPermission",
+    "AgentThreadWatch",
     "AgentExecutionProfile",
+    "AgentContact",
+    "AgentAvatar",
+    "AgentPause",
+    "AgentRunShadow",
+    "AgentPriorities",
+    "AgentSettingsVersion",
+    "AgentQuestion",
+    "CantAnswerReport",
+    "AgentTask",
+    "AgentTaskRun",
     "AgentJobBinding",
+    "CopilotBackgroundRun",
     "AgentJobDelivery",
     "AgentTurnOutcome",
     "AgentMemory",
@@ -228,12 +425,15 @@ __all__ = [
     "Artifact",
     "ArtifactBlobDeletion",
     "ArtifactAccessRequest",
+    "ArtifactOwnershipTransfer",
     "ArtifactCommentMention",
     "ArtifactCommentReply",
     "ArtifactCommentThread",
     "ArtifactCounter",
     "ArtifactDataSnapshot",
+    "ArtifactMetricUsage",
     "ArtifactDecision",
+    "ArtifactEditorAssistSpend",
     "ArtifactExpiryNotice",
     "ArtifactGrant",
     "ArtifactLink",
@@ -244,21 +444,50 @@ __all__ = [
     "ArtifactUserGrant",
     "ArtifactUserTag",
     "ArtifactVersion",
+    "ArtifactWorkingCopy",
     "ArtifactWatch",
     "ArtifactWatchChannel",
     "ArtifactWebhook",
+    "ArtifactEvent",
+    "ArtifactFollow",
+    "PersonalAgentSetting",
     "AuditLog",
     "BqMetadataCache",
     "ChatBrokerTicket",
     "ChatMessage",
     "ChatMessageFeedback",
     "ChatSession",
+    "ChatOwner",
+    "ChatTurn",
+    "ChatChannel",
+    "ChatChannelArtifactGrant",
+    "ChatChannelContextBlock",
+    "ChatChannelContextPolicy",
+    "ChatChannelContribution",
+    "ChatChannelContributionGuardRail",
+    "ChatChannelContributionUse",
+    "ChatChannelGuardRail",
+    "ChatChannelGuardRailQuestion",
+    "ChatChannelInvitation",
+    "ChatChannelMember",
+    "ChatChannelMemberGuardRail",
+    "ChatChannelMemberRequest",
+    "ChatChannelMessage",
+    "ChatChannelReadMark",
+    "ChatChannelScopeItem",
+    "ChatChannelThread",
+    "ChatChannelToolCall",
+    "ChatChannelTurn",
+    "ChatTurnOutput",
     "ChatUpload",
+    "ChatUploadConversion",
     "Claim",
     "ClientIdentity",
     "ClientSession",
     "ClientSessionEvent",
+    "ClientSessionProjection",
     "ColumnMetadata",
+    "CompanyDecision",
     "ConnectionSecret",
     "CorpusChunk",
     "CorpusFile",
@@ -266,7 +495,19 @@ __all__ = [
     "CorpusFileSource",
     "Correction",
     "DataApp",
+    "DataAppCollaborator",
+    "KnowledgeRepository",
+    "KnowledgeRepositoryChunk",
+    "KnowledgeRepositoryFile",
+    "KnowledgeRepositoryLink",
+    "KnowledgeRepositoryLease",
+    "DataAppDeployment",
+    "DataAppFile",
+    "DataAppJob",
+    "DataAppJobRun",
     "DataAppTable",
+    "DataAppPathUsageDay",
+    "DataAppUsageDay",
     "DataPackage",
     "DataPackageSemanticModel",
     "DataPackageTable",
@@ -278,9 +519,11 @@ __all__ = [
     "EdgeCollectionMembership",
     "ExportWatermark",
     "ExtractionCondition",
+    "ExtractionCoverage",
     "ExtractionRun",
     "Node",
     "NodeAlias",
+    "NodeAliasFileSource",
     "NodeAliasSource",
     "NodeCollectionMembership",
     "GraphCollectionStats",
@@ -289,74 +532,129 @@ __all__ = [
     "FileCorpus",
     "GlossaryTerm",
     "GoogleGroupSyncState",
+    "OrgSource",
+    "OtlpInboxRow",
+    "UserOrgAttributes",
     "BigQueryEnforcementEpoch",
     "MaterializedResultBases",
     "SourceOAuthFlow",
     "SourceUserCredential",
     "GroupSyncState",
     "IdempotencyKey",
+    "ImprovementProposal",
+    "ImprovementProposalEvidence",
     "IngestRun",
     "InstanceTemplate",
     "IssueComment",
     "IssueCommentAttachment",
+    "HomeLayout",
+    "HomePin",
     "IssueReport",
+    "IssueReleasedKey",
+    "IssueResponderMove",
+    "IssueTriage",
+    "IssueTriageRubric",
     "Job",
-    "KnowledgeContradiction",
     "KnowledgeDigest",
-    "KnowledgeItem",
-    "KnowledgeItemDomain",
-    "KnowledgeItemFollowUp",
-    "KnowledgeItemRelation",
-    "KnowledgeItemUserDismissed",
-    "KnowledgeVote",
     "LlmCall",
+    "LlmCallIntent",
     "LlmUsage",
     "MCPOAuthFlow",
     "MCPSecret",
     "MCPSource",
     "MCPSourceMemberAccess",
+    "MCPSourceInstructions",
+    "MCPSourceStatus",
     "MCPSourceOAuthClient",
     "MCPUserOAuthToken",
     "MCPUserSecret",
     "MarketplacePlugin",
+    "MarketplacePluginHistory",
+    "MarketplacePluginVersionEvent",
     "MarketplaceRegistry",
+    "MemoryCheck",
+    "MemoryCheckAttempt",
+    "MemoryCheckEvaluation",
+    "MemoryCheckRun",
     "MemoryDetectionRun",
     "MemoryDomain",
     "MemoryDomainSuggestion",
+    "MemoryItem",
+    "MemoryItemDismissal",
+    "MemoryItemDomain",
+    "MemoryItemRevision",
+    "MemoryItemUsage",
+    "MemoryOpenQuestion",
+    "MemoryOpenQuestionGroup",
     "MemorySignal",
     "MemorySignalCapture",
     "MetricDefinition",
     "NewsTemplate",
     "Notification",
+    "NotificationInboxSeen",
+    "AdminQueueNotificationState",
+    "AgentNotifyOutbox",
     "OAuthAccessToken",
     "OAuthAuthCode",
     "OAuthClient",
     "OAuthRefreshToken",
     "OntologyDraft",
     "PendingCode",
+    "PersonalAgent",
+    "PersonalAgentBatch",
+    "PersonalAgentDigest",
+    "PersonalAgentDigestItem",
+    "PersonalAgentDisposition",
+    "PersonalAgentIntent",
+    "PersonalAgentMissedReport",
+    "PersonalAgentNote",
+    "PersonalAgentNotice",
+    "PersonalAgentOutbox",
+    "PersonalAgentRule",
+    "StandingInstruction",
+    "StandingInstructionRevision",
+    "PersonalAgentSpend",
     "PersonalAccessToken",
     "ProcessRestartRequest",
     "Recipe",
     "ResourceGrant",
     "ResourceSourceTag",
     "ScriptRegistry",
+    "SemanticAnnotation",
     "SemanticFeedback",
+    "SemanticFeedbackOccurrence",
+    "SemanticFeedbackVote",
+    "ArtifactCertifiedQueryUsage",
+    "CertifiedQuery",
+    "CertifiedQueryCertification",
+    "CertifiedQueryCheck",
+    "MetricApproval",
+    "MetricExecutionPolicy",
+    "MetricOwner",
+    "MetricReferenceLink",
     "SemanticHealthMute",
     "SemanticModel",
     "SemanticSource",
     "SessionAnnotation",
     "SessionFacet",
+    "SessionFailureIssue",
+    "SessionFailureIssueConversation",
     "SessionFacetEmbedding",
     "SessionProcessorState",
     "SessionSavedView",
     "UiPreviewFeedback",
+    "SessionTaxonomyEvent",
+    "SessionTaxonomyNode",
+    "SessionTopicFinding",
     "SessionTopic",
     "SessionTopicAssignment",
     "SessionTopicRun",
     "SetupToken",
     "ShareRequest",
+    "ConnectionAccessRequest",
     "SharepointConnectionState",
     "SharepointCrawlItem",
+    "SpContentDependency",
     "SourceConnection",
     "SsoConfig",
     "StoreEntity",
@@ -383,6 +681,7 @@ __all__ = [
     "UsageTurn",
     "User",
     "UserExternalIdentity",
+    "UserMemorySetting",
     "UserGroup",
     "UserGroupMember",
     "UserJourneyState",
@@ -392,7 +691,31 @@ __all__ = [
     "UserStoreInstall",
     "UserSyncSettings",
     "UserWorkdir",
-    "VerificationEvidence",
     "ViewOwnership",
     "WebJourneySample",
+    "McpClientName",
+    "ProductEvent",
+    "OpsExportState",
+    "OtlpLockWaitMinute",
+    "OtlpOutcomeMinute",
+    "OtlpRejectedTokenMinute",
+    "ProductEventsState",
+    "PushDelivery",
+    "PushDevice",
+    "AgentInstructionArtifact",
+    "AgentVoiceSettings",
+    "PhoneEnrolmentChallenge",
+    "UserPhoneNumber",
+    "UserAgentApprovalLevel",
+    "UserPreference",
+    "VoiceCall",
+    "VoiceCallTranscriptChunk",
+    "AgentVoiceExtension",
+    "UserPhonePin",
+    "VoiceDtmfFailure",
+    "VoiceOutboundCall",
+    "TeamsIdentity",
+    "GoogleChatBinding",
+    "TeamsBindingCode",
+    "TeamsThread",
 ]

@@ -9,23 +9,36 @@ no ``src/db.py`` ladder step and no DuckDB repository sibling. See
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, Sequence, String, Text, text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Sequence,
+    String,
+    Text,
+    text,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
 
+
+def issue_ref(report: Mapping[str, Any], *, prefix: str = "#") -> str:
+    return report.get("external_key") or f"{prefix}{report['number']}"
+
+
 ISSUE_KINDS: tuple[str, ...] = ("bug", "wrong_answer", "request", "question", "other")
-#: ``awaiting_customer`` is written by ONE caller, the inbound tracker push
-#: (``apply_external_change``): support moved the ticket to a state that says
-#: the ball is the reporter's. Nothing in Agnes sets it, and a reporter cannot
-#: reach it by commenting. It is deliberately vendor-neutral rather than the
-#: tracker's own workflow name, or every rename over there becomes a migration
-#: here.
 ISSUE_STATUSES: tuple[str, ...] = ("open", "awaiting_customer", "resolved")
+IGNORED_CHANGE_REASONS: tuple[str, ...] = ("other_ticket", "resolved_unlinked", "released")
 #: A LIST FILTER, never a stored value: no row ever holds it. The list filter
 #: is exact equality (``issue_reports_pg._list``), so filtering on ``open``
 #: alone would drop a report the tracker moved to ``awaiting_customer`` out of
@@ -50,7 +63,7 @@ ISSUE_SURFACES: tuple[str, ...] = ("web", "cli", "mcp")
 #: no CHECK -- so the two sets below are derived from this one and
 #: ``tests/test_issue_comment_author_kinds.py`` holds them to it. A value that
 #: is not here is a value nothing can store.
-COMMENT_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin", "support")
+COMMENT_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin", "support", "participant")
 
 #: What the inbound push may say, and what each one is stored as.
 #:
@@ -70,12 +83,13 @@ WIRE_AUTHOR_KINDS: dict[str, str] = {
     "reporter": "reporter",
     "admin": "support",
     "support": "support",
+    "participant": "participant",
 }
 
 #: The kinds the outbound queue may send: everything written HERE. ``support``
 #: is excluded because it ARRIVED from the tracker, and sending it back would
 #: put the tracker's own words on its own ticket twice.
-OUTBOUND_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin")
+OUTBOUND_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin", "participant")
 
 #: The same set as one SQL fragment, so the queue query, the overtake guard
 #: and the partial index predicate cannot drift apart. Composed from the tuple
@@ -113,6 +127,8 @@ ATTACHMENT_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{1,128}\Z")
 #: digits, and the intake's JavaScript ``\d`` matches ASCII only, so an id in
 #: Arabic-Indic digits would pass here and be refused there.
 TRACKER_ATTACHMENT_ID_RE = re.compile(r"\A[0-9]{1,128}\Z")
+
+WIRE_UPLOAD_MAX_BYTES = 3_500_000
 
 ISSUE_NUMBER_SEQ = Sequence("issue_reports_number_seq")
 
@@ -181,6 +197,11 @@ class IssueReport(Base):
     #: make the first local comment newer than every later snapshot and
     #: every inbound change would be ignored from then on.
     external_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    external_replies_closed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    external_resolved_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    external_key_history: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")
+    )
 
     # -- outbound send scheduling (migration 0126) ---------------------
     #
@@ -272,6 +293,7 @@ class IssueComment(Base):
     author_id: Mapped[str | None] = mapped_column(String, nullable=True)
     author_email: Mapped[str | None] = mapped_column(String, nullable=True)
     author_kind: Mapped[str] = mapped_column(String, nullable=False)
+    author_team: Mapped[str | None] = mapped_column(String, nullable=True)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
@@ -317,21 +339,6 @@ class IssueComment(Base):
     __table_args__ = (
         Index("idx_issue_comments_issue_created", "issue_id", "created_at"),
         Index("idx_issue_comments_owner", "issue_owner_id"),
-        # Partial + unique: the deduplication read and the insert that
-        # follows it are two steps, and two inbound pushes for one report
-        # can run concurrently. The index is what stops that window
-        # producing a duplicate — the loser aborts, the endpoint catches it
-        # and answers 409, and the sender re-pushes into a state the read
-        # can see. Partial because a locally authored comment has no
-        # external id and several such NULLs on one issue are the ordinary
-        # case.
-        #
-        # Tested in two halves, because the race itself cannot be staged
-        # deterministically: the constraint's own behaviour against a live
-        # database in `tests/db_pg/test_issue_reports_external_pg.py`, and
-        # the endpoint's response to it in
-        # `TestConcurrentInsertConflict`. Neither test runs two overlapping
-        # transactions, and no test here should claim to.
         Index(
             "uq_issue_comments_external_id",
             "issue_id",
@@ -401,13 +408,12 @@ class IssueCommentAttachment(Base):
     #: way a NULL ``external_key`` is the send queue: a transient failure
     #: needs no flag, because the next tick simply tries again.
     stored_path: Mapped[str | None] = mapped_column(Text, nullable=True)
-    #: Non-retryable only — a file past the tracker's response ceiling, or one
-    #: deleted over there. Set on a blip and this file is stranded for ever.
     fetch_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     next_attempt_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    fetch_faults: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -503,6 +509,7 @@ class IssueCommentUpload(Base):
     #: the durable record that the file may be on the tracker, which the
     #: uploader's delete refuses on. Migration ``0142``.
     send_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    link_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # The send queue (migration 0139, beside its reader
@@ -513,11 +520,91 @@ class IssueCommentUpload(Base):
             "idx_issue_comment_uploads_pending",
             "next_attempt_at",
             "created_at",
-            postgresql_where=text("external_attachment_id IS NULL AND external_error IS NULL"),
+            postgresql_where=text(
+                f"external_attachment_id IS NULL AND external_error IS NULL AND size_bytes <= {WIRE_UPLOAD_MAX_BYTES}"
+            ),
         ),
         Index("idx_issue_comment_uploads_lookup", "issue_id", "id"),
         Index("idx_issue_comment_uploads_comment", "comment_id"),
         # No uniqueness beyond the primary key: two files with one name on one
         # comment is a thing a person legitimately does, and the id is minted
         # here rather than supplied by anyone.
+    )
+
+
+class IssueParticipant(Base):
+    __tablename__ = "issue_participants"
+
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    added_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    added_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    source: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'agnes'"))
+    external_participant_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    tracker_key: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("source IN ('agnes', 'support_tracker')", name="ck_issue_participants_source"),
+        Index("idx_issue_participants_user", "user_id", "issue_id"),
+    )
+
+
+class IssueParticipantEvent(Base):
+    __tablename__ = "issue_participant_events"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), nullable=False)
+    event: Mapped[str] = mapped_column(String, nullable=False)
+    user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    email: Mapped[str | None] = mapped_column(String, nullable=True)
+    actor_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    source: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'agnes'"))
+    reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "event IN ('added', 'removed', 'left', 'skipped', 'not_on_ticket')",
+            name="ck_issue_participant_events_event",
+        ),
+        CheckConstraint("source IN ('agnes', 'support_tracker')", name="ck_issue_participant_events_source"),
+        Index("idx_issue_participant_events_issue", "issue_id", "at"),
+    )
+
+
+class IssueParticipantSend(Base):
+    __tablename__ = "issue_participant_sends"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[str] = mapped_column(String, nullable=False)
+    action: Mapped[str] = mapped_column(String, nullable=False)
+    email: Mapped[str] = mapped_column(String, nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    external_participant_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("action IN ('add', 'remove')", name="ck_issue_participant_sends_action"),
+        Index(
+            "idx_issue_participant_sends_pending",
+            "issue_id",
+            "user_id",
+            "created_at",
+            postgresql_where=text("answered_at IS NULL AND error IS NULL"),
+        ),
     )

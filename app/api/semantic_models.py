@@ -29,34 +29,45 @@ import hashlib
 import json
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, field_serializer
 
-from app.auth.access import require_admin
+from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import get_studio_enabled
 from app.resource_types import ResourceType
 from app.serialization import encode_datetime
+from app.services.semantic_layer_list import SemanticLayerList, build_semantic_layer_list
+from app.services.semantic_model_overview import (
+    SemanticModelNotFound,
+    SemanticModelOverview,
+    build_semantic_model_overview,
+)
 from app.services.semantic_object_detail import (
     SemanticObjectDetail,
     SemanticObjectNotFound,
     build_semantic_object_detail,
 )
 from src.audit_helpers import client_kind_from_user
+from src.db_pg import SemanticModelApplyLeaseBusy, SemanticModelApplyLeaseUnavailable, semantic_model_apply_lease
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
     data_packages_repo,
+    resource_grants_repo,
     semantic_model_repo,
     semantic_source_repo,
     use_pg,
 )
 from src.semantic.cache_render import DEFAULT_TTL_SECONDS
 from src.semantic.document_validation import validate_document
-from src.semantic.ownership import with_owned_model_count
+from src.semantic.effective import effective_row, effective_rows
+from src.semantic.importer import MODEL_PAGE_PREFIX, reserved_model_slugs
+from src.semantic.ownership import is_owning_source_removed, is_source_owned, with_owned_model_count
 from src.semantic.projection import project_document, prune_model
 from src.semantic.scan_scope import with_scan_scope
 from src.semantic_context import get_semantic_context as _get_semantic_context
@@ -188,6 +199,13 @@ class SemanticModelApply(BaseModel):
     expected_content_hash: str | None = None
 
 
+class SemanticModelApplyResult(BaseModel):
+    outcome: Literal["applied", "submitted_for_review"]
+    model: dict[str, Any] | None = None
+    suggestion_id: str | None = None
+    slug: str | None = None
+
+
 class SemanticModelUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
@@ -270,6 +288,7 @@ class SemanticSourceSyncReport(BaseModel):
     invalid: list[dict] = []
     projection: SemanticSourceProjectionReport | None = None
     detached_excluded: bool = False
+    prune_skipped: str | None = None
 
 
 _VALID_KINDS = ("git", "upload", "connection")
@@ -428,21 +447,33 @@ def _is_source_owned(row: dict) -> bool:
     manual write can never coexist or race with the source that owns the
     slug. A DETACHED source-owned row is exempt, same as everywhere else
     this predicate is applied: detaching is the deliberate escape hatch."""
-    return row.get("source") != "manual" and row.get("sync_mode") != "detached"
+    return is_source_owned(row)
 
 
-def _source_owned_message(row: dict) -> str:
+def _source_owned_reason(row: dict, source_removed: bool, *, admin_caller: bool = True) -> str:
+    owner = f"source '{row['source']}'" + (f" (source_ref={row['source_ref']!r})" if row.get("source_ref") else "")
+    if not source_removed:
+        return f"{owner} — edit it there, then re-sync, rather than here"
+    gone = f"{owner}, which no longer exists, so no re-sync will change it"
+    if not use_pg():
+        return f"{gone}, and detaching it, the only way to change it here, needs the Postgres app-state backend"
+    if not admin_caller:
+        return f"{gone} — an admin has to detach it first, then it can be changed here"
     return (
-        f"this model is owned by source '{row['source']}'"
-        + (f" (source_ref={row['source_ref']!r})" if row.get("source_ref") else "")
-        + " — edit it there, then re-sync, rather than here"
+        f"{gone} — detach it first "
+        f"(POST /api/admin/semantic-models/{row['id']}/detach with confirm_detach=true), then change it here"
     )
 
 
 def _raise_source_owned(row: dict) -> None:
+    source_removed = is_owning_source_removed(row)
     raise HTTPException(
         status_code=409,
-        detail={"code": "source_owned", "message": _source_owned_message(row)},
+        detail={
+            "code": "source_owned",
+            "message": f"this model is owned by {_source_owned_reason(row, source_removed)}",
+            "source_removed": source_removed,
+        },
     )
 
 
@@ -489,6 +520,12 @@ def _check_apply(document: str, expected_content_hash: str | None = None):
       guard against here.
     - ``stale_document`` — ``expected_content_hash`` no longer matches.
     """
+    slug, result = _validated_slug(document)
+    _check_write_guards(slug, expected_content_hash)
+    return slug, result
+
+
+def _validated_slug(document: str):
     result = validate_document(document)
     if not result.ok:
         raise SemanticApplyError("invalid_document", "; ".join(str(e) for e in result.errors))
@@ -496,14 +533,22 @@ def _check_apply(document: str, expected_content_hash: str | None = None):
     slug = models[0].get("name") if models else None
     if not slug:
         raise SemanticApplyError("invalid_document", "Document declares no semantic_model entry with a name")
+    if slug in reserved_model_slugs():
+        raise SemanticApplyError("slug_reserved", _reserved_slug_message(slug))
+    return slug, result
 
+
+def _reserved_slug_message(slug: str) -> str:
+    return f"model name '{slug}' is reserved because {MODEL_PAGE_PREFIX}{slug} is a fixed page; rename the model"
+
+
+def _check_write_guards(slug: str, expected_content_hash: str | None) -> None:
     existing = semantic_model_repo().get_by_slug(slug)
     if existing is not None and _is_source_owned(existing):
         raise SemanticApplyError(
             "source_owned",
-            f"slug '{slug}' is owned by source '{existing['source']}'"
-            + (f" (source_ref={existing['source_ref']!r})" if existing.get("source_ref") else "")
-            + " — edit it there, then re-sync, rather than here",
+            f"slug '{slug}' is owned by "
+            + _source_owned_reason(existing, is_owning_source_removed(existing), admin_caller=False),
         )
     if expected_content_hash is not None:
         current = existing.get("content_hash") if existing is not None else None
@@ -512,7 +557,6 @@ def _check_apply(document: str, expected_content_hash: str | None = None):
                 "stale_document",
                 f"model '{slug}' changed since it was read — re-read it and re-apply",
             )
-    return slug, result
 
 
 def apply_manual_model(
@@ -534,7 +578,24 @@ def apply_manual_model(
     or already-``manual`` model is unaffected: same ``upsert`` path as
     before, under ``source='manual'``.
     """
-    slug, result = _check_apply(document, expected_content_hash)
+    slug, result = _validated_slug(document)
+    try:
+        with semantic_model_apply_lease(slug):
+            return _apply_manual_model_locked(slug, result, document, description, expected_content_hash)
+    except SemanticModelApplyLeaseBusy as exc:
+        raise SemanticApplyError("apply_in_progress", str(exc)) from None
+    except SemanticModelApplyLeaseUnavailable as exc:
+        raise SemanticApplyError("apply_unavailable", str(exc)) from None
+
+
+def _apply_manual_model_locked(
+    slug: str,
+    result,
+    document: str,
+    description: str | None,
+    expected_content_hash: str | None,
+) -> dict:
+    _check_write_guards(slug, expected_content_hash)
     content_hash = hashlib.sha256(document.encode()).hexdigest()
     existing = semantic_model_repo().get_by_slug(slug)
     if existing is not None and existing.get("sync_mode") == "detached":
@@ -574,6 +635,10 @@ def apply_manual_model(
 def _apply_error_to_http(exc: SemanticApplyError) -> HTTPException:
     if exc.code == "invalid_document":
         return HTTPException(status_code=422, detail={"code": exc.code, "errors": str(exc)})
+    if exc.code == "slug_reserved":
+        return HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)})
+    if exc.code == "apply_unavailable":
+        return HTTPException(status_code=503, detail={"code": exc.code, "message": str(exc)})
     return HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)})
 
 
@@ -593,7 +658,7 @@ async def list_semantic_models(
 
 
 @router.get("/api/admin/semantic-coverage")
-async def get_semantic_coverage(user: dict = Depends(require_admin)):
+def get_semantic_coverage(user: dict = Depends(require_admin)):
     """Registered tables with NO valid semantic model describing them.
 
     Source-agnostic — unlike ``GET /api/admin/semantic-layer/coverage``
@@ -604,11 +669,105 @@ async def get_semantic_coverage(user: dict = Depends(require_admin)):
     datasets at all. See ``src.semantic_coverage.tables_without_semantic_
     coverage`` for the resolution rules.
 
-    Returns ``{"tables": [...]}`` — full ``table_registry`` rows.
+    Returns ``{"tables": [...]}`` — full ``table_registry`` rows. With the
+    ``semantic_drafter_access`` switch on, each row also carries
+    ``drafter_access``: ``null`` when the semantic-drafter identity can read
+    the table, else its ``reason`` and the ``package`` a grant would add.
     """
+    from app.switches import switch_value
     from src.semantic_coverage import tables_without_semantic_coverage
 
-    return {"tables": tables_without_semantic_coverage()}
+    tables = tables_without_semantic_coverage()
+    if not switch_value("semantic_drafter_access"):
+        return {"tables": tables}
+
+    from src.semantic_drafter_access import drafter_access
+
+    access = drafter_access(table["id"] for table in tables)
+    return {"tables": [{**table, "drafter_access": access.get(table["id"])} for table in tables]}
+
+
+class DrafterAccessRequest(BaseModel):
+    table_ids: list[str]
+
+
+class DrafterPackageGrant(BaseModel):
+    package_id: str
+    package_name: str
+    table_ids: list[str]
+
+
+class DrafterAccessResponse(BaseModel):
+    granted: list[DrafterPackageGrant]
+    not_in_a_data_package: list[str]
+
+
+class DrafterAccessPackage(BaseModel):
+    id: str
+    name: str
+    table_count: int
+
+
+class UnreadableTable(BaseModel):
+    table_id: str
+    name: str
+    reason: Literal["package_not_granted", "not_in_a_data_package"]
+    package: DrafterAccessPackage | None
+
+
+class UnreadableTablesResponse(BaseModel):
+    tables: list[UnreadableTable]
+
+
+@router.get("/api/admin/semantic-coverage/drafter-access", response_model=UnreadableTablesResponse)
+def list_semantic_drafter_unreadable_tables(user: dict = Depends(require_admin)):
+    """Uncovered tables the semantic-drafter identity cannot read, with why.
+
+    The auto-draft sweep skips these. ``package`` is the smallest Data
+    Package holding the table, which ``POST`` on this path would grant.
+    """
+    from app.switches import switch_value
+    from src.semantic_drafter_access import unreadable_uncovered_tables
+
+    if not switch_value("semantic_drafter_access"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return {"tables": unreadable_uncovered_tables()}
+
+
+@router.post("/api/admin/semantic-coverage/drafter-access", response_model=DrafterAccessResponse)
+def grant_semantic_drafter_access(body: DrafterAccessRequest, user: dict = Depends(require_admin)):
+    """Let the semantic-drafter identity read the given uncovered tables.
+
+    Grants the ``Semantic drafter`` system group, whose only member is that
+    identity, the smallest Data Package holding each table. A table in no
+    Data Package cannot be fixed here and is returned under
+    ``not_in_a_data_package``.
+    """
+    from app.switches import switch_value
+    from src.audit_helpers import log_safe
+    from src.semantic_drafter_access import DrafterGroupNotExclusive, grant_drafter_access
+
+    if not switch_value("semantic_drafter_access"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    table_ids = sorted({table_id for table_id in body.table_ids if table_id})
+    if not table_ids:
+        raise HTTPException(status_code=422, detail="table_ids is empty")
+    try:
+        result = grant_drafter_access(table_ids, assigned_by=user.get("email"))
+    except DrafterGroupNotExclusive as exc:
+        raise HTTPException(status_code=409, detail={"code": "drafter_group_not_exclusive", "message": str(exc)})
+    log_safe(
+        user_id=user.get("id"),
+        action="semantic_drafter.access_grant",
+        resource="semantic_drafter",
+        params={
+            "table_ids": table_ids,
+            "package_ids": [entry["package_id"] for entry in result["granted"]],
+            "not_in_a_data_package": result["not_in_a_data_package"],
+        },
+        client_kind=client_kind_from_user(user),
+    )
+    return result
 
 
 @router.post("/api/admin/semantic-auto-draft-sweep")
@@ -660,7 +819,8 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     is the right trade.
 
     Returns ``{"triggered": N, "applied": A, "no_apply_call": X,
-    "timed_out": T, "skipped_cap": M, "errored": E, "remaining": R}``.
+    "timed_out": T, "skipped_cap": M, "errored": E, "remaining": R,
+    "unreadable": U}``.
     ``applied`` counts a table whose session produced a NEW
     ``authoring_suggestions`` row before this call's wait ended, detected
     by diffing the semantic-drafter's pending suggestion count immediately
@@ -673,7 +833,9 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     a suggestion may still arrive. ``no_apply_call`` is a session that
     genuinely finished and chose to file nothing; it keeps its stamp too
     and comes back via the TTL. ``remaining`` is how many eligible tables
-    were left over after this tick's batch.
+    were left over after this tick's batch. ``unreadable`` counts uncovered
+    tables the semantic-drafter identity cannot read: they are never drafted,
+    since every ``schema``/``query`` call of such a session is refused.
 
     A3 PG-first ratchet: the dedup flag this sweep relies on
     (``table_registry.mark_semantic_draft_pending`` /
@@ -690,11 +852,16 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
     from app.chat.headless import run_one_shot
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+    from src.rbac import can_access_table
     from src.repositories import authoring_suggestions_repo, table_registry_repo
-    from src.semantic_autodraft import build_trigger_prompt
+    from src.semantic_autodraft import build_trigger_prompt, draftable
     from src.semantic_coverage import tables_without_semantic_coverage
 
-    candidates = _sweep_candidates(tables_without_semantic_coverage())
+    drafter = ensure_semantic_drafter_user()
+    uncovered = draftable(tables_without_semantic_coverage())
+    readable = [table for table in uncovered if can_access_table(drafter, table["id"])]
+    unreadable = len(uncovered) - len(readable)
+    candidates = _sweep_candidates(readable)
 
     manager = get_current_chat_manager()
     if manager is None:
@@ -708,6 +875,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             "skipped_cap": 0,
             "errored": 0,
             "remaining": len(candidates),
+            "unreadable": unreadable,
         }
         audit_repo().log(
             user_id=user.get("id"),
@@ -717,8 +885,6 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             params=result,
         )
         return result
-
-    ensure_semantic_drafter_user()
 
     batch = candidates[:_SWEEP_BATCH_SIZE]
     remaining = len(candidates) - len(batch)
@@ -831,6 +997,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
         "skipped_cap": skipped_cap,
         "errored": errored,
         "remaining": remaining,
+        "unreadable": unreadable,
     }
     audit_repo().log(
         user_id=user.get("id"),
@@ -873,12 +1040,16 @@ async def create_semantic_model(
             status_code=422,
             detail={"errors": ["Document declares no semantic_model entry with a name"]},
         )
+    if slug in reserved_model_slugs():
+        raise HTTPException(status_code=422, detail={"code": "slug_reserved", "message": _reserved_slug_message(slug)})
 
     existing = semantic_model_repo().get_by_slug(slug)
     if existing is not None and _is_source_owned(existing):
         _raise_source_owned(existing)
 
     content_hash = hashlib.sha256(body.document.encode()).hexdigest()
+    is_ontology = "ontology_node_type:" in body.document
+    types_before = await run_in_threadpool(_ontology_types_or_none) if is_ontology else None
     if existing is not None and existing.get("sync_mode") == "detached":
         row = semantic_model_repo().update_document(
             existing["id"],
@@ -893,7 +1064,7 @@ async def create_semantic_model(
             validated_at=datetime.now(UTC),
         )
         _project(result.parsed, source=existing["source"], source_ref=existing.get("source_ref"))
-        return row
+        return await _with_reread_notice(row, is_ontology=is_ontology, types_before=types_before)
 
     row = semantic_model_repo().upsert(
         id=f"manual/_/{slug}",
@@ -911,7 +1082,26 @@ async def create_semantic_model(
         validated_at=datetime.now(UTC),
     )
     _project(result.parsed, source="manual", source_ref=None)
-    return row
+    return await _with_reread_notice(row, is_ontology=is_ontology, types_before=types_before)
+
+
+def _ontology_types_or_none() -> set | None:
+    from connectors.sharepoint.facts_counts import ontology_type_names
+
+    try:
+        return ontology_type_names()
+    except Exception:
+        logger.warning("semantic models: could not read the ontology before saving", exc_info=True)
+        return None
+
+
+async def _with_reread_notice(row: dict, *, is_ontology: bool, types_before: set | None) -> dict:
+    if not is_ontology:
+        return row
+    from connectors.sharepoint.facts_counts import reread_notice
+
+    notice = await run_in_threadpool(reread_notice, types_before=types_before)
+    return {**row, "reread_notice": notice} if notice else row
 
 
 @router.get("/api/admin/semantic-models/{model_id:path}")
@@ -1143,6 +1333,7 @@ async def delete_semantic_model(model_id: str, user: dict = Depends(require_admi
     if row.get("document_json"):
         prune_model(row["document_json"], source=row["source"], source_ref=row["source_ref"])
     semantic_model_repo().delete(row["id"])
+    resource_grants_repo().delete_by_resource(ResourceType.SEMANTIC_MODEL.value, row["id"])
 
 
 # ---------------------------------------------------------------------------
@@ -1315,11 +1506,10 @@ async def search_semantic_models(
     needle = q.lower()
     matches: list[dict[str, Any]] = []
     truncated = False
-    for row in semantic_model_repo().list_all():
+    readable = [row for row in semantic_model_repo().list_all() if _can_read_model(user, row, conn)]
+    for row in effective_rows(readable):
         haystack = " ".join(filter(None, [row.get("slug"), row.get("name"), row.get("description")])).lower()
         if needle and needle not in haystack:
-            continue
-        if not _can_read_model(user, row, conn):
             continue
         if len(matches) >= limit:
             truncated = True
@@ -1331,17 +1521,24 @@ async def search_semantic_models(
 @router.get("/api/semantic-models/{slug}.yaml")
 async def export_semantic_model(
     slug: str,
+    layer: Literal["effective", "source"] = Query(
+        "effective",
+        description="effective: with approved annotations; source: the stored document, reviewers only",
+    ),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Export the stored document byte-for-byte — never re-serialized, so
-    comments and key order survive.
+    """Export the model's document: the stored bytes, byte-for-byte, unless
+    approved semantic annotations apply, in which case the effective document
+    re-serialised as YAML. ``layer=source`` returns the stored bytes to an
+    admin even when annotations apply.
 
     Provenance rides response HEADERS, never the body (issue #2153): ``ETag``
-    is the row's own ``content_hash`` (sha256 of the document), quoted per
-    RFC 7232, and ``X-Semantic-Model-Updated-At`` is ``updated_at`` in
-    ISO-8601 — the only two fields the row actually carries that identify
-    *which* revision this is. A caller that must pin provenance (a skill,
+    is the served document's ``content_hash`` (the row's own sha256, or the
+    effective hash when annotations apply), quoted per RFC 7232, and
+    ``X-Semantic-Model-Updated-At`` is ``updated_at`` in ISO-8601 — the
+    only two fields the row actually carries that identify *which* revision
+    this is. A caller that must pin provenance (a skill,
     an agent) reads these instead of re-hashing the body itself; the MCP
     tool `semantic_model_get` folds both into its response. No
     If-None-Match / conditional GET — the ETag is informational only, not
@@ -1351,11 +1548,52 @@ async def export_semantic_model(
         raise HTTPException(status_code=404, detail=f"Semantic model '{slug}' not found")
     if not _can_read_model(user, row, conn):
         raise HTTPException(status_code=403, detail=_export_denied_message(slug))
-    headers = {"ETag": f'"{row["content_hash"]}"'}
+    if layer == "source":
+        user_id = user.get("id") if isinstance(user, dict) else None
+        if not user_id or not is_user_admin(user_id, conn):
+            raise HTTPException(status_code=403, detail={"error": "source_layer_restricted"})
+        served = row
+    else:
+        served = effective_row(row)
+    headers = {"ETag": f'"{served["content_hash"]}"'}
     updated_at = row.get("updated_at")
     if updated_at:
         headers["X-Semantic-Model-Updated-At"] = updated_at.isoformat()
-    return Response(content=row["document"], media_type="text/yaml", headers=headers)
+    return Response(content=served["document"], media_type="text/yaml", headers=headers)
+
+
+@router.get("/api/semantic-models/{slug}/overview", response_model=SemanticModelOverview)
+async def get_semantic_model_overview(
+    slug: str,
+    tab: str = Query("datasets"),
+    q: str = Query(""),
+    model_id: str = Query(""),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """One semantic model's browse view as JSON.
+
+    ``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts
+    always cover the whole model. ``model_id`` pins the row when a slug resolves to several.
+    """
+    try:
+        return build_semantic_model_overview(slug, tab=tab, q=q, model_id=model_id, user=user, conn=conn)
+    except SemanticModelNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/api/semantic-layer/overview", response_model=SemanticLayerList)
+async def get_semantic_layer_overview(
+    source_ref: str | None = Query(None),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The semantic layer's browse view as JSON — the read model of the `/semantic-layer` page.
+
+    Lists the semantic models, metrics and glossary terms the caller can read, with the
+    facets their filters offer. ``source_ref`` narrows the models to one semantic source.
+    """
+    return build_semantic_layer_list(user, conn, source_ref=source_ref)
 
 
 @router.get("/api/semantic-models/{slug}/objects/{object_id:path}", response_model=SemanticObjectDetail)
@@ -1366,7 +1604,7 @@ async def get_semantic_object(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """One semantic-layer object, the same computation the Jinja route renders, as JSON."""
+    """One semantic-layer object as JSON — the read model of the `/semantic-layer/{slug}/{object_id}` page."""
     try:
         return build_semantic_object_detail(slug, object_id, model_id=model_id, user=user, conn=conn)
     except SemanticObjectNotFound as e:
@@ -1405,19 +1643,27 @@ def _accessible_valid_documents(
     span more than one row, so every accessible valid document is handed to
     the validator, which unions its detection across all of them.
     """
-    documents: list[dict[str, Any]] = []
+    return [document for document, _ in _accessible_valid_document_entries(user, conn, model_refs)]
+
+
+def _accessible_valid_document_entries(
+    user: dict, conn: duckdb.DuckDBPyConnection, model_refs: set[str] | None = None
+) -> list[tuple[dict[str, Any], list[str]]]:
+    documents: list[tuple[dict[str, Any], list[str]]] = []
     # Case-folded once, not per row (the match below is case-insensitive like
     # object-id matching).
     refs_cf = {str(r).casefold() for r in model_refs} if model_refs is not None else None
-    for row in semantic_model_repo().list_all():
-        if row.get("status") != "valid" or not row.get("document_json"):
-            continue
-        if not _can_read_model(user, row, conn):
-            continue
+    readable = [
+        row
+        for row in semantic_model_repo().list_all()
+        if row.get("status") == "valid" and row.get("document_json") and _can_read_model(user, row, conn)
+    ]
+    for row in effective_rows(readable):
         models = row["document_json"].get("semantic_model")
         if not isinstance(models, list):
             continue
-        model_dicts = [m for m in models if isinstance(m, dict)]
+        applied = row["annotation_ids"]
+        model_dicts = [(m, applied) for m in models if isinstance(m, dict)]
         if refs_cf is None:
             documents.extend(model_dicts)
             continue
@@ -1432,7 +1678,7 @@ def _accessible_valid_documents(
         if (str(row.get("id") or "")).casefold() in refs_cf or (str(row.get("slug") or "")).casefold() in refs_cf:
             documents.extend(model_dicts)
             continue
-        matched = [m for m in model_dicts if str(m.get("name") or "").casefold() in refs_cf]
+        matched = [(m, ids) for m, ids in model_dicts if str(m.get("name") or "").casefold() in refs_cf]
         documents.extend(matched)
     return documents
 
@@ -1459,7 +1705,7 @@ def _accessible_valid_rows(user: dict, conn: duckdb.DuckDBPyConnection) -> list[
         if not _can_read_model(user, row, conn):
             continue
         rows.append(row)
-    return rows
+    return effective_rows(rows)
 
 
 # Object detection is best-effort text matching over declared names, not SQL
@@ -1645,8 +1891,8 @@ async def get_semantic_context_endpoint(
     if not isinstance(parsed_selections, list):
         raise HTTPException(status_code=400, detail="selections must be a JSON list of {semantic_type, ids?} objects")
 
-    documents = _accessible_valid_documents(user, conn, model_refs=set(model_ids) if model_ids else None)
-    result = _get_semantic_context(documents, parsed_selections)
+    entries = _accessible_valid_document_entries(user, conn, model_refs=set(model_ids) if model_ids else None)
+    result = _get_semantic_context([d for d, _ in entries], parsed_selections, [ids for _, ids in entries])
     result["model_hashes"] = {
         row["slug"]: row.get("content_hash") for row in _accessible_valid_rows(user, conn) if row.get("slug")
     }
@@ -1719,8 +1965,12 @@ async def semantic_models_bundle(
     }
 
 
-@router.post("/api/semantic-models/apply")
-async def apply_semantic_model_endpoint(
+@router.post(
+    "/api/semantic-models/apply",
+    response_model=SemanticModelApplyResult,
+    response_model_exclude_unset=True,
+)
+def apply_semantic_model_endpoint(
     body: SemanticModelApply,
     user: dict = Depends(get_current_user),
 ):
@@ -1741,6 +1991,10 @@ async def apply_semantic_model_endpoint(
     Shared guards, both roles: schema-invalid documents 422; a slug owned by
     an imported source 409 ``source_owned``; a supplied
     ``expected_content_hash`` that no longer matches 409 ``stale_document``.
+    The admin branch runs concurrent applies of one slug one after another
+    and answers 409 ``apply_in_progress`` after waiting longer than the
+    database pool timeout, or 503 ``apply_unavailable`` without a database
+    connection for the wait.
     The non-admin branch additionally 409s ``duplicate_pending`` while an
     earlier proposal for the same slug awaits review, and 403s
     ``studio_disabled`` when the instance-level Studio toggle is off (the
@@ -1810,7 +2064,7 @@ def readable_semantic_model_rows(user: dict, conn, *, surface: str) -> list[dict
     the log.
     """
     try:
-        return [row for row in semantic_model_repo().list_all() if _can_read_model(user, row, conn)]
+        return effective_rows([row for row in semantic_model_repo().list_all() if _can_read_model(user, row, conn)])
     except Exception as e:  # noqa: BLE001 - the links are best-effort
         logger.warning("%s: semantic-model existence check failed: %s", surface, e)
         return []

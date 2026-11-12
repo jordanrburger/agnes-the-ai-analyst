@@ -17,10 +17,12 @@ def test_blocked_keyword_carries_keyword_in_details():
     """`raise RemoteQueryError("blocked_keyword", ..., details={"blocked_keyword": kw})`
     already populates the keyword. Lock it in via assertion so a future
     refactor doesn't drop the field."""
+    from src.db import snapshot_local_views
     from src.remote_query import RemoteQueryEngine, RemoteQueryError
     import duckdb
 
     conn = duckdb.connect(":memory:")
+    snapshot_local_views(conn)
     engine = RemoteQueryEngine(conn)
     try:
         engine.execute("DROP TABLE foo")
@@ -40,10 +42,12 @@ def test_query_must_be_select_carries_no_unnecessary_details():
     """A pure local-validation raise (SQL doesn't start with SELECT)
     has nothing structured to surface. details=None is the right shape;
     test locks that in so a future contributor doesn't add noise."""
+    from src.db import snapshot_local_views
     from src.remote_query import RemoteQueryEngine, RemoteQueryError
     import duckdb
 
     conn = duckdb.connect(":memory:")
+    snapshot_local_views(conn)
     engine = RemoteQueryEngine(conn)
     try:
         engine.execute("WITH x AS (SELECT 1) SELECT * FROM x")

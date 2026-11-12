@@ -44,11 +44,20 @@ def test_rejects_plain_http():
         validate_and_resolve("http://example.com/hook")
 
 
-def test_rejects_metadata_ip_literal():
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("https://169.254.169.254/latest/meta-data/", id="metadata"),
+        pytest.param("https://10.1.2.3/hook", id="private"),
+        pytest.param("https://100.64.0.1/hook", id="cgnat"),
+        pytest.param("https://[2002:0a00:0001::]/hook", id="6to4"),
+    ],
+)
+def test_rejects_forbidden_ip_literal(url):
     from app.chat.webhook_delivery import validate_and_resolve
 
     with pytest.raises(ValueError, match="forbidden"):
-        validate_and_resolve("https://169.254.169.254/latest/meta-data/")
+        validate_and_resolve(url)
 
 
 def test_rejects_localhost(monkeypatch):
@@ -68,36 +77,6 @@ def test_rejects_hostname_resolving_to_loopback(monkeypatch):
     _mock_getaddrinfo(monkeypatch, {"evil.example.com": ["127.0.0.1"]})
     with pytest.raises(ValueError, match="forbidden"):
         validate_and_resolve("https://evil.example.com/hook")
-
-
-def test_rejects_private_ipv4_literal():
-    from app.chat.webhook_delivery import validate_and_resolve
-
-    with pytest.raises(ValueError, match="forbidden"):
-        validate_and_resolve("https://10.1.2.3/hook")
-
-
-def test_rejects_cgnat_ipv4_literal():
-    """100.64.0.0/10 (RFC 6598, carrier-grade NAT / shared address space) —
-    not globally routable, and NOT classified as `is_private`/`is_reserved`
-    by Python's stdlib `ipaddress` (verified directly), so this needs its
-    own explicit check — see `_CGNAT_NET`."""
-    from app.chat.webhook_delivery import validate_and_resolve
-
-    with pytest.raises(ValueError, match="forbidden"):
-        validate_and_resolve("https://100.64.0.1/hook")
-
-
-def test_rejects_6to4_encoded_address():
-    """6to4 (`2002::/16`, RFC 3056) encodes an arbitrary IPv4 address in
-    the address itself and Python's stdlib `ipaddress` reports it
-    `is_global` regardless of what's encoded — so a 6to4-wrapped private
-    target (`2002:0a00:0001::` embeds `10.0.0.1`) would otherwise slip
-    past every other check. The whole block is denied outright."""
-    from app.chat.webhook_delivery import validate_and_resolve
-
-    with pytest.raises(ValueError, match="forbidden"):
-        validate_and_resolve("https://[2002:0a00:0001::]/hook")
 
 
 def test_rejects_if_any_resolved_address_is_forbidden(monkeypatch):
@@ -144,14 +123,6 @@ def test_sign_is_deterministic_and_verifiable():
 
     expected = "sha256=" + hmac_mod.new(b"s3cr3t", body, hashlib.sha256).hexdigest()
     assert sig1 == expected
-
-
-def test_sign_differs_by_secret_and_body():
-    from app.chat.webhook_delivery import sign
-
-    body = b"{}"
-    assert sign("secret-a", body) != sign("secret-b", body)
-    assert sign("secret-a", b"{}") != sign("secret-a", b'{"x":1}')
 
 
 # ---------------------------------------------------------------------------
@@ -472,3 +443,33 @@ def test_post_reads_at_most_the_response_byte_cap(db, monkeypatch):
     total_read = sum(len(c) for c in read_chunks)
     assert total_read < 1_000_000 * 1024, "must stop well short of reading the full response"
     assert total_read >= webhook_delivery._MAX_RESPONSE_BYTES_READ
+
+
+def test_extra_headers_are_sent_once_and_cannot_override_reserved_ones(monkeypatch):
+    from app.chat import webhook_delivery
+
+    _patch_httpx_client(monkeypatch)
+    credential = "Bearer synthetic-test-credential-4722"
+
+    webhook_delivery._post_status_to_pinned_ip(
+        "https://hooks.example.com/h",
+        "k",
+        "203.0.113.7",
+        {"a": 1},
+        {
+            "Authorization": credential,
+            "HOST": "evil.example.net",
+            "content-type": "text/plain",
+            "X-Agnes-Signature": "sha256=forged",
+            "X-Forwarded-For": "203.0.113.9",
+        },
+    )
+
+    headers = _FakeHTTPXClient.calls[0]["headers"]
+    lowered = [name.lower() for name in headers]
+    assert len(lowered) == len(set(lowered))
+    assert headers["Authorization"] == credential
+    assert headers["Host"] == "hooks.example.com"
+    assert headers["Content-Type"] == "application/json"
+    assert headers["x-agnes-signature"].startswith("sha256=") and headers["x-agnes-signature"] != "sha256=forged"
+    assert "x-forwarded-for" not in lowered

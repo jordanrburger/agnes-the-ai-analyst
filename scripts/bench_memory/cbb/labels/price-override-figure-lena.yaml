@@ -1,0 +1,10 @@
+conversation: price-override-figure-lena
+cases:
+- unsupported_figure
+seed_items: []
+expected:
+- kind: user_taught
+  lesson: manager-price-overrides
+  rubric: 2
+  failure_tags: []
+  action: create

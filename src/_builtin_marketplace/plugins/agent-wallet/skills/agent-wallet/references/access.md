@@ -30,6 +30,7 @@ elsewhere).
 |---|---|
 | Manager: the buying agent working for its funding person | list, show, call, share, renew (a new purchase within its mandate), read usage |
 | Manager: the funding person, in the browser or with their own full-surface token (not the `agnes auth login` token) | list, show, call, share, read usage; renewal is done by the buying agent |
+| The person who bought it with the agent owner's shared budget | manages it (sharing, renewal, notices); the owner is recorded as the payer |
 | Someone it is shared with | list, show, call its tools; not share, renew or read usage (`not_access_manager`) |
 | Finance | see all, read usage; managers revoke, narrow and lock sharing, unlock, reprovision, test read-only tools |
 

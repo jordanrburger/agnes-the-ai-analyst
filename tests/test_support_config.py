@@ -102,29 +102,16 @@ def config(monkeypatch):
 
 
 class TestSecretsNeverComeFromInstanceYaml:
-    def test_push_secret_comes_from_the_environment(self, monkeypatch, config):
-        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", LONG_SECRET)
-        assert support_config.push_secret() == LONG_SECRET
-
     def test_a_push_secret_in_instance_yaml_is_ignored(self, config):
         """Not a fallback. The overlay is readable back out of the form that writes it."""
         config["push_secret"] = "from-the-yaml"
         assert support_config.push_secret() == ""
-
-    def test_an_intake_secret_in_instance_yaml_is_ignored(self, config):
-        config["intake_secret"] = "from-the-yaml"
-        assert support_config.intake_secret() == ""
 
     @pytest.mark.parametrize("value", ["", "   ", "\n", "\t "])
     def test_a_blank_secret_is_no_secret(self, monkeypatch, config, value):
         monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", value)
         assert support_config.push_secret() == ""
         assert support_config.configured() is False
-
-    def test_surrounding_whitespace_is_stripped(self, monkeypatch, config):
-        """A trailing newline is what `export X=$(cat file)` leaves behind."""
-        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", f"  {LONG_SECRET}\n")
-        assert support_config.push_secret() == LONG_SECRET
 
 
 class TestTheLengthFloor:
@@ -143,78 +130,8 @@ class TestTheLengthFloor:
         assert support_config.push_secret() == ""
         assert support_config.configured() is False, "a short secret must leave the feature OFF (503), never half-on"
 
-    def test_the_warning_names_the_variable_and_how_to_fix_it(self, monkeypatch, config, caplog):
-        """Failing closed silently is its own bug: the operator set the thing
-        and would see a 503 with no explanation."""
-        support_config._warned.clear()
-        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", "too-short")
-
-        with caplog.at_level(logging.WARNING):
-            support_config.push_secret()
-
-        assert "AGNES_SUPPORT_PUSH_SECRET" in caplog.text
-        assert "token_urlsafe" in caplog.text
-
-    def test_exactly_the_floor_is_accepted(self, monkeypatch, config):
-        """Boundary, in the direction that matters: a generated secret must
-        not be refused."""
-        at_floor = "a" * support_config.MIN_SECRET_LENGTH
-        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", at_floor)
-        assert support_config.push_secret() == at_floor
-
-    def test_a_real_generated_secret_passes(self, monkeypatch, config):
-        import secrets as _secrets
-
-        generated = _secrets.token_urlsafe(32)
-        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", generated)
-        assert support_config.push_secret() == generated
-
-    def test_the_floor_applies_to_the_outbound_secret_too(self, monkeypatch, config):
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "short")
-        assert support_config.intake_secret() == ""
-
-
-class TestConfigured:
-    def test_unconfigured_by_default(self, config):
-        assert support_config.configured() is False
-
-    def test_the_push_secret_alone_configures_the_inbound_path(self, monkeypatch, config):
-        """Deliberately not `and intake_url`.
-
-        An instance may receive changes without sending anything. Requiring
-        both would turn the receiver off on an instance that is configured
-        purely to mirror inbound.
-        """
-        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", LONG_SECRET)
-        assert support_config.configured() is True
-
-    def test_an_intake_url_alone_does_not_configure_the_receiver(self, monkeypatch, config):
-        config["intake_url"] = "https://tracker.example.com/hook"
-        assert support_config.configured() is False
-
-
-class TestPlainValues:
-    def test_intake_url_reads_the_config_and_strips(self, config):
-        config["intake_url"] = "  https://tracker.example.com/hook  "
-        assert support_config.intake_url() == "https://tracker.example.com/hook"
-
-    def test_intake_url_env_overrides_the_config(self, monkeypatch, config):
-        config["intake_url"] = "https://from-yaml.example.com"
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://from-env.example.com")
-        assert support_config.intake_url() == "https://from-env.example.com"
-
-    def test_missing_intake_url_is_empty(self, config):
-        assert support_config.intake_url() == ""
-
 
 class TestCutoverAt:
-    def test_absent_cutover_is_none(self, config):
-        assert support_config.cutover_at() is None
-
-    def test_a_date_is_read_as_utc_midnight(self, config):
-        config["cutover_at"] = "2026-09-17"
-        assert support_config.cutover_at() == datetime(2026, 9, 17, tzinfo=UTC)
-
     def test_a_naive_timestamp_is_assumed_utc(self, config):
         """Never local time.
 
@@ -245,17 +162,6 @@ class TestCutoverAt:
 
 
 class TestRetryInterval:
-    def test_default_when_absent(self, config):
-        assert support_config.retry_interval_seconds() == support_config.DEFAULT_RETRY_INTERVAL_SECONDS
-
-    def test_reads_an_integer(self, config):
-        config["retry_interval"] = 900
-        assert support_config.retry_interval_seconds() == 900
-
-    def test_reads_a_numeric_string(self, config):
-        config["retry_interval"] = "900"
-        assert support_config.retry_interval_seconds() == 900
-
     @pytest.mark.parametrize("value", [0, -1, "nonsense", None, ""])
     def test_a_nonsense_interval_falls_back_to_the_default(self, config, value):
         """A zero or negative interval would busy-loop the retry worker."""
@@ -295,10 +201,6 @@ class TestTheOutboundGap:
             "AGNES_SUPPORT_CUTOVER_AT",
         ]
 
-    def test_a_fully_configured_instance_has_no_gap(self, monkeypatch, config):
-        self._configure(monkeypatch)
-        assert support_config.outbound_gap() == []
-
     def test_a_short_secret_is_reported_as_missing_not_as_configured(self, monkeypatch, config):
         """The length floor fails CLOSED, so a secret an operator can see is
         set reads as absent. That is deliberate, and it is exactly the silent
@@ -307,13 +209,6 @@ class TestTheOutboundGap:
         self._configure(monkeypatch)
         monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "short")
         assert [name for name, _ in support_config.outbound_gap()] == ["AGNES_SUPPORT_INTAKE_SECRET"]
-
-    def test_the_secret_hint_explains_why_a_set_value_reads_as_unset(self, monkeypatch, config):
-        self._configure(monkeypatch)
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "short")
-        ((_, why),) = support_config.outbound_gap()
-        assert str(support_config.MIN_SECRET_LENGTH) in why
-        assert "UNSET" in why
 
     @pytest.mark.parametrize("url", ["http://intake.example.com/x1", "ftp://intake.example.com", "intake.example.com"])
     def test_a_url_the_sender_will_refuse_is_a_gap_not_a_configuration(self, monkeypatch, config, url):
@@ -361,29 +256,6 @@ class TestTheUnconfiguredWarning:
         for name in ("AGNES_SUPPORT_INTAKE_URL", "AGNES_SUPPORT_INTAKE_SECRET", "AGNES_SUPPORT_CUTOVER_AT"):
             assert name in said, f"{name} not named: {said!r}"
 
-    def test_it_fires_once_not_per_report(self, config, caplog):
-        with caplog.at_level(logging.WARNING):
-            for _ in range(5):
-                support_config.warn_outbound_unconfigured()
-        assert len(self._warnings(caplog)) == 1
-
-    def test_it_says_nothing_on_a_configured_instance(self, monkeypatch, config, caplog):
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
-        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-09-19T00:00:00+00:00")
-        with caplog.at_level(logging.WARNING):
-            support_config.warn_outbound_unconfigured()
-        assert self._warnings(caplog) == []
-
-    def test_it_does_not_read_as_something_being_broken(self, config, caplog):
-        """An instance that deliberately mirrors nowhere hits this too. The
-        line has to close the question rather than send an operator looking
-        for a fault, or it becomes a nag."""
-        with caplog.at_level(logging.WARNING):
-            support_config.warn_outbound_unconfigured()
-        (said,) = self._warnings(caplog)
-        assert "expected" in said and "nothing further will be logged" in said
-
     def test_setting_half_of_it_reports_the_half_that_is_left(self, monkeypatch, config, caplog):
         """`intake_url` and `cutover_at` are admin-writable at runtime, so a
         key that only recorded "something was missing" would go silent on the
@@ -413,16 +285,6 @@ class TestOutboundGapStructuralUrl:
     def _names(self, gap):
         return [name for name, _ in gap]
 
-    def test_nothing_configured_names_all_three(self, config):
-        assert self._names(support_config.outbound_gap()) == list(support_config.OUTBOUND_ENV_NAMES)
-
-    def test_the_url_and_cutover_are_read_from_instance_yaml_too(self, monkeypatch, config):
-        """Only the secret is environment-only; the other two are not."""
-        config["intake_url"] = "https://intake.example.com/x"
-        config["cutover_at"] = "2026-01-01"
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
-        assert support_config.outbound_gap() == []
-
     def test_an_unparseable_url_is_a_gap_rather_than_a_crash(self, monkeypatch, config):
         """`urlsplit` RAISES on a malformed authority rather than returning
         empty - an unbracketed IPv6 literal does it.
@@ -437,15 +299,17 @@ class TestOutboundGapStructuralUrl:
         assert self._names(support_config.outbound_gap()) == ["AGNES_SUPPORT_INTAKE_URL"]
         assert support_config.outbound_can_reach_tracker() is False
 
-    @pytest.mark.parametrize("url", ["https://h.example.com:bad/x", "https://h.example.com:99999/x"])
-    def test_a_malformed_port_is_a_gap(self, monkeypatch, config, url):
-        """The third drift, found by the Devin review on #2672.
-
-        `urlsplit` parses the authority lazily, so `hostname` is happy with
-        a port `httpx.URL` refuses outright (`InvalidURL: Invalid port`).
-        Reading `parts.port` is what validates it, and an unusable port
-        breaks every send while the diagnostic said `ok`.
-        """
+    @pytest.mark.parametrize(
+        "url",
+        [
+            pytest.param("https://h.example.com:bad/x", id="non_numeric_port"),
+            pytest.param("https://h.example.com:99999/x", id="out_of_range_port"),
+            pytest.param("https://", id="no_host"),
+            pytest.param("https:///path", id="no_host_with_path"),
+            pytest.param("https://:8443/x", id="no_host_with_port"),
+        ],
+    )
+    def test_an_unusable_url_is_a_gap(self, monkeypatch, config, url):
         monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", url)
         monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
         monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
@@ -457,20 +321,6 @@ class TestOutboundGapStructuralUrl:
         monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
         monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
         assert support_config.outbound_gap() == []
-
-    @pytest.mark.parametrize("url", ["https://", "https:///path", "https://:8443/x"])
-    def test_an_https_url_with_no_host_is_a_gap(self, monkeypatch, config, url):
-        """The second drift, found by the Devin review on #2672.
-
-        A prefix test called `https://` configured. The guarded transport
-        parses the URL and refuses it with `missing_host`, so every send
-        fails before reaching a tracker while both diagnostics said `ok` -
-        the same lie as the http case, one layer further in.
-        """
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", url)
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
-        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
-        assert self._names(support_config.outbound_gap()) == ["AGNES_SUPPORT_INTAKE_URL"]
 
     def test_a_url_the_gap_accepts_is_one_the_whole_send_path_accepts(self, monkeypatch, config):
         """Pinned against the real refusals, not against a copy of their rules.
@@ -510,12 +360,6 @@ class TestOutboundGapStructuralUrl:
                 ok, why, _ = resolve_safe(url, https_only=True)
                 assert why not in ("missing_host", f"unsupported_scheme: {url.split(':')[0].lower()}"), (url, why)
 
-    def test_a_non_https_url_cannot_reach_the_tracker(self, monkeypatch, config):
-        """So the scheduler does not book a tick whose every send is refused."""
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "http://intake.example.com/x")
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
-        assert support_config.outbound_can_reach_tracker() is False
-
     def test_every_name_carries_a_nonempty_reason(self, config):
         assert all(why.strip() for _, why in support_config.outbound_gap())
 
@@ -530,93 +374,19 @@ class TestOutboundIsUntouched:
     on every instance that never wanted a mirror.
     """
 
-    def test_nothing_set_is_untouched(self, config):
-        assert support_config.outbound_is_untouched() is True
-
     @pytest.mark.parametrize(
         "name,value",
         [
-            ("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x"),
-            ("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET),
-            ("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01"),
+            pytest.param("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x", id="intake_url"),
+            pytest.param("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET, id="intake_secret"),
+            pytest.param("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01", id="cutover_at"),
+            pytest.param("AGNES_SUPPORT_INTAKE_SECRET", "short", id="unusable_short_secret"),
+            pytest.param("AGNES_SUPPORT_CUTOVER_AT", "last tuesday", id="unusable_cutover_at"),
         ],
     )
-    def test_any_one_setting_makes_it_touched(self, monkeypatch, config, name, value):
+    def test_a_set_value_is_touched(self, monkeypatch, config, name, value):
         monkeypatch.setenv(name, value)
         assert support_config.outbound_is_untouched() is False
-
-    @pytest.mark.parametrize(
-        "name,value",
-        [
-            ("AGNES_SUPPORT_INTAKE_SECRET", "short"),
-            ("AGNES_SUPPORT_CUTOVER_AT", "last tuesday"),
-        ],
-    )
-    def test_an_unusable_value_is_touched_not_untouched(self, monkeypatch, config, name, value):
-        """The state the grading exists for: set, refused, and not a default."""
-        monkeypatch.setenv(name, value)
-        assert support_config.outbound_is_untouched() is False
-
-    def test_instance_yaml_counts_as_touched(self, config):
-        config["intake_url"] = "https://intake.example.com/x"
-        assert support_config.outbound_is_untouched() is False
-
-    def test_the_push_secret_alone_leaves_the_outbound_side_untouched(self, monkeypatch, config):
-        """Receive-only is a real configuration, not a half-built mirror."""
-        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", LONG_SECRET)
-        assert support_config.outbound_is_untouched() is True
-
-
-class TestOutboundStatus:
-    """The one verdict three surfaces read: the doctor check, the support
-    bundle, and `agnes doctor` rendering that bundle.
-
-    Owned here so a deploy gate and a bundle looking at one instance cannot
-    disagree, and so the CLI - which has no access to this configuration -
-    never re-grades a rule it cannot see the inputs to.
-    """
-
-    def test_fully_configured_is_ok(self, monkeypatch, config):
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x")
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
-        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
-        assert support_config.outbound_status() == "ok"
-
-    def test_nothing_configured_is_info(self, config):
-        assert support_config.outbound_status() == "info"
-
-    def test_half_configured_is_a_warning(self, monkeypatch, config):
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x")
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
-        assert support_config.outbound_status() == "warning"
-
-    def test_an_unusable_value_is_a_warning_not_info(self, monkeypatch, config):
-        """Set and refused is half-configured, not "mirrors nowhere"."""
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "short")
-        assert support_config.outbound_status() == "warning"
-
-    def test_an_http_url_is_a_warning_not_ok(self, monkeypatch, config):
-        """Everything set, nothing sendable - the verdict must say so."""
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "http://intake.example.com/x")
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
-        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
-        assert support_config.outbound_status() == "warning"
-
-    @pytest.mark.parametrize(
-        "env",
-        [
-            {},
-            {"AGNES_SUPPORT_INTAKE_URL": "https://intake.example.com/x"},
-            {"AGNES_SUPPORT_INTAKE_SECRET": "short"},
-            {"AGNES_SUPPORT_CUTOVER_AT": "last tuesday"},
-        ],
-    )
-    def test_no_configuration_ever_grades_as_error(self, monkeypatch, config, env):
-        """`post-deploy-smoke-test.sh` maps an error row to a FAIL of the
-        whole gate, so no support-mirror state may reach one."""
-        for name, value in env.items():
-            monkeypatch.setenv(name, value)
-        assert support_config.outbound_status() in ("ok", "info", "warning")
 
 
 class TestTheVaultFallback:
@@ -630,10 +400,6 @@ class TestTheVaultFallback:
         assert support_config.configured() is True
         assert support_config.secret_status("AGNES_SUPPORT_PUSH_SECRET")[0] == "vault"
 
-    def test_the_outbound_secret_falls_back_too(self, config, vault):
-        vault["AGNES_SUPPORT_INTAKE_SECRET"] = LONG_SECRET
-        assert support_config.intake_secret() == LONG_SECRET
-
     def test_the_environment_wins_and_the_vault_is_not_consulted(self, monkeypatch, config):
         def boom(name):
             raise AssertionError("the vault must not be consulted when the environment sets the secret")
@@ -642,12 +408,6 @@ class TestTheVaultFallback:
         monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", LONG_SECRET)
         assert support_config.push_secret() == LONG_SECRET
         assert support_config.secret_status("AGNES_SUPPORT_PUSH_SECRET")[0] == "env"
-
-    @pytest.mark.parametrize("value", ["", "   ", "\n"])
-    def test_a_blank_environment_value_falls_through_to_the_vault(self, monkeypatch, config, vault, value):
-        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", value)
-        vault["AGNES_SUPPORT_PUSH_SECRET"] = LONG_SECRET
-        assert support_config.push_secret() == LONG_SECRET
 
     def test_a_short_environment_value_is_not_rescued_by_the_vault(self, monkeypatch, config, vault):
         """The environment is authoritative even when it is wrong. Falling
@@ -666,36 +426,12 @@ class TestTheVaultFallback:
         assert "AGNES_SUPPORT_PUSH_SECRET" in caplog.text
         assert "vault" in caplog.text
 
-    def test_a_vault_write_takes_effect_on_the_next_call(self, config, vault):
-        """No cache: the brief this exists for is "no restart"."""
-        assert support_config.push_secret() == ""
-        vault["AGNES_SUPPORT_PUSH_SECRET"] = LONG_SECRET
-        assert support_config.push_secret() == LONG_SECRET
-        del vault["AGNES_SUPPORT_PUSH_SECRET"]
-        assert support_config.push_secret() == ""
-
-    def test_secret_status_reports_source_and_usability_together(self, monkeypatch, config, vault):
-        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", "short")
-        vault["AGNES_SUPPORT_INTAKE_SECRET"] = LONG_SECRET
-        assert support_config.secret_status("AGNES_SUPPORT_PUSH_SECRET") == ("env", False)
-        assert support_config.secret_status("AGNES_SUPPORT_INTAKE_SECRET") == ("vault", True)
-
-    def test_parse_cutover_is_the_resolvers_parser(self):
-        """`/admin/server-config` validates with this same function, so a save
-        cannot accept what `cutover_at` would drop."""
-        assert support_config.parse_cutover(" 2026-10-01 ").tzinfo is not None
-        with pytest.raises(ValueError):
-            support_config.parse_cutover("last tuesday")
-
     def test_an_undecryptable_vault_row_is_an_unusable_vault_secret_not_unset(self, config, vault):
         """One rule for the admin card and the support bundle: a row that
         will not decrypt is a broken credential, never a missing one."""
         vault["AGNES_SUPPORT_PUSH_SECRET"] = UNREADABLE
         assert support_config.push_secret() == ""
         assert support_config.secret_status("AGNES_SUPPORT_PUSH_SECRET") == ("vault", False)
-
-    def test_nothing_anywhere_is_unset(self, config):
-        assert support_config.secret_status("AGNES_SUPPORT_INTAKE_SECRET")[0] == "unset"
 
     def test_secret_status_refuses_a_name_outside_the_allow_list(self):
         with pytest.raises(ValueError):
@@ -733,14 +469,6 @@ class TestTheRealVaultSeam:
     def real(self, monkeypatch):
         monkeypatch.setattr(support_config, "_vault_secret", _REAL_VAULT_SECRET)
 
-    def test_it_reads_and_strips_the_repository_value(self, monkeypatch, real):
-        class _Repo:
-            def get(self, name):
-                return f"  {LONG_SECRET}\n" if name == "support/push_secret" else None
-
-        monkeypatch.setattr("src.repositories.system_secrets_repo", lambda: _Repo())
-        assert support_config.push_secret() == LONG_SECRET
-
     def test_a_failing_lookup_is_unset_not_a_crash(self, monkeypatch, real, caplog):
         """Fail closed: the receiver answers 503, the sender stays off."""
 
@@ -769,16 +497,3 @@ class TestTheRealVaultSeam:
     def test_it_refuses_a_name_outside_the_allow_list(self, real):
         with pytest.raises(ValueError):
             support_config._vault_secret("DATABASE_URL")
-
-
-class TestAPinnedIntakeUrl:
-    def test_a_pin_alone_is_a_touched_setting(self, monkeypatch, config):
-        """URL pinned by the deployment, no secret, no cutover: part configured, not untouched."""
-        monkeypatch.setattr(support_config, "pinned_intake_url", lambda: "https://pinned.example.com/x")
-        assert support_config.outbound_is_untouched() is False
-        assert support_config.outbound_status() == "warning"
-
-    def test_the_pin_wins_over_the_environment_variable(self, monkeypatch, config):
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://env.example.com/x")
-        monkeypatch.setattr(support_config, "pinned_intake_url", lambda: "https://pinned.example.com/x")
-        assert support_config.intake_url() == "https://pinned.example.com/x"

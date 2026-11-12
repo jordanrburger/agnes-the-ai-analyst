@@ -11,13 +11,6 @@
 # ACTIVATED virtualenv first ($VIRTUAL_ENV), then $ROOT/.venv, then PATH: a git
 # worktree can carry a .venv of its own that is not the one you activated, and
 # CI installs into the system interpreter with no .venv at all.
-#
-# Every off-by-default PAGE switch is turned on: with a switch off the router
-# answers its pages with a 302 to `/`, Playwright follows it, and the gate
-# would audit the home page under the gated route's name. `assertLanded`
-# (lib/render.ts) fails on any such redirect, so a new switch shows up here as
-# a red gate naming the route — add the variable below, or `skip` the page
-# with a reason (a Postgres-only page on this DuckDB-backed server, say).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -37,6 +30,9 @@ fi
 # pidfile between them the second `start` reads the first session's live pid, says
 # "already running", and leaves its own port with nothing listening on it.
 PIDFILE="$OUT/uvicorn-$PORT.pid"
+STUB_PORT="${AGNES_GATES_STUB_PORT:-$((PORT + 3000))}"
+STUB_PIDFILE="$OUT/kai-stub-$PORT.pid"
+STUB_LOG="$OUT/kai-stub-$PORT.log"
 LOG="$OUT/uvicorn-$PORT.log"
 # Per port for the same reason, and a sharper one: `start` DELETES this directory to
 # put both sides of a comparison in the same empty state. Shared between ports, that
@@ -77,6 +73,8 @@ STOP_TIMEOUT="${AGNES_GATES_STOP_TIMEOUT:-15}"
 # not gone by now is stuck in the kernel and waiting longer will not free the port either.
 KILL_TIMEOUT="${AGNES_GATES_KILL_TIMEOUT:-5}"
 
+PG_URL="${AGNES_GATES_PG_URL:-}"
+
 if [ -n "${VIRTUAL_ENV:-}" ] && [ -x "$VIRTUAL_ENV/bin/uvicorn" ]; then
   UVICORN="$VIRTUAL_ENV/bin/uvicorn"
 elif [ -x "$ROOT/.venv/bin/uvicorn" ]; then
@@ -84,6 +82,8 @@ elif [ -x "$ROOT/.venv/bin/uvicorn" ]; then
 else
   UVICORN="uvicorn"
 fi
+PYTHON="python3"
+if [ -x "$(dirname "$UVICORN")/python" ]; then PYTHON="$(dirname "$UVICORN")/python"; fi
 
 running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
 # Is pid $1 the uvicorn THIS script started on THIS port? A pidfile outlives the process it
@@ -167,6 +167,10 @@ stop_pid_and_clear() {
 give_up() {
   echo "$1" >&2
   stop_pid_and_clear "$2" || true
+  if [ -f "$STUB_PIDFILE" ]; then
+    kill "$(cat "$STUB_PIDFILE")" 2>/dev/null || true
+    rm -f "$STUB_PIDFILE"
+  fi
   tail -40 "$LOG" >&2 || true
   exit 1
 }
@@ -327,8 +331,85 @@ reset_data() {
     exit 1
   fi
   rm -rf "$DATA"
-  mkdir -p "$DATA"
+  mkdir -p "$DATA/state"
+  cat >"$DATA/state/instance.yaml" <<'YAML'
+features:
+  plugins_destination_enabled: true
+  issue_reports_enabled: true
+  chat_user_memory: true
+  personal_artifact_agent_enabled: true
+  telemetry_health: true
+  issue_triage: true
+  agent_workflows: true
+  cant_answer_reports: true
+  chat_channels_enabled: true
+  agent_conversations_enabled: true
+  metric_governance_enabled: true
+  service_accounts_v2: true
+wallet:
+  enabled: true
+corporate_memory_v2:
+  enabled: true
+session_analysis:
+  enabled: true
+company_decisions:
+  enabled: true
+graph:
+  enabled: true
+artifacts:
+  enabled: true
+  host: artifacts.localhost
+  object_store:
+    backend: local
+YAML
   echo "$PORT" >"$DATA/$DATA_MARKER"
+}
+
+GATES_DB="agnes_gates_$PORT"
+
+PG_DATA="$OUT/pg-$PORT"
+
+start_pgserver() {
+  "$PYTHON" - "$PG_DATA" <<'PY'
+import sys
+from pathlib import Path
+
+import pixeltable_pgserver as pgserver
+
+pgdata = Path(sys.argv[1])
+pgdata.mkdir(parents=True, exist_ok=True)
+print(pgserver.get_server(pgdata, cleanup_mode=None).get_uri())
+PY
+}
+
+stop_pgserver() {
+  [ -f "$PG_DATA/postmaster.pid" ] || return 0
+  "$PYTHON" - "$PG_DATA" <<'PY'
+import sys
+
+from pixeltable_pgserver.pgexec import pgexec
+
+pgexec("pg_ctl", ("-w", "-D", sys.argv[1], "stop", "-m", "fast"))
+PY
+}
+
+reset_database() {
+  PYTHONPATH="$ROOT" "$PYTHON" - "$PG_URL" "$GATES_DB" <<'PY'
+import sys
+
+import sqlalchemy as sa
+
+from src.sql_ident import quote_ident
+
+url = sa.engine.make_url(sys.argv[1]).set(drivername="postgresql+psycopg")
+name = sys.argv[2]
+engine = sa.create_engine(url, isolation_level="AUTOCOMMIT")
+with engine.connect() as conn:
+    conn.execute(sa.text(f"DROP DATABASE IF EXISTS {quote_ident(name)} WITH (FORCE)"))
+    conn.execute(sa.text(f"CREATE DATABASE {quote_ident(name)}"))
+engine.dispose()
+print(url.set(database=name).render_as_string(hide_password=False))
+PY
 }
 
 case "${1:-}" in
@@ -382,32 +463,27 @@ case "${1:-}" in
       exit 1
     fi
     reset_data
+    if [ -z "$PG_URL" ]; then PG_URL="$(start_pgserver)"; fi
+    DATABASE_URL="$(reset_database)"
     (
       cd "$ROOT"
-      # The server is handed an environment this script ENUMERATES, not the one it inherited.
-      # It runs with LOCAL_DEV_MODE=1 — no authentication, every request an admin — so anything
-      # the caller exported for a real instance would reach it unguarded. Pinning the few
-      # variables that were known to matter was the wrong shape for that: the app resolves
-      # dozens of AGNES_* settings, its vault and OAuth encryption keys, a coordination backend
-      # and a Redis URL straight from the environment, and the list grows with the app. `env -i`
-      # inverts the default, so a variable nobody thought of here is absent rather than silently
-      # in force, and one added to the app tomorrow needs no change here to stay out. Carried
-      # over is only what a process needs to run at all; every setting below is set outright,
-      # DATABASE_URL and AGNES_DB_URL among them by their absence, which is what selects the
-      # DuckDB app-state backend inside $DATA. The signing key is generated per start rather
-      # than taken from the caller — a disposable server on a disposable data directory has no
-      # reason to share a real instance's secret.
       CARRY=(PATH="$PATH" HOME="$HOME")
       for inherited in TMPDIR LANG LC_ALL; do
         if [ -n "${!inherited:-}" ]; then CARRY+=("$inherited=${!inherited}"); fi
       done
+      KAI_SECRET="$(openssl rand -hex 32)"
+      nohup env -i "${CARRY[@]}" \
+      KAI_HOST_JWT_SECRET="$KAI_SECRET" KAI_STUB_HOST=127.0.0.1 KAI_STUB_PORT="$STUB_PORT" \
+      "$PYTHON" -m services.kai_engine_stub >"$STUB_LOG" 2>&1 9>&- 8>&- &
+      echo $! >"$STUB_PIDFILE"
       nohup env -i "${CARRY[@]}" \
       LOCAL_DEV_MODE=1 TESTING=1 \
       AGNES_KNOWLEDGE_DIGESTS_ENABLED=1 AGNES_NEWS_ENABLED=1 AGNES_STUDIO_ENABLED=1 \
       AGNES_AGENT_PROFILES_ENABLED=1 AGNES_MCP_CONNECTOR_UI_ENABLED=1 \
+      AGNES_CHAT_PROVIDER=kai-agent AGNES_CHAT_KAI_AGENT_URL="http://127.0.0.1:$STUB_PORT" KAI_HOST_JWT_SECRET="$KAI_SECRET" \
       AGNES_CHAT_ENABLED=1 AGNES_CONTRIBUTE_SKILL_ENABLED=1 AGNES_STORE_MODERATION_ENABLED=1 \
-      AGNES_NAMED_BROWSE_DESTINATIONS=1 \
-      JWT_SECRET_KEY="$(openssl rand -hex 32)" DATA_DIR="$DATA" \
+      AGNES_NAMED_BROWSE_DESTINATIONS=1 AGNES_DATA_APPS_ENABLED=1 \
+      DATABASE_URL="$DATABASE_URL" JWT_SECRET_KEY="$(openssl rand -hex 32)" DATA_DIR="$DATA" SESSION_DATA_DIR="$DATA/user_sessions" \
       STATE_DIR="$DATA/state" CONFIG_DIR="$ROOT/config" \
       "$UVICORN" app.main:app --host 127.0.0.1 --port "$PORT" >"$LOG" 2>&1 9>&- 8>&- &
       echo $! >"$PIDFILE"
@@ -436,6 +512,13 @@ case "${1:-}" in
     done
     give_up "gates server did not become healthy in ${READY_TIMEOUT}s; killing pid $PID. Tail of $LOG:" "$PID" ;;
   stop)
+    if [ -f "$STUB_PIDFILE" ]; then
+      STUB_PID="$(cat "$STUB_PIDFILE" 2>/dev/null || true)"
+      if [ -n "$STUB_PID" ] && ps -ww -o command= -p "$STUB_PID" 2>/dev/null | grep -q "services.kai_engine_stub"; then
+        kill_and_wait "$STUB_PID" || true
+      fi
+      rm -f "$STUB_PIDFILE"
+    fi
     if running; then
       STOP_PID="$(cat "$PIDFILE")"
       if is_ours "$STOP_PID"; then
@@ -456,7 +539,8 @@ case "${1:-}" in
         echo "is stale; removing it without signalling that process." >&2
       fi
     fi
-    rm -f "$PIDFILE" ;;
+    rm -f "$PIDFILE"
+    stop_pgserver ;;
   url)
     echo "http://127.0.0.1:$PORT" ;;
   *)

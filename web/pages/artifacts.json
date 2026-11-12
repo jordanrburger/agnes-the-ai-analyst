@@ -1,0 +1,19 @@
+{
+  "path": "/artifacts",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Artifacts",
+    "chrome": "app",
+    "guard": "artifacts",
+    "admin": false,
+    "stylesheets": [
+      "css/filter_toolbar.css"
+    ],
+    "sheet": true,
+    "full_width": true
+  },
+  "gate": {}
+}

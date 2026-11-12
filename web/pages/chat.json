@@ -1,0 +1,16 @@
+{
+  "path": "/chat",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Chat",
+    "chrome": "app",
+    "guard": "chat",
+    "admin": false,
+    "app_screen": true,
+    "redirect": "chat_conversation"
+  },
+  "gate": {}
+}

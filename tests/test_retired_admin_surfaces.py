@@ -8,10 +8,10 @@ halves of "hidden":
 
   1. no ENTRY POINT is drawn — the admin sidebar rows, the rail's News item,
      the command-palette rows;
-  2. the ROUTES do not answer — every one redirects home, including the two
-     `/admin/contribute-skill` POSTs, because an external "Load skill to
-     Agnes" button that still points at a hidden page must not be able to
-     publish past it.
+  2. the ROUTES do not answer — every one redirects home, including
+     `/admin/contribute-skill`, because an external "Load skill to Agnes"
+     button that still points at a hidden page must not be able to publish
+     past it.
 
 Both halves matter separately: hiding only the row leaves a bookmarked URL
 working, and gating only the route leaves the column advertising a redirect.
@@ -24,6 +24,8 @@ what the product shows.
 from __future__ import annotations
 
 import pytest
+
+from tests._page_refusal import closed_guard, page_bootstrap
 
 # label in the admin sidebar → (env var that re-exposes it, a page whose GET
 # must stop answering while it is hidden)
@@ -42,14 +44,9 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _row(label: str) -> str:
-    """The served markup for a sidebar row's LABEL.
-
-    Rows carrying a one-line gloss wrap the label in its own span, so the
-    older `>{label}</a>` shape no longer matches them — it would report every
-    glossed row as absent and quietly pass the hidden-by-default assertions
-    for the wrong reason. Matching the label span covers both shapes."""
-    return f">{label}</span>"
+def _rows(client, token: str) -> set[str]:
+    admin = page_bootstrap(client, "/admin", headers=_auth(token))["nav"]["admin"]
+    return {entry["label"] for section in admin["sections"] for entry in (section, *section["tabs"], *section["items"])}
 
 
 # --- 1. no entry point ------------------------------------------------------
@@ -59,11 +56,9 @@ def _row(label: str) -> str:
 def test_sidebar_row_is_absent_by_default(seeded_app, label):
     """The rows stay in `admin_nav.py`'s inventory (it is what
     test_web_admin_nav.py walks to prove every admin page has a home in the
-    column) — they just must not RENDER. So this asserts on the served HTML,
+    column) — they just must not RENDER. So this asserts on the nav the page serves,
     not on the inventory."""
-    resp = seeded_app["client"].get("/admin", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert _row(label) not in resp.text
+    assert label not in _rows(seeded_app["client"], seeded_app["admin_token"])
 
 
 @pytest.mark.parametrize("label", sorted(SURFACES))
@@ -73,27 +68,24 @@ def test_sidebar_row_comes_back_with_its_flag(seeded_app, monkeypatch, label):
     that row and no other."""
     env_var, _ = SURFACES[label]
     monkeypatch.setenv(env_var, "1")
-    resp = seeded_app["client"].get("/admin", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert _row(label) in resp.text
+    rows = _rows(seeded_app["client"], seeded_app["admin_token"])
+    assert label in rows
 
     # ...and only that row: the four are independent switches, not one.
     for other, (_, _page) in SURFACES.items():
         if other != label:
-            assert _row(other) not in resp.text, f"{env_var} also exposed {other!r}"
+            assert other not in rows, f"{env_var} also exposed {other!r}"
 
 
 def test_studio_suggestions_row_follows_the_studio_flag(seeded_app, monkeypatch):
     """The moderation queue reads `get_studio_enabled()` on its own route, so
     an unconditional row would have become a link to a redirect the moment
     Studio's default flipped."""
-    c = seeded_app["client"]
-    resp = c.get("/admin", headers=_auth(seeded_app["admin_token"]))
-    assert "Studio suggestions" not in resp.text
+    c, token = seeded_app["client"], seeded_app["admin_token"]
+    assert "Studio suggestions" not in _rows(c, token)
 
     monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
-    resp = c.get("/admin", headers=_auth(seeded_app["admin_token"]))
-    assert "Studio suggestions" in resp.text
+    assert "Studio suggestions" in _rows(c, token)
 
 
 def test_news_has_no_user_facing_entry_point(seeded_app, monkeypatch):
@@ -102,12 +94,12 @@ def test_news_has_no_user_facing_entry_point(seeded_app, monkeypatch):
 
     resp = c.get(page, headers=headers)
     assert resp.status_code == 200
-    assert 'href="/news"' not in resp.text
+    assert page_bootstrap(c, page, headers=headers)["nav"]["can"]["can_news"] is False
     assert '"href": "/news"' not in resp.text
 
     monkeypatch.setenv("AGNES_NEWS_ENABLED", "1")
     resp = c.get(page, headers=headers)
-    assert 'href="/news"' in resp.text
+    assert page_bootstrap(c, page, headers=headers)["nav"]["can"]["can_news"] is True
     assert '"href": "/news"' in resp.text
 
 
@@ -141,9 +133,7 @@ def test_admin_dashboard_signals_do_not_point_at_the_hidden_hub(seeded_app):
 @pytest.mark.parametrize("label", sorted(SURFACES))
 def test_page_redirects_home_by_default(seeded_app, label):
     _, page = SURFACES[label]
-    resp = seeded_app["client"].get(page, headers=_auth(seeded_app["admin_token"]), follow_redirects=False)
-    assert resp.status_code in (302, 307), page
-    assert resp.headers.get("location") == "/", page
+    assert closed_guard(seeded_app["client"], page, headers=_auth(seeded_app["admin_token"])), page
 
 
 @pytest.mark.parametrize("label", sorted(SURFACES))
@@ -157,31 +147,4 @@ def test_page_answers_again_with_its_flag(seeded_app, monkeypatch, label):
 def test_news_reader_redirects_too(seeded_app):
     """Not just the admin editor: /news is the reader half of the same
     surface, and its content source is the editor."""
-    resp = seeded_app["client"].get("/news", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
-    assert resp.status_code in (302, 307)
-    assert resp.headers.get("location") == "/"
-
-
-@pytest.mark.parametrize(
-    ("path", "form"),
-    [
-        # `skill_md` is a required Form field, so it has to be present: FastAPI
-        # validates the body while resolving dependencies, i.e. BEFORE the
-        # handler runs, and a 422 would prove nothing about the gate inside it.
-        ("/admin/contribute-skill", {"skill_md": "---\nname: x\n---\n# x\n"}),
-        ("/admin/contribute-skill/some-plugin/delete", {}),
-    ],
-)
-def test_contribute_skill_posts_are_gated_not_only_the_page(seeded_app, path, form):
-    """The publish and delete handlers, not just the GET. A stale external
-    "Load skill to Agnes" button posts straight here; a hidden page whose POST
-    still worked would publish into the contributed marketplace with nothing on
-    screen to explain where the skill came from.
-
-    Sent with NO csrf_token on purpose: that check lives inside the handler and
-    answers 400, so a redirect here also pins the gate as sitting ahead of it —
-    the flag decides, not the form token.
-    """
-    resp = seeded_app["client"].post(path, headers=_auth(seeded_app["admin_token"]), data=form, follow_redirects=False)
-    assert resp.status_code in (302, 307), f"{path}: {resp.status_code}"
-    assert resp.headers.get("location") == "/", path
+    assert closed_guard(seeded_app["client"], "/news", headers=_auth(seeded_app["analyst_token"])) == "news"

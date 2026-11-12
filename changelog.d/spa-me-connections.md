@@ -1,2 +1,0 @@
-### Changed
-- **My connections** (`/me/connections`) is now rendered by the React app. Connecting, replacing, testing, removing and disconnecting a per-user MCP credential work as before, including the connect/retry banners after an OAuth sign-in and the `?source=` deep link that focuses a source's token field. The previous page stays reachable at `/_legacy/me/connections`. A new read endpoint, `GET /api/me/connections`, returns the caller's per-user sources, their connection state and the banner for the page.

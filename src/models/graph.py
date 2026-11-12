@@ -92,6 +92,27 @@ class NodeAliasSource(Base):
     corpus_id: Mapped[str] = mapped_column(String, primary_key=True)
 
 
+class NodeAliasFileSource(Base):
+    __tablename__ = "node_alias_file_sources"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["type", "natural_key"],
+            ["node_aliases.type", "node_aliases.natural_key"],
+            ondelete="CASCADE",
+            name="fk_node_alias_file_sources_alias",
+        ),
+        sa.Index("idx_node_alias_file_sources_file", "corpus_file_id"),
+    )
+
+    type: Mapped[str] = mapped_column(String, primary_key=True)
+    natural_key: Mapped[str] = mapped_column(String, primary_key=True)
+    corpus_file_id: Mapped[str] = mapped_column(
+        String,
+        ForeignKey("corpus_files.id", ondelete="CASCADE", name="fk_node_alias_file_sources_file"),
+        primary_key=True,
+    )
+
+
 class Edge(Base):
     __tablename__ = "edges"
     __table_args__ = (
@@ -194,7 +215,15 @@ class IngestRun(Base):
     """
 
     __tablename__ = "graph_ingest_runs"
-    __table_args__ = (sa.Index("idx_graph_ingest_runs_created_at", "created_at"),)
+    __table_args__ = (
+        sa.Index("idx_graph_ingest_runs_created_at", "created_at"),
+        sa.Index(
+            "idx_graph_ingest_runs_corpus_ids_gin",
+            "corpus_ids",
+            postgresql_using="gin",
+            postgresql_ops={"corpus_ids": "jsonb_path_ops"},
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     created_at: Mapped[datetime | None] = mapped_column(

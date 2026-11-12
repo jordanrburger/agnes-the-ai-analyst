@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button, Select, type SelectItem } from '@keboola/design'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
@@ -62,9 +63,9 @@ const LEDGER_COLUMNS: Column<LedgerEntry>[] = [
       if (!e.tx_hash) return 'None'
       if (!e.explorer_url) return shortAddress(e.tx_hash)
       return (
-        <a href={e.explorer_url} target="_blank" rel="noreferrer">
+        <AppLink href={e.explorer_url} external>
           {shortAddress(e.tx_hash)}
-        </a>
+        </AppLink>
       )
     },
   },
@@ -97,10 +98,10 @@ export function LedgerSection({ period, kind, onKind }: LedgerSectionProps) {
       title="Ledger"
       meta={first && <AsOf at={first.as_of} timezone={first.timezone} />}
       actions={
-        <Button asChild variant="outline" size="small">
-          <a href={ledgerCsvUrl(period, kind)} download>
+        <Button asChild variant="secondary" size="small">
+          <AppLink href={ledgerCsvUrl(period, kind)} download>
             Download ledger CSV
-          </a>
+          </AppLink>
         </Button>
       }
     >
@@ -109,7 +110,6 @@ export function LedgerSection({ period, kind, onKind }: LedgerSectionProps) {
           <Select
             id="wallet-ledger-kind"
             aria-label="Entry type"
-            sizing="small"
             items={KIND_ITEMS}
             value={kind ?? ALL_KINDS}
             onValueChange={(value) => onKind(LEDGER_KINDS.find((k) => k === value))}
@@ -134,7 +134,7 @@ export function LedgerSection({ period, kind, onKind }: LedgerSectionProps) {
               <div className="tw:flex tw:items-center tw:gap-3 tw:pt-3">
                 {ledger.hasNextPage ? (
                   <Button
-                    variant="outline"
+                    variant="secondary"
                     size="small"
                     disabled={ledger.isFetchingNextPage}
                     onClick={() => void ledger.fetchNextPage()}

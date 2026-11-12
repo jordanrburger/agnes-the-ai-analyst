@@ -43,7 +43,22 @@ Everything else is `exempt:<reason>` from the closed vocabulary
 (`health`, `self`, `ui_support`, `static`, `noise`). The vocabulary is
 closed on purpose: wanting a reason outside it is a signal the surface
 probably deserves an action. `tests/test_audit_read_posture.py` pins the
-categories that may never be exempt.
+categories that may never be exempt, and refuses `exempt:ui_support` on an
+`/api/admin/.../users/{user_id}/...` read outside a short, named set of
+access-configuration lookups.
+
+`exempt:self` holds only while the caller is the person. Under read-only
+view-as it is not, so `AuditFallbackMiddleware` writes `view_as.read` for
+those routes on the viewer's trail, one row per resource per five minutes.
+Declare a route that returns the caller's own records `exempt:self` and that
+coverage comes with it; an admin route reading someone else's records still
+needs its own action.
+
+A request the chat broker replays from a sandbox writes its rows with
+`client_kind` `broker` and `params.broker_session_id`, filled in by the
+repositories (`apply_broker_replay_attribution`), so a handler never threads
+that through. A kind the handler passed itself is kept in
+`params.replayed_client_kind`, never in the column.
 
 ## Naming
 
@@ -68,10 +83,10 @@ CLI spool records `sql_hash`, never the SQL. A secret-read row names the
 secret, never its value — `tests/test_audit_gap_secrets_distribution.py`
 asserts this.
 
-## Adding a new `/api/*` route: the seven places
+## Adding a new `/api/*` route: the six places
 
 A new route touches more than the posture map, and CI reports the misses one
-at a time across three shards. Do all seven in the same change:
+at a time across three shards. Do all six in the same change:
 
 1. `src/audit_posture.py` — `POSTURE` / `READ_POSTURE` / `WS_POSTURE` entry.
 2. `src/audit_events.py` — `CATALOG` entry for any newly minted action.
@@ -80,10 +95,7 @@ at a time across three shards. Do all seven in the same change:
 4. `docs/api-reference.md` — the path, or `tests/test_api_docs_coverage.py` fails.
 5. `tests/test_route_auth_guard.py` — only if the route carries no user auth
    dependency (a system-to-system channel): `_EXEMPT` with the reason.
-6. `tests/db_pg/test_endpoints_smoke.py` — dual-backend smoke coverage, or a
-   `KNOWN_UNTESTED` entry with a justification.
-7. `tests/snapshots/openapi.json` — regenerate:
-   `.venv/bin/python scripts/generate_openapi.py > tests/snapshots/openapi.json`
+6. `tests/snapshots/openapi.json` — regenerate with `make update-openapi-snapshot`.
 
 ## Traps that have actually bitten
 
@@ -101,10 +113,12 @@ middleware skips unconditionally. The read path deliberately has no
 correlation-id tie-break query — that is a DB round-trip per request, and the
 read path is far hotter than the mutating one.
 
-**Windowed writers must not also be declared.** `data_app.access` is written
-by the subdomain middleware with a 15-minute per-user/per-app window.
-Declaring the same route in `READ_POSTURE` would make the read path emit an
-unwindowed row on every repeat, defeating the dedup. Its entry says so.
+**Windowed writers must not also be declared.** `data_app.access` (written by
+the subdomain middleware and the app proxy) and `artifact.view` (written by the
+artifacts reader host) use a 15-minute per-user, per-item window, through
+`WindowedAuditGate`. Declaring their routes in `READ_POSTURE` would make the
+read path emit an unwindowed row on every repeat, defeating the dedup, so the
+routes stay `exempt:noise`.
 
 **A shared secret is compared in constant time.** `hmac.compare_digest` plus
 a length floor that treats a too-short secret as auth disabled — see
@@ -124,5 +138,7 @@ sender falls back to the raw email/id rather than dropping the row.
 The middleware writes a row per unaudited mutating request and per declared
 sensitive read, and `audit.retention_days` defaults to 365.
 `scripts/audit_volume_estimate.py` measures rows/day, the top actions, and
-the projected table size; `audit.sampling.<action>` is an opt-in,
-deterministic per-action sampler. Never sample a security-relevant action.
+the projected table size. `audit.sampling.<action>` exists in
+`config/instance.yaml.example` and `src/audit_helpers.py::should_sample`, but
+no audit write calls it, so setting it changes nothing today. Never sample a
+security-relevant action once it is wired.

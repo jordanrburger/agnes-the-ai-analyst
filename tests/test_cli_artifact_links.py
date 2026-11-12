@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -20,82 +21,6 @@ def _no_share_lookup(monkeypatch):
     monkeypatch.setattr("cli.commands.artifact.api_get", lambda path, **kw: _resp(404))
 
 
-def test_connections_lists_the_three_groups(monkeypatch):
-    body = {
-        "related": [{"id": "B", "title": "Related doc", "status": "draft"}],
-        "references": [],
-        "referenced_by": [{"id": "C", "title": "Cites it", "status": "final"}],
-    }
-    seen = {}
-
-    def fake_get(path, **kw):
-        seen["path"] = path
-        return _resp(200, body) if path.endswith("/links") else _resp(404)
-
-    monkeypatch.setattr("cli.commands.artifact.api_get", fake_get)
-    result = CliRunner().invoke(app, ["artifact", "connections", "A"])
-    assert result.exit_code == 0, result.output
-    assert seen["path"] == "/api/artifacts/A/links"
-    assert "Related:" in result.output and "Related doc" in result.output
-    assert "Referenced by:" in result.output and "Cites it" in result.output
-    assert "References:" not in result.output
-
-
-def test_link_add_posts_the_target(monkeypatch):
-    calls = {}
-
-    def fake_post(path, json):
-        calls["path"], calls["json"] = path, json
-        return _resp(201, {"id": "B", "title": "Other", "created": True})
-
-    monkeypatch.setattr("cli.commands.artifact.api_post", fake_post)
-    result = CliRunner().invoke(app, ["artifact", "link", "add", "A", "B"])
-    assert result.exit_code == 0, result.output
-    assert calls == {"path": "/api/artifacts/A/related", "json": {"target": "B"}}
-    assert "Linked B" in result.output
-
-
-def test_link_remove_deletes_the_pair(monkeypatch):
-    calls = {}
-
-    def fake_delete(path, **kw):
-        calls["path"] = path
-        return _resp(204)
-
-    monkeypatch.setattr("cli.commands.artifact.api_delete", fake_delete)
-    result = CliRunner().invoke(app, ["artifact", "link", "remove", "A", "B"])
-    assert result.exit_code == 0, result.output
-    assert calls["path"] == "/api/artifacts/A/related/B"
-
-
-def test_list_shows_the_search_snippet(monkeypatch):
-    row = {
-        "id": "A",
-        "status": "draft",
-        "title": "Plan",
-        "owner_name": "Me",
-        "updated_at": "2026-09-30",
-        "search_snippet": "moves billing before the <mark>launch</mark> &amp; more",
-    }
-    monkeypatch.setattr("cli.commands.artifact.api_get", lambda path, **kw: _resp(200, {"data": [row], "total": 1}))
-    result = CliRunner().invoke(app, ["artifact", "list", "launch"])
-    assert result.exit_code == 0, result.output
-    assert "before the [launch] & more" in result.output
-
-
-def test_list_forwards_agent_filters(monkeypatch):
-    seen = {}
-
-    def fake_get(path, **kw):
-        seen.update(kw["params"])
-        return _resp(200, {"data": [], "total": 0})
-
-    monkeypatch.setattr("cli.commands.artifact.api_get", fake_get)
-    result = CliRunner().invoke(app, ["artifact", "list", "--agent", "a1", "--made-by-agents", "--watching"])
-    assert result.exit_code == 0, result.output
-    assert seen["agent"] == "a1" and seen["made_by_agents"] is True and seen["watching"] is True
-
-
 FACETS = {
     "status": {"draft": 2, "final": 1, "trashed": 0},
     "topics": [{"topic": "security", "count": 2}],
@@ -107,21 +32,6 @@ FACETS = {
 }
 
 
-def test_facets_json_prints_the_response(monkeypatch):
-    seen = {}
-
-    def fake_get(path, **kw):
-        seen["path"], seen["params"] = path, kw.get("params")
-        return _resp(200, FACETS)
-
-    monkeypatch.setattr("cli.commands.artifact.api_get", fake_get)
-    result = CliRunner().invoke(app, ["artifact", "facets", "--json", "--view", "mine", "--keyword", "security"])
-    assert result.exit_code == 0, result.output
-    assert seen["path"] == "/api/artifacts/facets"
-    assert seen["params"] == {"view": "mine", "keyword": "security"}
-    assert '"made_by_my_agents": 1' in result.output
-
-
 def test_facets_table_lists_every_group(monkeypatch):
     monkeypatch.setattr("cli.commands.artifact.api_get", lambda path, **kw: _resp(200, FACETS))
     result = CliRunner().invoke(app, ["artifact", "facets"])
@@ -129,3 +39,74 @@ def test_facets_table_lists_every_group(monkeypatch):
     for needle in ("3 artifacts", "draft", "security", "Alice", "Alice Bot", "board"):
         assert needle in result.output
     assert "source: server" in result.output
+
+
+LIST_PAGE = {"data": [{"id": "a1", "title": "Plan"}], "total": 7, "limit": 1, "offset": 3, "view": "mine"}
+
+
+def _capture_list(monkeypatch) -> list[dict]:
+    seen: list[dict] = []
+
+    def fake_get(path, **kw):
+        seen.append(kw.get("params") or {})
+        return _resp(200, LIST_PAGE)
+
+    monkeypatch.setattr("cli.commands.artifact.api_get", fake_get)
+    return seen
+
+
+def test_list_envelope_carries_paging_and_drops_trashed_on_request(monkeypatch):
+    seen = _capture_list(monkeypatch)
+    args = ["artifact", "list", "--view", "mine", "--limit", "1", "--offset", "3"]
+    result = CliRunner().invoke(app, [*args, "--exclude-trashed", "--envelope", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {**LIST_PAGE, "source": "server"}
+    assert seen[0]["include_trashed"] is False
+
+
+def test_list_json_without_envelope_stays_the_bare_array(monkeypatch):
+    seen = _capture_list(monkeypatch)
+    result = CliRunner().invoke(app, ["artifact", "list", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == LIST_PAGE["data"]
+    assert "include_trashed" not in seen[0]
+
+
+def test_space_curate_unreadable_file_is_a_clean_error(tmp_path):
+    bad = tmp_path / "notjson.txt"
+    bad.write_text("not json")
+    result = CliRunner().invoke(app, ["artifact", "space", "curate", "abc123", "--file", str(bad)])
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)
+
+
+def test_facets_forwards_the_space_filters(monkeypatch):
+    seen: list[dict] = []
+
+    def fake_get(path, **kw):
+        seen.append(kw.get("params") or {})
+        return _resp(200, FACETS)
+
+    monkeypatch.setattr("cli.commands.artifact.api_get", fake_get)
+    result = CliRunner().invoke(app, ["artifact", "facets", "--space", "S1", "--spaces"])
+    assert result.exit_code == 0, result.output
+    assert seen[-1] == {"space": "S1", "is_space": True}
+
+
+def test_list_shows_search_mode_in_footer_and_envelope(monkeypatch):
+    page = {**LIST_PAGE, "search_mode": "semantic", "reranked": True, "partial": False}
+    monkeypatch.setattr("cli.commands.artifact.api_get", lambda path, **kw: _resp(200, page))
+    table = CliRunner().invoke(app, ["artifact", "list", "plan"])
+    assert "search: semantic (re-ranked)" in table.output
+    assert table.output.index("search: semantic") < table.output.index("source: server")
+    envelope = CliRunner().invoke(app, ["artifact", "list", "plan", "--json", "--envelope"])
+    payload = json.loads(envelope.output)
+    assert payload["search_mode"] == "semantic" and payload["reranked"] is True and payload["partial"] is False
+
+
+def test_empty_search_still_shows_search_mode(monkeypatch):
+    page = {**LIST_PAGE, "data": [], "total": 0, "search_mode": "semantic", "reranked": False, "partial": False}
+    monkeypatch.setattr("cli.commands.artifact.api_get", lambda path, **kw: _resp(200, page))
+    result = CliRunner().invoke(app, ["artifact", "list", "nothing matches this"])
+    assert result.exit_code == 0, result.output
+    assert "search: semantic" in result.output

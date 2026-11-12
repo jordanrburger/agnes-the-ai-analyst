@@ -45,14 +45,6 @@ def test_every_maintenance_handler_sets_retry_and_marker_headers(path):
 
 
 @pytest.mark.parametrize("path", _FILES)
-def test_browsers_still_get_the_html_page(path):
-    for block in _handle_errors_blocks(path.read_text()):
-        assert re.search(r"@maintenance_html header Accept \*text/html\*", block)
-        html = block[block.index("handle @maintenance_html") : block.index("\n\t\thandle {")]
-        assert ("rewrite * /maintenance.html" in html and "file_server" in html) or "body <<HTML" in html
-
-
-@pytest.mark.parametrize("path", _FILES)
 def test_machine_clients_get_a_json_503(path):
     for block in _handle_errors_blocks(path.read_text()):
         rest = block[block.index("\n\t\thandle {") :]

@@ -1,0 +1,13 @@
+{
+  "path": "/admin/prompts",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Prompts",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
+}

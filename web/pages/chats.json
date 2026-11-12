@@ -1,0 +1,14 @@
+{
+  "path": "/chats",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Chats",
+    "chrome": "app",
+    "admin": false,
+    "guard": "chat"
+  },
+  "gate": {}
+}

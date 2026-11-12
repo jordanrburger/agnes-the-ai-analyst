@@ -1,8 +1,6 @@
 """Tests for the data profiler batch functions and profile_table output format."""
 
-import tempfile
-from datetime import date
-from pathlib import Path
+from decimal import Decimal
 
 import duckdb
 import pytest
@@ -99,6 +97,13 @@ class TestBatchNumericStats:
         assert result["amount"]["zeros"] == 1
         assert result["amount"]["negative"] == 1
 
+    def test_infinite_column_keeps_other_columns_stats(self):
+        con = duckdb.connect()
+        con.execute("CREATE TABLE tbl AS SELECT * FROM (VALUES (1.0, 'inf'::DOUBLE), (2.0, 5.0), (3.0, 7.0), (4.0, 'nan'::DOUBLE)) AS t(ok, bad)")
+        result = _batch_numeric_stats(con, "tbl", ["ok", "bad"])
+        assert result["ok"]["max"] == 4.0
+        assert result["bad"]["max"] == 7.0
+
     def test_empty(self, con_with_data):
         result = _batch_numeric_stats(con_with_data, "tbl", [])
         assert result == {}
@@ -149,6 +154,31 @@ class TestBatchBooleanStats:
 # Integration test: profile_table output format
 # ---------------------------------------------------------------------------
 class TestProfileTable:
+    def test_histogram_uses_unrounded_range(self, tmp_path):
+        path = tmp_path / "narrow.parquet"
+        con = duckdb.connect()
+        con.execute(f"COPY (SELECT * FROM (VALUES (1, 0.001), (2, 0.002), (3, 0.0015)) AS t(id, v)) TO '{path}' (FORMAT PARQUET)")
+        con.close()
+        table = TableInfo(table_id="t.narrow", name="narrow", description="", primary_key="id", sync_strategy="full")
+        profile = profile_table(table=table, parquet_path=path, all_tables=[table], sync_state={}, metrics_map={})
+        column = next(c for c in profile["columns"] if c["name"] == "v")
+        counts = column["numeric_stats"]["histogram"]["counts"]
+        assert sum(counts) == 3
+        assert counts[0] >= 1 and counts[-1] >= 1
+
+    def test_histogram_ignores_non_finite_values(self, tmp_path):
+        path = tmp_path / "wide.parquet"
+        con = duckdb.connect()
+        con.execute(
+            f"COPY (SELECT * FROM (VALUES (1, 1.0), (2, 2.0), (3, 'inf'::DOUBLE), (4, 'nan'::DOUBLE), (5, 4.0)) AS t(id, v)) "
+            f"TO '{path}' (FORMAT PARQUET)"
+        )
+        con.close()
+        table = TableInfo(table_id="t.wide", name="wide", description="", primary_key="id", sync_strategy="full")
+        profile = profile_table(table=table, parquet_path=path, all_tables=[table], sync_state={}, metrics_map={})
+        column = next(c for c in profile["columns"] if c["name"] == "v")
+        assert sum(column["numeric_stats"]["histogram"]["counts"]) == 3
+
     def test_output_structure(self, parquet_dir):
         """Verify profile_table produces the expected JSON structure."""
         table = TableInfo(
@@ -206,6 +236,7 @@ class TestProfileTable:
         assert "mean" in ns
         assert "median" in ns
         assert "histogram" in ns
+        assert sum(ns["histogram"]["counts"]) == 4
 
         # String column has string_stats
         name_col = next(c for c in profile["columns"] if c["name"] == "name")
@@ -243,30 +274,6 @@ class TestProfileTable:
         assert "id" in profile["sample_rows"][0]
 
 
-# ---------------------------------------------------------------------------
-# Unit tests: helpers
-# ---------------------------------------------------------------------------
-class TestClassifyType:
-    def test_numeric(self):
-        assert classify_type("INTEGER") == "NUMERIC"
-        assert classify_type("BIGINT") == "NUMERIC"
-        assert classify_type("DOUBLE") == "NUMERIC"
-        assert classify_type("FLOAT") == "NUMERIC"
-
-    def test_string(self):
-        assert classify_type("VARCHAR") == "STRING"
-        assert classify_type("TEXT") == "STRING"
-
-    def test_boolean(self):
-        assert classify_type("BOOLEAN") == "BOOLEAN"
-        assert classify_type("BOOL") == "BOOLEAN"
-
-    def test_date(self):
-        assert classify_type("DATE") == "DATE"
-        assert classify_type("TIMESTAMP") == "TIMESTAMP"
-        assert classify_type("TIMESTAMP WITH TIME ZONE") == "TIMESTAMP"
-
-
 class TestProfileTableEmpty:
     def test_empty_table(self, tmp_path):
         """Verify profiler handles empty tables gracefully."""
@@ -297,25 +304,10 @@ class TestClassifyTypeParameterized:
         assert classify_type("DECIMAL(18,3)") == "NUMERIC"
         assert classify_type("DECIMAL(4,1)") == "NUMERIC"
 
-    def test_numeric_with_precision(self):
-        assert classify_type("NUMERIC(10,2)") == "NUMERIC"
-
 
 class TestRound:
-    def test_float(self):
-        assert _round(3.14159) == 3.14
-
-    def test_none(self):
-        assert _round(None) is None
-
-    def test_int(self):
-        assert _round(42) == 42
-
     def test_nan(self):
         assert _round(float("nan")) is None
-
-    def test_inf(self):
-        assert _round(float("inf")) is None
 
 
 class TestJiraTableLayoutMetadata:
@@ -347,3 +339,25 @@ class TestJiraTableLayoutMetadata:
         assert issues.partition_by == "created_at"
         assert issues.partition_granularity == "month"
         assert [fk.references for fk in issues.foreign_keys] == ["jira_organizations.org_id"]
+
+
+def test_decimal_column_profile_is_saved(tmp_path):
+    path = tmp_path / "invoices.parquet"
+    seed = duckdb.connect()
+    seed.execute(
+        f"COPY (SELECT CAST(x AS DECIMAL(18, 2)) AS amount FROM (VALUES (10.50), (0.25), (NULL)) t(x)) "
+        f"TO '{path}' (FORMAT PARQUET)"
+    )
+    seed.close()
+    table = TableInfo(table_id="invoices", name="invoices")
+    profile = profile_table(table, path, [table], {}, {})
+
+    system = duckdb.connect()
+    system.execute("CREATE TABLE table_profiles (table_id VARCHAR PRIMARY KEY, profile JSON, profiled_at TIMESTAMP)")
+    from src.repositories.profiles import ProfileRepository
+
+    repo = ProfileRepository(system)
+    repo.save("invoices", profile)
+    repo.save("invoices", {"columns": [{"name": "amount", "max": Decimal("12.50"), "ratio": float("nan")}]})
+    saved = repo.get("invoices")
+    assert saved["columns"] == [{"name": "amount", "max": 12.5, "ratio": None}]

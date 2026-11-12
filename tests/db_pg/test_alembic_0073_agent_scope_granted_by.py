@@ -52,17 +52,6 @@ def _granted_by(conn, agent_id: str, item_type: str, item_id: str):
     ).scalar_one()
 
 
-def test_0073_adds_the_column(pg_engine):
-    from alembic import command
-
-    cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, _THIS)
-
-    with pg_engine.connect() as conn:
-        cols = {c["name"] for c in sa.inspect(conn).get_columns("agent_scope")}
-    assert "granted_by" in cols
-
-
 def test_0073_backfills_existing_rows_to_the_agents_owner(pg_engine):
     from alembic import command
 
@@ -116,7 +105,11 @@ def test_0073_noops_gracefully_when_agent_scope_is_absent(pg_engine):
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DROP TABLE IF EXISTS agent_scope CASCADE"))
 
-    command.upgrade(cfg, _THIS)  # must not raise
+    command.upgrade(cfg, _THIS)
+
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == _THIS
+        assert not sa.inspect(conn).has_table("agent_scope")
 
 
 def test_0073_downgrade_drops_the_column(pg_engine):

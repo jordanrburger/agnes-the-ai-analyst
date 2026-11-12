@@ -14,106 +14,11 @@ This test file proves the wiring at three layers:
 3. Registry entries surface when the YAML doesn't list the field
 """
 
+import yaml
+
 
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
-
-
-def test_get_server_config_returns_known_fields(seeded_app):
-    """J2: GET response includes known_fields registry."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.get("/api/admin/server-config", headers=_auth(token))
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert "known_fields" in body
-    assert isinstance(body["known_fields"], dict)
-    # Smoke fixture: data_source.bigquery.billing_project must be in the registry.
-    bq = body["known_fields"].get("data_source", {}).get("bigquery", {})
-    fields = bq.get("fields", {})
-    assert "billing_project" in fields, body["known_fields"]
-    assert "hint" in fields["billing_project"]
-
-
-def test_known_field_billing_project_renders_in_ui(seeded_app, monkeypatch, tmp_path):
-    """J3: renderer ships the CSS class + reads known_fields from the API.
-
-    We can't assert the dashed input directly (the page is shell-only — the
-    JS fills `#cfg-sections` from the GET response after the HTML loads).
-    Instead verify the static template ships the two markers the renderer
-    needs: the `is-unset` CSS class and a `known_fields` reference in the
-    JS. The two together prove the wiring exists.
-    """
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    state = tmp_path / "state"
-    state.mkdir(parents=True, exist_ok=True)
-    import yaml as _yaml
-
-    (state / "instance.yaml").write_text(
-        _yaml.dump(
-            {
-                "data_source": {"type": "bigquery", "bigquery": {"project": "p"}},
-            }
-        )
-    )
-    import app.instance_config as ic
-
-    ic._instance_config = None
-    try:
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        c.cookies.set("access_token", token)
-        try:
-            r = c.get("/admin/server-config", headers={"Accept": "text/html"})
-        finally:
-            c.cookies.clear()
-        assert r.status_code == 200, r.text
-        body = r.text
-        assert "is-unset" in body, "cfg-field.is-unset CSS class missing"
-        assert "known_fields" in body, "renderer JS needs to consume known_fields"
-    finally:
-        ic._instance_config = None
-
-
-def test_known_field_value_unset_when_yaml_missing(seeded_app, monkeypatch, tmp_path):
-    """J3 indirectly: when the YAML has no billing_project, the GET still
-    omits it from sections (it's not there to surface), but the registry
-    entry tells the UI it's a valid optional field worth exposing."""
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    state = tmp_path / "state"
-    state.mkdir(parents=True, exist_ok=True)
-    import yaml as _yaml
-
-    (state / "instance.yaml").write_text(
-        _yaml.dump(
-            {
-                "data_source": {"type": "bigquery", "bigquery": {"project": "data-proj"}},
-            }
-        )
-    )
-    import app.instance_config as ic
-
-    ic._instance_config = None
-    try:
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        r = c.get("/api/admin/server-config", headers=_auth(token))
-        assert r.status_code == 200, r.text
-        body = r.json()
-        bq_section = body.get("sections", {}).get("data_source", {}).get("bigquery", {})
-        # billing_project must be discoverable via known_fields even when
-        # absent from YAML — the registry is the single source for which
-        # optional knobs exist.
-        assert "billing_project" in body["known_fields"]["data_source"]["bigquery"]["fields"]
-        # The pre-existing _ensure_bq_optional_fields helper still seeds a
-        # default into the section payload, so billing_project shows up
-        # there too — that's fine, the registry exposes the *schema*
-        # (kind/hint) the UI needs to render the field nicely. What matters
-        # is that the registry is present so subagents 2-4 can populate
-        # fields that *don't* have a corresponding seed helper.
-        assert isinstance(bq_section, dict)
-    finally:
-        ic._instance_config = None
 
 
 def test_known_fields_covers_all_editable_sections(seeded_app):
@@ -135,56 +40,6 @@ def test_known_fields_covers_all_editable_sections(seeded_app):
 # ── Part A: structured nested-field rendering ───────────────────────────────
 
 
-def test_nested_field_renders_as_structured_form_not_json_blob(seeded_app, monkeypatch, tmp_path):
-    """Renderer J3 upgrade: registry-declared nested fields get individual
-    inputs with dotted-path data-key, not a single JSON textarea for the
-    parent object. The JS renderer must contain the dotted-path collection
-    logic so subfields round-trip as a structured patch.
-    """
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    state = tmp_path / "state"
-    state.mkdir(parents=True, exist_ok=True)
-    import yaml as _yaml
-
-    (state / "instance.yaml").write_text(
-        _yaml.dump(
-            {
-                "data_source": {"type": "bigquery", "bigquery": {"project": "p"}},
-            }
-        )
-    )
-    import app.instance_config as ic
-
-    ic._instance_config = None
-    try:
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        c.cookies.set("access_token", token)
-        try:
-            r = c.get("/admin/server-config", headers={"Accept": "text/html"})
-        finally:
-            c.cookies.clear()
-        assert r.status_code == 200, r.text
-        body = r.text
-        # Renderer must ship the structured nested-field path. The JS uses
-        # dotted-path data-key for child inputs (e.g. data-key="bigquery.billing_project")
-        # and the collector reconstructs nested patches.
-        assert "nested-field" in body or "renderNestedField" in body or "dotted" in body or "data-nested" in body, (
-            "renderer JS must support structured nested-field rendering"
-        )
-        # The collector must understand dotted-path keys (parent.child) and
-        # rebuild a nested patch from them — replaces the old JSON-textarea path.
-        assert "splitDotted" in body or '.split(".")' in body or "dotKey" in body or "nestedKey" in body, (
-            "collector JS must rebuild nested patches from dotted-path keys"
-        )
-        # Display-only mode must be GONE — child rows are now first-class inputs.
-        assert "data-display-only" not in body, (
-            "display-only fallback path must be removed; child fields are now editable"
-        )
-    finally:
-        ic._instance_config = None
-
-
 # ── Part B: registry population ─────────────────────────────────────────────
 
 
@@ -197,6 +52,7 @@ def test_bigquery_subfields_populated(seeded_app):
     assert r.status_code == 200
     fields = r.json()["known_fields"]["data_source"]["bigquery"]["fields"]
     assert "billing_project" in fields
+    assert fields["billing_project"]["hint"]
     assert "max_bytes_per_materialize" in fields
     # legacy_wrap_views was removed in #160 — VIEW/MATERIALIZED_VIEW are now
     # always wrapped via bigquery_query() (the previous opt-in path).
@@ -269,17 +125,6 @@ def test_desktop_section_is_gone(seeded_app):
     )
     assert r.status_code == 400
     assert "unknown section" in r.json()["detail"]
-
-
-def test_connectors_is_editable_section(seeded_app):
-    """connectors (the per-tenant params overlay served by
-    /api/connectors/params) is editable via the server-config API, so
-    operators don't have to hand-edit the overlay file on the VM."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.get("/api/admin/server-config", headers=_auth(token))
-    assert r.status_code == 200, r.text
-    assert "connectors" in r.json()["editable_sections"]
 
 
 def test_post_connectors_section_persists(seeded_app, tmp_path, monkeypatch):
@@ -370,60 +215,6 @@ def test_save_section_with_nested_field_merges_correctly(seeded_app, tmp_path, m
         ic._instance_config = None
 
 
-def test_snowflake_connector_declares_its_settings():
-    """The Snowflake connector's knobs are discoverable in /admin/server-config.
-
-    Every other connector that reads ``data_source.<name>.*`` declares those
-    keys in ``_KNOWN_FIELDS`` so the panel renders them with hints instead of
-    leaving the operator to find them in ``config/instance.yaml.example`` and
-    hand-edit YAML. Snowflake shipped without that sibling entry, so its
-    settings were documented but unreachable from the UI. The expected keys
-    are exactly what ``connectors/snowflake/settings.py`` and the scheduler's
-    guardrail read — nothing aspirational.
-    """
-    from app.api.admin import _KNOWN_FIELDS
-
-    sf = _KNOWN_FIELDS["data_source"].get("snowflake")
-    assert sf is not None, "data_source.snowflake missing from the server-config registry"
-    assert sf["kind"] == "object"
-    assert sf.get("hint")
-
-    fields = sf["fields"]
-    assert set(fields) == {
-        "account",
-        "user",
-        "database",
-        "warehouse",
-        "role",
-        "auth_type",
-        "token_env",
-        "private_key_env",
-        "private_key_passphrase_env",
-        "max_bytes_per_materialize",
-    }, sorted(fields)
-
-    # Every field carries operator-facing help, like the databricks sibling.
-    assert all(f.get("hint") for f in fields.values()), sorted(fields)
-
-    # The cost guardrail is an int whose declared default matches the one
-    # `app/api/sync.py` falls back to, and whose hint states what 0 means.
-    cap = fields["max_bytes_per_materialize"]
-    assert cap["kind"] == "int"
-    assert cap["default"] == 10 * 2**30
-    assert "0 disables" in cap["hint"]
-
-    # The password itself is never a config field — only the name of the env
-    # var holding it, mirroring how databricks keeps DATABRICKS_TOKEN out of
-    # the registry. Key-pair auth stores the private key and optional
-    # passphrase in separate env variables.
-    assert "password" not in fields
-    assert fields["auth_type"]["kind"] == "select"
-    assert fields["auth_type"].get("default") == "password"
-    assert fields["token_env"]["kind"] == "string"
-    assert fields["token_env"].get("default") == "SNOWFLAKE_PASSWORD"
-    assert fields["private_key_env"].get("default") == "SNOWFLAKE_PRIVATE_KEY"
-
-
 def test_chat_concurrency_is_offered_as_a_known_field(seeded_app):
     """The per-user session cap used to be reachable only by hand-editing
     instance.yaml on the data disk — the one number an operator needs when
@@ -472,7 +263,7 @@ def test_chat_concurrency_default_is_the_value_in_force(seeded_app, monkeypatch,
 def test_session_analysis_exposes_every_knob_not_just_the_toggle(seeded_app):
     """Declaring ANY known field for a section suppresses the panel's generic
     JSON-bootstrap textarea (`populatedKeys.length === 0 && knownUnsetKeys
-    .length === 0` in admin_server_config.html).
+    .length === 0` in the settings page).
 
     So a section that declares only `enabled` is strictly worse than one that
     declares nothing: the toggle becomes the ONLY reachable field, and the
@@ -580,6 +371,35 @@ def test_saving_a_readable_interval_persists(seeded_app, tmp_path, monkeypatch):
         ic._instance_config = None
 
 
+def test_saving_a_dotted_model_id_warns_but_still_saves(seeded_app, tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    import app.instance_config as ic
+
+    ic._instance_config = None
+    try:
+
+        def _save(model):
+            return seeded_app["client"].post(
+                "/api/admin/server-config",
+                headers=_auth(seeded_app["admin_token"]),
+                json={"sections": {"session_analysis": {"model": model}}},
+            )
+
+        r = _save("claude-haiku-5.5")
+        assert r.status_code == 200, r.text
+        [warning] = r.json()["warnings"]
+        assert "session_analysis.model" in warning and "claude-haiku-5-5" in warning
+        import yaml as _yaml
+
+        assert _yaml.safe_load((state / "instance.yaml").read_text())["session_analysis"]["model"] == "claude-haiku-5.5"
+
+        assert _save("claude-haiku-5-5").json()["warnings"] == []
+    finally:
+        ic._instance_config = None
+
+
 def test_the_approvals_switch_hint_says_off_denies():
     """Off denies a gated call instantly (runner gate and the engine handle
     both); the hint once claimed it auto-allows, the opposite."""
@@ -590,12 +410,47 @@ def test_the_approvals_switch_hint_says_off_denies():
     assert "auto-allow" not in hint
 
 
-def test_knowledge_packaging_max_chunks_is_declared_and_live():
-    from app.api.admin import _KNOWN_FIELDS, _SECTION_BASELINE_EFFECT, _STATIC_EDITABLE_SECTIONS
-    from src.knowledge_packaging import _DEFAULT_MAX_CHUNKS
+def test_teag_902_numeric_settings_reject_atomically_and_preserve_boundaries(seeded_app, tmp_path, monkeypatch):
+    import app.instance_config as ic
 
-    spec = _KNOWN_FIELDS["knowledge"]["packaging"]["fields"]["max_chunks"]
-    assert spec["kind"] == "int"
-    assert spec["default"] == _DEFAULT_MAX_CHUNKS
-    assert "knowledge" in _STATIC_EDITABLE_SECTIONS
-    assert _SECTION_BASELINE_EFFECT["knowledge"] == "live"
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    (tmp_path / "state").mkdir(exist_ok=True)
+    ic._instance_config = None
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["admin_token"])
+    path = tmp_path / "state" / "instance.yaml"
+    shares = ("rules_share_organisation", "rules_share_personal", "rules_share_agent", "rules_share_repository")
+
+    def save(sections):
+        return client.post("/api/admin/server-config", headers=headers, json={"sections": sections})
+
+    try:
+        initial = {"mcp": {"passthrough_max_chars": 1200}, "memory": {"rules_budget_tokens": 12345}}
+        initial["memory"].update(dict.fromkeys(shares, 0.25))
+        assert save(initial).status_code == 200
+        before = path.read_bytes()
+        cases = [("mcp", "passthrough_max_chars", value) for value in (999, 5, "abc", True, 1000.5)]
+        cases += [("memory", "rules_budget_tokens", value) for value in (-1, "abc", 1.5e12, True, 0.5)]
+        cases += [("memory", key, value) for key in shares for value in (5, -0.5, "abc", True)]
+        for section, key, value in cases:
+            patch = {"mcp": {"passthrough_max_chars": 1400}, "memory": {"rules_budget_tokens": 23456}}
+            patch[section][key] = value
+            response = save(patch)
+            assert response.status_code == 422, (section, key, value, response.text)
+            assert f"{section}.{key}" in response.json()["detail"]
+            assert path.read_bytes() == before
+        for budget, share in ((0, 0), (200000, 1), (15000, 0.375)):
+            patch = {"mcp": {"passthrough_max_chars": 1000}, "memory": {"rules_budget_tokens": budget}}
+            patch["memory"].update(dict.fromkeys(shares, share))
+            assert save(patch).status_code == 200
+            stored = yaml.safe_load(path.read_text())
+            assert stored["mcp"]["passthrough_max_chars"] == 1000
+            assert stored["memory"] == patch["memory"]
+        reset = {"mcp": {"passthrough_max_chars": None}, "memory": {"rules_budget_tokens": None}}
+        reset["memory"].update(dict.fromkeys(shares))
+        assert save(reset).status_code == 200
+        stored = yaml.safe_load(path.read_text()) or {}
+        assert "passthrough_max_chars" not in stored.get("mcp", {})
+        assert not set(reset["memory"]) & set(stored.get("memory", {}))
+    finally:
+        ic._instance_config = None

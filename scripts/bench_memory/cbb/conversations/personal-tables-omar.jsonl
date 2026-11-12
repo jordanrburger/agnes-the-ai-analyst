@@ -1,0 +1,4 @@
+{"type": "user", "sessionId": "personal-tables-omar", "author": "omar@outfitters.example", "timestamp": "2026-04-02T09:00:00Z", "message": {"role": "user", "content": "Show me weekly sales by region for March."}}
+{"type": "assistant", "sessionId": "personal-tables-omar", "timestamp": "2026-04-02T09:00:40Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Here is a line chart of weekly sales by region for March."}], "model": "corpus"}}
+{"type": "user", "sessionId": "personal-tables-omar", "timestamp": "2026-04-02T09:01:20Z", "message": {"role": "user", "content": "I don't like charts, I always want a plain table. Please remember that for me."}}
+{"type": "assistant", "sessionId": "personal-tables-omar", "timestamp": "2026-04-02T09:02:00Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Here it is as a table: four weeks by five regions, with totals."}], "model": "corpus"}}

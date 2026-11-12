@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import email
+import email.policy
 import json
 import time
 import weakref
@@ -20,6 +22,7 @@ from tests.remote._seed import Seeder, SeedError
 UPLOAD_LIMIT_BYTES = 100 * 1024 * 1024
 NEAR_LIMIT_FRACTION = 0.96
 NEAR_LIMIT_FORMATS = ("txt", "pdf", "png", "csv")
+NEAR_LIMIT_ACCEPT_ONLY_FORMATS = frozenset({"txt", "pdf"})
 VOLUME_PROFILES: dict[str, dict] = {
     VOLUME_STANDARD: {"bulk_documents": 50, "bulk_zip": 30, "sample_size": "s"},
     VOLUME_HEAVY: {"bulk_documents": 300, "bulk_zip": 300, "sample_size": "m"},
@@ -49,6 +52,10 @@ KNOWLEDGE_K = 50
 PREVIEW_MAX_PAGES = 500
 GROUP_GRANTEE = "A"
 DERIVED_TABLE_KEY = "derived_table_id"
+UNSUPPORTED_TYPE = "unsupported_type"
+TABULAR_NOT_SEARCHED_NOTE = "not in collection text search"
+ATTACHMENT_NAMES_SHOWN = 10
+ATTACHMENT_NAME_CHARS = 80
 
 
 def entry_id(entry: dict) -> str:
@@ -103,6 +110,23 @@ def detail(row: dict) -> dict:
         except json.JSONDecodeError:
             return {"raw": value}
     return value if isinstance(value, dict) else {}
+
+
+def disclosure(row: dict | None) -> str:
+    info = detail(row or {})
+    return " ".join(str(info.get(key) or "") for key in ("note", "reason"))
+
+
+def eml_attachment_names(entry: dict) -> list[str]:
+    message = email.message_from_bytes(_corpus.corpus_path(entry["path"]).read_bytes(), policy=email.policy.default)
+    return [name for part in message.walk() if (name := part.get_filename())]
+
+
+def attachments_skip_disclosed(row: dict | None, entry: dict) -> bool:
+    told = disclosure(row)
+    names = eml_attachment_names(entry)
+    shown = [name[:ATTACHMENT_NAME_CHARS] for name in names[:ATTACHMENT_NAMES_SHOWN]]
+    return bool(names) and f"Skipped {len(names)} attachment(s)" in told and all(name in told for name in shown)
 
 
 def awaiting_vision(row: dict) -> bool:
@@ -210,10 +234,19 @@ def create_collection(
     return collection_id
 
 
-def grant(admin: RemoteClient, seeder: Seeder, group_id: str, resource_type: str, resource_id: str) -> str:
-    response = admin.post(
-        "/api/admin/grants", json={"group_id": group_id, "resource_type": resource_type, "resource_id": resource_id}
-    )
+def grant(
+    admin: RemoteClient,
+    seeder: Seeder,
+    group_id: str,
+    resource_type: str,
+    resource_id: str,
+    *,
+    access_level: str | None = None,
+) -> str:
+    body = {"group_id": group_id, "resource_type": resource_type, "resource_id": resource_id}
+    if access_level:
+        body["access_level"] = access_level
+    response = admin.post("/api/admin/grants", json=body)
     assert response.status_code == 201, f"setup: grant {resource_type} to group; {brief(response)}"
     grant_id = (json_or_none(response) or {})["id"]
     seeder.register_cleanup(f"grant ({grant_id})", delete_action(admin, f"/api/admin/grants/{grant_id}"))

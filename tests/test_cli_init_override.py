@@ -57,28 +57,19 @@ def test_override_no_sentinel(tmp_path):
     assert is_override_workspace(tmp_path) is False
 
 
-def test_override_sentinel_without_override_key(tmp_path):
+@pytest.mark.parametrize(
+    ("contents", "expected"),
+    [
+        pytest.param("completed_at: 2026-05-13T00:00:00Z\nagnes_version: 0.54.1\n", False, id="without_override_key"),
+        pytest.param("override: true\n", True, id="with_override_true"),
+        pytest.param("override: false\n", False, id="with_override_false"),
+        pytest.param("override: TRUE\n", True, id="case_insensitive"),
+    ],
+)
+def test_override_sentinel(tmp_path, contents, expected):
     from cli.lib.override import is_override_workspace
-    _write_sentinel(tmp_path, "completed_at: 2026-05-13T00:00:00Z\nagnes_version: 0.54.1\n")
-    assert is_override_workspace(tmp_path) is False
-
-
-def test_override_sentinel_with_override_true(tmp_path):
-    from cli.lib.override import is_override_workspace
-    _write_sentinel(tmp_path, "override: true\n")
-    assert is_override_workspace(tmp_path) is True
-
-
-def test_override_sentinel_with_override_false(tmp_path):
-    from cli.lib.override import is_override_workspace
-    _write_sentinel(tmp_path, "override: false\n")
-    assert is_override_workspace(tmp_path) is False
-
-
-def test_override_sentinel_case_insensitive(tmp_path):
-    from cli.lib.override import is_override_workspace
-    _write_sentinel(tmp_path, "override: TRUE\n")
-    assert is_override_workspace(tmp_path) is True
+    _write_sentinel(tmp_path, contents)
+    assert is_override_workspace(tmp_path) is expected
 
 
 def test_read_override_metadata_returns_dict(tmp_path):
@@ -222,47 +213,22 @@ def test_extract_zip_rejects_absolute_entry(tmp_path):
 # ===========================================================================
 
 
-def test_confirmation_yes_returns_true(monkeypatch):
+@pytest.mark.parametrize(
+    ("answer", "overwrite", "create", "expected"),
+    [
+        pytest.param("YES", ["CLAUDE.md"], ["docs/x.md"], True, id="yes_returns_true"),
+        pytest.param("yes", [], [], False, id="lowercase_yes_returns_false"),
+        pytest.param("no", [], [], False, id="no_returns_false"),
+        pytest.param("", [], [], False, id="empty_returns_false"),
+        pytest.param("  YES  ", [], [], True, id="whitespace_yes_returns_true"),
+    ],
+)
+def test_prompt_force_confirmation(monkeypatch, answer, overwrite, create, expected):
     import typer
     from cli.lib.initial_workspace import prompt_force_confirmation
 
-    monkeypatch.setattr(typer, "prompt", lambda *a, **k: "YES")
-    assert prompt_force_confirmation(
-        Path("/tmp/ws"), ["CLAUDE.md"], ["docs/x.md"]
-    ) is True
-
-
-def test_confirmation_lowercase_yes_returns_false(monkeypatch):
-    import typer
-    from cli.lib.initial_workspace import prompt_force_confirmation
-
-    monkeypatch.setattr(typer, "prompt", lambda *a, **k: "yes")
-    assert prompt_force_confirmation(Path("/tmp/ws"), [], []) is False
-
-
-def test_confirmation_no_returns_false(monkeypatch):
-    import typer
-    from cli.lib.initial_workspace import prompt_force_confirmation
-
-    monkeypatch.setattr(typer, "prompt", lambda *a, **k: "no")
-    assert prompt_force_confirmation(Path("/tmp/ws"), [], []) is False
-
-
-def test_confirmation_empty_returns_false(monkeypatch):
-    import typer
-    from cli.lib.initial_workspace import prompt_force_confirmation
-
-    monkeypatch.setattr(typer, "prompt", lambda *a, **k: "")
-    assert prompt_force_confirmation(Path("/tmp/ws"), [], []) is False
-
-
-def test_confirmation_whitespace_yes_returns_true(monkeypatch):
-    """`  YES  ` with whitespace should still pass (stripped)."""
-    import typer
-    from cli.lib.initial_workspace import prompt_force_confirmation
-
-    monkeypatch.setattr(typer, "prompt", lambda *a, **k: "  YES  ")
-    assert prompt_force_confirmation(Path("/tmp/ws"), [], []) is True
+    monkeypatch.setattr(typer, "prompt", lambda *a, **k: answer)
+    assert prompt_force_confirmation(Path("/tmp/ws"), overwrite, create) is expected
 
 
 # ===========================================================================
@@ -279,17 +245,6 @@ def test_install_claude_hooks_runs_regardless_of_sentinel(tmp_path):
     from cli.lib.hooks import install_claude_hooks
 
     _write_sentinel(tmp_path, "override: true\n")
-    install_claude_hooks(tmp_path)
-    settings = tmp_path / ".claude" / "settings.json"
-    assert settings.exists()
-    cfg = json.loads(settings.read_text())
-    assert "hooks" in cfg
-
-
-def test_install_claude_hooks_runs_on_default_workspace(tmp_path):
-    """No sentinel = default workspace, hooks install normally."""
-    from cli.lib.hooks import install_claude_hooks
-
     install_claude_hooks(tmp_path)
     settings = tmp_path / ".claude" / "settings.json"
     assert settings.exists()

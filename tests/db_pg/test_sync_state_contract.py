@@ -12,31 +12,18 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._system_db import migrated_system_db
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.sync_state import SyncStateRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return SyncStateRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from pathlib import Path
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -48,7 +35,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def sync_repo(request, tmp_path, pg_engine, monkeypatch):
+def sync_repo(request, tmp_path, monkeypatch):
     """Yields ``(repo, raw_conn_or_None, backend)`` for both backends."""
     backend = request.param
     if backend == "duckdb":
@@ -57,7 +44,8 @@ def sync_repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo, None, backend
 
 
@@ -141,6 +129,41 @@ def test_set_skipped_preserves_prior_sync_fields(sync_repo):
     assert state["rows"] == 42
     assert state["hash"] == "abc123"
     assert state["last_sync"] is not None
+
+
+def test_skip_with_wait_args_is_accepted_and_pg_clears_it_on_the_next_write(sync_repo):
+    repo, _, backend = sync_repo
+    wait_until = datetime.now(timezone.utc) + timedelta(minutes=5)
+
+    repo.update_sync(table_id="bucket.orders", rows=1, file_size_bytes=10, hash="h1")
+    repo.set_skipped("bucket.orders", "disk_wait", wait_until=wait_until, wait_state={"attempt": 1})
+
+    state = repo.get_table_state("bucket.orders")
+    assert state["status"] == "skipped"
+    assert state["error"] == "disk_wait"
+    assert state["hash"] == "h1"
+    if backend != "pg":
+        return
+
+    assert state["wait_until"] == wait_until
+    assert state["wait_state"] == {"attempt": 1}
+
+    repo.update_sync(table_id="bucket.orders", rows=1, file_size_bytes=10, hash="h2")
+    state = repo.get_table_state("bucket.orders")
+    assert state["wait_until"] is None
+    assert state["wait_state"] is None
+
+    repo.set_skipped("bucket.orders", "disk_wait", wait_until=wait_until, wait_state={"attempt": 2})
+    repo.set_error("bucket.orders", "boom")
+    state = repo.get_table_state("bucket.orders")
+    assert state["wait_until"] is None
+    assert state["wait_state"] is None
+
+    repo.set_skipped("bucket.orders", "disk_wait", wait_until=wait_until, wait_state={"attempt": 3})
+    repo.set_skipped("bucket.orders", "source_filter")
+    state = repo.get_table_state("bucket.orders")
+    assert state["wait_until"] is None
+    assert state["wait_state"] is None
 
 
 def test_update_sync_can_preserve_last_sync(sync_repo):
@@ -387,6 +410,10 @@ def test_update_sync_defaults_key_kind_to_unknown_rather_than_claiming_one(sync_
 
     if backend == "pg":
         assert repo.get_table_state("orders")["key_kind"] == KEY_KIND_UNKNOWN
+    else:
+        state = repo.get_table_state("orders")
+        assert state["hash"] == "h"
+        assert "key_kind" not in state
 
 
 def test_update_sync_rewrites_key_kind_on_conflict(sync_repo):
@@ -400,6 +427,10 @@ def test_update_sync_rewrites_key_kind_on_conflict(sync_repo):
 
     if backend == "pg":
         assert repo.get_table_state("orders")["key_kind"] == KEY_KIND_ID
+    else:
+        state = repo.get_table_state("orders")
+        assert (state["rows"], state["hash"]) == (2, "h2")
+        assert "key_kind" not in state
 
 
 def test_set_error_stamps_key_kind_on_the_row_it_creates(sync_repo):
@@ -430,6 +461,9 @@ def test_key_kind_is_never_downgraded_from_id_to_name(sync_repo):
 
     if backend == "pg":
         assert repo.get_table_state("orders")["key_kind"] == KEY_KIND_ID
+    else:
+        assert repo.get_sync_history("orders")
+        assert "key_kind" not in repo.get_table_state("orders")
 
 
 def test_set_error_upgrades_a_name_keyed_row_to_the_callers_proof(sync_repo):
@@ -465,6 +499,10 @@ def test_key_kind_is_never_downgraded_to_unknown(sync_repo):
 
         if backend == "pg":
             assert repo.get_table_state("orders")["key_kind"] == established
+        else:
+            state = repo.get_table_state("orders")
+            assert (state["hash"], state["status"]) == ("h2", "error")
+            assert "key_kind" not in state
 
 
 def test_set_skipped_stamps_key_kind_on_the_row_it_creates(sync_repo):
@@ -571,6 +609,10 @@ def test_update_sync_reassignment_without_a_bump_drops_the_orphans_timestamp(syn
 
     if backend == "pg":
         assert repo.get_table_state("sales")["last_sync"] is None
+    else:
+        state = repo.get_table_state("sales")
+        assert (state["rows"], state["hash"]) == (1, "mine")
+        assert "key_kind" not in state
 
 
 def test_a_name_keyed_write_cannot_touch_an_id_keyed_row(sync_repo):
@@ -597,6 +639,9 @@ def test_a_name_keyed_write_cannot_touch_an_id_keyed_row(sync_repo):
         assert after["status"] == "ok"
         assert not after["error"]
         assert after["last_sync"] == live["last_sync"]
+    else:
+        assert repo.get_sync_history("sales")
+        assert "key_kind" not in after
 
 
 def test_a_refused_write_records_no_history_event_either(sync_repo):
@@ -610,6 +655,9 @@ def test_a_refused_write_records_no_history_event_either(sync_repo):
 
     if backend == "pg":
         assert len(repo.get_sync_history("sales")) == 1
+    else:
+        assert repo.get_sync_history("sales")
+        assert "key_kind" not in repo.get_table_state("sales")
 
 
 def test_a_reassigned_row_does_not_inherit_the_previous_tables_history(sync_repo):
@@ -643,9 +691,13 @@ def test_a_reassigning_sync_keeps_only_its_own_history_event(sync_repo):
         history = repo.get_sync_history("sales")
         assert len(history) == 1
         assert history[0]["rows"] == 1
+    else:
+        state = repo.get_table_state("sales")
+        assert (state["rows"], state["hash"]) == (1, "mine")
+        assert "key_kind" not in state
 
 
-def test_two_concurrent_first_writes_cannot_mix_two_tables_data(pg_engine, monkeypatch):
+def test_two_concurrent_first_writes_cannot_mix_two_tables_data(pg_engine_at_head, monkeypatch):
     """`FOR UPDATE` locks a row that EXISTS. On a key neither writer has
     created yet it locks nothing, so a resolved `'id'` writer and a fallback
     `'name'` writer both passed the verdict, and Postgres then serialized
@@ -658,7 +710,7 @@ def test_two_concurrent_first_writes_cannot_mix_two_tables_data(pg_engine, monke
     """
     import threading
 
-    repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
     from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
 
     start = threading.Barrier(2)
@@ -688,3 +740,20 @@ def test_two_concurrent_first_writes_cannot_mix_two_tables_data(pg_engine, monke
     assert state["hash"] == "live"
     assert state["rows"] == 5
     assert len(repo.get_sync_history("sales")) == 1
+
+
+def test_merge_wait_state_stamps_a_waiting_row_and_never_undoes_a_sync(sync_repo):
+    repo, _, backend = sync_repo
+    wait_until = datetime.now(timezone.utc) + timedelta(minutes=5)
+
+    repo.set_skipped("bucket.orders", "waiting_for_disk: x", wait_until=wait_until, wait_state={"step": 0})
+    repo.update_sync(table_id="bucket.items", rows=1, file_size_bytes=10, hash="h1")
+    repo.merge_wait_state(["bucket.orders", "bucket.items"], {"alerted_at": "2026-11-12T10:00:00+00:00"})
+    if backend != "pg":
+        return
+
+    waiting = repo.get_table_state("bucket.orders")
+    assert waiting["wait_state"] == {"step": 0, "alerted_at": "2026-11-12T10:00:00+00:00"}
+    assert waiting["status"] == "skipped" and waiting["error"] == "waiting_for_disk: x"
+    synced = repo.get_table_state("bucket.items")
+    assert synced["status"] == "ok" and synced["wait_state"] is None

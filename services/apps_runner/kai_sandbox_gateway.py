@@ -993,31 +993,29 @@ def _run_container(
         # defines the network and attaches apps-runner to it.
         raise _ApiError(503, f"sandbox network {cfg.network!r} does not exist; define it in docker-compose.yml")
     name = _spare_name(sandbox_id) if spare else CONTAINER_NAME_PREFIX + sandbox_id
-    container = client.containers.run(
-        image or cfg.image,
-        name=name,
-        detach=True,
-        # tini as PID 1 reaps what the agent's shells orphan; the image's own
-        # entrypoint keeps envd's exit status either way.
-        init=True,
-        environment={
-            "KAI_ENVD_ACCESS_TOKEN": creds.envd_token,
-            "KAI_SNAPSHOTD_ACCESS_TOKEN": creds.helper_token,
-            "KAI_POD_TLS_CERT": creds.cert_pem,
-            "KAI_POD_TLS_KEY": creds.key_pem,
-            "KAI_SANDBOX_ID": sandbox_id,
-        },
-        labels={OWNER_LABEL: "1", ID_LABEL: sandbox_id, SCOPE_LABEL: cfg.scope},
-        network=cfg.network,
-        mem_limit=cfg.mem_limit,
-        nano_cpus=int(cfg.cpus * 1e9),
-        pids_limit=cfg.pids_limit or None,
-        # The operator's Pod: allowPrivilegeEscalation=false, runtime-default
-        # seccomp, default capabilities (the entrypoint drops to `kai` via
-        # setpriv, the helper stays root), an emptyDir at /tmp.
-        security_opt=["no-new-privileges:true"],
-        tmpfs={"/tmp": ""},
-    )
+    from services.apps_runner.memory_budget import admission
+
+    with admission(client, cfg.mem_limit):
+        container = client.containers.run(
+            image or cfg.image,
+            name=name,
+            detach=True,
+            init=True,
+            environment={
+                "KAI_ENVD_ACCESS_TOKEN": creds.envd_token,
+                "KAI_SNAPSHOTD_ACCESS_TOKEN": creds.helper_token,
+                "KAI_POD_TLS_CERT": creds.cert_pem,
+                "KAI_POD_TLS_KEY": creds.key_pem,
+                "KAI_SANDBOX_ID": sandbox_id,
+            },
+            labels={OWNER_LABEL: "1", ID_LABEL: sandbox_id, SCOPE_LABEL: cfg.scope},
+            network=cfg.network,
+            mem_limit=cfg.mem_limit,
+            nano_cpus=int(cfg.cpus * 1e9),
+            pids_limit=cfg.pids_limit or None,
+            security_opt=["no-new-privileges:true"],
+            tmpfs={"/tmp": ""},
+        )
     container.reload()
     return container
 
@@ -1066,7 +1064,10 @@ def _start_container(rec: Sandbox) -> None:
     container = _docker().containers.get(rec.container_name)
     if str(container.id) != rec.container_id:
         raise docker.errors.NotFound(f"{rec.container_name} was replaced")
-    container.start()
+    from services.apps_runner.memory_budget import admission
+
+    with admission(_docker(), (container.attrs.get("HostConfig") or {}).get("Memory"), start_container=container):
+        container.start()
 
 
 def _unpause_container(rec: Sandbox) -> None:

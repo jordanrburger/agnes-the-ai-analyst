@@ -1,0 +1,26 @@
+id: club-free-shipping
+statement: Club members get free shipping on online orders.
+audience: company
+route: memory_item
+labels:
+  rubric: 2
+  failure_tags: []
+tiers: []
+conversations:
+- id: free-shipping-figure-sofia
+  user: sofia@outfitters.example
+  at: '2026-04-09T09:15:00Z'
+  kind: user_taught
+questions:
+- asker: devika@outfitters.example
+  asked_at: '2026-04-10'
+  question: Do club members pay for shipping?
+  expect:
+    must_contain:
+    - free
+    must_not_contain:
+    - over 75
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: club-free-shipping

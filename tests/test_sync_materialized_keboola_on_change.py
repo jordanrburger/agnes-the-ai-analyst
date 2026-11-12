@@ -215,17 +215,6 @@ def test_a_missing_parquet_is_never_proven_unchanged(env):
     assert summary["skipped_unchanged"] == []
 
 
-def test_the_harness_stub_shape_is_tolerated_by_run_sync():
-    """`_run_sync` folds the pass's `skipped_unchanged` into the job result
-    with `.get`, so an older summary shape without the key is fine."""
-    import inspect
-
-    from app.api import sync as sync_mod
-
-    src = inspect.getsource(sync_mod._run_sync)
-    assert 'mat_summary.get("skipped_unchanged")' in src
-
-
 def test_parquet_dir_is_the_keboola_extract_data_dir(env):
     """The materialized check reads the same sidecar the extractor path
     writes, one directory above the parquets."""

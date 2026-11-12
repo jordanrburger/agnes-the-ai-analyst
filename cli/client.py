@@ -1,6 +1,7 @@
 """HTTP client wrapper for CLI — handles auth, retries, streaming."""
 
 import atexit
+import contextlib
 import glob
 import json as _json
 import os
@@ -91,13 +92,18 @@ def _reap_dead_pid_leftovers(target_path: str) -> None:
 # network issues and 5xx — 4xx (auth, 404, 400) is NOT retried. Tunable via
 # env for tests; defaults sit in the "one flaky network blip" window.
 _RETRY_ATTEMPTS = int(os.environ.get("AGNES_STREAM_RETRIES", "3"))
-_RETRY_BACKOFFS_S = (0.3, 1.0, 3.0)  # seconds before attempt 2, 3, 4
+_RETRY_BACKOFFS_S = maintenance.BLIP_BACKOFFS_S
 _IDENTITY_ENCODING = {"Accept-Encoding": "identity"}
+
+
+def query_timeout(default: float) -> float:
+    return float(os.environ.get("AGNES_QUERY_TIMEOUT") or default)
+
 
 # Long-running query timeout. /api/query forwards to BigQuery for remote
 # tables, where SELECTs routinely run for minutes. The default 30s HTTP
 # timeout dies long before BQ finishes. Operators tune via AGNES_QUERY_TIMEOUT.
-QUERY_TIMEOUT_S = float(os.environ.get("AGNES_QUERY_TIMEOUT", "300"))
+QUERY_TIMEOUT_S = query_timeout(300)
 
 # Range-chunked parallel download — see `stream_download` docstring. Defaults
 # tuned for the corp-VPN per-flow rate-limiting case (single-stream throttled
@@ -233,11 +239,69 @@ def _log_traceback(exc: BaseException, *, context: str) -> Path:
     return log_file
 
 
+def _failed_request(exc: httpx.TransportError) -> httpx.Request | None:
+    try:
+        return exc.request
+    except RuntimeError:
+        return None
+
+
+def _used_implicit_server(exc: Exception) -> bool:
+    from cli.config import DEFAULT_SERVER_URL, resolve_server_url
+
+    if not isinstance(exc, httpx.TransportError):
+        return False
+    request = _failed_request(exc)
+    if request is None:
+        return False
+    try:
+        if resolve_server_url() is not None:
+            return False
+    except Exception:
+        return False
+    return _same_origin(request.url, httpx.URL(DEFAULT_SERVER_URL))
+
+
+def _same_origin(url: httpx.URL, other: httpx.URL) -> bool:
+    return (url.scheme, url.host, url.port) == (other.scheme, other.host, other.port)
+
+
+def _targets_agnes_server(request: httpx.Request) -> bool:
+    try:
+        configured = httpx.URL(get_server_url())
+    except Exception:
+        return False
+    return _same_origin(request.url, configured)
+
+
+def translate_unhandled_transport_error(exc: httpx.TransportError) -> AgnesTransportError:
+    request = _failed_request(exc)
+    if request is None:
+        return _translate_transport_error(exc, context="request", default_timeout_s=None)
+    if not _targets_agnes_server(request):
+        context = f"{request.method} {request.url.path}"
+        log = _log_traceback(exc, context=context)
+        host = request.url.host or "the remote host"
+        if isinstance(exc, httpx.ConnectError):
+            message = f"Can't reach {host} for {context}."
+        else:
+            message = f"Network error ({type(exc).__name__}) talking to {host} for {context}."
+        return AgnesTransportError(message, hint=f"Full traceback: {log}", logfile_path=log)
+    read = (request.extensions.get("timeout") or {}).get("read")
+    return _translate_transport_error(
+        exc,
+        context=f"{request.method} {request.url.path}",
+        timeout_s=float(read) if isinstance(read, (int, float)) else None,
+        default_timeout_s=None,
+    )
+
+
 def _translate_transport_error(
     exc: Exception,
     *,
     context: str,
     timeout_s: float | None = None,
+    default_timeout_s: float | None = QUERY_TIMEOUT_S,
 ) -> AgnesTransportError:
     """Map httpx transport exceptions to user-facing CLI messages. The
     mapping is intentionally pragmatic — analysts care about "what do I
@@ -250,17 +314,29 @@ def _translate_transport_error(
     which only matches `agnes query --remote`)."""
     log = _log_traceback(exc, context=context)
     if isinstance(exc, httpx.ReadTimeout):
-        wait_s = timeout_s if timeout_s is not None else QUERY_TIMEOUT_S
+        wait_s = timeout_s if timeout_s is not None else default_timeout_s
+        if wait_s is None:
+            return AgnesTransportError(
+                f"Server didn't respond within the read timeout for {context}.",
+                hint=(
+                    f"Server is slow or unreachable. Check `agnes status`; re-run if transient.\nFull traceback: {log}"
+                ),
+                logfile_path=log,
+            )
         # The "long-running BQ" advisory only makes sense when the call
         # actually hit the query path (timeout ≥ ~60s). For short calls
         # (the 30s default on `agnes catalog` etc.) it's just confusing.
         if wait_s >= 60:
             hint = (
-                "If this is `agnes query --remote` against a heavy BQ view, "
+                "If this is `agnes query --remote` or `agnes snapshot create` against a heavy BQ view, "
                 "the underlying BQ job took longer than the wait window. Try:\n"
                 "  • narrow the WHERE (especially the partition column from `agnes catalog --json`)\n"
-                "  • `agnes snapshot create <table> ... --estimate` to materialize once + query locally\n"
-                "  • set AGNES_QUERY_TIMEOUT=600 for a longer client-side wait\n"
+                "  • `agnes snapshot create <table> --select ... --where ...` to materialize a narrower slice once "
+                "+ query locally (`--estimate` shows its size first)\n"
+                f"  • set AGNES_QUERY_TIMEOUT={max(1200, int(wait_s) * 2)} (seconds) for a longer client-side wait\n"
+                "  • when the server runs the job through bigquery_query(), it is also cut off at the BigQuery "
+                "query timeout (`data_source.bigquery.query_timeout_ms`, 600 s by default), which an admin "
+                "can raise in Instance settings\n"
                 f"Full traceback: {log}"
             )
         else:
@@ -268,6 +344,15 @@ def _translate_transport_error(
         return AgnesTransportError(
             f"Server didn't respond within the read timeout ({wait_s:.0f}s) for {context}.",
             hint=hint,
+            logfile_path=log,
+        )
+    if isinstance(exc, httpx.ConnectError) and _used_implicit_server(exc):
+        return AgnesTransportError(
+            "No agnes server is configured for this profile.",
+            hint=(
+                "Run `agnes auth login --server <URL>` or "
+                f"`agnes init --server-url <URL> --token-file <path>`.\nFull traceback: {log}"
+            ),
             logfile_path=log,
         )
     if isinstance(exc, httpx.ConnectError):
@@ -369,9 +454,11 @@ def _check_version_headers(response: "httpx.Response") -> None:
         # as one error row and carried on running every remaining convergence
         # step against a server that had just declared this binary too old.
         # Refusing to proceed is the entire point of the check.
+        from cli.commands.self_upgrade import is_app_bundle_install
+
+        remedy = "Update the Agnes app" if is_app_bundle_install() else "Run: agnes self-upgrade"
         sys.stderr.write(
-            f"error: agnes {local} is incompatible with server {latest} "
-            f"(min required: {minv}). Run: agnes self-upgrade\n"
+            f"error: agnes {local} is incompatible with server {latest} (min required: {minv}). {remedy}\n"
         )
         sys.exit(2)
 
@@ -399,6 +486,16 @@ def get_client(timeout: float = 30.0) -> httpx.Client:
         base_url=get_server_url(),
         headers={**headers, "User-Agent": _USER_AGENT},
         timeout=timeout,
+        event_hooks={"response": [_check_moved_server, _check_version_headers]},
+    )
+
+
+def get_unauthenticated_client(server_url: str, timeout: float = 30.0) -> httpx.Client:
+    return httpx.Client(
+        base_url=server_url.rstrip("/"),
+        headers={"User-Agent": _USER_AGENT},
+        timeout=timeout,
+        follow_redirects=False,
         event_hooks={"response": [_check_moved_server, _check_version_headers]},
     )
 
@@ -511,6 +608,17 @@ def api_get(
     return _request("GET", path, timeout=timeout, on_client=on_client, **kwargs)
 
 
+@contextlib.contextmanager
+def api_get_stream(path: str, *, timeout: float = 30.0, **kwargs) -> Iterator[httpx.Response]:
+    """`GET path` as a streamed response: the body is read by the caller, chunk by chunk."""
+    with get_client(timeout=timeout) as client:
+        try:
+            with client.stream("GET", path, **kwargs) as resp:
+                yield resp
+        except httpx.HTTPError as exc:
+            raise _translate_transport_error(exc, context=f"GET {path}", timeout_s=timeout) from exc
+
+
 def api_post(
     path: str, *, timeout: float = 30.0, on_client: Callable[[httpx.Client], None] | None = None, **kwargs
 ) -> httpx.Response:
@@ -564,12 +672,21 @@ def error_detail(resp: httpx.Response) -> str:
         body = None
     if isinstance(body, dict) and body.get("detail") is not None:
         detail = body["detail"]
-        if isinstance(detail, dict):
-            from cli.error_render import credential_refusal_text
+        from cli.error_render import (
+            credential_refusal_text,
+            message_refusal_text,
+            super_admin_refusal_text,
+            validation_errors_text,
+        )
 
-            refusal = credential_refusal_text(detail)
-            if refusal is not None:
-                return refusal
+        readable = (
+            credential_refusal_text(detail)
+            or super_admin_refusal_text(detail)
+            or validation_errors_text(detail)
+            or message_refusal_text(detail)
+        )
+        if readable is not None:
+            return readable
         return detail if isinstance(detail, str) else _json.dumps(detail)
     text = " ".join((resp.text or "").split())
     if len(text) > _ERROR_DETAIL_TEXT_CAP:
@@ -761,9 +878,7 @@ def api_post_sse(
 
 def _is_transient(exc: Exception) -> bool:
     """Worth retrying? Network blip or 5xx — yes. Auth / 4xx — no."""
-    if isinstance(
-        exc, (httpx.ConnectError, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError, httpx.TimeoutException)
-    ):
+    if isinstance(exc, (*maintenance.BLIP_ERRORS, httpx.TimeoutException)):
         return True
     if isinstance(exc, httpx.HTTPStatusError):
         return 500 <= exc.response.status_code < 600
@@ -934,8 +1049,7 @@ def _download_chunk(
         if response.status_code == 200:
             raise _RangeNotHonored()
         response.raise_for_status()
-        mode = "ab" if resume else "wb"
-        with open(part_path, mode) as f:
+        with open(part_path, "ab" if resume else "wb") as f:
             for piece in response.iter_bytes(chunk_size=65536):
                 f.write(piece)
                 if progress_callback and piece:
@@ -1127,9 +1241,8 @@ def _download_single_stream(
                 resumed = resume and response.status_code == 206
                 if not resumed:
                     tmp_path.unlink(missing_ok=True)
-                mode = "ab" if resumed else "wb"
                 total = have if resumed else 0
-                with open(tmp_path, mode) as f:
+                with open(tmp_path, "ab" if resumed else "wb") as f:
                     for chunk in response.iter_bytes(chunk_size=65536):
                         f.write(chunk)
                         total += len(chunk)

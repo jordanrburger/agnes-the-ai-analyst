@@ -32,13 +32,16 @@ from pathlib import Path
 
 import typer
 
-from cli.client import AgnesTransportError, api_get, api_post, error_detail
+from cli.client import AgnesTransportError, api_get, api_post, error_detail, error_detail_object
+from cli.error_render import render_response_error
+from cli.lib.user_input import read_user_text
 
 semantic_model_app = typer.Typer(
     help="The semantic layer: find models, read their documents, validate queries, propose changes"
 )
 
 _SEMANTIC_TYPES = ("dataset", "metric", "relationship")
+_SEMANTIC_TYPES_LIST = ", ".join(_SEMANTIC_TYPES)
 
 _SEARCH_PATH = "/api/semantic-models/search"
 # The public search endpoint caps `limit` server-side; `show` resolves a slug
@@ -58,14 +61,11 @@ feedback_app = typer.Typer(
 semantic_model_app.add_typer(feedback_app, name="feedback")
 
 _FEEDBACK_SUBMIT_PATH = "/api/semantic-feedback"
+_EXPORT_LAYERS = ("effective", "source")
 
 
 def _fail(resp) -> None:
-    try:
-        detail = resp.json().get("detail")
-    except Exception:
-        detail = None
-    typer.echo(f"Error ({resp.status_code}): {detail or resp.text}", err=True)
+    typer.echo(render_response_error(resp), err=True)
     raise typer.Exit(1)
 
 
@@ -179,16 +179,57 @@ def show(
 def export_model(
     slug: str = typer.Argument(..., help="Model slug"),
     output: str | None = typer.Option(None, "--output", "-o", help="Write to this file instead of stdout"),
+    layer: str = typer.Option("effective", "--layer", help="effective, or source (admins only)"),
 ):
-    """Print one model's stored document, byte for byte.
+    """Print one model's document as every reader of it receives it.
 
-    Comments and key order survive — the server never re-serializes it. Reads
+    `--layer effective` (the default) is the stored document with its approved
+    annotations applied — byte for byte the stored document when none apply.
+    `--layer source` is the stored document alone, byte for byte, for admins
+    (comments and key order survive; the server never re-serializes it). Reads
     the public, resource-gated `GET /api/semantic-models/{slug}.yaml`, so this
     is not an admin operation: anyone who may read the model may read its
-    document. Round-trip for an edit: export, change, then
+    document. Round-trip for an edit: export `--layer source`, change, then
     `agnes semantic-model apply --expect-hash <content_hash>`.
     """
-    resp = api_get(f"/api/semantic-models/{slug}.yaml")
+    if layer not in _EXPORT_LAYERS:
+        typer.echo(f"Unknown layer {layer!r} — expected one of {', '.join(_EXPORT_LAYERS)}", err=True)
+        raise typer.Exit(2)
+    resp = api_get(f"/api/semantic-models/{slug}.yaml", params={"layer": layer})
+    if resp.status_code == 404:
+        typer.echo(f"Semantic model not found: {slug}", err=True)
+        typer.echo(f"  Look for it: agnes semantic-model search {slug}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 403:
+        detail = error_detail_object(resp)
+        if isinstance(detail, dict) and detail.get("error") == "source_layer_restricted":
+            typer.echo("The source layer is for admins only.", err=True)
+            typer.echo(f"  Read what every reader gets: agnes semantic-model export {slug}", err=True)
+            raise typer.Exit(1)
+        typer.echo(f"Access denied: {error_detail(resp)}", err=True)
+        typer.echo("  Ask an admin to link the model to a Data Package you are granted.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    text = resp.text
+    if output:
+        Path(output).write_text(text, encoding="utf-8")
+        typer.echo(f"Wrote {output}")
+        return
+    typer.echo(text, nl=not text.endswith("\n"))
+
+
+@semantic_model_app.command("annotations")
+def annotations(
+    slug: str = typer.Argument(..., help="Model slug"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """The approved caveats and corrections every reader of this model receives.
+
+    Mirrors `GET /api/semantic-models/{slug}/annotations`. Empty while semantic
+    annotations are switched off.
+    """
+    resp = api_get(f"/api/semantic-models/{slug}/annotations")
     if resp.status_code == 404:
         typer.echo(f"Semantic model not found: {slug}", err=True)
         typer.echo(f"  Look for it: agnes semantic-model search {slug}", err=True)
@@ -199,12 +240,15 @@ def export_model(
         raise typer.Exit(1)
     if resp.status_code != 200:
         _fail(resp)
-    text = resp.text
-    if output:
-        Path(output).write_text(text)
-        typer.echo(f"Wrote {output}")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
         return
-    typer.echo(text, nl=not text.endswith("\n"))
+    if not data["annotations"]:
+        typer.echo("No annotations.")
+        return
+    for a in data["annotations"]:
+        typer.echo(f"{a['address'].partition('#')[2] or a['address']}: {a['text']}")
 
 
 # ---------------------------------------------------------------------------
@@ -233,7 +277,7 @@ def validate_document(
 
     from src.semantic.document_validation import validate_document as _validate
 
-    result = _validate(p.read_text())
+    result = _validate(read_user_text(p))
     if result.ok:
         typer.echo(f"OK — spec version {result.spec_version}")
         return
@@ -267,7 +311,7 @@ def apply(
         typer.echo(f"File not found: {path}", err=True)
         raise typer.Exit(1)
 
-    payload: dict = {"document": p.read_text()}
+    payload: dict = {"document": read_user_text(p)}
     if description is not None:
         payload["description"] = description
     if expect_hash is not None:
@@ -275,11 +319,8 @@ def apply(
 
     resp = api_post("/api/semantic-models/apply", json=payload)
     if resp.status_code != 200:
-        try:
-            detail = resp.json().get("detail", resp.text)
-        except ValueError:
-            detail = resp.text
-        typer.echo(f"Failed: {detail}", err=True)
+        typer.echo(render_response_error(resp), err=True)
+        detail = error_detail_object(resp)
         if isinstance(detail, dict) and detail.get("code") == "invalid_document":
             typer.echo("  Pre-check locally: agnes semantic-model validate <file>", err=True)
         raise typer.Exit(1)
@@ -394,7 +435,7 @@ def validate_query(
 @semantic_model_app.command("context")
 def context(
     semantic_type: list[str] = typer.Argument(
-        ..., help=f"One or more of: {', '.join(_SEMANTIC_TYPES)} — several types cost one round trip, not N."
+        ..., help=f"One or more of: {_SEMANTIC_TYPES_LIST} — several types cost one round trip, not N."
     ),
     id: list[str] | None = typer.Option(
         None, "--id", help="Specific object id/name — repeatable. Omit for every object of this type (compact)."
@@ -402,7 +443,7 @@ def context(
     model: list[str] | None = typer.Option(
         None,
         "--model",
-        help="Restrict to this model id, slug, or name (the `[model]` label shown in output) — "
+        help="Restrict to this model id, slug, or name (the `\\[model]` label shown in output) — "
         "repeatable, case-insensitive. Omit for every accessible model.",
     ),
     limit: int = typer.Option(0, "--limit", min=0, help="Cap objects shown per type (0 = no cap)."),
@@ -648,7 +689,7 @@ def cache_status(
 
 @semantic_model_app.command("schema")
 def schema(
-    semantic_type: list[str] = typer.Argument(..., help=f"One or more of: {', '.join(_SEMANTIC_TYPES)}"),
+    semantic_type: list[str] = typer.Argument(..., help=f"One or more of: {_SEMANTIC_TYPES_LIST}"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Show the vendored Apache Ossie JSON Schema for one or more object types.

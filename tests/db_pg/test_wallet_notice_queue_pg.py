@@ -593,7 +593,8 @@ def test_a_delivered_notice_lands_in_each_recipients_inbox(env, monkeypatch):
     [item] = notifications_inbox_repo().list_for_user("fin1")
     assert item["kind"] == "wallet.low_balance" and item["url"] == "/wallet"
     assert item["target_type"] == "wallet_notice" and item["target_id"] == nid
-    assert item["title"] and item["event_key"] == f"wallet_notice:{nid}"
+    assert item["title"] == "Agent Wallet" and item["body"] == "Balance low · 1 of 2 USD"
+    assert item["event_key"] == f"wallet_notice:{nid}"
 
 
 def test_a_retried_notice_after_a_failed_email_keeps_one_inbox_item(env, monkeypatch):
@@ -635,8 +636,8 @@ def test_a_halted_scan_keeps_its_upstream_reason_out_of_the_inbox(env, monkeypat
     _deliver(env)
     [item] = [i for i in notifications_inbox_repo().list_for_user("fin1") if i["target_id"] == nid]
     assert reason not in (item["body"] or "") and "node.internal" not in (item["body"] or "")
-    assert item["body"].startswith("Reconciliation stopped.")
-    assert any(reason in p.get("message", "") for p in live)
+    assert item["title"] == "Agent Wallet" and item["body"] == "Reconciliation halted"
+    assert not any(reason in p.get("message", "") for p in live)
 
 
 def test_a_stalled_reconciliation_folds_existing_unresolved_purchase_notices():

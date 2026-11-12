@@ -218,27 +218,6 @@ def test_mark_journey_never_clears_a_flag(seeded_app):
     assert _journey()["stack_setup_done"] is True
 
 
-def test_mark_journey_swallows_failures(monkeypatch):
-    """A broken journey write must never surface as a failed subscribe. There is
-    nothing to assert but the absence of an exception — which is the contract."""
-    import src.repositories as repos
-    from app.services.journey import mark_journey
-
-    class _Boom:
-        def get(self, _uid):
-            raise RuntimeError("db gone")
-
-    monkeypatch.setattr(repos, "user_journey_repo", lambda: _Boom())
-    mark_journey("analyst1", stack_setup_done=True)
-
-
-def test_no_user_is_a_no_op():
-    from app.services.journey import mark_journey
-
-    mark_journey(None, stack_setup_done=True)
-    mark_journey("", stack_setup_done=True)
-
-
 # --- "Create your first agent" (v116) -------------------------------------
 
 

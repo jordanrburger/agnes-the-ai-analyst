@@ -7,7 +7,9 @@ for reliable JSON extraction. Includes retry logic for transient errors.
 import json
 import logging
 import re
+import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 from connectors.llm.deadline import call_with_deadline
@@ -20,6 +22,7 @@ from .exceptions import (
     LLMRateLimitError,
     LLMRefusalError,
     LLMTimeoutError,
+    LLMTruncatedError,
     LLMUnsupportedError,
     LLMUpstreamError,
 )
@@ -53,6 +56,23 @@ MAX_TRUNCATION_RETRIES = 2  # 2x then 4x
 TRUNCATION_BUDGET_MULTIPLIER = 2
 
 
+_UNSUPPORTED_KEYWORDS = frozenset(
+    {
+        "maxItems",
+        "uniqueItems",
+        "minLength",
+        "maxLength",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "multipleOf",
+    }
+)
+_SCHEMA_MAPS = frozenset({"properties", "patternProperties", "$defs", "definitions"})
+_LITERAL_KEYS = frozenset({"enum", "const", "default", "examples"})
+
+
 def _strict_json_schema(schema):
     """Return a copy of the schema with additionalProperties=False on every object type.
 
@@ -60,14 +80,23 @@ def _strict_json_schema(schema):
     omits `additionalProperties` (HTTP 400 invalid_request_error). We walk the schema
     recursively and force the field where missing.
     """
-    if isinstance(schema, dict):
-        out = {k: _strict_json_schema(v) for k, v in schema.items()}
-        if out.get("type") == "object" and "additionalProperties" not in out:
-            out["additionalProperties"] = False
-        return out
     if isinstance(schema, list):
         return [_strict_json_schema(item) for item in schema]
-    return schema
+    if not isinstance(schema, dict):
+        return schema
+    out = {}
+    for key, value in schema.items():
+        if key in _LITERAL_KEYS:
+            out[key] = value
+        elif key in _SCHEMA_MAPS and isinstance(value, dict):
+            out[key] = {name: _strict_json_schema(sub) for name, sub in value.items()}
+        elif key in _UNSUPPORTED_KEYWORDS or (key == "minItems" and isinstance(value, int) and value > 1):
+            continue
+        else:
+            out[key] = _strict_json_schema(value)
+    if out.get("type") == "object" and "additionalProperties" not in out:
+        out["additionalProperties"] = False
+    return out
 
 
 #: Phrases Anthropic uses for an exhausted account/workspace budget, matched
@@ -117,7 +146,7 @@ class AnthropicExtractor:
 
         Args:
             api_key: Anthropic API key.
-            model: Model identifier (e.g., "claude-haiku-4-5-20251001").
+            model: Model identifier (e.g., "claude-haiku-5-5").
         """
         import anthropic  # deferred — see module __getattr__
 
@@ -133,6 +162,9 @@ class AnthropicExtractor:
         system: str | None = None,
         *,
         timeout_s: float | None = None,
+        max_attempts: int | None = None,
+        before_attempt: Callable[[], None] | None = None,
+        disable_thinking: bool = False,
     ) -> dict:
         """Extract structured JSON using the Anthropic API.
 
@@ -147,6 +179,8 @@ class AnthropicExtractor:
                 a system prompt here, the prompt-injection threat model
                 relies on the SDK's separate ``system=`` parameter so a
                 crafted user payload can't override the rules.
+            disable_thinking: Send ``thinking`` disabled, so a thinking-capable
+                model spends the whole ``max_tokens`` on the JSON answer.
             timeout_s: Optional whole-call wall-clock budget in seconds,
                 spent across every attempt AND retry/backoff below — never
                 just the first. ``None`` (the default) leaves the timeout and
@@ -169,6 +203,7 @@ class AnthropicExtractor:
             LLMFormatError: Response is not valid JSON.
             LLMRefusalError: Model refused to respond.
         """
+        self.last_usage = None
         last_exception: Exception | None = None
         # Truncation retries bump max_tokens; transient retries bump
         # backoff. Accounted separately so a verbose response under
@@ -180,8 +215,12 @@ class AnthropicExtractor:
         # timeout_s, so `remaining` stays `None` on every attempt and
         # `_attempt_extraction` takes today's no-timeout path unchanged.
         deadline = time.monotonic() + timeout_s if timeout_s is not None else None
+        attempts = MAX_RETRIES if max_attempts is None else max(1, min(MAX_RETRIES, max_attempts))
+        truncation_limit = MAX_TRUNCATION_RETRIES if max_attempts is None else 0
 
-        for attempt in range(1, MAX_RETRIES + 1):
+        for attempt in range(1, attempts + 1):
+            if before_attempt is not None:
+                before_attempt()
             remaining: float | None = None
             if deadline is not None:
                 remaining = deadline - time.monotonic()
@@ -198,6 +237,7 @@ class AnthropicExtractor:
                     attempt,
                     system=system,
                     deadline_at=deadline,
+                    disable_thinking=disable_thinking,
                 )
             except LLMAuthError:
                 raise
@@ -207,13 +247,13 @@ class AnthropicExtractor:
                 raise
             except LLMRefusalError:
                 raise
-            except LLMFormatError as e:
+            except LLMTruncatedError:
                 # Truncation is a special case: same prompt + schema,
                 # but the model didn't have room to finish. Retry with
                 # a doubled budget — capped — instead of giving up.
                 # Other format errors (bad JSON, schema mismatch) won't
                 # benefit from more tokens, so re-raise immediately.
-                if str(e).startswith("Response truncated") and truncation_retries < MAX_TRUNCATION_RETRIES:
+                if truncation_retries < truncation_limit:
                     truncation_retries += 1
                     current_max_tokens *= TRUNCATION_BUDGET_MULTIPLIER
                     logger.warning(
@@ -227,7 +267,7 @@ class AnthropicExtractor:
                 raise
             except (LLMRateLimitError, LLMTimeoutError) as e:
                 last_exception = e
-                if attempt < MAX_RETRIES:
+                if attempt < attempts:
                     delay = INITIAL_BACKOFF_SECONDS * (BACKOFF_MULTIPLIER ** (attempt - 1))
                     if deadline is not None:
                         remaining_for_sleep = deadline - time.monotonic()
@@ -248,6 +288,27 @@ class AnthropicExtractor:
 
         raise last_exception  # type: ignore[misc]
 
+    @property
+    def last_usage(self) -> dict[str, int] | None:
+        return getattr(self._usage_local(), "usage", None)
+
+    @last_usage.setter
+    def last_usage(self, value: dict[str, int] | None) -> None:
+        self._usage_local().usage = value
+
+    def _usage_local(self) -> threading.local:
+        local = self.__dict__.get("_usage_by_thread")
+        if local is None:
+            local = self.__dict__.setdefault("_usage_by_thread", threading.local())
+        return local
+
+    def _add_usage(self, usage: Any) -> None:
+        if usage is None:
+            return
+        names = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+        previous = self.last_usage or {}
+        self.last_usage = {name: previous.get(name, 0) + int(getattr(usage, name, 0) or 0) for name in names}
+
     def _attempt_extraction(
         self,
         prompt: str,
@@ -258,6 +319,7 @@ class AnthropicExtractor:
         system: str | None = None,
         *,
         deadline_at: float | None = None,
+        disable_thinking: bool = False,
     ) -> dict:
         """Single extraction attempt against the Anthropic API.
 
@@ -300,6 +362,8 @@ class AnthropicExtractor:
                 }
                 if system:
                     create_kwargs["system"] = system
+                if disable_thinking:
+                    create_kwargs["thinking"] = {"type": "disabled"}
                 client = self._client
                 if deadline_at is not None:
                     # Measured NOW, after request preparation, so the wait
@@ -321,7 +385,10 @@ class AnthropicExtractor:
                     )
                 else:
                     response = client.messages.create(**create_kwargs)
+                self._add_usage(getattr(response, "usage", None))
                 _trace.set_output_from_anthropic(response)
+                if response.stop_reason == "max_tokens":
+                    raise LLMTruncatedError(f"Response truncated (max_tokens) for schema {schema_name}")
         except anthropic.AuthenticationError as e:
             raise LLMAuthError("Anthropic authentication failed (check API key)") from e
         except anthropic.PermissionDeniedError as e:
@@ -360,9 +427,8 @@ class AnthropicExtractor:
             # that says WHICH part it disliked.
             raise LLMUnsupportedError(f"request rejected by the provider: {e}") from e
 
-        # Check for truncation - raise and let outer retry loop handle it
-        if response.stop_reason == "max_tokens":
-            raise LLMFormatError(f"Response truncated (max_tokens) for schema {schema_name}")
+        if response.stop_reason == "refusal":
+            raise LLMRefusalError(f"Model declined the request (stop_reason=refusal) for schema {schema_name}")
 
         # Check for refusal
         if response.stop_reason == "end_turn" and not response.content:

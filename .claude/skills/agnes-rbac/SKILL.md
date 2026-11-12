@@ -5,8 +5,7 @@ description: Rules for endpoint gating (require_admin vs require_resource_access
 
 # Agnes access control
 
-Two-layer model with no role hierarchy. See `CLAUDE.md § Access control` and
-`docs/RBAC.md`.
+Two-layer model with no role hierarchy. See `docs/RBAC.md`.
 
 ## Tables
 
@@ -14,7 +13,8 @@ Two-layer model with no role hierarchy. See `CLAUDE.md § Access control` and
   authorization check) and `Everyone` (auto-membership) are seeded as
   `is_system=TRUE`.
 - `user_group_members` — `(user_id, group_id, source)`. `source` segregates
-  writers so Google's nightly sync does not clobber admin-added members.
+  writers so the sign-in-time group sync (Google `google_sync`, Microsoft
+  `microsoft_sync`) does not clobber admin-added members.
 - `resource_grants` — `(group, resource_type, resource_id)` triples for any
   entity-scoped grant.
 
@@ -30,6 +30,12 @@ For every new endpoint, pick one:
   request.
 
 Both imports live in `app.auth.access`.
+
+Every route carries an explicit authorization policy: `require_admin` for
+app-level mutations, `require_resource_access` for entity-scoped access, a plain
+authenticated dependency (e.g. `get_current_user`) only for genuinely
+self-service routes, or a documented `_EXEMPT` entry in
+`tests/test_route_auth_guard.py` for routes that authenticate otherwise.
 
 ## Adding a new ResourceType
 

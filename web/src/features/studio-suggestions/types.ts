@@ -25,14 +25,6 @@ export interface ResolveResult {
   created_resource_id?: string | null
 }
 
-/** `run_mining`'s return shape — reported in the "Run memory mining" toast. */
-export interface MiningRunResult {
-  created: string[]
-  skipped_pii: number
-  skipped_existing: number
-  authors: number
-}
-
 /** The three fixed values the legacy `.sug-tab` toolbar offers — always
     exactly one selected, never cleared. See `ExclusiveFacet` (`patterns/facets.ts`). */
 export type SuggestionStatus = 'pending' | 'approved' | 'rejected'

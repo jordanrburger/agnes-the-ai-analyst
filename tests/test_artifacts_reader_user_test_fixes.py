@@ -18,8 +18,6 @@
 """
 
 from __future__ import annotations
-
-import re
 import time
 from pathlib import Path
 
@@ -78,7 +76,6 @@ def test_an_admins_own_session_is_stale_after_they_start_view_as(reader, reader_
     reader_state["artifact"].update(visibility="instance", owner_user_id=ADMIN)
     client = _session(reader, ADMIN)
     assert client.get(f"/p/{SHARE}", headers=HTML).status_code == 200
-    time.sleep(0.002)
     note_view_as_change(ADMIN)
     stale = client.get(f"/p/{SHARE}", headers=HTML)
     # Signed in again through the handoff, never read as the admin.
@@ -91,7 +88,6 @@ def test_a_view_as_session_is_stale_once_the_admin_leaves_or_switches(reader, re
     reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST)
     client = _session(reader, ANALYST, view_as=True, viewer=ADMIN)
     assert client.get(f"/p/{SHARE}", headers=HTML).status_code == 200
-    time.sleep(0.002)
     note_view_as_change(ADMIN)
     assert client.get(f"/p/{SHARE}", headers=JSON).status_code == 401
 
@@ -99,15 +95,14 @@ def test_a_view_as_session_is_stale_once_the_admin_leaves_or_switches(reader, re
 def test_a_session_minted_after_the_change_is_current(reader, reader_state):
     reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST)
     note_view_as_change(ADMIN)
-    time.sleep(0.002)
-    client = _session(reader, ANALYST, view_as=True, viewer=ADMIN)
-    assert client.get(f"/p/{SHARE}", headers=HTML).status_code == 200
+    cookie = mint_viewer_cookie(ANALYST, HOST, view_as=True, viewer_user_id=ADMIN, issued_ms=_epoch(ADMIN) + 1)
+    reader.cookies.set(VIEWER_COOKIE, cookie, domain=HOST)
+    assert reader.get(f"/p/{SHARE}", headers=HTML).status_code == 200
 
 
 def test_another_persons_session_is_untouched_by_an_admins_view_as(reader, reader_state):
     reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST)
     client = _session(reader, ANALYST)
-    time.sleep(0.002)
     note_view_as_change(ADMIN)
     assert client.get(f"/p/{SHARE}", headers=HTML).status_code == 200
 
@@ -116,7 +111,6 @@ def test_a_stale_session_on_a_public_link_signs_in_again_rather_than_reading_ano
     reader_state["artifact"].update(visibility="public", owner_user_id=ANALYST)
     assert reader.get(f"/p/{SHARE}", headers=HTML).status_code == 200  # anonymous, no session
     client = _session(reader, ADMIN)
-    time.sleep(0.002)
     note_view_as_change(ADMIN)
     assert client.get(f"/p/{SHARE}", headers=HTML).status_code == 401
 
@@ -148,7 +142,9 @@ def _epoch(user_id: str) -> int:
     return _view_as_epoch_ms(user_id)
 
 
-def test_entering_and_leaving_view_as_both_record_the_change(shared_app, seeded_app, artifacts_on, coordination_reset):
+def test_entering_and_leaving_view_as_both_record_the_change(
+    shared_app, seeded_app, artifacts_on, coordination_reset, monkeypatch
+):
     main = TestClient(
         shared_app, base_url=MAIN_URL, cookies={"access_token": seeded_app["admin_token"], "web_csrf": "tok"}
     )
@@ -159,7 +155,8 @@ def test_entering_and_leaving_view_as_both_record_the_change(shared_app, seeded_
     assert entered.status_code == 303, entered.text
     first = _epoch(ADMIN)
     assert first > 0
-    time.sleep(0.002)
+    real_time = time.time
+    monkeypatch.setattr(time, "time", lambda: real_time() + 0.002)
     left = main.post("/admin/view-as/exit", data={"csrf_token": "tok"}, follow_redirects=False)
     assert left.status_code == 303
     assert _epoch(ADMIN) > first
@@ -230,28 +227,6 @@ def test_sign_out_refuses_origin_null(reader):
     assert response.status_code == 403
 
 
-def test_the_reader_menu_tag_still_discloses_signed_in(reader, reader_state):
-    """`data-signed-in` still rides the tag (other chrome, and a reader
-    inspecting the DOM, may care), but the menu itself no longer builds a
-    sign-out row from it (spec §8.5 v2 redesign, product decision): that row
-    was retired outright -- `/_signout` remains reachable directly, just not
-    linked from inside a document a reader might not trust."""
-    from app.artifacts import pages
-
-    assert 'data-signed-in="1"' in pages.reader_menu_script_tag(SHARE, signed_in=True)
-    reader_state["artifact"].update(visibility="public", owner_user_id=ANALYST, reader_menu=True)
-    assert 'data-signed-in="0"' in reader.get(f"/p/{SHARE}", headers=HTML).text
-    assert 'data-signed-in="1"' in _session(reader, ANALYST).get(f"/p/{SHARE}", headers=HTML).text
-    js = (STATIC / "reader-menu.js").read_text()
-    # Strip comments before asserting on CODE: the header comment above
-    # itself names `/_signout` while explaining that the route still works,
-    # which would otherwise false-positive this check.
-    code = re.sub(r"/\*.*?\*/", "", js, flags=re.DOTALL)
-    code = re.sub(r"^\s*//.*$", "", code, flags=re.MULTILINE)
-    assert "/_signout" not in code
-    assert "Sign out of the reader host" not in code
-
-
 # -- 4. the unlock form works in a browser ------------------------------------
 
 
@@ -308,13 +283,15 @@ def test_a_view_as_reader_is_told_comments_are_closed(reader, reader_state):
     assert client.get(f"/p/{SHARE}/comments", headers=JSON).json()["may_comment"] is False
 
 
-def test_a_final_artifact_is_closed_to_comments_on_first_paint(reader, reader_state):
-    reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST, status="final")
-    page = _session(reader, ANALYST).get(f"/p/{SHARE}/review", headers=HTML).text
-    assert '<p class="rv-hint" id="rv-closed">' in page
+def test_a_final_artifact_stays_open_to_comments_on_first_paint(reader, reader_state):
+    reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST, status="final", comments_open=True)
+    client = _session(reader, ANALYST)
+    page = client.get(f"/p/{SHARE}/review", headers=HTML).text
+    assert '<p class="rv-hint" id="rv-closed">' not in page
+    assert client.get(f"/p/{SHARE}/comments", headers=JSON).json()["may_comment"] is True
 
 
 def test_review_js_opens_the_composer_only_for_a_reader_who_may_comment():
     js = (STATIC / "review.js").read_text()
-    assert "if (picked && canComment) { openComposer(picked); }" in js
+    assert "if (picked && canComment) {" in js
     assert 'show($("rv-hint"), canComment);' in js

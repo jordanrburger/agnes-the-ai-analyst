@@ -14,6 +14,34 @@ while to start, the waiting dots carry a short word saying what {{ brand }} is
 doing: **Getting the agent ready…** while the agent starts up, **Thinking…**,
 or the kind of step it is preparing.
 
+When enabled, opening a new chat starts preparing it while you write. A subtle
+pulse around the message field shows preparation in progress. You can keep typing
+and send your question straight away. The field stays in place while available
+data and suggested questions load.
+
+When **Update current answer** appears while your agent is working, type a
+change and choose it to send the change into that answer. **Update requested**
+means the agent has not confirmed delivery yet; **Update delivered** means it
+received the change. Work it already started may still finish. Sending with
+**Enter** keeps your message as a separate follow-up. Updating the current
+answer is available only in supported conversations with your own agent;
+attachments and selected context go in a follow-up.
+
+The update’s delivery note stays with its message when you reload the chat.
+**Update not delivered** means the change was refused; send it as a new
+follow-up if needed. **Delivery not confirmed** means its acceptance is
+unknown, so check the answer before sending it again. Requested, refused and
+unconfirmed updates are not replayed as instructions when the agent restarts.
+
+You can also ask your agent to create an agent for a lasting responsibility.
+Once it has been saved, the reply links to the new agent’s conversation.
+Open it to continue there; the agent also appears in your agent list.
+
+An answer you stop keeps what {{ brand }} had written so far and ends with the
+note **This answer was stopped.** The note stays in place when you reload the
+page. When the same conversation is open in two browser tabs, a question you
+type in one tab appears in the other tab beside its answer.
+
 A few things on the new-chat page are worth knowing:
 
 - **Starter questions.** Under the message box you will often see suggested
@@ -24,9 +52,11 @@ A few things on the new-chat page are worth knowing:
   another artifact you can read; see [Artifacts](/documentation/artifacts)).
   Every write in it asks for your approval; it closes when the artifact's
   chat is turned off or its pinned agent changes, and **New conversation**
-  starts over. It says what it is about ("Discussing: …"), and if the
-  artifact's Editor wrote suggested questions they appear as chips there
-  while the conversation is empty. Clicking one fills the question into the
+  starts over. It says what it is about ("Discussing: …") and, while it is
+  empty, opens on the message box alone, without the new-chat greeting or the
+  general starter questions. If the artifact's Editor wrote suggested
+  questions they appear right under the message box (in a chat with an agent,
+  under the "Discussing" line). Clicking one fills the question into the
   message box for you to edit and send — nothing is sent on its own — and the chips go away once
   the conversation has its first message. See
   [Artifacts](/documentation/artifacts#suggested-questions).
@@ -40,6 +70,126 @@ A few things on the new-chat page are worth knowing:
 - **Jumping between conversations.** Press **Ctrl+K** (**Cmd+K** on a Mac)
   on any page, or choose **Search** in the navigation, and type part of a
   conversation's title to open it.
+- **Single-key shortcuts.** With the message box empty, press **Esc** to
+  leave it; the next key can then be **N** to start a new chat or **/** to
+  go back to the message box. Each **Esc** allows one shortcut, and any
+  other key, a click or moving to another field cancels it, so typing while
+  the message box is not selected never starts a new chat or opens the
+  skills list. That text is not captured either: click the message box, or
+  press **Esc** and then **/**, before you type.
+
+### When your administrator changes the chat runtime
+
+{{ brand }} can run chats on more than one runtime, and your administrator may
+switch between them. Your conversations carry over: the next message in an
+existing chat simply continues on the new runtime, with the same history and
+the files {{ brand }} saved for it. The first answer after a switch may take a
+little longer while the new runtime starts and reads the conversation so far.
+
+Files that a chat only kept in its working area and never saved to
+`outputs/` do not come across; if the old runtime is still available,
+{{ brand }} copies what it can before letting it go. Save anything you want
+to keep as an output.
+
+Some switches need your administrator to move each conversation's files over
+by hand. Until they have moved a conversation, opening it and sending a
+message tells you it was started before the upgrade and can't continue yet.
+Its history stays readable, and your message is not lost: start a new
+conversation and ask there.
+
+### Automatic model choice
+
+When your administrator enables automatic model choice, {{ brand }} can use
+a smaller model for routine steps and a stronger one for difficult reasoning
+while continuing the same answer. You do not need to switch models or start
+a new conversation. A model explicitly chosen for an agent takes precedence.
+
+Routine lookups and totals use the smaller tier. The selection policy asks
+for stronger reasoning before proofs, counterexamples or an independent
+correctness review, and keeps that review's conclusion before returning to
+routine work. If that escalation is unavailable, the conclusion is marked
+unverified.
+
+With the Copilot engine enabled, eligible new private web chats, agent
+conversations and topics with an agent you own use a lightweight conversation.
+These conversations keep the smaller model throughout an answer, including
+follow-up questions; they do not switch
+to a stronger tier within that answer. An explicitly chosen agent model takes
+precedence. Shared conversations and unattended work use their existing model
+selection.
+
+### Choosing the model yourself
+
+When your administrator allows a model choice, the message box shows the
+model next to the Send button. Open it to hold the conversation to a model
+from the list your administrator set, or pick **Automatic** to let
+{{ brand }} pick the model again. You can choose before your first message
+and change between messages; a change applies to your next message, and you
+cannot change the model while an answer is being written. A conversation
+held to a model answers on it, without automatic model choice, until you
+clear the choice.
+
+An agent with an explicitly chosen model always uses that model, so its
+conversations offer no choice. Slack and Telegram conversations offer none
+either.
+
+Changing the model in the middle of a conversation can cost more. For a few
+minutes after an answer the provider keeps the conversation ready for the
+next message at a reduced price; another model cannot use that, so the first
+message after a change sends the whole conversation again at full price.
+When you change the model inside that time, {{ brand }} asks first and you
+can keep the current model.
+
+From a terminal, `agnes chat sessions model <chat_id>` lists the models you
+may choose, `agnes chat sessions model <chat_id> <model>` chooses one and
+`agnes chat sessions model <chat_id> --auto` clears the choice.
+
+Where preparation is available, a fresh conversation gets ready while you
+compose. You can still choose the agent and whether to use personal memory
+before sending. Nothing is sent as a question until you press Send, and
+preparation makes no paid model call. Your first question uses the prepared
+connection when it is still available.
+
+Where enabled, the same agent can do
+[background work](/documentation/background-runs) while you continue the
+conversation. Its task, updates, result and Stop control belong to that run.
+
+If a model or runtime setting makes the selected mode unavailable,
+{{ brand }} first stops the previous executor before continuing in the same
+topic. Your history stays in that topic. If it cannot confirm the previous
+executor has stopped, it explains the problem and waits rather than starting
+another answer alongside it.
+
+Recorded cost follows the models actually used. If some call records are
+missing, the cost is marked partial or unavailable. In a terminal,
+`agnes chat cost <conversation id>` shows the cost of your own conversation.
+
+If the agent reaches its monthly token cap or the conversation's run budget,
+the chat explains which budget was reached. The agent's owner can adjust it
+in the agent's boundaries or execution settings. An earlier partial answer
+does not mean the remaining work finished.
+
+### Following what {{ brand }} is doing
+
+An answer can start with a short sentence explaining what {{ brand }} will
+check next. It continues working without waiting for another message; any
+required approvals still appear for you to confirm.
+
+While {{ brand }} works, a single line under its message says what it is
+doing right now, such as "Querying orders", with a timer once a step takes a
+while. When the answer is done, the line folds into a short summary such as
+"4 steps · 1 retried". Open it to see each step by name, the result of a
+query as a table, or what went wrong in plain words. In the new look, each
+finished step shows an icon for what it worked with, the same icons used across {{ brand }}:
+data, definitions, documents, files, artifacts, apps, agents,
+skills, the web, a plan, a command, or a plug for a connected tool. If a step needed a
+connection you don't have yet, a line under the steps says which one and
+links to where you can connect it.
+
+Where your admin has switched on agent work in the main chat, the line names
+the step in plain words while it runs, such as "Querying orders…", and folds
+into a one-line summary such as "Queried data 3 times · 2 more steps" when the
+answer is done. It does not open into a list of steps.
 
 ### Commands {{ brand }} will not run
 
@@ -55,12 +205,19 @@ there is usually another route.
 
 ### When {{ brand }} asks for permission
 
-Some actions pause and ask you first. The request appears in the
-conversation with buttons such as **Allow once**, **Allow for session** and
-**Deny** (or **Approve plan** / **Deny** for a proposed plan). Read what it
-wants to do before approving. Denying is always safe: {{ brand }} stops that
-action and tells you. In a conversation about an artifact, every write asks
-for approval; there is no **Allow for session**.
+Foreground commands have an execution time limit. If a command exceeds it,
+{{ brand }} stops the command and reports the timeout. Time spent waiting for
+your approval does not count toward that execution limit.
+
+Some actions pause and ask you first, such as publishing or sharing
+something, deleting, or running a command. The request appears as a
+question, with buttons named for what happens: **Share** /
+**Don't share**, **Run** / **Don't run**, or **Approve plan** / **Keep
+planning** for a proposed plan. Read what it wants to do before approving.
+Saying no is always safe: {{ brand }} stops that action and tells you.
+Creating something only you can see, or a new version of your own private
+artifact, doesn't ask: the result appears in the conversation with **Open**
+and **Undo**. In a conversation about an artifact, every write asks.
 
 When {{ brand }} uses its built-in artifact tools to write to an
 [artifact](/documentation/artifacts) — posting a comment, replying to one,
@@ -91,8 +248,31 @@ landed: in a conversation opened from the artifact, {{ brand }} answers
 with it; in any other chat you find it in the tool's result in the
 conversation.
 
-If your connection drops while you send, the message is marked **Not sent**
-with a **Resend** button, so nothing you typed is lost. A message
+Every other artifact action reads the same way: sharing or unsharing,
+moving to the trash or deleting permanently, changing settings or the link
+password, choosing which version readers see, sending updates to another
+service, decisions, access requests, watches and design systems. The card
+names the action and the document in one sentence — "{{ brand }} wants to
+**share** *Q3 review* with dana@example.com as Editor" — and lists each
+setting the action changes in plain words, naming people, decisions and
+addresses where you are allowed to see them. It warns you first when the
+action cannot be undone, opens the document to more people (anyone with the
+link, or everyone signed in), or sends information to an address outside
+{{ brand }}, and it tells you when the action will fail even if you allow
+it, so you can deny it and ask again. A link password is never shown; the
+card says one is set. The raw call stays behind **Technical details**.
+The same card appears in the preview conversation when you build an
+[agent](/documentation/agents).
+
+Some instances save your question while the agent is still starting. Once saved,
+it stays in this conversation even if the connection drops; it is not sent again
+automatically. **Stop** can cancel a question that is still waiting to start,
+including after you reload the conversation.
+If the page is checking whether your question was saved, wait for that check
+before sending the same question again.
+
+If your question was not saved before the connection dropped, it is marked
+**Not sent** with a **Resend** button, so nothing you typed is lost. A message
 {{ brand }} refuses before it is sent — an attached artifact you cannot
 read, for example — is marked **Not sent** with a **Restore** button: press
 it to put the message, its attachments and its artifacts back into the box,
@@ -105,18 +285,140 @@ at all, its artifacts come back to the box even when you had staged others
 meanwhile — nothing is dropped; the strip then says, for example, "6 of 5 —
 remove one to send", and Send waits until you are back under five. When you send into a
 conversation that is still reconnecting, your text stays in the message box,
-dimmed, until the connection is back; if it does not come back, or you open
-another conversation meanwhile, the text is still there to send again. What you
-are typing is also kept if you reload the page in the same browser tab, until
-the message has actually gone out; opening a link that starts the chat with a
-question puts that question in the box instead.
+dimmed, until the connection is back; if it does not come back, the text is
+still there to send again, and if you open another conversation meanwhile it
+waits in the conversation you wrote it for. Each conversation keeps its own
+unsent text: switching conversations shows the text you left in that one, and
+what you typed in a new chat you did not send is waiting in the message box the
+next time you start a new chat. Only the text is kept this way, not files you
+attached. Unsent text is also kept if you reload the page in the same browser tab,
+until the message has actually gone out; opening a link that starts the chat
+with a question puts that question in the box instead.
+
+### If you reload while an answer is being written
+
+An answer is saved only when it is finished, so a page you reload mid-answer
+shows your question with nothing after it. {{ brand }} checks whether the
+answer is still running and says so: the working indicator while it is, or
+"This answer may still be running" when it can only infer that from your last
+question. If it cannot tell, the page says it cannot confirm. This check is a
+best effort, not a guarantee: a stalled or lost answer is never reported as
+finished, so the message can stay up until you send something new or the answer
+appears. When the answer lands, the page loads it by itself, and the check
+pauses while the tab is in the background.
+
+### If the connection goes quiet while an answer is being written
+
+A connection can stop delivering without closing, for example after a network
+change or when your computer wakes from sleep. The page checks the connection
+with {{ brand }} every twenty seconds. If the connection stops answering, or it
+answers but the answer you are waiting for has already finished, the page
+reconnects by itself and shows the answer as it stands; you do not need to
+reload. A long step that is still running is left alone.
+
+Temporary network outages and server restarts are retried automatically for a
+bounded period. A question the server has already accepted is not sent again
+during reconnect. A connection problem after an answer finishes does not mark
+that completed answer as failed; its saved content and answer actions remain
+available. If the connection cannot recover, reload the page to reconnect.
+
+If the chat engine recovers automatically between answers, the page shows a
+temporary reconnecting status until the engine is ready. Your completed answer
+and its actions stay available.
+
+### If a conversation's earlier messages don't load
+
+When {{ brand }} is busy or your connection drops, opening a conversation can
+fail to load its earlier messages. The conversation then says "Couldn't load
+the earlier messages in this conversation. Nothing is lost." at the top, with
+a **Retry** button. Nothing was deleted, and an answer that is being written
+keeps arriving below. Press **Retry** to load the earlier messages again; if
+an answer is still being written, they load once it finishes. {{ brand }} also
+tries again by itself after each answer finishes.
+
+### If the server restarts while an answer is being written
+
+On an instance with durable answers on, which is the default when {{ brand }} runs on
+Postgres, an answer that is being written when {{ brand }} restarts, or when the server running it is lost, ends
+as interrupted. You keep the part that had been written, and the conversation
+shows it marked as interrupted. Your question is not sent again by itself, so
+ask it again if you still need the answer. Work the answer had already done in
+files is kept; what was only in the assistant's memory, or a step still in
+progress, is lost. For a short moment after the restart the page says
+"Finishing the interrupted answer…" while {{ brand }} makes sure the old
+answer has really stopped, and then lets you continue. Only one server runs a
+conversation at a time, so a page that reaches the wrong server waits and
+retries for up to two minutes before it asks you to reload.
+
+### If the sandbox stops while an answer is being written
+
+If the sandbox running an answer stops partway through, {{ brand }} starts a
+new one and continues the answer by itself, up to two times. The conversation
+keeps what the stopped sandbox had done, marked "The sandbox stopped at this
+point", and the answer continues below it. Files the answer wrote are kept;
+software it installed may have to be installed again. If the sandbox stops a
+third time, the answer ends there and you can ask again.
+
+### If {{ brand }} restarts while an answer is being written
+
+When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for up to two minutes. When it is back, the notice changes to say so. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. If the page cannot reconnect in that time, reload it.
+
+### Stopping an answer
+
+Press **Stop** while an answer is being written. With durable answers on (the
+default when {{ brand }} runs on Postgres), Stop also works after you reload the page
+or lose the connection. {{ brand }} first says "Stop requested" and keeps checking; it says
+"Stopped" only once it has proof the answer is no longer running. If the answer
+had already finished by then, the page says "Stopped — the answer had already
+finished" and keeps the answer. Questions you had sent that were waiting behind
+the stopped answer are marked "Not answered — send again". If {{ brand }} cannot
+get that proof after several tries, the page says "Stop not confirmed" and the
+answer may still be running; it never claims the answer stopped. Proof that
+arrives later still turns it into "Stopped". In a terminal, `agnes chat stop <conversation id>` does the same.
+
+Stopping does not undo work already done: saved files and completed changes
+remain. An interrupted step may already have done some work even when it did
+not return a result. Completed tool results are kept; unfinished Copilot steps
+record the interruption when the executor confirms it has stopped. A stopped
+Copilot answer keeps that outcome after you reload; an answer that finished
+before Stop keeps its completed result.
+
+Without durable answers, Stop goes over the page's live connection. If that
+connection has dropped, or the server does not answer within a few seconds,
+the page sends Stop to the server directly instead and says "Stop sent — reload
+to see where the answer ended". When nothing is running on the server, it says
+"Nothing is running to stop"; when it cannot reach the server at all, it says
+"Stop not confirmed". Stop never ends silently.
+
+### Sending another message while {{ brand }} is answering
+
+While an answer is being written, the send button is **Stop**, and you send
+your next message once the answer is done. When your administrator has turned
+on answering follow-up messages together, you can send while {{ brand }} is
+answering: with text in the box, Enter sends it, and with the box empty the
+button still stops the answer. A message you send mid-answer stops that answer
+at the next safe point, never in the middle of a step that is running. The
+unfinished answer disappears, and {{ brand }} answers your earlier and your new
+message together in one reply. Several messages sent during one answer are
+answered together too. This works in the web chat only.
 
 ### If you send messages very quickly
 
 Sending several messages within a few seconds trips a short burst limit.
 {{ brand }} asks you to wait, says how many seconds, and keeps the
 conversation as it was; the message you sent was not lost, send it again after
-the wait.
+the wait. A script reading the conversation through the API gets the same
+wait as `retry_after_seconds` on the `RUN_ERROR` event (code `rate_limited`).
+
+### If an answer is paused to prevent runaway spend
+
+An answer that uses an unusually large amount of AI in one go — many tool
+calls, several background tasks running at once — is paused partway through
+as a safety measure. It is not a limit anyone set and has nothing to do with
+your budget. {{ brand }} says the answer was paused, and anything it had
+started in the background is stopped too. Press **Continue**, or send
+"continue" from Slack, to pick up where it left off; the background tasks do
+not restart on their own, so ask again for any you still need.
 
 ### If you hit your conversation limit
 
@@ -127,6 +429,48 @@ does not hold a slot even if you leave it open in a tab. If you reach the
 limit, {{ brand }} tells you and lets you either wait for one of your running
 conversations to finish or delete one to free a slot.
 
+The limit is yours, not the conversation's: web chat, Slack, `agnes chat`,
+`agnes agent ask` and the agent API all count against the same number, so a
+script that drives several agents in parallel shares it with the chat you
+have open in the browser. `agnes status` shows where you stand
+(`Conversations: 2/5 running`), and so does `GET /api/me` (`conversations:
+{running, limit}`). A refused start answers `429 concurrency_cap` with `open`
+and `cap` and the ids of the conversations holding the slots; the CLI prints
+the same numbers. There is no fixed wait to retry after — a slot opens when
+one of those conversations finishes its turn or is deleted — so a script
+should start conversations one at a time and retry a refused start with a
+backoff, not a fixed delay.
+
+## What an answer shows you
+
+### An answer with one number
+
+Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text.
+
+### What the answer rests on
+
+When an answer used data, a **Sources** row under it lists what it rested on: a chip for every table it queried, every metric definition it read and every document its searches found, together with the sources the answer names itself. A chip that nothing in the turn actually touched is marked unverified. Select a chip to read what it is beside the conversation.
+
+With the new look, what opens beside the conversation takes the room it needs: a preview of an artifact, a deck or an app gets half the chat area, a source's detail or the agent panel a narrower column. Drag the divider to change the width; it is kept for each kind until you reload the page. On a screen narrower than 1280 pixels a preview folds the navigation to icons while it is open and brings it back when you close it; if you open the navigation yourself in the meantime, it stays as you left it.
+
+**How I got this** opens the steps behind the answer: each query with its SQL (which you can copy), the filters it applied and how many rows it returned, the definitions it read and the documents it matched.
+
+An answer that cites nothing shows no row, unless it shows a table, a chart or a diagram. Then the row says **none declared**, so a figure with nothing behind it does not pass for a sourced one.
+
+### What you can do with an answer
+
+Every answer keeps a quiet row of actions in view:
+
+- **Copy** copies the answer.
+- **Save as artifact** opens the new artifact form with the answer, titled with your question.
+- **Make it an agent** opens the agent builder with your question as the brief.
+- **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
+- The thumbs tell {{ brand }} whether the answer helped. **Ask again** stays on the latest answer.
+
+### Pointing at a table, artifact or person
+
+Type **@** in the message box to pick a table or an artifact you can see (and, for admins, a person). The pick goes into your message as plain text with its id, so {{ brand }} knows exactly which one you mean.
+
 ## The chats list
 
 [Chats](/chats) holds every conversation you have had, with the agent that
@@ -134,9 +478,13 @@ ran it and when you last touched it. It is where you find old work and tidy
 up.
 
 - **Search** by title, agent name or where the conversation happened.
-- **Show** active conversations (the default), archived ones, or all of
-  them, and narrow to **Pinned only** or **Shared only**.
-- **Sort** the list, for example by most recent.
+- **Tabs** pick which conversations you see: **Active** (the default),
+  **Pinned** and **Shared** once you have some, **Archived**, or **All**.
+  Search looks inside the open tab and offers to show matches from All.
+- **Filter** narrows by agent or by where the conversation happened, when
+  there is more than one.
+- **Display** orders the list: most recent first, oldest first, by name, or
+  by agent. Pinned conversations stay at the top.
 - **Row menu** (the "⋮" on each row): **Pin** / **Unpin**, **Rename**,
   **Archive** / **Restore** and **Delete**.
 - **Several at once.** Tick the checkboxes that appear when you hover over
@@ -160,7 +508,9 @@ Labels on a row tell you more about it:
 | Slack DM, Slack thread, API… | Where the conversation happened, when it was not the web chat. |
 
 A conversation keeps its title automatically once it gets going; rename it
-to something you will recognize later.
+to something you will recognize later. A title is plain text of up to 200
+characters: line breaks, control characters and invisible formatting
+characters (such as right-to-left overrides or zero-width spaces) are refused.
 
 Your pinned and most recent conversations are also listed in the navigation
 on every page. Each one is a link: Cmd-click (Ctrl-click on Windows and Linux)
@@ -175,9 +525,9 @@ Click **+** next to the message box to add a file:
 
 | Option | What to use it for | Limits |
 |---|---|---|
-| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, not for old `.xls` files (save those as `.xlsx` or CSV first). | 20 MB |
+| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, only for files with those extensions. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB |
 | Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
-| Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to your [Library](/library), private to you unless you choose to share it. | 50 MB |
+| Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to [Plugins](/plugins), private to you unless you choose to share it. | 50 MB |
 | Previous upload | Reuse a file you already uploaded in another conversation. | — |
 | Artifact | A published document you can read — a report, a dashboard, a write-up — for {{ brand }} to read with your next message. Only where your instance has Artifacts turned on; see [Artifacts](/documentation/artifacts). | 5 per message |
 
@@ -185,8 +535,8 @@ You can also **paste** a file (a screenshot from your clipboard, for
 example) or **drag** one onto the conversation. It appears as a chip above
 the message box and is sent along with your next message.
 After you send, the conversation shows the file as a chip with your question,
-and the file appears in the **Files** panel straight away, even if the panel is
-already open. **Show original text** under the message reveals what was sent
+and the file appears in the **Files** panel (in the new look, the **Artifacts and
+files** list) straight away, even if it is already open. **Show original text** under the message reveals what was sent
 to {{ brand }}.
 
 **Attaching an artifact.** Choose **Artifact** and pick from the list of
@@ -205,7 +555,8 @@ artifact.
 Good to know:
 
 - An uploaded file is available in the conversation you added it to, and
-  is listed under `uploads/` in that conversation's **Files** panel. To use
+  is listed under `uploads/` in that conversation's **Files** panel (on the
+  Agents page, the agent panel's **Files** tab). To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
 - A file you attach before sending your first message stays on the message
@@ -216,7 +567,30 @@ Good to know:
   already running reaches the assistant as its extracted text rather than the
   original file. Images, charts and layout in the document are not included,
   and the assistant says so. Start a new conversation if you need it to see
-  the original.
+  the original. A very large document arrives in numbered parts over several
+  automatic turns — you don't need to send anything to keep it going, and
+  you'll see a short progress note as each part lands. A document too large
+  to finish this way after many parts stops with the remainder undelivered;
+  you see a note saying delivery stopped and the assistant is told so. A document with no readable text (a scan, a
+  password-protected or damaged file) cannot be delivered this way, and the
+  assistant is told why. When several large documents arrive in one message,
+  the extra ones reach the assistant with a later message.
+- A Word, PowerPoint, OpenDocument or RTF file of more than about 640 KiB that
+  you send in the middle of a conversation, and that cannot be read directly or
+  has a format with no text reader (`.doc`, `.ppt`, `.odt`, `.odp`, `.rtf`,
+  `.potx`), is converted to PDF by {{ brand }} in the background; smaller
+  files are sent to the assistant as they are. Your original is never changed.
+  The assistant receives the text of the PDF with your next message once the
+  conversion has finished, so send another message when the file in your sent
+  message says Converted to PDF. That label, and the one in the attachment
+  picker, shows the state of each file: Converting to PDF, Converted to PDF, or a
+  note that the conversion failed, was refused or is unavailable. A document whose contents expand to an unusually large size, or
+  that links to pictures or files stored elsewhere, is refused, and Excel files
+  are not converted. On a server that cannot run the conversion without network
+  access, `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` files show as unavailable and
+  are tried again later; ask your administrator. When conversion does not
+  happen, the assistant is told the file could not be read. An administrator can
+  turn the conversion off or change its limits in Instance settings.
 - Two conversations can each have their own file with the same name, for
   example `data.csv`. Each conversation reads its own, and adding a file in
   one never changes the other's. Adding a file with the same name to the
@@ -245,9 +619,18 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   **Download** and **Save to Library** (so you keep it after the
   conversation). When you come back to a conversation, the chips return on
   the answer that made each file. Helper scripts an agent leaves next to a
-  document do not get a chip. Every file of the conversation, scripts
+  document do not get a chip, and {{ brand }} asks the assistant to save
+  deliverables directly in `outputs/`: a file in a subfolder of it is not listed
+  and cannot be restored once the session has ended. Every file of the conversation, scripts
   included, is in the **Files** panel, opened with the **Files** button at the top
-  of the conversation, where you can **Preview** a file too.
+  of the conversation. On a phone, tap the "N files" link under the
+  conversation title, or **Session files** in the ⋮ menu. Click a file's name
+  to preview it. Each file has a **Download** button, and its **⋮** menu shows
+  the full name with **Preview**, **Download**, **Save to Library** (**Open in
+  Library** once saved) and, for HTML and Markdown files, **Publish as
+  artifact**. In the new look the same files, with the same ⋮ menu, are in the
+  **Files** section of the **Files** side panel; there is no separate
+  **Download** button on a row.
 - **As pictures:** when {{ brand }} saves PNG, JPEG, WebP or GIF images,
   they appear as a gallery of thumbnails above the file chips of that answer
   (twelve at first, then **+N more**). Click a thumbnail to open the full
@@ -262,13 +645,14 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   conversation has several decks, switch between them in the pane's title.
   On a phone the pane opens only when you tap the deck.
 - **As a published page:** if your instance has Artifacts turned on, an
-  HTML or Markdown file in the Files panel also has a **Publish** action that
+  HTML or Markdown file in the Files panel
+  also has a **Publish** action that
   turns it into a page with its own link. See
   [Artifacts](/documentation/artifacts).
 
 Each message also has a copy button, and code blocks can be copied on their
 own. A chart {{ brand }} draws always appears as a picture, even when it
-writes the chart out as SVG code. To get that SVG source, copy the message.
+writes the chart out as code. To get that source, copy the message.
 
 ## Artifacts in a conversation
 
@@ -310,6 +694,16 @@ in two places:
   disappears — once those recent messages no longer touch any artifact,
   except in a conversation opened from an artifact, which always keeps
   that artifact as **discussed**.
+- **In the new look**, there is no strip. The conversation's **Files**
+  button counts both and opens the **Files** side panel: artifacts first, writes on top, each saying what
+  happened (**Published vN**, **Commented on vN**, **Discussed** or
+  **Read vN**), then the conversation's files. Click an artifact to open it
+  in a new tab, or a file to preview it beside the chat. The ⋮ menu has
+  **Open comments**, **Show beside chat** where available, and the file
+  actions (**Preview**, **Download**, **Save to Library**, **Publish as
+  artifact**). Past six entries a filter appears at the top. On the Agents
+  page the same artifacts head the agent panel's **Files** tab, above the
+  conversation's files and the files from its runs.
 
 Both only ever show an artifact you are allowed to open. In a shared
 (co-drive) conversation an artifact appears only if everyone in it can read
@@ -320,15 +714,22 @@ it; otherwise nothing about it — not even its title — is shown.
 Other users cannot open your conversations. A shared (co-drive)
 conversation is a new, separate conversation that everyone in it can see;
 it carries over only the original conversation's title, not its messages.
-Admins can read conversation transcripts — see
+Admins, or on an instance that uses super admin mode only the people given
+Transcript access, can read conversation transcripts — see
 [Privacy and your data](/documentation/privacy-and-your-data). To share what
 you found:
 
-- **Copy transcript.** The **Copy transcript** button at the top of a
-  conversation copies the whole thing — your questions, the answers and the
+- **Copy transcript.** **Copy transcript** in a conversation's ⋯ menu
+  copies the whole thing — your questions, the answers and the
   steps {{ brand }} took — as text you can paste into an email, a document
   or a ticket. This is also the most useful thing to send someone who is
-  helping you with a wrong or confusing answer.
+  helping you with a wrong or confusing answer. Each step appears where it happened in the answer,
+  with what it was given and what came back (or the error it hit); a very
+  long result is shortened and says how long it was. `agnes chat transcript
+  <id>` prints the same. Token, cookie, API-key and payment values in the
+  request and response headers of a step — including header lines in
+  `curl -v` output and `-H` arguments in a command — are masked in the
+  copied text, as they are on screen; what is stored for the conversation is unchanged.
 - **Share the result, not the chat.** Save a file to your
   [Library](/library) and share it from there (see
   [Finding and adding data](/documentation/finding-data)), or publish it as
@@ -349,7 +750,34 @@ questions there too:
    asks a question, `/agnes-new` starts a fresh conversation, and
    `/agnes-status` shows your active sessions with a link to the web chat.
 4. **In channels.** In channels your admin has enabled, mention the app in
-   a message to get an answer in the thread.
+   a message to get an answer in the thread. Everyone in the channel can read
+   the answer. When a channel is connected to an agent, the agent answers,
+   using your own access; each person who mentions it in a thread gets their
+   own conversation with it.
+
+### Answers as cards in Slack
+
+Where your admin turned on rich replies in Slack, an answer arrives as a
+card instead of plain text, and it fills in while {{ brand }} writes it:
+
+- Headings, bold text and links look the way they do on the web.
+- A list of values, such as "**Total:** 1.2M", shows as labelled fields.
+- Each table of an answer is a Slack data table you can search, page through
+  and open full size. Links in it stay clickable, a change such as "+12 %" or
+  "-$40K" shows as a green or red chip, and a short repeated value such as a
+  region shows as a tag. A very large answer shows its later tables as aligned
+  text, and a table over 200 rows or 20 columns says how much more is in the
+  web chat.
+- A chart shows as a picture: bars for a ranking, a line or area for a trend,
+  a ring for shares, with the chart's title above it. While the answer is
+  still being written you see Slack's own chart in its place. Where the
+  Slack app cannot upload images, the chart stays Slack's own chart. Open the
+  conversation on the web for the interactive chart.
+- Only the final answer is shown in the card. What {{ brand }} wrote while it
+  was still looking things up is in the web chat.
+- The suggested next steps are buttons. Clicking one sends that step as your
+  next message, in the same conversation. Only the person whose conversation
+  it is can use them.
 
 Slack conversations appear in [Chats](/chats), labelled **Slack DM** or
 **Slack thread**. Some things — approving an action, for example — need the
@@ -366,3 +794,8 @@ web chat; {{ brand }} posts a link to continue there when that happens.
   have is faster and more exact than describing it.
 - **Archive rather than delete** when you are tidying up — you can always
   restore an archived conversation.
+
+
+## Long messages
+
+One message can contain up to 100,000 characters by default. Longer messages are refused with a message-too-long notice and are not added to the conversation. Upload large documents as files instead. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.

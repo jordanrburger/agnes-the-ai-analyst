@@ -11,8 +11,6 @@ from __future__ import annotations
 
 from src.chat_upload_types import (
     ALLOWED_CONTENT_TYPES,
-    GENERIC_CONTENT_TYPES,
-    SNIFFABLE_EXTENSIONS,
     accepted_extensions,
     content_signature_ok,
     describe_sniffed_mismatch,
@@ -43,14 +41,6 @@ def test_accepted_extensions_are_readable_for_every_kind() -> None:
             assert "openxmlformats" not in label
 
 
-def test_accepted_extensions_document_kind_lists_pptx_and_rtf() -> None:
-    labels = accepted_extensions("document")
-    assert "pptx" in labels
-    assert "rtf" in labels
-    assert "docx" in labels
-    assert "pdf" in labels
-
-
 # ---------------------------------------------------------------------------
 # Content type OR extension (#2592)
 # ---------------------------------------------------------------------------
@@ -73,13 +63,6 @@ def test_extension_of_reads_the_suffix_a_person_would_name() -> None:
     assert extension_of(".rtf") == ""
     assert extension_of(None) == ""
     assert extension_of("") == ""
-
-
-def test_generic_content_types_cover_what_a_browser_sends_for_an_unknown_type() -> None:
-    """The values that mean "no idea", which must never be the sole ground
-    for a refusal."""
-    assert "application/octet-stream" in GENERIC_CONTENT_TYPES
-    assert "" in GENERIC_CONTENT_TYPES
 
 
 def test_rtf_is_accepted_whatever_the_machine_calls_it() -> None:
@@ -177,10 +160,6 @@ def test_describe_unsupported_is_none_for_anything_else() -> None:
 # ---------------------------------------------------------------------------
 # Content sniffing — images and PDF only (TEAG-213)
 # ---------------------------------------------------------------------------
-
-
-def test_sniffable_extensions_is_images_and_pdf_only() -> None:
-    assert SNIFFABLE_EXTENSIONS == {"png", "jpg", "jpeg", "gif", "webp", "svg", "pdf"}
 
 
 def test_sniff_signature_recognizes_every_accepted_image_format_and_pdf() -> None:

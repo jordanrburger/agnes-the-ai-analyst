@@ -28,9 +28,17 @@ from typing import Any
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import (
+    audit_viewer_id,
+    guard_protected_account,
+    require_audit_log_access,
+    require_transcript_access,
+)
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import log_safe
 
 from src.repositories import (
@@ -42,6 +50,54 @@ from src.repositories import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+
+class PageInfo(BaseModel):
+    limit: int
+    offset: int
+    total: int
+
+
+class UserSessionRow(BaseModel):
+    session_file: str
+    session_id: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+    active_seconds: float | None = None
+    wall_seconds: float | None = None
+    tool_calls: int | None = 0
+    tool_errors: int | None = 0
+    mcp_calls: int | None = None
+    subagent_dispatches: int | None = None
+    primary_model: str | None = None
+    processed: bool
+
+
+class UserSessionsResponse(BaseModel):
+    rows: list[UserSessionRow]
+    pagination: PageInfo
+
+
+class UserActivityRow(BaseModel):
+    id: str
+    timestamp: str | None = None
+    user_id: str | None = None
+    action: str
+    resource: str | None = None
+    params: Any = None
+    result: str | None = None
+    duration_ms: int | None = None
+    params_before: Any = None
+    client_ip: str | None = None
+    client_kind: str | None = None
+    correlation_id: str | None = None
+    source: str | None = None
+
+
+class UserActivityResponse(BaseModel):
+    rows: list[UserActivityRow]
+    pagination: PageInfo
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -105,12 +161,12 @@ def _user_session_dirs(user_id: str, username: str) -> list[Path]:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/users/{user_id}/sessions")
+@router.get("/users/{user_id}/sessions", response_model=UserSessionsResponse, response_model_exclude_unset=True)
 def list_user_sessions(
     user_id: str,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
-    user: dict = Depends(require_admin),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    user: dict = Depends(require_transcript_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Return a paginated session list for *user_id*.
@@ -214,10 +270,23 @@ def list_user_sessions(
 # ---------------------------------------------------------------------------
 
 
+def _withheld_names(names: list[str]) -> set[str]:
+    from src.source_access.session_audience import repository_touched_ids
+
+    by_chat = {
+        name[len("chat-") : -len(".jsonl")]: name
+        for name in names
+        if name.startswith("chat-") and name.endswith(".jsonl") and len(name) > len("chat-.jsonl")
+    }
+    touched = repository_touched_ids(list(by_chat))
+    return {name for chat_id, name in by_chat.items() if chat_id in touched}
+
+
 @router.get("/users/{user_id}/sessions/download-all")
 def download_all_sessions(
     user_id: str,
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Stream a ZIP of every *.jsonl under the user's session directories
@@ -245,13 +314,14 @@ def download_all_sessions(
     # ZIP in memory first so we can measure the totals, then yield it.
     # If the corpus grows into GB territory, revisit with SpooledTemporaryFile.
     seen_names: set[str] = set()
+    withheld = _withheld_names([p.name for d in user_dirs for p in d.glob("*.jsonl")])
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for user_dir in user_dirs:
             user_dir_resolved = user_dir.resolve()
             for p in sorted(user_dir.glob("*.jsonl")):
                 # Same filename in both layouts = same session; first dir wins.
-                if p.name in seen_names:
+                if p.name in seen_names or p.name in withheld:
                     continue
                 # Guard against symlinks pointing outside the user's session directory.
                 try:
@@ -296,7 +366,7 @@ def download_all_sessions(
 def download_session(
     user_id: str,
     session_file: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Stream the raw JSONL for a single session.
@@ -321,6 +391,15 @@ def download_session(
             detail="session_file must match ^[A-Za-z0-9._-]+\\.jsonl$",
         )
 
+    if _withheld_names([safe_name]):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "transcript_withheld",
+                "message": "This conversation read its owner's Personal Knowledge Repository, so its messages are "
+                "not shown to admins.",
+            },
+        )
     target = _resolve_user(user_id, conn)
     username = _username_from_user(target)
     # Both ingestion layouts (collector username dir + upload-API user_id
@@ -377,12 +456,12 @@ def download_session(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/users/{user_id}/activity")
+@router.get("/users/{user_id}/activity", response_model=UserActivityResponse)
 def list_user_activity(
     user_id: str,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
-    user: dict = Depends(require_admin),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    user: dict = Depends(require_audit_log_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """List audit_log rows for a specific user.
@@ -394,7 +473,7 @@ def list_user_activity(
     _resolve_user(user_id, conn)
 
     audit = audit_repo()
-    rows, _ = audit.query(user_id=user_id, limit=limit + offset)
+    rows, _ = audit.query(user_id=user_id, viewer_id=audit_viewer_id(user), limit=limit + offset)
     # Apply offset via slicing — cursor-based pagination is per-page only
     rows = rows[offset : offset + limit]
 
@@ -411,7 +490,7 @@ def list_user_activity(
             except (ValueError, TypeError):
                 pass
 
-    total = audit_repo().count_for_user(user_id)
+    total = audit_repo().count_for_user(user_id, viewer_id=audit_viewer_id(user))
 
     try:
         audit_repo().log(
@@ -462,6 +541,7 @@ def revoke_user_sessions(
     that did not happen.
     """
     target = _resolve_user(user_id, conn)
+    guard_protected_account(user_id, user, conn)
 
     from src.repositories import use_pg
 

@@ -399,6 +399,39 @@ def _sync_incomplete_marker(json_path: Path, issue_data: dict[str, Any]) -> None
         marker_path.unlink(missing_ok=True)
 
 
+def _parse_jira_timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed
+
+
+FULL_SNAPSHOT_MARKER = "_full_snapshot_updated"
+
+
+def _stored_issue_is_newer(file_path: Path, incoming_raw_updated: Any) -> bool:
+    incoming_updated = _parse_jira_timestamp(incoming_raw_updated)
+    if incoming_updated is None:
+        return False
+    try:
+        with open(file_path) as f:
+            stored = json.load(f)
+        if FULL_SNAPSHOT_MARKER in stored:
+            stored_updated = _parse_jira_timestamp(stored[FULL_SNAPSHOT_MARKER])
+        else:
+            stored_updated = _parse_jira_timestamp((stored.get("fields") or {}).get("updated"))
+    except (OSError, ValueError, AttributeError):
+        return False
+    if stored_updated is None:
+        return False
+    return stored_updated > incoming_updated
+
+
 def _dedupe_comments_by_id(comments: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """De-duplicate ``comments`` by ``id``, first occurrence wins, order preserved.
 
@@ -1066,7 +1099,7 @@ class JiraService:
             raise JiraFetchError(f"Organization fetch for {org_id} failed: server error ({response.status_code})")
         raise JiraFetchError(f"Organization fetch for {org_id} failed: unexpected status {response.status_code}")
 
-    def save_issue(self, issue_data: dict[str, Any]) -> Path | None:
+    def save_issue(self, issue_data: dict[str, Any], full_snapshot: bool = True) -> Path | None:
         """
         Save issue data to JSON file.
 
@@ -1099,6 +1132,11 @@ class JiraService:
 
         # Add metadata
         issue_data["_synced_at"] = datetime.now(UTC).isoformat()
+        incoming_updated = (issue_data.get("fields") or {}).get("updated")
+        if full_snapshot and _parse_jira_timestamp(incoming_updated) is not None:
+            issue_data[FULL_SNAPSHOT_MARKER] = incoming_updated
+        else:
+            issue_data.pop(FULL_SNAPSHOT_MARKER, None)
 
         # Overlay-skip guard: if fetch_remote_links raises (auth/server failure),
         # leave the _remote_links key ABSENT. transform_remote_links treats absent key
@@ -1141,6 +1179,9 @@ class JiraService:
             # Lock protects the JSON write + Parquet transform from concurrent
             # SLA poll writes. Attachment download stays outside the lock.
             with issue_json_lock(issues_dir, issue_key):
+                if _stored_issue_is_newer(file_path, incoming_updated):
+                    logger.info(f"Skipping stale webhook write for {issue_key}: stored copy is newer")
+                    return file_path
                 # Atomic write: temp file + replace
                 fd, tmp_path = tempfile.mkstemp(dir=str(file_path.parent), suffix=".tmp")
                 os.fchmod(fd, 0o660)  # Restore group rw for ACL
@@ -1480,6 +1521,7 @@ class JiraService:
         # tying up a request thread for up to 15 minutes (Devin Review on
         # #1283).
         issue_data = self.fetch_issue(issue_key, comment_max_retries=0)
+        fetched_in_full = bool(issue_data)
         if not issue_data:
             # If fetch fails, try to use embedded issue data from webhook
             if issue and issue.get("fields"):
@@ -1512,7 +1554,7 @@ class JiraService:
                 return False
 
         # Save the issue
-        return self.save_issue(issue_data) is not None
+        return self.save_issue(issue_data, full_snapshot=fetched_in_full) is not None
 
     def _handle_deletion(self, issue_key: str) -> bool:
         """

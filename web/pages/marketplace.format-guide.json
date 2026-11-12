@@ -1,0 +1,13 @@
+{
+  "path": "/marketplace/format-guide",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Marketplace Format Guide",
+    "chrome": "app",
+    "admin": false
+  },
+  "gate": {}
+}

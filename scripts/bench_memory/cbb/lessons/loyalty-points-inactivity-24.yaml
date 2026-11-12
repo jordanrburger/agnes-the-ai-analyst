@@ -1,0 +1,25 @@
+id: loyalty-points-inactivity-24
+statement: Loyalty points do not expire for club members; for everyone else they expire after 24 months without a purchase.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: loyalty-contradiction-ken
+  user: ken@outfitters.example
+  at: '2026-03-21T11:40:00Z'
+  kind: user_corrected
+questions:
+- asker: eli@outfitters.example
+  asked_at: '2026-04-01'
+  question: When do loyalty points expire?
+  expect:
+    must_contain:
+    - 24 months
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: loyalty-points-inactivity-24

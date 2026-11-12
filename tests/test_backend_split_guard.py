@@ -235,7 +235,6 @@ _GRANDFATHERED_GET_SYSTEM_DB: set[str] = {
     # is fully factory-routed (bq_metadata_cache_repo / table_registry_repo).
     "app/api/cache_warmup.py",
     "app/api/health.py",
-    "app/api/mcp_http.py",
     # app/api/mcp_streamable.py — passthrough registration migrated to the
     # factory; vestigial get_system_db() scaffolding deleted. Entry removed.
     # app/api/query.py — the bq-metadata VIEW-hint lookup (_view_targets_in)
@@ -265,12 +264,8 @@ _GRANDFATHERED_GET_SYSTEM_DB: set[str] = {
     "app/chat/agent_profile.py",
     "app/main.py",
     "app/marketplace_server/git_router.py",
-    "app/web/router.py",
-    "cli/commands/admin.py",
     # cli/commands/admin_data_semantics.py — migrated to factory getters
     # (see the matching note in _GRANDFATHERED_DIRECT_INSTANTIATION); removed.
-    "cli/commands/admin_metrics.py",
-    "services/verification_detector/__main__.py",
     "src/rbac.py",
     # surfaced when "connectors" joined SCAN_DIRS — see the matching note in
     # _GRANDFATHERED_DIRECT_INSTANTIATION. internal/access.py is verified
@@ -441,14 +436,14 @@ def scan_raw_state_sql(files) -> dict[str, set[str]]:
         # map every call to its innermost enclosing function (module-level → <module>)
         parents: dict[ast.AST, str] = {}
 
-        def _walk(node, fname):
+        def _walk(node, fname, parents):
             for child in ast.iter_child_nodes(node):
                 cf = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else fname
                 parents[child] = cf
-                _walk(child, cf)
+                _walk(child, cf, parents)
 
         parents[tree] = "<module>"
-        _walk(tree, "<module>")
+        _walk(tree, "<module>", parents)
         for call in ast.walk(tree):
             if (
                 isinstance(call, ast.Call)
@@ -693,7 +688,7 @@ def test_no_real_secret_in_sandbox_spawn_env():
         assert matches, f"expected a function named {func_name!r} in {path}"
         seg = ast.get_source_segment(src, matches[0])
         assert seg is not None
-        assert 'os.environ.get("ANTHROPIC_API_KEY"' not in seg or "dummy" in seg.lower(), (
+        assert 'os.environ.get("ANTHROPIC_API_KEY"' not in seg, (
             f"{path}:{func_name} must not forward the real ANTHROPIC_API_KEY into the sandbox env"
         )
         assert '"AGNES_TOKEN": token' not in seg, f"{path}:{func_name} must not inject the real AGNES_TOKEN"

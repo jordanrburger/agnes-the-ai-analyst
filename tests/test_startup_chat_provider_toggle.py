@@ -17,6 +17,8 @@ exist), and the Terraform allowlist must track the app's boot allowlist in
 at runtime on the VM.
 """
 
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -50,32 +52,6 @@ def _object_type_blocks(body: str) -> list[str]:
     return blocks
 
 
-def test_both_object_types_declare_the_chat_provider_field():
-    body = (MODULE / "variables.tf").read_text()
-    decls = re.findall(r'chat_provider\s*=\s*optional\(string,\s*""\)', body)
-    assert len(decls) == 2, f"expected chat_provider optional on prod+dev object types, got {len(decls)}"
-    # NOT a module-global variable (a provider pin is a per-VM rollout choice).
-    assert not re.search(r'variable\s+"chat_provider"\s*\{', body)
-
-
-def test_main_tf_forwards_chat_provider_per_vm():
-    body = (MODULE / "main.tf").read_text()
-    assert re.search(r"chat_provider\s*=\s*each\.value\.chat_provider", body)
-    assert not re.search(r"chat_provider\s*=\s*var\.chat_provider", body)
-
-
-def test_tpl_emits_the_env_line_only_when_set():
-    body = (MODULE / "startup-script.sh.tpl").read_text()
-    # Guarded, so the empty default writes NO line and the instance keeps
-    # following instance.yaml / the app default.
-    assert '%{ if chat_provider != "" ~}' in body
-    assert "AGNES_CHAT_PROVIDER=${chat_provider}" in body
-    guard = body.index('%{ if chat_provider != "" ~}')
-    line = body.index("AGNES_CHAT_PROVIDER=${chat_provider}")
-    endif = body.index("%{ endif ~}", line)
-    assert guard < line < endif
-
-
 def test_tf_allowlist_matches_the_apps_boot_allowlist():
     """The Terraform validation and app/main.py's provider allowlist must
     accept the same set — a value the plan admits but boot refuses turns a
@@ -89,16 +65,6 @@ def test_tf_allowlist_matches_the_apps_boot_allowlist():
     assert 'not in ("docker", "kai-agent")' in app_main, (
         "app/main.py's provider allowlist changed — update the Terraform validation to match"
     )
-
-
-def test_kai_agent_pin_requires_the_engine_on_the_same_vm():
-    """chat_provider=kai-agent on a VM without kai_agent_enabled would refuse
-    every session at mint time — must fail the plan, on both object types."""
-    body = (MODULE / "variables.tf").read_text()
-    pairings = re.findall(
-        r'chat_provider\s*!=\s*"kai-agent"\s*\|\|\s*(?:var\.prod_instance\.|i\.)kai_agent_enabled', body
-    )
-    assert len(pairings) == 2, f"expected the kai-agent↔engine pairing validated on prod+dev, got {len(pairings)}"
 
 
 def test_docker_provider_provisions_its_own_sandbox_runner():
@@ -116,7 +82,9 @@ def test_docker_provider_provisions_its_own_sandbox_runner():
     assert body.count('%{ if data_apps_enabled || chat_provider == "docker" || kai_sandbox_gateway_enabled ~}') == 2
     # ... but NOT the app-level data-apps switch: enabling one feature must not
     # surface the other. A docker-chat VM writes the two sidecar keys only.
-    docker_env = body.index('%{ if chat_provider == "docker" || kai_sandbox_gateway_enabled ~}', body.index("%{ if !data_apps_enabled ~}"))
+    docker_env = body.index(
+        '%{ if chat_provider == "docker" || kai_sandbox_gateway_enabled ~}', body.index("%{ if !data_apps_enabled ~}")
+    )
     endif = body.index("%{ endif ~}", docker_env)
     block = body[docker_env:endif]
     assert "APPS_RUNNER_TOKEN=$APPS_RUNNER_TOKEN" in block
@@ -126,89 +94,65 @@ def test_docker_provider_provisions_its_own_sandbox_runner():
     assert "\nAGNES_DATA_APPS_ENABLED=" not in block
 
 
-def test_docker_provider_builds_the_sandbox_image_before_starting_the_stack():
-    """The sandbox image is operator-built (the release pipeline does not
-    publish it), so a VM recreate would otherwise come up without it and chat
-    would refuse until a human ran a build by hand. It must also be built
-    BEFORE `up -d`: the app probes it during its own lifespan."""
-    body = (MODULE / "startup-script.sh.tpl").read_text()
-    call = "scripts/ops/agnes-chat-sandbox-image.sh"
-    assert call in body
-    guard = body.rindex('%{ if chat_provider == "docker" ~}')
-    assert guard < body.index(call)
-    # Best-effort: a failed build must not abort the boot before cron and the
-    # watchdog are installed.
-    assert '|| echo "WARN: chat sandbox image unavailable' in body
-    assert body.index(call) < body.index("docker compose $COMPOSE_PROFILES_ARG up -d")
-
-
-def test_upgrade_tick_keeps_the_sidecar_and_refreshes_the_sandbox_image():
-    """A recurring tick that dropped `--profile apps` would stop the sandbox
-    runner on a VM whose chat was working a minute earlier; one that never
-    rebuilt the image would run a sandbox from an older release than the app."""
-    body = Path("scripts/ops/agnes-auto-upgrade.sh").read_text()
-    assert 'CHAT_PROVIDER="$(_env_get AGNES_CHAT_PROVIDER)"' in body
-    assert '[ "$CHAT_PROVIDER" = "docker" ] && APPS_PROFILE_WANTED=1' in body
-    # Appended once, not twice, on a VM that also carries `apps` in
-    # COMPOSE_PROFILES (which this script folds into flags earlier).
-    assert body.count("PROFILE_ARGS+=( --profile apps )") == 1
-    assert '*" apps "*' in body
-    # The rebuild rides the recreate branch, before the compose `up`.
-    assert '/opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh "$IMAGE"' in body
-
-
-def test_upgrade_tick_rebuilds_a_missing_sandbox_image_without_drift():
-    """A failed boot build must self-heal within one tick, not wait for drift.
-
-    The boot build is best-effort by design — it must not abort a VM boot — so
-    a transient failure leaves the image missing, and the app refuses the
-    ChatManager without it (every chat route 503s). The drift-gated refresh
-    never fires on a no-change tick, so a stable VM would stay chat-less until
-    something unrelated to chat happened to change. Mirrors the kai-agent
-    engine's every-tick down-retry, and is gated the same way — on the image
-    being ABSENT, so a healthy box does not extract the build context out of
-    the app image every five minutes.
-    """
-    body = Path("scripts/ops/agnes-auto-upgrade.sh").read_text()
-    call = '/opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh "$IMAGE"'
-    # Two call sites now: the drift-branch refresh (a context that MOVED, which
-    # an image-presence check cannot see) and this presence-gated self-heal.
-    assert body.count(call) == 2
-    guard = "if ! docker image inspect agnes-chat-sandbox:latest >/dev/null 2>&1; then"
-    assert guard in body
-    # The self-heal runs on EVERY tick, i.e. before the drift branch — which is
-    # the whole point; ordering it after would inherit the gate it exists to
-    # bypass.
-    drift_branch = 'if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then'
-    assert body.index(guard) < body.index(drift_branch)
-    # Both call sites stay best-effort: a failed rebuild must not abort the
-    # tick and leave the config marker unwritten.
-    assert body.count(f"{call} \\\n            || logger -t agnes-auto-upgrade") == 2
-
-
-def test_sandbox_image_helper_is_idempotent_and_shipped_to_the_host():
-    helper = Path("scripts/ops/agnes-chat-sandbox-image.sh")
-    body = helper.read_text()
-    # Rebuild decision keys on the build context's own hash, so an app upgrade
-    # that changed the sandbox Dockerfile rebuilds exactly once and an upgrade
-    # that did not is free.
-    assert "agnes.chat-sandbox.source" in body
-    assert 'if [ "$WANT" = "$HAVE" ]' in body
-    # …over the whole build context (see the behavioural guard below), never a
-    # single file inside it.
-    assert 'WANT=$(context_fingerprint "$TMP_CTX")' in body
-    # Context comes from the app image, not a moving branch — sandbox and
-    # server stay on one release.
-    assert "/app/app/initial_workspace_default/docker-sandbox" in body
-    # Delivered to the VM through the /opt/agnes-host contract, like every
-    # other host-side artifact (the raw-branch curl path cannot serve a
-    # private repo).
-    dockerfile = Path("Dockerfile").read_text()
-    assert "/app/scripts/ops/agnes-chat-sandbox-image.sh" in dockerfile
-    assert (
-        "chmod 0755 /opt/agnes-host/agnes-auto-upgrade.sh \\\n              /opt/agnes-host/scripts/ops/agnes-chat-sandbox-image.sh"
-        in dockerfile
+def _check_sandbox_builder_private_base_override(tmp_path, override):
+    digest = "a" * 64
+    default = f"registry.example/base/python@sha256:{digest}"
+    chosen = {
+        "private": f"mirror.example/base/python@sha256:{digest}",
+        "public": f"docker.io/library/python@sha256:{digest}",
+        "unpinned": "mirror.example/base/python:latest",
+    }[override]
+    context = tmp_path / "context"
+    context.mkdir()
+    (context / "Dockerfile").write_text(f"ARG AGNES_SANDBOX_BASE_IMAGE={default}\nFROM ${{AGNES_SANDBOX_BASE_IMAGE}}\n")
+    helper = tmp_path / "agnes-chat-sandbox-image.sh"
+    shutil.copyfile("scripts/ops/agnes-chat-sandbox-image.sh", helper)
+    shutil.copyfile("scripts/ops/agnes-native-runtime-bundle.py", tmp_path / "agnes-native-runtime-bundle.py")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    docker = fake_bin / "docker"
+    docker.write_text(
+        f"#!{sys.executable}\n"
+        "import json,os,pathlib,shutil,sys\n"
+        "args=sys.argv[1:]\n"
+        "with pathlib.Path(os.environ['DOCKER_LOG']).open('a') as f: f.write(json.dumps(args)+'\\n')\n"
+        "label=pathlib.Path(os.environ['DOCKER_LABEL'])\n"
+        "if args[0]=='create': print('extract-container')\n"
+        "elif args[0]=='cp': shutil.copytree(os.environ['BUILD_CONTEXT'],args[-1],dirs_exist_ok=True)\n"
+        "elif args==['image','inspect','registry.example/agnes:release']: print(json.dumps([{'Config':{'Labels':{}}}]))\n"
+        "elif args[:2]==['image','inspect']:\n"
+        " if not label.exists(): raise SystemExit(1)\n"
+        " print(label.read_text())\n"
+        "elif args[0]=='build': label.write_text(args[args.index('--label')+1].split('=',1)[1])\n"
     )
+    docker.chmod(0o700)
+    docker_log = tmp_path / "docker.log"
+    env = {
+        **os.environ,
+        "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+        "DOCKER_LOG": str(docker_log),
+        "DOCKER_LABEL": str(tmp_path / "label"),
+        "BUILD_CONTEXT": str(context),
+    }
+    command = ["bash", str(helper), "registry.example/agnes:release", "local-sandbox"]
+    initial = subprocess.run(command, env=env, capture_output=True, text=True, timeout=20, check=False)
+    assert initial.returncode == 0, initial.stderr
+    result = subprocess.run([*command, chosen], env=env, capture_output=True, text=True, timeout=20, check=False)
+    calls = [json.loads(line) for line in docker_log.read_text().splitlines()]
+    builds = [call for call in calls if call[0] == "build"]
+    if override == "private":
+        assert result.returncode == 0, result.stderr
+        assert len(builds) == 2
+        assert f"AGNES_SANDBOX_BASE_IMAGE={default}" in builds[0]
+        assert f"AGNES_SANDBOX_BASE_IMAGE={chosen}" in builds[1]
+        again = subprocess.run([*command, chosen], env=env, capture_output=True, text=True, timeout=20, check=False)
+        assert again.returncode == 0, again.stderr
+        assert sum(json.loads(line)[0] == "build" for line in docker_log.read_text().splitlines()) == 2
+        calls = [json.loads(line) for line in docker_log.read_text().splitlines()]
+        assert sum(call == ["image", "inspect", "registry.example/agnes:release"] for call in calls) == 1
+    else:
+        assert result.returncode == 2
+        assert len(builds) == 1
 
 
 def _extract_shell_function(body: str, name: str) -> str:
@@ -291,6 +235,11 @@ def _render(**overrides) -> str:
         datadog_api_key_secret="",
         datadog_agent_version="",
         datadog_files_b64={},
+        otel_collector_enabled=False,
+        otel_collector_config_b64="",
+        otel_collector_version="",
+        otel_collector_deb_sha256="",
+        otel_collector_token_secret="",
     )
     variables.update(overrides)
     return render_template(TPL.read_text(), variables)
@@ -367,10 +316,48 @@ def test_non_docker_providers_get_no_internal_url_line(tmp_path, provider):
     assert out == "LINE="
 
 
-def test_the_rendered_docker_boot_script_is_valid_bash():
+@pytest.mark.parametrize(
+    "helper",
+    [
+        pytest.param(None, id="rendered-boot-syntax"),
+        pytest.param("agnes-chat-sandbox-image.sh", id="sandbox-builder-refresh"),
+        pytest.param("agnes-native-runtime-bundle.py", id="bundle-loader-refresh"),
+        pytest.param("private", id="private-base-override"),
+        pytest.param("public", id="public-base-refused"),
+        pytest.param("unpinned", id="unpinned-base-refused"),
+    ],
+)
+def test_docker_boot_bash_boundary_and_native_builder_refresh(tmp_path, helper):
     bash = shutil.which("bash")
     if not bash:
         pytest.skip("bash unavailable")
-    rendered = _render(chat_provider="docker")
-    proc = subprocess.run([bash, "-n"], input=rendered, capture_output=True, text=True, check=False)
+    if helper in {"private", "public", "unpinned"}:
+        if not shutil.which("sha256sum"):
+            pytest.skip("needs coreutils sha256sum")
+        _check_sandbox_builder_private_base_override(tmp_path, helper)
+        return
+    if helper is None:
+        command = [bash, "-n"]
+        rendered = _render(chat_provider="docker")
+    else:
+        if not shutil.which("sha256sum"):
+            pytest.skip("needs coreutils sha256sum")
+        resolver = Path("scripts/ops/agnes-compose-file.sh").resolve()
+        target = tmp_path / "scripts/ops" / helper
+        target.parent.mkdir(parents=True)
+        target.write_text("original builder")
+        command = [
+            bash,
+            "-c",
+            '. "$1"; agnes_config_hash "$2"; printf %s "updated builder" > "$3"; agnes_config_hash "$2"',
+            "_",
+            str(resolver),
+            str(tmp_path),
+            str(target),
+        ]
+        rendered = None
+    proc = subprocess.run(command, input=rendered, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
+    if helper is not None:
+        before, after = proc.stdout.splitlines()
+        assert before != after

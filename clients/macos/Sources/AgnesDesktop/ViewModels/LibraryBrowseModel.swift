@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// The Library screen's state. Everything the toolbar exposes is a query
@@ -90,6 +91,17 @@ public final class LibraryBrowseModel: ObservableObject {
   /// page happens to contain.
   private static let capabilitiesKinds: Set<String> = ["skill", "plugin", "agent_template"]
 
+  private struct LoadKey: Equatable {
+    let epoch: Int
+    let executable: URL
+    let query: LibraryQuery
+  }
+
+  private let loads = OwnedLoad<LoadKey>()
+  private var searchDebounce: Task<Void, Never>?
+
+  public var lastLoadedAt: Date? { loads.lastCompletedAt }
+
   public init(cli: any AgnesCLIProviding = AgnesCLIClient()) {
     self.cli = cli
   }
@@ -161,6 +173,49 @@ public final class LibraryBrowseModel: ObservableObject {
   /// latest query always wins and a superseded one is silently discarded
   /// rather than raced against it.
   public func refresh(executable: URL) async {
+    await loads.run(loadKey(executable), mode: .replace) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
+    }
+  }
+
+  public func ensureLoaded(executable: URL) async {
+    await loads.run(
+      loadKey(executable), mode: .ensure(maxAge: RefreshCoordinator.visibleRefreshInterval)
+    ) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
+    }
+  }
+
+  public func refreshSharingInFlight(executable: URL) async {
+    await loads.run(loadKey(executable), mode: .share) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
+    }
+  }
+
+  public func searchTermChanged(executable: URL) {
+    searchDebounce?.cancel()
+    loads.cancel()
+    latestRefreshSequence += 1
+    isLoading = false
+    releaseLoadMore()
+    if let current = model { model = current.withNextCursor(nil) }
+    searchDebounce = Task { [weak self] in
+      do {
+        try await Task.sleep(nanoseconds: UInt64(Self.searchDebounceSeconds * 1_000_000_000))
+      } catch {
+        return
+      }
+      await self?.refresh(executable: executable)
+    }
+  }
+
+  private func loadKey(_ executable: URL) -> LoadKey {
+    LoadKey(epoch: workspaceEpoch, executable: executable, query: query())
+  }
+
+  private func performRefresh(
+    executable: URL, isCurrent: @escaping @MainActor () -> Bool
+  ) async -> Bool {
     latestRefreshSequence += 1
     let sequence = latestRefreshSequence
     releaseLoadMore()
@@ -170,7 +225,7 @@ public final class LibraryBrowseModel: ObservableObject {
     defer { if sequence == latestRefreshSequence { isLoading = false } }
     do {
       let result = try await cli.libraryList(executable: executable, query: query())
-      guard sequence == latestRefreshSequence else { return }
+      guard sequence == latestRefreshSequence, isCurrent() else { return false }
       model = result
       errorMessage = nil
       needsCLIUpdate = false
@@ -179,9 +234,13 @@ public final class LibraryBrowseModel: ObservableObject {
       {
         lastUnfilteredSections[requestedTab] = sections
       }
+      return true
+    } catch is CancellationError {
+      return false
     } catch {
-      guard sequence == latestRefreshSequence else { return }
+      guard sequence == latestRefreshSequence, isCurrent() else { return false }
       apply(error)
+      return false
     }
   }
 
@@ -211,6 +270,8 @@ public final class LibraryBrowseModel: ObservableObject {
       guard sequence == latestRefreshSequence, let current = model else { return }
       model = current.replacingTabs(Self.merge(page: page.tabs, into: current.tabs))
         .withNextCursor(page.nextCursor)
+    } catch is CancellationError {
+      return
     } catch {
       guard sequence == latestRefreshSequence else { return }
       apply(error)
@@ -305,6 +366,8 @@ public final class LibraryBrowseModel: ObservableObject {
       let fetched = try await cli.libraryShow(executable: executable, kind: row.kind, id: row.id)
       guard isCurrent() else { return }
       detail = fetched
+    } catch is CancellationError {
+      return
     } catch {
       guard isCurrent() else { return }
       if (error as? AgnesCLIError)?.isCommandUnavailable == true {
@@ -347,6 +410,7 @@ public final class LibraryBrowseModel: ObservableObject {
       let row = try await cli.libraryUpload(executable: executable, file: file)
       guard epoch == workspaceEpoch else { return }
       upsert(row)
+      loads.markStale()
       onMembershipChanged?()
     } catch {
       guard epoch == workspaceEpoch else { return }
@@ -395,8 +459,15 @@ public final class LibraryBrowseModel: ObservableObject {
     isLoadingMore = false
   }
 
+  public func cancelLoads() {
+    searchDebounce?.cancel()
+    loads.cancel()
+  }
+
   public func invalidate() {
+    cancelLoads()
     latestRefreshSequence += 1
+    isLoading = false
     releaseLoadMore()
     workspaceEpoch += 1
     latestDetailRequest += 1
@@ -422,6 +493,7 @@ public final class LibraryBrowseModel: ObservableObject {
       let updated = try await body()
       guard epoch == workspaceEpoch else { return }
       upsert(updated)
+      loads.markStale()
       if detail != nil, presentedRow?.key == row.key {
         await present(row, executable: executable)
       }

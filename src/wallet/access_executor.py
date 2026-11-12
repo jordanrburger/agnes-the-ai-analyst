@@ -101,7 +101,7 @@ def _usage_fields(
         "tool": tool.exposed_name,
         "caller_user_id": caller.user_id,
         "agent_id": caller.agent_id,
-        "funding_user_id": caller.funding_user_id,
+        "funding_user_id": caller.spender_user_id,
         "session_id": caller.session_id,
         "turn_id": caller.turn_id,
         "credential_kind": caller.credential_kind,
@@ -163,7 +163,7 @@ def _prepare(
     try:
         check_rate_limit(
             f"purchased:{access['id']}",
-            str(caller.funding_user_id),
+            str(caller.spender_user_id),
             _setting("access_rate_limit_per_minute"),
         )
     except RateLimited:

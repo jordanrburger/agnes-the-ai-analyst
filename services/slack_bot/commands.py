@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Optional
+from typing import Any
 
 from services.slack_bot.binding import (
     bind_prompt,
@@ -39,10 +39,14 @@ async def _send_or_explain_limit_ephemeral(send, response_url: str) -> bool:
     skips sender-limit ``error`` frames (``SENDER_LIMIT_FRAME_KINDS``) so the
     refusal is posted exactly once, from here.
     """
+    from app.chat.manager import SessionRuntimeUnavailable
     from services.slack_bot.events import _SENDER_LIMIT_MESSAGES
 
     try:
         await send
+    except SessionRuntimeUnavailable as exc:
+        await send_ephemeral(response_url, str(exc))
+        return False
     except RuntimeError as exc:
         msg = _SENDER_LIMIT_MESSAGES.get(str(exc))
         if msg is None:
@@ -65,7 +69,7 @@ def _schedule(coro) -> None:
     task.add_done_callback(_BG_TASKS.discard)
 
 
-async def _run_logged(coro, *, response_url: Optional[str] = None) -> None:
+async def _run_logged(coro, *, response_url: str | None = None) -> None:
     """Run a dispatch coroutine, swallowing + logging any unhandled
     exception. Because the endpoint acks before dispatch, an exception
     here never triggers a Slack retry — this is the only recovery path,
@@ -144,7 +148,7 @@ def _is_attached(mgr, chat_id: str) -> bool:
 async def _cmd_agnes(app, cmd: dict) -> None:
     from app.auth.access import can_access
     from app.chat.config import concurrency_cap
-    from app.chat.manager import ConcurrencyCapHit
+    from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable
     from app.chat.types import Surface
     from app.resource_types import ResourceType
     from src.repositories import users_repo
@@ -168,6 +172,14 @@ async def _cmd_agnes(app, cmd: dict) -> None:
             response_url,
             "You don't have access to Agnes chat yet — ask an admin to grant your group access on /admin/access.",
         )
+        return
+
+    from app.chat.manager import is_blank_message
+
+    if is_blank_message(text):
+        from services.slack_bot.events import _SENDER_LIMIT_MESSAGES
+
+        await send_ephemeral(response_url, _SENDER_LIMIT_MESSAGES["message_empty"])
         return
 
     im_channel = await open_im(slack_user_id)
@@ -203,6 +215,9 @@ async def _cmd_agnes(app, cmd: dict) -> None:
                 surface=Surface.SLACK_DM,
                 slack_channel_id=im_channel,
             )
+        except SessionRuntimeUnavailable as exc:
+            await send_ephemeral(response_url, str(exc))
+            return
         except _CapHit:
             await send_ephemeral(
                 response_url,
@@ -229,8 +244,11 @@ async def _cmd_agnes(app, cmd: dict) -> None:
             surface=Surface.SLACK_DM,
             slack_channel_id=im_channel,
         )
+    except SessionRuntimeUnavailable as exc:
+        await send_ephemeral(response_url, str(exc))
+        return
     except ConcurrencyCapHit:
-        cap = concurrency_cap(mgr._config)
+        cap = concurrency_cap(mgr.config)
         await send_ephemeral(
             response_url,
             f"You're at your session limit ({cap}); run `/agnes-new` to free one.",
@@ -385,7 +403,7 @@ async def _cmd_status(app, cmd: dict) -> None:
 
     if mgr is not None:
         active = mgr.active_count_for_user(user_email)
-        cap = concurrency_cap(mgr._config)
+        cap = concurrency_cap(mgr.config)
     else:
         # api-role replica: every live session of this user is hosted on
         # SOME gateway and holds a chat:{id} routing lease this process

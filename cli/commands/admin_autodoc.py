@@ -10,7 +10,14 @@ just wires the repositories + extractor to it.
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
 import typer
+
+if TYPE_CHECKING:
+    from src.source_access.modes import ModeResolver
 
 
 def _build_extractor():
@@ -22,11 +29,9 @@ def _build_extractor():
     ``ANTHROPIC_API_KEY`` / ``LLM_API_KEY`` from the environment. Raises
     ``ValueError`` with an actionable message when no LLM is configured.
 
-    Mirrors the resolution in ``services/corporate_memory/collector.py`` and
-    ``services/session_processors/verification.py``. Isolated as a module-level
-    seam so tests can substitute a fake extractor.
+    Isolated as a module-level seam so tests can substitute a fake extractor.
     """
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     ai_config = None
     try:
@@ -40,7 +45,23 @@ def _build_extractor():
     except Exception:
         ai_config = None
 
-    return create_extractor_from_env_or_config(ai_config)
+    return create_routed_extractor("knowledge", purpose="autodoc", ai_config=ai_config)
+
+
+def _skip_reason(row: dict, resolver: Callable[[], ModeResolver]) -> str | None:
+    from src.source_access.refusals import EnforcementUnresolvable, is_materialized_bigquery
+
+    if (row.get("access_policy_sql") or "").strip():
+        return "has an access policy; its sample rows may hold values some people cannot see"
+    if not is_materialized_bigquery(row):
+        return None
+    try:
+        passthrough = resolver().is_passthrough(row)
+    except EnforcementUnresolvable as exc:
+        return f"BigQuery read mode is unresolvable ({exc.cause})"
+    if passthrough:
+        return "BigQuery reads as each person (passthrough); its stored profile was read under the service account"
+    return None
 
 
 def autodoc_tables(
@@ -51,13 +72,16 @@ def autodoc_tables(
     """Generate descriptions for undescribed tables from their sample data.
 
     Only tables whose ``description`` is empty are touched, and only those that
-    have already been profiled (so sample rows exist). Re-run any time; an
-    existing description is never clobbered.
+    have already been profiled (so sample rows exist). Tables with an access
+    policy are skipped, so a description never shows values some people cannot see.
+    Re-run any time; an existing description is never clobbered.
     """
+    from cli.lib.local_state import require_local_state
     from connectors.llm.exceptions import LLMError
     from src.repositories import profile_repo, table_registry_repo
     from src.table_autodoc import generate_description
 
+    require_local_state()
     # Backend-aware repos (DuckDB or Postgres) — see CLAUDE.md dual-backend
     # discipline. set_description() and the profile reads must hit the active
     # backend, not a raw DuckDB connection.
@@ -87,27 +111,15 @@ def autodoc_tables(
     described = 0
     skipped = 0
     from src.source_access import modes
-    from src.source_access.refusals import EnforcementUnresolvable, is_materialized_bigquery
 
-    resolver: modes.ModeResolver | None = None
+    resolver = functools.cache(modes.ModeResolver)
     for r in targets:
         tid = r["id"]
-        if is_materialized_bigquery(r):
-            try:
-                resolver = resolver or modes.ModeResolver()
-                passthrough = resolver.is_passthrough(r)
-            except EnforcementUnresolvable as exc:
-                typer.echo(f"  skip {tid}: BigQuery read mode is unresolvable ({exc.cause})", err=True)
-                skipped += 1
-                continue
-            if passthrough:
-                typer.echo(
-                    f"  skip {tid}: BigQuery reads as each person (passthrough); "
-                    "its stored profile was read under the service account",
-                    err=True,
-                )
-                skipped += 1
-                continue
+        reason = _skip_reason(r, resolver)
+        if reason:
+            typer.echo(f"  skip {tid}: {reason}", err=True)
+            skipped += 1
+            continue
         profile = profiles.get(tid)
         if not profile or not (profile.get("sample_rows") or profile.get("columns")):
             typer.echo(

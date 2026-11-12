@@ -1,17 +1,40 @@
+import './randomUuidPolyfill'
 import { TooltipProvider } from '@keboola/design'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { createQueryClient } from './api/queryClient'
 import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createApiClient } from './api/client'
+import { watchIdentity } from './api/identityChange'
+import { watchSessionExpiry } from './api/sessionExpiry'
 import { readBootstrap } from './bootstrap'
+import { routeLinkClick } from './clientLinks'
+import { ToastHost } from './patterns/toast'
 import { createAppRouter } from './router'
 import './styles.css'
 
+const PRELOAD_RELOAD_KEY = 'agnes:preload-reload'
+
+window.addEventListener('vite:preloadError', (event) => {
+  try {
+    const last = Number(sessionStorage.getItem(PRELOAD_RELOAD_KEY) ?? 0)
+    if (Date.now() - last < 30_000) return
+    sessionStorage.setItem(PRELOAD_RELOAD_KEY, String(Date.now()))
+  } catch {
+    return
+  }
+  event.preventDefault()
+  window.location.reload()
+})
+
 const bootstrap = readBootstrap()
 const api = createApiClient(bootstrap.csrf_token)
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5_000 } } })
+if (bootstrap.user.id) watchSessionExpiry((href) => window.location.assign(href))
+const queryClient = createQueryClient()
+watchIdentity(queryClient)
 const router = createAppRouter(bootstrap, api)
+window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, router.history))
 
 const mount = document.getElementById('agnes-spa')
 if (!mount) throw new Error('#agnes-spa mount point missing')
@@ -20,6 +43,7 @@ createRoot(mount).render(
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <RouterProvider router={router} />
+        <ToastHost />
       </TooltipProvider>
     </QueryClientProvider>
   </StrictMode>,

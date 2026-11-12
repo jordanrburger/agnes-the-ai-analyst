@@ -17,24 +17,16 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def pg_env(tmp_path, monkeypatch, pg_engine):
+def pg_env(tmp_path, monkeypatch, pg_engine_at_head):
     """Alembic-upgraded Postgres, wired as the active backend for the repo
     factory + ``app.auth.access``'s group/grant primitives."""
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -42,14 +34,14 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
 
     from tests.db_pg._parity_sweep_util import _seed_pg_system_groups
 
-    _seed_pg_system_groups(pg_engine)
-    return pg_engine
+    _seed_pg_system_groups(pg_engine_at_head)
+    return pg_engine_at_head
 
 
-def _admin_group_id(pg_engine) -> str:
+def _admin_group_id(pg_engine_at_head) -> str:
     import sqlalchemy as sa
 
-    with pg_engine.connect() as conn:
+    with pg_engine_at_head.connect() as conn:
         return conn.execute(sa.text("SELECT id FROM user_groups WHERE name = 'Admin'")).scalar()
 
 

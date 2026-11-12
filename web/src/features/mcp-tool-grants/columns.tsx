@@ -38,13 +38,8 @@ function GroupName({ row }: { row: GroupGrantRow }) {
   )
 }
 
-export function matchesFilter(row: GroupGrantRow, term: string): boolean {
-  const needle = term.trim().toLowerCase()
-  if (!needle) return true
-  return (
-    row.group.name.toLowerCase().includes(needle) ||
-    (row.group.description ?? '').toLowerCase().includes(needle)
-  )
+export function searchText(row: GroupGrantRow): string[] {
+  return [row.group.name, row.group.description ?? '']
 }
 
 export interface MutatingGrantColumn {

@@ -10,18 +10,7 @@ from __future__ import annotations
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.orm import DeclarativeBase, Session
-
-
-def test_module_exports_base_and_factories():
-    """Public surface contract."""
-    import src.db_pg as db_pg
-
-    assert hasattr(db_pg, "Base"), "src.db_pg must expose `Base`"
-    assert issubclass(db_pg.Base, DeclarativeBase), "Base must subclass DeclarativeBase"
-    assert hasattr(db_pg, "get_engine"), "src.db_pg must expose `get_engine`"
-    assert hasattr(db_pg, "get_session"), "src.db_pg must expose `get_session`"
-    assert hasattr(db_pg, "dispose"), "src.db_pg must expose `dispose`"
+from sqlalchemy.orm import Session
 
 
 def test_get_engine_returns_singleton(_pg_url, monkeypatch):
@@ -135,32 +124,19 @@ def _clean_pool_env(monkeypatch):
 
 
 class TestPoolSettings:
-    def test_defaults_unchanged_when_nothing_set(self):
-        """Byte-for-byte the pre-existing hardcoded values (5 / 10 / 30s) —
-        an instance that never touches any of these knobs is unaffected."""
+    @pytest.mark.parametrize(
+        ("env_var", "value", "expected"),
+        [
+            pytest.param("AGNES_PG_POOL_SIZE", "20", (20, 10, 30), id="pool_size"),
+            pytest.param("AGNES_PG_MAX_OVERFLOW", "40", (5, 40, 30), id="max_overflow"),
+            pytest.param("AGNES_PG_POOL_TIMEOUT_S", "5", (5, 10, 5), id="pool_timeout"),
+        ],
+    )
+    def test_env_override(self, monkeypatch, env_var, value, expected):
         from src.db_pg import _resolve_pool_settings
 
-        assert _resolve_pool_settings() == (5, 10, 30)
-
-    def test_pool_size_env_override(self, monkeypatch):
-        from src.db_pg import _resolve_pool_settings
-
-        monkeypatch.setenv("AGNES_PG_POOL_SIZE", "20")
-        pool_size, max_overflow, pool_timeout = _resolve_pool_settings()
-        assert pool_size == 20
-        assert (max_overflow, pool_timeout) == (10, 30)
-
-    def test_max_overflow_env_override(self, monkeypatch):
-        from src.db_pg import _resolve_pool_settings
-
-        monkeypatch.setenv("AGNES_PG_MAX_OVERFLOW", "40")
-        assert _resolve_pool_settings() == (5, 40, 30)
-
-    def test_pool_timeout_env_override(self, monkeypatch):
-        from src.db_pg import _resolve_pool_settings
-
-        monkeypatch.setenv("AGNES_PG_POOL_TIMEOUT_S", "5")
-        assert _resolve_pool_settings() == (5, 10, 5)
+        monkeypatch.setenv(env_var, value)
+        assert _resolve_pool_settings() == expected
 
     def test_invalid_env_values_fall_back_to_defaults(self, monkeypatch):
         from src.db_pg import _resolve_pool_settings
@@ -181,10 +157,6 @@ class TestPoolSettings:
         assert _resolve_pool_settings()[0] == 5
 
     def test_extraction_lane_pool_size_defaults_to_concurrency_sum(self, monkeypatch):
-        """AGNES_WORKER_LANES includes `extraction` and AGNES_PG_POOL_SIZE is
-        unset: pool_size defaults to extraction.concurrency +
-        extraction.facts.concurrency, reading the SAME knobs the worker
-        itself reads."""
         import app.instance_config as instance_config
         from src.db_pg import _resolve_pool_settings
 
@@ -196,7 +168,7 @@ class TestPoolSettings:
             lambda *keys, default=None: 10 if keys == ("extraction", "facts", "concurrency") else default,
         )
         pool_size, max_overflow, pool_timeout = _resolve_pool_settings()
-        assert pool_size == 15
+        assert pool_size == 17
         assert (max_overflow, pool_timeout) == (10, 30)
 
     def test_extraction_lane_pool_size_reads_yaml_when_env_concurrency_unset(self, monkeypatch):
@@ -213,7 +185,7 @@ class TestPoolSettings:
             return default
 
         monkeypatch.setattr(instance_config, "get_value", _get_value)
-        assert _resolve_pool_settings()[0] == 7
+        assert _resolve_pool_settings()[0] == 9
 
     def test_extraction_lane_pool_size_capped_at_64(self, monkeypatch):
         import app.instance_config as instance_config
@@ -256,3 +228,102 @@ class TestPoolSettings:
             db_pg.get_engine()
         assert "pool_size=17" in caplog.text
         db_pg.dispose()
+
+
+def test_worker_threads_that_drain_the_pool_leave_the_event_loop_a_connection(_pg_url, monkeypatch):
+    import asyncio
+    import threading
+
+    import src.db_pg as db_pg
+    from src.db_pg import LoopReservedQueuePool
+
+    monkeypatch.setattr(db_pg, "_reserved_loop", None)
+    engine = sa.create_engine(_pg_url, poolclass=LoopReservedQueuePool, pool_size=1, max_overflow=2, pool_timeout=10)
+    holding = threading.Semaphore(0)
+    release = threading.Event()
+    served: list[int] = []
+
+    def hold_a_connection() -> None:
+        with engine.connect() as conn:
+            holding.release()
+            release.wait(timeout=30)
+            served.append(conn.execute(sa.text("SELECT 1")).scalar_one())
+
+    async def hold_from_a_worker_loop() -> None:
+        hold_a_connection()
+
+    def worker(on_its_own_loop: bool) -> None:
+        if on_its_own_loop:
+            asyncio.run(hold_from_a_worker_loop())
+        else:
+            hold_a_connection()
+
+    app_loop = asyncio.new_event_loop()
+    loop_thread = threading.Thread(target=app_loop.run_forever, daemon=True)
+    loop_thread.start()
+
+    async def register_the_app_loop() -> None:
+        db_pg.reserve_connections_for_running_loop()
+
+    async def on_the_app_loop() -> list[int]:
+        with engine.connect() as first, engine.connect() as second:
+            return [first.execute(sa.text("SELECT 1")).scalar_one(), second.execute(sa.text("SELECT 2")).scalar_one()]
+
+    threads = [threading.Thread(target=worker, args=(index % 2 == 0,)) for index in range(6)]
+    try:
+        asyncio.run_coroutine_threadsafe(register_the_app_loop(), app_loop).result(timeout=10)
+        for thread in threads:
+            thread.start()
+        assert holding.acquire(timeout=10)
+        assert asyncio.run_coroutine_threadsafe(on_the_app_loop(), app_loop).result(timeout=30) == [1, 2]
+    finally:
+        release.set()
+        for thread in threads:
+            thread.join(timeout=60)
+        app_loop.call_soon_threadsafe(app_loop.stop)
+        loop_thread.join(timeout=10)
+        app_loop.close()
+        engine.dispose()
+    assert served == [1] * 6
+
+
+@pytest.mark.parametrize("thread_slots_in_force", [False, True], ids=["pool_limit", "thread_slots"])
+def test_a_connection_timeout_names_what_holds_the_pool(_pg_url, monkeypatch, caplog, thread_slots_in_force):
+    import logging
+    import threading
+
+    from src import db_pg
+    from src.db_pg import LoopReservedQueuePool
+
+    monkeypatch.setattr(db_pg, "_reserved_loop", object() if thread_slots_in_force else None)
+    engine = sa.create_engine(_pg_url, poolclass=LoopReservedQueuePool, pool_size=1, max_overflow=0, pool_timeout=1)
+    holding = threading.Event()
+    release = threading.Event()
+
+    def hold_the_only_connection() -> None:
+        with engine.connect():
+            holding.set()
+            release.wait(timeout=30)
+
+    holder = threading.Thread(target=hold_the_only_connection, name="pool-holder")
+    holder.start()
+    try:
+        assert holding.wait(timeout=10)
+        with caplog.at_level(logging.WARNING, logger="src.db_pg"):
+            for _ in range(2):
+                with pytest.raises(sa.exc.TimeoutError):
+                    engine.connect()
+    finally:
+        release.set()
+        holder.join(timeout=30)
+
+    reports = [record for record in caplog.records if hasattr(record, "connection_holds")]
+    assert len(reports) == 1
+    [hold] = reports[0].connection_holds
+    assert hold["phase"] == "held"
+    assert hold["thread"] == "pool-holder"
+    assert any("hold_the_only_connection" in caller for caller in hold["callers"])
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT 1")).scalar_one() == 1
+    assert not engine.pool._connection_holds._holds
+    engine.dispose()

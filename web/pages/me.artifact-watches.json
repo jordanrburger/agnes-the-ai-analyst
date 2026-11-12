@@ -1,0 +1,14 @@
+{
+  "path": "/me/artifact-watches",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "My watches",
+    "chrome": "app",
+    "guard": "artifacts",
+    "admin": false
+  },
+  "gate": {}
+}

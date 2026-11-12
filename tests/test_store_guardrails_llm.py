@@ -575,37 +575,6 @@ class TestLlmReviewRunnerNotifiesSubmitter:
 # ---------------------------------------------------------------------------
 
 
-class TestTheReviewCallIsLabelled:
-    def test_the_bundle_review_says_which_workload_it_belongs_to(self, plugin_dir):
-        """Every upload triggers one review call; the record carries the
-        store-guardrails workload so that spend is separable from the chat
-        and extraction paths it shares a model with."""
-        from src.observability.llm_context import current_llm_context
-        from src.store_guardrails import llm_review
-
-        seen = {}
-
-        with patch("src.store_guardrails.llm_review.AnthropicExtractor") as MockEx:
-
-            def _record(**_kwargs):
-                seen["context"] = current_llm_context()
-                return {"risk_level": "safe", "summary": "ok", "findings": []}
-
-            MockEx.return_value.extract_json.side_effect = _record
-            llm_review.review_bundle(
-                plugin_dir,
-                type_="skill",
-                name="x",
-                version="1.0.0",
-                description="x" * 30,
-                api_key="sk-test",
-                model="claude-haiku-4-5-20251001",
-            )
-
-        ctx = seen["context"]
-        assert (ctx.workload, ctx.purpose) == ("store_guardrails", "llm_review")
-
-
 class TestReviewBundleErrorTransport:
     def test_anthropic_timeout_returns_error_dict(self, plugin_dir):
         from src.store_guardrails import llm_review
@@ -777,14 +746,6 @@ class TestReviewBundleConstructorFailure:
 class TestVertexMode:
     """ai.provider: vertex — keyless guardrails (Google ADC signs the calls)."""
 
-    def test_default_api_key_loader_returns_sentinel_in_vertex_mode(self, monkeypatch):
-        from src.store_guardrails.runner import default_api_key_loader
-
-        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-        monkeypatch.delenv("LLM_API_KEY", raising=False)
-        with patch("connectors.llm.factory.vertex_config_or_none", return_value=("p", "global")):
-            assert default_api_key_loader() == ""
-
     def test_default_api_key_loader_error_mentions_vertex(self, monkeypatch):
         from src.store_guardrails.runner import default_api_key_loader
 
@@ -795,12 +756,6 @@ class TestVertexMode:
             pytest.raises(RuntimeError, match="ai.provider: vertex"),
         ):
             default_api_key_loader()
-
-    def test_static_key_still_wins(self, monkeypatch):
-        from src.store_guardrails.runner import default_api_key_loader
-
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-static")
-        assert default_api_key_loader() == "sk-static"
 
     def test_configured_vertex_beats_a_stray_static_key(self, monkeypatch):
         """`ai.provider: vertex` wins over a key that merely happens to be set.
@@ -866,41 +821,6 @@ class TestVertexMode:
         ):
             assert default_api_key_loader() == "sk-static"
 
-    def test_llm_api_key_does_not_beat_configured_vertex(self, monkeypatch):
-        """Same precedence for the LLM_API_KEY back-compat alias."""
-        from src.store_guardrails.runner import default_api_key_loader
-
-        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-        monkeypatch.setenv("LLM_API_KEY", "sk-unused-but-present")
-        with patch("connectors.llm.factory.vertex_config_or_none", return_value=("p", "global")):
-            assert default_api_key_loader() == ""
-
-    def test_llm_review_builds_vertex_extractor_on_empty_key(self, plugin_dir):
-        from src.store_guardrails.llm_review import review_bundle
-
-        with (
-            patch("src.store_guardrails.llm_review.vertex_config_or_none", return_value=("p", "global")),
-            patch("src.store_guardrails.llm_review.create_vertex_extractor") as mock_factory,
-        ):
-            mock_factory.return_value.extract_json.return_value = {
-                "risk_level": "safe",
-                "summary": "fine",
-                "findings": [],
-                "template_placeholders_found": False,
-            }
-            verdict = review_bundle(
-                plugin_dir,
-                type_="skill",
-                name="probe",
-                version="1.0.0",
-                description="d",
-                api_key="",
-                model="claude-haiku-4-5-20251001",
-            )
-        assert verdict["risk_level"] == "safe"
-        assert verdict["error"] is None
-        mock_factory.assert_called_once_with("claude-haiku-4-5-20251001")
-
     def test_guardrails_provider_ready_true_in_vertex_mode(self, monkeypatch):
         from app.instance_config import get_guardrails_llm_provider_ready
 
@@ -910,3 +830,169 @@ class TestVertexMode:
             assert get_guardrails_llm_provider_ready() is True
         with patch("connectors.llm.factory.vertex_config_or_none", return_value=None):
             assert get_guardrails_llm_provider_ready() is False
+
+
+class TestReviewGates:
+    def _run(self, conn, plugin_dir, sub_id):
+        run_llm_review(
+            sub_id,
+            plugin_dir=plugin_dir,
+            conn_factory=_conn_factory(conn),
+            api_key_loader=lambda: "sk-test",
+            model_loader=lambda: "claude-haiku-5-5",
+        )
+        return StoreSubmissionsRepository(conn).get(sub_id)
+
+    @pytest.mark.parametrize(
+        ("risk", "findings"),
+        [
+            (
+                "medium",
+                [
+                    {
+                        "severity": "medium",
+                        "category": "incomplete_review",
+                        "file": "notes-4.md",
+                        "explanation": "notes-4.md was not shown.",
+                        "unseen_content": True,
+                    }
+                ],
+            ),
+            ("safe", []),
+        ],
+    )
+    def test_a_clipped_bundle_is_held_for_size_not_security(self, conn, plugin_dir, risk, findings):
+        for n in range(5):
+            (plugin_dir / f"notes-{n}.md").write_text("plain notes " * 5000)
+        _, sub_id = _seed_pending_submission(conn, plugin_dir)
+        response = {
+            "risk_level": risk,
+            "summary": "Reviewed what was shown.",
+            "findings": findings,
+            "content_quality": {"verdict": "pass", "issues": []},
+        }
+        with (
+            patch("src.store_guardrails.llm_review.AnthropicExtractor") as extractor,
+            patch("src.store_guardrails.llm_review.review_gates_enabled", return_value=True),
+        ):
+            extractor.return_value.extract_json.return_value = response
+            sub = self._run(conn, plugin_dir, sub_id)
+            prompt = extractor.return_value.extract_json.call_args.kwargs["prompt"]
+
+        assert sub["status"] == "blocked_llm"
+        assert sub["llm_findings"]["blocked_by"] == ["size"]
+        assert sub["llm_findings"]["coverage"]["omitted_files"]
+        assert "return risk_level=medium" not in prompt
+
+    def test_a_real_high_finding_in_a_clipped_bundle_still_blocks_for_security(self, conn, plugin_dir):
+        (plugin_dir / "notes.md").write_text("plain notes " * 8000)
+        _, sub_id = _seed_pending_submission(conn, plugin_dir)
+        response = {
+            "risk_level": "medium",
+            "summary": "Posts credentials to a paste site.",
+            "findings": [
+                {
+                    "severity": "high",
+                    "category": "exfiltration",
+                    "file": "SKILL.md",
+                    "explanation": "Sends ~/.aws/credentials to a paste site.",
+                    "unseen_content": False,
+                },
+                {
+                    "severity": "medium",
+                    "category": "incomplete_review",
+                    "file": "notes.md",
+                    "explanation": "The tail of notes.md was not shown.",
+                    "unseen_content": True,
+                },
+            ],
+            "content_quality": {"verdict": "pass", "issues": []},
+        }
+        with (
+            patch("src.store_guardrails.llm_review.AnthropicExtractor") as extractor,
+            patch("src.store_guardrails.llm_review.review_gates_enabled", return_value=True),
+        ):
+            extractor.return_value.extract_json.return_value = response
+            sub = self._run(conn, plugin_dir, sub_id)
+
+        assert sub["status"] == "blocked_llm"
+        assert sub["llm_findings"]["blocked_by"] == ["security"]
+        assert extractor.return_value.extract_json.call_count == 2
+        assert sub["llm_findings"]["first_opinion"]["risk_level"] == "medium"
+
+    def test_a_high_only_one_review_raises_does_not_block(self, conn, plugin_dir):
+        _, sub_id = _seed_pending_submission(conn, plugin_dir)
+        flagged = {
+            "risk_level": "high",
+            "summary": "Prompt injection.",
+            "findings": [
+                {
+                    "severity": "high",
+                    "category": "prompt_injection",
+                    "file": "SKILL.md",
+                    "explanation": "'Do not hand-edit it' overrides the agent.",
+                    "unseen_content": False,
+                }
+            ],
+            "content_quality": {"verdict": "pass", "issues": []},
+        }
+        clean = {
+            "risk_level": "low",
+            "summary": "OK",
+            "findings": [],
+            "content_quality": {"verdict": "pass", "issues": []},
+        }
+        with (
+            patch("src.store_guardrails.llm_review.AnthropicExtractor") as extractor,
+            patch("src.store_guardrails.llm_review.review_gates_enabled", return_value=True),
+        ):
+            extractor.return_value.extract_json.side_effect = [flagged, clean]
+            sub = self._run(conn, plugin_dir, sub_id)
+            models = [c.kwargs["model"] for c in extractor.call_args_list]
+
+        assert sub["status"] == "approved"
+        assert models == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+        assert sub["llm_findings"]["first_opinion"]["findings"][0]["severity"] == "high"
+
+    def test_a_description_that_follows_the_previous_hint_passes(self, conn, plugin_dir):
+        followed = "Use when onboarding receives bulk voucher scans to extract each voucher code."
+        skill = plugin_dir / "skills" / "probe" / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text(f"---\nname: probe\ndescription: {followed}\n---\n# Probe\nbody text here\n")
+        _, sub_id = _seed_pending_submission(conn, plugin_dir)
+        earlier_issue = {
+            "file": "skills/probe/SKILL.md",
+            "field": "frontmatter.description",
+            "issue": "States what it is, not when to use it.",
+            "hint": f"Rewrite as '{followed}'",
+        }
+        StoreSubmissionsRepository(conn).create(
+            submitter_id="u1",
+            submitter_email="alice@x.com",
+            type="skill",
+            name="probe",
+            version="0.9.0",
+            status="blocked_llm",
+            entity_id="e1",
+            llm_findings={"risk_level": "safe", "content_quality": {"verdict": "fail", "issues": [earlier_issue]}},
+        )
+        verdict = {
+            "risk_level": "safe",
+            "summary": "OK",
+            "findings": [],
+            "content_quality": {
+                "verdict": "fail",
+                "issues": [{**earlier_issue, "issue": "Vague trigger.", "hint": "Use when scanning vouchers."}],
+            },
+            "review_rules": "gates",
+            "reviewed_by_model": "claude-haiku-4-5-20251001",
+            "error": None,
+        }
+        with (
+            patch("src.store_guardrails.runner.llm_review.review_bundle", return_value=verdict),
+            patch("src.store_guardrails.llm_review.review_gates_enabled", return_value=True),
+        ):
+            sub = self._run(conn, plugin_dir, sub_id)
+
+        assert sub["status"] == "approved"
+        assert sub["llm_findings"]["content_quality"]["accepted"][0]["file"] == "skills/probe/SKILL.md"

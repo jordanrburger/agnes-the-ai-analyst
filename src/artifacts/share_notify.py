@@ -21,6 +21,7 @@ import html
 import logging
 
 from src.artifacts.grants import GrantDiff
+from src.notification_wording import person_name, row_body, thing_name
 
 logger = logging.getLogger(__name__)
 
@@ -102,12 +103,17 @@ def _chat_linked(user_id: str) -> bool | None:
     return telegram or slack
 
 
-def send_user_chat(user_id: str, text: str, *, unfurl: bool = True, slack_text: str | None = None) -> str:
-    """``text`` to the user's linked Telegram, else their linked Slack.
+def _send_google_chat(user_id: str, text: str) -> str:
+    from src.google_chat.sender import send_dm
 
-    Returns ``sent``, ``not_linked`` (neither surface linked — not a
-    failure) or ``failed`` (logged). Never raises. Plain text, as
-    ``watch_delivery`` sends its own messages."""
+    try:
+        return send_dm(user_id, text).status
+    except Exception:
+        logger.warning("artifact-notify: Google Chat delivery failed for %s", user_id, exc_info=True)
+        return "failed"
+
+
+def send_user_chat(user_id: str, text: str, *, unfurl: bool = True, slack_text: str | None = None) -> str:
     from app.artifacts.watch_delivery import send_slack, send_telegram
 
     for sender in (send_telegram, send_slack):
@@ -121,9 +127,14 @@ def send_user_chat(user_id: str, text: str, *, unfurl: bool = True, slack_text: 
                 return "sent"
         except Exception:
             logger.warning("artifact-notify: chat delivery failed for %s", user_id, exc_info=True)
+    google_chat = _send_google_chat(user_id, text)
+    if google_chat == "sent":
+        return "sent"
     # ``not_linked`` only for a CONFIRMED absence of links: when the lookup
     # itself fails we cannot tell, and a message that did not arrive is a
     # failure until proven otherwise.
+    if google_chat != "not_linked":
+        return "failed"
     return "not_linked" if _chat_linked(user_id) is False else "failed"
 
 
@@ -140,32 +151,66 @@ def _send_chat(user_id: str, text: str) -> None:
     send_user_chat(user_id, text)
 
 
-def _notify_one(user_id: str, level: str, *, artifact: dict, sharer: dict, url: str | None) -> None:
+def _prepare(user_id: str, level: str, *, artifact: dict, sharer: dict, url: str | None) -> dict | None:
     from app.artifacts.access import role_name
     from src.repositories import artifacts_repo, users_repo
 
     # Re-check: a revoke or downgrade that lands between commit and this
     # send must never be announced as still current.
     if artifacts_repo().user_level(artifact["id"], user_id) != level:
-        return
+        return None
     user = users_repo().get_by_id(user_id)
     if user is None or user.get("active") is False:
-        return
+        return None
 
     role = role_name(level) or level
     title = artifact.get("title") or "Untitled"
     sharer_name = _sharer_name(sharer)
-    text = _plain_text(sharer_name, title, role, url)
+    return {
+        "user": user,
+        "role": role,
+        "title": title,
+        "sharer_name": sharer_name,
+        "text": _plain_text(sharer_name, title, role, url),
+        "payload": _payload(
+            artifact,
+            stamp=_grant_stamp(artifact["id"], user_id, level),
+            title=thing_name(title, "Untitled"),
+            body=row_body("Shared with you", person_name(sharer), role[:1].upper() + role[1:]),
+            url=url,
+        ),
+    }
 
-    _publish(
-        user_id,
-        artifact,
-        stamp=_grant_stamp(artifact["id"], user_id, level),
-        line=f"{sharer_name} shared “{title}” with you as {role}",
-        url=url,
+
+def share_notice(artifact_id: str, user_id: str, level: str, sharer_id: str | None) -> tuple[dict, str] | None:
+    from src.repositories import artifacts_repo, users_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None or artifact.get("status") == "trashed":
+        return None
+    current = artifacts_repo().user_level(artifact_id, user_id)
+    if not current:
+        return None
+    sharer = (users_repo().get_by_id(sharer_id) if sharer_id else None) or {}
+    prepared = _prepare(user_id, str(current), artifact=artifact, sharer=sharer, url=_reader_url(artifact))
+    if prepared is None:
+        return None
+    return prepared["payload"], prepared["text"]
+
+
+def _notify_one(
+    user_id: str, level: str, *, artifact: dict, sharer: dict, url: str | None, agent_owned: bool = False
+) -> None:
+    prepared = _prepare(user_id, level, artifact=artifact, sharer=sharer, url=url)
+    if prepared is None:
+        return
+    if not agent_owned:
+        _publish(user_id, artifact, prepared["payload"])
+    _send_email(
+        prepared["user"], sharer_name=prepared["sharer_name"], title=prepared["title"], role=prepared["role"], url=url
     )
-    _send_email(user, sharer_name=sharer_name, title=title, role=role, url=url)
-    _send_chat(user_id, text)
+    if not agent_owned:
+        _send_chat(user_id, prepared["text"])
 
 
 def _grant_stamp(artifact_id: str, user_id: str, level: str) -> str:
@@ -178,21 +223,23 @@ def _grant_stamp(artifact_id: str, user_id: str, level: str) -> str:
     return level
 
 
-def _publish(user_id: str, artifact: dict, *, stamp: str, line: str, url: str | None) -> None:
+def _payload(artifact: dict, *, stamp: str, title: str, body: str, url: str | None) -> dict:
+    return {
+        "kind": "artifact_share",
+        "title": title,
+        "body": body,
+        "url": url or f"/artifacts/{artifact['id']}",
+        "event_key": f"artifact_share:{artifact['id']}:{stamp}",
+        "target_type": "artifact",
+        "target_id": artifact["id"],
+    }
+
+
+def _publish(user_id: str, artifact: dict, payload: dict) -> None:
     from app.notifications import publish_notification
 
     try:
-        publish_notification(
-            user_id,
-            {
-                "kind": "artifact_share",
-                "title": line,
-                "url": url or f"/artifacts/{artifact['id']}",
-                "event_key": f"artifact_share:{artifact['id']}:{stamp}",
-                "target_type": "artifact",
-                "target_id": artifact["id"],
-            },
-        )
+        publish_notification(user_id, payload)
     except Exception:
         logger.warning("share-notify: inbox notice failed for %s on %s", user_id, artifact.get("id"), exc_info=True)
 
@@ -208,6 +255,8 @@ def notify_new_grantees(artifact: dict, diff: GrantDiff | None, *, sharer: dict)
     url = _reader_url(artifact)
     for user_id, level in targets:
         try:
-            _notify_one(user_id, level, artifact=artifact, sharer=sharer, url=url)
+            _notify_one(
+                user_id, level, artifact=artifact, sharer=sharer, url=url, agent_owned=user_id in diff.agent_notices
+            )
         except Exception:
             logger.warning("share-notify: failed for %s on artifact %s", user_id, artifact.get("id"), exc_info=True)

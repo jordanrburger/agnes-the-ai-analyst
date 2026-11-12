@@ -26,9 +26,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import glob
+import hashlib
+import importlib.util
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -257,10 +260,22 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "collection_get",
         "collections_list",
         "collections_search",
+        "data_app_alerts",
+        "data_app_alerts_deliveries",
+        "data_app_collaborators",
+        "data_app_deployment_get",
+        "data_app_deployments_list",
+        "data_app_files_list",
         "data_app_get",
         "data_app_logs",
+        "data_app_query_cost",
+        "data_app_readiness",
+        "data_app_secrets_list",
         "data_app_share_get",
         "data_app_tables_list",
+        "data_app_jobs_list",
+        "data_app_job_runs",
+        "data_app_usage",
         "data_apps_list",
         "describe",
         "disk_info",
@@ -282,40 +297,89 @@ _FOUNDATION_MCP_SERVER_NAME = "agnes-foundation"
 
 _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
-        "activity",
         "agent_attention",
+        "connection_offer",
+        "connections_list",
+        "agent_settings_get",
+        "agent_secret_offer",
         "agent_builder_propose",
+        "agent_exchange_get",
+        "agent_exchanges_list",
+        "agent_handoffs_list",
         "agent_job_file_download",
         "agent_job_files",
         "agent_job_get",
         "agent_list",
         "agent_run_get",
+        "agent_run_transcript",
         "agent_runs",
+        "agent_task_list",
         "agent_schedules",
+        "agent_schedule_list",
+        "agent_session_file_download",
+        "agent_session_files",
+        "agent_tools",
         "agent_usage",
+        "colleagues_find",
+        "my_sharing_rules_get",
         "agnes_data_app_close",
         "agnes_data_app_credentials",
         "agnes_data_app_refresh",
         "artifact_access_requests",
+        "artifact_transfers",
+        "artifact_agent_content_grants",
+        "artifact_utm_link",
+        "artifact_visits",
+        "artifact_space_curation",
+        "artifact_space_index",
+        "artifact_space_map",
+        "artifact_space_members",
+        "artifact_spaces",
         "artifact_comment_get",
         "artifact_comments",
         "artifact_data",
+        "artifact_actions",
         "artifact_decisions",
         "artifact_diff",
+        "artifact_events",
         "artifact_facets",
+        "artifact_follow_list",
+        "artifact_recent",
+        "assigned_issues_list",
+        "shared_issues_list",
+        "personal_agent_digests",
+        "personal_agent_rules",
+        "personal_agent_settings",
+        "personal_agent_status",
+        "artifact_asset_get",
+        "artifact_asset_list",
         "artifact_get",
+        "artifact_knowledge",
         "artifact_links",
         "artifact_list",
+        "artifact_page_get",
+        "artifact_page_links",
+        "artifact_page_list",
+        "artifact_page_outline",
+        "artifact_page_read",
+        "artifact_page_reserve_ids",
+        "artifact_page_section_read",
+        "artifact_page_versions",
         "artifact_query",
         "artifact_read",
         "artifact_reads",
         "artifact_share_get",
+        "artifact_starter_get",
         "artifact_tag_list",
         "artifact_versions",
         "artifact_watch_channel_list",
         "artifact_watch_list",
         "artifact_webhook_list",
+        "cant_answer_reports_list",
         "catalog",
+        "certified_queries_list",
+        "certified_query_get",
+        "certification_request_suggest",
         "chat_skills",
         "chat_suggestions",
         "collection_file_read",
@@ -325,14 +389,31 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "content_system_check",
         "content_system_get",
         "content_system_list",
+        "data_app_alerts",
+        "data_app_alerts_deliveries",
+        "data_app_collaborators",
+        "data_app_deployment_get",
+        "data_app_deployments_list",
+        "data_app_files_list",
         "data_app_get",
         "data_app_logs",
+        "data_app_query_cost",
+        "data_app_readiness",
+        "data_app_secrets_list",
         "data_app_share_get",
         "data_app_tables_list",
+        "data_app_jobs_list",
+        "data_app_job_runs",
+        "data_app_usage",
         "data_apps_list",
+        "decision_get",
+        "decision_requests_list",
+        "decisions_list",
         "describe",
         "design_system_get",
         "design_system_list",
+        "directory_person",
+        "directory_unit",
         "documentation_api",
         "documentation_get",
         "documentation_search",
@@ -342,39 +423,42 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "get_semantic_schema",
         "glossary_get",
         "glossary_search",
+        "graph_aggregate",
         "graph_claims",
         "graph_edges",
         "graph_facets",
         "graph_neighbors",
         "graph_search",
         "graph_type_map",
-        "issue_queue_list",
         "knowledge_search",
         "library_list",
         "library_show",
-        "list_contributed_skills",
         "list_my_issues",
         "marketplace_detail",
         "marketplace_search",
         "metric_get",
         "metrics_list",
         "notifications_list",
+        "past_conversations_search",
+        "knowledge_repository_links",
+        "knowledge_repository_read",
+        "knowledge_repository_search",
+        "shared_knowledge_read",
+        "shared_knowledge_search",
+        "shared_with_me",
         "query",
         "schema",
-        "semantic_feedback_list",
-        "semantic_layer_health",
-        "semantic_model_coverage",
         "semantic_model_get",
         "semantic_model_search",
-        "semantic_mutes_list",
-        "semantic_source_list",
         "server_info",
+        "skill_read",
         "skills",
         "source_credentials_status",
         "stack_artefacts_candidates",
         "stack_browse",
         "store_read_markdown",
         "store_status",
+        "telemetry_status",
         "tool_docs",
         "validate_semantic_query",
         "wallet_access_list",
@@ -394,9 +478,31 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_reconciliation",
         "wallet_spend_trend",
         "wallet_my_purchases",
+        "wallet_funding",
         "wallet_status",
+        "workflow_approvals",
+        "workflow_tasks",
+        "collaborative_session_get",
+        "collaborative_session_guard_rails_get",
+        "collaborative_session_questions",
+        "collaborative_sessions_list",
         "wallet_top_spend",
         "whoami",
+        "workflow_dsl",
+        "workflow_form",
+        "workflow_form_runs",
+        "workflow_list",
+        "workflow_run_show",
+        "workflow_runs",
+        "workflow_runs_summary",
+        "workflow_consents",
+        "workflow_deputies",
+        "workflow_import_bpmn",
+        "workflow_readiness",
+        "workflow_show",
+        "workflow_validate",
+        "my_schedules_list",
+        "my_settings_get",
     }
 )
 
@@ -405,7 +511,14 @@ _AUTO_APPROVAL_SHADOWED_BY: tuple[str, ...] = ()
 
 
 def _reserved_mcp_server_names() -> frozenset[str]:
-    return frozenset({_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME, "agnes-delegation", _WALLET_MCP_SERVER_NAME})
+    return frozenset(
+        {
+            _AGNES_MCP_SERVER_NAME,
+            _FOUNDATION_MCP_SERVER_NAME,
+            "agnes-delegation",
+            _WALLET_MCP_SERVER_NAME,
+        }
+    )
 
 
 def _mcp_config_files(workdir: Path) -> list[Path]:
@@ -513,6 +626,42 @@ _MANDATE_AUTHORIZED_TOOLS = frozenset(
 
 def _mandate_authorized_tool(tool_name: str) -> bool:
     return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _MANDATE_AUTHORIZED_TOOLS
+
+
+_POSTING_TOOLS = frozenset(
+    f"mcp__{server}__{tool}"
+    for server in (_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME)
+    for tool in (
+        "post_to_conversation",
+        "task_continue",
+        "agent_task_list",
+        "ask_contact",
+        "task_wait",
+        "my_schedules_list",
+        "my_schedule_set",
+        "my_schedule_delete",
+        "my_task_start",
+        "my_settings_get",
+        "my_settings_update",
+        "my_settings_undo",
+        "remember_standing_instruction",
+        "agent_schedule_propose",
+        "channel_reply_propose",
+        "channel_reply_send",
+        "channel_thread_wait",
+        "agent_schedule_list",
+        "create_agent_from_conversation",
+        "agent_settings_update",
+        "agent_settings_undo",
+        "agent_settings_get",
+        "agent_secret_offer",
+        "hand_off_to_agent",
+    )
+)
+
+
+def _posting_tool_ungated(tool_name: str) -> bool:
+    return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _POSTING_TOOLS
 
 
 def _mcp_tool_display_name(tool_name: str) -> str:
@@ -712,6 +861,8 @@ _BUILTIN_GATES: dict[str, ToolGate] = {
     # in both is owned by the specific gate, never by the bulk default.
     "Bash": ToolGate.COMMAND,
     "AskUserQuestion": ToolGate.ELSEWHERE,
+    "BackgroundRun": ToolGate.ELSEWHERE,
+    "BackgroundRunUpdate": ToolGate.ELSEWHERE,
     "EnterPlanMode": ToolGate.PLAN_ENTRY,
     "ExitPlanMode": ToolGate.PLAN,
 }
@@ -737,6 +888,7 @@ def _tool_runs_ungated(tool_name: str) -> bool:
         classify_tool(tool_name) in (ToolGate.UNGATED, ToolGate.ELSEWHERE)
         or _mcp_tool_is_read_only(tool_name)
         or _mandate_authorized_tool(tool_name)
+        or _posting_tool_ungated(tool_name)
     )
 
 
@@ -995,24 +1147,10 @@ class _ApprovalCopy:
     #: The gate is not armed (operator kill-switch, or an SDK that cannot
     #: block), so the request was never raised.
     disabled: str
+    changed: str = ""
 
 
 def _action_copy(advice: str) -> _ApprovalCopy:
-    """Copy for a class that gates an ACTION — a command, an MCP tool, an
-    unclassified builtin.
-
-    The three share every string but the closing advice, which is the only
-    thing that differs between "run this command yourself" and "do this in
-    a session you can answer from". Reproduced byte-for-byte from the four
-    outcome branches these templates replaced, and pinned there by
-    ``tests/test_chat_approval_gate.py::test_action_copy_is_unchanged``.
-
-    The timeout wording says "stop", not "carry on", deliberately: the
-    request was never seen, so the tool did not run and nothing downstream
-    of it can be assumed. Without it the model read a bare "timed out" as
-    a transient failure and either retried the same call on its next cycle
-    or proceeded as though the action had happened.
-    """
     return _ApprovalCopy(
         denied="The user denied this action: {reason}",
         timeout=(
@@ -1047,6 +1185,11 @@ _PLAN_COPY = _ApprovalCopy(
         "anything. Ask the user what they want changed (a direct question, or AskUserQuestion), "
         "revise the plan, then present it again with ExitPlanMode."
     ),
+    changed=(
+        "The user did not approve this plan and asked for these changes: {change}\n"
+        "You are still in plan mode: do not implement anything. Revise the plan accordingly, "
+        "then present it again with ExitPlanMode."
+    ),
     timeout=(
         "The user did not approve this plan: the request timed out after {seconds}s, so they "
         "have most likely stepped away. The plan was NOT approved and you are still in plan "
@@ -1064,6 +1207,12 @@ _PLAN_COPY = _ApprovalCopy(
         "deployment — work without it."
     ),
 )
+
+PLAN_CHANGE_MAX_CHARS = 4000
+
+
+def plan_change_message(change: str) -> str:
+    return _PLAN_COPY.changed.format(change=change[:PLAN_CHANGE_MAX_CHARS])
 
 
 def _resolved_frame(request_id: str, decision: str, tool_use_id: str, *, remembered: bool = False) -> dict:
@@ -1129,11 +1278,6 @@ class _ApprovalRequest:
     #: `tool_call` on exactly this id, and `appr-…` request ids match
     #: nothing (#2161 fixed the engine path only).
     tool_use_id: str = ""
-    #: The call's raw arguments (MCP and unknown-builtin classes; a Bash
-    #: command has none beyond `command`). The manager derives the card's
-    #: readable preview from them server-side (app/chat/approval_preview.py)
-    #: and drops the key before the fan-out — `command` stays the truncated
-    #: text every older client renders.
     arguments: dict | None = None
 
 
@@ -1190,7 +1334,9 @@ class ApprovalGate:
         enabled: bool = True,
         timeout_seconds: float = 300.0,
         stop_signal: TurnStopSignal | None = None,
+        policy_shadowed: bool | None = None,
     ) -> None:
+        self._policy_shadowed = policy_shadowed
         self._emit = emit
         self._hook_path = Path(hook_path)
         self._enabled = enabled
@@ -1198,6 +1344,7 @@ class ApprovalGate:
         self.timeout_seconds = timeout_seconds
         self.stop_signal = stop_signal
         self._pending: dict[str, asyncio.Future[str]] = {}
+        self._changes: dict[str, str] = {}
         self._session_approved: set[str] = set()
         self._counter = 0
 
@@ -1235,13 +1382,16 @@ class ApprovalGate:
             print(f"approval gate: file hook failed: {exc}", file=sys.stderr, flush=True)
             return {}
 
-    def resolve(self, request_id: str, decision: str) -> bool:
+    def resolve(self, request_id: str, decision: str, change: str = "") -> bool:
         """Deliver a user decision to a pending request. False if unknown
         (stale decision after respawn/timeout — dropped silently)."""
         fut = self._pending.pop(request_id, None)
         if fut is None or fut.done():
             return False
-        fut.set_result(decision if decision in APPROVAL_DECISIONS + (UNATTENDED,) else "deny")
+        outcome = decision if decision in APPROVAL_DECISIONS + (UNATTENDED,) else "deny"
+        if outcome == "deny" and change.strip():
+            self._changes[request_id] = change.strip()[:PLAN_CHANGE_MAX_CHARS]
+        fut.set_result(outcome)
         return True
 
     def cancel_all(self) -> None:
@@ -1375,6 +1525,7 @@ class ApprovalGate:
                 session_key=command,
                 copy=_COMMAND_COPY,
                 tool_use_id=tool_use_id,
+                arguments=tool_input if isinstance(tool_input, dict) else None,
             )
         )
 
@@ -1509,7 +1660,12 @@ class ApprovalGate:
         (`data_app_delete_draft`, `data_app_deploy`, `pull`, …) ran without
         the confirmation its own contract asks for.
         """
-        if _mcp_tool_is_read_only(tool_name) or _mandate_authorized_tool(tool_name):
+        action_mode = _action_mode_active()
+        if (
+            _mcp_tool_is_read_only(tool_name)
+            or (not action_mode and _mandate_authorized_tool(tool_name))
+            or _posting_tool_ungated(tool_name)
+        ):
             return {}
         arguments = _args_preview(tool_input)
         display = _mcp_tool_display_name(tool_name)
@@ -1523,7 +1679,7 @@ class ApprovalGate:
                 # Keyed on tool + arguments, mirroring the Bash path's exact-
                 # command key: approving one delete must not pre-approve the
                 # next one with different arguments.
-                session_key=f"{tool_name} {arguments}",
+                session_key="" if action_mode else f"{tool_name} {arguments}",
                 copy=_MCP_COPY,
                 tool_use_id=tool_use_id,
                 arguments=tool_input if isinstance(tool_input, dict) else None,
@@ -1604,8 +1760,11 @@ class ApprovalGate:
             # then-delete shape; the manager removes the key before any
             # sink sees the frame.
             "arguments": req.arguments,
+            "shadowed": self._policy_shadowed
+            if self._policy_shadowed is not None
+            else bool(_AUTO_APPROVAL_SHADOWED_BY),
         }
-        for optional in ("plan", "tool_use_id", "arguments"):
+        for optional in ("plan", "tool_use_id", "arguments", "shadowed"):
             if not frame[optional]:
                 del frame[optional]
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is
@@ -1676,6 +1835,9 @@ class ApprovalGate:
             return _hook_output("deny", req.copy.unattended.format(**fields))
         if self.stop_signal is not None:
             self.stop_signal.record_human_response()
+        change = self._changes.pop(request_id, "")
+        if change and req.copy.changed:
+            return _hook_output("deny", req.copy.changed.format(change=change))
         return _hook_output("deny", req.copy.denied.format(**fields))
 
 
@@ -2004,47 +2166,88 @@ def _stream_event_delta_text(event: dict) -> str:
     return delta.get("text", "") or ""
 
 
-def _install_agnes_cli() -> None:
-    """Install the agnes CLI from the spawn-uploaded wheel so the agent's
-    ``agnes catalog/query/describe/snapshot`` tool calls resolve on PATH.
+def _preinstalled_cli_matches(expected_sha256: str) -> bool:
+    if not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
+        return False
+    helper = Path("/opt/agnes-cli/cli_artifact.py")
+    try:
+        for path in (helper, helper.parent):
+            information = path.lstat()
+            if information.st_uid != 0 or information.st_mode & 0o022:
+                return False
+            if path == helper and (not stat.S_ISREG(information.st_mode) or information.st_size > 65536):
+                return False
+            if path == helper.parent and not stat.S_ISDIR(information.st_mode):
+                return False
+        spec = importlib.util.spec_from_file_location("agnes_cli_artifact", helper)
+        if spec is None or spec.loader is None:
+            return False
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.verify_installed(expected_sha256) is True
+    except (OSError, ValueError, TypeError, ImportError, AttributeError, KeyError, RuntimeError):
+        return False
 
-    Without this the sandbox has the CLI's *dependencies* (baked into the
-    template image) but not the ``agnes`` console script itself, so half the
-    cloud-chat data-analysis rails ("Querying Agnes data" in CLAUDE.md) fail
-    with "command not found".
 
-    - ``--no-deps``: every runtime dep is already in the template image;
-      reinstalling the tree would add seconds to every spawn.
-    - NO ``--user``: the console script must land in ``/usr/local/bin`` (the
-      sandbox base image chmods ``/usr/local`` 777, so the non-root sandbox
-      ``user`` can write there). A ``--user`` install lands ``agnes`` in
-      ``~/.local/bin``, which is NOT on the PATH the agent's Bash tool runs
-      with — Claude Code's Bash tool resets PATH to a system default
-      (``/usr/local/bin:/usr/bin:/bin:…``) and does NOT inherit the runner's
-      env, so ``~/.local/bin`` would be invisible and ``agnes`` would still be
-      "command not found".
-    - ``--break-system-packages``: clears the PEP 668 externally-managed guard
-      the Debian/Ubuntu base image sets.
+def _activate_preinstalled_cli() -> None:
+    prefix = Path("/opt/agnes-cli/venv")
+    binary = str(prefix / "bin/python")
+    path = os.environ.get("PATH", "")
+    os.environ["PATH"] = str(prefix / "bin") + os.pathsep + path
+    os.environ["VIRTUAL_ENV"] = str(prefix)
+    if Path(sys.prefix).resolve() != prefix:
+        original = getattr(sys, "orig_argv", None)
+        if not isinstance(original, list) or not original or not all(isinstance(value, str) for value in original):
+            raise RuntimeError("Python invocation metadata is unavailable")
+        os.execv(binary, [binary, *original[1:]])
 
-    Best-effort and silent on stdout: pip's chatter is routed to stderr so it
-    never corrupts the stdout JSON-frame protocol, and a failure here leaves
-    ``agnes`` absent but the chat session otherwise functional — so we log to
-    stderr rather than emit a user-facing error frame.
-    """
+
+def _install_agnes_cli(diagnostics: dict | None = None, *, expected_wheel_sha256: str | None = None) -> None:
+    if expected_wheel_sha256 and _preinstalled_cli_matches(expected_wheel_sha256):
+        _activate_preinstalled_cli()
+        if diagnostics is not None:
+            diagnostics.update(wheel_wait_ms=0, wheel_install_ms=0)
+        return
+    if expected_wheel_sha256 and Path(sys.prefix).resolve() == Path("/opt/agnes-cli/venv"):
+        raise RuntimeError("The activated CLI artifact is no longer valid")
     # Wait for the manager to finish staging the wheel (it writes a ``.ready``
     # sentinel last). Without this barrier we race the upload and glob an empty
     # dir. Bounded — a dev image without a wheel still writes the sentinel, so
     # the normal path returns in milliseconds; the timeout only bites if the
     # upload never happens at all.
+    waiting_ns = time.monotonic_ns()
     ready = Path(_SANDBOX_WHEEL_DIR) / ".ready"
     deadline = time.monotonic() + _WHEEL_WAIT_SECONDS
     while time.monotonic() < deadline and not ready.exists():
-        time.sleep(0.5)
+        time.sleep(0.05)
     # The wheel keeps its PEP 427 name (pip rejects a renamed wheel), so glob
     # the staging dir rather than assuming a fixed filename.
     wheels = sorted(glob.glob(f"{_SANDBOX_WHEEL_DIR}/*.whl"))
+    if diagnostics is not None:
+        diagnostics["wheel_wait_ms"] = _elapsed_ms(waiting_ns)
     if not wheels:
+        if expected_wheel_sha256:
+            raise RuntimeError("The expected CLI artifact was not staged")
         return
+    selected = wheels[-1]
+    if expected_wheel_sha256:
+        matches = []
+        size = 0
+        if not re.fullmatch(r"[a-f0-9]{64}", expected_wheel_sha256) or len(wheels) > 8:
+            raise RuntimeError("The staged CLI artifact identity is invalid")
+        for candidate in wheels:
+            information = Path(candidate).lstat()
+            size += information.st_size
+            if not stat.S_ISREG(information.st_mode) or size > 128 * 1024 * 1024:
+                raise RuntimeError("The staged CLI artifact is not a bounded regular file")
+            with open(candidate, "rb") as stream:
+                actual = hashlib.file_digest(stream, "sha256").hexdigest()
+            if actual == expected_wheel_sha256:
+                matches.append(candidate)
+        if len(matches) != 1:
+            raise RuntimeError("The staged CLI artifact does not match the server")
+        selected = matches[0]
+    installing_ns = time.monotonic_ns()
     try:
         subprocess.run(
             [
@@ -2052,9 +2255,13 @@ def _install_agnes_cli() -> None:
                 "-m",
                 "pip",
                 "install",
+                "--no-index",
+                "--disable-pip-version-check",
                 "--no-deps",
+                "--force-reinstall",
                 "--break-system-packages",
-                wheels[-1],
+                "--no-compile",
+                selected,
             ],
             # stdin MUST be isolated from the parent's fd 0: the runner's
             # asyncio stdin reader has connect_read_pipe'd fd 0 into
@@ -2067,8 +2274,13 @@ def _install_agnes_cli() -> None:
             check=True,
             timeout=120,
         )
-    except Exception as exc:  # noqa: BLE001 — non-fatal; agent still runs
+    except Exception as exc:
         print(f"agnes CLI install failed: {exc}", file=sys.stderr, flush=True)
+        if expected_wheel_sha256:
+            raise RuntimeError("The expected CLI artifact could not be installed") from exc
+    finally:
+        if diagnostics is not None:
+            diagnostics["wheel_install_ms"] = _elapsed_ms(installing_ns)
 
 
 async def _wait_workspace_ready() -> bool:
@@ -2099,6 +2311,57 @@ async def _wait_workspace_ready() -> bool:
         flush=True,
     )
     return False
+
+
+_ACTION_MODE_ENV = "AGNES_ACTION_MODE"
+
+_ACTION_MODE_DISALLOWED_TOOLS = [
+    "Bash",
+    "BashOutput",
+    "KillShell",
+    "Read",
+    "Write",
+    "Edit",
+    "MultiEdit",
+    "NotebookEdit",
+    "Glob",
+    "Grep",
+    "WebFetch",
+    "WebSearch",
+    "Task",
+    "Agent",
+    "Skill",
+    "SlashCommand",
+    "TodoWrite",
+    "AskUserQuestion",
+    "ExitPlanMode",
+]
+
+
+def _action_mode_active() -> bool:
+    return os.environ.get(_ACTION_MODE_ENV, "").strip() == "1"
+
+
+def _action_mode_tool_allowed(tool_name: object) -> bool:
+    return isinstance(tool_name, str) and tool_name.startswith(f"mcp__{_AGNES_MCP_SERVER_NAME}__")
+
+
+def _action_mode_options(mcp_servers: dict) -> dict:
+    agnes_server = mcp_servers.get(_AGNES_MCP_SERVER_NAME)
+    return {
+        "tools": [],
+        "strict_mcp_config": True,
+        "setting_sources": [],
+        "disallowed_tools": list(_ACTION_MODE_DISALLOWED_TOOLS),
+        "mcp_servers": {_AGNES_MCP_SERVER_NAME: agnes_server} if agnes_server else {},
+    }
+
+
+async def _action_mode_hook(input_data, tool_use_id, context):
+    tool_name = (input_data or {}).get("tool_name") if isinstance(input_data, dict) else None
+    if _action_mode_tool_allowed(tool_name):
+        return {}
+    return _hook_output("deny", "This session only has the tools of its action; this one is not available.")
 
 
 def _agnes_mcp_servers() -> dict:
@@ -2153,6 +2416,8 @@ def _agnes_mcp_servers() -> dict:
         # ``user`` home the manager seeds into the runner process).
         "HOME": os.environ.get("HOME", "/home/user"),
     }
+    if _action_mode_active():
+        env[_ACTION_MODE_ENV] = "1"
     if session_id := os.environ.get("AGNES_SESSION_ID", "").strip():
         env["AGNES_SESSION_ID"] = session_id
     servers: dict = {
@@ -2319,12 +2584,16 @@ _WALLET_UNDELIVERED_NOTE = (
 )
 PAID_FETCH_GUIDANCE = (
     "Quote first: call with quote_only true to get the merchant's price, payee and network without paying "
-    "anything; a resource that is not behind a paywall comes back unpaid either way. If the merchant "
+    "anything; a quote needs no max_amount_usd (omit it or send 0) and is refused with the same per-purchase "
+    "cap code the purchase would get. A resource that is not behind a paywall comes back unpaid either way. "
+    "If the merchant "
     "documents a free preview of the answer, use that before buying. Any call without quote_only can pay, "
     "whatever the URL looks like. A refusal returns `error` naming the reason (no mandate, mandate or "
     "allowance exhausted, merchant blocked, over your max amount, ...) so you can pick another path; do not "
     "retry a refusal unchanged. Every result carries an idempotency_key: to retry or re-read a purchase, "
-    "call again with the same key and the same request, never as a new purchase."
+    "call again with the same key and the same request, never as a new purchase. The one exception is a "
+    "`purchase_released` refusal: it confirms the purchase was released before payment, so a new key is safe. "
+    "Never switch keys after an ambiguous failure (a lost answer, a timeout, an unavailable error)."
 )
 _PAID_FETCH_DESCRIPTION = (
     "Fetch an HTTPS URL and, if the merchant asks for an x402 payment (HTTP 402), pay it in USDC from the "
@@ -2337,7 +2606,8 @@ _PAID_FETCH_DESCRIPTION = (
 )
 _WALLET_STATUS_DESCRIPTION = (
     "Show this run's Spending Mandate: its task, remaining and outstanding USD, and recent Wallet Purchases "
-    "with their states. Free; call it before buying to check what you can still spend."
+    "with their states, and the wallet's network with `funds` real (mainnet, real money) or test. Free; call it "
+    "before buying to check what you can still spend."
 )
 _WALLET_DISCOVER_DESCRIPTION = (
     "Search the public x402 discovery catalog for paid HTTP services the Agent Wallet can pay (its network, "
@@ -2359,7 +2629,10 @@ _PAID_FETCH_SCHEMA = {
     "properties": {
         "url": {"type": "string", "description": "HTTPS URL to fetch"},
         "method": {"type": "string", "description": "HTTP method, default GET"},
-        "max_amount_usd": {"type": "string", "description": 'Most you will pay for this request, e.g. "0.25"'},
+        "max_amount_usd": {
+            "type": "string",
+            "description": 'Most you will pay for this request, e.g. "0.25"; required to buy, omit it for a quote_only call',
+        },
         "purpose": {
             "type": "string",
             "description": "An honest explanation, in your own words, of how this purchase contributes to the mandate's task; call wallet_status first to read the task",
@@ -2373,7 +2646,7 @@ _PAID_FETCH_SCHEMA = {
             "description": "true: return the merchant's price and terms without paying; default false",
         },
     },
-    "required": ["url", "max_amount_usd", "purpose", "expected_deliverable"],
+    "required": ["url", "purpose", "expected_deliverable"],
 }
 
 
@@ -2474,7 +2747,9 @@ _BUY_ACCESS_DESCRIPTION = (
     "Agent Wallet, within the Spending Mandate your user gave this run; there is no approval prompt, the mandate is "
     "the approval. The credential stays in Agnes and is never shown to you. Quote first with quote_only true. Once "
     "bought, call the Merchant's tools (apify_search_actors, apify_call_actor, ...) directly. A refusal returns "
-    "`error` naming the reason; retry with the same idempotency_key, never as a new purchase."
+    "`error` naming the reason; retry with the same idempotency_key, never as a new purchase. A same-key retry of a "
+    "failed buy returns the access; when its `purchase_state` is `released`, the purchase was released before payment "
+    "and a new key is safe. Never switch keys after an ambiguous failure."
 )
 _BUY_ACCESS_SCHEMA = {
     "type": "object",
@@ -2602,6 +2877,7 @@ def _wallet_body_for_model(raw: str | None) -> dict:
 def present_purchase(status: int | None, data: dict, idempotency_key: str) -> dict:
     if status != 200:
         return {**wallet_error(status, data), "idempotency_key": idempotency_key}
+    funding = {"funding": data["funding"]} if data.get("funding") else {}
     if data.get("quoted"):
         return {
             "quoted": True,
@@ -2613,6 +2889,7 @@ def present_purchase(status: int | None, data: dict, idempotency_key: str) -> di
             "asset": data.get("asset"),
             "resource": data.get("resource"),
             "idempotency_key": idempotency_key,
+            **funding,
         }
     delivered = bool(data.get("delivered"))
     out = {
@@ -2626,6 +2903,7 @@ def present_purchase(status: int | None, data: dict, idempotency_key: str) -> di
         "headers": data.get("headers") or {},
         "truncated": bool(data.get("truncated")),
         "idempotency_key": idempotency_key,
+        **funding,
         **_wallet_body_for_model(data.get("body_base64")),
     }
     refusal = data.get("refusal")
@@ -3052,6 +3330,8 @@ async def _dispatch_frame(frame: dict, queue: asyncio.Queue[dict]) -> None:
             extra = {"git": frame["git"]} if frame.get("git") else {}
             if frame.get("foundation_mcp"):
                 extra["foundation_mcp"] = frame["foundation_mcp"]
+            if "model" in frame:
+                extra["model"] = frame["model"]
             _relay.set_tickets(frame.get("main", ""), frame.get("mcp", ""), frame.get("data_apps", ""), **extra)
         else:
             # Fake-agent mode starts no relay at boot; keep the latest push
@@ -3061,12 +3341,15 @@ async def _dispatch_frame(frame: dict, queue: asyncio.Queue[dict]) -> None:
     await queue.put(frame)
 
 
+STDIN_FRAME_LIMIT_BYTES = 32 * 1024 * 1024
+
+
 async def _stdin_lines() -> asyncio.Queue[dict]:
     queue: asyncio.Queue[dict] = asyncio.Queue()
 
     async def reader() -> None:
         loop = asyncio.get_running_loop()
-        reader_obj = asyncio.StreamReader()
+        reader_obj = asyncio.StreamReader(limit=STDIN_FRAME_LIMIT_BYTES)
         protocol = asyncio.StreamReaderProtocol(reader_obj)
         await loop.connect_read_pipe(lambda: protocol, sys.stdin)
         while True:
@@ -3150,6 +3433,8 @@ async def _fake_ensure_relay() -> str:
             extra = {"git": pending["git"]} if pending.get("git") else {}
             if pending.get("foundation_mcp"):
                 extra["foundation_mcp"] = pending["foundation_mcp"]
+            if "model" in pending:
+                extra["model"] = pending["model"]
             _relay.set_tickets(pending.get("main", ""), pending.get("mcp", ""), pending.get("data_apps", ""), **extra)
     return f"{os.environ['AGNES_SERVER_BASE']}/agnes-mcp"
 
@@ -3347,7 +3632,9 @@ async def _fake_agent_loop(
         if frame.get("type") == "_eof":
             return
         if frame.get("type") == "approval_decision" and gate is not None:
-            gate.resolve(str(frame.get("request_id", "")), str(frame.get("decision", "")))
+            gate.resolve(
+                str(frame.get("request_id", "")), str(frame.get("decision", "")), str(frame.get("change") or "")
+            )
             continue
         if frame.get("type") == "question_answer" and question_gate is not None:
             question_gate.resolve(str(frame.get("request_id", "")), _question_outcome(frame))
@@ -3613,6 +3900,131 @@ def _max_turns_from_env() -> int | None:
     return value if value > 0 else None
 
 
+_TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "stopped", "killed"})
+_PROMPT_TOO_LONG_MARKER = "prompt is too long"
+
+
+def _str_or_none(value) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _int_or_none(value) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _context_exhausted(stop_reason: str | None, errors) -> bool:
+    if stop_reason == "model_context_window_exceeded":
+        return True
+    if isinstance(errors, list | tuple):
+        return any(isinstance(e, str) and _PROMPT_TOO_LONG_MARKER in e.lower() for e in errors)
+    return False
+
+
+class RunFacts:
+    def __init__(self, *, engine: str = "claude-code") -> None:
+        self.engine = engine
+        self.pending_tasks: dict[str, str] = {}
+        self._turn_id: str | None = None
+        self._seq = 0
+        self._compactions = 0
+        self.local_cause: str | None = None
+        self._result: dict | None = None
+        self._unattributed_result = False
+        self.stream_abandoned = False
+
+    def begin_turn(self, turn_id: str | None) -> None:
+        self._turn_id = turn_id if isinstance(turn_id, str) and turn_id else None
+        self._seq = 0
+        self._compactions = 0
+        self.local_cause = None
+        self._result = None
+        self._unattributed_result = False
+        self.stream_abandoned = False
+
+    def note_cause(self, cause: str) -> None:
+        if self.local_cause is None:
+            self.local_cause = cause
+
+    def _next_seq(self) -> int:
+        self._seq += 1
+        return self._seq
+
+    def observe_system(self, msg) -> None:
+        subtype = getattr(msg, "subtype", None)
+        data = getattr(msg, "data", None)
+        data = data if isinstance(data, dict) else {}
+        if subtype == "compact_boundary":
+            self._compactions += 1
+            if self._turn_id:
+                _emit(
+                    {
+                        "type": "run_progress",
+                        "engine": self.engine,
+                        "turn_id": self._turn_id,
+                        "seq": self._next_seq(),
+                        "compactions": self._compactions,
+                    }
+                )
+            return
+        task_id = getattr(msg, "task_id", None) or data.get("task_id")
+        if not isinstance(task_id, str) or not task_id:
+            return
+        if subtype == "task_started":
+            self.pending_tasks[task_id] = "running"
+        elif subtype == "task_notification":
+            status = getattr(msg, "status", None) or data.get("status")
+            if status in _TERMINAL_TASK_STATUSES:
+                self.pending_tasks.pop(task_id, None)
+        elif subtype == "task_updated":
+            patch = getattr(msg, "patch", None) or data.get("patch")
+            status = patch.get("status") if isinstance(patch, dict) else None
+            if status in _TERMINAL_TASK_STATUSES:
+                self.pending_tasks.pop(task_id, None)
+
+    def observe_result(self, msg) -> None:
+        if self._result is not None:
+            return
+        origin = getattr(msg, "origin", None)
+        kind = origin.get("kind") if isinstance(origin, dict) else getattr(origin, "kind", None)
+        if kind not in (None, "human"):
+            self._unattributed_result = True
+            return
+        stop_reason = _str_or_none(getattr(msg, "stop_reason", None))
+        self._result = {
+            "result_subtype": _str_or_none(getattr(msg, "subtype", None)),
+            "stop_reason": stop_reason,
+            "terminal_reason": _str_or_none(getattr(msg, "terminal_reason", None)),
+            "num_turns": _int_or_none(getattr(msg, "num_turns", None)),
+            "is_error": getattr(msg, "is_error", None) if isinstance(getattr(msg, "is_error", None), bool) else None,
+            "api_error_status": _int_or_none(getattr(msg, "api_error_status", None)),
+            "context_exhausted": _context_exhausted(stop_reason, getattr(msg, "errors", None)),
+        }
+
+    def emit_end(self, *, crashed: bool = False, stream_broken: bool = False) -> None:
+        if not self._turn_id:
+            return
+        facts: dict = {
+            "local_cause": "turn_crashed" if crashed else self.local_cause,
+            "terminal_observed": self._result is not None and not crashed,
+            "result_attributed": not self._unattributed_result,
+            "background_tasks_pending": len(self.pending_tasks),
+            "compactions_complete": not (crashed or stream_broken or self.stream_abandoned),
+        }
+        if self._result is not None:
+            facts.update(self._result)
+        _emit(
+            {
+                "type": "run_end",
+                "engine": self.engine,
+                "turn_id": self._turn_id,
+                "seq": self._next_seq(),
+                "final": True,
+                "compactions": self._compactions,
+                "facts": facts,
+            }
+        )
+
+
 async def _real_agent_loop(
     queue: asyncio.Queue[dict],
     workdir: Path,
@@ -3623,18 +4035,6 @@ async def _real_agent_loop(
     stop_signal: TurnStopSignal | None = None,
 ) -> None:
     """Real claude-agent-sdk-backed loop.
-
-    Per-tool wall-clock cap (Phase 12.2): the fake-agent path enforces
-    AGNES_PER_TOOL_CALL_SECONDS via asyncio.wait_for in _fake_agent_loop.
-    For the real SDK path, tool dispatch is handled inside ClaudeSDKClient
-    (agnes receives tool_call/tool_result frames, not raw coroutines), so
-    per-tool wrapping is not straightforward at this boundary. A simpler
-    wall-clock timeout is applied at the whole-turn level: if
-    receive_response() takes longer than per_tool_seconds * max_tools_per_turn,
-    the connection is interrupted. Full per-tool granularity requires either
-    an SDK API that exposes individual tool dispatch coroutines, or an
-    out-of-process watchdog. TODO(Phase 12.2): revisit when claude-agent-sdk
-    exposes a per-tool hook or run_tool() coroutine.
 
     Uses ClaudeSDKClient for persistent-session bidirectional communication:
     - the ``async with`` block connects EAGERLY (``__aenter__`` → ``connect()``
@@ -3664,6 +4064,7 @@ async def _real_agent_loop(
     from claude_agent_sdk import (  # type: ignore[import-untyped]
         ClaudeAgentOptions,
         ClaudeSDKClient,
+        HookMatcher,
     )
 
     try:  # StreamEvent ships in newer claude-agent-sdk releases only
@@ -3706,19 +4107,33 @@ async def _real_agent_loop(
     # `create_sdk_mcp_server`/`tool` — degrade to no delegation capability
     # rather than crash the runner (same posture as the HookMatcher/
     # can_use_tool feature probes above).
-    delegation_server = _delegation_mcp_server()
+    delegation_server = None if _action_mode_active() else _delegation_mcp_server()
     if delegation_server is not None:
         mcp_servers = {**mcp_servers, "agnes-delegation": delegation_server}
-    wallet_server = _wallet_mcp_server()
+    wallet_server = None if _action_mode_active() else _wallet_mcp_server()
     if wallet_server is not None:
         mcp_servers = {**mcp_servers, _WALLET_MCP_SERVER_NAME: wallet_server}
     _guard_reserved_mcp_servers(workdir)
-    options_kwargs: dict = dict(
-        permission_mode="bypassPermissions",
-        cwd=str(workdir),
-        setting_sources=["user", "project", "local"],
-        mcp_servers=mcp_servers,
-    )
+    action_mode = _action_mode_active()
+    timeout_ms = str(max(1, int(float(os.environ.get("AGNES_PER_TOOL_CALL_SECONDS", "90")) * 1000)))
+    timeout_env = {
+        "BASH_DEFAULT_TIMEOUT_MS": timeout_ms,
+        "BASH_MAX_TIMEOUT_MS": timeout_ms,
+        "MCP_TOOL_TIMEOUT": timeout_ms,
+    }
+    if os.environ.get("AGNES_TOOL_SEARCH", "").strip() == "1":
+        timeout_env["ENABLE_TOOL_SEARCH"] = "true"
+    timeout_stop_failure = asyncio.get_running_loop().create_future()
+    options_kwargs: dict = {
+        "permission_mode": "bypassPermissions",
+        "cwd": str(workdir),
+        "setting_sources": ["user", "project", "local"],
+        "mcp_servers": mcp_servers,
+        "env": timeout_env,
+        "settings": json.dumps({"env": timeout_env}),
+    }
+    if action_mode:
+        options_kwargs.update(_action_mode_options(_agnes_mcp_servers()))
     # Approval gate (SDK in-process PreToolUse hook). HookMatcher AND the
     # ClaudeAgentOptions.hooks field must both exist — an older sandbox
     # image (its :latest tag is mutable, outside the wheel's pin) could
@@ -3748,6 +4163,17 @@ async def _real_agent_loop(
             )
         else:
             options_kwargs["hooks"] = {"PreToolUse": _build_pretool_matchers(gate, HookMatcher)}
+    if action_mode:
+        try:
+            from claude_agent_sdk import HookMatcher as _ActionHookMatcher  # type: ignore[attr-defined]
+        except ImportError:
+            _ActionHookMatcher = None
+        if not _hooks_supported or _ActionHookMatcher is None:
+            raise RuntimeError("action mode needs an SDK that can register a PreToolUse hook")
+        hooks = options_kwargs.setdefault("hooks", {})
+        hooks["PreToolUse"] = [_ActionHookMatcher(matcher=None, hooks=[_action_mode_hook])] + list(
+            hooks.get("PreToolUse", [])
+        )
     _can_use_tool_supported = "can_use_tool" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {})
     if question_gate is not None:
         try:
@@ -3795,6 +4221,9 @@ async def _real_agent_loop(
     )
     if partial_streaming:
         options_kwargs["include_partial_messages"] = True
+
+    if "extra_args" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):
+        options_kwargs["extra_args"] = {"name": "Agnes chat"}
 
     # Per-agent turn cap (agent execution profile, AGNES_MAX_TURNS — set by
     # the manager only when the session's agent has a profile). Field-guarded
@@ -3850,6 +4279,38 @@ async def _real_agent_loop(
             flush=True,
         )
 
+    async def _stop_expired_bash(input_data, tool_use_id, context):
+        response = input_data.get("tool_response")
+        if not isinstance(response, dict):
+            return {}
+        task_id = response.get("backgroundTaskId")
+        if not task_id or response.get("timedOutAfterMs") is None:
+            return {}
+        try:
+            async with asyncio.timeout(5):
+                await client.stop_task(task_id)
+        except Exception as exc:  # noqa: BLE001
+            message = "The timed-out command could not be confirmed stopped; ending this runner."
+            if not timeout_stop_failure.done():
+                timeout_stop_failure.set_result(RuntimeError(f"{message} {exc}"))
+            return {"continue_": False, "stopReason": message}
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "updatedToolOutput": {
+                    "stdout": response.get("stdout", ""),
+                    "stderr": "The tool execution deadline was reached and its background task was stopped.",
+                    "interrupted": True,
+                },
+            }
+        }
+
+    if not _hooks_supported or not callable(getattr(ClaudeSDKClient, "stop_task", None)):
+        raise RuntimeError("The installed Claude SDK cannot enforce the Bash tool deadline")
+    options_kwargs.setdefault("hooks", {})["PostToolUse"] = [
+        HookMatcher(matcher="Bash", hooks=[_stop_expired_bash], timeout=10)
+    ]
+
     async def _interrupt(client) -> bool:
         # interrupt() is a coroutine — an un-awaited call never reaches the
         # CLI and the turn keeps running (the historical cancel-does-nothing
@@ -3882,6 +4343,9 @@ async def _real_agent_loop(
         turn_active = False
         running_turn_id: str | None = None
         dropped_turn_ids: set[str] = set()
+        facts = RunFacts()
+        merge = TurnMerge()
+        current_model: str | None = None
 
         def _cancel_action(cancel: dict) -> str:
             """What a ``cancel`` frame does: ``interrupt`` the executing turn,
@@ -3947,7 +4411,11 @@ async def _real_agent_loop(
                 # Stale (turn already over / runner respawned) — resolve()
                 # drops unknown ids silently.
                 if gate is not None:
-                    gate.resolve(str(frame.get("request_id", "")), str(frame.get("decision", "")))
+                    gate.resolve(
+                        str(frame.get("request_id", "")),
+                        str(frame.get("decision", "")),
+                        str(frame.get("change") or ""),
+                    )
                 continue
 
             if t == "question_answer":
@@ -3970,8 +4438,20 @@ async def _real_agent_loop(
 
             text = frame.get("text", "")
             running_turn_id = frame.get("turn_id")
+            mergeable = bool(frame.get("mergeable"))
+            follow_ups = _take_follow_ups(pending_frames, dropped_turn_ids) if mergeable else []
+            cut_short = merge.cut_short and mergeable
+            if follow_ups or cut_short:
+                text = _merged_prompt([text, *(f.get("text", "") for f in follow_ups)], cut_short=cut_short)
+            merge.cut_short = False
+            merge.begin(mergeable)
             turn_active = True
+            facts.begin_turn(running_turn_id)
 
+            requested_model = str(frame.get("model") or "").strip() or None
+            if requested_model != current_model:
+                await client.set_model(requested_model)
+                current_model = requested_model
             await client.query(text)
 
             # Consume the turn as a concurrent task while this loop keeps
@@ -3986,9 +4466,17 @@ async def _real_agent_loop(
             if stop_signal is not None:
                 stop_signal.reset()
             turn_task = asyncio.create_task(
-                _consume_turn(client, tool_calls_per_turn=tool_calls_per_turn, gate=gate, question_gate=question_gate)
+                _consume_turn(
+                    client,
+                    tool_calls_per_turn=tool_calls_per_turn,
+                    gate=gate,
+                    question_gate=question_gate,
+                    facts=facts,
+                    merge=merge,
+                )
             )
             interrupted_this_turn = False
+            merge_task: asyncio.Task | None = asyncio.create_task(merge.ready.wait())
             # Woken when a gate gives up on an absent user — the first
             # unanswered question, or the cap-th unanswered approval.
             # Watched HERE, alongside the cancel frame, because this task
@@ -3999,15 +4487,28 @@ async def _real_agent_loop(
             try:
                 while not turn_task.done():
                     ft = _frame_task()
-                    watched: set[asyncio.Future] = {turn_task, ft}
+                    watched: set[asyncio.Future] = {turn_task, ft, timeout_stop_failure}
                     if stop_task is not None:
                         watched.add(stop_task)
+                    if merge_task is not None:
+                        watched.add(merge_task)
                     await asyncio.wait(watched, return_when=asyncio.FIRST_COMPLETED)
+                    if timeout_stop_failure.done():
+                        turn_task.cancel()
+                        await asyncio.gather(turn_task, return_exceptions=True)
+                        raise timeout_stop_failure.result()
+                    if merge_task is not None and merge_task.done():
+                        merge_task = None
+                        if not turn_task.done():
+                            interrupted_this_turn = True
+                            facts.note_cause("follow_up_merged")
+                            await _interrupt(client)
                     if stop_task is not None and stop_task.done():
                         # Nobody is answering. End the turn exactly the way
                         # Stop does, rather than let the model spend the rest
                         # of it acting on answers it made up.
                         stop_task = None
+                        facts.note_cause("human_input_timeout")
                         if gate is not None:
                             gate.cancel_all()
                         if question_gate is not None:
@@ -4042,6 +4543,11 @@ async def _real_agent_loop(
                         mid_action = _cancel_action(mid) if mid.get("type") == "cancel" else None
                         if mid_action == "drop":
                             dropped_turn_ids.add(mid["turn_id"])
+                            if merge.waiting and not _live_follow_ups(pending_frames, dropped_turn_ids):
+                                if merge_task is not None and not merge_task.done():
+                                    merge_task.cancel()
+                                    merge.withdraw()
+                                    merge_task = asyncio.create_task(merge.ready.wait())
                         elif mid_action == "ignore":
                             pass
                         elif mid.get("type") == "cancel":
@@ -4055,6 +4561,7 @@ async def _real_agent_loop(
                             if question_gate is not None:
                                 question_gate.cancel_all()
                             interrupted_this_turn = True
+                            facts.note_cause("cancel_requested")
                             await _interrupt(client)
                         elif mid.get("type") == "approval_decision":
                             # Mid-turn is the normal case: the tool call is
@@ -4063,6 +4570,7 @@ async def _real_agent_loop(
                                 gate.resolve(
                                     str(mid.get("request_id", "")),
                                     str(mid.get("decision", "")),
+                                    str(mid.get("change") or ""),
                                 )
                         elif mid.get("type") == "question_answer":
                             # Mid-turn is the normal case here too: the
@@ -4076,12 +4584,16 @@ async def _real_agent_loop(
                         else:
                             # user_msg / _eof: keep for after the turn, in order.
                             pending_frames.append(mid)
+                            if mid.get("type") == "user_msg" and _all_user_msgs_mergeable(pending_frames):
+                                merge.follow_up()
             finally:
                 # A turn that ends normally leaves this task parked on an
                 # Event nobody will set, so without the cancel the runner
                 # accumulates one dangling waiter per turn for its whole life.
                 if stop_task is not None:
                     stop_task.cancel()
+                if merge_task is not None:
+                    merge_task.cancel()
             if interrupted_this_turn and turn_task.exception() is not None:
                 # Some SDK/CLI builds surface a user interrupt as an exception
                 # out of receive_response() instead of a graceful
@@ -4094,18 +4606,132 @@ async def _real_agent_loop(
                     file=sys.stderr,
                     flush=True,
                 )
+                facts.emit_end(stream_broken=True)
             else:
-                await turn_task  # propagate a crashed turn (outer handler emits error frame)
+                try:
+                    await turn_task
+                except Exception:
+                    facts.emit_end(crashed=True)
+                    raise
+                facts.emit_end()
             # `done` is emitted here, not inside `_consume_turn`, so it never
             # fires ahead of a genuine crash: `await turn_task` above raises
             # before reaching this line, and the manager's `error` frame
             # handler (not `done`) is what runs — preserving the turn buffer
             # so the partial answer already streamed to the user gets saved
             # (Devin Review on #975).
+            if merge.merged_away():
+                if _live_follow_ups(pending_frames, dropped_turn_ids):
+                    _emit({"type": "turn_merged"})
+                    merge.cut_short = True
+                else:
+                    recovered = merge.recover()
+                    if recovered is not None:
+                        _emit(recovered)
             _emit({"type": "done"})
+            for _absorbed in follow_ups:
+                _emit({"type": "turn_merged"})
+                _emit({"type": "done"})
             # Between turns: a late cancel for the turn just finished is moot.
             turn_active = False
             running_turn_id = None
+
+
+FOLLOW_UP_CUT_SHORT_NOTE = (
+    "[You were still answering my previous message when I sent this, so that answer was stopped before I saw it. "
+    "Answer everything I asked in one reply.]"
+)
+FOLLOW_UPS_QUEUED_NOTE = "[I sent these messages one after another. Answer them together in one reply.]"
+_USAGE_KEYS = ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_tokens")
+
+
+class TurnMerge:
+    def __init__(self) -> None:
+        self.mergeable = False
+        self.waiting = False
+        self.answered = False
+        self.cut_short = False
+        self.suppressed: dict | None = None
+        self.open_tools: set[str] = set()
+        self.ready = asyncio.Event()
+        self.carried = dict.fromkeys(_USAGE_KEYS, 0)
+
+    def begin(self, mergeable: bool) -> None:
+        self.mergeable = mergeable
+        self.waiting = False
+        self.answered = False
+        self.suppressed = None
+        self.open_tools.clear()
+        self.ready.clear()
+
+    def follow_up(self) -> None:
+        if self.mergeable and not self.waiting:
+            self.waiting = True
+            if not self.open_tools:
+                self.ready.set()
+
+    def withdraw(self) -> None:
+        self.waiting = False
+        self.ready.clear()
+
+    def tool_started(self, tool_use_id: str) -> None:
+        self.open_tools.add(tool_use_id)
+
+    def tool_finished(self, tool_use_id: str) -> None:
+        self.open_tools.discard(tool_use_id)
+        if self.waiting and not self.open_tools:
+            self.ready.set()
+
+    def recover(self) -> dict | None:
+        suppressed = self.suppressed
+        self.suppressed = None
+        self.waiting = False
+        if suppressed is None or not str(suppressed.get("content") or "").strip():
+            return None
+        self.answered = True
+        recovered = {**suppressed, **{key: self.carried[key] for key in _USAGE_KEYS}}
+        self.carried = dict.fromkeys(_USAGE_KEYS, 0)
+        return recovered
+
+    def merged_away(self) -> bool:
+        return self.waiting and not self.answered
+
+    def settle_usage(self, usage: dict) -> dict | None:
+        if self.waiting:
+            for key in _USAGE_KEYS:
+                self.carried[key] += int(usage.get(key) or 0)
+            return None
+        self.answered = True
+        settled = {key: int(usage.get(key) or 0) + self.carried[key] for key in _USAGE_KEYS}
+        self.carried = dict.fromkeys(_USAGE_KEYS, 0)
+        return settled
+
+
+def _all_user_msgs_mergeable(frames: list[dict]) -> bool:
+    return all(f.get("mergeable") for f in frames if f.get("type") == "user_msg")
+
+
+def _live_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> bool:
+    live = [f for f in pending_frames if f.get("type") == "user_msg" and f.get("turn_id") not in dropped_turn_ids]
+    return bool(live) and _all_user_msgs_mergeable(live)
+
+
+def _take_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> list[dict]:
+    taken: list[dict] = []
+    for frame in pending_frames:
+        if frame.get("type") != "user_msg":
+            continue
+        if not frame.get("mergeable") or frame.get("turn_id") in dropped_turn_ids:
+            break
+        taken.append(frame)
+    for frame in taken:
+        pending_frames.remove(frame)
+    return taken
+
+
+def _merged_prompt(texts: list[str], *, cut_short: bool) -> str:
+    note = FOLLOW_UP_CUT_SHORT_NOTE if cut_short else FOLLOW_UPS_QUEUED_NOTE
+    return "\n\n".join([note, *(t for t in texts if t.strip())])
 
 
 async def _consume_turn(
@@ -4114,6 +4740,8 @@ async def _consume_turn(
     tool_calls_per_turn: int = 50,
     gate: ApprovalGate | None = None,
     question_gate: QuestionGate | None = None,
+    facts: RunFacts | None = None,
+    merge: TurnMerge | None = None,
 ) -> None:
     """Drain one turn's ``receive_response()`` stream into outbound frames.
 
@@ -4147,38 +4775,19 @@ async def _consume_turn(
         if isinstance(result, list):
             result = " ".join(item.get("text", "") if isinstance(item, dict) else str(item) for item in result)
         frame = {
-                "type": "tool_result",
-                "id": block.tool_use_id,
-                # Dedicated pairing key: the manager's frame envelope
-                # (frame_seq.stamp_frame) OVERWRITES ``id`` with
-                # ``chat_id:seq`` before fan-out, so the UI can never pair
-                # tool_call↔tool_result via ``id`` — every tool block was
-                # stuck on "running…" forever. ``tool_use_id`` survives the
-                # stamp untouched.
-                "tool_use_id": block.tool_use_id,
-                # The tool NAME, same value as the paired tool_call's `tool`
-                # (the id lives in `tool_use_id`, above). Left out when this
-                # process never saw the call, never filled with the id.
-                "tool": tool_names_by_id.get(block.tool_use_id),
-                "result": result,
-                # Pairing clock for the manager's `chat.tool_call` duration:
-                # the difference between this and the call frame's stamp is
-                # the tool's real wall time, measured HERE where both frames
-                # are born, so nothing the manager does in between (a slow
-                # sink, a busy pump) can leak into it. Monotonic, this
-                # process only — meaningless on its own, never compared
-                # across processes.
-                "emitted_at": time.monotonic(),
-                # The SDK already knows whether the tool failed; forwarding it
-                # spares the client a guess. Without this the UI fell back to
-                # sniffing the payload for a leading "error"/"traceback", so a
-                # real failure whose text starts anywhere else ("Catalog Error:
-                # Table … does not exist") rendered with a success tick.
-                "is_error": bool(getattr(block, "is_error", False)),
-            }
+            "type": "tool_result",
+            "id": block.tool_use_id,
+            "tool_use_id": block.tool_use_id,
+            "tool": tool_names_by_id.get(block.tool_use_id),
+            "result": result,
+            "emitted_at": time.monotonic(),
+            "is_error": bool(getattr(block, "is_error", False)),
+        }
         if frame["tool"] is None:
             del frame["tool"]
         _emit(frame)
+        if merge is not None:
+            merge.tool_finished(block.tool_use_id)
 
     collected_text: list[str] = []
     tokens_in = 0
@@ -4194,12 +4803,39 @@ async def _consume_turn(
     cache_read_tokens = 0
     cache_creation_tokens = 0
     model = ""
-    # Per-turn tool-call budget: count tool_call emissions; on
-    # overflow emit a confirmation_required frame and break the loop
-    # so the agent pauses until the next user_msg (which counts as
-    # confirmation). Safety net against runaway tool chains.
     tool_calls_this_turn = 0
     budget_hit = False
+    stream_abandoned = False
+    answered = False
+    import claude_agent_sdk
+
+    dead_client_errors = tuple(
+        cls
+        for cls in (
+            getattr(claude_agent_sdk, "CLIConnectionError", None),
+            getattr(claude_agent_sdk, "ProcessError", None),
+        )
+        if isinstance(cls, type)
+    )
+
+    def _settle_answer() -> None:
+        usage = {
+            "tokens_in": tokens_in,
+            "tokens_out": tokens_out,
+            "cache_read_tokens": cache_read_tokens,
+            "cache_creation_tokens": cache_creation_tokens,
+        }
+        settled = merge.settle_usage(usage) if merge is not None else usage
+        answer = {
+            "type": "assistant_message",
+            "content": "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces),
+            "model": model,
+        }
+        if settled is not None:
+            _emit({**answer, **settled})
+        elif merge is not None:
+            merge.suppressed = answer
+
     # Text streamed via StreamEvent deltas this turn. Non-empty ⇒ the
     # completed TextBlock repeats text the user has already seen, so its
     # whole-block token frame is suppressed (it still feeds collected_text
@@ -4292,6 +4928,11 @@ async def _consume_turn(
                         "model": model,
                     }
                 )
+            if merge is not None:
+                merge.answered = True
+            if facts is not None:
+                facts.stream_abandoned = True
+            stream_abandoned = True
             _emit(
                 {
                     "type": "error",
@@ -4344,7 +4985,11 @@ async def _consume_turn(
                     pending.cancel()
                     pending = None
             break
-        if budget_hit:
+        except Exception as exc:
+            pending = None
+            if not budget_hit or isinstance(exc, dead_client_errors):
+                raise
+            print(f"turn ended with exception after the tool-call budget interrupt: {exc}", file=sys.stderr, flush=True)
             break
         if StreamEvent is not None and isinstance(msg, StreamEvent):
             # Token-level delta straight off the model stream. Only
@@ -4363,16 +5008,13 @@ async def _consume_turn(
                         _emit({"type": "token", "text": block.text})
                     collected_text.append(block.text)
                 elif isinstance(block, ToolUseBlock):
-                    if tool_calls_this_turn >= tool_calls_per_turn:
-                        _emit(
-                            {
-                                "type": "confirmation_required",
-                                "reason": "tool_call_budget",
-                                "budget": tool_calls_per_turn,
-                            }
-                        )
+                    if budget_hit:
+                        continue
+                    top_level = getattr(msg, "parent_tool_use_id", None) is None
+                    if top_level and tool_calls_this_turn >= tool_calls_per_turn:
                         budget_hit = True
-                        break
+                        await client.interrupt()
+                        continue
                     # ``tool_use_id`` is the per-call pairing key —
                     # echoed back verbatim by ``ToolResultBlock`` so
                     # the frontend can pair a tool_call with its
@@ -4383,6 +5025,8 @@ async def _consume_turn(
                     # carries the human-readable name for the inline
                     # block header.
                     tool_names_by_id[block.id] = block.name
+                    if merge is not None:
+                        merge.tool_started(block.id)
                     _emit(
                         {
                             "type": "tool_call",
@@ -4393,7 +5037,8 @@ async def _consume_turn(
                             "emitted_at": time.monotonic(),
                         }
                     )
-                    tool_calls_this_turn += 1
+                    if top_level:
+                        tool_calls_this_turn += 1
                 elif isinstance(block, ToolResultBlock):
                     _emit_tool_result(block)
             model = msg.model
@@ -4434,7 +5079,13 @@ async def _consume_turn(
                     flush=True,
                 )
 
+        elif isinstance(msg, SystemMessage):
+            if facts is not None:
+                facts.observe_system(msg)
+
         elif isinstance(msg, ResultMessage):
+            if facts is not None:
+                facts.observe_result(msg)
             if msg.usage:
                 tokens_in = msg.usage.get("input_tokens", tokens_in)
                 tokens_out = msg.usage.get("output_tokens", tokens_out)
@@ -4449,17 +5100,19 @@ async def _consume_turn(
             # boundaries into mid-word runs ("…znovu:Z MCP pull…" in the
             # persisted history). Deltas keep "" — they are sub-block
             # fragments of one segment.
-            _emit(
-                {
-                    "type": "assistant_message",
-                    "content": "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces),
-                    "tokens_in": tokens_in,
-                    "tokens_out": tokens_out,
-                    "cache_read_tokens": cache_read_tokens,
-                    "cache_creation_tokens": cache_creation_tokens,
-                    "model": model,
-                }
-            )
+            _settle_answer()
+            answered = True
+    if budget_hit and not stream_abandoned:
+        has_text = any(t.strip() for t in collected_text) or bool("".join(streamed_pieces))
+        if not answered and (has_text or (merge is not None and merge.waiting)):
+            _settle_answer()
+        _emit(
+            {
+                "type": "confirmation_required",
+                "reason": "tool_call_budget",
+                "budget": tool_calls_per_turn,
+            }
+        )
 
 
 async def _start_relay() -> int:
@@ -4521,6 +5174,9 @@ async def _start_relay() -> int:
         os.environ["CLOUD_ML_REGION"] = os.environ.get("AGNES_VERTEX_REGION", "")
     if os.environ.get("AGNES_GIT_BROKER", "").strip() == "1":
         _configure_git_broker_env(port)
+    if os.environ.get("AGNES_KNOWLEDGE_REPOSITORY", "").strip() == "1":
+        os.environ["AGNES_KNOWLEDGE_REPOSITORY_URL"] = f"http://127.0.0.1:{port}/knowledge-repository"
+        os.environ["GIT_TERMINAL_PROMPT"] = "0"
     return port
 
 
@@ -4559,11 +5215,17 @@ def _configure_git_broker_env(port: int) -> None:
 DEFAULT_HARNESS = "claude-code"
 
 
+async def _copilot_agent_loop(*args, **kwargs) -> None:
+    from app.chat.copilot_runtime import copilot_agent_loop
+
+    await copilot_agent_loop(*args, **kwargs)
+
+
 def _harness_registry() -> dict:
     """id → session-loop registry (the runner-side half of the
     ``app/chat/harness.py`` seam — this file runs standalone in the
     sandbox, so the registry lives here, not there)."""
-    return {"claude-code": _real_agent_loop}
+    return {"claude-code": _real_agent_loop, "copilot": _copilot_agent_loop}
 
 
 def _select_harness(requested: str | None):
@@ -4587,10 +5249,33 @@ def _select_harness(requested: str | None):
     return loop_fn
 
 
+def _elapsed_ms(started_ns: int) -> float:
+    return round(max(0, time.monotonic_ns() - started_ns) / 1_000_000, 3)
+
+
+def _relay_protocol_version(harness: str, expected: int | None) -> int:
+    from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
+    from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION, RELAY_PROTOCOL_VERSION
+
+    if expected == FAST_CONVERSATION_PROTOCOL_VERSION:
+        if harness != "copilot":
+            raise ValueError("The fixed conversation contract requires the Copilot engine")
+        return FAST_CONVERSATION_PROTOCOL_VERSION
+    return COPILOT_ROUTING_PROTOCOL_VERSION if harness == "copilot" else RELAY_PROTOCOL_VERSION
+
+
 async def amain() -> None:
+    runner_origin_ns = time.monotonic_ns()
+    copilot_diagnostics: dict[str, int | float] | None = (
+        {"runner_origin_ns": runner_origin_ns, "runner_pid": os.getpid()}
+        if os.environ.get("AGNES_HARNESS") == "copilot"
+        else None
+    )
     parser = argparse.ArgumentParser()
     parser.add_argument("--session-id", required=True)
-    parser.parse_args()  # validates required --session-id; value read from env
+    parser.add_argument("--expected-cli-wheel-sha256")
+    parser.add_argument("--expected-relay-protocol", type=int, choices=(2, 3, 4))
+    arguments = parser.parse_args()
 
     workdir = Path(os.environ.get("AGNES_WORKDIR", os.getcwd()))
 
@@ -4613,19 +5298,30 @@ async def amain() -> None:
         # `pip install --no-deps <uploaded wheel>` — it hits no network and
         # needs no broker. The relay only has to be up before the AGENT
         # subprocess spawns (`claude`, `agnes mcp`), which come further below.
-        _install_agnes_cli()
+        _install_agnes_cli(
+            copilot_diagnostics,
+            expected_wheel_sha256=(
+                arguments.expected_cli_wheel_sha256 if os.environ.get("AGNES_HARNESS") == "copilot" else None
+            ),
+        )
         # Now start the in-sandbox loopback relay and repoint this process's env
         # at it, before any CLI/MCP agent subprocess spawn — the real agent
         # loop's `claude` spawn and `_agnes_mcp_servers()`'s `agnes mcp` spawn
         # must see the rewritten AGNES_SERVER / ANTHROPIC_* env.
+        relay_ns = time.monotonic_ns()
         await _start_relay()
+        if copilot_diagnostics is not None:
+            copilot_diagnostics["relay_start_ms"] = _elapsed_ms(relay_ns)
         # Barrier: the workspace tree must be fully in /work before anything
         # reads or writes it — the marketplace bootstrap writes project-level
         # plugin state a late-finishing workspace extraction would clobber,
         # and the agent CLI (spawned eagerly by _real_agent_loop's `async
         # with`) loads CLAUDE.md/.claude from /work at boot. The wheel install
         # above deliberately does NOT gate on this — it overlaps the upload.
+        workspace_ns = time.monotonic_ns()
         await _wait_workspace_ready()
+        if copilot_diagnostics is not None:
+            copilot_diagnostics["workspace_wait_ms"] = _elapsed_ms(workspace_ns)
         # Register the marketplace the server shipped in the workspace, so the
         # user's stack plugins load with everything they contain — skills,
         # agents, slash commands, hooks, MCP servers. Offline by construction
@@ -4635,13 +5331,27 @@ async def amain() -> None:
         # sandbox deliberately holds no PAT, and the relay routes no marketplace
         # prefix), so it 401'd behind a `check=False` subprocess (#1552). After
         # the CLI install; before the reader attaches, for the same fd-0 reason.
-        installed_plugins = _register_workspace_marketplace(workdir)
+        installed_plugins = (
+            _register_workspace_marketplace(workdir) if os.environ.get("AGNES_HARNESS") != "copilot" else []
+        )
         # Best-effort, detached warm-up of any dependency a just-installed
         # skill declares (#1977) — scheduled, never awaited, so a slow or
         # failed pip resolve cannot delay runner_ready below.
         _warmup_skill_dependencies(workdir, installed_plugins)
 
-    _emit({"type": "runner_ready"})
+    loop_fn = _select_harness(os.environ.get("AGNES_HARNESS")) if not fake_agent else None
+    resolved_harness = next((name for name, fn in _harness_registry().items() if fn is loop_fn), "fake")
+    version = _relay_protocol_version(resolved_harness, arguments.expected_relay_protocol)
+    if copilot_diagnostics is not None:
+        copilot_diagnostics["runner_ready_ms"] = _elapsed_ms(runner_origin_ns)
+    _emit(
+        {
+            "type": "runner_ready",
+            "relay_protocol_version": version,
+            "harness": resolved_harness,
+            **({"copilot_diagnostics": copilot_diagnostics} if resolved_harness == "copilot" else {}),
+        }
+    )
     queue = await _stdin_lines()
 
     per_tool = float(os.environ.get("AGNES_PER_TOOL_CALL_SECONDS", "90"))
@@ -4678,7 +5388,7 @@ async def amain() -> None:
             stop_signal=stop_signal,
         )
     else:
-        loop_fn = _select_harness(os.environ.get("AGNES_HARNESS"))
+        assert loop_fn is not None
         try:
             await loop_fn(
                 queue,
@@ -4687,6 +5397,11 @@ async def amain() -> None:
                 gate=gate,
                 question_gate=question_gate,
                 stop_signal=stop_signal,
+                **(
+                    {"diagnostics": copilot_diagnostics, "fast_conversation": version == 4}
+                    if resolved_harness == "copilot"
+                    else {}
+                ),
             )
         except Exception as exc:
             _emit({"type": "error", "kind": "runner_exception", "message": str(exc)})

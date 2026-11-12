@@ -57,9 +57,23 @@ def jobs(monkeypatch):
     monkeypatch.setattr("src.repositories.jobs_repo", lambda: fake)
     monkeypatch.setattr(w, "agent_profiles_enabled", lambda: True)
     monkeypatch.setattr(w, "agent_runs_available", lambda: True)
-    monkeypatch.setattr(w, "runnable_agent", lambda user_id, ref: {"id": "agent_1", "slug": "bot"})
+    monkeypatch.setattr(
+        w, "runnable_agent", lambda user_id, ref: {"id": "agent_1", "slug": "bot", "owner_user_id": "u1"}
+    )
     monkeypatch.setattr("app.auth.access.can_access", lambda *a, **k: True)
-    monkeypatch.setattr(delivery, "_open_run", lambda *a, **k: "run_x")
+
+    def _create_legacy_job(payload, *, run, idempotency_key=None, **_kw):
+        from app.worker.registry import job_max_attempts
+
+        row = fake.enqueue(
+            "agent_response",
+            payload,
+            idempotency_key=idempotency_key,
+            max_attempts=job_max_attempts("agent_response", payload),
+        )
+        return {**row, "run_id": None if row.get("deduped") else "run_x"}
+
+    monkeypatch.setattr("app.chat.agent_jobs.create_legacy_job", _create_legacy_job)
     return fake
 
 

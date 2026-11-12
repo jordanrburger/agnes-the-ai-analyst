@@ -10,7 +10,7 @@ from scripts.bench_extraction.ontology import (
     render_for_llm,
 )
 
-_YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/ontology.yaml"
+_YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/bench_extraction/ontology.yaml"
 
 
 def test_both_renderings_cover_every_type():

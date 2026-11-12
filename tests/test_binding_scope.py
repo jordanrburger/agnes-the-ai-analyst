@@ -10,8 +10,6 @@ Tests:
 """
 from __future__ import annotations
 
-import json
-
 import duckdb
 import pytest
 
@@ -94,7 +92,7 @@ def test_wrong_guess_does_not_evict_other_users_code(conn):
     ).fetchone() is not None, "B's code was evicted by A's wrong guesses (cross-user DoS)"
 
 
-def test_audit_params_are_safe_json_not_fstring(conn):
+def test_audit_params_are_safe_json_not_fstring(conn, monkeypatch):
     """Audit params are built with json.dumps, not f-string interpolation.
 
     A slack_user_id containing a quote or JSON control char must not
@@ -108,35 +106,19 @@ def test_audit_params_are_safe_json_not_fstring(conn):
     # _ensure_table adds slack_user_id column; use named columns
     conn.execute("INSERT INTO users(id, email) VALUES ('uc','c@example.com')")
 
-    # Add audit_log table
-    conn.execute(
-        "CREATE TABLE audit_log ("
-        " id VARCHAR, timestamp TIMESTAMP, user_id VARCHAR, "
-        " action VARCHAR, params VARCHAR"
-        ")"
-    )
+    calls = []
+
+    class _CapturingAudit:
+        def log(self, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setattr("src.repositories.audit_repo", lambda: _CapturingAudit())
 
     result = redeem_verification_code(conn, user_email="c@example.com", code=code)
     assert result is True
 
-    row = conn.execute(
-        "SELECT params FROM audit_log WHERE action='slack.bind'"
-    ).fetchone()
-    if row is None:
-        # Audit write may fail silently if table schema differs; the important
-        # check is that the bind itself succeeded without corruption.
-        return
-
-    params_str = row[0]
-    # Must be valid JSON, and must not have an "injected" key at top level
-    try:
-        params = json.loads(params_str)
-    except json.JSONDecodeError as e:
-        pytest.fail(f"Audit params are not valid JSON: {params_str!r}  error: {e}")
-
-    assert "injected" not in params, (
-        f"Audit params contain injected key from f-string: {params}"
-    )
-    assert params.get("slack_user_id") == malicious_slack_id, (
-        f"slack_user_id not preserved correctly in audit: {params}"
-    )
+    binds = [c for c in calls if c.get("action") == "slack.bind"]
+    assert len(binds) == 1, calls
+    params = binds[0]["params"]
+    assert "injected" not in params
+    assert params["slack_user_id"] == malicious_slack_id

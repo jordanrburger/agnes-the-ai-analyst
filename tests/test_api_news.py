@@ -230,3 +230,30 @@ def test_unknown_version_returns_404(fresh_db):
         close_system_db()
     r = c.get("/api/admin/news/versions/999")
     assert r.status_code == 404
+
+
+def test_reader_endpoint_serves_published_news_only_when_enabled(fresh_db, monkeypatch):
+    from src.db import get_system_db, close_system_db
+    conn = get_system_db()
+    try:
+        admin = _make_admin_client(conn)
+        reader = _make_user_client(conn)
+    finally:
+        conn.close()
+        close_system_db()
+
+    monkeypatch.setenv("AGNES_NEWS_ENABLED", "0")
+    assert reader.get("/api/news").json()["detail"] == "news_disabled"
+
+    monkeypatch.setenv("AGNES_NEWS_ENABLED", "1")
+    r = reader.get("/api/news")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "news_not_published"
+
+    admin.put("/api/admin/news/draft", json={"intro": "<p>hi</p>", "content": "<h2>v1</h2><script>x</script>"})
+    admin.post("/api/admin/news/publish")
+    body = reader.get("/api/news").json()
+    assert body["version"] == 1
+    assert body["intro"] == "<p>hi</p>"
+    assert "<script" not in body["content"]
+    assert body["published_by"] == "admin@example.com"

@@ -45,18 +45,94 @@ several did. Neither is ever an error and neither is an empty panel.
 
 from __future__ import annotations
 
-import logging
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
+from src.metric_urls import metric_link, metrics_browse_path
+from src.source_links import source_urls_for_files
 
-logger = logging.getLogger(__name__)
+
+class CitationModel(BaseModel):
+    slug: str
+    title: str
+    href: str
+
+
+class CitationFact(BaseModel):
+    label: str
+    value: str
+
+
+class CitationBlock(BaseModel):
+    label: str
+    code: str
+
+
+class CitationList(BaseModel):
+    label: str
+    items: list[str]
+    code: bool
+
+
+class CitationColumn(BaseModel):
+    name: str | None = None
+    type: str | None = None
+    nullable: bool | None = None
+    masked: bool | None = None
+
+
+class CitationTerm(BaseModel):
+    """A cross-reference the panel can open in turn; ``kind`` and ``ref`` are null for a label that resolves nowhere."""
+
+    label: str
+    kind: Literal["table", "metric", "glossary"] | None = None
+    ref: str | None = None
+
+
+class CitationCandidate(BaseModel):
+    title: str
+    path: str | None = None
+    collection: str | None = None
+    url: str | None = None
+
+
+class CitationPreview(BaseModel):
+    collection_id: str | None = None
+    file_id: str | None = None
+    url: str
+
+
+class Citation(BaseModel):
+    """What the citation panel shows for one ``sources`` claim: ``missing`` and ``ambiguous`` are answers, not errors."""
+
+    kind: Literal["table", "metric", "glossary", "document"]
+    ref: str
+    status: Literal["ok", "missing", "ambiguous"]
+    eyebrow: str
+    title: str
+    subtitle: str | None = None
+    summary: str | None = None
+    detail: str | None = None
+    defined_in: list[CitationModel]
+    defined_in_label: str | None = None
+    facts: list[CitationFact]
+    blocks: list[CitationBlock]
+    lists: list[CitationList]
+    columns: list[CitationColumn]
+    terms: list[CitationTerm]
+    candidates: list[CitationCandidate]
+    href: str | None = None
+    href_label: str
+    source_url: str | None = None
+    preview: CitationPreview | None = None
+
 
 router = APIRouter(tags=["chat"])
 
@@ -145,6 +221,7 @@ def _blank(kind: str, ref: str) -> dict[str, Any]:
         "candidates": [],
         "href": None,
         "href_label": _DOOR_LABEL[kind],
+        "source_url": None,
         "preview": None,
     }
 
@@ -183,8 +260,8 @@ def _declaring(user: dict, conn: duckdb.DuckDBPyConnection) -> DeclaringModels:
 
 
 def _metric(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
-    from app.api.metrics import _first_inaccessible_table, plain_description
-    from src.rbac import get_accessible_tables, table_not_in_stack_message
+    from app.api.metrics import _first_inaccessible_table, metric_not_shared_message, plain_description
+    from src.rbac import get_accessible_tables
     from src.repositories import metric_repo
 
     out = _blank("metric", ref)
@@ -193,25 +270,15 @@ def _metric(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, 
     if metric is None:
         out["status"] = "missing"
         out["detail"] = "The answer named this metric, but nothing by that id is defined here."
-        return _browse_door(out, "/semantic-layer?tab=all_metrics", "Browse all metrics")
+        return _browse_door(out, metrics_browse_path(), "Browse all metrics")
 
     accessible_ids = get_accessible_tables(user, conn)
     allowed = None if accessible_ids is None else set(accessible_ids)
-    denial_id = _first_inaccessible_table(metric, allowed)
-    if denial_id is not None:
-        # The same 403, with the same sentence, that `GET /api/metrics/{id}`
-        # raises — one rule, stated once.
-        raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial_id))
+    if _first_inaccessible_table(metric, allowed) is not None:
+        raise HTTPException(status_code=403, detail=metric_not_shared_message(ref))
 
-    # The tab's `?q=` filters on what the ROW says — name, display name,
-    # description, synonyms — and never on the registry id (`data-ft` in
-    # semantic_layer_list.html). A `metric:` line carries the ID, so sending it
-    # through `q` opened the page filtered to nothing: the one door out of the
-    # panel landed on "Nothing matches that search" for a metric that exists
-    # and is healthy. Built from the row's own `name`, which is the rule
-    # `router._document_metric_hrefs` already follows for this same page.
-    out["href"] = (
-        f"/semantic-layer?tab=all_metrics&q={quote(str(metric.get('name') or metric.get('display_name') or ref))}"
+    out["href"] = metric_link(
+        str(metric.get("id") or ref), str(metric.get("name") or metric.get("display_name") or ref)
     )
     out["title"] = metric.get("display_name") or metric.get("name") or ref
     out["subtitle"] = metric.get("id") or ref
@@ -398,10 +465,9 @@ def _source_label(source: str | None) -> str | None:
 
 
 def _table(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
-    from app.resource_types import ResourceType
+    from app.api.catalog import table_parent_packages_and_access
     from app.web.catalog_view import table_columns
-    from src.rbac import can_access_table, get_accessible_ids
-    from src.repositories import data_packages_repo, sync_state_repo, table_registry_repo
+    from src.repositories import sync_state_repo, table_registry_repo
 
     out = _blank("table", ref)
     out["href"] = f"/catalog/t/{quote(ref)}"
@@ -417,25 +483,16 @@ def _table(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, A
 
     # The gate `/catalog/t/{id}` applies, in the same order: admin god-mode, a
     # grant on ANY Data Package containing the table, or the table-level check.
-    accessible_pkg_ids = get_accessible_ids(user, ResourceType.DATA_PACKAGE.value, conn)
-    is_admin = accessible_pkg_ids is None
-    packages: list[str] = []
-    has_grant = False
-    try:
-        member_map = data_packages_repo().list_member_ids_bulk()
-        for p in data_packages_repo().list(limit=10000):
-            if ref not in member_map.get(p["id"], []):
-                continue
-            packages.append(p["name"])
-            if not is_admin and p["id"] in accessible_pkg_ids:
-                has_grant = True
-    except Exception:
-        logger.warning("citation: could not enumerate parent packages for %s", ref, exc_info=True)
-    if not (is_admin or has_grant or can_access_table(user, ref, conn)):
+    parent_packages, allowed = table_parent_packages_and_access(ref, user, conn)
+    packages = [p["name"] for p in parent_packages]
+    if not allowed:
+        from src.table_retirement import retired_refusal
+
         raise HTTPException(
             status_code=403,
-            detail=(
-                f"'{table.get('name') or ref}' is not in a data package you have access to. "
+            detail=retired_refusal(ref, user, conn)
+            or (
+                f"'{ref}' is not in a data package you have access to. "
                 "Ask an admin to share it with one of your groups."
             ),
         )
@@ -503,10 +560,12 @@ def _document(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str
     tool call) is a separate change, deliberately left out of this fix.
     """
     from app.chat.document_links import resolve_document_matches
+    from src.sharepoint_access.scope import read_scope_for_request
 
     out = _blank("document", ref)
 
-    matches = resolve_document_matches(ref, user)
+    scope = read_scope_for_request(user)
+    matches = resolve_document_matches(ref, user, scope)
     if not matches:
         out["status"] = "missing"
         out["detail"] = "No file you can open matches this citation — nothing here is named that."
@@ -533,6 +592,8 @@ def _document(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str
     out["title"] = row.get("filename") or ref
     out["subtitle"] = row.get("path") or None
     out["href"] = hit["url"]
+    url_scope = scope if scope.can_read_corpus(corpus["id"]) else scope.widened_by_file_grant(corpus["id"])
+    out["source_url"] = source_urls_for_files(url_scope, [row["id"]]).get(row["id"])
     out["facts"] = _facts(
         ("Collection", corpus.get("name") or corpus.get("slug")),
         ("Type", (row.get("file_type") or "").lstrip(".").upper() or None),
@@ -561,7 +622,7 @@ def _document(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str
 _RESOLVERS = {"metric": _metric, "glossary": _glossary, "table": _table, "document": _document}
 
 
-@router.get("/api/chat/citation")
+@router.get("/api/chat/citation", response_model=Citation, response_model_exclude_unset=True)
 async def get_citation(
     kind: str = Query(..., description="One of table / metric / glossary / document"),
     ref: str = Query(..., min_length=1, description="The claim's ref, exactly as the answer wrote it"),

@@ -35,79 +35,6 @@ def _auth(token: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
-class TestStampRequestId:
-    def test_stamps_current_request_id_when_bound(self):
-        from app.job_correlation import ENQUEUED_BY_REQUEST_KEY, stamp_request_id
-        from app.logging_config import request_id_var
-
-        token = request_id_var.set("req-abc-123")
-        try:
-            stamped = stamp_request_id({"a": 1})
-        finally:
-            request_id_var.reset(token)
-
-        assert stamped == {"a": 1, ENQUEUED_BY_REQUEST_KEY: "req-abc-123"}
-
-    def test_noop_when_no_request_id_bound(self):
-        from app.job_correlation import ENQUEUED_BY_REQUEST_KEY, stamp_request_id
-        from app.logging_config import request_id_var
-
-        assert request_id_var.get() is None  # nothing bound in this test's context
-        payload = {"a": 1}
-        stamped = stamp_request_id(payload)
-        assert stamped == {"a": 1}
-        assert ENQUEUED_BY_REQUEST_KEY not in stamped
-
-    def test_does_not_mutate_the_original_payload(self):
-        from app.job_correlation import ENQUEUED_BY_REQUEST_KEY, stamp_request_id
-        from app.logging_config import request_id_var
-
-        token = request_id_var.set("req-xyz")
-        try:
-            original = {"a": 1}
-            stamped = stamp_request_id(original)
-        finally:
-            request_id_var.reset(token)
-
-        assert ENQUEUED_BY_REQUEST_KEY not in original
-        assert stamped is not original
-
-
-class TestBindUnbindRequestId:
-    def test_binds_present_string_key(self):
-        from app.job_correlation import bind_request_id, unbind_request_id
-        from app.logging_config import request_id_var
-
-        tok = bind_request_id({"_enqueued_by_request": "req-1"})
-        try:
-            assert request_id_var.get() == "req-1"
-        finally:
-            unbind_request_id(tok)
-        assert request_id_var.get() is None
-
-    @pytest.mark.parametrize(
-        "payload_json",
-        [
-            None,
-            {},
-            {"_enqueued_by_request": None},
-            {"_enqueued_by_request": 12345},
-            {"_enqueued_by_request": ""},
-            "not-a-dict",
-        ],
-    )
-    def test_missing_or_malformed_key_binds_nothing(self, payload_json):
-        from app.job_correlation import bind_request_id, unbind_request_id
-        from app.logging_config import request_id_var
-
-        assert request_id_var.get() is None
-        tok = bind_request_id(payload_json)
-        assert tok is None
-        assert request_id_var.get() is None
-        unbind_request_id(tok)  # must be a safe no-op
-        assert request_id_var.get() is None
-
-
 # ---------------------------------------------------------------------------
 # 2. API layer — POST /api/jobs stamps the enqueuing request's id
 # ---------------------------------------------------------------------------
@@ -179,9 +106,12 @@ def worker_db(tmp_path, monkeypatch):
     close_system_db()
 
 
-async def _run_and_cancel(coro, duration_s: float) -> None:
+async def _run_until_done(coro, repo, job_id: str, timeout_s: float = 15.0) -> None:
     task = asyncio.create_task(coro)
-    await asyncio.sleep(duration_s)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_s
+    while repo.get(job_id)["status"] != "done" and loop.time() < deadline:
+        await asyncio.sleep(0.02)
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
@@ -203,9 +133,9 @@ class TestWorkerBindsRequestId:
         register_kind(JobKind(name="rid_test", handler=handler, lane=LIGHT_LANE, lease_seconds=30))
 
         repo = jobs_repo()
-        repo.enqueue("rid_test", {"_enqueued_by_request": "req-worker-42"})
+        job = repo.enqueue("rid_test", {"_enqueued_by_request": "req-worker-42"})
 
-        asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+        asyncio.run(_run_until_done(worker_loop(worker_id="test-worker", poll_interval_s=0.05), repo, job["id"]))
 
         assert observed == ["req-worker-42"]
         # Must not leak into this test's own context after the run.
@@ -227,7 +157,7 @@ class TestWorkerBindsRequestId:
         repo = jobs_repo()
         job = repo.enqueue("no_rid_test", {})  # no _enqueued_by_request key at all
 
-        asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+        asyncio.run(_run_until_done(worker_loop(worker_id="test-worker", poll_interval_s=0.05), repo, job["id"]))
 
         assert observed == [None]
         row = repo.get(job["id"])
@@ -249,7 +179,7 @@ class TestWorkerBindsRequestId:
         repo = jobs_repo()
         job = repo.enqueue("bad_rid_test", {"_enqueued_by_request": 999})  # malformed: not a string
 
-        asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+        asyncio.run(_run_until_done(worker_loop(worker_id="test-worker", poll_interval_s=0.05), repo, job["id"]))
 
         assert observed == [None]
         row = repo.get(job["id"])

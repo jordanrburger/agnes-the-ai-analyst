@@ -42,7 +42,11 @@ each person run `agnes telemetry enable`.
   the server reads the resource attribute `agnes.user` and the owner is
   `claimed`. Both Claude Code and Codex were confirmed to send it (2026-10-06).
   A claimed owner is replaced when the person's own token or an upload arrives.
-- Without that attribute the session is `unassigned` until an admin assigns the
+- Without that attribute the server falls back to the e-mail the client puts
+  on its own events (`user.email`; for Claude Code that is the e-mail of the
+  Claude account the person signed in with). When it matches an active Agnes
+  account, the owner is `claimed` the same way.
+- Without either, the session is `unassigned` until an admin assigns the
   client identity it arrived with:
 
   ```bash
@@ -53,7 +57,16 @@ each person run `agnes telemetry enable`.
   ```
 
   Assigning moves the identity's existing sessions to that account.
-- Only `agnes.user` is read. There is no device attribute.
+- Only `agnes.user` and `user.email` are read for attribution. The one other
+  resource attribute read is `os.type`, kept on the session as `os_type`
+  (`darwin`, `linux`, `windows`) so a rollout that misbehaves on one platform
+  can be checked from the session overviews. There is no device attribute.
+- **Claude desktop app, Code tab.** The desktop app starts its bundled Claude
+  Code with its own `OTEL_SERVICE_NAME=claude-code-desktop` and
+  `OTEL_RESOURCE_ATTRIBUTES`, and settings cannot override either (measured on
+  2026-10-08). The server accepts `claude-code-desktop` as Claude Code, but an
+  `agnes.user` set through managed settings never arrives from the Code tab,
+  so those sessions are attributed through `user.email` or by an admin.
 
 ## Claude Code: machine-wide settings
 
@@ -96,10 +109,21 @@ relying on it.
     "OTEL_LOG_USER_PROMPTS": "1",
     "OTEL_LOG_ASSISTANT_RESPONSES": "1",
     "OTEL_LOG_TOOL_DETAILS": "1",
-    "OTEL_LOG_TOOL_CONTENT": "1"
+    "OTEL_LOG_TOOL_CONTENT": "1",
+    "OTEL_EXPORTER_OTLP_TIMEOUT": "25000",
+    "CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS": "10000"
   }
 }
 ```
+
+The last two lines keep batches from being dropped:
+
+- **`OTEL_EXPORTER_OTLP_TIMEOUT`.** By default the exporter gives each batch 10 s and retries a busy answer only
+  when the retry fits into what is left of that time. At 25 s up to five retries fit. Do not set it above
+  30000: that is the batch processor's own export limit (`OTEL_BLRP_EXPORT_TIMEOUT`, `OTEL_BSP_EXPORT_TIMEOUT`).
+- **`CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS`.** By default Claude Code waits 2 s for the last batches when it exits,
+  and drops what is not sent by then. That cuts the end off short sessions and `claude -p` runs. The wait
+  only lasts that long when the server is slow or unreachable.
 
 This file is the same on every machine, so it carries no per-person line.
 Attribution to a person comes from `OTEL_RESOURCE_ATTRIBUTES`, which is
@@ -111,7 +135,8 @@ export OTEL_RESOURCE_ATTRIBUTES="agnes.user=person@example.com"
 
 or generate a managed file per user that adds
 `"OTEL_RESOURCE_ATTRIBUTES": "agnes.user=person@example.com"` to the `env`
-block. Without it, sessions are `unassigned` (see above).
+block. Without it, sessions fall back to `user.email` and otherwise stay
+`unassigned` (see above).
 
 ### Per-person token, helper variant
 
@@ -122,10 +147,38 @@ never in the file:
 { "otelHeadersHelper": "<agnes> --profile <profile> telemetry headers" }
 ```
 
-`agnes telemetry headers` prints the stored token as a JSON header and is what
-`agnes telemetry enable` writes into the user's own `~/.claude/settings.json`.
-The person must have run `agnes telemetry enable` (or have a token stored by
-other means) for the helper to answer.
+`agnes telemetry headers` prints the stored token as a JSON header. What
+`agnes telemetry enable` writes into the user's own `~/.claude/settings.json`
+is a different helper that does not need the CLI to start: a script in the
+profile's config directory (`~/.config/agnes/telemetry-headers.sh`, or
+`telemetry-headers.cmd` on Windows) that prints `telemetry-headers.json`
+(mode 0600) beside it, a file `enable` and `agnes update` write only from a
+token stored for the server Claude Code is pointed at. On macOS and Linux the
+script adds an `X-Agnes-Folder` header, a fingerprint of the session's folder
+(`docs/api-reference.md`, OTLP ingest), or `unknown` when no SHA-256 tool is
+found; `agnes telemetry headers` does not send one. Either helper answers
+only after the person has run `agnes telemetry enable` (or has a token stored
+by other means). On a managed machine, `agnes onboard
+--telemetry` does that right after sign-in. The helper answers whenever a server
+is configured and the stored token belongs to it: the telemetry token is its own
+credential, so it keeps working after the CLI login expires. It refuses, printing
+`{}`, only when no token is stored or the stored token belongs to another server.
+An explicit `agnes auth logout` is different from an expired login: it revokes
+the stored telemetry token on the server and, once the server confirms (or says
+it is already gone), deletes the local record and the header file, leaving the
+client settings in place, so the helper then refuses with "No telemetry token
+stored. Run: agnes telemetry enable" (the script `enable` writes: "No Agnes
+telemetry token for this server on this machine. Run: agnes telemetry
+enable"). If the revoke cannot be confirmed, or the record belongs to
+another server, the record is kept (logout warns; `agnes telemetry disable`
+retries) and the helper keeps answering.
+
+For unattended installs, `agnes onboard --json --yes` never prompts in the
+terminal (the optional auto-mode trust declaration is skipped and reported as the
+`marketplace-trust` step; when a sign-in is needed the browser flow still opens
+and waits up to the login timeout; `--no-browser` with no credential prints the URL and waits, and with a
+rejected saved token it exits 1) and `--login-timeout <seconds>` (30 to 3600, default 180) widens the
+browser sign-in wait for slow first logins.
 
 ## Codex: machine-wide configuration
 
@@ -177,3 +230,48 @@ data.
 report what the person-level setup looks like. `agnes admin telemetry
 ingest-status` shows the last batch and the unassigned and claimed counts for
 the instance.
+
+
+## People without a managed machine: require telemetry by group
+
+A contractor's laptop is not under the organisation's MDM, so nothing places a
+token on it. Instead the instance names the groups whose members must send
+their sessions, in `instance.yaml` (`/admin/server-config`):
+
+```yaml
+session_telemetry:
+  required_for_groups: ["Contractors"]
+```
+
+Group names are matched case-insensitively; a group that comes from the
+directory (Google, Okta, Microsoft group sync) works as well as one made on
+the Access page. `GET /api/me` then reports `telemetry.required: true` for a
+member, and the CLI acts on it:
+
+- `agnes onboard` turns session telemetry on for a member without the
+  `--telemetry` flag, with a personal token, exactly as `agnes telemetry
+  enable` does; the report's first `telemetry` row says
+  `required by the server for your group`.
+- `agnes update`, which Claude Code runs at every session start, turns it back
+  on when it was switched off (`agnes telemetry disable`, a deleted token, a
+  hand-edited settings file). When enabling fails, the step is an `error`, so
+  the next session opens with Claude telling the person.
+- `agnes telemetry status` and `agnes doctor` show `required by server`.
+- `agnes admin telemetry required` (`GET /api/admin/telemetry/required`, MCP
+  `admin_telemetry_required`) lists the members of those groups with when
+  their last session arrived and whether they hold a telemetry token; a member
+  with no session in the last 7 days (`--stale-after-days`) is marked stale.
+  That is the check to run before anyone is chased: a stale member's `agnes
+  update` will have reported an `error` step on their own machine.
+
+The policy is read on every call: adding a group or a member takes effect at
+the next `agnes onboard` or `agnes update`, without a restart. A member can
+still remove the settings by hand; what the server enforces is that they come
+back at the next session start, and that the sessions it receives are attributed to
+the person's own account (a `verified` owner).
+
+Machines under MDM keep their shared token: a shared token and a required group
+are independent, and a person on a managed machine who is also in a required
+group gets a personal token in their user settings on top of the managed ones.
+Keep the two populations apart (employees under MDM, contractors in the
+required group) unless that is what you want.

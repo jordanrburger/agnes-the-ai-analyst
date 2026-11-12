@@ -16,23 +16,45 @@ repo instead of a second live-Postgres suite).
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
+
+from src.observability.llm_context import LlmCallContext
+from src.observability.llm_record import build_record
+from tests.db_pg.conftest import (  # noqa: F401
+    _pg_engine_session,
+    _pg_url,
+    pg_backend,
+    pg_engine,
+    seeded_app_both,
+    state_backend,
+)
 
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+@pytest.mark.parametrize(
+    ("path", "token_key", "expected"),
+    [
+        pytest.param("/api/admin/telemetry/llm-cost", "analyst_token", 403, id="llm-cost-non_admin"),
+        pytest.param("/api/admin/telemetry/llm-cost", None, 401, id="llm-cost-anonymous"),
+        pytest.param("/api/admin/telemetry/llm-calls", "analyst_token", 403, id="llm-calls-non_admin"),
+        pytest.param("/api/admin/telemetry/llm-calls", None, 401, id="llm-calls-anonymous"),
+        pytest.param("/api/admin/telemetry/feedback", "analyst_token", 403, id="feedback-non_admin"),
+        pytest.param("/api/admin/telemetry/feedback", None, 401, id="feedback-anonymous"),
+        pytest.param("/api/admin/telemetry/web-journeys", "analyst_token", 403, id="web-journeys-non_admin"),
+        pytest.param("/api/admin/telemetry/web-journeys", None, 401, id="web-journeys-anonymous"),
+    ],
+)
+def test_telemetry_route_gate(seeded_app, path, token_key, expected):
+    c: TestClient = seeded_app["client"]
+    headers = _auth(seeded_app[token_key]) if token_key else {}
+    assert c.get(path, headers=headers).status_code == expected
+
+
 class TestLlmCostGating:
-    def test_non_admin_is_refused(self, seeded_app):
-        c: TestClient = seeded_app["client"]
-        r = c.get("/api/admin/telemetry/llm-cost", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code in (401, 403)
-
-    def test_anonymous_is_refused(self, seeded_app):
-        c: TestClient = seeded_app["client"]
-        assert c.get("/api/admin/telemetry/llm-cost").status_code in (401, 403)
-
     def test_answers_a_typed_501_on_duckdb(self, seeded_app):
         c: TestClient = seeded_app["client"]
         r = c.get("/api/admin/telemetry/llm-cost", headers=_auth(seeded_app["admin_token"]))
@@ -51,11 +73,6 @@ class TestLlmCostGating:
 
 
 class TestLlmCallsGating:
-    def test_non_admin_is_refused(self, seeded_app):
-        c: TestClient = seeded_app["client"]
-        r = c.get("/api/admin/telemetry/llm-calls", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code in (401, 403)
-
     def test_answers_a_typed_501_on_duckdb_even_with_no_id(self, seeded_app):
         """No session/turn/job/user id given — on Postgres this would be a
         400 (the ``one of ... is required`` check), but the repo dependency
@@ -67,11 +84,6 @@ class TestLlmCallsGating:
 
 
 class TestFeedbackGating:
-    def test_non_admin_is_refused(self, seeded_app):
-        c: TestClient = seeded_app["client"]
-        r = c.get("/api/admin/telemetry/feedback", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code in (401, 403)
-
     def test_answers_a_typed_501_on_duckdb(self, seeded_app):
         c: TestClient = seeded_app["client"]
         r = c.get("/api/admin/telemetry/feedback", headers=_auth(seeded_app["admin_token"]))
@@ -98,15 +110,6 @@ class TestChatCostNotesPointAtLlmCost:
 
 
 class TestWebJourneysGating:
-    def test_non_admin_is_refused(self, seeded_app):
-        c: TestClient = seeded_app["client"]
-        r = c.get("/api/admin/telemetry/web-journeys", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code in (401, 403)
-
-    def test_anonymous_is_refused(self, seeded_app):
-        c: TestClient = seeded_app["client"]
-        assert c.get("/api/admin/telemetry/web-journeys").status_code in (401, 403)
-
     def test_answers_a_typed_501_on_duckdb(self, seeded_app):
         c: TestClient = seeded_app["client"]
         r = c.get("/api/admin/telemetry/web-journeys", headers=_auth(seeded_app["admin_token"]))
@@ -206,3 +209,81 @@ class TestWebJourneysProjection:
         expected = {k: v for k, v in rows[0].items() if k != "low_sample"}
         assert body["journeys"] == [expected]
         assert body["notes"] == []
+
+
+COST_PATH = "/api/admin/telemetry/llm-cost"
+
+
+def _h(app):
+    return {"Authorization": f"Bearer {app['admin_token']}"}
+
+
+def _seed(*calls):
+    from src.repositories import llm_calls_repo
+
+    rows = []
+    for workload, purpose, model, tokens, status, error_type in calls:
+        usage = {"input_tokens": tokens, "output_tokens": 10, "cache_read_tokens": 0, "cache_creation_tokens": 0}
+        record = build_record(
+            kind="generation",
+            context=LlmCallContext(workload=workload, purpose=purpose),
+            provider="anthropic",
+            upstream="anthropic",
+            model_requested=model,
+            model_response=model,
+            usage=usage,
+            latency_ms=5,
+            status=status,
+            error_type=error_type,
+        )
+        rows.append(record.to_row())
+    llm_calls_repo().insert_batch(rows)
+
+
+def _pg_only(app):
+    if app["backend"] != "pg":
+        pytest.skip("llm_calls is Postgres-only")
+
+
+def _cost(app, by="workload"):
+    resp = app["client"].get(COST_PATH, params={"window": "all", "by": by}, headers=_h(app))
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _group(body, key):
+    return next(g for g in body["groups"] if g["key"] == key)
+
+
+def test_llm_cost_counts_failures_apart(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _seed(
+        ("session_analysis", "session_facets", "claude-haiku-5-5", 100, "ok", None),
+        ("session_analysis", "session_facets", "claude-haiku-5-5", 0, "error", "LLMModelNotFoundError"),
+        ("session_analysis", "session_facets", "claude-haiku-5-5", 50, "incomplete", None),
+    )
+    group = _group(_cost(seeded_app_both, by="model"), "claude-haiku-5-5")
+    assert group["calls"] == 1
+    assert group["failed_calls"] == 1
+    assert group["incomplete_calls"] == 1
+    assert group["error_types"] == ["LLMModelNotFoundError"]
+    assert group["input_tokens"] == 150
+
+
+def test_llm_cost_error_types_come_from_failed_calls_only(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _seed(("session_analysis", "session_facets", "claude-haiku-5-5", 50, "incomplete", "Interrupted"))
+    group = _group(_cost(seeded_app_both, by="model"), "claude-haiku-5-5")
+    assert group["failed_calls"] == 0
+    assert group["incomplete_calls"] == 1
+    assert group["error_types"] == []
+
+
+def test_llm_cost_model_with_only_failures(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _seed(("session_analysis", "session_facets", "claude-haiku-5.5", 0, "error", "LLMModelNotFoundError"))
+    body = _cost(seeded_app_both, by="model")
+    group = _group(body, "claude-haiku-5.5")
+    assert (group["calls"], group["failed_calls"]) == (0, 1)
+    assert body["totals"]["failed_calls"] == 1
+    assert body["totals"]["incomplete_calls"] == 0

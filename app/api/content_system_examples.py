@@ -29,7 +29,7 @@ def _service() -> Any:
 router = APIRouter(
     prefix="/api/admin/content-systems",
     tags=["content-systems"],
-    dependencies=[Depends(require_artifacts_enabled)],
+    dependencies=[Depends(require_admin), Depends(require_artifacts_enabled)],
 )
 
 
@@ -60,7 +60,7 @@ def _keywords(example: ShippedExample) -> list[str]:
 def _actor_for(user: Any) -> dict:
     from app.api.artifacts import _actor
 
-    return _actor(user, level="admin")
+    return {**_actor(user, level="admin"), "credential_surface": "all"}
 
 
 def _html_sha(example: ShippedExample) -> str:
@@ -202,12 +202,6 @@ def import_content_system_examples(user: Any = Depends(require_admin)) -> Conten
     return ContentSystemImportExamplesResponse(**result)
 
 
-def missing_example_slugs() -> list[str]:
-    artifacts = _service().repo
-    present = {row["example_slug"] for row in _repo().list() if artifacts.get(row["artifact_id"]) is not None}
-    return [example.slug for example in shipped_examples() if example.slug not in present]
-
-
 def _openable_example(slug: str, viewer: Any) -> dict | None:
     row = _repo().get(slug)
     if row is None:
@@ -230,4 +224,4 @@ def example_link_for(slug: str, viewer: Any) -> str | None:
     return _service().reader_urls(artifact).get("url") or f"/artifacts/{artifact['id']}"
 
 
-__all__ = ["example_artifact_for", "example_link_for", "missing_example_slugs", "router"]
+__all__ = ["example_artifact_for", "example_link_for", "router"]

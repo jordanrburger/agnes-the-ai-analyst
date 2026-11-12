@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import uuid
 
+from tests._page_refusal import refused_with
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -29,21 +31,11 @@ def _mk_pkg(name: str = "Revenue Core") -> str:
 
 
 class TestPageExists:
-    def test_renders_for_an_admin(self, seeded_app):
-        c = seeded_app["client"]
-        pkg_id = _mk_pkg()
-        r = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert 'id="agnes-spa"' in r.text
-        assert 'id="agnes-bootstrap"' in r.text
-
     def test_unknown_package_is_a_404(self, seeded_app):
         c = seeded_app["client"]
-        r = c.get(
-            "/admin/data-packages/pkg_does_not_exist",
-            headers=_auth(seeded_app["admin_token"]),
+        assert (
+            refused_with(c, "/admin/data-packages/pkg_does_not_exist", headers=_auth(seeded_app["admin_token"])) == 404
         )
-        assert r.status_code == 404
 
     def test_requires_admin(self, seeded_app):
         c = seeded_app["client"]

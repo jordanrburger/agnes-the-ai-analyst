@@ -93,9 +93,7 @@ exist for that reason and carry constraints worth knowing before editing:
     on `can_contribute_skill`, Store moderation on `can_store_moderation`.
     The rows STAY in this inventory on purpose:
     it is what `tests/test_web_admin_nav.py` walks to prove every admin page
-    has a home in the column, and the pages are hidden, not deleted. Add a new
-    flag in BOTH places — here and `_nav_flags` in `_admin_nav.html`, which
-    fails closed on a name it does not know.
+    has a home in the column, and the pages are hidden, not deleted.
   - `/admin/chat` — genuinely `require_admin`, but registered from
     `app/api/admin_chat.py` (a router with `prefix="/admin/chat"`), not
     `app/web/router.py`. `tests/test_web_admin_nav.py` reads BOTH modules for
@@ -138,6 +136,8 @@ from urllib.parse import parse_qs
 # No `icon`: rows in this column are label-only (the icons belong to the
 # primary rail, one tier up — see admin-nav.css's header).
 ADMIN_NAV_HOME: dict = {"label": "Overview", "href": "/admin"}
+IMPROVEMENT_PATH = "/admin/improvement"
+ADMIN_NAV_RIGHT_FLAGS: tuple[str, ...] = ("can_read_transcripts", "can_read_audit_log")
 
 # `divider_before` — the LABEL of the half this section opens. The partial
 # renders a small labelled rule above the row; the text lives here rather than
@@ -160,7 +160,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         "divider_before": "Manage",
         "href": "/admin/users",
         "tabs": [
-            {"label": "People", "href": "/admin/users", "match": ["/admin/users"]},
+            {"label": "People", "href": "/admin/users", "match": ["/admin/users", "/admin/service-accounts"]},
             # Groups USED to be the middle tab here. It moved to Access (below),
             # because a group is not a kind of person — it is the unit a grant is
             # written against, and every reason to create one ("Finance should
@@ -168,6 +168,11 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             # also left the instance with two lists of the same objects: this
             # table and the selector Access's editor already had.
             {"label": "Tokens", "href": "/admin/tokens", "match": ["/admin/tokens"]},
+            {
+                "label": "Artifact handover",
+                "href": "/admin/artifact-handover",
+                "match": ["/admin/artifact-handover"],
+            },
         ],
     },
     {
@@ -271,19 +276,6 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         ],
     },
     {
-        # DESTINATION. NO tabs. It had two — "Groups" and "Simulate a
-        # person" — and both stopped being true. "Groups" named one of the
-        # ways the page now groups its list (the other is by bundle), so a
-        # tab with that label promised a page rather than a grouping. And
-        # Simulate is the THIRD way of reading the same grants, by person,
-        # which makes it a third position in the page's own switch and not
-        # a second destination: `?by=group | bundle | person`.
-        #
-        # `?lens=simulate` still works and still lands on the person view —
-        # every existing link, bookmark and the per-group "See it as a
-        # person" keep working — it is just no longer a tab.
-        #
-        # `/admin/groups` and `/admin/groups/{id}` still 308 onto this page.
         "key": "access",
         "label": "Access",
         "icon": "shield-check",
@@ -293,6 +285,81 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         # `/admin/access` resolve to no section at all: the page's own path
         # was only ever matched by a tab of its own section.
         "match": ["/admin/access", "/admin/grants", "/admin/groups"],
+        "tabs": [
+            {
+                "label": "By group",
+                "href": "/admin/access",
+                "match": ["/admin/access", "/admin/grants", "/admin/groups"],
+            },
+            {
+                "label": "By resource",
+                "href": "/admin/access/resources",
+                "match": ["/admin/access/resources"],
+            },
+            {
+                "label": "By person",
+                "href": "/admin/access/people",
+                "match": ["/admin/access/people"],
+            },
+        ],
+    },
+    {
+        "key": "improvement",
+        "label": "Improvement",
+        "icon": "memory",
+        "href": IMPROVEMENT_PATH,
+        "when": "can_corporate_memory",
+        "tabs": [
+            {
+                "label": "Review",
+                "href": IMPROVEMENT_PATH,
+                "match": [IMPROVEMENT_PATH, f"{IMPROVEMENT_PATH}/proposals"],
+            },
+            {
+                "label": "Corporate memory",
+                "href": f"{IMPROVEMENT_PATH}/items",
+                "match": [f"{IMPROVEMENT_PATH}/items"],
+            },
+            {
+                "label": "Conflicts",
+                "href": f"{IMPROVEMENT_PATH}/conflicts",
+                "match": [f"{IMPROVEMENT_PATH}/conflicts"],
+            },
+            {
+                "label": "Source gaps",
+                "href": f"{IMPROVEMENT_PATH}/source-gaps",
+                "match": [f"{IMPROVEMENT_PATH}/source-gaps"],
+            },
+            {
+                "label": "Data requests",
+                "href": f"{IMPROVEMENT_PATH}/data-requests",
+                "match": [f"{IMPROVEMENT_PATH}/data-requests"],
+                "when": "can_cant_answer_reports",
+                "admin_only": True,
+            },
+            {
+                "label": "Open questions",
+                "href": f"{IMPROVEMENT_PATH}/questions",
+                "match": [f"{IMPROVEMENT_PATH}/questions"],
+                "when": "can_read_transcripts",
+                "admin_only": True,
+            },
+            {
+                "label": "Loop health",
+                "href": f"{IMPROVEMENT_PATH}/health",
+                "match": [f"{IMPROVEMENT_PATH}/health"],
+            },
+            {
+                "label": "Impact",
+                "href": f"{IMPROVEMENT_PATH}/impact",
+                "match": [f"{IMPROVEMENT_PATH}/impact"],
+            },
+            {
+                "label": "Topic Findings",
+                "href": f"{IMPROVEMENT_PATH}/findings",
+                "match": [f"{IMPROVEMENT_PATH}/findings"],
+            },
+        ],
     },
     {
         # Key stays `library` (it is the localStorage collapse key and the
@@ -360,23 +427,31 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "match": ["/admin/store"],
                 "when": "can_store_moderation",
             },
-            # Every agent people built, whoever owns it — owner, reach, who can
-            # use it, live tokens — with revoke and delete for a leaver's. It sat
-            # under People first (offboarding, next to Tokens) and read as odd
-            # there: People lists accounts, and an agent is a thing a person
-            # MADE. It belongs with the other user-made things admins curate,
-            # beside the moderation page where agent share approvals already
-            # land, and with agent TEMPLATES one row over (TCRD-282).
             {
                 "label": "Agents",
                 "href": "/admin/agents",
-                "gloss": "Every agent people built — owner, reach, who can use it",
+                "gloss": "Every agent people built, and requests to share one",
                 "match": ["/admin/agents"],
+                "tabs": [
+                    {"label": "All agents", "href": "/admin/agents", "match": ["/admin/agents"]},
+                    {
+                        "label": "Requests",
+                        "href": "/admin/agents/requests",
+                        "match": ["/admin/agents/requests"],
+                    },
+                ],
+            },
+            {
+                "label": "Apps",
+                "href": "/admin/apps",
+                "gloss": "Every app on the instance: transfer, delete, clean up idle ones",
+                "match": ["/admin/apps"],
+                "when": "can_data_apps",
             },
             {
                 "label": "Submissions",
                 "href": "/admin/store/submissions",
-                "gloss": "Plugins, skills and agents awaiting review",
+                "gloss": "Plugins, skills and agent templates awaiting review",
                 "match": ["/admin/store/submissions"],
             },
             # Conditional on the A3 PG-first ratchet, not on a feature flag an
@@ -401,12 +476,6 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "gloss": "Proposals submitted by non-admins",
                 "match": ["/admin/studio/suggestions"],
                 "when": "can_studio",
-            },
-            {
-                "label": "Corporate memory",
-                "href": "/admin/corporate-memory",
-                "gloss": "Approve knowledge from analyst sessions",
-                "match": ["/admin/corporate-memory"],
             },
             {
                 "label": "Knowledge digests",
@@ -462,9 +531,9 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             # the set an admin touches to change the INSTANCE, never to change
             # what a colleague can find.
             {
-                "label": "Server config",
+                "label": "Instance settings",
                 "href": "/admin/server-config",
-                "gloss": "Edit instance.yaml from the browser",
+                "gloss": "Name, logo, sign-in, limits and the rest of how this instance is set up",
                 "match": ["/admin/server-config"],
             },
             # ONE row for what were two: the managed prompts and the template
@@ -512,6 +581,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "href": "/admin/activity",
                 "gloss": "Every admin and user-mutating action",
                 "match": ["/admin/activity"],
+                "when": "can_read_audit_log",
             },
             {
                 "label": "Telemetry",
@@ -520,16 +590,25 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "match": ["/admin/telemetry", "/admin/usage"],
             },
             {
+                "label": "Apps",
+                "href": "/admin/app-usage",
+                "gloss": "Opens and people per app",
+                "match": ["/admin/app-usage"],
+                "when": "can_app_usage",
+            },
+            {
                 "label": "Analyst sessions",
                 "href": "/admin/sessions",
                 "gloss": "Collected transcripts and a viewer",
                 "match": ["/admin/sessions"],
+                "when": "can_read_transcripts",
             },
             {
                 "label": "Session analysis",
                 "href": "/admin/session-analysis",
                 "gloss": "Task categories, failures and sentiment across conversations",
                 "match": ["/admin/session-analysis"],
+                "when": "can_read_transcripts",
             },
             {
                 "label": "Chat runners",
@@ -726,7 +805,8 @@ def resolve_section_tabs(path: str, query: str = "") -> list[dict]:
     bare path.
 
     Returns ``[]`` for three legitimate reasons: the path is in a legacy
-    disclosure GROUP (its rows are the sidebar's, not a strip's), the section
+    disclosure GROUP on an item without tabs (its rows are the sidebar's, not
+    a strip's; an item with its own ``tabs`` renders them), the section
     is a tabless destination, or the path is off-nav entirely
     (``ADMIN_NAV_OFFNAV``). `_admin_tabs.html` renders nothing in each case, so
     a page never sprouts a one-tab strip.
@@ -744,6 +824,21 @@ def resolve_section_tabs(path: str, query: str = "") -> list[dict]:
         if section["key"] != key:
             continue
         tabs = section.get("tabs") or []
+        if not tabs:
+            # A GROUP's item may carry a strip of its own (Agents → Requests).
+            # Its tabs resolve like a destination's, against their own prefixes.
+            item = next((i for i in section.get("items") or [] if i["href"] == active_href), None)
+            tabs = (item or {}).get("tabs") or []
+            if tabs:
+                active_href = max(
+                    (
+                        (len(prefix), tab["href"])
+                        for tab in tabs
+                        for prefix in tab["match"]
+                        if _prefix_hit(path, prefix)
+                    ),
+                    default=(0, None),
+                )[1]
         # Pass 1 — does a lens tab win? At most one can: the first whose path
         # is the current path AND whose query pair is present in the request.
         lens_href: str | None = None
@@ -818,6 +913,16 @@ def attention_counts(signals: Iterable[tuple[str, int]]) -> dict[str, int]:
     return counts
 
 
+def attention_hints(signals: Iterable[tuple[str, str]]) -> dict[str, str]:
+    parts: dict[str, list[str]] = {}
+    for path, phrase in signals:
+        for key in (resolve_active_href(path), resolve_active_section_key(path)):
+            if key:
+                slot = key if key.startswith("/") else "section:" + key
+                parts.setdefault(slot, []).append(phrase)
+    return {key: ", ".join(phrases) + " waiting" for key, phrases in parts.items()}
+
+
 def resolve_home_active(path: str) -> bool:
     """Whether the sidebar's first row (``ADMIN_NAV_HOME``) is the active one.
 
@@ -828,13 +933,31 @@ def resolve_home_active(path: str) -> bool:
     return path.rstrip("/") == "/admin"
 
 
-def visible_sections(is_enabled: Callable[[str], bool]) -> list[dict]:
+def holder_entries(is_enabled: Callable[[str], bool]) -> list[dict]:
     out: list[dict] = []
     for section in ADMIN_NAV_SECTIONS:
-        key = "items" if section.get("items") else "tabs" if section.get("tabs") else None
-        if key is None:
-            out.append(section)
+        for entry in _section_entries(section):
+            if entry.get("admin_only"):
+                continue
+            if entry.get("when") in ADMIN_NAV_RIGHT_FLAGS and is_enabled(entry["when"]):
+                out.append({"label": entry["label"], "href": entry["href"], "icon": section["icon"]})
+    return out
+
+
+def visible_sections(is_enabled: Callable[[str], bool]) -> list[dict]:
+    out: list[dict] = []
+    pending_divider: str | None = None
+    for section in ADMIN_NAV_SECTIONS:
+        if section.get("when") and not is_enabled(section["when"]):
+            pending_divider = pending_divider or section.get("divider_before")
             continue
-        entries = [entry for entry in section[key] if not entry.get("when") or is_enabled(entry["when"])]
-        out.append({**section, key: entries})
+        key = "items" if section.get("items") else "tabs" if section.get("tabs") else None
+        shown = section
+        if key is not None:
+            entries = [entry for entry in section[key] if not entry.get("when") or is_enabled(entry["when"])]
+            shown = {**section, key: entries}
+        if pending_divider and not shown.get("divider_before"):
+            shown = {**shown, "divider_before": pending_divider}
+        pending_divider = None
+        out.append(shown)
     return out

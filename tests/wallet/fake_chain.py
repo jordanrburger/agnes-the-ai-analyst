@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
-from src.wallet.chain import Block, ChainEvent, ChainUnavailable
+from src.wallet.chain import Block, ChainBudgetExhausted, ChainEvent, ChainRateLimited, ChainUnavailable
 from src.wallet.networks import BASE_SEPOLIA
 
 TOKEN_NAME = "USDC"
@@ -23,7 +24,13 @@ class FakeChain:
     failed_receipts: set[str] = field(default_factory=set)
     owners: dict[tuple[str, int, str], str] = field(default_factory=dict)
     finalized: int = 0
+    latest: int | None = None
     calls: list[str] = field(default_factory=list)
+    rate_limited: bool = False
+    receipt_failure_at: int | None = None
+    receipt_error: ChainUnavailable | None = None
+    receipt_calls: list[tuple[int, float]] = field(default_factory=list)
+    on_receipt: Callable[[int], None] | None = None
 
     def _enter(self, name: str) -> None:
         self.calls.append(name)
@@ -39,6 +46,20 @@ class FakeChain:
     def balance_of(self, asset: str, address: str) -> int:
         self._enter("balance_of")
         return self.balances.get(address.lower(), 0)
+
+    def balance_at(self, asset: str, address: str, block_number: int) -> int:
+        self._enter("balance_at")
+        key = address.lower()
+        if key not in self.balances:
+            raise ChainUnavailable("balance_at: no balance set")
+        return self.balances[key]
+
+    def latest_block(self) -> Block:
+        self._enter("latest_block")
+        number = self.latest if self.latest is not None else self.finalized
+        if number not in self.blocks:
+            self.add_block(number)
+        return self.blocks[number]
 
     def chain_id(self) -> int:
         self._enter("chain_id")
@@ -71,6 +92,10 @@ class FakeChain:
         self, asset: str, address: str, from_block: int, to_block: int, *, max_blocks: int | None = None
     ) -> list[ChainEvent]:
         self._enter("events")
+        if self.rate_limited:
+            raise ChainRateLimited(
+                method="eth_getLogs", http_status=429, rpc_code=-32011, detail="request limit reached"
+            )
         wanted = address.lower()
         found = [
             e
@@ -87,6 +112,38 @@ class FakeChain:
             ),
             key=lambda e: (e.block_number, e.log_index),
         )
+
+    def receipt_events(
+        self,
+        asset: str,
+        address: str,
+        number: int,
+        *,
+        expected_parent: str | None = None,
+        remaining: Callable[[], float] | None = None,
+    ) -> tuple[Block, list[ChainEvent]]:
+        self._enter("receipt_events")
+        left = 15.0 if remaining is None else remaining()
+        if left <= 0:
+            raise ChainBudgetExhausted(f"block {number}: receipt budget exhausted")
+        self.receipt_calls.append((number, min(15.0, left)))
+        if self.on_receipt is not None:
+            self.on_receipt(number)
+        if self.receipt_failure_at is not None and number >= self.receipt_failure_at:
+            raise self.receipt_error or ChainUnavailable(method="eth_getBlockReceipts", http_status=503)
+        if number not in self.blocks:
+            raise ChainUnavailable("block not found")
+        block = self.blocks[number]
+        if expected_parent is not None and block.parent_hash != expected_parent:
+            raise ChainUnavailable(f"block {number}: parent hash does not link to the previous block")
+        wanted = address.lower()
+        timestamp = datetime.fromtimestamp(block.timestamp, UTC)
+        events = [
+            replace(e, block_time=timestamp)
+            for e in self.chain_events
+            if e.block_number == number and self.owners.get((e.tx_hash, e.log_index, e.kind), wanted) == wanted
+        ]
+        return block, sorted(events, key=lambda e: e.log_index)
 
     def receipt_ok(self, tx_hash: str) -> bool:
         self._enter("receipt_ok")

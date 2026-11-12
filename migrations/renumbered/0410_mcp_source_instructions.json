@@ -1,0 +1,17 @@
+{
+  "apply": [
+    "0410_otlp_outcome_ledger",
+    "0411_client_session_projections",
+    "0412_projection_dirty_trigger",
+    "0413_workflow_human_tasks",
+    "0414_agents_runtime",
+    "0415_artifact_working_copy_chat",
+    "0416_memory_item_source",
+    "0417_workflow_approval_decisions",
+    "0418_usage_turn_days_long_prompt",
+    "0419_workflow_event_webhooks",
+    "0420_otlp_inbox",
+    "0421_workflow_webhook_trigger"
+  ],
+  "stamp": "0422_mcp_source_instructions"
+}

@@ -195,3 +195,135 @@ def test_a_second_user_with_no_grant_on_the_agent_cannot_resolve_someone_elses_r
         headers=_auth(env["owner_token"]),
     )
     assert owner_get.status_code == 200, owner_get.text
+
+
+def _durable_on(monkeypatch):
+    from app.chat import agent_jobs
+
+    monkeypatch.setattr(agent_jobs, "durable_runs_enabled", lambda: True)
+
+
+def _binding(job_id):
+    from app.chat import agent_jobs
+
+    return agent_jobs.protocol().get_binding(job_id)
+
+
+def _settle_when_created(status, *, result=None, error=None, delay_s=0.2):
+    import threading
+    import time
+
+    from app.chat import agent_jobs
+    from src.repositories import jobs_repo
+
+    def _settle():
+        for _ in range(100):
+            rows = [j for j in jobs_repo().list(kind="agent_run", limit=10) if j["status"] == "queued"]
+            if rows:
+                time.sleep(delay_s)
+                agent_jobs.finalize_job(jobs_repo().get(rows[0]["id"]), None, status, result=result, error=error)
+                return
+            time.sleep(0.05)
+
+    thread = threading.Thread(target=_settle, daemon=True)
+    thread.start()
+    return thread
+
+
+def test_durable_background_creates_one_agent_run_job_with_its_binding_and_run(pg_bridge_env, monkeypatch):
+    env = pg_bridge_env
+    _durable_on(monkeypatch)
+
+    r = env["client"].post(
+        "/api/v1/agents/bridge-agent/responses",
+        json={"input": "do this later", "background": True},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 202, r.text
+    body = r.json()
+    from src.repositories import agent_runs_repo, jobs_repo
+
+    assert jobs_repo().get(body["job_id"])["kind"] == "agent_run"
+    binding = _binding(body["job_id"])
+    assert (binding["state"], binding["run_id"]) == ("not_started", body["run_id"])
+    assert agent_runs_repo().get(body["run_id"])["job_id"] == body["job_id"]
+
+
+def test_switch_off_keeps_the_legacy_agent_response_job(pg_bridge_env):
+    env = pg_bridge_env
+
+    r = env["client"].post(
+        "/api/v1/agents/bridge-agent/responses",
+        json={"input": "do this later", "background": True},
+        headers=_auth(env["owner_token"]),
+    )
+
+    from src.repositories import jobs_repo
+
+    job_id = r.json()["job_id"]
+    assert jobs_repo().get(job_id)["kind"] == "agent_response"
+    assert _binding(job_id) is None
+
+
+def test_durable_sync_returns_the_answer_when_the_job_finishes_in_time(pg_bridge_env, monkeypatch):
+    env = pg_bridge_env
+    _durable_on(monkeypatch)
+    thread = _settle_when_created(
+        "done", result={"answer": "forty-two", "session_id": "chat_d", "usage": {"input": 1}, "timed_out": False}
+    )
+
+    r = env["client"].post(
+        "/api/v1/agents/bridge-agent/responses",
+        json={"input": "quick one", "timeout_s": 10},
+        headers=_auth(env["owner_token"]),
+    )
+    thread.join(timeout=5)
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["answer"], body["session_id"], body["usage"]) == ("forty-two", "chat_d", {"input": 1})
+    assert body["agent_config_hash"]
+
+
+def test_durable_sync_returns_202_for_the_same_job_when_the_wait_runs_out(pg_bridge_env, monkeypatch):
+    env = pg_bridge_env
+    _durable_on(monkeypatch)
+
+    r = env["client"].post(
+        "/api/v1/agents/bridge-agent/responses",
+        json={"input": "slow one", "timeout_s": 1},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 202, r.text
+    body = r.json()
+    from app.chat import agent_jobs
+    from src.repositories import agent_runs_repo, jobs_repo
+
+    job = jobs_repo().get(body["job_id"])
+    assert job["kind"] == "agent_run"
+    assert len(jobs_repo().list(kind="agent_run", limit=10)) == 1
+    assert agent_jobs.finalize_job(job, None, "done", result={"answer": "late", "session_id": "c", "usage": {}})
+    assert agent_runs_repo().get(body["run_id"])["status"] == "succeeded"
+    got = env["client"].get(f"/api/v1/jobs/{body['job_id']}", headers=_auth(env["owner_token"]))
+    assert got.json()["result"]["answer"] == "late"
+
+
+def test_durable_sync_maps_a_schema_failure_to_its_422(pg_bridge_env, monkeypatch):
+    import json as _json
+
+    env = pg_bridge_env
+    _durable_on(monkeypatch)
+    failure = {"code": "schema_validation_failed", "message": "bad", "session_id": "c", "usage": {}, "raw_answer": "x"}
+    thread = _settle_when_created("failed", error=f"schema_validation_failed: {_json.dumps(failure)}")
+
+    r = env["client"].post(
+        "/api/v1/agents/bridge-agent/responses",
+        json={"input": "q", "timeout_s": 10},
+        headers=_auth(env["owner_token"]),
+    )
+    thread.join(timeout=5)
+
+    assert r.status_code == 422, r.text
+    assert (r.json()["code"], r.json()["raw_answer"]) == ("schema_validation_failed", "x")

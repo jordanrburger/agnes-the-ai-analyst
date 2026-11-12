@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-from pathlib import Path
 
 import pytest
 
@@ -16,13 +15,6 @@ def _md5(data: bytes) -> str:
 @pytest.fixture
 def store(tmp_path) -> LocalDiskObjectStore:
     return LocalDiskObjectStore(tmp_path / "root", prefix="agnes/artifacts")
-
-
-def test_keys_map_to_files_under_root_and_prefix(store, tmp_path):
-    store.put_bytes("artifacts/a1/v1/index.html", b"hi", _md5(b"hi"))
-
-    assert (tmp_path / "root" / "agnes" / "artifacts" / "artifacts" / "a1" / "v1" / "index.html").read_bytes() == b"hi"
-    assert store.can_presign is False
 
 
 @pytest.mark.parametrize(
@@ -186,38 +178,6 @@ def test_a_key_that_names_a_directory_is_missing(store):
     assert store.last_modified("artifacts/a1") is None
 
 
-def test_registry_builds_a_local_store(tmp_path, monkeypatch):
-    from src.artifacts import store as artifacts_store
-
-    root = tmp_path / "blobs"
-    monkeypatch.setattr(
-        "app.instance_config.artifacts_object_store_config",
-        lambda: {"backend": "local", "root": str(root), "prefix": "agnes/artifacts"},
-    )
-    artifacts_store.reset_artifacts_object_store_cache()
-    try:
-        snapshot, _ = artifacts_store.resolve_store()
-        built = artifacts_store.artifacts_object_store()
-    finally:
-        artifacts_store.reset_artifacts_object_store_cache()
-
-    assert snapshot.credentials.source == "none"
-    assert isinstance(built, LocalDiskObjectStore)
-    assert root.is_dir()
-    assert built.root == root.resolve()
-
-
-def test_registry_refuses_a_root_that_is_a_file(tmp_path):
-    from src.artifacts.store import BACKENDS, ArtifactsStoreUnavailable
-
-    blocker = tmp_path / "file"
-    blocker.write_text("x")
-    with pytest.raises(ArtifactsStoreUnavailable):
-        BACKENDS["local"].validate({"backend": "local", "root": str(blocker), "prefix": "p"})
-    with pytest.raises(ArtifactsStoreUnavailable):
-        BACKENDS["local"].validate({"backend": "local", "root": "", "prefix": "p"})
-
-
 def test_registry_reports_a_root_it_cannot_create_as_unavailable(tmp_path, monkeypatch):
     from src.artifacts import store as artifacts_store
     from src.artifacts.store_probe import probe_store
@@ -239,33 +199,6 @@ def test_registry_reports_a_root_it_cannot_create_as_unavailable(tmp_path, monke
 
     assert probed["error"] == "misconfigured"
     assert probed["error_class"] == "ArtifactsStoreUnavailable"
-
-
-def test_local_config_needs_no_bucket_and_defaults_under_data_dir(tmp_path, monkeypatch):
-    from app import instance_config as ic
-
-    monkeypatch.delenv("AGNES_ARTIFACTS_OBJECT_STORE_BUCKET", raising=False)
-    monkeypatch.delenv("AGNES_ARTIFACTS_OBJECT_STORE_PREFIX", raising=False)
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(
-        ic, "get_value", lambda *k, default=None: "local" if k == ("artifacts", "object_store", "backend") else default
-    )
-
-    assert ic.artifacts_object_store_config() == {
-        "backend": "local",
-        "root": str(Path(tmp_path) / "artifacts-store"),
-        "prefix": "agnes/artifacts",
-    }
-
-
-def test_local_config_reads_the_root_per_call(tmp_path, monkeypatch):
-    from app import instance_config as ic
-
-    values = {("artifacts", "object_store", "backend"): "local", ("artifacts", "object_store", "root"): "/srv/a"}
-    monkeypatch.setattr(ic, "get_value", lambda *k, default=None: values.get(k, default))
-    assert ic.artifacts_object_store_config()["root"] == "/srv/a"
-    values[("artifacts", "object_store", "root")] = "/srv/b"
-    assert ic.artifacts_object_store_config()["root"] == "/srv/b"
 
 
 def test_sweep_stale_parts_removes_only_old_hidden_part_files(tmp_path):

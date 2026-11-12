@@ -76,8 +76,6 @@ class StoreUnavailable(_Coded):
 
 
 class Finalized(_Coded):
-    """The artifact is ``final``: versions, comments and content are frozen."""
-
     CODE = "finalized"
     STATUS = 409
 
@@ -161,9 +159,19 @@ class DesignSystemInvalid(_Coded):
     STATUS = 422
 
 
+class DesignSystemConflict(_Coded):
+    CODE = "design_system_conflict"
+    STATUS = 409
+
+
 class DesignSystemUnavailable(_Coded):
     CODE = "design_system_unavailable"
     STATUS = 409
+
+
+class UnknownAsset(_Coded):
+    CODE = "unknown_asset"
+    STATUS = 422
 
 
 class ContentSystemInvalid(_Coded):
@@ -252,6 +260,91 @@ class BaseNotHead(_Coded):
         ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
 
 
+class StaleRevision(_Coded):
+    CODE = "stale_revision"
+    STATUS = 409
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class PublishInProgress(_Coded):
+    CODE = "publish_in_progress"
+    STATUS = 409
+
+
+class DocumentPublishing(_Coded):
+    CODE = "document_publishing"
+    STATUS = 409
+
+
+class WorkingCopyNotFound(_Coded):
+    CODE = "working_copy_not_found"
+    STATUS = 404
+
+
+class WorkingCopyLimit(_Coded):
+    CODE = "working_copy_limit"
+    STATUS = 409
+
+
+class EditorDisabled(_Coded):
+    CODE = "artifact_web_editor_disabled"
+    STATUS = 404
+
+
+class AssistantNotConfigured(_Coded):
+    CODE = "llm_not_configured"
+    STATUS = 409
+
+
+class AssistInProgress(_Coded):
+    CODE = "assist_in_progress"
+    STATUS = 409
+
+
+class AssistHistoryInvalid(_Coded):
+    CODE = "assist_history_invalid"
+    STATUS = 400
+
+
+class AssistDailyLimit(_Coded):
+    CODE = "daily_limit"
+    STATUS = 429
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class ProposalRejected(_Coded):
+    CODE = "proposal_rejected"
+    STATUS = 422
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class AssistFailed(_Coded):
+    CODE = "llm_failed"
+    STATUS = 502
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class NotMarkdownSource(_Coded):
+    CODE = "source_not_markdown"
+    STATUS = 409
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class ModeMismatch(_Coded):
+    CODE = "mode_mismatch"
+    STATUS = 422
+
+
 class InsufficientLevel(_Coded):
     """The caller can see the artifact but not do this to it.
 
@@ -290,12 +383,38 @@ class MessageTooLong(_Coded):
     STATUS = 422
 
 
+class TransferPending(_Coded):
+    CODE = "transfer_pending"
+    STATUS = 409
+
+
+class TransferClosed(_Coded):
+    CODE = "transfer_closed"
+    STATUS = 409
+
+
+class UseWorkflowHandover(_Coded):
+    CODE = "use_workflow_handover"
+    STATUS = 409
+
+
+class ArtifactTrashed(_Coded):
+    CODE = "artifact_trashed"
+    STATUS = 409
+
+
+class InvalidTransferTarget(_Coded):
+    CODE = "invalid_transfer_target"
+    STATUS = 422
+
+
 #: ``code -> HTTP status`` for every cataloged failure, so a router can map a
 #: code it received over a boundary (CLI, MCP) back to a status without
 #: re-deriving the table. Built from the subclasses so the two cannot drift.
 CODE_STATUS: dict[str, int] = {
     cls.CODE: cls.STATUS
     for cls in (
+        UnknownAsset,
         NotFound,
         Finalized,
         RetentionFull,
@@ -308,6 +427,7 @@ CODE_STATUS: dict[str, int] = {
         PasswordWrong,
         PasswordRequiresPublicLink,
         DesignSystemInvalid,
+        DesignSystemConflict,
         DesignSystemUnavailable,
         ContentSystemInvalid,
         ContentSystemUnavailable,
@@ -324,5 +444,24 @@ CODE_STATUS: dict[str, int] = {
         RequestClosed,
         RequestDeclinedRecently,
         MessageTooLong,
+        TransferPending,
+        TransferClosed,
+        UseWorkflowHandover,
+        ArtifactTrashed,
+        InvalidTransferTarget,
+        StaleRevision,
+        PublishInProgress,
+        WorkingCopyNotFound,
+        DocumentPublishing,
+        EditorDisabled,
+        NotMarkdownSource,
+        ModeMismatch,
+        WorkingCopyLimit,
+        AssistantNotConfigured,
+        AssistInProgress,
+        AssistHistoryInvalid,
+        AssistDailyLimit,
+        ProposalRejected,
+        AssistFailed,
     )
 }

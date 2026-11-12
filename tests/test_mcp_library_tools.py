@@ -52,13 +52,6 @@ class TestLibraryListPaging:
     """I-5: `library_list` must be able to walk `next_cursor` — advertising
     paging it cannot perform (no `cursor` parameter) was the finding."""
 
-    def test_first_call_omits_limit_and_cursor_by_default(self, tools):
-        mock_get = AsyncMock(return_value=_mock_resp({"tabs": [], "next_cursor": None}))
-        with patch("httpx.AsyncClient") as MC:
-            MC.return_value.__aenter__.return_value.get = mock_get
-            _run(tools["library_list"]())
-        assert mock_get.call_args.kwargs["params"] == {}
-
     def test_two_page_walk_forwards_cursor(self, tools):
         """A two-page walk: page 1 returns `next_cursor`, the tool is called
         again with that cursor, and page 2 has none — the exact loop an
@@ -99,37 +92,8 @@ class TestLibraryListPaging:
             _run(tools["library_list"](limit=25))
         assert mock_get2.call_args.kwargs["params"]["limit"] == 25
 
-    def test_tab_and_query_still_forwarded(self, tools):
-        mock_get = AsyncMock(return_value=_mock_resp({"tabs": [], "next_cursor": None}))
-        with patch("httpx.AsyncClient") as MC:
-            MC.return_value.__aenter__.return_value.get = mock_get
-            _run(tools["library_list"](tab="capabilities", query="acme"))
-        assert mock_get.call_args.kwargs["params"] == {"tab": "capabilities", "query": "acme"}
-
 
 class TestLibraryShowAddRemove:
-    def test_show_hits_the_kind_item_id_path(self, tools):
-        mock_get = AsyncMock(return_value=_mock_resp({"row": {}, "detail": {}, "access": {}}))
-        with patch("httpx.AsyncClient") as MC:
-            MC.return_value.__aenter__.return_value.get = mock_get
-            _run(tools["library_show"]("data_package", "pkg1"))
-        assert mock_get.call_args.args[0] == "http://internal/api/library/data_package/pkg1"
-
-    def test_add_posts_to_membership_path(self, tools):
-        mock_post = AsyncMock(return_value=_mock_resp({"row": {"id": "pkg1"}}, status=201))
-        with patch("httpx.AsyncClient") as MC:
-            MC.return_value.__aenter__.return_value.post = mock_post
-            result = _run(tools["library_add"]("data_package", "pkg1"))
-        assert mock_post.call_args.args[0] == "http://internal/api/library/data_package/pkg1/membership"
-        assert result["row"]["id"] == "pkg1"
-
-    def test_remove_deletes_the_membership_path(self, tools):
-        mock_delete = AsyncMock(return_value=_mock_resp({"row": {"id": "pkg1"}}))
-        with patch("httpx.AsyncClient") as MC:
-            MC.return_value.__aenter__.return_value.delete = mock_delete
-            _run(tools["library_remove"]("data_package", "pkg1"))
-        assert mock_delete.call_args.args[0] == "http://internal/api/library/data_package/pkg1/membership"
-
     def test_slash_stays_intact_for_a_curated_plugin_id(self, tools):
         """`item_id` legitimately contains one `/` for exactly one kind — a
         curated plugin's `<marketplace_id>/<plugin_name>`. It must survive

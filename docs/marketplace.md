@@ -55,6 +55,22 @@ FastAPI can read their contents from disk.
   username in the URL is not merely a convenience: git lets a credential helper
   override a URL-supplied username, so the URL alone would not reach git.
 - Registry lives in DuckDB table `marketplace_registry`.
+- **Token expiry.** An admin records when the credential expires
+  (`token_expires_at`, set with the token on `POST`/`PATCH /api/marketplaces`,
+  in the admin page's token form, or `agnes admin marketplace set-token <slug>
+  --expires-at YYYY-MM-DD`). The listing returns it beside `token_set_by` /
+  `token_set_at` as `token_expires_at`, `token_expires_in_days` and
+  `token_expiry_status` (`ok` / `expiring` / `expired`; `expiring` means within
+  seven days). A date without a time counts from the start of that day in UTC,
+  so the warning errs early rather than late. The admin table and `agnes admin marketplace list` show the
+  countdown, every sync logs a warning while the token is expiring or expired
+  (`token_warning` on a single sync, `warnings` on a bulk sync), and a sync the
+  host rejects for its credential is recorded as `credential rejected: check the
+  marketplace token (set by X on Y, expires Z)` instead of the bare git error.
+  The expiry is stored on the Postgres app-state backend only; an instance
+  still on the frozen DuckDB backend answers a typed `501` to a write that
+  carries one and shows no expiry. Never a secret: the token itself stays in
+  the vault.
 - A marketplace can be pinned to a fixed **tag name or full 40-char commit
   SHA** via `ref` (mutually exclusive with `branch` — 400 if both are set).
   Once set, nightly and manual syncs stay at that exact ref even when
@@ -66,6 +82,72 @@ FastAPI can read their contents from disk.
   list in `marketplace_plugins` (keyed by `(marketplace_id, plugin_name)`).
 - `src/marketplace.py` handles clone/fetch/reset with token redaction in any
   surfaced error message.
+
+### Reading the manifest from a subfolder
+
+A repository can ship more than one manifest: its own
+`.claude-plugin/marketplace.json` at the root for Claude Code, plus a second
+one in a folder written for Agnes. Set `manifest_dir` on the marketplace to
+that folder (`POST`/`PATCH /api/marketplaces` with `"manifest_dir": "agnes"`,
+or `agnes admin marketplace set-manifest-dir <slug> agnes`), and every sync
+reads `<manifest_dir>/.claude-plugin/marketplace.json` instead of the root
+one. An empty string, or `--clear`, goes back to the root.
+
+- **Sources resolve from that folder, as Claude Code resolves them.** The
+  folder that holds `.claude-plugin/` is the marketplace root, so with
+  `manifest_dir: agnes` a source of `"./plugin"` is `agnes/plugin` in the
+  repository, never `plugin` at its root. To serve a plugin directory that
+  doubles as its own marketplace, put the manifest at
+  `<plugin>/.claude-plugin/marketplace.json` with `"source": "./"` and set
+  `manifest_dir` to `<plugin>`. Agnes stores each source rebased onto the
+  repository root, so the plugin's row shows `./agnes/plugin`.
+- **Pin it.** Pair `manifest_dir` with a `ref` tag, so the folder Agnes reads
+  is the one that tag shipped and a change on the default branch never reaches
+  users unreviewed.
+- **The folder is checked twice.** The API refuses a value that is absolute,
+  holds `..`, or has a part starting with `.` (`400`). The sync refuses a
+  folder or a manifest that resolves outside the repository through a symlink,
+  and a folder with no manifest at the pinned commit; it records the sync
+  error and puts the previous checkout back, so it keeps serving.
+- `.claude-plugin/marketplace-metadata.json`, the Agnes-only covers and doc
+  links, is still read from the repository root, and so is the vendored
+  `plugins/<name>` copy Agnes serves for an entry whose source is external.
+- Behind the `marketplace_manifest_dir` rollout switch, off by default
+  ([`feature-flags.md`](feature-flags.md)): while it is off the API refuses a
+  non-empty value, a marketplace whose plugins were last synced from a folder
+  (`synced_manifest_dir`) serves none of them, and every sync reads the root
+  manifest, after which its plugins are served again. Stored on the Postgres app-state backend only; the frozen DuckDB
+  backend answers a typed `501`.
+
+### Durable credentials
+
+A marketplace sync runs under whatever credential the admin pasted, and a
+personal token dies with its owner's leave, their departure or its own expiry
+date: the sync then fails nightly until someone notices. Set the credential
+up once so that it is not tied to a person:
+
+- **Owned by a shared or bot account**, never a person's account: a machine
+  user, a service account or a team-owned bot that the organization controls,
+  with read access to the one marketplace repository and nothing else.
+- **Scoped to the one repository, read-only.** The sync only clones and
+  fetches; a write-capable or organization-wide credential is a liability
+  with no benefit.
+- **The longest expiry the host's policy allows, and recorded in Agnes.**
+  Agnes does not rotate credentials; it warns seven days before the recorded
+  expiry and names the rejected credential when a sync fails. Whoever sets
+  the token records its expiry in the same form (`token_expires_at`).
+
+Per host:
+
+| Host | Recommended credential |
+|---|---|
+| GitHub | A **fine-grained personal access token** on the bot account, *Repository access* limited to the marketplace repository, permission *Contents: Read-only* (and *Metadata: Read-only*, which GitHub adds on its own). A fine-grained token may be created with **no expiration**, but an organization's token-lifetime policy caps it (GitHub's default policy for organizations is **366 days**); pick the longest the policy allows and record it. A GitHub App installation token is an alternative only when the operator already runs the rotation it needs — installation tokens live one hour, and Agnes does not refresh them. |
+| Bitbucket Cloud | A **repository access token** (read on the one repository) registered with `https://x-token-auth@bitbucket.org/ws/repo.git`; workspace and project access tokens are the wider-scoped siblings. Bitbucket access tokens have a fixed expiry chosen at creation; record it. |
+| GitLab | A **project access token** with the `read_repository` scope and the *Reporter* role, registered with `https://oauth2@gitlab.com/group/repo.git`; GitLab requires an expiry on new tokens (at most one year by default), so record it. |
+
+When the token changes hands or hosts, revoke the previous credential after
+the first green sync with the new one; `agnes admin marketplace list` shows
+the state of the current token for every marketplace.
 
 ## Claude Code marketplace endpoint (re-serving)
 
@@ -96,10 +178,27 @@ A grant is eligibility, not inclusion: the served set is
 `/marketplace`; grants held at `requirement='required'` are always-in-stack
 for the granted groups' members (no subscription row needed, unsubscribe
 returns 409) — the same tier semantics the StackResolver applies to data
-packages. The former global `marketplace_plugins.is_system` flag was retired
+packages. With `features.everyone_plugins_automatic` on (a rollout switch, off by
+default), a grant that reaches everyone counts as automatic at any tier, so the
+agents of every account get the plugin without *Agents use it* in the Library;
+a grant to any narrower group keeps the opt-in. The former global `marketplace_plugins.is_system` flag was retired
 in migration `0098_everyone_becomes_a_scope` — an instance-wide mandatory plugin is now a
 `requirement='required'` grant at `scope='everyone'`; the column survives only
 as a legacy read for the DuckDB-side reconcile.
+
+Installing a curated plugin checks the same set the served feed delivers
+(`served_plugin_keys`, the grant plus the instance switch and local-directory
+checks `resolve_allowed_plugins` applies), so an admin's god-mode no longer lets
+them subscribe to a plugin the feed would never serve:
+`POST /api/marketplace/curated/{id}/{name}/install` and `agnes library add`
+answer 409, "grant it to one of your groups first" when no grant reaches the
+plugin, or a "not available on this server" message when it is granted but not
+servable. The detail's `installed` / `installable` follow the same set. A subscription left
+without a grant (made before the check, or whose grant was revoked) is listed in
+`GET /api/my-stack` as `undelivered` with a reason (`no_grant`, or `unavailable`
+when the plugin is disabled, removed or not synced), which `agnes my-stack
+show` and `agnes refresh-marketplace` print. The `marketplace.git_fetch` audit
+row records the `included` plugins and the `dropped` subscriptions.
 
 **Two filtering layers — `admin_disabled` gates above RBAC.** Before the
 grant/group join runs, a plugin an admin disables via the `/admin/marketplaces`
@@ -138,6 +237,23 @@ grants"** in the disable dialog (or POST the disable endpoint with
 `{"revoke_grants": true}`) — the grants are deleted in the same action and the
 response reports the count as `revoked_grants`.
 
+**A built-in plugin whose feature is off is hidden the same way, but not
+from admins' controls.** `agent-wallet`, `artifact-publisher` and
+`data-app-builder` belong to the `wallet`, `artifacts` and `data_apps` switches
+(`_FEATURE_GATED_PLUGINS` in `src/marketplace_filter.py`). While its switch is
+off, the plugin is neither served nor listed: the browse page and its category
+counts, `agnes marketplace search` and MCP `marketplace_search`, the Library
+and the admin person page's "What their Library shows", the v2 `/skills`
+endpoint and knowledge search leave it out, and the per-plugin curated
+endpoints (detail, inner skill/agent pages, `/doc/`, `POST …/install`) answer
+404, and `agnes library show|add|remove` answer `not_found`; the two cover-art
+paths (including mirrored docs under `…/mirrored/`) keep serving, and
+`DELETE …/install` still drops a user's own subscription (or answers 409 for a
+required plugin), as for a disabled plugin. The switch is read on every call, so the plugin is listed again as soon
+as its feature is switched on, with its grants untouched. Unlike an admin
+disable, the group Access tab's grant UI still lists it, so an admin can grant
+it before switching the feature on.
+
 The disable/enable pair is also scriptable: `agnes admin marketplace
 disable-plugin <marketplace>/<plugin> [--revoke-grants]` and
 `enable-plugin <marketplace>/<plugin>`, alongside `list` and `sync <slug>`
@@ -170,6 +286,21 @@ catalog by design; admin RBAC (which grants survive the filter) decides which
 one wins, identical to how Claude Code behaves when a user adds two upstream
 marketplaces with overlapping plugin names directly. `/marketplace/info` exposes
 both `name` and `prefixed_name` so operators can disambiguate.
+
+**The served `plugin.json`.** Every channel (ZIP, git, Cowork) serves a
+plugin's own `plugin.json` through `packager._sanitize_served_plugin_json` (the
+Cowork packager through `reconcile_component_paths`), which forces `name` to
+the catalog name and rewrites component keys into shapes `claude plugin
+install` accepts: a `skills` or `commands` folder with no real file is dropped,
+an `agents` folder becomes the list of `.md` files under it, a `hooks` folder
+becomes its `hooks.json` (dropped when that is the standard `hooks/hooks.json`,
+which Claude Code loads on its own), and any other entry that is not such a
+file inside the plugin is dropped (`src/plugin_component_paths.py`). The Store
+refuses a new bundle (upload or new version) whose `agents` or `hooks` would
+need that rewrite (`plugin_manifest_agents_not_installable`,
+`plugin_manifest_hooks_not_installable`); an access change or version restore
+on an existing bundle is not refused for it, since serving repairs it.
+A change to these rules bumps `SERVED_FORMAT_VERSION` so cached clients refetch.
 
 **Where a plugin's files come from (`source`).** Each entry in the upstream
 `.claude-plugin/marketplace.json` declares a `source`. Agnes serves files it has
@@ -244,6 +375,18 @@ next successful sync simply serves whatever is now in the clone:
 in-place updates: `PUT /api/store/entities/{entity_id}` re-uploads a new
 bundle onto the **same entity** rather than requiring a new one.
 
+- Plugin names, including the `-by-<username>` suffix, must fit within 64
+  characters. Upload and rename refuse longer combined names with HTTP 400
+  `plugin_name_too_long`, before baking or modifying a bundle. The message
+  gives the available original-name length, or explains when the owner's
+  username leaves no room for any name. A stored plugin whose baked name
+  (`synthetic_name`) is already over the limit gets the same 400 on a bundle
+  replacement or a change to `access=everyone`, asking for a rename first.
+  On Postgres, archiving changes only `name`, so an archived plugin keeps its
+  baked name; the DuckDB backend also rewrites `synthetic_name` with the archive
+  marker, which can push it over the limit. Upload and composed-plugin
+  previews report the same problem as a `name` field issue, also when the
+  name conflicts with one of the owner's existing items.
 - The entity's `type` (skill/agent/plugin) is locked — a PUT that tries to
   change it is rejected (400 `type_locked`); that really is "publish a new
   entity instead."

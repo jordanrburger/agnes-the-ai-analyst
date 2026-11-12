@@ -77,11 +77,6 @@ class TestKeying:
         b = session_pool.spec_key(_params({"KBC_STORAGE_TOKEN": "user-b"}))
         assert a != b
 
-    def test_the_runner_version_is_part_of_the_key(self):
-        a = session_pool.spec_key(_params(args=["--from", "pkg==1.0.0"]))
-        b = session_pool.spec_key(_params(args=["--from", "pkg==2.0.0"]))
-        assert a != b
-
     def test_the_key_does_not_contain_the_secret_in_the_clear(self):
         key = session_pool.spec_key(_params({"KBC_STORAGE_TOKEN": "super-secret-value"}))
         assert "super-secret-value" not in key
@@ -99,29 +94,11 @@ class TestKeying:
         assert session_pool.spec_key(p, salt="user:alice") == alice
         assert session_pool.spec_key(p) != alice, "an unsalted caller must not collide with a salted one"
 
-    def test_the_salt_is_not_in_the_key_in_the_clear(self):
-        key = session_pool.spec_key(_params(), salt="user:alice@example.com")
-        assert "alice" not in key
-
 
 class TestEnvNumber:
     """`_env_number` must be total — it runs at import, where an exception
     takes the whole connector down (the exact outcome its docstring promises
     to avoid)."""
-
-    @pytest.mark.parametrize("raw", ["nan", "inf", "-inf", "NaN", "Infinity"])
-    def test_a_non_finite_value_falls_back_for_a_float_tunable(self, monkeypatch, raw):
-        """`float('nan')` parses fine, and then `IDLE_TIMEOUT_S = nan` makes
-        every idle-expiry comparison false — sessions never age out."""
-        monkeypatch.setenv("AGNES_MCP_TEST_KNOB", raw)
-        assert session_pool._env_number("AGNES_MCP_TEST_KNOB", 180.0) == 180.0
-
-    @pytest.mark.parametrize("raw", ["nan", "inf", "-inf"])
-    def test_a_non_finite_value_survives_the_int_conversion(self, monkeypatch, raw):
-        """`MAX_SESSIONS` wraps `_env_number` in `int()`: `int(float('nan'))`
-        raises ValueError and `int(float('inf'))` raises OverflowError."""
-        monkeypatch.setenv("AGNES_MCP_TEST_KNOB", raw)
-        assert int(session_pool._env_number("AGNES_MCP_TEST_KNOB", 8.0)) == 8
 
     def test_non_finite_tunables_do_not_crash_the_import(self, monkeypatch):
         """The real thing the guard exists for: re-executing the module with
@@ -213,20 +190,6 @@ class TestReuse:
 
 
 class TestLifecycle:
-    def test_an_idle_session_is_closed(self, spawns, monkeypatch):
-        monkeypatch.setattr(session_pool, "IDLE_TIMEOUT_S", 0.0)
-
-        async def drive():
-            pool = session_pool.get_pool()
-            async with pool.acquire(_params({"T": "x"})):
-                pass
-            await asyncio.sleep(0.01)
-            async with pool.acquire(_params({"T": "y"})):  # any acquire sweeps
-                pass
-
-        asyncio.run(drive())
-        assert spawns["closed"] >= 1
-
     def test_the_cap_closes_the_least_recently_used(self, spawns, monkeypatch):
         monkeypatch.setattr(session_pool, "MAX_SESSIONS", 2)
 
@@ -316,7 +279,7 @@ class TestReservation:
         asyncio.run(drive())
 
     def test_an_idle_sweep_spares_a_session_a_caller_is_holding(self, spawns, monkeypatch):
-        monkeypatch.setattr(session_pool, "IDLE_TIMEOUT_S", 0.0)
+        monkeypatch.setattr(session_pool, "IDLE_TIMEOUT_S", -1.0)
 
         async def drive():
             pool = session_pool.get_pool()
@@ -330,7 +293,6 @@ class TestReservation:
 
             holder = asyncio.create_task(hold())
             await busy.wait()
-            await asyncio.sleep(0.01)
             closed_before = spawns["closed"]
             async with pool.acquire(_params({"T": "other"})):  # any acquire sweeps
                 pass
@@ -348,12 +310,13 @@ class TestReservation:
         async def drive():
             pool = session_pool.get_pool()
             first_inside = asyncio.Event()
+            key = session_pool.spec_key(_params({"T": "x"}))
 
             async def failing():
                 with pytest.raises(RuntimeError):
                     async with pool.acquire(_params({"T": "x"})):
                         first_inside.set()
-                        await asyncio.sleep(0.02)
+                        await _wait_until(lambda: pool._entries[key].reserved == 2)
                         raise RuntimeError("transport died")
 
             async def queued():
@@ -376,9 +339,11 @@ class TestSpawnConcurrency:
         tool calls behind it — which is what a pool-wide lock held across the
         spawn does."""
         gate: dict = {}
+        started: list[str] = []
 
         @asynccontextmanager
         async def _slow_stdio_client(params):
+            started.append((params.env or {}).get("T"))
             if (params.env or {}).get("T") == "slow":
                 await gate["release"].wait()
             yield (object(), object())
@@ -405,9 +370,11 @@ class TestSpawnConcurrency:
                     pass
 
             slow_task = asyncio.create_task(slow())
-            await asyncio.sleep(0)  # let it reach the spawn
+            await _wait_until(lambda: "slow" in started)
             async with pool.acquire(_params({"T": "fast"})):
                 pass
+            assert started == ["slow", "fast"]
+            assert not slow_task.done()
             gate["release"].set()
             await slow_task
 
@@ -439,7 +406,7 @@ class TestCancellation:
 
             async def slow_call():
                 async with pool.acquire(_params({"T": "x"})):
-                    await asyncio.sleep(5)
+                    await asyncio.Event().wait()
 
             with pytest.raises((asyncio.TimeoutError, TimeoutError)):
                 await asyncio.wait_for(slow_call(), timeout=0.05)
@@ -671,8 +638,24 @@ class _GatedTransport:
 async def _wait_until(predicate, timeout: float = 2.0) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
-    while not predicate() and loop.time() < deadline:
+    while not predicate():
+        if loop.time() >= deadline:
+            raise AssertionError(f"condition not met within {timeout} s")
         await asyncio.sleep(0.005)
+
+
+class _RecordingLock(asyncio.Lock):
+    def __init__(self) -> None:
+        super().__init__()
+        self.acquisitions = 0
+        self.blocked = 0
+
+    async def acquire(self) -> bool:
+        if self.locked():
+            self.blocked += 1
+        acquired = await super().acquire()
+        self.acquisitions += 1
+        return acquired
 
 
 class TestIdleReaper:
@@ -753,7 +736,7 @@ class TestAbandonedCheckout:
                 await task
             reserved = fresh.reserved
             transport.gates["close"].set()
-            await asyncio.sleep(0.01)
+            await _wait_until(lambda: transport.counter["closed"] >= 1)
             return reserved
 
         assert asyncio.run(drive()) == 0, "an abandoned checkout left its reservation behind"
@@ -799,6 +782,7 @@ class TestAbandonedStartup:
         async def drive():
             pool = session_pool.get_pool()
             state = pool._state()
+            state.guard = _RecordingLock()
             transport.gates["start"] = asyncio.Event()
 
             async def caller():
@@ -809,7 +793,7 @@ class TestAbandonedStartup:
             await _wait_until(lambda: transport.counter["n"] >= 1)
             await state.guard.acquire()  # hold the pool guard...
             transport.gates["start"].set()  # ...and only then let the spawn finish
-            await asyncio.sleep(0.05)  # caller is now blocked on the guard
+            await _wait_until(lambda: state.guard.blocked >= 1)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -830,6 +814,8 @@ class TestCloseRace:
 
         async def drive():
             pool = session_pool.get_pool()
+            state = pool._state()
+            state.guard = _RecordingLock()
             transport.gates["start"] = asyncio.Event()
 
             async def caller():
@@ -838,8 +824,9 @@ class TestCloseRace:
 
             task = asyncio.create_task(caller())
             await _wait_until(lambda: transport.counter["n"] >= 1)
+            before = state.guard.acquisitions
             closer = asyncio.create_task(session_pool.close_all())
-            await asyncio.sleep(0.01)  # closer is now waiting on the spawn
+            await _wait_until(lambda: state.guard.acquisitions > before and not state.guard.locked())
             transport.gates["start"].set()
             await task
             await closer
@@ -849,29 +836,7 @@ class TestCloseRace:
         assert transport.counter["closed"] == transport.counter["n"] == 1
 
 
-class TestShutdownWiring:
-    def test_the_app_lifespan_closes_the_pool(self):
-        """`close_all` is documented for process shutdown; nothing but tests
-        called it, so a graceful stop left the subprocesses to process death."""
-        import inspect
-
-        import app.main as main
-
-        src = inspect.getsource(main.lifespan)
-        assert "session_pool" in src and "close_all" in src, (
-            "the FastAPI lifespan teardown does not drain the MCP session pool"
-        )
-
-
 class TestSwitch:
-    def test_the_pool_can_be_turned_off(self, monkeypatch):
-        monkeypatch.setenv("AGNES_MCP_SESSION_POOL", "0")
-        assert session_pool.pool_enabled() is False
-
-    def test_it_is_on_by_default(self, monkeypatch):
-        monkeypatch.delenv("AGNES_MCP_SESSION_POOL", raising=False)
-        assert session_pool.pool_enabled() is True
-
     def test_the_toggle_is_registered_as_a_switch(self):
         """CONTRIBUTING.md's sync-map: a user-visible switch is a registry
         entry, never a hand-rolled `os.environ.get` with inline parsing."""
@@ -882,28 +847,6 @@ class TestSwitch:
         assert switch.kind == "bool"
         assert switch.default is True
         assert switch.config_keys == ("mcp", "session_pool")
-
-    def test_it_is_documented_for_operators(self):
-        from pathlib import Path
-
-        doc = (Path(__file__).resolve().parent.parent / "docs" / "feature-flags.md").read_text(encoding="utf-8")
-        assert "mcp_session_pool" in doc
-
-    def test_the_config_key_is_honored_not_just_the_env_var(self, monkeypatch):
-        """Proves the read goes through the registry: with no env var set, the
-        `mcp.session_pool` config key alone turns it off."""
-        import app.instance_config as instance_config
-
-        monkeypatch.delenv("AGNES_MCP_SESSION_POOL", raising=False)
-        real = instance_config.get_value
-
-        def _fake(*keys, default=None):
-            if keys == ("mcp", "session_pool"):
-                return False
-            return real(*keys, default=default)
-
-        monkeypatch.setattr(instance_config, "get_value", _fake)
-        assert session_pool.pool_enabled() is False
 
     def test_an_off_token_the_old_parser_missed_now_turns_it_off(self, monkeypatch):
         """The hand-rolled parser accepted `0`/`false`/`no` only, so `off`

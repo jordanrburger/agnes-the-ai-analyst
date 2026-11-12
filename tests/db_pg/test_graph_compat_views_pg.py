@@ -61,12 +61,23 @@ def test_every_renamed_table_still_answers_to_its_old_name(pg_engine_with_schema
 
 
 def test_the_outgoing_images_writes_still_work_through_the_views(pg_engine_with_schema):
-    """Including the upserts — the part review doubted."""
     import sqlalchemy as sa
 
     for _view, statement in _LEGACY_WRITES:
         with pg_engine_with_schema.begin() as conn:
             conn.execute(sa.text(statement))
+
+    with pg_engine_with_schema.connect() as conn:
+        landed = tuple(
+            conn.execute(sa.text(query)).scalar_one()
+            for query in (
+                "SELECT type FROM facts WHERE id = 'f_compat'",
+                "SELECT fact_id FROM fact_aliases WHERE natural_key = 'compat-key'",
+                "SELECT corpus_id FROM fact_alias_sources WHERE natural_key = 'compat-key'",
+                "SELECT facts_count FROM fact_collection_stats WHERE corpus_id = 'c_compat'",
+            )
+        )
+    assert landed == ("person", "f_compat", "c_compat", 1)
 
 
 def test_a_repeated_legacy_upsert_still_dedups(pg_engine_with_schema):
@@ -86,9 +97,7 @@ def test_a_repeated_legacy_upsert_still_dedups(pg_engine_with_schema):
             conn.execute(sa.text(upsert))
 
     with pg_engine_with_schema.connect() as conn:
-        rows = conn.execute(
-            sa.text("SELECT count(*) FROM node_aliases WHERE natural_key = 'dedup-key'")
-        ).scalar()
+        rows = conn.execute(sa.text("SELECT count(*) FROM node_aliases WHERE natural_key = 'dedup-key'")).scalar()
     assert rows == 1, "the view's ON CONFLICT did not resolve onto the base table's unique index"
 
 
@@ -143,16 +152,19 @@ def test_the_repository_works_with_every_compatibility_view_dropped(pg_engine_wi
     # views, not about the Collections write path).
     with pg_engine_with_schema.begin() as conn:
         conn.execute(
-            sa.text("INSERT INTO users (id, email, name) VALUES ('u_compat','u@test.com','U') "
-                    "ON CONFLICT DO NOTHING")
+            sa.text("INSERT INTO users (id, email, name) VALUES ('u_compat','u@test.com','U') ON CONFLICT DO NOTHING")
         )
         conn.execute(
-            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) "
-                    "VALUES ('col_compat','compat','Compat','u_compat') ON CONFLICT DO NOTHING")
+            sa.text(
+                "INSERT INTO file_corpora (id, slug, name, created_by) "
+                "VALUES ('col_compat','compat','Compat','u_compat') ON CONFLICT DO NOTHING"
+            )
         )
         conn.execute(
-            sa.text("INSERT INTO corpus_files (id, corpus_id, filename, sha256) "
-                    "VALUES ('cf_compat','col_compat','cf_compat.md','sha_compat') ON CONFLICT DO NOTHING")
+            sa.text(
+                "INSERT INTO corpus_files (id, corpus_id, filename, sha256) "
+                "VALUES ('cf_compat','col_compat','cf_compat.md','sha_compat') ON CONFLICT DO NOTHING"
+            )
         )
 
     node_id = repo.create_node(type="engagement", natural_key="engagement:compat-probe")
@@ -175,9 +187,7 @@ def test_the_repository_works_with_every_compatibility_view_dropped(pg_engine_wi
             fn(*args, **kwargs)
         except sa_exc.exc.ProgrammingError as exc:  # pragma: no cover - the failure path
             if isinstance(exc.orig, psycopg.errors.UndefinedTable):
-                raise AssertionError(
-                    f"{label} reads a compatibility view: {str(exc.orig).splitlines()[0]}"
-                ) from exc
+                raise AssertionError(f"{label} reads a compatibility view: {str(exc.orig).splitlines()[0]}") from exc
             raise
         except Exception:
             pass  # a domain-level refusal still proves the statement executed

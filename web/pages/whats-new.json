@@ -1,0 +1,13 @@
+{
+  "path": "/whats-new",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "What's new",
+    "chrome": "app",
+    "admin": false
+  },
+  "gate": {}
+}

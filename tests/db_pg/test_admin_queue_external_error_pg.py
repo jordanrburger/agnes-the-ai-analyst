@@ -22,6 +22,8 @@ from ._issue_helpers import auth as _auth
 from ._issue_helpers import file_report as _file
 from ._issue_helpers import repo as _repo
 
+pytestmark = pytest.mark.pg_only
+
 
 def _pg_only(state_backend):
     if state_backend != "pg":

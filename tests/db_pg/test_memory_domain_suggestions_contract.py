@@ -11,12 +11,11 @@ standalone (no bridge table), audit-only stamping of
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import duckdb
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -26,26 +25,16 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # ---------------------------------------------------------------------------
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.memory_domain_suggestions import (
         MemoryDomainSuggestionsRepository,
     )
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return MemoryDomainSuggestionsRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    """Run migrations on the per-test PG engine, then return a PG repo."""
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
     db_pg.dispose()
     db_pg.get_engine()
@@ -57,7 +46,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     """Yields a memory_domain_suggestions repo bound to either DuckDB or PG."""
     backend = request.param
     if backend == "duckdb":
@@ -66,7 +55,8 @@ def repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo
 
 
@@ -90,6 +80,37 @@ def test_create_then_get(repo):
     assert row["created_by"] == "alice@example.com"
     assert row["resolved_at"] is None
     assert row["created_domain_id"] is None
+
+
+def test_pending_deduplicated_per_requester(repo):
+    def suggest(_):
+        return repo.create_or_get_pending(name="Finance", created_by="alice")
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(suggest, range(4)))
+    assert len({sid for sid, _ in results}) == 1
+    assert sorted(created for _, created in results) == [False, False, False, True]
+    other_id, created = repo.create_or_get_pending(name="Finance", created_by="bob")
+    assert created is True
+    assert other_id != results[0][0]
+    repo.resolve(results[0][0], status="rejected", resolved_by="admin")
+    new_id, created = repo.create_or_get_pending(name="Finance", created_by="alice")
+    assert created is True
+    assert new_id != results[0][0]
+
+
+@pytest.mark.parametrize("requester", [{}, {"created_by": None}])
+def test_pending_deduplicated_without_requester(repo, requester):
+    def suggest(_):
+        return repo.create_or_get_pending(name="Ops", **requester)
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(suggest, range(4)))
+    assert len({sid for sid, _ in results}) == 1
+    assert sorted(created for _, created in results) == [False, False, False, True]
+    again, created = repo.create_or_get_pending(name="Ops", created_by=None)
+    assert (again, created) == (results[0][0], False)
+    assert len([r for r in repo.list() if r["name"] == "Ops"]) == 1
 
 
 def test_count_pending(repo):

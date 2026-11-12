@@ -1,0 +1,7 @@
+{
+  "path": "/install",
+  "gate": {
+    "skip": "Alias for /setup; no page of its own. /setup is gated directly.",
+    "redirectOnly": true
+  }
+}

@@ -1,15 +1,3 @@
-"""GET /api/chat/suggestions — the server-side "Suggested for you" endpoint
-(spec §5.4 step 4).
-
-The endpoint is a thin composition: resolve the caller's capability snapshot
-(the same one the ``/chat`` page embeds) and hand it to
-``app.chat.suggestions.build_suggestions``. Direct coverage for that function
-lives in ``tests/test_chat_suggestions.py`` and
-``tests/test_chat_suggestions_parity.py`` — these tests are about the route
-itself: RBAC gating and that it serves the snapshot-derived set for a real
-caller.
-"""
-
 from __future__ import annotations
 
 
@@ -82,3 +70,15 @@ def test_requires_chat_access(seeded_app):
     c = seeded_app["client"]
     resp = c.get("/api/chat/suggestions", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 403
+
+
+def test_landing_reports_the_member_empty_state_and_the_plain_chat_block(seeded_app):
+    _grant_chat(seeded_app, users=["analyst1"])
+    c = seeded_app["client"]
+    resp = c.get("/api/chat/landing", headers=_auth(seeded_app["analyst_token"]))
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["admin_notice"] is None
+    assert body["home_no_reach"] is True
+    assert body["chat_capabilities"]["is_admin"] is False
+    assert "__default__" in body["chat_agent_reach"]

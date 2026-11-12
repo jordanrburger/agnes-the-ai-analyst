@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._page_refusal import closed_guard, refused_with
+
 
 @pytest.fixture(autouse=True)
 def studio_on(monkeypatch):
@@ -18,83 +20,35 @@ def studio_on(monkeypatch):
     monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
 
 
-DOMAINS = ["data-package", "mcp", "marketplace", "corporate-memory"]
-
-
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-@pytest.mark.parametrize("domain", DOMAINS)
-def test_studio_renders_for_admin_in_create_mode(seeded_app, domain):
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("/admin/studio/data-package", id="studio"),
+        pytest.param("/skills", id="skills_index"),
+        pytest.param("/admin/studio", id="studio_index"),
+    ],
+)
+def test_requires_login(seeded_app, path):
     c = seeded_app["client"]
-    resp = c.get(f"/admin/studio/{domain}", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-    assert 'id="studio-create"' in body
-    assert "/static/js/studio.js" in body
-    assert "window.STUDIO" in body
-    assert "isAdmin: true" in body
-    assert ">Create<" in body  # admin sees the direct-create action
-
-
-@pytest.mark.parametrize("domain", DOMAINS)
-def test_studio_renders_for_non_admin_in_submit_mode(seeded_app, domain):
-    c = seeded_app["client"]
-    resp = c.get(f"/admin/studio/{domain}", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-    assert "isAdmin: false" in body
-    assert "Submit for approval" in body  # non-admin sees the suggestion action
-
-
-def test_studio_index_title_carries_instance_name(seeded_app):
-    """Regression: /admin/studio rendered ``<title>Studio — </title>`` — the
-    title template reads ``config.INSTANCE_NAME`` but ``_chrome_ctx`` didn't
-    provide ``config``, so Jinja rendered the undefined as empty. The title
-    must carry the instance name (default: "AI Harness")."""
-    import re
-
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/admin/studio", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    m = re.search(r"<title>(.*?)</title>", resp.text, re.S)
-    assert m is not None
-    title = m.group(1).strip()
-    assert title.startswith("Studio — ")
-    assert len(title) > len("Studio — "), f"empty instance name in title: {title!r}"
-
-
-def test_studio_requires_login(seeded_app):
-    c = seeded_app["client"]
-    # No auth header → redirect to login (don't follow it) or 401/403.
-    resp = c.get("/admin/studio/data-package", follow_redirects=False)
+    resp = c.get(path, follow_redirects=False)
     assert resp.status_code in (302, 307, 401, 403)
     if resp.status_code in (302, 307):
         assert "/login" in resp.headers.get("location", "")
 
 
+def test_studio_serves_the_spa_shell(seeded_app):
+    resp = seeded_app["client"].get("/admin/studio/mcp", headers=_auth(seeded_app["analyst_token"]))
+    assert resp.status_code == 200
+    assert 'id="agnes-spa"' in resp.text
+
+
 def test_studio_unknown_domain_404s(seeded_app):
     c = seeded_app["client"]
-    resp = c.get("/admin/studio/nope", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 404
-
-
-def test_suggestions_review_page_renders_for_admin(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/admin/studio/suggestions", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert "/static/js/studio_suggestions.js" in resp.text
-    assert 'id="sug-list"' in resp.text
-    assert 'id="sug-run-mining"' in resp.text  # admin can trigger a mining run
-
-
-def test_memory_mining_consent_page_renders_for_user(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/me/memory-mining", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    assert 'id="mm-toggle"' in resp.text
-    assert "/static/js/me_memory_mining.js" in resp.text
+    assert refused_with(c, "/admin/studio/nope", headers=_auth(seeded_app["admin_token"])) == 404
 
 
 def test_suggestions_review_page_requires_admin(seeded_app):
@@ -132,222 +86,6 @@ def test_agent_domain_registered_as_direct_submit():
     assert [f.key for f in spec.fields] == ["name", "description", "category", "skill_md"]
 
 
-def test_agent_studio_renders_publish_for_non_admin(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/admin/studio/agent", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-    assert "isAdmin: false" in body
-    assert "submitDirect: true" in body
-    assert ">Publish<" in body
-    assert "Submit for approval" not in body
-
-
-def test_agent_studio_renders_for_admin(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/admin/studio/agent", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert "submitDirect: true" in resp.text
-    assert 'id="studio-f-skill_md"' in resp.text  # the agent content textarea rendered
-    assert 'domain: "agent"' in resp.text
-
-
-def test_skill_studio_renders_publish_for_non_admin(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/admin/studio/skill", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-    assert "isAdmin: false" in body
-    assert "submitDirect: true" in body
-    assert ">Publish<" in body  # direct-submit domains publish, not suggest
-    assert "Submit for approval" not in body
-    assert "store" in body.lower()  # footer explains the store review pipeline
-
-
-def test_skill_studio_renders_for_admin(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/admin/studio/skill", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert "submitDirect: true" in resp.text
-    assert 'id="studio-f-skill_md"' in resp.text  # the markdown textarea rendered
-
-
-def test_skills_page_is_the_unified_builder(seeded_app):
-    """/skills IS the builder now, and it builds all three authored kinds.
-
-    The separate "your skills" index was retired first (created items land in
-    the Library); the single-TYPE builder was retired next. The page opens on
-    a type picker, then swaps content per type inside one shell — access
-    picker, numbered sections, one primary action."""
-    c = seeded_app["client"]
-    resp = c.get("/skills", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-    # Retired: the index container and its "+ New skill" grid card.
-    assert 'id="sk-list-view"' not in body
-    assert "renderList" not in body
-    # The builder is the whole page.
-    assert 'id="sk-builder-view"' in body
-    assert 'id="sk-categories"' in body  # store-category options island
-    # Every supported type is still offered — from the title menu now, not a
-    # picker screen. The picker asked "What are you building?" on a bare
-    # /skills that nothing in the product linked to; that route redirects to
-    # the Library, which offers the same three next to your drafts.
-    assert "What are you building?" not in body, "the type picker is back"
-    assert "function typeSectionHtml" not in body
-    assert "window.location.replace('/library')" in body
-    # The menu is built client-side from the TYPES table, so assert on the
-    # table + the hook each entry carries, not on markup the server never emits.
-    assert "data-sk-type" in body
-    assert "var TYPE_ORDER = ['skill', 'plugin', 'agent'];" in body
-    for kind in ("skill", "plugin", "agent"):
-        assert f"key: '{kind}'," in body
-    # Type is NOT a step, and no longer a header badge either. It was section
-    # 1 (a card with a tick where every other section has a number), then a
-    # pill beside the title with "Change" next to it. Both restated the answer
-    # the Library entry already carried, and the Change was inert: it set
-    # `typeOpen`, which only the picker read — and the picker only rendered
-    # when NO type was set. The picker is gone with it: the type arrives in
-    # the URL and is changed from the title menu; the header carries the
-    # title, and the sections are the configuration, 1..3.
-    assert "typeBadgeHtml" not in body, "the type badge is back in the builder header"
-    assert "data-sk-change" not in body, "a Change hook is back with nothing to open"
-    assert "typeOpen" not in body, "the dead re-open flag is back"
-    for n in ("1", "2", "3"):
-        assert f"no: {n}," in body, f"step {n} is not numbered in the shell sections"
-    assert "no: 4," not in body, "the sections should end at 3 now that Type is not one"
-    # Access is a required choice before saving, and it has THREE tiers: only
-    # me, these groups, everyone here. The middle one is the common case and
-    # did not exist — a grant on a store item was accepted and read by
-    # nothing, so sharing a skill with your own team was impossible.
-    assert 'name="sk-access"' in body
-    for tier in ("private", "groups", "everyone"):
-        assert f"accessOpt('{tier}'" in body, f"the {tier} tier is gone from the access section"
-    assert "Who can use this" in body
-    # One primary action. A draft is explicitly local, never a store write —
-    # "Publish to marketplace" stays gone.
-    assert 'id="sk-save"' in body
-    assert "Save to Library" in body
-    assert "Publish to marketplace" not in body
-    assert 'id="sk-draft"' in body
-    # Saving returns to the Library and highlights the new item.
-    assert "/library?new=" in body
-    # Both publish paths are wired: markdown for skills/agents, multipart for
-    # plugin bundles, and the bundle is validated before it can be saved.
-    assert "/api/store/entities/from-markdown" in body
-    assert "'/api/store/entities'" in body
-    assert "/api/store/entities/preview" in body
-    # Regression: the builder's buttons use the shared .cc-btn styles.
-    assert "css/catalog_card.css" in body
-
-
-def test_markdown_body_can_be_written_or_uploaded(seeded_app):
-    """A skill / shareable agent body can be UPLOADED as a .md, offered as an
-    explicit choice next to writing it.
-
-    The file route existed before this, as a 12.5px dashed strip above a 14-row
-    textarea — read as decoration, so authors who already had a SKILL.md pasted
-    it in by hand. Worse, its "browse" affordance was a <label for> pointing at
-    a `hidden` input: a label is not keyboard-focusable and neither is a hidden
-    input, so the file route could not be reached without a mouse at all."""
-    body = seeded_app["client"].get("/skills", headers=_auth(seeded_app["analyst_token"])).text
-
-    # Both routes, at the same weight, as a pressed-state toggle group.
-    assert "data-sk-mode" in body
-    assert "'Write it here'" in body
-    assert "'Upload a .md file'" in body
-    assert 'aria-pressed="' in body
-    # Reachable by keyboard: a real button opens the hidden input via .click().
-    assert "data-sk-browse" in body
-    assert ">Choose a file<" in body
-    assert 'for="sk-file-input"' not in body  # the label affordance it replaced
-    assert "input.click()" in body
-    # Upload is an INPUT METHOD, not a mode: an uploaded file drops into the
-    # same body the textarea edits, and there is a way back to the editor.
-    assert 'data-sk-mode="write">Edit as text<' in body
-    # An uploaded .md carries its own identity — reading it beats making the
-    # author retype what they just handed over. Blanks only, never a clobber.
-    assert "function parseFrontmatter(" in body
-    assert "function applyFrontmatter(" in body
-    assert "filled in " in body  # the receipt naming which fields were filled
-    # Guards the intake actually needs: text-only, capped, and never a silent
-    # overwrite of work already written.
-    assert "MAX_MD_BYTES" in body
-    assert "is not a Markdown file" in body
-    assert "window.confirm('Replace the '" in body
-    # The plugin bundle is a .zip and cannot be typed, so it gets no toggle —
-    # but it shares the file card, and the same keyboard-reachable browse.
-    assert "'.zip,application/zip'" in body
-
-
-def test_builder_separates_agent_templates_from_agents(seeded_app):
-    """A Library agent template and a personal agent were one word apart, and
-    the builder used to spend a sentence disowning the one it was NOT making.
-
-    AGT-4 gave the Library concept its own name, so the separation is carried
-    by the noun rather than by a disclaimer: the builder says "Agent Template",
-    still points at /agents for the other thing, and still refuses to imply the
-    author's own authority travels with what they publish. That last part is
-    the load-bearing claim — an author who believes their access ships with the
-    template will write one that assumes data it will never see.
-    """
-    c = seeded_app["client"]
-    body = c.get("/skills", headers=_auth(seeded_app["analyst_token"])).text
-    assert "Agent Template" in body
-    assert 'href="/agents"' in body
-    # The old name is gone, and so is the sentence that existed to compensate.
-    assert "shareable agent" not in body.lower()
-    assert "not one of your" not in body.lower()
-    # Authority still does not travel with the published resource.
-    assert "inherits yours" in body
-
-
-def test_builder_splits_receipts_from_problems(seeded_app):
-    """Feedback rides TWO channels, chosen by "must the author act on it?".
-
-    Everything shared one `.sk-result` span before this, and that span lived
-    inside the action row with `flex: 1 1 100%` — so a multi-issue rejection
-    (~300 characters, because the same "description too short" fired at both
-    component and submission level and carried ZIP-upload advice a Markdown
-    author cannot act on) claimed its own full-width row and pushed Save down
-    the page as it appeared."""
-    body = seeded_app["client"].get("/skills", headers=_auth(seeded_app["analyst_token"])).text
-
-    # The status line that shared one channel and moved the buttons is gone.
-    assert 'id="sk-result"' not in body
-    assert "sk-result { font-size" not in body
-    assert "function setResult(" not in body
-
-    # Receipts → the app-wide toast, out of the layout entirely.
-    assert "window.appToast" in body
-    assert "Draft saved in this browser." in body
-    # …including the one the builder never gave: it used to navigate away and
-    # let the Library imply the save worked.
-    assert "agnes.flash.toast" in body
-    assert "saved to your Library." in body
-    assert "once the automated review passes" in body  # published ≠ private
-
-    # Problems → on the page, attributed, dismissible, jumpable.
-    assert 'id="sk-alerts"' in body
-    assert 'role="alert"' in body
-    assert "data-sk-jump=" in body and ">Take me there<" in body
-    assert "data-sk-dismiss" in body
-    assert "data-sk-err=" in body  # the same fault restated on its own field
-    assert "function issueField(" in body  # baked-tree file path → on-screen field
-
-    # Alert = index (headline), field = detail (whole hint). Not both, twice.
-    assert "function headline(" in body
-    # Advisory phases must not be dressed up as blockers, and hints written for
-    # the ZIP path must not survive onto a write-here surface.
-    assert "var BLOCKING_PHASES = { manifest: 1, content: 1, static_security: 1 };" in body
-    assert "function trimHint(" in body
-    assert "quality" not in body.split("BLOCKING_PHASES = {")[1].split("}")[0]
-
-    # Progress rides the control that started the work, not a status line.
-    assert "busy('sk-save', 'Saving…')" in body
-    assert "busy('sk-check', 'Checking…')" in body
-
-
 def test_global_toast_is_announced_and_dismissable(seeded_app):
     """The shared toast primitive (window.appToast) is the builder's receipt
     channel, so it has to be one: announced to a screen reader, dismissable by
@@ -368,62 +106,6 @@ def test_global_toast_is_announced_and_dismissable(seeded_app):
     assert ".toast-x {" in css
     assert ".toast-msg {" in css
     assert "@media (prefers-reduced-motion: reduce)" in css.split(".toast-container {")[1]
-
-
-def test_skills_page_no_longer_arms_a_spotlight_tour(seeded_app):
-    """The one-step `skill-builder` coach-mark was removed (2026-09-23): nothing
-    linked to `/skills?spotlight=new-skill` any more — the Marketplace's
-    "+ Build" items deep-link with `?type=` — so the card could never launch,
-    and the builder page explains itself. The page must not carry the dead
-    launcher, and tour.js must not carry the dead tour."""
-    from pathlib import Path
-
-    c = seeded_app["client"]
-    body = c.get("/skills", headers=_auth(seeded_app["analyst_token"])).text
-    assert "maybeSpotlightNew" not in body
-    assert "launchTour('skill-builder')" not in body
-    js = Path("app/web/static/js/tour.js").read_text()
-    assert "'skill-builder':" not in js
-    # The CTA promises "skill or plugin". Plugins are built right here now, so
-    # the onward path is the Plugin type itself — the builder must NOT hand the
-    # author off to the old curated-marketplace guide, a concept the new UI no
-    # longer carries.
-    assert "/marketplace/guide/curated" not in body
-
-
-def test_skills_index_requires_login(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/skills", follow_redirects=False)
-    assert resp.status_code in (302, 307, 401, 403)
-    if resp.status_code in (302, 307):
-        assert "/login" in resp.headers.get("location", "")
-
-
-def test_existing_domains_keep_suggestion_flow(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/admin/studio/data-package", headers=_auth(seeded_app["analyst_token"]))
-    assert "submitDirect: false" in resp.text
-    assert "Submit for approval" in resp.text
-
-
-def test_studio_index_lists_every_domain(seeded_app):
-    from app.web.studio import STUDIO_DOMAINS
-
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/admin/studio", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-    for slug, domain in STUDIO_DOMAINS.items():
-        assert f"/admin/studio/{slug}" in body
-        assert domain.title in body
-
-
-def test_studio_index_requires_login(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/admin/studio", follow_redirects=False)
-    assert resp.status_code in (302, 307, 401, 403)
-    if resp.status_code in (302, 307):
-        assert "/login" in resp.headers.get("location", "")
 
 
 def test_studio_is_reachable_from_the_admin_nav(seeded_app):
@@ -447,14 +129,15 @@ def test_studio_is_reachable_from_the_admin_nav(seeded_app):
 
 
 def test_studio_routes_redirect_when_disabled(seeded_app, monkeypatch):
+    from app.web import spa
+
     # get_studio_enabled is imported into the router namespace and consulted by
     # every studio handler + both chrome builders — patch it there.
     monkeypatch.setattr("app.web.router.get_studio_enabled", lambda: False)
+    monkeypatch.setitem(spa.GUARDS, "studio", lambda: False)
     c = seeded_app["client"]
     for path in ("/admin/studio", "/admin/studio/data-package", "/admin/studio/suggestions"):
-        resp = c.get(path, headers=_auth(seeded_app["admin_token"]), follow_redirects=False)
-        assert resp.status_code in (302, 307), path
-        assert resp.headers.get("location", "") == "/", path
+        assert closed_guard(c, path, headers=_auth(seeded_app["admin_token"])) == "studio", path
 
 
 def test_studio_search_entry_hidden_when_disabled(seeded_app, monkeypatch):
@@ -468,92 +151,3 @@ def test_studio_search_entry_hidden_when_disabled(seeded_app, monkeypatch):
     resp = c.get(page, headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     assert '"href": "/admin/studio"' not in resp.text
-
-
-def test_studio_enabled_env_override(monkeypatch):
-    import app.instance_config as ic
-
-    ic.reset_cache()
-    # Every documented false-like env spelling disables.
-    for falsy in ("0", "false", "no", "off", ""):
-        monkeypatch.setenv("AGNES_STUDIO_ENABLED", falsy)
-        assert ic.get_studio_enabled() is False, falsy
-    monkeypatch.setenv("AGNES_STUDIO_ENABLED", "true")
-    assert ic.get_studio_enabled() is True
-    monkeypatch.delenv("AGNES_STUDIO_ENABLED", raising=False)
-    # No env, no yaml studio block → defaults OFF since the admin cleanup.
-    assert ic.get_studio_enabled() is False
-
-
-def test_studio_enabled_yaml_fallback_and_precedence(monkeypatch):
-    """studio.enabled: false in YAML disables; env still wins over YAML."""
-    import app.instance_config as ic
-
-    def fake_get_value(*keys, default=None):
-        if keys == ("studio", "enabled"):
-            return False
-        return default
-
-    monkeypatch.setattr(ic, "get_value", fake_get_value)
-    monkeypatch.delenv("AGNES_STUDIO_ENABLED", raising=False)
-    assert ic.get_studio_enabled() is False  # YAML fallback
-    monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
-    assert ic.get_studio_enabled() is True  # env > YAML
-
-
-class TestStudioSelectFieldDropdown:
-    """Custom design-system dropdown on the "mcp" domain's Transport select
-    (#1055). `#studio-f-transport` stays a real `<select>` in the DOM
-    (studio.js's collectPayload() reads its `.value` unchanged) with a
-    `ds.dropdown()` custom button+menu alongside it. Visibility between the
-    two is a CSS theme decision (paper-skin.css), not a template one.
-    """
-
-    def test_native_select_still_renders_for_existing_js_wiring(self, seeded_app):
-        resp = seeded_app["client"].get(
-            "/admin/studio/mcp",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200
-        text = resp.text
-        assert '<select id="studio-f-transport" class="ds-dropdown-native">' in text
-        assert '<option value="http">http</option>' in text
-        assert '<option value="sse">sse</option>' in text
-        assert '<option value="stdio">stdio</option>' in text
-
-    def test_custom_dropdown_markup_present(self, seeded_app):
-        resp = seeded_app["client"].get(
-            "/admin/studio/mcp",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200
-        text = resp.text
-        assert 'data-ds-dropdown-target="studio-f-transport"' in text
-        assert 'id="studio-f-transport-dd-btn"' in text
-        assert 'aria-haspopup="menu"' in text
-        assert 'aria-controls="studio-f-transport-dd-menu"' in text
-        assert 'id="studio-f-transport-dd-menu"' in text
-        assert 'role="menu"' in text
-        assert 'role="menuitemradio"' in text
-        for value in ("http", "sse", "stdio"):
-            assert f'data-value="{value}"' in text
-
-    def test_dropdown_js_module_is_loaded(self, seeded_app):
-        resp = seeded_app["client"].get(
-            "/admin/studio/mcp",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200
-        assert "js/components/ds_dropdown.js" in resp.text
-
-    def test_domains_without_a_select_field_render_unaffected(self, seeded_app):
-        """data-package / marketplace / corporate-memory have no select-type
-        field — no dropdown markup should appear on those pages."""
-        for domain in ("data-package", "marketplace", "corporate-memory"):
-            resp = seeded_app["client"].get(
-                f"/admin/studio/{domain}",
-                headers=_auth(seeded_app["admin_token"]),
-            )
-            assert resp.status_code == 200
-            assert "ds-dropdown-native" not in resp.text
-            assert "ds-dropdown-target" not in resp.text

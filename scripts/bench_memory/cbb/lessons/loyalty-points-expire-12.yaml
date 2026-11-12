@@ -1,0 +1,12 @@
+id: loyalty-points-expire-12
+statement: Loyalty points expire after 12 months.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations: []
+questions: []
+seed_conversations:
+- seed-loyalty-expire-12-ada

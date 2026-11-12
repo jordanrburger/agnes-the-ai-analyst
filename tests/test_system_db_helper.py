@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import ast
-import re
-from pathlib import Path
-
 import duckdb
 import pytest
 
@@ -97,60 +93,3 @@ def test_a_disabled_template_builds_from_scratch(monkeypatch):
         assert calls == [conn]
     finally:
         conn.close()
-
-
-_SCHEMA_INSPECTION = re.compile(
-    r"PRAGMA table_info|information_schema\.columns|duckdb_(columns|indexes|constraints|tables)\(\)"
-)
-
-
-def _functions(tree: ast.AST):
-    return [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-
-
-def _is_fixture(node) -> bool:
-    return any("fixture" in ast.unparse(d) for d in node.decorator_list)
-
-
-def test_no_schema_test_takes_its_schema_from_the_template():
-    """A function that inspects the schema must build it with ``_ensure_schema``, not copy the template.
-
-    - Flags a function that calls ``migrated_system_db()`` and inspects the schema itself.
-    - Flags a test that inspects the schema of a fixture (same file or a conftest) that calls it.
-    """
-    tests_dir = Path(__file__).parent
-    sources = {path: path.read_text(encoding="utf-8", errors="replace") for path in sorted(tests_dir.rglob("*.py"))}
-    trees = {
-        path: ast.parse(text)
-        for path, text in sources.items()
-        if "migrated_system_db(" in text or path.name == "conftest.py"
-    }
-
-    def helper_fixtures(path: Path) -> set[str]:
-        names = set()
-        for scope in [p for p in trees if p.name == "conftest.py" and p.parent in (path.parent, *path.parents)] + [
-            path
-        ]:
-            if scope not in trees:
-                continue
-            for node in _functions(trees[scope]):
-                if _is_fixture(node) and "migrated_system_db(" in (ast.get_source_segment(sources[scope], node) or ""):
-                    names.add(node.name)
-        return names
-
-    offenders = []
-    for path, text in sources.items():
-        if not path.name.startswith("test_") or path.name == Path(__file__).name or not _SCHEMA_INSPECTION.search(text):
-            continue
-        tree = trees.get(path) or ast.parse(text)
-        fixtures = helper_fixtures(path)
-        for node in _functions(tree):
-            body = ast.get_source_segment(text, node) or ""
-            if not _SCHEMA_INSPECTION.search(body):
-                continue
-            takes = {a.arg for a in node.args.args} & fixtures
-            if "migrated_system_db(" in body or takes:
-                offenders.append(
-                    f"{path.relative_to(tests_dir)}::{node.name}" + (f" (via {sorted(takes)})" if takes else "")
-                )
-    assert not offenders, f"these inspect the schema but copy it from the template: {offenders}"

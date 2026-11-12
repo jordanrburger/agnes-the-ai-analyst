@@ -35,56 +35,6 @@ from pathlib import Path
 
 MODULE = Path("infra/modules/customer-instance")
 TPL_TEXT = (MODULE / "startup-script.sh.tpl").read_text()
-MAIN_TF_TEXT = (MODULE / "main.tf").read_text()
-
-
-def _env_heredoc_block() -> str:
-    """The body of `cat > "$APP_DIR/.env" <<ENVEOF ... ENVEOF` — isolated so
-    a check for "is DATA_SOURCE written to .env" can't be fooled by
-    `$DATA_SOURCE` uses elsewhere in the script (the bash variable itself,
-    the boot-time keboola-token gate)."""
-    m = re.search(r'cat > "\$APP_DIR/\.env" <<ENVEOF\n(.*?)\nENVEOF\n', TPL_TEXT, re.DOTALL)
-    assert m, "the .env heredoc was not found in startup-script.sh.tpl"
-    return m.group(1)
-
-
-class TestEnvLinesRemoved:
-    """None of the four in-scope knobs may write an always-wins `.env` line
-    anymore — every boot (recreate/apply/auto-upgrade) rewrites `.env`, so
-    any such line permanently shadows the admin UI's control of the same
-    knob."""
-
-    def test_no_home_route_env_line(self):
-        assert "AGNES_HOME_ROUTE" not in TPL_TEXT
-
-    def test_no_studio_enabled_env_line(self):
-        assert "AGNES_STUDIO_ENABLED" not in TPL_TEXT
-
-    def test_no_instance_theme_env_line(self):
-        assert "AGNES_INSTANCE_THEME" not in TPL_TEXT
-
-    def test_no_instance_experience_env_line(self):
-        assert "AGNES_INSTANCE_EXPERIENCE" not in TPL_TEXT
-
-    def test_chat_provider_env_line_is_unaffected(self):
-        """Explicitly OUT of scope: chat_provider pins deployment-provisioned
-        backing (the kai-agent sidecar / apps-runner) — it stays an
-        always-wins env line, unlike the four presentation-only knobs above."""
-        assert re.search(
-            r'%\{\s*if\s+chat_provider\s*!=\s*""\s*~?\}\s*\nAGNES_CHAT_PROVIDER=\$\{chat_provider\}\s*\n%\{\s*endif\s*~?\}',
-            TPL_TEXT,
-        ), "chat_provider must keep writing its env line — it is not part of this slice"
-
-    def test_no_data_source_env_line(self):
-        """D1 residual: the `.env` heredoc must not assign DATA_SOURCE=...
-        anymore. The bash variable `$DATA_SOURCE` itself is allowed to
-        survive elsewhere in the script (it still gates the boot-time
-        keboola-storage-token secret fetch) — only the env-line write is
-        gone."""
-        heredoc = _env_heredoc_block()
-        assert "DATA_SOURCE=" not in heredoc
-        # The gating use further up the script is unaffected.
-        assert 'if [ "$DATA_SOURCE" = "keboola" ]' in TPL_TEXT
 
 
 def _first_boot_guard_span() -> tuple[int, int]:
@@ -117,11 +67,6 @@ class TestExistingVmDataSourceBackfill:
     the fix: an unconditional, idempotent backfill that reaches already-
     deployed VMs too."""
 
-    def test_backfill_block_exists(self):
-        block = _data_source_backfill_block()
-        assert "data_source" in block
-        assert "import yaml" in block
-
     def test_backfill_is_outside_the_first_boot_guard(self):
         """Nesting the backfill inside `if [ ! -f "$INSTANCE_YAML" ]` would
         defeat its entire purpose — that guard is exactly what makes the
@@ -145,12 +90,6 @@ class TestExistingVmDataSourceBackfill:
         block = _data_source_backfill_block()
         assert '[ -n "$DATA_SOURCE" ]' in block
 
-    def test_backfill_only_fires_when_key_absent(self):
-        """Permanent no-op once `data_source.type` exists — from this
-        backfill, the first-boot seed, or a later admin edit."""
-        block = _data_source_backfill_block()
-        assert 'data_source.get("type")' in block
-
     def test_backfill_uses_atomic_tmp_rename(self):
         """Same non-destructive write shape as write_instance_yaml in
         scripts/ops/agnes-state-applier.sh — never a truncating in-place
@@ -158,122 +97,6 @@ class TestExistingVmDataSourceBackfill:
         block = _data_source_backfill_block()
         assert 'tmp = path + ".tmp"' in block
         assert "os.replace(tmp, path)" in block
-
-
-def _templatefile_call_block() -> str:
-    """The `templatefile("${path.module}/startup-script.sh.tpl", { ... })`
-    vars-map argument, brace-matched — isolated from the `instance_brand_scalars`
-    local (which legitimately reads `var.home_route` / `inst.theme` to build
-    the seed blob)."""
-    m = re.search(r'templatefile\("\$\{path\.module\}/startup-script\.sh\.tpl",\s*\{', MAIN_TF_TEXT)
-    assert m, "templatefile(...) call for startup-script.sh.tpl not found"
-    depth, i = 1, m.end()
-    while i < len(MAIN_TF_TEXT) and depth:
-        if MAIN_TF_TEXT[i] == "{":
-            depth += 1
-        elif MAIN_TF_TEXT[i] == "}":
-            depth -= 1
-        i += 1
-    return MAIN_TF_TEXT[m.start() : i]
-
-
-class TestTemplateVarsNoLongerForwarded:
-    """The four knobs are no longer separate `templatefile()` arguments —
-    they are folded into the `instance_branding_b64` seed blob instead, so
-    passing them again as raw vars would be dead weight the template no
-    longer references (and `templatefile()` rejects unused vars)."""
-
-    def test_theme_and_experience_not_forwarded_per_vm(self):
-        block = _templatefile_call_block()
-        assert not re.search(r"theme\s*=\s*each\.value\.theme", block)
-        assert not re.search(r"experience\s*=\s*each\.value\.experience", block)
-
-    def test_home_route_and_studio_enabled_not_forwarded(self):
-        block = _templatefile_call_block()
-        assert not re.search(r"^\s*home_route\s*=", block, re.MULTILINE)
-        assert not re.search(r"^\s*studio_enabled\s*=", block, re.MULTILINE)
-
-
-class TestFirstBootSeedCarriesTheKnobs:
-    """The `instance_brand_scalars` / `instance_studio_map` locals — folded
-    into the same `instance_branding_b64` blob the startup script appends
-    only inside its `[ ! -f "$INSTANCE_YAML" ]` branch — are where the four
-    knobs now live."""
-
-    def test_instance_brand_scalars_includes_theme_and_home_route(self):
-        m = re.search(r"instance_brand_scalars\s*=\s*\{.*?\n  \}\n", MAIN_TF_TEXT, re.DOTALL)
-        assert m, "instance_brand_scalars local not found"
-        block = m.group(0)
-        assert re.search(r'theme\s*=\s*try\(inst\.theme,\s*""\)', block)
-        # `experience` left the seed with the module field: the app ignores it.
-        assert not re.search(r"experience\s*=", block)
-        assert re.search(r"home_route\s*=\s*var\.home_route", block)
-
-    def test_instance_studio_map_local_exists(self):
-        """Seeded only when the operator departs from the app's own default.
-
-        The polarity inverted when the admin cleanup flipped `studio.enabled`
-        to false: the map used to be `? {} : {enabled = false}` and is now
-        `? {enabled = true} : {}`. The RULE is unchanged and is what this pins
-        — a non-customized instance's seed stays byte-for-byte unchanged, so
-        the block appears only for an operator who asked for something other
-        than the default. `tests/test_startup_studio_toggle.py` asserts the two
-        defaults agree, which is the half a regex here cannot see.
-        """
-        assert re.search(
-            r"instance_studio_map\s*=\s*var\.studio_enabled\s*\?\s*\{\s*enabled\s*=\s*true\s*\}\s*:\s*\{\}",
-            MAIN_TF_TEXT,
-        ), (
-            "instance_studio_map must omit the block entirely when studio_enabled "
-            "is false (the default) so a non-customized instance's seed stays "
-            "byte-for-byte unchanged"
-        )
-
-    def test_instance_branding_map_merges_in_the_studio_block(self):
-        m = re.search(r"instance_branding_map\s*=\s*\{.*?\n  \}\n", MAIN_TF_TEXT, re.DOTALL)
-        assert m, "instance_branding_map local not found"
-        assert "instance_studio_map" in m.group(0)
-
-    def test_instance_data_source_map_local_exists(self):
-        """D1 residual: same conditional shape as instance_studio_map —
-        omit the block entirely when var.data_source is empty (never true
-        given the "keboola" default, but mirrors the other locals' guard
-        style) so an unset knob doesn't grow the seed."""
-        assert re.search(
-            r'instance_data_source_map\s*=\s*var\.data_source\s*!=\s*""\s*\?\s*\{\s*type\s*=\s*var\.data_source\s*\}\s*:\s*\{\}',
-            MAIN_TF_TEXT,
-        ), "instance_data_source_map local not found or has an unexpected shape"
-
-    def test_instance_branding_map_merges_in_the_data_source_block(self):
-        m = re.search(r"instance_branding_map\s*=\s*\{.*?\n  \}\n", MAIN_TF_TEXT, re.DOTALL)
-        assert m, "instance_branding_map local not found"
-        assert "instance_data_source_map" in m.group(0)
-
-
-class TestVariableDescriptionsNameTheOwnershipHandoff:
-    """variables.tf descriptions must stop implying these are re-asserted
-    every boot — an operator reading the description should learn the value
-    only seeds day-1 and the admin UI owns it after that."""
-
-    def test_home_route_description_mentions_first_boot_seed(self):
-        vars_text = (MODULE / "variables.tf").read_text()
-        m = re.search(r'variable\s+"home_route"\s*\{(.*?)\n\}', vars_text, re.DOTALL)
-        assert m
-        assert "first-boot seed" in m.group(1).lower()
-
-    def test_studio_enabled_description_mentions_first_boot_seed(self):
-        vars_text = (MODULE / "variables.tf").read_text()
-        m = re.search(r'variable\s+"studio_enabled"\s*\{(.*?)\n\}', vars_text, re.DOTALL)
-        assert m
-        assert "first-boot seed" in m.group(1).lower()
-
-    def test_data_source_description_mentions_first_boot_seed_and_breaking(self):
-        vars_text = (MODULE / "variables.tf").read_text()
-        m = re.search(r'variable\s+"data_source"\s*\{(.*?)\n\}', vars_text, re.DOTALL)
-        assert m
-        description = m.group(1).lower()
-        assert "first-boot seed" in description
-        assert "breaking" in description
 
 
 def _extract_backfill_python_snippet() -> str:

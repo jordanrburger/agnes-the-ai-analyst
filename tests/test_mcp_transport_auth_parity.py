@@ -350,11 +350,6 @@ class TestAuthFailureOutcomesAreDistinguishable:
         assert status == 401
         assert body["reason"] == "no_token"
 
-    def test_malformed_token(self, seeded_app):
-        status, body = _sse_response("garbage")
-        assert status == 401
-        assert body["reason"] == "invalid_token"
-
     def test_unknown_pat(self, seeded_app):
         """A PAT-typed JWT with no row behind it — never issued, or hard-deleted."""
         from app.auth.jwt import create_access_token

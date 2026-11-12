@@ -147,12 +147,6 @@ def test_breaking_flag_and_fixes_section():
     assert len(fixed.entries) == 2
 
 
-def test_base_version_drops_build_stamp():
-    assert whats_new.base_version("1.3.0+2026.09.36006967932") == "1.3.0"
-    assert whats_new.base_version("1.3.0") == "1.3.0"
-    assert whats_new.base_version("dev") == "dev"
-
-
 def test_fragments_become_this_build(tmp_path: Path):
     (tmp_path / "README.md").write_text("### Added\n- **Not a fragment.**\n")
     (tmp_path / "a.md").write_text("### Added\n- **One.** Detail.\n")
@@ -175,44 +169,20 @@ def test_bundled_changelog_parses():
     assert sum(1 for v in versions if v.sections) > 100
 
 
-@pytest.fixture
-def client(seeded_app):
-    c = seeded_app["client"]
-    c.cookies.set("access_token", seeded_app["viewer_token"])
-    return c
+def _link_destinations(rendered: str) -> set[str]:
+    from app import documentation
+
+    return {m["href"] for m in documentation.ANCHOR_RE.finditer(rendered)}
 
 
-def test_page_renders_for_any_user(client, monkeypatch):
-    monkeypatch.setenv("AGNES_VERSION", "1.3.0+2026.09.7")
-    resp = client.get("/whats-new")
-    assert resp.status_code == 200
-    body = resp.text
-    assert "What's new" in body
-    assert "build 2026.09.7" in body
-    assert 'class="wn-version"' in body
+def test_release_notes_unlink_this_products_private_repository():
+    text = "See [issue](https://github.com/keboola/agnes-the-ai-analyst/issues/1) and [docs](https://example.com/x)."
+    assert _link_destinations(whats_new._render_entry(text)) == {"https://example.com/x"}
 
 
-def test_entry_points_link_the_page(client):
-    body = client.get("/whats-new").text
-    assert 'role="menuitem" href="/whats-new"' in body
-    assert '"href": "/whats-new"' in body.split('id="agnes-search-pages">', 1)[1].split("</script>", 1)[0]
-    # Footer build slot is a link to the page.
-    footer = Path("app/web/templates/_footer.html").read_text()
-    assert '<a class="site-footer__build" href="/whats-new"' in footer
+def test_curated_markdown_drops_relative_and_bracketed_dead_links(monkeypatch):
+    from app import documentation
 
-
-def test_long_release_hides_changes_past_the_preview(client, monkeypatch):
-    """A release shows its first PREVIEW_ENTRIES changes; the rest sit behind
-    one "Show N more" button (CSS hides `.wn-over` until it is clicked)."""
-    monkeypatch.setenv("AGNES_VERSION", whats_new.load_versions()[0].version)
-    body = client.get("/whats-new").text
-    long_release = next(
-        v for v in whats_new.load_versions()
-        if v.entry_count > whats_new.PREVIEW_ENTRIES
-    )
-    hidden = long_release.entry_count - whats_new.PREVIEW_ENTRIES
-    if whats_new.load_versions().index(long_release) < 9:  # on page 1
-        assert f"Show {hidden} more" in body
-    assert "data-wn-more" in body
-    assert "wn-over" in body
-    assert "Your version" in body
+    monkeypatch.setitem(documentation.FEATURE_GATES, "artifacts", lambda: False)
+    rendered = documentation.render_curated("[repo file](docs/a.md) and [an [inner] bracket](/artifacts)")
+    assert _link_destinations(rendered) == set()

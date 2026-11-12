@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from connectors.llm.vertex_provider import to_vertex_model_id, vertex_api_base
 
@@ -134,6 +135,7 @@ _VERTEX_BETA_VALUES: dict[str, str] = {
     "context-1m-2025-08-07": "context-1m-2025-08-07",
     "context-management-2025-06-27": "context-management-2025-06-27",
     "interleaved-thinking-2025-05-14": "interleaved-thinking-2025-05-14",
+    "thinking-binding-controls-2026-08-01": "thinking-binding-controls-2026-08-01",
     "tool-search-tool-2025-10-19": "tool-search-tool-2025-10-19",
     "web-search-2025-03-05": "web-search-2025-03-05",
 }
@@ -160,6 +162,69 @@ def sanitize_beta_header(value: str) -> tuple[str, tuple[str, ...]]:
         elif mapped not in kept:
             kept.append(mapped)
     return ", ".join(kept), tuple(dropped)
+
+
+def _valid_thinking_binding(thinking: Any) -> bool:
+    return (
+        isinstance(thinking, dict)
+        and thinking.get("type") == "adaptive"
+        and thinking.get("block_binding")
+        in ({"prefix_mismatch_behavior": "drop_block"}, {"prefix_mismatch_behavior": "error"})
+    )
+
+
+def has_thinking_binding_control(raw_body: bytes) -> bool:
+    try:
+        body = json.loads(raw_body)
+    except (ValueError, TypeError, RecursionError):
+        return False
+    return isinstance(body, dict) and _valid_thinking_binding(body.get("thinking"))
+
+
+def _drop_unsupported_thinking_fields(body: dict[str, Any]) -> bool:
+    thinking = body.get("thinking")
+    if not isinstance(thinking, dict) or thinking.get("type") != "adaptive":
+        return False
+    dropped = [
+        key
+        for key in ("display", "block_binding")
+        if key in thinking and (key == "display" or not _valid_thinking_binding(thinking))
+    ]
+    for key in dropped:
+        del thinking[key]
+    return bool(dropped)
+
+
+def strip_unsupported_thinking_fields(raw_body: bytes) -> bytes:
+    if b'"adaptive"' not in raw_body and b"\\u" not in raw_body:
+        return raw_body
+    try:
+        body = json.loads(raw_body)
+    except (ValueError, TypeError, RecursionError):
+        return raw_body
+    if not isinstance(body, dict) or not _drop_unsupported_thinking_fields(body):
+        return raw_body
+    return json.dumps(body).encode("utf-8")
+
+
+def _hoist_message_output_config(body: dict[str, Any]) -> None:
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return
+    merged: dict[str, Any] = {}
+    kept: list[Any] = []
+    for message in messages:
+        if isinstance(message, dict) and "output_config" in message:
+            directive = message.pop("output_config")
+            if isinstance(directive, dict):
+                merged.update(directive)
+            if message.get("role") == "system" and not message.get("content"):
+                continue
+        kept.append(message)
+    body["messages"] = kept
+    if merged:
+        top = body.get("output_config")
+        body["output_config"] = {**top, **merged} if isinstance(top, dict) else merged
 
 
 def messages_to_vertex(raw_body: bytes, project_id: str, region: str) -> tuple[str, bytes, str]:
@@ -190,6 +255,8 @@ def messages_to_vertex(raw_body: bytes, project_id: str, region: str) -> tuple[s
     if not _MODEL_ID_RE.match(vertex_model):
         raise ValueError("model contains characters not allowed in a Vertex model id")
     body.setdefault("anthropic_version", VERTEX_ANTHROPIC_VERSION)
+    _hoist_message_output_config(body)
+    _drop_unsupported_thinking_fields(body)
     verb = "streamRawPredict" if body.get("stream") is True else "rawPredict"
     target = VertexTarget(project=project_id, location=(region or "").strip().lower(), model=vertex_model, verb=verb)
     return target.upstream_path, json.dumps(body).encode("utf-8"), model
@@ -213,6 +280,8 @@ def count_tokens_to_vertex(raw_body: bytes, project_id: str, region: str) -> tup
         raise ValueError("body has no model field")
     body["model"] = to_vertex_model_id(model)
     body.setdefault("anthropic_version", VERTEX_ANTHROPIC_VERSION)
+    _hoist_message_output_config(body)
+    _drop_unsupported_thinking_fields(body)
     target = VertexTarget(
         project=project_id,
         location=(region or "").strip().lower(),

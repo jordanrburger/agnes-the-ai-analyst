@@ -236,6 +236,18 @@ def stack_add(
                     err=True,
                 )
                 raise typer.Exit(0)
+            if detail == "no_such_resource":
+                typer.echo(
+                    f"No {rt} with id or slug '{resource_id}'. Run `agnes stack browse` to list what you can add.",
+                    err=True,
+                )
+                raise typer.Exit(1)
+            if detail == "ambiguous_resource_reference":
+                typer.echo(
+                    f"'{resource_id}' is both the id of one {rt} and the slug of another, so the two cannot be told apart. An admin has to change that slug before either can be addressed by it.",
+                    err=True,
+                )
+                raise typer.Exit(1)
             if detail == "no_grant":
                 typer.echo(
                     f"Access denied: your groups have no grant on {rt}/{resource_id}. Ask an admin to grant it.",
@@ -273,6 +285,18 @@ def stack_remove(
         except Exception:
             body = {}
         detail = body.get("detail") if isinstance(body, dict) else None
+        if detail == "no_such_resource":
+            typer.echo(
+                f"No {rt} with id or slug '{resource_id}'. Run `agnes stack browse` to list what you can remove.",
+                err=True,
+            )
+            raise typer.Exit(1)
+        if detail == "ambiguous_resource_reference":
+            typer.echo(
+                f"'{resource_id}' is both the id of one {rt} and the slug of another, so the two cannot be told apart. An admin has to change that slug before either can be addressed by it.",
+                err=True,
+            )
+            raise typer.Exit(1)
         if isinstance(detail, str) and detail.startswith("cannot_remove_required"):
             typer.echo(
                 f"{rt}/{resource_id} is required by your group's grant — always downloaded, "
@@ -321,7 +345,7 @@ def artefacts_candidates(as_json: bool = typer.Option(False, "--json")):
     if not items:
         total = body.get("total_accessible", 0)
         if total == 0:
-            typer.echo("No collections exist yet — create one first (`agnes` web UI → /library).")
+            typer.echo("No collections are shared with you yet. Create one in the web UI at /library.")
         else:
             typer.echo("All collections you can access are already in your Stack.")
         return

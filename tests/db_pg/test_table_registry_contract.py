@@ -16,20 +16,16 @@ rows, but count NULL / empty-string source_type as non-internal.
 from __future__ import annotations
 
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
+from tests._system_db import migrated_system_db
 
 
 def _make_duckdb_repo(tmp_path):
     # Route through `_open_duckdb` (rather than bare `duckdb.connect`) so the
     # session timezone is pinned to UTC — `tests/test_duckdb_session_tz.py`
     # regression guard catches any new bare connect under `tests/db_pg/`.
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.table_registry import TableRegistryRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return {
         "registry": TableRegistryRepository(conn),
         "conn": conn,
@@ -37,17 +33,8 @@ def _make_duckdb_repo(tmp_path):
     }
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from pathlib import Path
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -64,13 +51,14 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"], ids=["duck", "pg"])
-def repos(request, tmp_path, pg_engine, monkeypatch):
+def repos(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         bundle = _make_duckdb_repo(tmp_path)
         yield bundle
         bundle["conn"].close()
     else:
-        bundle = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        bundle = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield bundle
 
 
@@ -110,6 +98,16 @@ class TestListNameIndex:
         index = repos["registry"].list_name_index()
         assert sorted(index) == [("t-a", "alpha"), ("t-b", "Beta"), ("t-i", "Agnes Internal")]
         assert {row_id for row_id, _ in index} == {r["id"] for r in repos["registry"].list_all()}
+
+
+class TestGetMany:
+    def test_returns_only_the_requested_rows(self, repos):
+        _seed(repos, "t-a", "alpha", source_type="keboola")
+        _seed(repos, "t-b", "beta", source_type="collection")
+        _seed(repos, "t-c", "gamma", source_type="bigquery")
+        rows = repos["registry"].get_many(["t-b", "t-a", "t-missing"])
+        assert [(r["id"], r["source_type"]) for r in rows] == [("t-a", "keboola"), ("t-b", "collection")]
+        assert repos["registry"].get_many([]) == []
 
 
 class TestCountNonInternal:
@@ -461,6 +459,48 @@ class TestDeleteForCorpusCascade:
         assert repos["registry"].delete_for_corpus("col_nonexistent") == []
 
 
+class TestReassignCollectionTables:
+    def _seed(self, repos, table_id, corpus_id="col_1", source_type="collection"):
+        repos["registry"].register(id=table_id, name=table_id, source_type=source_type, bucket=corpus_id)
+
+    def test_repoints_only_rows_still_filed_under_the_source(self, repos):
+        self._seed(repos, "col_1_a")
+        self._seed(repos, "col_1_b")
+        self._seed(repos, "col_9_c", corpus_id="col_9")
+
+        moved = repos["registry"].reassign_collection_tables(["col_1_a", "col_9_c"], "col_1", "col_2")
+
+        assert moved == ["col_1_a"]
+        assert repos["registry"].get("col_1_a")["bucket"] == "col_2"
+        assert repos["registry"].get("col_1_b")["bucket"] == "col_1"
+        assert repos["registry"].get("col_9_c")["bucket"] == "col_9"
+
+    def test_leaves_a_non_collection_row_alone(self, repos):
+        self._seed(repos, "keb_a", source_type="keboola")
+
+        assert repos["registry"].reassign_collection_tables(["keb_a"], "col_1", "col_2") == []
+        assert repos["registry"].get("keb_a")["bucket"] == "col_1"
+
+    def test_keeps_the_rows_dependants(self, repos):
+        self._seed(repos, "col_1_a")
+        _seed_dependants(repos, "col_1_a")
+
+        repos["registry"].reassign_collection_tables(["col_1_a"], "col_1", "col_2")
+
+        assert _count(repos, "SELECT COUNT(*) FROM data_package_tables WHERE table_id = :t", "col_1_a") == 1
+        assert (
+            _count(
+                repos,
+                "SELECT COUNT(*) FROM resource_grants WHERE resource_type = 'table' AND resource_id = :t",
+                "col_1_a",
+            )
+            == 1
+        )
+
+    def test_empty_id_list_is_a_no_op(self, repos):
+        assert repos["registry"].reassign_collection_tables([], "col_1", "col_2") == []
+
+
 class TestPoliciedRowRegisterInvariant:
     """``register()`` is a blind ``ON CONFLICT (id) DO UPDATE`` upsert, and it
     does not touch ``access_policy_sql`` — so before this invariant existed,
@@ -594,6 +634,34 @@ class TestPoliciedRowRegisterInvariant:
         row = repos["registry"].get("plain2")
         assert bool(row["server_only"]) is False
         assert not (row["access_policy_sql"] or "")
+
+
+class TestRetirement:
+    def test_retiring_round_trips_on_pg_and_is_refused_on_duckdb(self, repos):
+        from datetime import UTC, datetime
+
+        from src.repositories import RequiresPostgresBackend
+
+        registry = repos["registry"]
+        _seed(repos, "old_t", "old_t")
+        _seed(repos, "new_t", "new_t")
+        registry.set_retirement("old_t", None, None, None)
+        assert registry.list_retired() == []
+        if repos["backend"] == "duckdb":
+            with pytest.raises(RequiresPostgresBackend):
+                registry.set_retirement("old_t", datetime.now(UTC), "new_t", "moved")
+            assert registry.get("old_t")["retired_at"] is None
+            return
+        registry.set_retirement("old_t", datetime.now(UTC), "new_t", "moved")
+        [row] = registry.list_retired()
+        assert (row["id"], row["replaced_by"], row["retired_note"], row["successor_registered"]) == (
+            "old_t",
+            "new_t",
+            "moved",
+            True,
+        )
+        registry.set_retirement("old_t", None, None, None)
+        assert registry.list_retired() == []
 
 
 class TestEnforcementModeOverride:

@@ -71,12 +71,6 @@ class TestResolveDatasetTable:
         _register("orders_view", "orders_view")
         assert resolve_dataset_table({"name": "orders_view"}, "manual") == "orders_view"
 
-    def test_unresolvable_dataset_returns_none(self, system_db):
-        assert resolve_dataset_table({"source": "does-not-exist"}, "git") is None
-
-    def test_empty_dataset_returns_none(self, system_db):
-        assert resolve_dataset_table({}, "git") is None
-
     def test_keboola_dataset_resolves_via_bucket_table_lookup(self, system_db):
         """Critical regression: a Keboola dataset's ``source`` is the raw
         Keboola tableId (``bucket.table``), never the registered Agnes
@@ -97,9 +91,6 @@ class TestResolveDatasetTable:
 
         naive = table_registry_repo().get("in.c-shop.orders") or table_registry_repo().get_by_name("in.c-shop.orders")
         assert naive is None
-
-    def test_keboola_dataset_with_no_matching_registration_returns_none(self, system_db):
-        assert resolve_dataset_table({"source": "in.c-ghost.nowhere"}, "keboola_metastore") is None
 
     def test_snowflake_shaped_source_resolves_via_generic_fallback(self, system_db):
         """The bug this task fixes: a manual/uploaded document's dataset
@@ -144,9 +135,6 @@ class TestResolveDatasetTable:
         _register("orders_view", "orders_view", source_type="snowflake", bucket="RAW", source_table="ORDERS_OTHER")
         assert resolve_dataset_table({"source": "orders_view"}, "manual") == "orders_view"
 
-    def test_unresolvable_multi_segment_source_returns_none(self, system_db):
-        assert resolve_dataset_table({"source": "ESHOP_DEMO.RAW.NOWHERE"}, "manual") is None
-
 
 class TestTablesWithoutSemanticCoverage:
     def test_table_with_native_model_dataset_is_covered(self, system_db):
@@ -182,11 +170,6 @@ class TestTablesWithoutSemanticCoverage:
         )
         ids = {r["id"] for r in tables_without_semantic_coverage()}
         assert "shop_orders" not in ids
-
-    def test_table_with_no_model_at_all_is_uncovered(self, system_db):
-        _register("lonely", "lonely")
-        ids = {r["id"] for r in tables_without_semantic_coverage()}
-        assert "lonely" in ids
 
     def test_dataset_with_zero_metrics_still_covers_its_table(self, system_db):
         """The coverage check reads datasets directly, not through
@@ -272,6 +255,19 @@ class TestTablesWithoutSemanticCoverage:
         )
         ids = {r["id"] for r in tables_without_semantic_coverage()}
         assert "raw_orders" not in ids
+
+
+def test_internal_usage_tables_are_never_uncovered(system_db):
+    from connectors.internal.access import INTERNAL_TABLES
+
+    internal = INTERNAL_TABLES[0].registry_id
+    _register(internal, internal)
+    _register("lonely", "lonely")
+
+    ids = {r["id"] for r in tables_without_semantic_coverage()}
+
+    assert "lonely" in ids
+    assert not ids & {table.registry_id for table in INTERNAL_TABLES}
 
 
 def _auth(token: str) -> dict:

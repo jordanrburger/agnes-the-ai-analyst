@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import os
 import re
-import secrets
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Any, TypeVar
-from urllib.parse import parse_qs, urlsplit
 
 from tests.remote._client import RemoteClient, brief, json_or_none
 from tests.remote._config import RemoteConfig
@@ -34,14 +32,6 @@ AUDIT_SETTLE_S = _seconds("AGNES_RC_AUDIT_SETTLE_S", 10.0)
 BUDGET_REFUSAL_S = _seconds("AGNES_RC_BUDGET_REFUSAL_S", 30.0)
 
 
-@dataclass
-class Throwaway:
-    email: str
-    user_id: str
-    password: str = field(repr=False)
-    session_token: str | None = field(default=None, repr=False)
-
-
 def _delete(client: RemoteClient, path: str) -> Callable[[], None]:
     def run() -> None:
         response = client.delete(path)
@@ -49,31 +39,6 @@ def _delete(client: RemoteClient, path: str) -> Callable[[], None]:
             raise SeedError(brief(response))
 
     return run
-
-
-def create_throwaway_user(
-    admin: RemoteClient, seeder: Seeder, cfg: RemoteConfig, key: str, *, invite: bool
-) -> Throwaway:
-    email = cfg.persona_email(key)
-    response = admin.post("/api/users", json={"email": email, "name": f"RC regression {key}", "send_invite": invite})
-    assert response.status_code == 201, f"setup: create throwaway user {key}; {brief(response)}"
-    body = json_or_none(response) or {}
-    user = Throwaway(email=email, user_id=body["id"], password=secrets.token_urlsafe(24))
-    seeder.register_cleanup(f"user {key} ({user.user_id})", _delete(admin, f"/api/users/{user.user_id}?hard=true"))
-    if invite:
-        token = (parse_qs(urlsplit(body.get("invite_url") or "").query).get("token") or [""])[0]
-        assert token, f"setup: invite for throwaway user {key} carries no setup token"
-        with RemoteClient(cfg.base_url, None, cfg.http_timeout_s) as anonymous:
-            setup = anonymous.post(
-                "/auth/password/setup", json={"email": email, "token": token, "password": user.password}
-            )
-        assert setup.status_code == 200, f"setup: password setup for {key}; {brief(setup)}"
-        user.session_token = (json_or_none(setup) or {}).get("access_token")
-        assert user.session_token, f"setup: password setup for {key} returned no session"
-    else:
-        set_pw = admin.post(f"/api/users/{user.user_id}/set-password", json={"password": user.password})
-        assert set_pw.status_code == 204, f"setup: admin set-password for {key}; {brief(set_pw)}"
-    return user
 
 
 def create_group(admin: RemoteClient, seeder: Seeder, cfg: RemoteConfig, suffix: str, members: list[str]) -> str:

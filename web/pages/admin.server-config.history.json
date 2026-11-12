@@ -1,0 +1,13 @@
+{
+  "path": "/admin/server-config/history",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Instance settings history",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
+}

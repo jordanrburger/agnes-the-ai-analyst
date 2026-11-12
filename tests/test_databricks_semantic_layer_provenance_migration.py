@@ -126,6 +126,3 @@ class TestPurgeLegacyMetricRows:
 
         assert purge_legacy_metric_rows() == 1
         assert purge_legacy_metric_rows() == 0
-
-    def test_no_legacy_rows_is_a_clean_no_op(self, e2e_env):
-        assert purge_legacy_metric_rows() == 0

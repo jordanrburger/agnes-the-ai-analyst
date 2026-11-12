@@ -1,0 +1,16 @@
+{
+  "path": "/wallet/merchants",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Wallet merchants",
+    "chrome": "app",
+    "access": "wallet",
+    "admin": false
+  },
+  "gate": {
+    "waitFor": "body:not(:has([data-state-kind=\"loading\"]))"
+  }
+}

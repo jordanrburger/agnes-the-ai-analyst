@@ -39,9 +39,15 @@ from pathlib import Path
 import typer
 
 from cli.client import api_delete, api_get, api_post, error_detail_object
+from cli.lib.user_input import read_user_file
+from cli.query_hints import volatile_count_lines
 from src.semantic.adapters import adapter_names
 
-admin_semantic_app = typer.Typer(help="Admin: the semantic layer — documents, their sources, and its health")
+admin_semantic_app = typer.Typer(help="Manage the semantic layer: documents, their sources and its health.")
+_SECTION_MODELS = "Semantic models"
+_SECTION_SOURCES = "Sources & imports"
+_SECTION_HEALTH = "Health & checks"
+_SECTION_REVIEW = "Feedback & review"
 
 # ---------------------------------------------------------------------------
 # Endpoints, named once
@@ -52,6 +58,7 @@ _SOURCES_PATH = "/api/admin/semantic-sources"
 _COVERAGE_PATH = "/api/admin/semantic-model/coverage"
 _COVERAGE_TAGS_PATH = "/api/admin/semantic-model/coverage/tags"
 _TABLE_COVERAGE_PATH = "/api/admin/semantic-coverage"
+_DRAFTER_ACCESS_PATH = "/api/admin/semantic-coverage/drafter-access"
 _KEBOOLA_IMPORT_PATH = "/api/admin/semantic-layer/coverage"
 _HEALTH_PATH = "/api/admin/semantic-layer/health"
 _MUTES_PATH = "/api/admin/semantic-layer/mutes"
@@ -139,7 +146,7 @@ def _fail_needs_postgres(resp, what: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@admin_semantic_app.command("list")
+@admin_semantic_app.command("list", rich_help_panel=_SECTION_MODELS)
 def list_models(
     term: str | None = typer.Argument(None, help="Filter by substring in slug/name/description"),
     limit: int = typer.Option(50, "--limit", help="Max rows to show"),
@@ -177,7 +184,7 @@ def list_models(
         typer.echo(f"… {total - len(rows)} more — raise --limit or narrow with a search term")
 
 
-@admin_semantic_app.command("show")
+@admin_semantic_app.command("show", rich_help_panel=_SECTION_MODELS)
 def show_model(
     model_ref: str = typer.Argument(..., help="Model id or slug"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
@@ -208,7 +215,7 @@ def show_model(
         typer.echo(f"Content hash: {row.get('content_hash')}")
 
 
-@admin_semantic_app.command("import")
+@admin_semantic_app.command("import", rich_help_panel=_SECTION_MODELS)
 def import_model(
     path: str = typer.Argument(..., help="Path to a local semantic-model YAML document"),
     description: str | None = typer.Option(None, "--description", help="Optional description to store"),
@@ -229,13 +236,16 @@ def import_model(
     if not p.exists():
         typer.echo(f"Path not found: {path}", err=True)
         raise typer.Exit(1)
-    text = p.read_text()
+    text = read_user_file(p)
     payload = {"document": text}
     if description is not None:
         payload["description"] = description
     resp = api_post(_MODELS_PATH, json=payload)
     if resp.status_code == 422:
         body = error_detail_object(resp) or {}
+        if isinstance(body, dict) and body.get("code") == "slug_reserved":
+            typer.echo(f"Failed: {body.get('message')}", err=True)
+            raise typer.Exit(1)
         errors = body.get("errors") if isinstance(body, dict) else None
         typer.echo("Document failed schema validation:", err=True)
         for e in errors or [body]:
@@ -246,9 +256,12 @@ def import_model(
         _fail(resp)
     body = resp.json()
     typer.echo(f"Imported semantic model id={body.get('id')} slug={body.get('slug')}")
+    notice = body.get("reread_notice") or {}
+    if notice.get("message"):
+        typer.echo(notice["message"])
 
 
-@admin_semantic_app.command("delete")
+@admin_semantic_app.command("delete", rich_help_panel=_SECTION_MODELS)
 def delete_model(
     model_ref: str = typer.Argument(..., help="Model id or slug"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
@@ -271,24 +284,28 @@ def delete_model(
     if resp.status_code == 409:
         detail = _detail(resp)
         typer.echo(detail.get("message") or f"{model_ref} is owned by a semantic source.", err=True)
-        typer.echo(
-            "  A sync would recreate it. Either delete it at the source, or "
-            f"detach it first: agnes admin semantic detach {model_ref}",
-            err=True,
-        )
+        if detail.get("source_removed"):
+            typer.echo(f"  Detach it first, then delete it: agnes admin semantic detach {model_ref}", err=True)
+        else:
+            typer.echo(
+                "  A sync would recreate it. Either delete it at the source, or "
+                f"detach it first: agnes admin semantic detach {model_ref}",
+                err=True,
+            )
         raise typer.Exit(1)
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo(f"Deleted {model_ref}")
 
 
-@admin_semantic_app.command("detach")
+@admin_semantic_app.command("detach", rich_help_panel=_SECTION_MODELS)
 def detach_model(
     model_ref: str = typer.Argument(..., help="Model id or slug"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """F3: stop sync from overwriting a source-owned model, so it can be
-    edited (`agnes admin semantic import`, `agnes semantic-model apply`, or
+    """Stop sync from overwriting a source-owned model so it can be edited.
+
+    Edit it afterwards through (`agnes admin semantic import`, `agnes semantic-model apply`, or
     the web UI). PG-only (A3 ratchet) — 501s naming the feature on a
     DuckDB-backed instance."""
     if not yes:
@@ -302,12 +319,14 @@ def detach_model(
     typer.echo(f"Detached {model_ref}")
 
 
-@admin_semantic_app.command("reattach")
+@admin_semantic_app.command("reattach", rich_help_panel=_SECTION_MODELS)
 def reattach_model(
     model_ref: str = typer.Argument(..., help="Model id or slug"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """F3: return a detached model to the sync path — the next sync run
+    """Return a detached model to sync, discarding any local edits.
+
+    Returns a detached model to the sync path — the next sync run
     rewrites its document from the source, discarding any local edit."""
     if not yes:
         resp = api_get(f"{_MODELS_PATH}/{model_ref}")
@@ -327,13 +346,15 @@ def reattach_model(
     typer.echo(f"Re-attached {model_ref}")
 
 
-@admin_semantic_app.command("link-package")
+@admin_semantic_app.command("link-package", rich_help_panel=_SECTION_MODELS)
 def link_package(
     slug: str = typer.Argument(..., help="Model slug"),
     package_id: str = typer.Argument(..., help="Data Package id"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Link a semantic model to a Data Package, granting it that package's
+    """Link a semantic model to a data package so its readers can see it.
+
+    Link a semantic model to a Data Package, granting it that package's
     visibility for non-admin readers (search/export). Idempotent: linking an
     already-linked pair is a no-op."""
     resp = api_post(f"{_MODELS_PATH}/{slug}/packages", json={"package_id": package_id})
@@ -354,13 +375,15 @@ def link_package(
     )
 
 
-@admin_semantic_app.command("unlink-package")
+@admin_semantic_app.command("unlink-package", rich_help_panel=_SECTION_MODELS)
 def unlink_package(
     slug: str = typer.Argument(..., help="Model slug"),
     package_id: str = typer.Argument(..., help="Data Package id"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Unlink a semantic model from a Data Package. Idempotent: unlinking a
+    """Unlink a semantic model from a data package.
+
+    Unlink a semantic model from a Data Package. Idempotent: unlinking a
     pair that was never linked is a no-op."""
     resp = api_delete(f"{_MODELS_PATH}/{slug}/packages/{package_id}")
     if resp.status_code == 404:
@@ -380,8 +403,8 @@ def unlink_package(
 # Where documents come from — `agnes admin semantic source …`
 # ---------------------------------------------------------------------------
 
-source_app = typer.Typer(help="Where semantic documents are synced from (git repo / upload / existing connection)")
-admin_semantic_app.add_typer(source_app, name="source")
+source_app = typer.Typer(help="Manage where semantic documents are synced from.")
+admin_semantic_app.add_typer(source_app, name="source", rich_help_panel=_SECTION_SOURCES)
 
 
 @source_app.command("add")
@@ -424,7 +447,7 @@ def add_source(
         if not p.exists():
             typer.echo(f"Path not found: {file}", err=True)
             raise typer.Exit(1)
-        config = {"documents": [p.read_text()]}
+        config = {"documents": [read_user_file(p)]}
     elif kind == "connection":
         config = {}
     else:
@@ -478,7 +501,9 @@ def list_sources(
     enabled_only: bool = typer.Option(False, "--enabled-only", help="Only show enabled sources"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """List registered semantic sources, each with the number of semantic
+    """List registered semantic sources with their model counts.
+
+    List registered semantic sources, each with the number of semantic
     models it owns and what it scans.
 
     "Synced ok" only means the fetch worked; a source scoped at an upstream
@@ -526,7 +551,9 @@ def list_sources(
 def sync_source(
     source_id: str = typer.Argument(..., help="Semantic source id"),
 ):
-    """Fetch and import one source now. A failed fetch imports nothing and
+    """Fetch and import one semantic source now.
+
+    Fetch and import one source now. A failed fetch imports nothing and
     is recorded on the source, never mistaken for "upstream went empty"."""
     resp = api_post(f"{_SOURCES_PATH}/{source_id}/sync")
     if resp.status_code == 404:
@@ -540,6 +567,8 @@ def sync_source(
         f"pruned {len(report.get('models_pruned') or [])}  "
         f"invalid {len(report.get('invalid') or [])}"
     )
+    if report.get("prune_skipped"):
+        typer.echo(f"nothing pruned: {report['prune_skipped']} Stored models were kept.")
     for bad in report.get("invalid") or []:
         errors = bad.get("errors") or []
         typer.echo(f"  skipped a document: {'; '.join(errors)}", err=True)
@@ -577,7 +606,7 @@ def remove_source(
 # whole point of the two long docstrings below is that a reader can tell the
 # three near-identical "coverage" reports apart from `--help` alone.
 coverage_app = typer.Typer(invoke_without_command=True)
-admin_semantic_app.add_typer(coverage_app, name="coverage")
+admin_semantic_app.add_typer(coverage_app, name="coverage", rich_help_panel=_SECTION_SOURCES)
 
 
 def _print_coverage(*, source: str | None, as_json: bool) -> None:
@@ -670,7 +699,10 @@ def coverage_show(
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Explicit form of the bare `agnes admin semantic coverage` (same output)."""
+    """Show what each connected data source still lacks.
+
+    Explicit form of the bare `agnes admin semantic coverage` (same output).
+    """
     _print_coverage(source=source, as_json=as_json)
 
 
@@ -712,9 +744,60 @@ def coverage_tables(
     shown = tables[:limit] if limit and limit > 0 else tables
     typer.echo(f"{len(tables)} table(s) with no semantic-layer coverage:")
     for row in shown:
-        typer.echo(f"  {row.get('id')} ({row.get('name')})")
+        typer.echo(f"  {row.get('id')} ({row.get('name')}){_drafter_access_note(row.get('drafter_access'))}")
     if limit and limit > 0 and len(tables) > limit:
         typer.echo(f"  … and {len(tables) - limit} more — raise --limit to see them")
+    if any(row.get("drafter_access") for row in tables):
+        typer.echo("")
+        typer.echo("The auto-draft sweep skips tables marked 'drafter cannot read'.")
+        typer.echo("  Let it read them: agnes admin semantic coverage grant-drafter TABLE_ID…")
+
+
+def _drafter_access_note(access: dict | None) -> str:
+    if not access:
+        return ""
+    package = access.get("package")
+    if package:
+        return f" — drafter cannot read: Data Package {package.get('name')!r} is not granted to it"
+    return " — drafter cannot read: in no Data Package"
+
+
+@coverage_app.command("grant-drafter")
+def coverage_grant_drafter(
+    table_ids: list[str] = typer.Argument(..., help="Uncovered table ids the auto-draft sweep cannot read"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Let the semantic auto-draft sweep read these uncovered tables.
+
+    Grants the `Semantic drafter` system group (its only member is the
+    identity the sweep runs as) the smallest Data Package holding each
+    table, so the next sweep drafts them. Every table of a granted package
+    becomes readable to the sweep. Reads `POST /api/admin/semantic-coverage/
+    drafter-access`; no MCP tool, since widening data access stays a
+    human-witnessed action.
+    """
+    if not yes and not typer.confirm(
+        f"Let the semantic drafter read {len(table_ids)} table(s)? "
+        "It is granted each table's smallest Data Package, with every table in it."
+    ):
+        raise typer.Exit(1)
+    resp = api_post(_DRAFTER_ACCESS_PATH, json={"table_ids": table_ids})
+    if resp.status_code == 404:
+        typer.echo("Drafter access is off on this instance (switch semantic_drafter_access).", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    for entry in body.get("granted") or []:
+        typer.echo(f"Granted Data Package {entry['package_name']!r} for: {', '.join(entry['table_ids'])}")
+    unfixable = body.get("not_in_a_data_package") or []
+    if unfixable:
+        typer.echo(f"In no Data Package, add them to one first: {', '.join(unfixable)}", err=True)
 
 
 @coverage_app.command("tag")
@@ -744,6 +827,10 @@ def coverage_tag(
     if resp.status_code == 409:
         typer.echo(f"Already tagged: {resource_type} {resource_id!r} → {source_id}", err=True)
         typer.echo("  See the current tags: agnes admin semantic coverage --json", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 404 and _detail(resp).get("error") == "unknown_resource":
+        typer.echo(f"No {resource_type} {resource_id!r}.", err=True)
+        typer.echo("  Pass its id, not its name: <marketplace_id>/<plugin_name> for a plugin.", err=True)
         raise typer.Exit(1)
     if resp.status_code == 404:
         typer.echo(f"No source connection {source_id!r}.", err=True)
@@ -783,7 +870,7 @@ def coverage_untag(
 # ---------------------------------------------------------------------------
 
 
-@admin_semantic_app.command("keboola-import")
+@admin_semantic_app.command("keboola-import", rich_help_panel=_SECTION_SOURCES)
 def keboola_import(
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
     limit: int = typer.Option(10, "--limit", help="Max unregistered tables / blocked metrics listed per project"),
@@ -870,9 +957,9 @@ def _synced_but_imported_nothing(source: dict) -> bool:
     return source.get("last_sync_status") == "ok" and isinstance(count, int) and count == 0
 
 
-@admin_semantic_app.command("health")
+@admin_semantic_app.command("health", rich_help_panel=_SECTION_HEALTH)
 def health(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
-    """Is the semantic layer trustworthy right now (admin only)?
+    """Check whether the semantic layer is trustworthy right now (admin only).
 
     Sync failures, models whose source was deleted or renamed away from under
     them, documents that failed validation, three static quality checks (a
@@ -1030,7 +1117,7 @@ def health(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
 # ---------------------------------------------------------------------------
 
 
-@admin_semantic_app.command("mute")
+@admin_semantic_app.command("mute", rich_help_panel=_SECTION_HEALTH)
 def mute(
     scope: str = typer.Argument(..., help=f"What to silence — one of: {', '.join(_MUTE_SCOPE_FORMS)}"),
     reason: str | None = typer.Option(
@@ -1103,7 +1190,7 @@ def mute(
         typer.echo(f"    agnes admin semantic unmute {body.get('id')}")
 
 
-@admin_semantic_app.command("unmute")
+@admin_semantic_app.command("unmute", rich_help_panel=_SECTION_HEALTH)
 def unmute(
     mute_id: str = typer.Argument(..., help="Mute id from `agnes admin semantic mutes`"),
 ):
@@ -1123,7 +1210,7 @@ def unmute(
     typer.echo(f"Unmuted: {mute_id}")
 
 
-@admin_semantic_app.command("mutes")
+@admin_semantic_app.command("mutes", rich_help_panel=_SECTION_HEALTH)
 def mutes(
     include_expired: bool = typer.Option(
         False, "--include-expired", help="Also show mutes that have lapsed (the record outlives the silence)"
@@ -1174,8 +1261,8 @@ def mutes(
 # other command in this block follows: placement follows authority.
 # ---------------------------------------------------------------------------
 
-feedback_app = typer.Typer(help="Admin: the semantic-feedback queue — read it, close it")
-admin_semantic_app.add_typer(feedback_app, name="feedback")
+feedback_app = typer.Typer(help="Read and close the semantic-feedback queue.")
+admin_semantic_app.add_typer(feedback_app, name="feedback", rich_help_panel=_SECTION_REVIEW)
 
 _FEEDBACK_ADMIN_PATH = "/api/admin/semantic-feedback"
 _FEEDBACK_STATUSES = ("open", "acknowledged", "resolved")
@@ -1273,3 +1360,118 @@ def feedback_resolve(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     typer.echo(f"Resolved: {feedback_id} by {body.get('resolved_by')}")
+
+
+findings_app = typer.Typer(help="Submit findings about a semantic model as proposals for review.")
+admin_semantic_app.add_typer(findings_app, name="findings", rich_help_panel=_SECTION_REVIEW)
+
+annotations_app = typer.Typer(help="Manage approved caveats and corrections over source-owned semantic models.")
+admin_semantic_app.add_typer(annotations_app, name="annotations", rich_help_panel=_SECTION_REVIEW)
+
+_FINDINGS_PATH = "/api/admin/semantic-findings"
+_ANNOTATIONS_PATH = "/api/admin/semantic-annotations"
+_ANNOTATION_STATUSES = ("active", "suspended", "orphaned", "retired", "superseded", "landed")
+
+
+def _fail_annotation(resp, what: str) -> None:
+    _fail_needs_postgres(resp, what)
+    detail = _detail(resp)
+    if detail.get("error") == "volatile_count":
+        for line in volatile_count_lines(detail.get("counts") or []):
+            typer.echo(line, err=True)
+        raise typer.Exit(1)
+    _fail(resp)
+
+
+@findings_app.command("submit")
+def findings_submit(
+    address: str = typer.Argument(
+        ...,
+        help="<model id>#<path>/<attribute>, e.g. git/repo-a/retail#dataset:orders/field:status/ai_context",
+    ),
+    statement: str = typer.Option(..., "--statement", help="What you found, in one sentence"),
+    text: str | None = typer.Option(None, "--text", help="The caveat, or the full replacement text"),
+    op: str | None = typer.Option(None, "--op", help="append_caveat or replace_text"),
+    action: str = typer.Option("create", "--action", help="create, update or retire"),
+    annotation_id: str | None = typer.Option(None, "--annotation", help="The annotation an update or retire acts on"),
+    supersedes: list[str] = typer.Option([], "--supersedes", help="A memory item this finding replaces (repeatable)"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Submit a finding about a source-owned semantic model for review.
+
+    Submit a finding about a source-owned semantic model; it opens a proposal for review (admin only).
+
+    Mirrors `POST /api/admin/semantic-findings`. Approve it in the review queue:
+    `agnes admin memory proposals approve <id>`.
+    """
+    body = {
+        "address": address,
+        "statement": statement,
+        "action": action,
+        "new_text": text,
+        "op": op,
+        "annotation_id": annotation_id,
+        "supersedes_memory_item_ids": list(supersedes),
+    }
+    resp = api_post(_FINDINGS_PATH, json={k: v for k, v in body.items() if v is not None})
+    if resp.status_code != 201:
+        _fail_annotation(resp, "Submitting a finding")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    typer.echo(f"Proposal {data['proposal_id']} opened for {data['address']}.")
+    typer.echo(f"  Review it: agnes admin memory proposals show {data['proposal_id']}")
+
+
+@annotations_app.command("list")
+def annotations_list(
+    model_id: str | None = typer.Option(None, "--model", help="Only this semantic model id"),
+    status: str | None = typer.Option(None, "--status", help=", ".join(_ANNOTATION_STATUSES)),
+    limit: int = typer.Option(200, "--limit", min=1, max=500),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """List semantic annotations, newest first (admin only).
+
+    Mirrors `GET /api/admin/semantic-annotations`.
+    """
+    params = {k: v for k, v in {"model_id": model_id, "status": status, "limit": limit}.items() if v is not None}
+    resp = api_get(_ANNOTATIONS_PATH, params=params)
+    if resp.status_code != 200:
+        _fail_annotation(resp, "Semantic annotations")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    if not data["annotations"]:
+        typer.echo("No semantic annotations.")
+        return
+    for a in data["annotations"]:
+        typer.echo(f"{a['id']}  {a['status']:<10}  {a['op']:<13}  {a['address']}")
+
+
+@annotations_app.command("show")
+def annotations_show(
+    annotation_id: str = typer.Argument(..., help="Annotation id from `agnes admin semantic annotations list`"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show one semantic annotation and the source text it was drafted against.
+
+    Show one semantic annotation and the source text it was drafted against (admin only).
+
+    Mirrors `GET /api/admin/semantic-annotations/{id}`.
+    """
+    resp = api_get(f"{_ANNOTATIONS_PATH}/{annotation_id}")
+    if resp.status_code == 404:
+        typer.echo(f"No semantic annotation {annotation_id!r}.", err=True)
+        typer.echo("  Find the id: agnes admin semantic annotations list", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail_annotation(resp, "Semantic annotations")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    typer.echo(f"{data['address']}  ({data['status']}, {data['op']})")
+    typer.echo(f"Source text: {data['base_text'] or '(empty)'}")
+    typer.echo(f"Annotation:  {data['text']}")

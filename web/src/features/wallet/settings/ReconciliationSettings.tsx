@@ -1,4 +1,4 @@
-import { Badge, Button } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useMutation } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useCallback, useMemo, useState } from 'react'
@@ -9,11 +9,13 @@ import type { WalletOverview } from '../api/overview'
 import { errorText } from '../format'
 import { reasonText } from '../reconciliation/text'
 import { ControlResultDialog, walletControlState } from '../shell/ControlResultDialog'
+import { WalletStatus } from '../shell/StatusBadge'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { freshnessText } from '../shell/WalletStatusLine'
 import { useInvalidateWallet, useWalletExposure } from '../shell/WalletHeaderActions'
 import { networkLabel } from '../shell/network'
 import { ContainmentDialog, money, utcText } from '../ui'
+import { formatNumber } from '../../../patterns/numberFormat'
 
 type Status = WalletOverview['reconciliation']['status']
 
@@ -21,12 +23,6 @@ const STATUS_TEXT: Record<Status, string> = {
   current: 'Current',
   delayed: 'Delayed',
   halted: 'Halted',
-}
-
-const STATUS_COLOR: Record<Status, 'green-inverse' | 'amber-inverse' | 'red'> = {
-  current: 'green-inverse',
-  delayed: 'amber-inverse',
-  halted: 'red',
 }
 
 const EXPLANATION =
@@ -50,6 +46,7 @@ function ResumeForm({ network }: { network: string }) {
   const [result, setResult] = useState<WalletControlResult | null>(null)
   const exposure = useWalletExposure(open)
   const resume = useMutation({
+    meta: { errorShownInline: true },
     mutationFn: (text: string) => client.resumeScan(text),
     onSuccess: (data) => {
       setOpen(false)
@@ -117,9 +114,10 @@ export function ReconciliationSettings({ overview }: { overview: WalletOverview 
             {
               label: 'Status',
               value: (
-                <Badge color={STATUS_COLOR[reconciliation.status]}>
-                  {STATUS_TEXT[reconciliation.status]}
-                </Badge>
+                <WalletStatus
+                  value={reconciliation.status}
+                  label={STATUS_TEXT[reconciliation.status]}
+                />
               ),
             },
             {
@@ -135,7 +133,7 @@ export function ReconciliationSettings({ overview }: { overview: WalletOverview 
               value:
                 reconciliation.cursor_block === null
                   ? 'Unknown'
-                  : reconciliation.cursor_block.toLocaleString('en-US'),
+                  : formatNumber(reconciliation.cursor_block),
             },
             { label: 'Balance on chain', value: chainBalance(overview.chain) },
             ...(halted

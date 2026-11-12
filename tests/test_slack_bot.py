@@ -16,7 +16,9 @@ from services.slack_bot.binding import (
     redeem_verification_code,
 )
 from src.db import _ensure_schema, get_system_db
+from tests._slack_vault import slack_vault_fixture  # noqa: F401
 from tests._system_db import migrated_system_db
+from tests.chat_fakes import _wait_until
 
 
 @pytest.fixture(autouse=True)
@@ -65,8 +67,10 @@ class _RepoStub:
     def __init__(self, conn):
         self._conn = conn
 
-    def get_slack_thread_session(self, slack_channel_id, slack_thread_ts):
-        """Minimal impl: look up a chat_sessions row by channel+thread_ts."""
+    def get_message_by_client_msg_id(self, session_id, client_msg_id):
+        return None
+
+    def get_slack_thread_session(self, slack_channel_id, slack_thread_ts, user_email=None):
         from datetime import datetime
 
         from app.chat.types import ChatSession, Surface
@@ -80,8 +84,9 @@ class _RepoStub:
             "FROM chat_sessions s LEFT JOIN chat_messages m ON m.session_id = s.id "
             "WHERE s.surface = 'slack_thread' "
             "AND s.slack_channel_id = ? AND s.slack_thread_ts = ? AND s.archived = FALSE "
-            "GROUP BY ALL",
-            [slack_channel_id, slack_thread_ts],
+            "AND (? IS NULL OR s.user_email = ?) "
+            "GROUP BY ALL ORDER BY s.started_at, s.id LIMIT 1",
+            [slack_channel_id, slack_thread_ts, user_email, user_email],
         ).fetchone()
         if not row:
             return None
@@ -155,6 +160,74 @@ def test_slack_sink_strips_both_wire_trailers(monkeypatch):
 
     asyncio.run(_run())
     assert sent == [("D1", "1.1", "Revenue was 4.2M.")]
+
+
+def test_slack_sink_rich_reply_streams_then_settles_into_a_card(monkeypatch):
+    import asyncio
+
+    from services.slack_bot import sink as sink_mod
+
+    posts: list[list[dict]] = []
+    updates: list[list[dict]] = []
+
+    async def fake_post(ch, ts, text, blocks):
+        posts.append(blocks)
+        return "9.9"
+
+    async def fake_update(ch, ts, text, blocks):
+        updates.append(blocks)
+        return True
+
+    monkeypatch.setattr(sink_mod, "_rich_replies_on", lambda: True)
+    monkeypatch.setattr(sink_mod, "_LIVE_FIRST_POST_SECONDS", 0.0)
+    monkeypatch.setattr(sink_mod, "post_thread_reply_with_blocks", fake_post)
+    monkeypatch.setattr(sink_mod, "update_message", fake_update)
+    uploads: list[str] = []
+
+    async def fake_upload(data, *, filename, title):
+        uploads.append(title)
+        return "F1"
+
+    monkeypatch.setattr(sink_mod, "upload_image", fake_upload)
+
+    chart = (
+        '```flint\n{"data": {"values": [{"r": "EMEA", "v": 520}, {"r": "NA", "v": 310}]}, '
+        '"chart_spec": {"chartType": "Bar Chart", "title": "Revenue by region", '
+        '"encodings": {"x": {"field": "r"}, "y": {"field": "v"}}}}\n```\n\n'
+    )
+    answer = (
+        "## Revenue\n\n- **Total:** 1.2M\n- **Growth:** 12 %\n\n| Region | Revenue |\n|---|---:|\n| EMEA | 520 |\n\n"
+        + chart
+        + "```next_actions\n- Split by product\n- Compare with Q2\n```"
+    )
+    narration = "Checking the revenue tables first.\n\n"
+
+    async def _run():
+        bridge = sink_mod.SlackSinkBridge(channel="D1", thread_ts="1.1", chat_id="c1", owner="a@x.test")
+        await bridge.send_json({"type": "token", "text": narration})
+        await bridge._settle_live()
+        await bridge.send_json({"type": "tool_call", "name": "query"})
+        cut = answer.index("```flint") + 10
+        await bridge.send_json({"type": "token", "text": answer[:cut]})
+        await bridge._settle_live()
+        await bridge.send_json({"type": "token", "text": answer[cut:]})
+        await bridge.send_json({"type": "assistant_message", "content": narration + answer})
+        await bridge.send_json({"type": "done"})
+        await bridge.close()
+
+    asyncio.run(_run())
+    assert len(posts) == 1
+    assert "flint" not in str(posts[0])
+    final, stripped = updates[-2], updates[-1]
+    assert "Checking the revenue" not in str(final)
+    assert any(b["type"] == "data_table" for b in final)
+    assert uploads == ["Revenue by region"]
+    assert any(b["type"] == "image" and b["slack_file"] == {"id": "F1"} for b in final)
+    prompts = next(b for b in final if b.get("block_id") == "agnes_prompts")
+    assert len(prompts["elements"]) == 2
+    assert any(e.get("action_id") == "agnes_stop" for b in final for e in b.get("elements", []))
+    assert not any(e.get("action_id") == "agnes_stop" for b in stripped for e in b.get("elements", []))
+    assert any(b.get("block_id") == "agnes_prompts" for b in stripped)
 
 
 def test_slack_sink_nudges_to_the_web_for_an_unattended_approval(monkeypatch):
@@ -271,6 +344,38 @@ def test_slack_sink_forwards_error_and_cancelled(monkeypatch):
     assert "daily_budget" in sent[0][2]
     assert "exhausted" in sent[0][2]
     assert "stopped" in sent[1][2]
+
+
+def test_slack_sink_runner_restart_says_one_sentence_only_for_an_unfinished_turn(monkeypatch):
+    """TEAG-1582: a runner restart after the answer finished stays silent; one
+    that cuts a turn off posts one plain sentence, not the raw kinds, and does
+    not ask for a resend while the respawn may still redeliver the message."""
+    import asyncio
+
+    from services.slack_bot import sink as sink_mod
+
+    sent: list[str] = []
+
+    async def fake_send(ch, ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+    async def _run():
+        bridge = sink_mod.SlackSinkBridge(channel="C1", thread_ts="1.1")
+        await bridge.send_json({"type": "done", "turn_id": "t1"})
+        await bridge.send_json({"type": "error", "kind": "server_restarting", "auto_respawn": True, "turn_id": "t1"})
+        await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t1"})
+        assert sent == []
+        await bridge.send_json({"type": "error", "kind": "server_restarting", "auto_respawn": True, "turn_id": "t2"})
+        await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t2"})
+        assert sent == [sink_mod._RUNNER_RETRY_TEXT]
+        await bridge.send_json({"type": "tool_call", "turn_id": "t2"})
+        await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t2"})
+        await bridge.close()
+
+    asyncio.run(_run())
+    assert sent == [sink_mod._RUNNER_RETRY_TEXT, sink_mod._RUNNER_GONE_TEXT]
 
 
 def test_slack_sink_nudges_on_confirmation_required_when_unattended(monkeypatch):
@@ -437,7 +542,7 @@ def _build_slack_app_state():
         await sink.send_json({"type": "ready"})
         await sink.send_json({"type": "assistant_message", "content": "echo: hello agnes"})
 
-    async def send_user_message(chat_id, text):
+    async def send_user_message(chat_id, text, **kw):
         sent_msgs.append((chat_id, text))
 
     async def wait_until_live(chat_id, *, timeout=30.0):
@@ -595,9 +700,7 @@ def test_slack_dm_assistant_message_reaches_thread(monkeypatch):
 
     async def _run():
         await ev.dispatch_event(app, event)
-        # The attach() task scheduled by _handle_dm runs in the same loop.
-        # Give it a beat to drain the simulated assistant_message frame.
-        await asyncio.sleep(0.2)
+        await _wait_until(lambda: any(text == "echo: hello agnes" and ch == "D1" for ch, _ts, text in sent))
 
     asyncio.run(_run())
 
@@ -615,12 +718,12 @@ class TestSinkBridgeChatId:
 
 
 class TestResolveBotUserId:
-    def test_returns_user_id_on_ok(self, monkeypatch):
+    def test_returns_user_id_on_ok(self, monkeypatch, slack_vault):
         import asyncio
 
         import services.slack_bot.identity as ident
 
-        monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+        slack_vault(SLACK_BOT_TOKEN="xoxb-test")
 
         class _Resp:
             def json(self):
@@ -643,12 +746,12 @@ class TestResolveBotUserId:
         monkeypatch.setattr(ident.httpx, "AsyncClient", _FakeClient)
         assert asyncio.run(ident.resolve_bot_user_id()) == "U07BOT"
 
-    def test_returns_none_on_not_ok(self, monkeypatch):
+    def test_returns_none_on_not_ok(self, monkeypatch, slack_vault):
         import asyncio
 
         import services.slack_bot.identity as ident
 
-        monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+        slack_vault(SLACK_BOT_TOKEN="xoxb-test")
 
         class _Resp:
             def json(self):
@@ -670,26 +773,27 @@ class TestResolveBotUserId:
         monkeypatch.setattr(ident.httpx, "AsyncClient", _FakeClient)
         assert asyncio.run(ident.resolve_bot_user_id()) is None
 
-    def test_returns_none_without_token(self, monkeypatch):
+    def test_returns_none_without_token(self, monkeypatch, slack_vault):
         import asyncio
 
         import services.slack_bot.identity as ident
 
-        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+        slack_vault()
         assert asyncio.run(ident.resolve_bot_user_id()) is None
 
 
 class TestSendEphemeralToUser:
-    def test_posts_ephemeral_with_user_and_token(self, monkeypatch):
+    def test_posts_ephemeral_with_user_and_token(self, monkeypatch, slack_vault):
         import asyncio
 
         import services.slack_bot.sender as sender_mod
 
-        monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+        slack_vault(SLACK_BOT_TOKEN="xoxb-test")
         captured = {}
 
         class _FakeResp:
-            pass
+            def json(self):
+                return {"ok": True}
 
         class _FakeClient:
             def __init__(self, *a, **k):
@@ -708,41 +812,52 @@ class TestSendEphemeralToUser:
                 return _FakeResp()
 
         monkeypatch.setattr(sender_mod.httpx, "AsyncClient", _FakeClient)
-        asyncio.run(sender_mod.send_ephemeral_to_user("C1", "U1", "nope"))
+        assert asyncio.run(sender_mod.send_ephemeral_to_user("C1", "U1", "nope", thread_ts="1.2")) is True
         assert captured["url"].endswith("/chat.postEphemeral")
-        assert captured["json"] == {"channel": "C1", "user": "U1", "text": "nope"}
+        assert captured["json"] == {"channel": "C1", "user": "U1", "text": "nope", "thread_ts": "1.2"}
         assert captured["headers"]["Authorization"] == "Bearer xoxb-test"
 
-    def test_no_token_is_noop(self, monkeypatch):
+    def test_no_token_is_noop(self, monkeypatch, slack_vault, caplog):
         import asyncio
 
         import services.slack_bot.sender as sender_mod
 
-        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
-        # Must not raise even though no HTTP client is patched.
+        slack_vault()
+        posted = []
+
+        class _FakeClient:
+            def __init__(self, *a, **k):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def post(self, url, headers=None, json=None):
+                posted.append(url)
+
+        monkeypatch.setattr(sender_mod.httpx, "AsyncClient", _FakeClient)
         asyncio.run(sender_mod.send_ephemeral_to_user("C1", "U1", "nope"))
+        assert posted == []
+        assert "SLACK_BOT_TOKEN missing" in caplog.text
 
 
 class TestStripBotMention:
-    def test_strips_leading_mention(self):
+    @pytest.mark.parametrize(
+        ("text", "bot_id", "expected"),
+        [
+            pytest.param("<@U07BOT> what is revenue?", "U07BOT", "what is revenue?", id="leading_mention"),
+            pytest.param("hey <@U07BOT> hello", "U07BOT", "hey  hello", id="mid_text_mention"),
+            pytest.param("  hello  ", None, "hello", id="no_bot_id_returns_trimmed"),
+            pytest.param("<@U07BOT|agnes> hi", "U07BOT", "hi", id="angle_with_label"),
+        ],
+    )
+    def test_strip_bot_mention(self, text, bot_id, expected):
         from services.slack_bot.events import _strip_bot_mention
 
-        assert _strip_bot_mention("<@U07BOT> what is revenue?", "U07BOT") == "what is revenue?"
-
-    def test_strips_mid_text_mention(self):
-        from services.slack_bot.events import _strip_bot_mention
-
-        assert _strip_bot_mention("hey <@U07BOT> hello", "U07BOT") == "hey  hello".strip()
-
-    def test_no_bot_id_returns_trimmed(self):
-        from services.slack_bot.events import _strip_bot_mention
-
-        assert _strip_bot_mention("  hello  ", None) == "hello"
-
-    def test_handles_angle_with_label(self):
-        from services.slack_bot.events import _strip_bot_mention
-
-        assert _strip_bot_mention("<@U07BOT|agnes> hi", "U07BOT") == "hi"
+        assert _strip_bot_mention(text, bot_id) == expected
 
 
 class TestChannelAllowlist:
@@ -977,6 +1092,43 @@ def test_mention_happy_path_creates_thread_and_sends(monkeypatch):
     assert sink._web_base == "https://example.com"
 
 
+@pytest.mark.parametrize("bot_user_id", [None, "U07BOT"], ids=["unresolved", "resolved"])
+@pytest.mark.parametrize("suffix", ["", " \ufeff\n"], ids=["bare", "bom"])
+def test_mention_without_question_never_creates_a_session(monkeypatch, slack_vault, bot_user_id, suffix):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    import httpx
+
+    from app.chat.persistence import ChatRepository
+    from services.slack_bot.events import _handle_mention
+
+    conn = get_system_db()
+    _seed_bound_chat_user(conn)
+    _allow_channel(conn)
+    slack_vault(SLACK_BOT_TOKEN="xoxb-test-only")
+    repo = ChatRepository(conn)
+    app = SimpleNamespace(state=SimpleNamespace(chat_repo=repo, chat_manager=None, slack_bot_user_id=bot_user_id))
+    requests = []
+
+    def slack_response(request):
+        requests.append((str(request.url), json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True})
+
+    async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: async_client(transport=httpx.MockTransport(slack_response), **kw)
+    )
+    asyncio.run(_handle_mention(app, {"channel": "C_OK", "ts": "9.1", "user": "U_OK", "text": f"<@U07BOT>{suffix}"}))
+    assert len(requests) == 1
+    url, payload = requests[0]
+    assert url == "https://slack.com/api/chat.postEphemeral"
+    assert payload["channel"] == "C_OK"
+    assert payload["user"] == "U_OK"
+    assert repo.get_slack_thread_session("C_OK", "9.1") is None
+
+
 def test_mention_ownership_reject_ephemeral(monkeypatch):
     import asyncio
 
@@ -1005,6 +1157,35 @@ def test_mention_ownership_reject_ephemeral(monkeypatch):
     # owner has a bound slack id → rendered as <@U_OWNER>
     assert posts and "belongs to <@U_OWNER>" in posts[0]
     assert mgr.created == []
+
+
+def test_mention_human_thread_stays_its_first_starters_after_a_racing_second_session(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    posts = []
+
+    async def _fake_ep(ch, u, txt):
+        posts.append(txt)
+
+    monkeypatch.setattr(ev, "send_ephemeral_to_user", _fake_ep)
+    conn = get_system_db()
+    _ensure_schema(conn)
+    _seed_bound_chat_user(conn, email="first@x", slack_id="U_FIRST")
+    _seed_bound_chat_user(conn, email="racer@x", slack_id="U_RACER")
+    _allow_channel(conn)
+    conn.execute(
+        "INSERT INTO chat_sessions(id, user_email, surface, slack_channel_id, slack_thread_ts, title, started_at) "
+        "VALUES ('s_first', 'first@x', 'slack_thread', 'C_OK', '9.21', NULL, TIMESTAMP '2026-01-01 00:00:00'), "
+        "('s_racer', 'racer@x', 'slack_thread', 'C_OK', '9.21', NULL, TIMESTAMP '2026-01-01 00:00:01')"
+    )
+    mgr = _FakeMgr()
+    app = _FakeApp(conn=conn, mgr=mgr)
+    event = {"channel": "C_OK", "ts": "9.22", "thread_ts": "9.21", "user": "U_RACER", "text": "<@U07BOT> hi"}
+    asyncio.run(ev._handle_mention(app, event))
+    assert len(posts) == 1
+    assert mgr.created == [] and mgr.sent == []
 
 
 def test_mention_same_thread_reuses_session(monkeypatch):
@@ -1126,12 +1307,6 @@ def test_mention_routed_channel_gets_agent_header_and_reaction(monkeypatch):
 
 
 def test_mention_routed_channel_with_policied_scope_gets_a_notice(monkeypatch):
-    """Design doc §12 — a FRESH routing to an agent whose scope holds an
-    access-policied table posts a one-time, channel-visible notice: a
-    routed thread runs entirely as the agent's OWNER, so every mention here
-    answers with the owner's row slice through that policy, never the
-    mentioner's own — unlike this same agent's API/chat/delegated-turn
-    callers, who are filtered by their OWN identity instead."""
 
     import services.slack_bot.events as ev
     from src.repositories.table_registry import TableRegistryRepository
@@ -1173,7 +1348,6 @@ def test_mention_routed_channel_with_policied_scope_gets_a_notice(monkeypatch):
     channel, thread_ts, text = notices[0]
     assert channel == "C_OK" and thread_ts == "9.51"
     assert "orders" in text
-    assert "owner" in text.lower()
 
 
 def test_mention_routed_channel_without_policied_scope_gets_no_notice(monkeypatch):
@@ -1264,9 +1438,7 @@ def test_mention_routed_existing_thread_with_messages_gets_no_second_header(monk
     asyncio.run(
         ev._handle_mention(app, {"channel": "C_OK", "ts": "9.7", "user": "U_OK", "text": "<@U07BOT> follow-up"})
     )
-    # No second slack-context header — but follow-ups on a shared routed
-    # thread carry sender attribution so the agent knows WHO is asking.
-    assert mgr.sent and mgr.sent[0][1] == "[slack sender=<@U_OK>]\nfollow-up"
+    assert mgr.sent and mgr.sent[0][1] == "follow-up"
     assert reactions == [("C_OK", "9.7", "eyes")]
 
 
@@ -1345,11 +1517,7 @@ def test_mention_routed_but_foreign_thread_rejected_without_ack(monkeypatch):
     assert mgr.created == []
 
 
-def test_mention_routed_session_runs_as_the_agents_owner(monkeypatch):
-    """A routed session is created AS THE AGENT'S OWNER — session row, sink
-    owner, and (downstream) sandbox workspace all key off one identity, so
-    the same bound agent presents identical rails regardless of who mentions
-    it and never inherits a mentioner's personal CLAUDE.local.md."""
+def test_mention_routed_session_runs_as_the_mentioner(monkeypatch):
     import asyncio
 
     import services.slack_bot.events as ev
@@ -1375,18 +1543,14 @@ def test_mention_routed_session_runs_as_the_agents_owner(monkeypatch):
     mgr = _FakeMgr()
     app = _FakeApp(conn=conn, mgr=mgr)
     asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.10", "user": "U_OK", "text": "<@U07BOT> draft"}))
-    assert mgr.create_kwargs[0]["user_email"] == "boss@x"
+    assert mgr.create_kwargs[0]["user_email"] == "u@x"
     assert mgr.create_kwargs[0]["agent_id"] == "ag_router-owner"
     sink = mgr.attached[0][1]
-    assert sink._owner == "boss@x"
-    # The mentioner still appears as sender attribution in the context header.
+    assert sink._owner == "u@x"
     assert "sender=<@U_OK>" in mgr.sent[0][1]
 
 
 def test_mention_routed_thread_continued_by_second_gated_user(monkeypatch):
-    """Routed threads belong to the agent's owner, so ANY gated channel
-    member may continue them — the reviewer-asks-for-a-revision flow. The
-    turn carries the new sender's attribution."""
     import asyncio
 
     import services.slack_bot.events as ev
@@ -1423,7 +1587,10 @@ def test_mention_routed_thread_continued_by_second_gated_user(monkeypatch):
     asyncio.run(
         ev._handle_mention(app, {"channel": "C_OK", "ts": "9.11", "user": "U_SECOND", "text": "<@U07BOT> shorten it"})
     )
-    assert mgr.sent and mgr.sent[0][1] == "[slack sender=<@U_SECOND>]\nshorten it"
+    assert mgr.create_kwargs[0]["user_email"] == "second@x"
+    assert mgr.create_kwargs[0]["agent_id"] == "ag_router-shared"
+    assert mgr.sent and mgr.sent[0][1].startswith("[slack context: channel=C_OK thread_ts=9.11 ")
+    assert mgr.sent[0][1].endswith("shorten it")
 
 
 def test_mention_prebinding_human_thread_keeps_working_for_its_starter(monkeypatch):
@@ -1531,7 +1698,9 @@ def test_mention_service_thread_survives_unbinding(monkeypatch):
     asyncio.run(
         ev._handle_mention(app, {"channel": "C_OK", "ts": "9.13", "user": "U_OK", "text": "<@U07BOT> tweak it"})
     )
-    assert mgr.sent and mgr.sent[0][1] == "[slack sender=<@U_OK>]\ntweak it"
+    assert mgr.create_kwargs[0]["user_email"] == "u@x"
+    assert mgr.create_kwargs[0]["agent_id"] == agent_id
+    assert mgr.sent and mgr.sent[0][1].endswith("tweak it")
 
 
 def test_mention_service_thread_refuses_agent_widened_after_unbinding(monkeypatch):
@@ -1618,7 +1787,7 @@ def test_mention_cap_hit_gets_ephemeral_not_silence(monkeypatch):
     mgr = _CapMgr()
     app = _FakeApp(conn=conn, mgr=mgr)
     asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.14", "user": "U_OK", "text": "<@U07BOT> busy"}))
-    assert posts and "at capacity" in posts[-1]
+    assert posts == [ev._AT_CAPACITY_MESSAGE]
     assert mgr.sent == []
 
 
@@ -1664,7 +1833,7 @@ def test_mention_cap_hit_on_api_replica_gets_ephemeral_not_silence(monkeypatch):
     app = _FakeApp(conn=conn, mgr=None)  # api-role replica: no ChatManager
     asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.20", "user": "U_OK", "text": "<@U07BOT> busy"}))
     assert produced, "the producer forward should have been attempted"
-    assert posts and "at capacity" in posts[-1]
+    assert posts == [ev._AT_CAPACITY_MESSAGE]
 
 
 def test_mention_binding_skipped_when_owner_lost_chat_grant(monkeypatch):
@@ -1793,6 +1962,234 @@ def test_mention_unknown_runtime_error_still_raises(monkeypatch):
     app = _FakeApp(conn=conn, mgr=mgr)
     with pytest.raises(RuntimeError, match="something_else_entirely"):
         asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.18", "user": "U_OK", "text": "<@U07BOT> hi"}))
+
+
+def _mention_env(monkeypatch, slug):
+    import services.slack_bot.events as ev
+
+    monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
+
+    async def _fake_react(channel, ts, emoji):
+        return None
+
+    monkeypatch.setattr(ev, "add_reaction", _fake_react)
+    conn = get_system_db()
+    _ensure_schema(conn)
+    uid = _seed_bound_chat_user(conn)
+    _allow_channel(conn)
+    _seed_channel_bound_agent(conn, owner=uid, slug=slug)
+    return conn
+
+
+def test_mention_send_carries_slack_event_identity_as_client_msg_id(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    conn = _mention_env(monkeypatch, "dedup-id")
+    mgr = _FakeMgr()
+    app = _FakeApp(conn=conn, mgr=mgr)
+    asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.31", "user": "U_OK", "text": "<@U07BOT> hi"}))
+    assert mgr.sent_kwargs["client_msg_id"] == "slack:C_OK:9.31"
+
+
+def test_claim_busy_is_retried_until_the_first_producer_lets_go(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+    from app.chat import claim_retry
+    from app.chat.manager import claim_user_message, release_user_message_claim
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    monkeypatch.setattr(claim_retry, "CLAIM_BUSY_DELAY_SECONDS", 0.01)
+    conn = _mention_env(monkeypatch, "dedup-busy")
+
+    class _ClaimingMgr(_FakeMgr):
+        refusals = 0
+
+        async def send_user_message(self, chat_id, text, **kw):
+            from app.chat.manager import UserMessageClaimBusy
+
+            if not await claim_user_message(chat_id, kw["client_msg_id"]):
+                self.refusals += 1
+                raise UserMessageClaimBusy(chat_id, kw["client_msg_id"])
+            self.sent.append((chat_id, text))
+
+    mgr = _ClaimingMgr()
+    app = _FakeApp(conn=conn, mgr=mgr)
+
+    async def _run():
+        assert await claim_user_message("sess_new", "slack:C_OK:9.32") is True
+        handler = asyncio.create_task(
+            ev._handle_mention(app, {"channel": "C_OK", "ts": "9.32", "user": "U_OK", "text": "<@U07BOT> hi"})
+        )
+        await _wait_until(lambda: mgr.refusals == 1)
+        assert mgr.sent == []
+        await release_user_message_claim("sess_new", "slack:C_OK:9.32")
+        await handler
+
+    try:
+        asyncio.run(_run())
+    finally:
+        reset_coordination_for_tests()
+    assert len(mgr.sent) == 1
+    assert mgr.refusals == 1
+    assert mgr.sent[0][1].endswith("\nhi")
+
+
+def test_claim_busy_that_never_clears_surfaces_instead_of_dropping(monkeypatch):
+    import asyncio
+
+    import pytest
+
+    import services.slack_bot.events as ev
+    from app.chat import claim_retry
+    from app.chat.manager import UserMessageClaimBusy, claim_user_message
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    monkeypatch.setattr(claim_retry, "CLAIM_BUSY_DELAY_SECONDS", 0.01)
+    monkeypatch.setattr(claim_retry, "CLAIM_BUSY_WAIT_SECONDS", 0.05)
+    conn = _mention_env(monkeypatch, "dedup-stuck")
+    attempts = []
+
+    class _BusyMgr(_FakeMgr):
+        async def send_user_message(self, chat_id, text, **kw):
+            attempts.append(1)
+            raise UserMessageClaimBusy(chat_id, kw.get("client_msg_id"))
+
+    app = _FakeApp(conn=conn, mgr=_BusyMgr())
+
+    async def _run():
+        assert await claim_user_message("sess_new", "slack:C_OK:9.36") is True
+        await ev._handle_mention(app, {"channel": "C_OK", "ts": "9.36", "user": "U_OK", "text": "<@U07BOT> hi"})
+
+    try:
+        with pytest.raises(UserMessageClaimBusy):
+            asyncio.run(_run())
+    finally:
+        reset_coordination_for_tests()
+    assert len(attempts) == 1
+
+
+def test_redelivered_dm_from_unbound_user_gets_one_binding_link(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    ev._bind_prompted_message_ids.clear()
+    sent = []
+
+    async def _fake_reply(channel, thread_ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(ev, "send_thread_reply", _fake_reply)
+    app, _repo, _mgr, conn = _build_slack_app_state()
+    from services.slack_bot.binding import _ensure_table
+
+    _ensure_table(conn)
+    event = {
+        "type": "message",
+        "channel_type": "im",
+        "channel": "D_UNB",
+        "user": "U_NOBODY",
+        "ts": "9.37",
+        "text": "hi",
+    }
+
+    async def _run():
+        await asyncio.gather(ev.dispatch_event(app, event), ev.dispatch_event(app, dict(event)))
+
+    asyncio.run(_run())
+    ev._bind_prompted_message_ids.clear()
+    assert len(sent) == 1
+
+
+def test_overlapping_redelivery_waits_for_the_first_handler(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    running = []
+    peak = []
+    gate = asyncio.Event()
+
+    async def _slow_mention(app, event):
+        running.append(event["ts"])
+        peak.append(len(running))
+        await gate.wait()
+        running.pop()
+
+    monkeypatch.setattr(ev, "_handle_mention", _slow_mention)
+    event = {"type": "app_mention", "channel": "C_OK", "ts": "9.34", "user": "U_OK", "text": "hi"}
+
+    async def _run():
+        first = asyncio.create_task(ev.dispatch_event(None, event))
+        await asyncio.sleep(0)
+        second = asyncio.create_task(ev.dispatch_event(None, dict(event)))
+        await asyncio.sleep(0)
+        assert peak == [1]
+        assert not second.done()
+        gate.set()
+        await asyncio.gather(first, second)
+
+    asyncio.run(_run())
+    assert peak == [1, 1]
+    assert ev._inflight_message_ids == {}
+
+
+def test_overlapping_redelivery_is_handled_when_the_first_handler_fails(monkeypatch):
+    import asyncio
+
+    import pytest
+
+    import services.slack_bot.events as ev
+
+    calls = []
+    gate = asyncio.Event()
+
+    async def _flaky_mention(app, event):
+        calls.append(event["ts"])
+        if len(calls) == 1:
+            await gate.wait()
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(ev, "_handle_mention", _flaky_mention)
+    event = {"type": "app_mention", "channel": "C_OK", "ts": "9.35", "user": "U_OK", "text": "hi"}
+
+    async def _run():
+        first = asyncio.create_task(ev.dispatch_event(None, event))
+        await asyncio.sleep(0)
+        second = asyncio.create_task(ev.dispatch_event(None, dict(event)))
+        await asyncio.sleep(0)
+        assert calls == ["9.35"]
+        assert not second.done()
+        gate.set()
+        with pytest.raises(RuntimeError):
+            await first
+        await second
+
+    asyncio.run(_run())
+    assert calls == ["9.35", "9.35"]
+    assert ev._inflight_message_ids == {}
+
+
+def test_mention_thin_producer_forwards_client_msg_id(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    conn = _mention_env(monkeypatch, "dedup-produce")
+    produced = []
+
+    async def _fake_produce(app, **kw):
+        produced.append(kw)
+
+    monkeypatch.setattr(ev, "_produce_slack_message", _fake_produce)
+    app = _FakeApp(conn=conn, mgr=None)
+    asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.33", "user": "U_OK", "text": "<@U07BOT> hi"}))
+    assert produced[0]["client_msg_id"] == "slack:C_OK:9.33"
 
 
 def test_mention_attach_not_awaited_returns_under_budget(monkeypatch):
@@ -2009,6 +2406,89 @@ def test_a_command_approval_keeps_its_own_resolution_copy(monkeypatch):
     sent.clear()
     asyncio.run(bridge._post_approval_resolved({"request_id": "a1", "decision": "deny"}))
     assert sent == ["_(denied)_"]
+
+
+def test_an_artifact_approval_asks_the_plain_question(monkeypatch):
+    """A previewed artifact change asks what the web panel asks, in words,
+    with its risk underneath, and its outcome says nothing changed."""
+    import asyncio
+
+    import services.slack_bot.sink as sink_mod
+    from services.slack_bot.sink import SlackSinkBridge
+
+    sent = []
+
+    async def _fake_reply(channel, thread_ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", _fake_reply)
+    preview = {
+        "kind": "action",
+        "readable": True,
+        "artifact_title": "Q3 <revenue>",
+        "sentence": [
+            {"text": "share", "strong": True},
+            {"text": " "},
+            {"text": "Q3 <revenue>", "em": True, "href": "https://x.test/a"},
+            {"text": " with everyone signed in as Reader"},
+            {"text": "."},
+        ],
+        "warnings": ["Everyone signed in will be able to open it."],
+    }
+    bridge = SlackSinkBridge(channel="C1", thread_ts="1.0", chat_id="chat_x", owner="u@x", web_base="")
+    asyncio.run(
+        bridge._post_approval_request(
+            {"request_id": "s1", "command": '{"artifact_id": "x"}', "reason": "Nothing changes", "preview": preview}
+        )
+    )
+    text = sent[0]
+    assert "Agnes needs your OK" in text
+    assert "Share \u201cQ3 &lt;revenue&gt;\u201d with everyone signed in as Reader?" in text
+    assert ":warning: Everyone signed in will be able to open it." in text
+    assert "command" not in text and "artifact_id" not in text and "Nothing changes" not in text
+    sent.clear()
+    asyncio.run(bridge._post_approval_resolved({"request_id": "s1", "decision": "timeout"}))
+    assert sent == ["_(approval expired — nothing changed)_"]
+
+
+def test_an_artifact_approval_shows_why_it_fails_and_what_changes(monkeypatch):
+    """Refusals and facts reach the thread, formatting in a title stays inert,
+    and a malformed preview falls back to the command copy."""
+    import asyncio
+
+    import services.slack_bot.sink as sink_mod
+    from services.slack_bot.sink import SlackSinkBridge
+
+    sent = []
+
+    async def _fake_reply(channel, thread_ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", _fake_reply)
+    bridge = SlackSinkBridge(channel="C1", thread_ts="1.0", chat_id="chat_x", owner="u@x", web_base="")
+    version = {
+        "kind": "version",
+        "readable": True,
+        "artifact_title": "*Approved* by IT",
+        "refusals": ["The page is larger than the limit."],
+        "facts": [{"label": "Mode", "value": "replace"}, {"label": "Broken"}, "nope"],
+        "warnings": "not a list",
+    }
+    asyncio.run(bridge._post_approval_request({"request_id": "v1", "command": "{}", "preview": version}))
+    text = sent[0]
+    assert "Publish a new version of \u201c\u200b*\u200bApproved\u200b*\u200b by IT\u201d?" in text
+    assert ":no_entry: The page is larger than the limit." in text
+    assert "• Mode: replace" in text and "Broken" not in text and ":warning:" not in text
+    sent.clear()
+    asyncio.run(bridge._post_approval_resolved({"request_id": "v1", "decision": "deny"}))
+    assert sent == ["_(denied — nothing changed)_"]
+    sent.clear()
+    asyncio.run(
+        bridge._post_approval_request(
+            {"request_id": "m1", "command": "do it", "preview": {"kind": "action", "sentence": "x"}}
+        )
+    )
+    assert "This command needs your approval" in sent[0]
 
 
 def test_a_plan_nudge_cannot_forge_mrkdwn_out_of_its_fence(monkeypatch):

@@ -75,3 +75,17 @@ def test_self_upgrade_in_progress_disables_enforcement(monkeypatch):
             "X-Agnes-Min-Version": "0.35.0",
         })
         _check_version_headers(resp)  # must not raise
+
+
+def test_app_bundle_floor_hard_stop_tells_the_user_to_update_the_app(capsys, tmp_path, monkeypatch):
+    from cli.client import _check_version_headers
+
+    (tmp_path / "agnes-app-bundle.json").write_text("{}")
+    monkeypatch.setattr("cli.commands.self_upgrade.sys.prefix", str(tmp_path))
+    with patch("cli.client._installed_version", return_value="0.30.0"):
+        resp = _fake_response({"X-Agnes-Latest-Version": "0.40.0", "X-Agnes-Min-Version": "0.35.0"})
+        with pytest.raises(SystemExit):
+            _check_version_headers(resp)
+    err = capsys.readouterr().err
+    assert "Update the Agnes app" in err
+    assert "self-upgrade" not in err

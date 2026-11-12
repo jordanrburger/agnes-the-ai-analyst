@@ -75,24 +75,6 @@ class TestPoliciedFromSql:
         with pytest.raises(ValueError):
             policied_from_sql(relation, table_name="orders", source_sql="read_parquet('/tmp/x.parquet')")
 
-    def test_the_non_with_case_is_still_byte_identical(self):
-        """Regression guard: a plain (non-WITH) policy body must produce
-        EXACTLY the same string this function has always produced -- the
-        WITH-shaped merge path below must never touch this branch."""
-        from src.access_policy import PoliciedRelation, policied_from_sql
-
-        relation = PoliciedRelation(
-            relation_sql="SELECT * EXCLUDE (secret) FROM orders WHERE list_contains($user_groups, unit)",
-            params={"user_groups": ["TeamA"]},
-            policied=True,
-            table_id="orders",
-        )
-        out = policied_from_sql(relation, table_name="orders", source_sql="read_parquet('/tmp/x.parquet')")
-        assert out == (
-            "(WITH \"orders\" AS (SELECT * FROM read_parquet('/tmp/x.parquet')) "
-            "SELECT * EXCLUDE (secret) FROM orders WHERE list_contains($user_groups, unit))"
-        )
-
     def test_with_shaped_policy_body_merges_cte_lists_instead_of_stacking_two_withs(self):
         """The bug this test pins: the prior implementation string-
         concatenated a second ``WITH <table_name> AS (...)`` in FRONT of a

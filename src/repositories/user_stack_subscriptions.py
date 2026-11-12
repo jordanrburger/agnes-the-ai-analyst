@@ -18,8 +18,6 @@ the user's effective stack + materialization — see
 
 from __future__ import annotations
 
-from typing import List
-
 import duckdb
 
 
@@ -98,7 +96,7 @@ class UserStackSubscriptionsRepository:
             ).fetchone()
         )
 
-    def list_for_user(self, user_id: str, resource_type: str) -> List[str]:
+    def list_for_user(self, user_id: str, resource_type: str) -> list[str]:
         """Resource ids the user is subscribed to within a single type."""
         rows = self.conn.execute(
             "SELECT resource_id FROM user_stack_subscriptions "
@@ -108,7 +106,7 @@ class UserStackSubscriptionsRepository:
         ).fetchall()
         return [r[0] for r in rows]
 
-    def list_for_user_with_dates(self, user_id: str) -> List[dict]:
+    def list_for_user_with_dates(self, user_id: str) -> list[dict]:
         """Every subscription of the user, across resource types, with its
         ``subscribed_at`` timestamp — the "Added" metadata the My Stack
         inventory table renders. Newest first."""
@@ -120,7 +118,7 @@ class UserStackSubscriptionsRepository:
         ).fetchall()
         return [{"resource_type": r[0], "resource_id": r[1], "subscribed_at": r[2]} for r in rows]
 
-    def list_users_subscribed_to(self, resource_type: str, resource_id: str) -> List[str]:
+    def list_users_subscribed_to(self, resource_type: str, resource_id: str) -> list[str]:
         """All users subscribed to a given (type, id). Distinct, no ordering
         guarantee beyond the underlying B-tree order on user_id."""
         rows = self.conn.execute(
@@ -128,3 +126,17 @@ class UserStackSubscriptionsRepository:
             [resource_type, resource_id],
         ).fetchall()
         return [r[0] for r in rows]
+
+    def list_users_subscribed_to_many(self, resource_type: str, resource_ids: list[str]) -> dict[str, list[str]]:
+        ids = [str(r) for r in dict.fromkeys(resource_ids) if r]
+        out: dict[str, list[str]] = {r: [] for r in ids}
+        if not ids:
+            return out
+        rows = self.conn.execute(
+            "SELECT DISTINCT resource_id, user_id FROM user_stack_subscriptions "
+            "WHERE resource_type = ? AND list_contains(?, resource_id)",
+            [resource_type, ids],
+        ).fetchall()
+        for resource_id, user_id in rows:
+            out[str(resource_id)].append(user_id)
+        return out

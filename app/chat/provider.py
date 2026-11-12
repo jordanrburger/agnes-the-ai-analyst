@@ -10,6 +10,7 @@ from typing import Protocol, runtime_checkable
 # creates (``RUN mkdir -p /work`` in
 # app/initial_workspace_default/docker-sandbox/Dockerfile).
 SANDBOX_WORKDIR = "/work"
+RUNNER_UNREACHABLE_RC = -2
 
 
 class SandboxCapacityError(RuntimeError):
@@ -144,6 +145,12 @@ class SandboxProvider(Protocol):
     async def destroy(self, *, sandbox_id: str) -> None:
         """Delete a paused sandbox without resuming it. Used by the paused-TTL reaper."""
         ...
+
+    verifies_termination: bool
+
+    done_provenance: bool
+
+    async def verify_terminated(self, *, sandbox_id: str) -> bool | None: ...
 
     #: Whether this provider can usefully pre-warm AT ALL right now. Read
     #: before any pre-warm is scheduled, so a provider that would only no-op

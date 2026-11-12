@@ -39,16 +39,20 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
+import httpx
 import typer
 
 from cli.config import get_server_url, get_token
 from cli.error_render import render_error
+from cli.lib.client_launch import resolve_client
 from cli.lib.marketplace import (
     clone_dir,
     configured_marketplace_host,
     configured_marketplace_origin,
     marketplace_name,
+    undelivered_lines,
 )
+from cli.v2_client import V2ClientError, api_get_json
 
 refresh_marketplace_app = typer.Typer(help="Reconcile the workspace plugins with the user's current Agnes stack.")
 
@@ -93,6 +97,7 @@ _CREDENTIAL_HELPER = '!f() { printf "username=x-access-token\\npassword=%s\\n" "
 # so these are generous.
 _GIT_NETWORK_TIMEOUT_S = 120
 _GIT_LS_REMOTE_TIMEOUT_S = 30
+_CLAUDE_PLUGIN_LIST_TIMEOUT_S = 120
 
 
 def _git_env(token: Optional[str] = None) -> dict[str, str]:
@@ -212,30 +217,8 @@ def _origin_host_mismatch() -> Optional[tuple[str, str]]:
 
 
 def _claude_base_cmd() -> Optional[list[str]]:
-    """Resolve how to launch the `claude` CLI, or None when it's not on PATH.
-
-    Returns the argv prefix every `claude …` subprocess call should splat in
-    front of its arguments. On POSIX (and for a native `.exe`/no-extension
-    binary on Windows) that's just ``[exe]``. On Windows, npm installs
-    `claude` as a `.cmd`/`.bat` shim, and those cannot be launched via
-    CreateProcess (shell=False) even given their fully-resolved path — they
-    must be routed through `cmd.exe`, so we return ``["cmd", "/c", exe]``.
-
-    A bare ``["claude", …]`` argv (the pre-fix behavior) crashes on Windows
-    with FileNotFoundError [WinError 2]: CreateProcess doesn't apply PATHEXT
-    to a bare name, so the `.cmd` shim is never found. `shutil.which` finds
-    the resolved path (fixing the PATHEXT half), but launching that `.cmd`
-    directly still fails — hence the `cmd /c` wrapper.
-
-    None signals "claude not installed"; callers map that to their existing
-    claude-missing semantics rather than crashing.
-    """
-    exe = shutil.which("claude")
-    if exe is None:
-        return None
-    if os.name == "nt" and exe.lower().endswith((".cmd", ".bat")):
-        return ["cmd", "/c", exe]
-    return [exe]
+    exe = resolve_client("claude")
+    return [exe] if exe else None
 
 
 @refresh_marketplace_app.callback(invoke_without_command=True)
@@ -317,7 +300,7 @@ def refresh_marketplace(
                 {
                     "detail": {
                         "kind": "auth_failed",
-                        "hint": "No token. Run: agnes auth import-token --token <PAT>",
+                        "hint": "No token. Run: agnes auth import-token",
                     }
                 },
             ),
@@ -417,13 +400,26 @@ def refresh_marketplace(
 
         _claude_marketplace_update()
 
-        _reconcile_with_manifest(events=events, installed_pre=installed_pre, target=target)
+        undelivered = _undelivered_subscriptions()
+        _reconcile_with_manifest(events=events, installed_pre=installed_pre, target=target, undelivered=undelivered)
+        if undelivered is None:
+            typer.echo("warn: could not check for subscribed plugins that are not delivered.", err=True)
+        elif undelivered:
+            typer.echo(f"{len(undelivered)} subscribed plugin(s) not delivered:")
+            for line in undelivered_lines(undelivered):
+                typer.echo(line)
 
         if events["installed"] or events["updated"] or events["enabled"] or events["removed"]:
             typer.echo(
                 "\nRun `/reload-plugins` in Claude Code to load the "
                 "new/updated plugins into the running session — no restart needed."
             )
+        if events.get("failed"):
+            typer.echo(
+                f"error: {len(events['failed'])} plugin change(s) failed: " + "; ".join(events["failed"]),
+                err=True,
+            )
+            raise typer.Exit(1)
 
 
 def ensure_clone() -> str | None:
@@ -997,11 +993,19 @@ def _claude_marketplace_update() -> None:
         typer.echo(result.stdout.rstrip())
 
 
+def _undelivered_subscriptions() -> Optional[list[dict]]:
+    try:
+        return api_get_json("/api/my-stack", timeout=5).get("undelivered") or []
+    except Exception:
+        return None
+
+
 def _reconcile_with_manifest(
     *,
     events: dict[str, list[str]],
     installed_pre: Optional[dict[str, str]] = None,
     target: str = "project",
+    undelivered: Optional[list[dict]] = None,
 ) -> None:
     """Make installed plugins match the served manifest.
 
@@ -1071,6 +1075,7 @@ def _reconcile_with_manifest(
     if to_remove:
         typer.echo(f"Removing {len(to_remove)} plugin(s) no longer in your stack: " + ", ".join(to_remove))
 
+    drop_hints: dict[str, str] | None = None
     for name in to_install:
         plugin_ref = f"{name}@{marketplace_name()}"
         result = subprocess.run(
@@ -1088,6 +1093,8 @@ def _reconcile_with_manifest(
             )
             if result.stderr:
                 typer.echo(result.stderr.rstrip(), err=True)
+            drop_hints = _echo_drop_hint(name, drop_hints)
+            _record_plugin_failure(events, name, "install", result)
             continue
         events["installed"].append(name)
         if result.stdout:
@@ -1110,6 +1117,8 @@ def _reconcile_with_manifest(
             )
             if result.stderr:
                 typer.echo(result.stderr.rstrip(), err=True)
+            drop_hints = _echo_drop_hint(name, drop_hints)
+            _record_plugin_failure(events, name, "update", result)
             continue
         events["updated"].append(name)
         if result.stdout:
@@ -1132,6 +1141,7 @@ def _reconcile_with_manifest(
             )
             if result.stderr:
                 typer.echo(result.stderr.rstrip(), err=True)
+            _record_plugin_failure(events, name, "uninstall", result)
             continue
         events["removed"].append(name)
         if result.stdout:
@@ -1162,7 +1172,65 @@ def _reconcile_with_manifest(
         and not events["enabled"]
         and not events.get("settings_pruned")
     ):
-        typer.echo(f"All {len(manifest)} Agnes-stack plugin(s) up to date.")
+        if undelivered:
+            typer.echo(f"{len(manifest)} delivered Agnes-stack plugin(s) up to date.")
+        else:
+            typer.echo(f"All {len(manifest)} Agnes-stack plugin(s) up to date.")
+
+
+_STORE_BUNDLE_NAME = "flea"
+
+
+def _stack_drop_hints() -> dict[str, str]:
+    try:
+        body = api_get_json("/api/my-stack", timeout=5)
+    except (V2ClientError, httpx.HTTPError, ValueError):
+        return {}
+    if not isinstance(body, dict):
+        return {}
+    hints: dict[str, str] = {}
+    bundled: list[str] = []
+    for source, name_field in (("curated", "manifest_name"), ("store", "invocation_name")):
+        for item in body.get(source) or []:
+            if not isinstance(item, dict) or not item.get(name_field):
+                continue
+            name = item[name_field]
+            if item.get("is_required"):
+                hints[name] = f"{name} is required for you, so only an admin can take it out of your stack."
+                continue
+            item_id = (
+                f"{item.get('marketplace_id')}/{item.get('plugin_name')}"
+                if source == "curated"
+                else str(item.get("entity_id"))
+            )
+            hints[name] = f"To drop {name} from your stack: agnes marketplace remove {item_id}"
+            if source == "store" and item.get("type") in ("skill", "agent"):
+                bundled.append(f"{name}: agnes marketplace remove {item_id}")
+    if bundled:
+        hints[_STORE_BUNDLE_NAME] = (
+            f"{_STORE_BUNDLE_NAME} combines your Store skills and agents. To drop one from your stack: "
+            + "; ".join(bundled)
+        )
+    return hints
+
+
+def _echo_drop_hint(name: str, hints: dict[str, str] | None) -> dict[str, str]:
+    if hints is None:
+        hints = _stack_drop_hints()
+    fallback = (
+        f"To drop {name} from your stack: find its id with `agnes marketplace search`, "
+        "then run `agnes marketplace remove <id>`."
+    )
+    typer.echo(hints.get(name, fallback), err=True)
+    return hints
+
+
+def _record_plugin_failure(
+    events: dict[str, list[str]], name: str, action: str, result: subprocess.CompletedProcess
+) -> None:
+    from cli.commands.global_scope import _claude_failure
+
+    events.setdefault("failed", []).append(f"{name}: {action} {_claude_failure(result)}")
 
 
 def _emit_check_hook_message() -> None:
@@ -1235,8 +1303,9 @@ def _list_installed_agnes_plugins(target: str = "project") -> Optional[dict[str,
             encoding="utf-8",
             errors="replace",
             check=False,
+            timeout=_CLAUDE_PLUGIN_LIST_TIMEOUT_S,
         )
-    except FileNotFoundError:
+    except (FileNotFoundError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0 or not result.stdout.strip():
         return None

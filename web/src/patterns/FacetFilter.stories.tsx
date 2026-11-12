@@ -154,6 +154,10 @@ type Story = StoryObj<typeof meta>
 
 export const Default: Story = {}
 
+export const Disabled: Story = {
+  args: { disabled: true },
+}
+
 export const MenuOpen: Story = {
   play: async () => {
     const body = within(document.body)
@@ -177,6 +181,25 @@ export const CategorySearch: Story = {
   },
 }
 
+export const ServerCounts: Story = {
+  args: {
+    rows: DATASETS.slice(0, 2),
+    facets: [
+      {
+        ...DATASET_FACETS[0]!,
+        counts: { Sales: 120, Finance: 48, Marketing: 7, Operations: 0 },
+      },
+      ...DATASET_FACETS.slice(1),
+    ],
+  },
+  play: async () => {
+    const body = within(document.body)
+    await userEvent.click(body.getByRole('button', { name: /Filter/ }))
+    await userEvent.click(await body.findByRole('button', { name: /Domain/ }))
+    await expect(body.getByRole('checkbox', { name: /Marketing/ })).toBeVisible()
+  },
+}
+
 export const WithChips: Story = {
   render: (args) => (
     <FilterWithChips
@@ -194,6 +217,32 @@ export const ChipReopensCategory: Story = {
     const body = within(document.body)
     await userEvent.click(body.getByRole('button', { name: /Edit filter — Owner/ }))
     await expect(body.getByRole('checkbox', { name: 'jane.doe@example.com' })).toBeChecked()
+  },
+}
+
+const OWNER_NAMES: Record<string, string> = {
+  'jane.doe@example.com': 'Jane Doe',
+  'john.smith@example.com': 'John Smith',
+  'alex.taylor@example.com': 'Alex Taylor',
+  'sam.lee@example.com': 'Sam Lee',
+}
+
+export const ValuesShownByName: Story = {
+  args: {
+    facets: [
+      {
+        key: 'owner',
+        label: 'Owner',
+        values: (d: Dataset) => [d.owner],
+        display: (v: string) => OWNER_NAMES[v] ?? v,
+      },
+    ],
+  },
+  play: async () => {
+    const body = within(document.body)
+    await userEvent.click(body.getByRole('button', { name: /Filter/ }))
+    await userEvent.click(await body.findByRole('button', { name: /Owner/ }))
+    await expect(body.getByRole('checkbox', { name: 'Jane Doe' })).toBeVisible()
   },
 }
 
@@ -272,5 +321,57 @@ export const AddTrigger: Story = {
     const add = within(canvasElement).getByRole('button', { name: 'Add filter' })
     await userEvent.click(add)
     await expect(within(document.body).getByRole('menu')).toBeVisible()
+  },
+}
+
+function IconConditions({ onChange }: { onChange: (next: FacetSelection) => void }) {
+  const [selection, setSelection] = useState<FacetSelection>({})
+  const update = (next: FacetSelection) => {
+    setSelection(next)
+    onChange(next)
+  }
+  return (
+    <FacetFilter<Dataset>
+      label="Filter datasets"
+      facets={DATASET_FACETS}
+      rows={DATASETS}
+      selection={selection}
+      onChange={update}
+      trigger="icon"
+    />
+  )
+}
+
+export const IconTrigger: Story = {
+  render: (args) => <IconConditions onChange={args.onChange} />,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Filter' }))
+    await expect(within(document.body).getByRole('menu')).toBeVisible()
+  },
+}
+
+function OneFacetConditions({ onChange }: { onChange: (next: FacetSelection) => void }) {
+  const [selection, setSelection] = useState<FacetSelection>({})
+  const update = (next: FacetSelection) => {
+    setSelection(next)
+    onChange(next)
+  }
+  return (
+    <FacetFilter<Dataset>
+      label="Filter datasets"
+      facets={DATASET_FACETS.slice(0, 1)}
+      rows={DATASETS}
+      selection={selection}
+      onChange={update}
+      trigger="icon"
+    />
+  )
+}
+
+export const OneFacetOpensItsOptions: Story = {
+  render: (args) => <OneFacetConditions onChange={args.onChange} />,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Filter' }))
+    await expect(within(document.body).getByRole('menu')).toHaveClass('fbar-menu--single')
   },
 }

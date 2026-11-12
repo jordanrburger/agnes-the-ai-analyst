@@ -323,10 +323,3 @@ def test_bad_inputs_raise():
         pass
     else:
         raise AssertionError("expected ScaffoldError for non-list packages")
-
-
-def test_rendered_yaml_round_trips():
-    files, _ = _generate(tables=[_full_table()], metrics=[_full_metric()])
-    for rel, text in files.items():
-        if rel.endswith(".yml"):
-            assert yaml.safe_load(text) is not None

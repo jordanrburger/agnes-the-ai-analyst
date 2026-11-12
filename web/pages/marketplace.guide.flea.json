@@ -1,0 +1,13 @@
+{
+  "path": "/marketplace/guide/flea",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Upload to Flea Market",
+    "chrome": "app",
+    "admin": false
+  },
+  "gate": {}
+}

@@ -26,8 +26,9 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post
 from cli.error_render import render_error
+from cli.lib.user_input import read_user_text
 
-trigger_app = typer.Typer(help="Manage an agent's inbound webhook triggers")
+trigger_app = typer.Typer(help="Manage the webhooks that start an agent run.")
 
 _VERIFIERS = ("agnes", "github", "linear")
 
@@ -99,7 +100,7 @@ def _print_secret_once(secret: str) -> None:
 
 
 _WHEN_HELP = (
-    "Run only when the payload satisfies '<path> <op> [value]' (repeatable, all must hold). "
+    "Run only when the payload satisfies '<path> <op> \\[value]' (repeatable, all must hold). "
     "Ops: eq, ne, in, contains, not_contains, exists, missing. "
     "Example: --when 'data.labels[].name contains bot'"
 )
@@ -144,7 +145,11 @@ def trigger_create(
         help="Jinja2 template; variables: payload, event, delivery_id, trigger",
     ),
     prompt_file: Optional[Path] = typer.Option(
-        None, "--prompt-file", help="Read the prompt template from a file (mutually exclusive with --prompt-template)"
+        None,
+        "--prompt-file",
+        exists=True,
+        dir_okay=False,
+        help="Read the prompt template from a file (mutually exclusive with --prompt-template)",
     ),
     event: list[str] = typer.Option(
         [], "--event", help="Accepted event type (repeatable; e.g. Comment.create or Comment). Default: all"
@@ -163,12 +168,17 @@ def trigger_create(
     disabled: bool = typer.Option(False, "--disabled", help="Create the trigger disabled"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Create an inbound trigger. Prints the fire URL and — for a secret
-    Agnes generated — the signing secret, exactly once."""
+    """Create an inbound trigger and print its URL and signing secret.
+
+    Create an inbound trigger. Prints the fire URL and — for a secret
+    Agnes generated — the signing secret, exactly once.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     if (prompt_template is None) == (prompt_file is None):
         typer.echo("Provide exactly one of --prompt-template or --prompt-file.", err=True)
         raise typer.Exit(1)
-    template = prompt_template if prompt_template is not None else prompt_file.read_text()  # type: ignore[union-attr]
+    template = prompt_template if prompt_template is not None else read_user_text(prompt_file)  # type: ignore[arg-type]
     payload: dict = {"name": name, "verifier": verifier, "prompt_template": template, "enabled": not disabled}
     if event:
         payload["event_filter"] = event
@@ -198,7 +208,10 @@ def trigger_update(
     clear_when: bool = typer.Option(False, "--clear-when", help="Remove every payload condition"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Change an inbound trigger's payload conditions."""
+    """Change an inbound trigger's payload conditions.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     if when and clear_when:
         typer.echo("Use either --when or --clear-when, not both.", err=True)
         raise typer.Exit(1)
@@ -222,7 +235,10 @@ def trigger_delete(
     trigger: str = typer.Argument(..., help="Trigger id or name"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Delete an inbound trigger; its fire URL stops working at once."""
+    """Delete an inbound trigger; its fire URL stops working at once.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve(slug, trigger)
     if not yes and not typer.confirm(f"Delete trigger '{row['name']}' from agent '{slug}'?"):
         raise typer.Abort()
@@ -241,7 +257,10 @@ def trigger_rotate(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Replace a trigger's signing secret. The old secret stops verifying at once."""
+    """Replace a trigger's signing secret. The old secret stops verifying at once.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve(slug, trigger)
     body = {"secret": _read_secret_stdin()} if secret_stdin else {}
     resp = api_post(f"{_base(slug)}/{row['id']}/rotate-secret", json=body)

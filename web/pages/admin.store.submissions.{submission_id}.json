@@ -1,0 +1,16 @@
+{
+  "path": "/admin/store/submissions/{submission_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Submission detail",
+    "chrome": "admin",
+    "admin": true,
+    "entity": "store_submission"
+  },
+  "gate": {
+    "seed": "store-submission"
+  }
+}

@@ -78,56 +78,54 @@ def _seconds(function, *args) -> float:
 
 
 class TestSpineOrderStaysLinearOnHostileManifests:
-    def test_many_rootfile_openers_with_no_closing_angle_bracket(self):
-        spine, elapsed = _timed_spine("<rootfile " * 100_000, "")
-        assert spine == []
-        assert elapsed < _BOUND_SECONDS, f"{elapsed:.1f}s"
-
-    def test_many_prefixed_rootfile_openers_with_no_closing_angle_bracket(self):
-        spine, elapsed = _timed_spine("<opf:rootfile " * 70_000, "")
-        assert spine == []
-        assert elapsed < _BOUND_SECONDS, f"{elapsed:.1f}s"
-
-    def test_many_item_openers_with_no_closing_angle_bracket(self):
-        spine, elapsed = _timed_spine(_GOOD_CONTAINER, "<item " * 170_000)
-        assert spine == []
-        assert elapsed < _BOUND_SECONDS, f"{elapsed:.1f}s"
-
-    def test_many_itemref_openers_with_no_closing_angle_bracket(self):
-        spine, elapsed = _timed_spine(_GOOD_CONTAINER, "<itemref " * 15_000)
-        assert spine == []
-        assert elapsed < _BOUND_SECONDS, f"{elapsed:.1f}s"
-
-    def test_many_itemref_openers_each_holding_an_unterminated_attribute(self):
-        spine, elapsed = _timed_spine(_GOOD_CONTAINER, '<itemref idref="' * 15_000)
-        assert spine == []
-        assert elapsed < _BOUND_SECONDS, f"{elapsed:.1f}s"
-
-    def test_many_rootfile_openers_each_holding_an_unterminated_attribute(self):
-        spine, elapsed = _timed_spine('<rootfile full-path="' * 10_000, "")
-        assert spine == []
-        assert elapsed < _BOUND_SECONDS, f"{elapsed:.1f}s"
-
-    def test_many_rootfile_openers_sharing_one_distant_closing_angle_bracket(self):
-        spine, elapsed = _timed_spine("<rootfile " * 50_000 + ">" + "<rootfile " * 50_000 + ">", "")
-        assert spine == []
-        assert elapsed < _BOUND_SECONDS, f"{elapsed:.1f}s"
-
-    def test_many_rootfile_openers_with_a_bogus_attribute_and_one_distant_closing_angle_bracket(self):
-        container = '<rootfile full-path="' * 40_000 + ">" + "<rootfile full-path=x " * 20_000 + ">"
-        spine, elapsed = _timed_spine(container, "")
-        assert spine == []
-        assert elapsed < _BOUND_SECONDS, f"{elapsed:.1f}s"
-
-    def test_many_openers_sharing_one_distant_closing_angle_bracket(self):
-        opf = "<item " * 60_000 + ">" + "<itemref " * 20_000 + ">"
-        spine, elapsed = _timed_spine(_GOOD_CONTAINER, opf)
-        assert spine == []
-        assert elapsed < _BOUND_SECONDS, f"{elapsed:.1f}s"
-
-    def test_many_closed_tags_with_a_huge_attribute_gap_each(self):
-        opf = "".join(f'<itemref idref="a{i}" />' for i in range(20_000))
-        spine, elapsed = _timed_spine(_GOOD_CONTAINER, opf)
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(
+                lambda: ("<rootfile " * 100_000, ""),
+                id="many_rootfile_openers_with_no_closing_angle_bracket",
+            ),
+            pytest.param(
+                lambda: ("<opf:rootfile " * 70_000, ""),
+                id="many_prefixed_rootfile_openers_with_no_closing_angle_bracket",
+            ),
+            pytest.param(
+                lambda: (_GOOD_CONTAINER, "<item " * 170_000),
+                id="many_item_openers_with_no_closing_angle_bracket",
+            ),
+            pytest.param(
+                lambda: (_GOOD_CONTAINER, "<itemref " * 15_000),
+                id="many_itemref_openers_with_no_closing_angle_bracket",
+            ),
+            pytest.param(
+                lambda: (_GOOD_CONTAINER, '<itemref idref="' * 15_000),
+                id="many_itemref_openers_each_holding_an_unterminated_attribute",
+            ),
+            pytest.param(
+                lambda: ('<rootfile full-path="' * 10_000, ""),
+                id="many_rootfile_openers_each_holding_an_unterminated_attribute",
+            ),
+            pytest.param(
+                lambda: ("<rootfile " * 50_000 + ">" + "<rootfile " * 50_000 + ">", ""),
+                id="many_rootfile_openers_sharing_one_distant_closing_angle_bracket",
+            ),
+            pytest.param(
+                lambda: ('<rootfile full-path="' * 40_000 + ">" + "<rootfile full-path=x " * 20_000 + ">", ""),
+                id="many_rootfile_openers_with_a_bogus_attribute_and_one_distant_closing_angle_bracket",
+            ),
+            pytest.param(
+                lambda: (_GOOD_CONTAINER, "<item " * 60_000 + ">" + "<itemref " * 20_000 + ">"),
+                id="many_openers_sharing_one_distant_closing_angle_bracket",
+            ),
+            pytest.param(
+                lambda: (_GOOD_CONTAINER, "".join(f'<itemref idref="a{i}" />' for i in range(20_000))),
+                id="many_closed_tags_with_a_huge_attribute_gap_each",
+            ),
+        ],
+    )
+    def test_hostile_manifest_stays_linear(self, build):
+        container, opf = build()
+        spine, elapsed = _timed_spine(container, opf)
         assert spine == []
         assert elapsed < _BOUND_SECONDS, f"{elapsed:.1f}s"
 

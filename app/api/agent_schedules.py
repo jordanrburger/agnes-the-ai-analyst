@@ -28,32 +28,41 @@ Two surfaces, one router (``prefix="/api/v1/agents"``):
 from __future__ import annotations
 
 import logging
-import re
-import unicodedata
 import uuid
 from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import exc as sa_exc
 
+from app.api.agent_runtime import ScheduleRunOut
+from app.api.agent_settings_change_out import AgentSettingsChangeOut
+from app.api.agent_topics import require_posting_session
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
+from app.chat import agent_jobs
 from app.chat.structured_output import response_format_error, schema_directive
 from app.worker.registry import job_max_attempts
+from src.agent_runs import RUN_REPORT_DIRECTIVE
 from src.audit_helpers import log_safe
+from src.chief_of_staff.provisioning import require_enabled as chief_of_staff_require_enabled
+from src.plain_text import CONTROL_CHAR_RE, has_invisible_format
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
     agent_schedules_repo,
     agents_repo,
     audit_repo,
+    chat_session_repo,
     jobs_repo,
+    use_pg,
     users_repo,
 )
-from src.scheduler import describe_schedule, is_table_due, is_valid_schedule
+from src.repositories.agent_schedules_pg import ScheduleConflict
+from src.scheduler import describe_schedule, is_table_due, is_valid_schedule, is_valid_timezone, parse_interval_minutes
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +70,11 @@ router = APIRouter(
     prefix="/api/v1/agents",
     tags=["agent-schedules"],
     dependencies=[Depends(require_agent_profiles_enabled)],
+)
+admin_router = APIRouter(
+    prefix="/api/v1/agents",
+    tags=["agent-schedules"],
+    dependencies=[Depends(require_admin), Depends(require_agent_profiles_enabled)],
 )
 
 #: Design doc "Storage" — the "unattended fan-out needs a ceiling" cap.
@@ -74,12 +88,13 @@ MAX_SCHEDULES_PER_AGENT = 20
 #: refused (they would break a terminal listing and every rendering of it).
 #: Every name the old rule allowed is still valid.
 _NAME_MAX = 64
-_NAME_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_INTERVAL_MAX_MINUTES = 365 * 24 * 60
 
 #: The existing background job kind a schedule fires — see
 #: `app/worker/kinds.py::_run_agent_response` for the payload shape this
 #: matches (`mode`, `owner_user_id`, `owner_email`, `agent_id`, `prompt`).
 _JOB_KIND = "agent_response"
+_RAN_STATUSES = frozenset({"enqueued", "backlogged"})
 
 
 def _err(status_code: int, code: str, message: str) -> HTTPException:
@@ -87,10 +102,7 @@ def _err(status_code: int, code: str, message: str) -> HTTPException:
 
 
 def _audit(actor: str | None, action: str, target: str, params: dict | None = None) -> None:
-    try:
-        audit_repo().log(user_id=actor, action=action, resource=f"agent_schedule:{target}", params=params)
-    except Exception:
-        logger.exception("audit_log write failed for %s; continuing", action)
+    log_safe(user_id=actor, action=action, resource=f"agent_schedule:{target}", params=params, result="success")
 
 
 def _load_agent_by_slug(slug: str, user: dict) -> dict[str, Any]:
@@ -114,6 +126,7 @@ class ScheduleOut(BaseModel):
     prompt: str
     enabled: bool
     response_format: dict[str, Any] | None = None
+    timezone: str | None = None
     last_run_at: str | None = None
     last_status: str | None = None
     last_job_id: str | None = None
@@ -121,8 +134,23 @@ class ScheduleOut(BaseModel):
     updated_at: str | None = None
 
 
+class AgentScheduleRowOut(ScheduleOut):
+    last_run: ScheduleRunOut | None = None
+    attention_count: int = 0
+    run_count: int = 0
+
+
+class AgentSchedulesOut(BaseModel):
+    data: list[AgentScheduleRowOut]
+    has_more: bool = False
+    next_cursor: str | None = None
+    runs_available: bool
+
+
 def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
+    if out.get("last_status") not in _RAN_STATUSES:
+        out["last_run_at"] = None
     for key in ("last_run_at", "created_at", "updated_at"):
         if out.get(key) is not None:
             out[key] = str(out[key])
@@ -132,24 +160,17 @@ def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     # that contract visible at the API layer too, rather than depending
     # entirely on repo internals a future repo change could silently drop.
     out.setdefault("response_format", None)
+    out.setdefault("timezone", None)
     # The cadence as a person says it — the same words the Schedules tab
     # shows (`app.services.agent_activity._row`), from the same function.
-    out["schedule_label"] = describe_schedule(out.get("schedule"))
+    out["schedule_label"] = describe_schedule(out.get("schedule"), out.get("timezone"))
     return out
 
 
-def _has_invisible_format(name: str) -> bool:
-    """Unicode FORMAT characters (category Cf): the bidi overrides that let a
-    name display reversed or re-ordered in a listing or a notification, and
-    zero-width marks that make two names look identical. The zero-width
-    joiner stays allowed, since emoji sequences are built from it
-    (Devin Review on #3066)."""
-    return any(unicodedata.category(ch) == "Cf" and ch != "\u200d" for ch in name)
-
-
 def _validate_name(name: str) -> str:
-    name = (name or "").strip()
-    if not name or len(name) > _NAME_MAX or _NAME_CONTROL_RE.search(name) or _has_invisible_format(name):
+    raw = name or ""
+    name = raw.strip()
+    if not name or len(name) > _NAME_MAX or CONTROL_CHAR_RE.search(raw) or has_invisible_format(name):
         raise _err(
             400,
             "invalid_name",
@@ -163,10 +184,26 @@ def _validate_schedule(schedule: str) -> str:
         raise _err(
             400,
             "invalid_schedule",
-            "schedule must be 'every Nm' / 'every Nh', 'daily HH:MM[,HH:MM,...]' (UTC), "
-            "or 'cron <5-field expr>' (UTC) — note the literal 'cron ' prefix",
+            "schedule must be 'every Nm' / 'every Nh', 'daily HH:MM[,HH:MM,...]' "
+            "or 'cron <5-field expr>' (in the schedule's time zone, UTC when none is set) "
+            "— note the literal 'cron ' prefix",
         )
+    if schedule.strip().lower() in ("on_change", "manual"):
+        raise _err(400, "invalid_schedule", "an agent schedule needs a cadence: on_change and manual are not supported")
+    interval = parse_interval_minutes(schedule)
+    if interval == 0:
+        raise _err(400, "invalid_schedule", "an interval of zero would run the agent on every sweep")
+    if interval is not None and interval > _INTERVAL_MAX_MINUTES:
+        raise _err(400, "invalid_schedule", "an interval cannot be longer than one year")
     return schedule
+
+
+def _validate_timezone(timezone: str | None) -> str | None:
+    if timezone is None:
+        return None
+    if not is_valid_timezone(timezone):
+        raise _err(400, "invalid_timezone", "timezone must be an IANA time zone name such as Europe/Prague")
+    return timezone.strip()
 
 
 def _validate_prompt(prompt: str) -> str:
@@ -184,6 +221,15 @@ def _validate_response_format(response_format: dict[str, Any] | None) -> dict[st
     return response_format
 
 
+def validate_schedule_terms(name: str, schedule: str, prompt: str, timezone: str | None) -> dict[str, Any]:
+    return {
+        "name": _validate_name(name),
+        "schedule": _validate_schedule(schedule),
+        "prompt": _validate_prompt(prompt),
+        "timezone": _validate_timezone(timezone),
+    }
+
+
 class CreateScheduleRequest(BaseModel):
     name: str
     schedule: str
@@ -199,6 +245,7 @@ class CreateScheduleRequest(BaseModel):
     #: invalid_response_format`). REST-only for now: `agnes agent schedule
     #: add` has no `--response-format`, just as `agnes agent ask` has none.
     response_format: dict[str, Any] | None = None
+    timezone: str | None = None
 
 
 class UpdateScheduleRequest(BaseModel):
@@ -207,6 +254,7 @@ class UpdateScheduleRequest(BaseModel):
     prompt: str | None = None
     enabled: bool | None = None
     response_format: dict[str, Any] | None = None
+    timezone: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -214,8 +262,8 @@ class UpdateScheduleRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{slug}/schedules")
-async def list_schedules(
+@router.get("/{slug}/schedules", response_model=AgentSchedulesOut)
+def list_schedules(
     slug: str,
     user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -273,8 +321,8 @@ def _outcomes_for(owner_user_id: str, agent_id: str) -> tuple[dict[str, dict[str
     )
 
 
-@router.post("/{slug}/schedules", status_code=201)
-async def create_schedule(
+@router.post("/{slug}/schedules", status_code=201, response_model=ScheduleOut)
+def create_schedule(
     slug: str,
     payload: CreateScheduleRequest,
     user: dict = Depends(require_session_token),
@@ -283,32 +331,31 @@ async def create_schedule(
     agent = _load_agent_by_slug(slug, user)
     repo = agent_schedules_repo()
 
-    if repo.count_for_agent(agent["id"]) >= MAX_SCHEDULES_PER_AGENT:
-        raise _err(
-            400,
-            "schedule_limit",
-            f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules",
-        )
-
-    name = _validate_name(payload.name)
-    schedule = _validate_schedule(payload.schedule)
-    prompt = _validate_prompt(payload.prompt)
+    terms = validate_schedule_terms(payload.name, payload.schedule, payload.prompt, payload.timezone)
+    name, timezone = terms["name"], terms["timezone"]
     response_format = _validate_response_format(payload.response_format)
-
-    if repo.get_by_name(agent["id"], name) is not None:
-        raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
 
     schedule_id = str(uuid.uuid4())
     try:
-        repo.create(
+        outcome = repo.create_within_cap(
+            MAX_SCHEDULES_PER_AGENT,
             id=schedule_id,
             agent_id=agent["id"],
             name=name,
-            schedule=schedule,
-            prompt=prompt,
+            schedule=terms["schedule"],
+            prompt=terms["prompt"],
             enabled=payload.enabled,
             response_format=response_format,
+            timezone=timezone,
         )
+        if outcome == "limit":
+            raise _err(
+                400,
+                "schedule_limit",
+                f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules",
+            )
+        if outcome == "name_taken":
+            raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         # Race backstop — see `tests/db_pg/test_agent_schedules_contract.py
         # ::test_unique_name_per_agent_enforced_at_the_db_layer`.
@@ -316,7 +363,12 @@ async def create_schedule(
 
     row = repo.get(schedule_id)
     assert row is not None  # just created above, same transaction/connection
-    _audit(user["id"], "agent_schedule.create", schedule_id, {"agent_id": agent["id"], "name": name})
+    _audit(
+        user["id"],
+        "agent_schedules.create",
+        schedule_id,
+        {"agent_id": agent["id"], "name": name, "timezone": timezone},
+    )
     return _serialize(row)
 
 
@@ -356,12 +408,16 @@ async def update_schedule(
         updates["prompt"] = _validate_prompt(updates["prompt"])
     if updates.get("response_format") is not None:  # an explicit null is a "clear"
         updates["response_format"] = _validate_response_format(updates["response_format"])
+    if "timezone" in updates:
+        updates["timezone"] = _validate_timezone(updates["timezone"])
 
     # A CADENCE change re-anchors the schedule at now, so the next run is the
     # new cadence's next tick — never a catch-up run fired because the old
     # anchor makes a slot look missed (see `reanchor`). Only a real change:
     # re-sending the same cadence must not quietly delay the next run.
-    cadence_changed = "schedule" in updates and updates["schedule"] != row["schedule"]
+    cadence_changed = ("schedule" in updates and updates["schedule"] != row["schedule"]) or (
+        "timezone" in updates and updates["timezone"] != row.get("timezone")
+    )
     if updates:
         try:
             # One statement: the cadence and its new anchor together. Written
@@ -369,9 +425,16 @@ async def update_schedule(
             # old anchor and fired the very catch-up run the re-anchor exists
             # to prevent (Devin Review on #3066).
             repo.update(schedule_id, reanchor_at=datetime.now(UTC) if cadence_changed else None, **updates)
+        except ScheduleConflict as exc:
+            if exc.code == "schedule_not_found":
+                raise _err(404, "schedule_not_found", "Schedule not found")
+            raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent")
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent")
-        _audit(user["id"], "agent_schedule.update", schedule_id, {"fields": sorted(updates)})
+        audit_params: dict[str, Any] = {"fields": sorted(updates)}
+        if "timezone" in updates:
+            audit_params["timezone"] = updates["timezone"]
+        _audit(user["id"], "agent_schedules.update", schedule_id, audit_params)
 
     updated = repo.get(schedule_id)
     assert updated is not None  # just updated (or no-op) above, same connection
@@ -391,7 +454,10 @@ async def delete_schedule(
     if row is None or row["agent_id"] != agent["id"]:
         raise _err(404, "schedule_not_found", "Schedule not found")
     repo.delete(schedule_id)
-    _audit(user["id"], "agent_schedule.delete", schedule_id, {"agent_id": agent["id"]})
+    _audit(user["id"], "agent_schedules.delete", schedule_id, {"agent_id": agent["id"]})
+    from app.services.agent_attention_notify import resolve_schedule_attention
+
+    resolve_schedule_attention(schedule_id, "Schedule deleted")
 
 
 #: A run of the schedule already in flight: Run now waits for it instead of
@@ -442,6 +508,18 @@ async def run_schedule_now(
     row = agent_schedules_repo().get(schedule_id)
     if row is None or row["agent_id"] != agent["id"]:
         raise _err(404, "schedule_not_found", "Schedule not found")
+    started = _start_manual_run(row, agent, user)
+    log_safe(
+        user_id=user["id"],
+        action="agent_schedule.run_now",
+        resource=f"agent_schedule:{row['id']}",
+        params={"agent_id": agent["id"], "job_id": started["job_id"], "run_id": started["run_id"]},
+        result="success",
+    )
+    return started
+
+
+def _start_manual_run(row: dict[str, Any], agent: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
     runs = agent_runs_repo()  # RequiresPostgresBackend -> the typed 501
     latest = runs.latest_for_trigger("schedule", row["id"])
     if latest is not None and latest.get("status") in _IN_FLIGHT:
@@ -454,7 +532,6 @@ async def run_schedule_now(
             },
         )
     owner = users_repo().get_by_id(agent["owner_user_id"]) or user
-    now = datetime.now(UTC)
     # One key per SCHEDULE, not per second: the jobs table de-duplicates a key
     # while its job is still queued or running, in the insert itself — so two
     # presses (or two tabs) at once land on ONE job, and so does a retry after
@@ -462,7 +539,9 @@ async def run_schedule_now(
     # Once that job finishes the key is free again (Devin Review on #3066).
     idempotency_key = f"agent-schedule-manual:{row['id']}"
     try:
-        job = _enqueue_schedule_job(row, agent, owner, idempotency_key=idempotency_key, manual=True)
+        job = _enqueue_schedule_job(
+            row, agent, owner, idempotency_key=idempotency_key, manual=True, triggered_by_user_id=user["id"]
+        )
     except Exception:
         logger.exception("agent_schedule %s: Run now enqueue failed", row["id"])
         raise _err(503, "enqueue_failed", "Could not start the run — try again in a moment.")
@@ -476,18 +555,7 @@ async def run_schedule_now(
                 "run_id": existing["id"] if existing else None,
             },
         )
-    run_id = (
-        existing["id"]
-        if existing
-        else _open_run_for_schedule(row, agent, job["id"], now, triggered_by_user_id=user["id"])
-    )
-    log_safe(
-        user_id=user["id"],
-        action="agent_schedule.run_now",
-        resource=f"agent_schedule:{row['id']}",
-        params={"agent_id": agent["id"], "job_id": job["id"], "run_id": run_id},
-        result="success",
-    )
+    run_id = job.get("run_id") or (existing["id"] if existing else None)
     return {"run_id": run_id, "job_id": job["id"]}
 
 
@@ -496,58 +564,13 @@ async def run_schedule_now(
 # ---------------------------------------------------------------------------
 
 
-def _open_run_for_schedule(
-    row: dict[str, Any],
-    agent: dict[str, Any],
-    job_id: str,
-    now: datetime,
-    *,
-    triggered_by_user_id: str | None = None,
-) -> str | None:
-    """Record an ``agent_runs`` row for a schedule tick that just enqueued.
+def _ensure_owner_conversation(owner: dict[str, Any], agent: dict[str, Any]) -> None:
+    from app.chat.agent_conversations import ensure_main_for_run
 
-    Opened at DISPATCH, not at completion, so a queued run is a visible run
-    rather than a gap that only becomes real once a worker finishes it
-    (``docs/superpowers/specs/2026-09-09-agent-operations-surface-design.md``
-    §3(a)). The worker closes it at the single terminal seam in
-    ``app/worker/runtime.py``, addressed by this job id.
-
-    BEST-EFFORT, which is what the broad ``except`` is for: ``agent_runs``
-    is Postgres-only (A3 ratchet), so on a DuckDB-backed instance the
-    factory raises ``RequiresPostgresBackend``. Recording a run must never
-    be able to stop the run — the schedule has already claimed its tick and
-    enqueued its job above, and ``last_status``/``last_job_id`` still carry
-    the dispatch outcome exactly as they did before this table existed.
-
-    ``triggered_by_user_id`` is set only by Run now: the sweep's runs are
-    unattended and record nobody, which is what keeps them in the owner's
-    attention set while a Run now — watched by the person who clicked it —
-    stays out of it (``_ATTENTION_SQL``). Returns the run id, or None when
-    no row could be recorded.
-    """
-    run_id = f"run_{uuid.uuid4().hex[:16]}"
     try:
-        agent_runs_repo().open_run(
-            id=run_id,
-            agent_id=agent["id"],
-            owner_user_id=agent["owner_user_id"],
-            trigger_kind="schedule",
-            prompt=row["prompt"],
-            trigger_ref=row["id"],
-            triggered_by_user_id=triggered_by_user_id,
-            job_id=job_id,
-            started_at=now,
-        )
+        ensure_main_for_run(owner["email"], agent["id"])
     except Exception:
-        logger.warning("agent_schedule %s: could not open an agent_runs row (non-fatal)", row.get("id"), exc_info=True)
-        return None
-    # The job was enqueued BEFORE this row existed, and an enqueue wakes an
-    # idle worker at once — so a short run can already be finished by now,
-    # its close having found no row. See `reconcile_run_with_job`.
-    from app.chat.agent_run_close import reconcile_run_with_job
-
-    reconcile_run_with_job(job_id)
-    return run_id
+        logger.warning("agent_schedule: could not ensure the owner's conversation with %s", agent["id"], exc_info=True)
 
 
 def _enqueue_schedule_job(
@@ -557,6 +580,7 @@ def _enqueue_schedule_job(
     *,
     idempotency_key: str,
     manual: bool = False,
+    triggered_by_user_id: str | None = None,
 ) -> dict[str, Any]:
     """Enqueue one ``agent_response`` job for this schedule — the part of a
     dispatch the sweep and Run now share. Raises on an enqueue failure; each
@@ -567,37 +591,46 @@ def _enqueue_schedule_job(
     validates the final answer against `response_format` but never adds the
     JSON directive itself -- only whoever enqueues the job does. Without it a
     schedule's prose answer fails EVERY run with `schema_validation_failed`.
-    `row["prompt"]` stays what `agent_runs.prompt` records
-    (`_open_run_for_schedule`): the directive is transport, not authorship.
     """
     response_format = row.get("response_format")
     prompt = row["prompt"]
     if response_format is not None:
         prompt = f"{prompt}\n\n{schema_directive(response_format, keep_prose=True)}"
+    prompt = f"{prompt}\n\n{RUN_REPORT_DIRECTIVE}"
     metadata: dict[str, Any] = {"trigger": "agent_schedule", "schedule_id": row["id"], "schedule_name": row["name"]}
     if manual:
         # Nothing branches on this today; it says, in the job itself, that a
         # person asked for this run rather than the cadence.
         metadata["manual"] = True
+    payload = {
+        "mode": "fresh",
+        "owner_user_id": agent["owner_user_id"],
+        "owner_email": owner["email"],
+        "agent_id": agent["id"],
+        "prompt": prompt,
+        "metadata": metadata,
+        "response_format": response_format,
+        "origin": "schedule",
+    }
+    _ensure_owner_conversation(owner, agent)
+    run = {
+        "id": f"run_{uuid.uuid4().hex[:16]}",
+        "agent_id": agent["id"],
+        "owner_user_id": agent["owner_user_id"],
+        "trigger_kind": "schedule",
+        "prompt": row["prompt"],
+        "trigger_ref": row["id"],
+        "triggered_by_user_id": triggered_by_user_id,
+        "started_at": datetime.now(UTC),
+    }
+    if agent_jobs.durable_runs_enabled():
+        job = agent_jobs.create_job(payload, run=run, idempotency_key=idempotency_key)
+        return {**job, "durable": True}
+    if use_pg():
+        return agent_jobs.create_legacy_job(payload, run=run, idempotency_key=idempotency_key)
     return jobs_repo().enqueue(
         _JOB_KIND,
-        {
-            "mode": "fresh",
-            "owner_user_id": agent["owner_user_id"],
-            "owner_email": owner["email"],
-            "agent_id": agent["id"],
-            "prompt": prompt,
-            "metadata": metadata,
-            # The schedule's OWN response_format — was hardcoded to None,
-            # which meant a scheduled run could never request structured
-            # output, so nothing durable ever survived between two runs of
-            # the same schedule. See
-            # app/chat/agent_run_close.py::close_agent_run_for_job for the
-            # read-back half: the validated answer this produces lands in
-            # agent_runs.outcome_json.
-            "response_format": response_format,
-            "origin": "schedule",
-        },
+        payload,
         idempotency_key=idempotency_key,
         max_attempts=job_max_attempts(_JOB_KIND, {"mode": "fresh"}),
     )
@@ -640,9 +673,18 @@ def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
 
     last_run_at = row.get("last_run_at")
     last_run_iso = last_run_at.isoformat() if last_run_at else None
-    if not is_table_due(row["schedule"], last_run_iso, now=now):
+    if not is_table_due(row["schedule"], last_run_iso, now=now, tz=row.get("timezone")):
         return False
 
+    from app.auth.run_identity import dispatch_guard
+
+    with dispatch_guard(agent["id"]) as paused:
+        if paused:
+            return False
+        return _claim_and_enqueue(row, agent, last_run_at, now)
+
+
+def _claim_and_enqueue(row: dict[str, Any], agent: dict[str, Any], last_run_at: Any, now: datetime) -> bool:
     repo = agent_schedules_repo()
     # Backlog guard: if this schedule's previous run is still sitting queued
     # (no worker has claimed it — e.g. a process topology where nothing
@@ -655,7 +697,7 @@ def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
     if prev_job_id:
         prev = jobs_repo().get(prev_job_id)
         if prev is not None and prev.get("status") == "queued":
-            if not repo.claim_for_run(row["id"], last_run_at, now):
+            if not repo.claim_for_run(row["id"], last_run_at, now, row.get("config_revision")):
                 return False
             logger.warning(
                 "agent_schedule %s: previous run %s is still queued — recording backlogged instead of enqueuing another",
@@ -665,7 +707,7 @@ def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
             repo.record_dispatch_result(row["id"], "backlogged", job_id=prev_job_id)
             return True
 
-    if not repo.claim_for_run(row["id"], last_run_at, now):
+    if not repo.claim_for_run(row["id"], last_run_at, now, row.get("config_revision")):
         # Lost the race to a concurrent sweep tick — not an error.
         return False
 
@@ -694,12 +736,11 @@ def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
         return True
 
     repo.record_dispatch_result(row["id"], "enqueued", job_id=job["id"])
-    _open_run_for_schedule(row, agent, job["id"], now)
     return True
 
 
-@router.post("/run-due")
-async def run_due_agent_schedules(
+@admin_router.post("/run-due")
+def run_due_agent_schedules(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -734,3 +775,317 @@ async def run_due_agent_schedules(
         logger.exception("audit_log write failed for agent_schedules.run_due.tick; continuing")
 
     return {"dispatched": dispatched, "count": len(dispatched)}
+
+
+own_router = APIRouter(
+    prefix="/api/v1/own-schedules",
+    tags=["agent-schedules"],
+    dependencies=[Depends(require_agent_profiles_enabled), Depends(chief_of_staff_require_enabled)],
+)
+
+
+class OwnScheduleListOut(BaseModel):
+    data: list[dict[str, Any]]
+    timezone: str
+
+
+class OwnScheduleOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str
+    schedule: str
+    schedule_local: str
+    timezone: str
+    created: bool
+
+
+class OwnRunOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    schedule_id: str
+    name: str
+    created: bool
+    message: str
+
+
+class OwnScheduleBody(BaseModel):
+    schedule: str
+    prompt: str
+    enabled: bool = True
+    timezone: str | None = None
+
+
+def _own_agent(principal: tuple[str, str, str]) -> tuple[dict[str, Any], str]:
+    session_id, caller_user_id, _email = principal
+    session = chat_session_repo().get_session(session_id)
+    agent = agents_repo().get_by_id(session.agent_id) if session is not None and session.agent_id else None
+    if agent is None or agent.get("deleted_at") is not None:
+        raise _err(409, "own_schedules_require_agent_session", "Only an agent's own session can read its schedules")
+    if str(agent["owner_user_id"]) != str(caller_user_id):
+        raise _err(403, "own_schedules_owner_only", "Only the agent's owner may run it to change its schedules")
+    return agent, caller_user_id
+
+
+def _own_zone(owner_user_id: str, override: str | None) -> tuple[str, Any]:
+    from src.agent_tasks.when import user_timezone, zone_of
+    from src.personal_agent.settings import valid_timezone
+
+    wanted = (override or "").strip()
+    if wanted:
+        if not valid_timezone(wanted):
+            raise _err(400, "invalid_timezone", "timezone must be an IANA time zone name")
+        return wanted, zone_of(wanted)
+    name = user_timezone(owner_user_id)
+    return name, zone_of(name)
+
+
+def _own_serialize(row: dict[str, Any], zone_name: str, zone: Any, now: datetime) -> dict[str, Any]:
+    from src.agent_tasks.when import schedule_to_local
+
+    out = _serialize(row)
+    out["schedule_local"] = schedule_to_local(row["schedule"], zone, now)
+    out["schedule_local_label"] = describe_schedule(out["schedule_local"]).replace(" UTC", f" {zone_name}")
+    out["timezone"] = zone_name
+    return out
+
+
+@own_router.get("", response_model=OwnScheduleListOut)
+def list_own_schedules(principal: tuple[str, str, str] = Depends(require_posting_session)):
+    """The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored UTC cadence and `schedule_local` in the owner's time zone (`timezone`). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
+    agent, owner_id = _own_agent(principal)
+    zone_name, zone = _own_zone(owner_id, None)
+    now = datetime.now(UTC)
+    rows = agent_schedules_repo().list_for_agent(agent["id"])
+    return {"data": [_own_serialize(r, zone_name, zone, now) for r in rows], "timezone": zone_name}
+
+
+@own_router.put("/{name}", response_model=OwnScheduleOut, responses={202: {"model": AgentSettingsChangeOut}})
+def set_own_schedule(
+    name: str, payload: OwnScheduleBody, principal: tuple[str, str, str] = Depends(require_posting_session)
+):
+    """Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when it changed at the same moment). While the agent chat setup switch is on, a call outside the owner's own live turn (a scheduled, triggered or delegated run) changes nothing and answers `202` with a settings-change proposal the owner confirms (`POST /api/v1/agent-settings-changes/{change_id}/confirm`)."""
+    from src.agent_tasks.when import ScheduleNotConvertible, schedule_to_utc
+
+    agent, owner_id = _own_agent(principal)
+    zone_name, zone = _own_zone(owner_id, payload.timezone)
+    now = datetime.now(UTC)
+    name = _validate_name(name)
+    try:
+        schedule = _validate_schedule(schedule_to_utc(payload.schedule, zone, now))
+    except ScheduleNotConvertible as exc:
+        raise _err(400, "invalid_schedule", str(exc))
+    prompt = _validate_prompt(payload.prompt)
+    proposal = _own_schedule_proposal(
+        principal[0],
+        agent,
+        owner_id,
+        {"name": name, "schedule": schedule, "prompt": prompt, "enabled": payload.enabled},
+    )
+    if proposal is not None:
+        return proposal
+    require_live_chat(principal[0])
+    repo = agent_schedules_repo()
+    existing = repo.get_by_name(agent["id"], name)
+    if existing is None:
+        schedule_id = str(uuid.uuid4())
+        _create_own_routine(
+            agent["id"], schedule_id, name, schedule=schedule, prompt=prompt, enabled=payload.enabled
+        )
+    else:
+        schedule_id = existing["id"]
+        try:
+            repo.update(
+                schedule_id,
+                reanchor_at=now if schedule != existing["schedule"] else None,
+                schedule=schedule,
+                prompt=prompt,
+                enabled=payload.enabled,
+            )
+        except ScheduleConflict as exc:
+            raise _err(409, "own_settings_conflict", "This routine changed at the same moment; read it again and retry") from exc
+    row = repo.get(schedule_id)
+    if row is None:
+        raise _err(409, "own_settings_conflict", "This routine changed at the same moment; read it again and retry")
+    log_safe(
+        user_id=owner_id,
+        action="agent_schedules.self_set",
+        resource=f"agent_schedule:{schedule_id}",
+        params={"agent_id": agent["id"], "name": name, "created": existing is None},
+        result="success",
+    )
+    return {**_own_serialize(row, zone_name, zone, now), "created": existing is None}
+
+
+@own_router.delete("/{name}", status_code=204)
+def delete_own_schedule(name: str, principal: tuple[str, str, str] = Depends(require_posting_session)):
+    """Delete one schedule of the agent the calling session belongs to, by name; `404 schedule_not_found` when there is none. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run)."""
+    agent, owner_id = _own_agent(principal)
+    require_live_chat(principal[0])
+    repo = agent_schedules_repo()
+    row = repo.get_by_name(agent["id"], (name or "").strip())
+    if row is None:
+        raise _err(404, "schedule_not_found", "Schedule not found")
+    try:
+        repo.delete(row["id"])
+    except ScheduleConflict as exc:
+        raise _err(404, "schedule_not_found", "Schedule not found") from exc
+    log_safe(
+        user_id=owner_id,
+        action="agent_schedules.self_delete",
+        resource=f"agent_schedule:{row['id']}",
+        params={"agent_id": agent["id"], "name": row["name"]},
+        result="success",
+    )
+    from app.services.agent_attention_notify import resolve_schedule_attention
+
+    resolve_schedule_attention(row["id"], "Schedule deleted")
+
+
+_OWN_WORK_SCHEDULE = "daily 03:00"
+
+
+class OwnRunBody(BaseModel):
+    goal: str | None = None
+
+
+def _require_autonomous_agent() -> None:
+    from app.agent_autonomy import autonomous_agent_enabled
+
+    if not autonomous_agent_enabled():
+        raise _err(404, "autonomous_agent_disabled", "Unattended agent work is off on this instance")
+
+
+def _refuse_inside_unattended_run(session_id: str) -> None:
+    from src.agent_runs import UNATTENDED_TRIGGER_KINDS
+
+    runs = agent_runs_repo()
+    run_id = runs.open_run_id_for_session(session_id)
+    run = runs.get(run_id) if run_id else None
+    if run is not None and run.get("trigger_kind") in UNATTENDED_TRIGGER_KINDS:
+        raise _err(
+            409,
+            "own_run_inside_unattended_run",
+            "This run already works unattended; hold the work with task_continue instead of starting another run",
+        )
+
+
+def _own_schedule_proposal(
+    session_id: str, agent: dict[str, Any], owner_id: str, item: dict[str, Any]
+) -> JSONResponse | None:
+    from app.api.agent_settings_changes import own_setup_proposal
+
+    rows = [
+        {"name": r["name"], "schedule": r["schedule"], "prompt": r["prompt"], "enabled": bool(r["enabled"])}
+        for r in agent_schedules_repo().list_for_agent(agent["id"])
+        if r["name"] != item["name"]
+    ]
+    if len(rows) >= MAX_SCHEDULES_PER_AGENT:
+        raise _err(400, "schedule_limit", f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules")
+    view = own_setup_proposal(session_id, agent, owner_id, {"schedules": [*rows, item]})
+    return None if view is None else JSONResponse(status_code=202, content=view)
+
+
+def require_live_chat(session_id: str) -> None:
+    from src.agent_runs import UNATTENDED_TRIGGER_KINDS
+
+    runs = agent_runs_repo()
+    run_id = runs.open_run_id_for_session(session_id)
+    run = runs.get(run_id) if run_id else None
+    if run is not None and run.get("trigger_kind") in UNATTENDED_TRIGGER_KINDS:
+        raise _err(
+            409,
+            "own_setup_requires_live_chat",
+            "An agent changes its own setup only in its owner's live chat, never from an unattended run",
+        )
+
+
+def _create_own_routine(agent_id: str, schedule_id: str, name: str, *, schedule: str, prompt: str, enabled: bool) -> None:
+    try:
+        outcome = agent_schedules_repo().create_within_cap(
+            MAX_SCHEDULES_PER_AGENT,
+            id=schedule_id,
+            agent_id=agent_id,
+            name=name,
+            schedule=schedule,
+            prompt=prompt,
+            enabled=enabled,
+        )
+    except sa_exc.IntegrityError as exc:
+        raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent") from exc
+    if outcome == "limit":
+        raise _err(400, "schedule_limit", f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules")
+    if outcome == "name_taken":
+        raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
+
+
+def _own_run_routine(agent: dict[str, Any], name: str, goal: str) -> tuple[str, bool, str | None]:
+    repo = agent_schedules_repo()
+    existing = repo.get_by_name(agent["id"], name)
+    if not goal:
+        if existing is None:
+            raise _err(404, "schedule_not_found", "Schedule not found")
+        return existing["id"], False, None
+    prompt = _validate_prompt(goal)
+    if existing is not None:
+        if existing.get("enabled"):
+            raise _err(
+                409,
+                "own_run_name_taken",
+                f"'{name}' is a routine that runs on its own cadence; give the new work another name",
+            )
+        latest = agent_runs_repo().latest_for_trigger("schedule", existing["id"])
+        if latest is not None and latest.get("status") in _IN_FLIGHT:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "run_in_progress",
+                    "message": "This schedule is already running. Wait for that run to finish.",
+                    "run_id": latest["id"],
+                },
+            )
+        repo.update(existing["id"], prompt=prompt)
+        return existing["id"], False, str(existing.get("prompt") or "")
+    schedule_id = str(uuid.uuid4())
+    _create_own_routine(agent["id"], schedule_id, name, schedule=_OWN_WORK_SCHEDULE, prompt=prompt, enabled=False)
+    return schedule_id, True, None
+
+
+@own_router.post(
+    "/{name}/runs", status_code=202, response_model=OwnRunOut, dependencies=[Depends(_require_autonomous_agent)]
+)
+def run_own_schedule(
+    name: str, payload: OwnRunBody, principal: tuple[str, str, str] = Depends(require_posting_session)
+):
+    """Start unattended work of the agent the calling session belongs to, now. With `goal`, the routine `name` is created paused (or a paused one gets the goal as its prompt) and runs once at once, like Run now and as the owner; without `goal`, an existing routine of that name runs as it is. The run then works on its own: it holds a task (`task_continue`), waits (`task_wait`) and delivers to the owner's conversation. Only from a live chat of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_run_inside_unattended_run`). `409 own_run_name_taken` when `goal` names a routine that runs on its own cadence, `409 run_in_progress` while that routine's last run is still going, `404 schedule_not_found`, `400 invalid_name|invalid_prompt|schedule_limit`, `404 autonomous_agent_disabled` while the switch is off."""
+    session_id, caller_user_id, caller_email = principal
+    agent, _owner_id = _own_agent(principal)
+    _refuse_inside_unattended_run(session_id)
+    name = _validate_name(name)
+    schedule_id, created, previous_prompt = _own_run_routine(agent, name, (payload.goal or "").strip())
+    row = agent_schedules_repo().get(schedule_id)
+    assert row is not None
+    try:
+        started = _start_manual_run(row, agent, {"id": caller_user_id, "email": caller_email})
+    except HTTPException:
+        if previous_prompt is not None:
+            agent_schedules_repo().update(schedule_id, prompt=previous_prompt)
+        raise
+    log_safe(
+        user_id=caller_user_id,
+        action="agent_schedules.self_run",
+        resource=f"agent_schedule:{schedule_id}",
+        params={"agent_id": agent["id"], "name": name, "created": created, **started},
+        result="success",
+    )
+    return {
+        **started,
+        "schedule_id": schedule_id,
+        "name": name,
+        "created": created,
+        "message": (
+            f"The work started as an unattended run of your paused routine '{name}'. Stop now and tell your owner "
+            "in one line that you are on it; that run holds the task, waits when it has to and reports to their "
+            "conversation."
+        ),
+    }

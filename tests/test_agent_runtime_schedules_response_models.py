@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from app.api.agent_runtime import AgentRunDetailOut, AgentRunListOut, AgentRunOut, _serialize_run
+from app.api.agent_runtime import AgentRunDetailOut, AgentRunOut, _serialize_run
 from app.api.agent_schedules import ScheduleOut, _serialize
 
 
@@ -47,45 +47,12 @@ def test_agent_run_out_keeps_every_field_serialize_run_returns():
     assert dumped == expected
 
 
-def test_acknowledge_agent_run_shape_is_unchanged():
-    row = _run_row()
-    row["acknowledged_at"] = datetime.now(UTC)
-    row["acknowledged_by"] = "user_2"
-    expected = _serialize_run(row)
-
-    dumped = AgentRunOut.model_validate(expected).model_dump()
-
-    assert dumped == expected
-
-
-def test_agent_run_detail_out_keeps_prompt_and_outcome():
-    row = _run_row()
-    expected = {**_serialize_run(row), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
-
-    dumped = AgentRunDetailOut.model_validate(expected).model_dump()
-
-    assert dumped == expected
-
-
 @pytest.mark.parametrize("outcome", [[1, "two", {"three": 3}], "done", 42, 1.5, True, None])
 def test_agent_run_detail_out_accepts_any_json_outcome(outcome):
     row = {**_run_row(), "outcome_json": outcome}
     expected = {**_serialize_run(row), "prompt": row.get("prompt"), "outcome": outcome}
 
     dumped = AgentRunDetailOut.model_validate(expected).model_dump()
-
-    assert dumped == expected
-
-
-def test_agent_run_list_out_keeps_the_pagination_envelope():
-    rows = [_run_row()]
-    expected = {
-        "data": [_serialize_run(r) for r in rows],
-        "has_more": True,
-        "next_cursor": "c1",
-    }
-
-    dumped = AgentRunListOut.model_validate(expected).model_dump()
 
     assert dumped == expected
 

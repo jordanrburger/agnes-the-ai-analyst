@@ -185,3 +185,14 @@ class SourceUserCredentialsPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def list_connected_user_ids(self, connection_key: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT user_id FROM source_user_credentials "
+                    "WHERE connection_key = :k AND status = 'active' ORDER BY user_id"
+                ),
+                {"k": connection_key},
+            ).fetchall()
+        return [r[0] for r in rows]

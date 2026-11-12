@@ -1,18 +1,19 @@
-import { Button, DropdownMenu, FormGroup, TextInput, Tooltip } from '@keboola/design'
+import { Button, FormGroup, TextInput } from '@keboola/design'
+import { Layers, Palette, Trash2 } from '@keboola/design/icons'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
-  BookText,
-  Check,
-  ChevronDown,
-  Layers,
-  Palette,
-  Pencil,
-  Plus,
-  Trash2,
-} from '@keboola/design/icons'
-import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import { ConfirmAction } from '../../patterns'
-import { T } from '../artifacts-preview/styles'
-import { layoutOf, parseDisplay, type DisplayPrefs } from './Display'
+  ConfirmAction,
+  ViewTabs,
+  type ViewBarActions,
+  type ViewBarEditing,
+  type ViewBarProps,
+  type ViewPlace,
+  type ViewTab,
+} from '../../patterns'
+import { MAX_VIEW_DESCRIPTION, MAX_VIEW_NAME } from '../../patterns/savedViews'
+import { LeaveGuard } from '../../patterns/leaveGuard'
+import { T } from './styles'
+import { parseDisplay, storedDisplay, type DisplayPrefs } from './Display'
 import {
   FACET_KEYS,
   PLACE_TITLES,
@@ -33,9 +34,6 @@ export interface SavedView {
 }
 
 export type ViewDraft = Pick<SavedView, 'name' | 'description'>
-
-export const MAX_VIEW_NAME = 60
-export const MAX_VIEW_DESCRIPTION = 200
 
 const storageKey = (me: string | null) => `agnes.artifacts-filters.views.${me ?? 'anonymous'}`
 
@@ -67,7 +65,10 @@ function readViews(me: string | null): SavedView[] {
 
 function writeViews(me: string | null, views: readonly SavedView[]): boolean {
   try {
-    window.localStorage.setItem(storageKey(me), JSON.stringify(views))
+    window.localStorage.setItem(
+      storageKey(me),
+      JSON.stringify(views.map((view) => ({ ...view, display: storedDisplay(view.display) }))),
+    )
     return true
   } catch {
     return false
@@ -106,8 +107,9 @@ export function sameSearch(a: FiltersSearch, b: FiltersSearch): boolean {
 export function sameDisplay(a: DisplayPrefs, b: DisplayPrefs): boolean {
   return (
     a.group === b.group &&
-    layoutOf(a) === layoutOf(b) &&
-    [...a.hidden].sort().join() === [...b.hidden].sort().join()
+    [...a.hidden].sort().join() === [...b.hidden].sort().join() &&
+    [...(a.cardShown ?? [])].sort().join() === [...(b.cardShown ?? [])].sort().join() &&
+    [...(a.cardHidden ?? [])].sort().join() === [...(b.cardHidden ?? [])].sort().join()
   )
 }
 
@@ -163,53 +165,16 @@ export function useSavedViews(me: string | null) {
   }
 }
 
-function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
-  return !(
-    event.defaultPrevented ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.shiftKey ||
-    event.altKey ||
-    event.button !== 0
-  )
+const UTILITY_ICONS: Partial<Record<Place, ReactNode>> = {
+  systems: <Palette aria-hidden size={14} />,
+  trash: <Trash2 aria-hidden size={14} />,
 }
 
-function Tab({
-  href,
-  active,
-  icon,
-  label,
-  children,
-  onOpen,
-}: {
-  href: string
-  active: boolean
-  icon?: ReactNode
-  label?: string
-  children?: ReactNode
-  onOpen: () => void
-}) {
-  return (
-    <a
-      href={href}
-      aria-label={label}
-      title={label}
-      className={active ? 'tab-strip__item is-active' : 'tab-strip__item'}
-      aria-current={active ? 'page' : undefined}
-      onClick={(event) => {
-        if (!isPlainClick(event)) return
-        event.preventDefault()
-        onOpen()
-      }}
-    >
-      {icon}
-      {children}
-    </a>
-  )
-}
+const PLACE_PREFIX = 'place:'
 
-export interface ViewTabsProps {
+export interface ArtifactViewTabsProps {
   places: readonly Place[]
+  counts?: Partial<Record<Place, number>>
   utilities: readonly Place[]
   activePlace: Place | null
   activeViewId: string | null
@@ -220,80 +185,15 @@ export interface ViewTabsProps {
   onPlace: (place: Place) => void
   onView: (view: SavedView) => void
   onNew?: () => void
+  newDisabled?: boolean
   onEdit: (view: SavedView) => void
   compact?: boolean
   narrow?: boolean
 }
 
-const UTILITY_ICONS: Partial<Record<Place, ReactNode>> = {
-  'design-systems': <Palette aria-hidden size={14} />,
-  'content-systems': <BookText aria-hidden size={14} />,
-  trash: <Trash2 aria-hidden size={14} />,
-}
-
-function ChangedDot({ name }: { name: string }) {
-  return (
-    <span
-      role="img"
-      aria-label={`${name} has unsaved changes`}
-      className="tw:inline-block tw:size-1.5 tw:shrink-0 tw:rounded-full"
-      style={{ background: T.primary }}
-    />
-  )
-}
-
-function ViewLabel({ view, changed }: { view: SavedView; changed: boolean }) {
-  return (
-    <>
-      <span className="tw:max-w-40 tw:truncate" title={view.name}>
-        {view.name}
-      </span>
-      {changed && <ChangedDot name={view.name} />}
-    </>
-  )
-}
-
-function useFit(
-  container: { current: HTMLElement | null },
-  measure: { current: HTMLElement | null },
-  builtinCount: number,
-  key: string,
-): { builtins: number; views: number } {
-  const [fit, setFit] = useState({ builtins: builtinCount, views: 0 })
-  useLayoutEffect(() => {
-    const box = container.current
-    const ruler = measure.current
-    if (!box || !ruler) return
-    const compute = () => {
-      const widths = Array.from(ruler.children).map((el) => (el as HTMLElement).offsetWidth)
-      if (box.clientWidth === 0) {
-        setFit({ builtins: builtinCount, views: widths.length - builtinCount })
-        return
-      }
-      let room = box.clientWidth - 4
-      let builtins = 0
-      let views = 0
-      for (const [i, width] of widths.entries()) {
-        if (width > room) break
-        room -= width
-        if (i < builtinCount) builtins += 1
-        else views += 1
-      }
-      setFit((prev) =>
-        prev.builtins === builtins && prev.views === views ? prev : { builtins, views },
-      )
-    }
-    compute()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(compute)
-    observer.observe(box)
-    return () => observer.disconnect()
-  }, [container, measure, builtinCount, key])
-  return fit
-}
-
-export function ViewTabs({
+export function ArtifactViewTabs({
   places,
+  counts,
   utilities,
   activePlace,
   activeViewId,
@@ -304,249 +204,87 @@ export function ViewTabs({
   onPlace,
   onView,
   onNew,
+  newDisabled,
   onEdit,
-  compact = false,
-  narrow = false,
-}: ViewTabsProps) {
-  const boxRef = useRef<HTMLDivElement | null>(null)
-  const rulerRef = useRef<HTMLDivElement | null>(null)
-  const fit = useFit(
-    boxRef,
-    rulerRef,
-    places.length,
-    places.join('|') +
-      views.map((v) => `${v.id}:${v.name}:${changedIds.has(v.id)}`).join('|') +
-      String(compact),
-  )
-  const activeSaved = views.find((v) => v.id === activeViewId)
-  const firstPlaces = places.slice(0, fit.builtins)
-  const activeBuiltin = activeViewId === null ? activePlace : null
-  const shownPlaces =
-    activeBuiltin && places.includes(activeBuiltin) && !firstPlaces.includes(activeBuiltin)
-      ? [...firstPlaces.slice(0, Math.max(0, firstPlaces.length - 1)), activeBuiltin]
-      : firstPlaces
-  const hiddenPlaces = places.filter((p) => !shownPlaces.includes(p))
-  const inline = compact || hiddenPlaces.length > 0 ? [] : views.slice(0, fit.views)
-  const more = views.filter((v) => !inline.includes(v))
-  const activeInMore = activeSaved !== undefined && more.includes(activeSaved)
-  const menuCount = hiddenPlaces.length + more.length
-
-  if (narrow) {
-    const current = activeSaved?.name ?? (activePlace ? PLACE_TITLES[activePlace] : 'Views')
-    return (
-      <nav aria-label="Views" className="tw:mb-4 tw:flex tw:items-center tw:gap-2">
-        <DropdownMenu>
-          <DropdownMenu.Trigger asChild>
-            <Button type="button" variant="outline" size="small" aria-label={`View: ${current}`}>
-              {activeSaved ? <Layers aria-hidden size={14} /> : null}
-              <span className="tw:max-w-56 tw:truncate">{current}</span>
-              {activeSaved && changedIds.has(activeSaved.id) && <ChangedDot name={current} />}
-              <ChevronDown aria-hidden size={14} />
-            </Button>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Content align="start">
-            {places.map((place) => (
-              <DropdownMenu.Item key={place} onSelect={() => onPlace(place)}>
-                {PLACE_TITLES[place]}
-                {!activeSaved && activePlace === place && <Check aria-hidden size={14} />}
-              </DropdownMenu.Item>
-            ))}
-            {views.length > 0 && <DropdownMenu.Separator />}
-            {views.map((view) => (
-              <DropdownMenu.Item key={view.id} onSelect={() => onView(view)}>
-                <Layers aria-hidden size={14} />
-                <ViewLabel view={view} changed={changedIds.has(view.id)} />
-                {view.id === activeViewId && <Check aria-hidden size={14} />}
-              </DropdownMenu.Item>
-            ))}
-            <DropdownMenu.Separator />
-            {utilities.map((place) => (
-              <DropdownMenu.Item key={place} onSelect={() => onPlace(place)}>
-                {UTILITY_ICONS[place]}
-                {PLACE_TITLES[place]}
-                {!activeSaved && activePlace === place && <Check aria-hidden size={14} />}
-              </DropdownMenu.Item>
-            ))}
-          </DropdownMenu.Content>
-        </DropdownMenu>
-        {activeSaved && (
-          <Button
-            type="button"
-            variant="invisible"
-            size="small"
-            aria-label={`Edit view ${activeSaved.name}`}
-            onClick={() => onEdit(activeSaved)}
-          >
-            <Pencil aria-hidden size={14} />
-          </Button>
-        )}
-        {onNew && (
-          <Button type="button" variant="invisible" size="small" onClick={onNew}>
-            <Plus aria-hidden size={14} />
-            New view
-          </Button>
-        )}
-      </nav>
-    )
-  }
-
+  compact,
+  narrow,
+}: ArtifactViewTabsProps) {
+  const tabs: ViewTab[] = [
+    ...places.map((place) => ({
+      id: PLACE_PREFIX + place,
+      label: PLACE_TITLES[place],
+      href: hrefFor(place),
+      count: counts?.[place],
+    })),
+    ...views.map((view) => ({
+      id: view.id,
+      label: view.name,
+      href: viewHref(view),
+      saved: true,
+      changed: changedIds.has(view.id),
+    })),
+  ]
+  const links: ViewPlace[] = utilities.map((place) => ({
+    id: place,
+    label: PLACE_TITLES[place],
+    icon: UTILITY_ICONS[place],
+    href: hrefFor(place),
+  }))
+  const builtinOpen = activeViewId === null && activePlace !== null && places.includes(activePlace)
+  const linkOpen = activeViewId === null && activePlace !== null && utilities.includes(activePlace)
+  const asPlace = (id: string) =>
+    [...places, ...utilities].find((p) => p === id.replace(PLACE_PREFIX, ''))
   return (
-    <nav
-      aria-label="Views"
-      className="tab-strip tw:relative tw:items-center"
-      style={{ flexWrap: 'nowrap' }}
-    >
-      <div ref={boxRef} className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:overflow-hidden">
-        {shownPlaces.map((place) => (
-          <span key={place} className="tw:flex tw:shrink-0">
-            <Tab
-              href={hrefFor(place)}
-              active={activeViewId === null && activePlace === place}
-              onOpen={() => onPlace(place)}
-            >
-              {PLACE_TITLES[place]}
-            </Tab>
-          </span>
-        ))}
-        {inline.map((view) => {
-          const active = activeViewId === view.id
-          return (
-            <span key={view.id} className="tw:group tw:flex tw:shrink-0 tw:items-center">
-              <Tab
-                href={viewHref(view)}
-                active={active}
-                icon={<Layers aria-hidden size={14} />}
-                onOpen={() => onView(view)}
-              >
-                <ViewLabel view={view} changed={changedIds.has(view.id)} />
-              </Tab>
-              {active && (
-                <Tooltip tooltip="Edit view" triggerAsChild>
-                  <Button
-                    type="button"
-                    variant="invisible"
-                    size="icon-xs"
-                    className="tw:opacity-0 tw:group-hover:opacity-100 tw:group-focus-within:opacity-100 tw:focus-visible:opacity-100"
-                    aria-label={`Edit view ${view.name}`}
-                    onClick={() => onEdit(view)}
-                  >
-                    <Pencil aria-hidden className="tw:size-3" />
-                  </Button>
-                </Tooltip>
-              )}
-            </span>
-          )
-        })}
-      </div>
-      <div className="tw:flex tw:shrink-0 tw:items-center">
-        {menuCount > 0 && (
-          <DropdownMenu>
-            <DropdownMenu.Trigger asChild>
-              <Button
-                type="button"
-                variant="invisible"
-                size="small"
-                aria-label={
-                  activeInMore
-                    ? `More views (${menuCount}), including the open view ${activeSaved.name}`
-                    : `More views (${menuCount})`
-                }
-                style={activeInMore ? { color: T.primary } : undefined}
-              >
-                {activeInMore && <Layers aria-hidden size={14} />}
-                {inline.length > 0 || shownPlaces.length > 0
-                  ? `${menuCount} more`
-                  : `Views (${menuCount})`}
-                {activeInMore && changedIds.has(activeSaved.id) && (
-                  <ChangedDot name={activeSaved.name} />
-                )}
-                <ChevronDown aria-hidden size={14} />
-              </Button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="start">
-              {hiddenPlaces.map((place) => (
-                <DropdownMenu.Item key={place} onSelect={() => onPlace(place)}>
-                  {PLACE_TITLES[place]}
-                </DropdownMenu.Item>
-              ))}
-              {hiddenPlaces.length > 0 && more.length > 0 && <DropdownMenu.Separator />}
-              {more.map((view) => (
-                <DropdownMenu.Item key={view.id} onSelect={() => onView(view)}>
-                  <Layers aria-hidden size={14} />
-                  <ViewLabel view={view} changed={changedIds.has(view.id)} />
-                  {view.id === activeViewId && <Check aria-hidden size={14} />}
-                </DropdownMenu.Item>
-              ))}
-              {activeInMore && (
-                <>
-                  <DropdownMenu.Separator />
-                  <DropdownMenu.Item onSelect={() => onEdit(activeSaved)}>
-                    <Pencil aria-hidden size={14} />
-                    Edit “{activeSaved.name}”
-                  </DropdownMenu.Item>
-                </>
-              )}
-            </DropdownMenu.Content>
-          </DropdownMenu>
-        )}
-        {onNew && (
-          <Tooltip tooltip="New view from the current filters" triggerAsChild>
-            <Button
-              type="button"
-              variant="invisible"
-              size="small"
-              aria-label="New view"
-              onClick={onNew}
-            >
-              <Plus aria-hidden size={16} />
-            </Button>
-          </Tooltip>
-        )}
-        <span
-          aria-hidden
-          className="tw:mx-2 tw:h-5"
-          style={{ borderLeft: `1px solid ${T.border}` }}
-        />
-        {utilities.map((place) => (
-          <Tab
-            key={place}
-            href={hrefFor(place)}
-            active={activeViewId === null && activePlace === place}
-            icon={UTILITY_ICONS[place]}
-            label={compact ? PLACE_TITLES[place] : undefined}
-            onOpen={() => onPlace(place)}
-          >
-            {compact ? null : PLACE_TITLES[place]}
-          </Tab>
-        ))}
-      </div>
-      <div
-        aria-hidden
-        className="tw:pointer-events-none tw:absolute tw:overflow-hidden"
-        style={{ visibility: 'hidden', left: 0, top: 0, width: 0, height: 0 }}
-      >
-        <div ref={rulerRef} className="tw:flex" style={{ width: 'max-content' }}>
-          {places.map((place) => (
-            <span key={place} className="tab-strip__item">
-              {PLACE_TITLES[place]}
-            </span>
-          ))}
-          {views.map((view) => (
-            <span key={view.id} className="tab-strip__item">
-              <Layers size={14} />
-              <ViewLabel view={view} changed={changedIds.has(view.id)} />
-              <span className="tw:inline-block" style={{ width: 24 }} />
-            </span>
-          ))}
-        </div>
-      </div>
-    </nav>
+    <ViewTabs
+      views={tabs}
+      activeId={activeViewId ?? (builtinOpen ? PLACE_PREFIX + activePlace : null)}
+      places={links}
+      activePlaceId={linkOpen ? activePlace : null}
+      onNew={onNew}
+      newDisabled={newDisabled}
+      onEdit={(id) => {
+        const view = views.find((v) => v.id === id)
+        if (view) onEdit(view)
+      }}
+      onSelect={(id) => {
+        const place = asPlace(id)
+        if (place) return onPlace(place)
+        const view = views.find((v) => v.id === id)
+        if (view) onView(view)
+      }}
+      compact={compact}
+      narrow={narrow}
+    />
   )
 }
 
-export type ViewEditing = { mode: 'create' } | { mode: 'edit'; view: SavedView }
+function ClassicViewActions({ actions }: { actions: ViewBarActions }) {
+  return (
+    <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">
+      {actions.onSave ? (
+        <>
+          {actions.onReset && (
+            <Button type="button" variant="invisible" size="small" onClick={actions.onReset}>
+              Reset
+            </Button>
+          )}
+          <Button type="button" variant="invisible" size="small" onClick={actions.onSaveAs}>
+            Save as new view
+          </Button>
+          <Button type="button" variant="secondary" size="small" onClick={actions.onSave}>
+            Save view
+          </Button>
+        </>
+      ) : (
+        <Button type="button" variant="secondary" size="small" onClick={actions.onSaveAs}>
+          Save as view
+        </Button>
+      )}
+    </span>
+  )
+}
 
-export function ViewBar({
+export function ClassicViewBar({
   editing,
   takenNames,
   chips,
@@ -560,22 +298,10 @@ export function ViewBar({
   onCancel,
   onSubmit,
   onDelete,
-}: {
-  editing: ViewEditing | null
-  takenNames: readonly string[]
-  chips: ReactNode
-  hasChips: boolean
-  note: string | null
-  emptyHint: string
-  actions: ReactNode
-  filter: ReactNode
-  tools: ReactNode
-  narrow: boolean
-  onCancel: () => void
-  onSubmit: (draft: ViewDraft) => void
-  onDelete?: () => void
-}) {
-  if (!editing && !hasChips && !actions) return null
+  onDirtyChange,
+}: ViewBarProps) {
+  const actionButtons = actions?.open ? <ClassicViewActions actions={actions} /> : null
+  if (!editing && !hasChips && !actionButtons) return null
   const editRow = (
     <div
       className="fbar-viewbar tw:flex tw:items-center tw:gap-3"
@@ -611,7 +337,7 @@ export function ViewBar({
             </span>
           )}
         </div>
-        {actions}
+        {actionButtons}
       </div>
     )
     return (
@@ -641,6 +367,7 @@ export function ViewBar({
         onCancel={onCancel}
         onSubmit={onSubmit}
         onDelete={onDelete}
+        onDirtyChange={onDirtyChange}
       />
 
       <div
@@ -665,20 +392,29 @@ function ViewHeader({
   onCancel,
   onSubmit,
   onDelete,
+  onDirtyChange,
 }: {
-  editing: ViewEditing
+  editing: ViewBarEditing
   takenNames: readonly string[]
   narrow: boolean
   note: string | null
   onCancel: () => void
   onSubmit: (draft: ViewDraft) => void
   onDelete?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }) {
   const initial = editing.mode === 'edit' ? editing.view : { name: '', description: undefined }
   const [name, setName] = useState(initial.name)
   const [description, setDescription] = useState(initial.description ?? '')
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const trimmed = name.trim()
+  const dirty =
+    trimmed !== initial.name.trim() || description.trim() !== (initial.description ?? '').trim()
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
   const clash =
     trimmed !== '' && trimmed.toLowerCase() !== initial.name.trim().toLowerCase()
       ? takenNames.find((n) => n.trim().toLowerCase() === trimmed.toLowerCase())
@@ -694,7 +430,14 @@ function ViewHeader({
         if (trimmed && !taken)
           onSubmit({ name: trimmed, description: description.trim() || undefined })
       }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !dirty) return
+        if ((event.target as HTMLElement).closest('[role="dialog"], [role="menu"]')) return
+        event.stopPropagation()
+        setConfirmDiscard(true)
+      }}
     >
+      <LeaveGuard dirty={dirty} samePage />
       <span
         aria-hidden
         hidden={narrow}
@@ -757,7 +500,14 @@ function ViewHeader({
         <Button type="button" variant="invisible" size="small" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" size="small" disabled={!trimmed || taken}>
+        <Button
+          type="submit"
+          variant="primary"
+          size="small"
+          disabledReason={
+            !trimmed ? 'Enter a name.' : taken ? 'A view with this name already exists.' : undefined
+          }
+        >
           {editing.mode === 'create' ? 'Create view' : 'Save view'}
         </Button>
       </span>
@@ -775,6 +525,19 @@ function ViewHeader({
           }}
         />
       )}
+      <ConfirmAction
+        open={confirmDiscard}
+        title="Discard your changes to this view?"
+        body="The name and description you typed are lost."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        busy={false}
+        onCancel={() => setConfirmDiscard(false)}
+        onConfirm={() => {
+          setConfirmDiscard(false)
+          onCancel()
+        }}
+      />
     </form>
   )
 }

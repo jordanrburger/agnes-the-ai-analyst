@@ -24,8 +24,11 @@ from scripts.verify_syncmap import (
     WARN,
     _is_changelog_fragment,
     check_changelog,
+    check_cli_click_imports,
     check_entity_scoped_authz,
+    check_label_exemptions,
     check_openapi_spa_types,
+    check_product_event_attrs,
     check_remote_attach,
     check_resource_type_registry,
     check_scope_flags,
@@ -591,6 +594,28 @@ def test_openapi_metadata_only_refresh_needs_no_regeneration():
     )
 
 
+def _bounded_snapshot(**bounds: object) -> str:
+    param = {"name": "offset", "in": "query", "schema": {"type": "integer", "default": 0, **bounds}}
+    return json.dumps({"openapi": "3.1.0", "paths": {"/api/thing": {"get": {"parameters": [param]}}}})
+
+
+def test_openapi_bound_only_refresh_needs_no_regeneration():
+    assert (
+        check_openapi_spa_types(
+            ["tests/snapshots/openapi.json"], _bounded_snapshot(), _bounded_snapshot(minimum=0, maximum=9)
+        )
+        == []
+    )
+
+
+def test_openapi_property_named_like_a_bound_still_blocks():
+    before = _snapshot(components={"schemas": {"Range": {"type": "object", "properties": {}}}})
+    after = _snapshot(
+        components={"schemas": {"Range": {"type": "object", "properties": {"maximum": {"type": "integer"}}}}}
+    )
+    assert len(check_openapi_spa_types(["tests/snapshots/openapi.json"], before, after)) == 1
+
+
 @pytest.mark.parametrize("section", ["webhooks", "$defs"])
 def test_openapi_section_outside_paths_and_components_still_blocks(section: str):
     """`openapi-typescript` emits a declaration for these too, so a snapshot that
@@ -712,3 +737,185 @@ def test_script_is_importable_without_optional_deps(module):
     third_party = {name.split(".")[0] for name in getattr(mod, "__annotations__", {})}
     assert "typer" not in third_party
     assert sys.modules[module] is mod
+
+
+def _added_all(source: str) -> list[tuple[int, str]]:
+    return [(i + 1, line) for i, line in enumerate(source.split("\n"))]
+
+
+def _read_guard(path: str, source: str, *, numstat: str = "", sp_models: str | None = None):
+    from scripts.verify_syncmap import check_sharepoint_read_guards
+
+    return check_sharepoint_read_guards({path: _added_all(source)}, {path: source}, numstat, sp_models)
+
+
+SP_MODELS = 'class Dep(Base):\n    __tablename__ = "sp_content_dependencies"\n\nclass Other(Base):\n    __tablename__ = "users"\n'
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        'q = "SELECT * FROM corpus_files WHERE id = 1"',
+        'q = ("SELECT 1 "\n     "FROM "\n     "corpus_chunks c")',
+        'q = """\n  SELECT 1\n  JOIN\n   claims c ON c.id = 1\n"""',
+        "rows = s.execute(select(CorpusFile)).all()",
+    ],
+)
+def test_read_guard_flags_knowledge_table_reads(sql):
+    findings = _read_guard("app/api/new_surface.py", sql)
+    assert [f.severity for f in findings] == [BLOCKING]
+    assert "ReadScope" in findings[0].message
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["src/sharepoint_access/scope.py", "migrations/versions/0001_x.py", "tests/test_x.py"],
+)
+def test_read_guard_allows_paved_and_exempt_paths(path):
+    assert _read_guard(path, 'q = "SELECT 1 FROM claims"') == []
+
+
+def test_read_guard_allows_registered_function_only():
+    path = "src/repositories/sharepoint_collection_consolidation_pg.py"
+    source = (
+        "class SharePointCollectionConsolidationPgRepository:\n"
+        "    def preview(self):\n"
+        '        return "SELECT 1 FROM claims"\n'
+        "    def other(self):\n"
+        '        return "SELECT 1 FROM claims"\n'
+    )
+    findings = _read_guard(path, source)
+    assert [f.line for f in findings] == [5]
+
+
+def test_read_guard_flags_only_added_lines():
+    from scripts.verify_syncmap import check_sharepoint_read_guards
+
+    source = 'a = "SELECT 1 FROM claims"\nb = 2\n'
+    assert check_sharepoint_read_guards({"app/x.py": [(2, "b = 2")]}, {"app/x.py": source}, "", None) == []
+
+
+def test_read_guard_switch_name_outside_read_model():
+    assert _read_guard("app/api/x.py", 'v = get_value("sharepoint", "read_model")')
+    assert _read_guard("app/switches.py", 'Switch(name="sharepoint_read_model")') == []
+
+
+def test_read_guard_sp_tables_come_from_models_file():
+    source = 'q = "SELECT 1 FROM sp_content_dependencies"'
+    assert [f.severity for f in _read_guard("app/api/x.py", source, sp_models=SP_MODELS)] == [BLOCKING]
+    assert _read_guard("src/sharepoint_access/dependencies.py", source, sp_models=SP_MODELS) == []
+    assert _read_guard("app/api/x.py", source, sp_models=None) == []
+    assert _read_guard("app/api/x.py", 'q = "SELECT 1 FROM users"', sp_models=SP_MODELS) == []
+
+
+def test_read_guard_frozen_files_may_not_grow():
+    grew = "5\t1\tconnectors/sharepoint/crawler.py\n"
+    shrank = "1\t5\tconnectors/sharepoint/crawler.py\n"
+    other = "50\t1\tapp/api/other.py\n"
+    assert [f.severity for f in _read_guard("x.py", "", numstat=grew)] == [BLOCKING]
+    assert _read_guard("x.py", "", numstat=shrank + other) == []
+
+
+def _labels_with(exempt: str | None, *, prefix: str = '"feedback-"', pattern: bool = True) -> str:
+    lines = ["prefixes:", f"  - prefix: {prefix}"]
+    if pattern:
+        lines.append('    name_pattern: "^feedback-[a-z]{3}[0-9]{2}$"')
+    if exempt is not None:
+        lines.append(f"    predates_pattern: {exempt}")
+    lines += ['  - prefix: "sr:"', "labels:"]
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize(
+    ("base", "head", "blocked"),
+    [
+        (
+            _labels_with('{"feedback-jun26": "aa"}'),
+            _labels_with('{"feedback-jun26": "aa", "feedback-oct26": "bb"}'),
+            True,
+        ),
+        (_labels_with('{"feedback-jun26": "aa"}'), _labels_with('{"feedback-jun26": "cc"}'), True),
+        (_labels_with('{"feedback-jun26": "aa"}'), _labels_with('["feedback-jun26"]'), True),
+        (_labels_with(None), _labels_with('{"feedback-oct26": "bb"}'), True),
+        (
+            _labels_with('{"feedback-jun26": "aa"}'),
+            _labels_with('{"feedback-jun26": "aa", "feedback-oct26": "bb"}', prefix="'feedback-'"),
+            True,
+        ),
+        (
+            _labels_with('{"feedback-jun26": "aa", "feedback-jul24": "bb"}'),
+            _labels_with('{"feedback-jun26": "aa"}'),
+            False,
+        ),
+        (_labels_with(None, pattern=False), _labels_with('{"feedback-jun26": "aa"}'), False),
+    ],
+    ids=[
+        "new-exemption",
+        "changed-description",
+        "not-a-mapping",
+        "added-after-the-pattern",
+        "single-quoted-prefix",
+        "shrinks",
+        "introduced-with-the-pattern",
+    ],
+)
+def test_label_exemptions_only_shrink(base: str, head: str, blocked: bool):
+    findings = check_label_exemptions(base, head)
+    assert bool(findings) == blocked
+    assert all(f.severity == BLOCKING and f.rule == "label-pattern-exemptions-only-shrink" for f in findings)
+
+
+_ATTR_SCHEMA = 'ATTR_KEYS = frozenset({"outcome", "model"})\n'
+
+
+def test_product_event_attrs_rejects_a_key_outside_the_closed_list():
+    src = (
+        "from src.product_events.emit import record\n\n"
+        'record("chat.answer_ended", attrs={"outcome": "x", "prompt": "y"})\n'
+    )
+    findings = check_product_event_attrs(_added_for(src, "app/api/foo.py"), {"app/api/foo.py": src}, _ATTR_SCHEMA)
+    assert [(f.line, f.severity) for f in findings] == [(3, BLOCKING)]
+    assert "prompt" in findings[0].message
+
+
+def test_product_event_attrs_ignores_known_keys_dynamic_dicts_tests_and_untouched_lines():
+    src = textwrap.dedent(
+        """\
+        record("a", attrs={"outcome": "x", "model": None})
+        record("b", attrs=extra)
+        record("c", attrs={**extra})
+        emit.record("d", attrs={"prompt": 1})
+        """
+    )
+    path = "app/api/foo.py"
+    assert check_product_event_attrs({path: [(1, ""), (2, ""), (3, "")]}, {path: src}, _ATTR_SCHEMA) == []
+    assert check_product_event_attrs(_added_for(src, "tests/t.py"), {"tests/t.py": src}, _ATTR_SCHEMA) == []
+    assert len(check_product_event_attrs(_added_for(src, path), {path: src}, _ATTR_SCHEMA)) == 1
+    unreadable = check_product_event_attrs(_added_for(src, path), {path: src}, "ATTR_KEYS = build()\n")
+    assert unreadable and {f.severity for f in unreadable} == {BLOCKING}
+
+
+def test_cli_click_import_is_blocking_in_every_form():
+    src = textwrap.dedent(
+        """\
+        import click
+        import click.exceptions
+        from click import Choice
+        from click.exceptions import Exit
+        import os, click
+        """
+    )
+    findings = check_cli_click_imports(_added_for(src), {"cli/commands/foo.py": src})
+    assert [f.line for f in findings] == [1, 2, 3, 4, 5]
+    assert {f.severity for f in findings} == {BLOCKING}
+    assert "typer.Exit" in findings[0].message
+
+
+def test_cli_click_import_ignores_typer_click_other_paths_and_untouched_lines():
+    src = "from typer import _click\nfrom typer._click import Choice\nimport clicker\n# import click\n"
+    assert check_cli_click_imports(_added_for(src), {"cli/commands/foo.py": src}) == []
+    legacy = "import click\nimport typer\n"
+    path = "cli/commands/foo.py"
+    assert check_cli_click_imports({path: [(2, "import typer")]}, {path: legacy}) == []
+    outside = "scripts/cli_help_lint.py"
+    assert check_cli_click_imports(_added_for(legacy, outside), {outside: legacy}) == []

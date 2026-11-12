@@ -49,6 +49,7 @@ def _brokered_identity() -> dict:
         "brokered": True,
         "account_id": body.get("account_id"),
         "instance_id": (body.get("instance") or {}).get("id"),
+        "conversations": body.get("conversations"),
     }
 
 
@@ -62,14 +63,27 @@ def _identity_for_status() -> dict:
         auth = _brokered_identity() if os.environ.get("AGNES_SESSION_ID") else _auth_status_payload()
     except Exception:  # noqa: BLE001
         auth = {"signed_in": True}
+    from cli.profile import active_profile
+
     return {
         "api_url": get_server_url(),
+        "profile": active_profile(),
         "account_id": str(auth.get("account_id") or ""),
         "instance_id": str(auth.get("instance_id") or ""),
         "signed_in": bool(auth.get("signed_in")),
         "brokered": bool(auth.get("brokered")),
         "refusal": auth.get("refusal"),
+        "conversations": _conversation_slots(auth.get("conversations")),
     }
+
+
+def _conversation_slots(raw: object) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    running, limit = raw.get("running"), raw.get("limit")
+    if not isinstance(running, int) or not isinstance(limit, int):
+        return None
+    return {"running": running, "limit": limit}
 
 
 @status_app.callback(invoke_without_command=True)
@@ -98,16 +112,18 @@ def status(
     if db_path.exists():
         last_synced = datetime.fromtimestamp(db_path.stat().st_mtime, tz=UTC).isoformat()
 
-    # Sessions live in <projects_root>/<encoded-workspace_root>/ where Claude
-    # Code writes them. Count what `agnes push` would scan — anchored on the
-    # `workspace_root` config key (the same anchor push uses), so a status run
-    # from any cwd reports the real workspace. 0 when unset.
     from cli.config import get_workspace_root
-    from cli.lib.session_paths import list_session_files
+    from cli.lib.upload_plan import SessionPlan, describe_skipped, pending_sessions
     from cli.lib.workspace_resolve import workspace_anchor
 
     ws_root = get_workspace_root()
-    session_count = len(list_session_files(Path(ws_root))) if ws_root else 0
+    pending: SessionPlan | None = SessionPlan()
+    pending_error = None
+    if ws_root:
+        try:
+            pending = pending_sessions(Path(ws_root))
+        except (OSError, ValueError) as e:
+            pending, pending_error = None, f"count failed: {e}"
 
     # #1312 (remaining scope, item 2): every OTHER field above is anchored on
     # `workspace` (`resolve_data_workspace()`, cwd-first), but the upload
@@ -127,10 +143,14 @@ def status(
         "tables_downloaded_no_local_view": unregistered_count,
         "duckdb_exists": db_path.exists(),
         "last_synced": last_synced,
-        "sessions_pending_upload": session_count,
+        "sessions_pending_upload": len(pending.to_upload) if pending is not None else None,
+        "sessions_skipped": pending.skipped() if pending is not None else None,
         "session_anchor": str(anchor) if anchor is not None else None,
         "session_anchor_differs_from_workspace": anchor_differs,
     }
+
+    if pending_error:
+        info["sessions_pending_detail"] = pending_error
 
     identity = _identity_for_status()
     signed_in = identity.get("signed_in", True)
@@ -141,12 +161,16 @@ def status(
         return
 
     typer.echo(f"Workspace : {workspace}")
+    typer.echo(f"Profile   : {identity['profile']} ({identity['api_url']})")
     if not signed_in and identity.get("refusal"):
         typer.echo(f"Signed in : no   ({identity['refusal']})")
     elif not signed_in and identity.get("brokered"):
         typer.echo("Signed in : no   (this chat session's credential expired; start a new session)")
     elif not signed_in:
         typer.echo("Signed in : no   (run: agnes auth login)")
+    slots = identity.get("conversations")
+    if slots is not None:
+        typer.echo(f"Conversations: {slots['running']}/{slots['limit']} running (your limit on this instance)")
     typer.echo(f"Initialized: {'yes' if initialized else 'no'}")
     if unregistered_count:
         # Two numbers, deliberately not summed: `queryable` is what
@@ -160,10 +184,13 @@ def status(
         typer.echo(f"Tables    : {table_count}")
     typer.echo(f"DuckDB    : {'yes' if info['duckdb_exists'] else 'no'}")
     typer.echo(f"Last sync : {last_synced or 'never'}")
-    if anchor_differs:
-        typer.echo(f"Pending uploads: {session_count} sessions (anchor: {anchor} — differs from Workspace above)")
+    if pending is None:
+        pending_line = f"Pending uploads: unknown ({pending_error})"
     else:
-        typer.echo(f"Pending uploads: {session_count} sessions")
+        pending_line = f"Pending uploads: {len(pending.to_upload)} sessions{describe_skipped(pending.skipped())}"
+    if anchor_differs:
+        pending_line += f" (anchor: {anchor}, differs from Workspace above)"
+    typer.echo(pending_line)
 
     if not initialized:
         typer.echo("")
@@ -191,6 +218,6 @@ def status(
                 f"This workspace holds data ({table_count + unregistered_count} tables) but "
                 "`agnes init` never ran here — no Claude Code hooks, no workspace template."
             )
-            typer.echo("Run `agnes init --server-url <URL> --token <PAT>` to finish setting it up.")
+            typer.echo("Run `agnes init --server-url <URL> --token-file <path>` to finish setting it up.")
         else:
-            typer.echo("Run `agnes init --server-url <URL> --token <PAT>` to bootstrap.")
+            typer.echo("Run `agnes init --server-url <URL> --token-file <path>` to bootstrap.")

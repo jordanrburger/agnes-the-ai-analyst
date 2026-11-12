@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import manifest from '../spa-routes.json'
+import { routeRecords } from '../gates/lib/pageRegistry'
 import { createApiClient } from './api/client'
 import type { Bootstrap } from './bootstrap'
 import { createAppRouter } from './router'
 import { templateToRouterPath } from './routePattern'
+
+const manifest = { routes: routeRecords() }
 
 const BOOTSTRAP: Bootstrap = {
   user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
@@ -37,7 +39,7 @@ function unserved(routes: { path: string; spa: boolean }[], bundled: Iterable<st
   return [...bundled].filter((p) => !declared.has(p))
 }
 
-describe('web/spa-routes.json', () => {
+describe('web/pages route records', () => {
   it('every path starts with / and is unique', () => {
     const paths = manifest.routes.map((r) => r.path)
     for (const p of paths) expect(p.startsWith('/')).toBe(true)

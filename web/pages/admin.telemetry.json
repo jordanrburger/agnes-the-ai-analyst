@@ -1,0 +1,13 @@
+{
+  "path": "/admin/telemetry",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Telemetry",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
+}

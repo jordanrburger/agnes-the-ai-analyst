@@ -39,6 +39,12 @@ def public_base_url(*, request: Request | None = None) -> str:
     return "http://localhost:8000"
 
 
+def shareable_origin() -> str | None:
+    from app.instance_config import absolute_http_origin, get_public_url
+
+    return absolute_http_origin(get_public_url()) or None
+
+
 def mcp_issuer_url(*, request: Request | None = None) -> str:
     """OAuth issuer / MCP resource URL for the streamable connector."""
     return f"{public_base_url(request=request)}/api/mcp/http"

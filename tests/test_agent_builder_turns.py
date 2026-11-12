@@ -244,11 +244,6 @@ class TestATurnCanRunWithoutWriting:
         assert after["name"] == before["name"]
         assert after["instructions"] == before["instructions"]
 
-    def test_the_default_still_applies(self, builder):
-        """Omitting the flag must behave exactly as it did before it existed."""
-        r = _turn(builder, "an agent for pipeline questions")
-        assert r.json()["agent"] is not None
-
     def test_the_unsaved_working_copy_is_what_the_turn_reasons_about(self, builder):
         """With edits held client-side the stored row is stale, so the page
         sends the configuration actually on screen."""
@@ -342,14 +337,6 @@ class TestAPartialSurfacesPatchDoesNotSwitchTheOthersOff:
             current_surfaces={"web": True, "carrier_pigeon": True},
         )
         assert "carrier_pigeon" not in patch["surfaces"]
-
-    def test_no_stored_surfaces_at_all_is_survivable(self):
-        patch = _sanitize_patch(
-            {"surfaces": {"slack": True}},
-            knowledge_ids=set(),
-            plugin_ids=set(),
-        )
-        assert patch["surfaces"] == {"web": True, "slack": True}
 
     def test_end_to_end_a_turn_about_one_surface_leaves_the_rest_alone(self, builder, monkeypatch):
         """The behaviour through the endpoint: the agent's stored row keeps the

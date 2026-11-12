@@ -22,13 +22,14 @@ Every id below is the literal acceptance test named in the spec
 from __future__ import annotations
 
 import io
+import json
 import secrets
 from pathlib import Path
 
 import pytest
+from connectors.sharepoint.facts_extraction import parse_streams
+from src.sharepoint_access.scope import read_scope_for_user as _scope
 import sqlalchemy as sa
-
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORPUS_A = "col_a"
@@ -40,16 +41,9 @@ CORPUS_A = "col_a"
 
 
 @pytest.fixture
-def pg_env(tmp_path, monkeypatch, pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def pg_env(tmp_path, monkeypatch, pg_engine_at_head):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -57,7 +51,7 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
 
     from tests.db_pg._parity_sweep_util import _seed_pg_system_groups
 
-    _seed_pg_system_groups(pg_engine)
+    _seed_pg_system_groups(pg_engine_at_head)
 
     # `_admin()` below is a REAL Admin-group member, not a bare dict shape —
     # `accessible_collection_ids` resolves admin status via an actual DB
@@ -67,10 +61,10 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
     from src.repositories import user_group_members_repo, users_repo
 
     users_repo().create(id="admin1", email="admin@test.com", name="Admin")
-    with pg_engine.connect() as conn:
+    with pg_engine_at_head.connect() as conn:
         admin_gid = conn.execute(sa.text("SELECT id FROM user_groups WHERE name = 'Admin'")).scalar()
     user_group_members_repo().add_member("admin1", admin_gid, source="system_seed")
-    return pg_engine
+    return pg_engine_at_head
 
 
 @pytest.fixture
@@ -591,64 +585,49 @@ def test_unicode_normalization_is_consistent_between_identity_and_chunk_paths(pg
 # ---------------------------------------------------------------------------
 
 
-def test_verbatim_gate_rejects_a_bare_file_extension_quote(pg_env, repo):
-    doc_id = _seed_ready_doc(pg_env, text="See the attached report.pdf for details.")
-    report = repo.ingest_batch(nodes=[_node("engagement:ext", doc_id, ".pdf")])
+@pytest.mark.parametrize(
+    ("text", "node_id", "quote"),
+    [
+        pytest.param("See the attached report.pdf for details.", "engagement:ext", ".pdf", id="bare_extension"),
+        pytest.param("Filed under Project/Reports for review.", "engagement:sep", "/", id="lone_separator"),
+        pytest.param("Grade A performance across the board.", "engagement:single", "A", id="single_char"),
+        pytest.param("Multiple   spaces   appear   here.", "engagement:blank", "   ", id="whitespace_only"),
+    ],
+)
+def test_meaningfulness_floor_rejects(pg_env, repo, text, node_id, quote):
+    doc_id = _seed_ready_doc(pg_env, text=text)
+    report = repo.ingest_batch(nodes=[_node(node_id, doc_id, quote)])
     assert report["claims_written"] == 0
     assert len(report["claims_rejected"]) == 1
-    # Distinct from `verbatim_gate_failed` on purpose (design decision): the
-    # quote WAS found verbatim in the text, so calling this "not found" would
-    # mislead an operator. It failed a different check.
     assert report["claims_rejected"][0]["reason"] == "quote_not_meaningful"
 
 
-def test_verbatim_gate_rejects_a_lone_separator_quote(pg_env, repo):
-    doc_id = _seed_ready_doc(pg_env, text="Filed under Project/Reports for review.")
-    report = repo.ingest_batch(nodes=[_node("engagement:sep", doc_id, "/")])
-    assert report["claims_written"] == 0
-    assert report["claims_rejected"][0]["reason"] == "quote_not_meaningful"
-
-
-def test_verbatim_gate_accepts_a_short_legitimate_acronym_quote(pg_env, repo):
-    """The important case: the rule must DISCRIMINATE, not merely be
-    strict. "ARR" is a real 3-character metric name (the same shape a bare
-    file-extension fragment like "pdf" has once its leading "." is
-    stripped) and must still be accepted when it genuinely names something
-    in the text."""
-    doc_id = _seed_ready_doc(pg_env, text="ARR grew 20% year over year.")
-    report = repo.ingest_batch(nodes=[_node("engagement:arr", doc_id, "ARR")])
+@pytest.mark.parametrize(
+    ("text", "node_id", "quote"),
+    [
+        pytest.param("ARR grew 20% year over year.", "engagement:arr", "ARR", id="acronym"),
+        pytest.param("The deal closed as OK per the review.", "engagement:two", "OK", id="two_chars"),
+    ],
+)
+def test_meaningfulness_floor_accepts(pg_env, repo, text, node_id, quote):
+    doc_id = _seed_ready_doc(pg_env, text=text)
+    report = repo.ingest_batch(nodes=[_node(node_id, doc_id, quote)])
     assert report["claims_written"] == 1
     assert report["claims_rejected"] == []
 
 
-def test_meaningfulness_floor_rejects_a_single_character_quote(pg_env, repo):
-    """Boundary, low side: a lone word character is technically bounded by
-    word characters on both ends (trivially — start and end are the same
-    character) but is still too weak to be evidence of anything specific;
-    any single letter appears constantly in real text."""
-    doc_id = _seed_ready_doc(pg_env, text="Grade A performance across the board.")
-    report = repo.ingest_batch(nodes=[_node("engagement:single", doc_id, "A")])
-    assert report["claims_written"] == 0
-    assert report["claims_rejected"][0]["reason"] == "quote_not_meaningful"
+def test_parsed_table_row_and_heading_quotes_become_claims_at_ingest(pg_env, repo):
+    doc_id = _seed_ready_doc(pg_env, text="# Pricing\n\n| Client | Seats |\n| Acme | 1,200 |")
+    raw = [("client:acme", "| Acme | 1,200 |"), ("topic:pricing", "# Pricing")]
+    reply = "NODES\n" + "\n".join(json.dumps(_node(node_id, doc_id, quote)) for node_id, quote in raw)
+    nodes, _edges, _errors = parse_streams(reply)
 
+    report = repo.ingest_batch(nodes=nodes)
 
-def test_meaningfulness_floor_accepts_a_two_character_quote(pg_env, repo):
-    """Boundary, high side: two characters is the floor — a real two-letter
-    token (a status code, a country code, a ticker) must still pass."""
-    doc_id = _seed_ready_doc(pg_env, text="The deal closed as OK per the review.")
-    report = repo.ingest_batch(nodes=[_node("engagement:two", doc_id, "OK")])
-    assert report["claims_written"] == 1
+    assert report["claims_written"] == 2
     assert report["claims_rejected"] == []
-
-
-def test_meaningfulness_floor_rejects_a_whitespace_only_quote(pg_env, repo):
-    """A run of spaces is truthy (not caught by the pre-existing
-    ``empty_quote`` check, which only tests falsiness) and is trivially a
-    substring of any multi-word text — closed by the same floor."""
-    doc_id = _seed_ready_doc(pg_env, text="Multiple   spaces   appear   here.")
-    report = repo.ingest_batch(nodes=[_node("engagement:blank", doc_id, "   ")])
-    assert report["claims_written"] == 0
-    assert report["claims_rejected"][0]["reason"] == "quote_not_meaningful"
+    untrimmed = repo.ingest_batch(nodes=[_node("client:acme", doc_id, "| Acme | 1,200 |")])
+    assert [r["reason"] for r in untrimmed["claims_rejected"]] == ["quote_not_meaningful"]
 
 
 def test_meaningfulness_gate_also_closes_the_identity_path(pg_env, repo):
@@ -693,7 +672,7 @@ def test_c2_full_documents_replace_drops_a_subject_the_reextraction_no_longer_me
             _node("engagement:beta", doc_id, "Beta Corp is a vendor."),
         ]
     )
-    r1 = repo.search(_admin(), type="engagement")
+    r1 = repo.search(_scope(_admin()), type="engagement")
     assert len(r1["subjects"]) == 2
 
     # Re-extraction drops "beta" entirely; full_documents replace must
@@ -711,7 +690,7 @@ def test_c2_full_documents_replace_drops_a_subject_the_reextraction_no_longer_me
     )
     assert report["subjects_deleted"] >= 1
     assert report["sweep_skipped"] is False
-    remaining = repo.search(_admin(), type="engagement")
+    remaining = repo.search(_scope(_admin()), type="engagement")
     ids = {s["id"] for s in remaining["subjects"]}
     assert len(ids) == 1
 
@@ -726,7 +705,7 @@ def test_union_mode_default_keeps_a_subject_not_mentioned_in_the_new_batch(pg_en
     )
     # Union-mode replay omitting "beta" must NOT delete it.
     repo.ingest_batch(nodes=[_node("engagement:acme", doc_id, "Acme Corp is the client.")])
-    remaining = repo.search(_admin(), type="engagement")
+    remaining = repo.search(_scope(_admin()), type="engagement")
     assert len(remaining["subjects"]) == 2
 
 
@@ -750,7 +729,7 @@ def test_replaying_the_same_batch_is_a_no_op(pg_env, repo):
     assert r2["claims_written"] == 0  # ON CONFLICT DO NOTHING — no new claim
     assert r2["subjects_created"] == 0  # alias already resolved
 
-    result = repo.search(_admin(), type="engagement")
+    result = repo.search(_scope(_admin()), type="engagement")
     assert len(result["subjects"]) == 1
     assert result["subjects"][0]["claim_count"] == 1  # not duplicated
 
@@ -989,7 +968,7 @@ def test_eq4_same_date_conflict_keeps_both_and_creates_a_review_item(pg_env, rep
     assert report["claims_written"] == 2
     assert any(ri["type"] == "attribute_conflict" and ri["key"] == "sponsor" for ri in report["review_items"])
 
-    subject = repo.search(_admin(), type="engagement")["subjects"][0]
+    subject = repo.search(_scope(_admin()), type="engagement")["subjects"][0]
     assert subject["attrs"]["sponsor"]["conflicted"] is True
 
 
@@ -1109,7 +1088,7 @@ def test_a_later_dated_claim_retires_a_node_attribute_conflict(pg_env, repo):
     )
     assert second["claims_written"] == 1
     assert not any(ri["type"] == "attribute_conflict" for ri in second["review_items"])
-    subject = repo.search(_admin(), type="engagement")["subjects"][0]
+    subject = repo.search(_scope(_admin()), type="engagement")["subjects"][0]
     assert subject["attrs"]["sponsor"] == {"value": "Carol Cole", "document_date": "2026-06-01"}
 
 
@@ -1163,7 +1142,7 @@ def test_eq5_different_date_succession_later_wins_no_review_item(pg_env, repo):
     assert report["claims_written"] == 2
     assert not any(ri["type"] == "attribute_conflict" for ri in report["review_items"])
 
-    subject = repo.search(_admin(), type="engagement")["subjects"][0]
+    subject = repo.search(_scope(_admin()), type="engagement")["subjects"][0]
     assert subject["attrs"]["status"] == {"value": "active", "document_date": "2026-06-01"}
 
 
@@ -1177,7 +1156,7 @@ def test_eq6_wrong_correction_survives_reingest_of_the_same_claims(pg_env, repo)
     node = _node("engagement:acme-rollout", doc_id, "engagement is underway")
     repo.ingest_batch(nodes=[node])
 
-    fact_id = repo.search(_admin(), type="engagement")["subjects"][0]["id"]
+    fact_id = repo.search(_scope(_admin()), type="engagement")["subjects"][0]["id"]
     repo.upsert_correction(
         subject_kind="fact",
         subject_id=fact_id,
@@ -1186,11 +1165,11 @@ def test_eq6_wrong_correction_survives_reingest_of_the_same_claims(pg_env, repo)
         reason="hallucinated",
         decided_by="admin1",
     )
-    assert repo.search(_admin(), type="engagement")["subjects"] == []
+    assert repo.search(_scope(_admin()), type="engagement")["subjects"] == []
 
     # Re-ingesting the SAME claims must not resurrect visibility.
     repo.ingest_batch(nodes=[node])
-    assert repo.search(_admin(), type="engagement")["subjects"] == []
+    assert repo.search(_scope(_admin()), type="engagement")["subjects"] == []
 
 
 def test_wrong_correction_reattaches_after_the_subject_is_deleted_and_recreated(pg_env, repo):
@@ -1200,7 +1179,7 @@ def test_wrong_correction_reattaches_after_the_subject_is_deleted_and_recreated(
     doc_id = _seed_ready_doc(pg_env)
     node = _node("engagement:acme-rollout", doc_id, "engagement is underway")
     report1 = repo.ingest_batch(nodes=[node])
-    old_fact_id = repo.search(_admin(), type="engagement")["subjects"][0]["id"]
+    old_fact_id = repo.search(_scope(_admin()), type="engagement")["subjects"][0]["id"]
     repo.upsert_correction(
         subject_kind="fact",
         subject_id=old_fact_id,
@@ -1220,7 +1199,7 @@ def test_wrong_correction_reattaches_after_the_subject_is_deleted_and_recreated(
     # Re-create the SAME alias under a fresh surrogate id.
     report2 = repo.ingest_batch(nodes=[node])
     assert report2["subjects_created"] == 1
-    new_fact_id = repo.search(_admin(), type="engagement")["subjects"]
+    new_fact_id = repo.search(_scope(_admin()), type="engagement")["subjects"]
     # Still invisible — the reattached `wrong` correction hides it again.
     assert new_fact_id == []
     assert any(c["verdict"] == "wrong" for c in report2["corrections_active"])
@@ -1246,21 +1225,21 @@ def test_merge_facts_unions_claims_and_aliases_then_split_reverses_it(pg_env, re
         file_sha256="sha1",
         quote="Fabrikam-Diligence continued.",
     )
-    canonical_id = repo.search(_admin(), type="engagement")["subjects"][0]["id"]
+    canonical_id = repo.search(_scope(_admin()), type="engagement")["subjects"][0]["id"]
     if canonical_id == duplicate_id:
         # search() ordering isn't guaranteed; find the OTHER one.
         canonical_id = next(
-            s["id"] for s in repo.search(_admin(), type="engagement")["subjects"] if s["id"] != duplicate_id
+            s["id"] for s in repo.search(_scope(_admin()), type="engagement")["subjects"] if s["id"] != duplicate_id
         )
 
     snapshot = repo.merge_nodes(canonical_id=canonical_id, merged_id=duplicate_id, merged_by="admin1")
-    merged = repo.search(_admin(), type="engagement")
+    merged = repo.search(_scope(_admin()), type="engagement")
     assert len(merged["subjects"]) == 1
     assert merged["subjects"][0]["claim_count"] == 2
     assert set(merged["subjects"][0]["aliases"]) == {"engagement:fabrikam-diligence", "engagement:fabrikam-dilligence"}
 
     new_id = repo.split_node(canonical_id=canonical_id, snapshot=snapshot, split_by="admin1")
-    after_split = repo.search(_admin(), type="engagement")
+    after_split = repo.search(_scope(_admin()), type="engagement")
     ids = {s["id"] for s in after_split["subjects"]}
     assert ids == {canonical_id, new_id}
     for s in after_split["subjects"]:
@@ -1298,7 +1277,7 @@ def test_merge_facts_survives_shared_evidence_and_split_restores_it(pg_env, repo
 
     snapshot = repo.merge_nodes(canonical_id=canonical_id, merged_id=duplicate_id, merged_by="admin1")
 
-    subjects = repo.search(_admin(), type="engagement")["subjects"]
+    subjects = repo.search(_scope(_admin()), type="engagement")["subjects"]
     assert len(subjects) == 1, "the merge must complete, not abort on the shared quote"
     assert subjects[0]["id"] == canonical_id
     # The shared quote is carried by the canonical's own claim, not duplicated.
@@ -1307,14 +1286,14 @@ def test_merge_facts_survives_shared_evidence_and_split_restores_it(pg_env, repo
     assert snapshot["duplicate_claims"][0]["quote"] == quote
 
     new_id = repo.split_node(canonical_id=canonical_id, snapshot=snapshot, split_by="admin1")
-    after = {s["id"]: s for s in repo.search(_admin(), type="engagement")["subjects"]}
+    after = {s["id"]: s for s in repo.search(_scope(_admin()), type="engagement")["subjects"]}
     assert set(after) == {canonical_id, new_id}
     # Both sides are back to what they held before the merge: the canonical
     # keeps its shared-quote claim, and the split fact gets its own copy back
     # (fresh id) plus the claim that merely repointed.
     assert after[canonical_id]["claim_count"] == 1
     assert after[new_id]["claim_count"] == 2
-    quotes_back = {c["quote"] for c in repo.claims(_admin(), new_id)["claims"]}
+    quotes_back = {c["quote"] for c in repo.claims(_scope(_admin()), new_id)["claims"]}
     assert quote in quotes_back, "the duplicate claim must be restored, not lost by the merge"
 
 
@@ -1326,7 +1305,7 @@ def test_merge_facts_survives_shared_evidence_and_split_restores_it(pg_env, repo
 def test_c5_orphan_sweep_counts_and_spares_a_subject_with_a_surviving_claim(pg_env, repo):
     doc_id = _seed_ready_doc(pg_env)
     repo.ingest_batch(nodes=[_node("engagement:acme-rollout", doc_id, "engagement is underway")])
-    fact_id = repo.search(_admin(), type="engagement")["subjects"][0]["id"]
+    fact_id = repo.search(_scope(_admin()), type="engagement")["subjects"][0]["id"]
 
     _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a2")
     _seed_chunk(file_id="cf_a2", text="Acme rollout continues into Q3.")
@@ -1340,7 +1319,7 @@ def test_c5_orphan_sweep_counts_and_spares_a_subject_with_a_surviving_claim(pg_e
 
     result = repo.sweep_orphans(grace_seconds=0)
     assert result == {"deleted": 0, "skipped": False}  # the fact still has its cf_a2 claim
-    assert len(repo.claims(_admin(), fact_id)["claims"]) == 1
+    assert len(repo.claims(_scope(_admin()), fact_id)["claims"]) == 1
 
 
 def test_c5_orphan_sweep_deletes_a_subject_with_zero_remaining_claims(pg_env, repo):
@@ -1352,7 +1331,7 @@ def test_c5_orphan_sweep_deletes_a_subject_with_zero_remaining_claims(pg_env, re
 
     result = repo.sweep_orphans(grace_seconds=0)
     assert result == {"deleted": 1, "skipped": False}
-    assert repo.search(_admin(), type="engagement")["subjects"] == []
+    assert repo.search(_scope(_admin()), type="engagement")["subjects"] == []
 
 
 # ---------------------------------------------------------------------------
@@ -1383,7 +1362,7 @@ def test_c5_orphan_sweep_spares_a_fact_with_only_a_claimed_incident_edge(pg_env,
 
     result = repo.sweep_orphans(grace_seconds=0)
     assert result == {"deleted": 0, "skipped": False}
-    assert repo.claims(_admin(), dst) == {"claims": [], "revealed": False, "limit_applied": False}
+    assert repo.claims(_scope(_admin()), dst) == {"claims": [], "revealed": False, "limit_applied": False}
 
 
 def test_c5_orphan_sweep_deletes_a_fact_when_its_incident_edges_are_also_claimless(pg_env, repo):
@@ -1405,7 +1384,7 @@ def test_c5_orphan_sweep_deletes_a_fact_when_its_incident_edges_are_also_claimle
     from src.repositories.graph_pg import SubjectNotFound
 
     with pytest.raises(SubjectNotFound):
-        repo.claims(_admin(), dst)
+        repo.claims(_scope(_admin()), dst)
 
 
 # ---------------------------------------------------------------------------
@@ -1636,8 +1615,8 @@ def test_ingest_endpoint_only_edge_destinations_survive_sweep_and_are_reachable(
     # — this is the exact regression the Run P proving run surfaced.
     assert report["subjects_deleted"] == 0
 
-    core_id = repo.search(_admin(), type="engagement")["subjects"][0]["id"]
-    result = repo.neighbors(_admin(), core_id, depth=1)
+    core_id = repo.search(_scope(_admin()), type="engagement")["subjects"][0]["id"]
+    result = repo.neighbors(_scope(_admin()), core_id, depth=1)
     assert len(result["edges"]) == 3
     assert len(result["nodes"]) == 4  # core + 3 endpoint-only dsts
     for edge in result["edges"]:
@@ -1680,8 +1659,8 @@ def test_two_edges_to_the_same_resolved_not_emitted_endpoint_does_not_keyerror(p
     assert report["claims_rejected"] == []
     assert report["claims_written"] == 2
 
-    engagement_id = repo.search(_admin(), type="engagement")["subjects"][0]["id"]
-    result = repo.neighbors(_admin(), engagement_id, depth=1)
+    engagement_id = repo.search(_scope(_admin()), type="engagement")["subjects"][0]["id"]
+    result = repo.neighbors(_scope(_admin()), engagement_id, depth=1)
     assert len(result["edges"]) == 2
     for edge in result["edges"]:
         assert edge["dst"] == engagement_id
@@ -1715,48 +1694,33 @@ def test_possible_duplicate_of_edge_needs_no_evidence_and_is_a_review_item(pg_en
 # ---------------------------------------------------------------------------
 
 
-def test_duplicate_candidate_reason_matches_name_token_prefix():
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        pytest.param("norwood-farms", "norwood-farms-group", id="name_token_prefix"),
+        pytest.param("norwood-farms-group", "norwood-farms", id="name_token_prefix_symmetric"),
+        pytest.param("norwood", "norwod", id="near_identical_spelling"),
+    ],
+)
+def test_duplicate_candidate_reason_matches(a, b):
     from src.repositories.graph_pg import _duplicate_candidate_reason
 
-    assert _duplicate_candidate_reason("norwood-farms", "norwood-farms-group") is not None
-    assert _duplicate_candidate_reason("norwood-farms-group", "norwood-farms") is not None  # symmetric
+    assert _duplicate_candidate_reason(a, b) is not None
 
 
-def test_duplicate_candidate_reason_matches_near_identical_spelling():
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        pytest.param("globex-corp", "initech", id="unrelated_names"),
+        pytest.param("norwood-farms", "norwood-farms", id="identical_slugs"),
+        pytest.param("co", "co-op-farms", id="below_the_short_token_floor"),
+        pytest.param("riverton-north-labs", "riverton-south-metrics", id="qualifiers_diverge_after_a_shared_word"),
+    ],
+)
+def test_duplicate_candidate_reason_none(a, b):
     from src.repositories.graph_pg import _duplicate_candidate_reason
 
-    assert _duplicate_candidate_reason("norwood", "norwod") is not None  # one dropped letter
-
-
-def test_duplicate_candidate_reason_none_for_unrelated_names():
-    from src.repositories.graph_pg import _duplicate_candidate_reason
-
-    assert _duplicate_candidate_reason("globex-corp", "initech") is None
-
-
-def test_duplicate_candidate_reason_none_for_identical_slugs():
-    from src.repositories.graph_pg import _duplicate_candidate_reason
-
-    assert _duplicate_candidate_reason("norwood-farms", "norwood-farms") is None
-
-
-def test_duplicate_candidate_reason_none_below_the_short_token_floor():
-    """A stub prefix like ``co`` trivially prefixes many unrelated names —
-    the length floor exists so the prefix rule stays a real signal, not a
-    coincidence generator."""
-    from src.repositories.graph_pg import _duplicate_candidate_reason
-
-    assert _duplicate_candidate_reason("co", "co-op-farms") is None
-
-
-def test_duplicate_candidate_reason_none_when_qualifiers_diverge_after_a_shared_word():
-    """Two equally-qualified names sharing only a leading word are NOT a
-    prefix relationship (only a STRICT prefix counts) — distinguishes a
-    genuine short-form/long-form pair from two different, unrelated
-    entities whose fuller names happen to start the same way."""
-    from src.repositories.graph_pg import _duplicate_candidate_reason
-
-    assert _duplicate_candidate_reason("riverton-north-labs", "riverton-south-metrics") is None
+    assert _duplicate_candidate_reason(a, b) is None
 
 
 def test_duplicate_candidate_proposed_across_two_separate_ingest_calls(pg_env, repo):
@@ -1868,7 +1832,7 @@ def test_single_valued_conflict_second_dst_in_same_batch_flags(pg_env, repo):
     assert len(conflicts) == 1
     item = conflicts[0]
     assert item["type"] == "owned_by"
-    src_fact_id = repo.search(_admin(), type="engagement")["subjects"][0]["id"]
+    src_fact_id = repo.search(_scope(_admin()), type="engagement")["subjects"][0]["id"]
     assert item["src"] == src_fact_id
     assert len(item["dsts"]) == 2
 
@@ -1981,7 +1945,7 @@ def test_single_valued_edges_config_override_narrows_the_default_set(pg_env, rep
 # ---------------------------------------------------------------------------
 
 
-def _make_group_with_grant(pg_engine, *, group_name: str, collection_id: str, member_user_id: str) -> None:
+def _make_group_with_grant(pg_engine_at_head, *, group_name: str, collection_id: str, member_user_id: str) -> None:
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
 
     grp = user_groups_repo().create(name=group_name, description="test", created_by="test-fixture")
@@ -2016,10 +1980,10 @@ def test_dup_doc_id_two_collections_claim_scoped_to_declaring_corpus_visibility(
 
     users_repo().create(id="bob", email="bob@test.com", name="Bob")
     _make_group_with_grant(pg_env, group_name="group-b", collection_id=corpus_b, member_user_id="bob")
-    bob_view = repo.search({"id": "bob", "email": "bob@test.com"}, type="engagement")
+    bob_view = repo.search(_scope({"id": "bob", "email": "bob@test.com"}), type="engagement")
     assert bob_view["subjects"] == []  # col_b grant must not surface the col_a claim
 
-    admin_view = repo.search(_admin(), type="engagement")
+    admin_view = repo.search(_scope(_admin()), type="engagement")
     ids = {s["id"] for s in admin_view["subjects"]}
     assert len(ids) == 1  # admin sees it via col_a
 
@@ -2052,7 +2016,7 @@ def test_dup_doc_id_two_copies_one_corpus_one_batch_is_deterministic_across_repl
     r2 = repo.ingest_batch(**batch)
     assert r2["claims_written"] == 0  # same winner picked again -> ON CONFLICT no-op
 
-    result = repo.search(_admin(), type="engagement")
+    result = repo.search(_scope(_admin()), type="engagement")
     assert len(result["subjects"]) == 1
     assert result["subjects"][0]["claim_count"] == 1  # not doubled across the two copies
 
@@ -2137,7 +2101,7 @@ def test_dup_doc_id_replace_mode_purges_claims_on_every_anchored_copy(pg_env, re
     )
     assert report["claims_written"] == 1
 
-    claims = repo.claims(_admin(), fact_id)
+    claims = repo.claims(_scope(_admin()), fact_id)
     assert len(claims["claims"]) == 1  # the stale one on cf_x2 was purged, not just the resolved copy
 
 
@@ -2227,11 +2191,11 @@ def test_dup_doc_id_document_date_survives_the_indexed_preference_override(pg_en
     assert r2["claims_written"] == 1
     assert r2["deferred"] == []  # resolved to the indexed cf_1_old, not the pending cf_2_new
 
-    result = repo.search(_admin(), type="engagement")
+    result = repo.search(_scope(_admin()), type="engagement")
     subject = next(s for s in result["subjects"] if "engagement:dupdocdate" in s["aliases"])
     assert subject["attrs"]["status"]["value"] == "renewed"  # succession picked the LATER date
 
-    claims = repo.claims(_admin(), subject["id"])
+    claims = repo.claims(_scope(_admin()), subject["id"])
     dates = sorted(c["document_date"] for c in claims["claims"])
     assert dates == ["2026-01-01", "2026-03-01"]  # neither claim's date silently dropped to null
 
@@ -2265,7 +2229,7 @@ def test_dup_doc_id_undeclared_doc_id_resolving_only_outside_batch_corpora_is_re
 
     users_repo().create(id="dana", email="dana@test.com", name="Dana")
     _make_group_with_grant(pg_env, group_name="group-a-broad", collection_id=CORPUS_A, member_user_id="dana")
-    dana_view = repo.search({"id": "dana", "email": "dana@test.com"}, type="engagement")
+    dana_view = repo.search(_scope({"id": "dana", "email": "dana@test.com"}), type="engagement")
     assert dana_view["subjects"] == []  # nothing was ever written under col_a either
 
 
@@ -2307,7 +2271,7 @@ def test_dup_doc_id_documents_present_but_unresolved_entry_does_not_escape_to_gl
 
     users_repo().create(id="carl", email="carl@test.com", name="Carl")
     _make_group_with_grant(pg_env, group_name="group-b-confidential", collection_id=corpus_b, member_user_id="carl")
-    carl_view = repo.search({"id": "carl", "email": "carl@test.com"}, type="engagement")
+    carl_view = repo.search(_scope({"id": "carl", "email": "carl@test.com"}), type="engagement")
     assert carl_view["subjects"] == []  # nothing was ever written under col_b
 
 
@@ -2467,8 +2431,8 @@ def test_claims_read_shape_carries_source_url_when_present(pg_env, repo):
     )
     assert report["claims_written"] == 1
 
-    subject = repo.search(_admin(), type="engagement")["subjects"][0]
-    claims = repo.claims(_admin(), subject["id"])["claims"]
+    subject = repo.search(_scope(_admin()), type="engagement")["subjects"][0]
+    claims = repo.claims(_scope(_admin()), subject["id"])["claims"]
     assert claims[0]["document"]["source_url"] == url
 
 
@@ -2481,28 +2445,28 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _pg_client(tmp_path, monkeypatch, pg_engine):
+def _pg_client(tmp_path, monkeypatch, pg_engine_at_head):
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
     return client, admin_token
 
 
-def test_http_batch_caps_document_count_is_413(tmp_path, monkeypatch, pg_engine):
+def test_http_batch_caps_document_count_is_413(tmp_path, monkeypatch, pg_engine_at_head):
     from src.repositories.graph_pg import MAX_INGEST_DOCUMENTS
 
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     docs = [{"doc_id": f"d{i}", "corpus_id": "col_x", "path": f"/f{i}.md"} for i in range(MAX_INGEST_DOCUMENTS + 1)]
     r = client.post("/api/graph/ingest", json={"documents": docs}, headers=_auth(admin_token))
     assert r.status_code == 413, r.text
     assert r.json()["detail"]["reason"] == "too_many_documents"
 
 
-def test_http_single_document_exceeding_claim_cap_is_422_never_split(tmp_path, monkeypatch, pg_engine):
+def test_http_single_document_exceeding_claim_cap_is_422_never_split(tmp_path, monkeypatch, pg_engine_at_head):
     from src.repositories.graph_pg import MAX_INGEST_CLAIMS
 
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     evidence = [{"doc_id": "hugedoc", "quote": f"q{i}"} for i in range(MAX_INGEST_CLAIMS + 1)]
     body = {"nodes": [{"id": "engagement:x", "type": "engagement", "attrs": {}, "evidence": evidence}]}
     r = client.post("/api/graph/ingest", json=body, headers=_auth(admin_token))
@@ -2510,8 +2474,8 @@ def test_http_single_document_exceeding_claim_cap_is_422_never_split(tmp_path, m
     assert r.json()["detail"]["reason"] == "document_exceeds_claim_cap"
 
 
-def test_http_unresolved_doc_id_without_documents_is_400_itemized(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_unresolved_doc_id_without_documents_is_400_itemized(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     body = {
         "nodes": [
             {"id": "engagement:x", "type": "engagement", "attrs": {}, "evidence": [{"doc_id": "phantom", "quote": "q"}]}
@@ -2522,8 +2486,8 @@ def test_http_unresolved_doc_id_without_documents_is_400_itemized(tmp_path, monk
     assert r.json()["detail"]["doc_ids"] == ["phantom"]
 
 
-def test_http_corrections_put_then_export_then_delete(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_corrections_put_then_export_then_delete(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     put = client.put(
@@ -2554,8 +2518,8 @@ def test_http_corrections_put_then_export_then_delete(tmp_path, monkeypatch, pg_
 # ---------------------------------------------------------------------------
 
 
-def test_http_happy_path_upload_then_ingest_then_search_finds_the_subject(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_happy_path_upload_then_ingest_then_search_finds_the_subject(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "Facts E2E"}, headers=headers)
@@ -2630,12 +2594,12 @@ def test_http_happy_path_upload_then_ingest_then_search_finds_the_subject(tmp_pa
     assert run["anonymization"] == {}
 
 
-def test_http_anonymization_block_persists_into_the_run_report(tmp_path, monkeypatch, pg_engine):
+def test_http_anonymization_block_persists_into_the_run_report(tmp_path, monkeypatch, pg_engine_at_head):
     """Spec §9.2: an OPTIONAL producer declaration rides into the persisted
     run report (never the direct ingest response) so
     `GET /api/graph/ingest-runs` and the source card can distinguish
     "requested" from "declared"."""
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "Anon E2E"}, headers=headers)
@@ -2689,8 +2653,8 @@ def test_http_anonymization_block_persists_into_the_run_report(tmp_path, monkeyp
 # ---------------------------------------------------------------------------
 
 
-def test_http_llm_usage_persists_into_the_run_report(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_llm_usage_persists_into_the_run_report(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "LLM Usage E2E"}, headers=headers)
@@ -2752,10 +2716,10 @@ def test_http_llm_usage_persists_into_the_run_report(tmp_path, monkeypatch, pg_e
     assert totals["estimated_cost_usd"] is not None
 
 
-def test_http_llm_usage_omitted_defaults_to_null_in_the_run_report(tmp_path, monkeypatch, pg_engine):
+def test_http_llm_usage_omitted_defaults_to_null_in_the_run_report(tmp_path, monkeypatch, pg_engine_at_head):
     """No `llm_usage` block sent — the run report's field stays `None`
     (never a fabricated `{}`), and the rollup does not count this run."""
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "LLM Usage Omitted E2E"}, headers=headers)
@@ -2794,8 +2758,8 @@ def test_http_llm_usage_omitted_defaults_to_null_in_the_run_report(tmp_path, mon
     assert body["llm_usage_totals"]["estimated_cost_usd"] is None
 
 
-def test_http_llm_usage_totals_sum_across_two_ingest_runs(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_llm_usage_totals_sum_across_two_ingest_runs(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "LLM Usage Sum E2E"}, headers=headers)
@@ -2895,8 +2859,8 @@ def _pipeline_upload(client, corpus_id: str, headers: dict, **kwargs):
         return client.post(f"/api/collections/{corpus_id}/files", headers=headers, **kwargs)
 
 
-def test_http_anonymize_marked_corpus_without_declaration_writes_nothing(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_anonymize_marked_corpus_without_declaration_writes_nothing(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "Anon Gate E2E"}, headers=headers)
@@ -2942,8 +2906,8 @@ def test_http_anonymize_marked_corpus_without_declaration_writes_nothing(tmp_pat
     assert runs_resp.json()["runs"] == []
 
 
-def test_http_anonymize_marked_corpus_with_declaration_is_accepted(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_anonymize_marked_corpus_with_declaration_is_accepted(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "Anon Gate Declared E2E"}, headers=headers)
@@ -2978,8 +2942,8 @@ def test_http_anonymize_marked_corpus_with_declaration_is_accepted(tmp_path, mon
     assert r.json()["claims_written"] == 1
 
 
-def test_http_verbatim_gate_rejects_a_fabricated_quote(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_verbatim_gate_rejects_a_fabricated_quote(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "Facts Gate"}, headers=headers)
@@ -3011,11 +2975,11 @@ def test_http_verbatim_gate_rejects_a_fabricated_quote(tmp_path, monkeypatch, pg
     assert report["claims_rejected"][0]["reason"] == "verbatim_gate_failed"
 
 
-def test_http_deleting_a_file_via_collections_api_sweeps_orphaned_subjects(tmp_path, monkeypatch, pg_engine):
+def test_http_deleting_a_file_via_collections_api_sweeps_orphaned_subjects(tmp_path, monkeypatch, pg_engine_at_head):
     """The collections-delete sweep hook (app/api/collections.py::delete_file
     -> _sweep_facts_orphans_after_delete): deleting the file cascades its
     claim, and the subject it solely evidenced is swept."""
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "Sweep Hook"}, headers=headers)
@@ -3209,3 +3173,136 @@ def test_a_candidate_does_not_keep_an_unevidenced_fact_alive(pg_env, repo):
         edges_left = conn.execute(sa.text("SELECT count(*) FROM edges")).scalar_one()
     assert facts_left == 0, "a proposal must not anchor a fact no document evidences"
     assert edges_left == 0, "the proposal dies with its endpoints (ON DELETE CASCADE)"
+
+
+def test_concurrent_alias_resolution_keeps_one_node(pg_env, repo):
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+
+    from tests._wait import wait_until
+
+    second_pid = Queue()
+
+    def resolve_second():
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("SET LOCAL statement_timeout = '5s'"))
+            second_pid.put(conn.execute(sa.text("SELECT pg_backend_pid()")).scalar_one())
+            return repo._resolve_alias(conn, "client:concurrent-company", "client")
+
+    first = pg_env.connect()
+    transaction = first.begin()
+    try:
+        first_result = repo._resolve_alias(first, "client:concurrent-company", "client")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(resolve_second)
+            pid = second_pid.get(timeout=5)
+
+            def waiting_on_first():
+                with pg_env.connect() as conn:
+                    return conn.execute(
+                        sa.text("SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = :pid"),
+                        {"pid": pid},
+                    ).scalar()
+
+            try:
+                wait_until(waiting_on_first)
+            finally:
+                transaction.commit()
+            second_result = future.result(timeout=5)
+    finally:
+        first.close()
+    assert second_result["fact_id"] == first_result["fact_id"]
+    assert first_result["created"] is True
+    assert second_result["created"] is False
+    with pg_env.begin() as conn:
+        assert conn.execute(sa.text("SELECT id FROM nodes")).scalars().all() == [first_result["fact_id"]]
+        assert conn.execute(sa.text("SELECT fact_id FROM node_aliases")).scalars().all() == [first_result["fact_id"]]
+        assert repo._resolve_alias(conn, "client:concurrent-company", "client")["fact_id"] == first_result["fact_id"]
+        assert repo._resolve_alias(conn, "client:concurrent-company", "person")["error"] == "alias_type_conflict"
+
+
+def test_existing_alias_resolution_does_not_wait_on_creation_lock(pg_env, repo):
+    with pg_env.begin() as conn:
+        created = repo._resolve_alias(conn, "client:existing-company", "client")
+    with pg_env.begin() as blocker:
+        blocker.execute(
+            sa.text("SELECT pg_advisory_xact_lock(:class_id, hashtext(:nk))"),
+            {"class_id": 0x4E414C49, "nk": "client:existing-company"},
+        )
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("SET LOCAL statement_timeout = '200ms'"))
+            existing = repo._resolve_alias(conn, "client:existing-company", "client")
+    assert existing["fact_id"] == created["fact_id"]
+    assert existing["created"] is False
+
+
+def test_opposite_edge_ingestions_share_missing_aliases_without_deadlock(pg_env, repo):
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+    from threading import Event, local
+
+    from tests._wait import wait_until
+
+    worker = local()
+    first_created = Event()
+    release_first = Event()
+    second_pid = Queue()
+
+    def before_execute(conn, cursor, statement, parameters, context, executemany):
+        if getattr(worker, "name", None) == "second" and "pg_advisory_xact_lock" in statement:
+            if not getattr(worker, "pid_recorded", False):
+                worker.pid_recorded = True
+                second_pid.put(conn.exec_driver_sql("SELECT pg_backend_pid()").scalar_one())
+
+    def after_execute(conn, cursor, statement, parameters, context, executemany):
+        if getattr(worker, "name", None) == "first" and statement.startswith("INSERT INTO node_aliases"):
+            if parameters["nk"] == "client:alpha":
+                first_created.set()
+                assert release_first.wait(timeout=10)
+
+    def ingest(name, src, dst):
+        worker.name = name
+        return repo.ingest_batch(
+            edges=[{"src": src, "type": "possible_duplicate_of", "dst": dst}],
+            run_orphan_sweep=False,
+        )
+
+    sa.event.listen(repo._engine, "before_cursor_execute", before_execute)
+    sa.event.listen(repo._engine, "after_cursor_execute", after_execute)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(ingest, "first", "client:alpha", "client:beta")
+            try:
+                assert first_created.wait(timeout=10)
+                second = pool.submit(ingest, "second", "client:beta", "client:alpha")
+                pid = second_pid.get(timeout=10)
+
+                def waiting_on_first():
+                    with pg_env.connect() as conn:
+                        return conn.execute(
+                            sa.text("SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = :pid"),
+                            {"pid": pid},
+                        ).scalar()
+
+                wait_until(waiting_on_first)
+            finally:
+                release_first.set()
+            reports = [first.result(timeout=10), second.result(timeout=10)]
+    finally:
+        sa.event.remove(repo._engine, "before_cursor_execute", before_execute)
+        sa.event.remove(repo._engine, "after_cursor_execute", after_execute)
+    assert sum(report["subjects_created"] for report in reports) == 2
+    assert all(report["claims_rejected"] == [] for report in reports)
+    with pg_env.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM nodes")).scalar_one() == 2
+        assert conn.execute(sa.text("SELECT natural_key FROM node_aliases ORDER BY natural_key")).scalars().all() == [
+            "client:alpha",
+            "client:beta",
+        ]
+        assert conn.execute(
+            sa.text(
+                "SELECT a.natural_key, b.natural_key FROM edges e "
+                "JOIN node_aliases a ON a.fact_id = e.src JOIN node_aliases b ON b.fact_id = e.dst "
+                "ORDER BY a.natural_key"
+            )
+        ).all() == [("client:alpha", "client:beta"), ("client:beta", "client:alpha")]

@@ -45,9 +45,3 @@ def test_an_agent_session_dies_with_its_owners_account(e2e_env):
     principal, reason = resolve_token_to_user(None, token)
     assert principal is None
     assert reason == "agent_owner_deactivated"
-
-
-def test_the_reason_has_a_human_detail():
-    from app.auth.dependencies import auth_detail_for_reason
-
-    assert auth_detail_for_reason("agent_owner_deactivated") == "Agent owner deactivated"

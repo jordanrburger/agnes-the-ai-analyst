@@ -40,7 +40,9 @@ Codex limits (the `degraded` cells):
   Agnes's config directories, so the CLI works from a Codex session only after
   a sandbox widening Agnes writes for the workspace (default) or for the user
   (opt-in). The stdio MCP server is started outside the sandbox and needs
-  nothing.
+  nothing. On Windows the widening is the writable roots only, without
+  network, so an `agnes` command that calls the server from a Codex session
+  there needs the user's approval (see the workspace block below).
 
 What has actually been shown to work on each client, with the evidence, is
 recorded in [`client-acceptance-matrix.md`](client-acceptance-matrix.md).
@@ -71,13 +73,17 @@ enabled client, one row per capability.
 
 `agnes telemetry enable [--client <id>]…` sends live sessions to the server and
 is independent of `agnes global enable`. It writes the same kind of grant,
-removed exactly by `agnes telemetry disable`; `agnes update` converges it.
+removed exactly by `agnes telemetry disable`; `agnes update` converges it, and
+turns it on in the first place when the server requires session telemetry for
+one of the person's groups (`session_telemetry.required_for_groups`; `GET
+/api/me` → `telemetry.required`).
 
 | | Claude Code | Codex |
 |---|---|---|
 | Endpoint | `OTEL_EXPORTER_OTLP_ENDPOINT=<server>/api/otlp` in the `env` of `~/.claude/settings.json` | `endpoint = "<server>/api/otlp/v1/logs"` in `[otel.exporter.otlp-http]` of `$CODEX_HOME/config.toml` |
-| Token | `otelHeadersHelper` = `<agnes> --profile <profile> telemetry headers`; no token in the file | `headers = { Authorization = "Bearer <token>" }` in the same table, file mode 0600 |
+| Token | `otelHeadersHelper` = the profile's `telemetry-headers.sh` (`.cmd` on Windows), which prints `telemetry-headers.json` (mode 0600) beside it without starting `agnes`, plus an `X-Agnes-Folder` fingerprint of the session's folder from the `.sh`; no token in the file | `headers = { Authorization = "Bearer <token>" }` in the same table, file mode 0600 |
 | Content | `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT` set to `1` | `log_user_prompt` and `log_agent_responses` in `[otel]` |
+| Delivery | `OTEL_EXPORTER_OTLP_TIMEOUT=25000` (time for retries) and `CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS=10000` (time to send the last batches on exit) | the exporter's defaults |
 
 Machine-wide variants for fleets:
 [`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md).
@@ -96,6 +102,13 @@ After the first `agnes global enable --client codex` (which `agnes onboard
 hooks. Until then `agnes global status` and `agnes doctor` show
 `awaiting_review`. Agnes never writes the trust state itself. Fleet operators
 can pre-trust through Codex's managed configuration (`requirements.toml`).
+
+While the server advertises `telemetry-honours-content-export`, the session-start
+hook also marks the session private when its workspace's export policy is off
+(see [the export policy and live telemetry](session-analysis.md#workspace-export-policy-and-live-telemetry)).
+It reads the session id from the hook payload; Codex does not set `CODEX_THREAD_ID`
+in a hook. Until the person trusts the hook, nothing is marked. The hook definition
+is unchanged, so an earlier review still holds.
 
 The session-end hook is best effort (a 1–3 second budget, not fired when Codex
 is killed); the next session-end push uploads whatever was missed. Claude
@@ -164,6 +177,24 @@ the workspace's clients in `.agnes/workspace.json` and, for Codex, writes:
   `.codex/config.toml` once the folder is trusted, which it asks on first use.
   The Codex feature behind the proxy is marked experimental, so
   `scripts/dev/codex_compat_probe.py` re-measures it on every Codex release.
+
+  **On Windows** the block is `writable_roots` only: no `[features.network_proxy]`
+  and no `network_access`. With the proxy enabled, Codex on a Windows account
+  without administrator rights refused every sandboxed command, even reading a
+  file, and without the proxy Agnes does not open the sandbox's network. An
+  `agnes` command that calls the server from a Codex session on Windows
+  therefore asks for approval, and `agnes doctor` and `agnes global status`
+  report `cli_access` as `degraded` with that hint. Agnes never writes
+  `windows.sandbox`: how Codex sandboxes on Windows is the user's or the
+  administrator's choice. On Windows, `agnes update` and `agnes global enable`
+  take back the proxy and `network_access` values an earlier Agnes version
+  recorded in its grant; values that were there before Agnes stay, and
+  `enabled` stays while the user's own `domains` remain. A proxy that is still
+  enabled there (set by hand, kept for the user's own domains, or written by a
+  build that kept no grant record) is reported as `drifted` with the line to
+  remove, and left as it is. A `network_access = true` set outside Agnes is
+  reported as `ok`: commands then have open network.
+  The same applies to the user-level block written by `--cli-access`.
 - No `.codex/hooks.json`: hooks come from the plugin above.
 
 Adding Codex to an existing Claude workspace does not touch Claude's files:
@@ -216,8 +247,10 @@ SessionEnd hook of both clients passes the session's folder (Codex from the hook
 payload's `cwd`, Claude Code as `.`, the folder the hook runs in), so a session uploads to
 its own workspace even after a second workspace was set up. A moved workspace is
 not followed: its profile binding records the old path and refuses a marker found
-elsewhere (the copied-marker protection), so run `agnes onboard` again in the new
-location.
+elsewhere (the copied-marker protection). Bind it again with the command the
+refusal prints (`agnes --profile <name> init --force --server-url <server>`, run
+in the new location), then run `agnes onboard` there; `agnes onboard` alone is
+refused the same way.
 
 Codex sessions are the rollout files under `$CODEX_HOME/sessions/**/rollout-*.jsonl`
 and `$CODEX_HOME/archived_sessions/*.jsonl`. The rules:
@@ -230,7 +263,16 @@ and `$CODEX_HOME/archived_sessions/*.jsonl`. The rules:
   file is skipped and logged like a private session, never partially uploaded,
   because a partial upload would leak another project's conversation.
 - **Private list.** A session id on the private list is never uploaded, for
-  either client; the skip is audit-logged locally. `agnes mark-private` takes
+  either client; the skip is audit-logged locally. The list is the workspace's
+  `.claude/agnes-sessions-private.txt` plus the user-wide
+  `~/.config/agnes/agnes-sessions-private.txt` (`$AGNES_CONFIG_DIR` when set),
+  which `agnes mark-private` also writes and `agnes push` folds the pushed
+  workspace's list into, so a mark holds whichever workspace the push scans.
+  Push and its dry run also honour the default workspace's list. The
+  server refuses an upload of a session its uploader marked private and answers
+  `"skipped": "private"`; push then records the id on the list. Every push
+  also tells the server of each mark on either list it has not told it of from
+  that workspace yet. `agnes mark-private` takes
   the id from `CLAUDE_CODE_SESSION_ID` (the `/agnes-private` command in Claude
   Code), from `CODEX_THREAD_ID` (run by Codex in the session), or from
   `--session <id>`.

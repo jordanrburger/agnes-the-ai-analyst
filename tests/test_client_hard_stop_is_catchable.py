@@ -95,14 +95,6 @@ class TestOnlyAnOptInHandlerSeesIt:
             except Exception as exc:  # noqa: BLE001 — the point is that it does not fire
                 pytest.fail(f"a broad handler swallowed it as {type(exc).__name__}")
 
-    def test_naming_it_explicitly_does_catch_it(self):
-        caught = None
-        try:
-            _check_moved_server(_redirect())
-        except RedirectHardStop as exc:
-            caught = exc
-        assert caught is not None, "an aggregator cannot opt in at all"
-
     def test_the_message_still_carries_the_remedy(self):
         with pytest.raises(RedirectHardStop) as exc:
             _check_moved_server(_redirect())

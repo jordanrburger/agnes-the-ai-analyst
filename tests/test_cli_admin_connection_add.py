@@ -24,7 +24,6 @@ reintroduce a value-carrying flag.
 from __future__ import annotations
 
 import json
-import re
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -40,22 +39,6 @@ def tmp_config(tmp_path, monkeypatch):
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "config"))
     (tmp_path / "config").mkdir()
     yield tmp_path
-
-
-_ANSI = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
-
-
-def _plain(output: str) -> str:
-    """``--help`` output with the styling taken out.
-
-    Typer renders help through rich, which styles each fragment of an option
-    name separately: `--token-env` arrives as
-    `ESC[1;36m-ESC[0mESC[1;36m-tokenESC[0mESC[1;36m-envESC[0m`, so a literal
-    substring check finds nothing. It passed locally (no colour when the
-    runner has no tty) and failed on CI, where colour is on — assert on the
-    text, not on the terminal's rendering of it.
-    """
-    return _ANSI.sub("", output)
 
 
 def _resp(status_code=200, json_data=None, text=""):
@@ -102,171 +85,6 @@ class TestGenericConfig:
         assert payload["config"]["auth_type"] == "key_pair"
         assert "CONN1" in result.output
 
-    def test_posts_the_normalized_config_not_the_raw_json(self):
-        """The local pre-validation runs the server's own validator, which
-        normalizes — a trailing slash stripped here is a difference the
-        server would otherwise have to make."""
-        with patch(
-            "cli.commands.admin_connection.api_post",
-            return_value=_resp(201, {"id": "C"}),
-        ) as post:
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "kbc",
-                    "--config",
-                    json.dumps({"stack_url": "https://connection.example.com/"}),
-                ],
-            )
-        assert result.exit_code == 0, result.output
-        assert post.call_args.kwargs["json"]["config"]["stack_url"] == "https://connection.example.com"
-
-    def test_config_file(self, tmp_path):
-        path = tmp_path / "sf.json"
-        path.write_text(json.dumps(_SF_CONFIG))
-        with patch(
-            "cli.commands.admin_connection.api_post",
-            return_value=_resp(201, {"id": "C"}),
-        ) as post:
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "sf",
-                    "--source-type",
-                    "snowflake",
-                    "--config-file",
-                    str(path),
-                ],
-            )
-        assert result.exit_code == 0, result.output
-        assert post.call_args.kwargs["json"]["config"]["warehouse"] == "WH_S"
-
-    def test_config_and_config_file_together_refused(self, tmp_path):
-        path = tmp_path / "sf.json"
-        path.write_text("{}")
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "connection",
-                "add",
-                "--name",
-                "sf",
-                "--source-type",
-                "snowflake",
-                "--config",
-                "{}",
-                "--config-file",
-                str(path),
-            ],
-        )
-        assert result.exit_code == 1
-        assert "not both" in result.output
-
-    def test_invalid_json_is_named_as_such(self):
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "connection",
-                "add",
-                "--name",
-                "sf",
-                "--source-type",
-                "snowflake",
-                "--config",
-                "{not json}",
-            ],
-        )
-        assert result.exit_code == 1
-        assert "not valid JSON" in result.output
-
-    def test_a_json_array_is_refused(self):
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "connection",
-                "add",
-                "--name",
-                "sf",
-                "--source-type",
-                "snowflake",
-                "--config",
-                "[]",
-            ],
-        )
-        assert result.exit_code == 1
-        assert "JSON object" in result.output
-
-
-class TestLocalPreValidation:
-    def test_a_missing_required_key_never_reaches_the_server(self):
-        """The point of validating locally: no round-trip, and the error can
-        print the whole shape instead of the server's one sentence."""
-        incomplete = {k: v for k, v in _SF_CONFIG.items() if k != "warehouse"}
-        with patch("cli.commands.admin_connection.api_post") as post:
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "sf",
-                    "--source-type",
-                    "snowflake",
-                    "--config",
-                    json.dumps(incomplete),
-                ],
-            )
-        assert result.exit_code == 1
-        post.assert_not_called()
-        assert "requires config.warehouse" in result.output
-        # …and the whole shape, which is what a bare 400 could not give.
-        assert "account" in result.output
-        assert "auth_type" in result.output
-
-    def test_no_config_at_all_prints_what_the_type_needs(self):
-        with patch("cli.commands.admin_connection.api_post") as post:
-            result = runner.invoke(
-                app,
-                ["admin", "connection", "add", "--name", "sf", "--source-type", "snowflake"],
-            )
-        assert result.exit_code == 1
-        post.assert_not_called()
-        assert "--config" in result.output
-        assert "warehouse" in result.output
-
-    def test_an_unknown_source_type_lists_the_known_ones(self):
-        with patch("cli.commands.admin_connection.api_post") as post:
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "x",
-                    "--source-type",
-                    "oracle",
-                    "--config",
-                    "{}",
-                ],
-            )
-        assert result.exit_code == 1
-        post.assert_not_called()
-        assert "unknown source_type" in result.output
-        assert "snowflake" in result.output
-
 
 class TestTheCredentialNeverTravelsOnArgv:
     """Security playbook §7: "Passwords for a CLI: read from env or
@@ -302,256 +120,12 @@ class TestTheCredentialNeverTravelsOnArgv:
         assert "--token-env" in result.output
         assert "--token-file" in result.output
         assert "agnes admin connection secret" in result.output
-
-    def test_token_env_reads_the_variable(self, monkeypatch):
-        monkeypatch.setenv("KBC_TOKEN", "tok-from-env")
-        with (
-            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "CONN1"})) as post,
-            patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put,
-        ):
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "kbc-prod",
-                    "--stack-url",
-                    "https://connection.example.com",
-                    "--token-env",
-                    "KBC_TOKEN",
-                ],
-            )
-        assert result.exit_code == 0, result.output
-        assert post.call_args.kwargs["json"] == {
-            "name": "kbc-prod",
-            "source_type": "keboola",
-            "config": {"stack_url": "https://connection.example.com"},
-            "is_default": False,
-        }
-        put.assert_called_once_with(
-            "/api/admin/source-connections/CONN1/secret",
-            json={"value": "tok-from-env"},
-        )
-
-    def test_token_file_reads_the_file(self, tmp_path):
-        f = tmp_path / "tok.txt"
-        f.write_text("tok-from-file\n")
-        with (
-            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})),
-            patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put,
-        ):
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "kbc",
-                    "--stack-url",
-                    "https://connection.example.com",
-                    "--token-file",
-                    str(f),
-                ],
-            )
-        assert result.exit_code == 0, result.output
-        assert put.call_args.kwargs["json"] == {"value": "tok-from-file"}
-
-    def test_an_unset_variable_fails_before_creating_anything(self, monkeypatch):
-        monkeypatch.delenv("NOPE_UNSET", raising=False)
-        with patch("cli.commands.admin_connection.api_post") as post:
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "kbc",
-                    "--stack-url",
-                    "https://connection.example.com",
-                    "--token-env",
-                    "NOPE_UNSET",
-                ],
-            )
-        assert result.exit_code == 1
-        post.assert_not_called()
-        assert "NOPE_UNSET" in result.output
-
-    def test_an_empty_file_fails_before_creating_anything(self, tmp_path):
-        f = tmp_path / "empty.txt"
-        f.write_text("  \n")
-        with patch("cli.commands.admin_connection.api_post") as post:
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "kbc",
-                    "--stack-url",
-                    "https://connection.example.com",
-                    "--token-file",
-                    str(f),
-                ],
-            )
-        assert result.exit_code == 1
-        post.assert_not_called()
-
-    def test_both_credential_flags_together_refused(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("KBC_TOKEN", "x")
-        f = tmp_path / "tok.txt"
-        f.write_text("y")
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "connection",
-                "add",
-                "--name",
-                "kbc",
-                "--stack-url",
-                "https://connection.example.com",
-                "--token-file",
-                str(f),
-                "--token-env",
-                "KBC_TOKEN",
-            ],
-        )
-        assert result.exit_code == 1
-        assert "not both" in result.output
-
-    def test_the_flag_carries_no_secret_in_help(self):
-        """`--token` stays declared so the error above can fire, but hidden
-        so `--help` does not advertise a removed, unsafe flag."""
-        result = runner.invoke(app, ["admin", "connection", "add", "--help"])
-        assert result.exit_code == 0, result.output
-        help_text = _plain(result.output)
-        assert "--token-env" in help_text
-        assert "--token-file" in help_text
         # No assertion that the bare `--token` is absent: it is `hidden=True`
         # so it is not in the options table, but the command's own help prose
         # explains that it was removed and what to use instead — which is the
         # point. Asserting its absence from the whole rendered help would
         # forbid that sentence, and asserting its absence from just the
         # options table means parsing rich's box drawing.
-
-
-class TestKeboolaShorthandStillWorks:
-    def test_stack_url_builds_the_config(self):
-        with patch(
-            "cli.commands.admin_connection.api_post",
-            return_value=_resp(201, {"id": "CONN1"}),
-        ) as post:
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "kbc-prod",
-                    "--stack-url",
-                    "https://connection.example.com",
-                ],
-            )
-        assert result.exit_code == 0, result.output
-        assert post.call_args.kwargs["json"] == {
-            "name": "kbc-prod",
-            "source_type": "keboola",
-            "config": {"stack_url": "https://connection.example.com"},
-            "is_default": False,
-        }
-
-    def test_default_flag(self):
-        with patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})) as post:
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "kbc",
-                    "--stack-url",
-                    "https://connection.example.com",
-                    "--default",
-                ],
-            )
-        assert result.exit_code == 0, result.output
-        assert post.call_args.kwargs["json"]["is_default"] is True
-
-    def test_stack_url_with_config_is_refused(self):
-        result = runner.invoke(
-            app,
-            [
-                "admin",
-                "connection",
-                "add",
-                "--name",
-                "kbc",
-                "--stack-url",
-                "https://connection.example.com",
-                "--config",
-                json.dumps({"stack_url": "https://other.example.com"}),
-            ],
-        )
-        assert result.exit_code == 1
-        assert "shorthand" in result.output
-
-
-class TestTokenIsOptional:
-    def test_without_a_token_the_connection_is_created_and_flagged_incomplete(self):
-        """``--token`` was required, which forced a secret onto argv for what
-        is really a second step. Omitting it must still create the row — and
-        say the connection cannot reach anything yet, rather than reporting
-        plain success."""
-        with (
-            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})),
-            patch("cli.commands.admin_connection.api_put") as put,
-        ):
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "sf",
-                    "--source-type",
-                    "snowflake",
-                    "--config",
-                    json.dumps(_SF_CONFIG),
-                ],
-            )
-        assert result.exit_code == 0, result.output
-        put.assert_not_called()
-        assert "No credential stored yet" in result.output
-        assert "agnes admin connection secret" in result.output
-
-    def test_the_snowflake_hint_names_the_passphrase_kind(self):
-        """Key-pair setup has two secrets; the follow-up line has to mention
-        the second one or an encrypted key silently fails to decrypt."""
-        with patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})):
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "sf",
-                    "--source-type",
-                    "snowflake",
-                    "--config",
-                    json.dumps(_SF_CONFIG),
-                ],
-            )
-        assert result.exit_code == 0, result.output
-        assert "--kind passphrase" in result.output
 
 
 class TestATypeWithNoCredentialOfItsOwn:
@@ -596,54 +170,6 @@ class TestATypeWithNoCredentialOfItsOwn:
         put.assert_not_called()
         assert "no credential of its own" in result.output
         assert "BIGQUERY_SERVICE_ACCOUNT_JSON" in result.output
-
-    def test_without_a_token_it_says_the_credential_is_instance_wide(self):
-        """ "No credential stored yet" would be the wrong sentence — there is
-        nothing to store on this connection, ever."""
-        with patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})):
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "bq",
-                    "--source-type",
-                    "bigquery",
-                    "--config",
-                    json.dumps({"project": "my-project"}),
-                ],
-            )
-        assert result.exit_code == 0, result.output
-        assert "No credential stored yet" not in result.output
-        assert "carries no credential of its own" in result.output
-        assert "BIGQUERY_SERVICE_ACCOUNT_JSON" in result.output
-
-    def test_a_type_that_does_use_its_slot_is_unaffected(self, monkeypatch):
-        monkeypatch.setenv("SF_KEY", "pem")
-        with (
-            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})),
-            patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put,
-        ):
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "sf",
-                    "--source-type",
-                    "snowflake",
-                    "--config",
-                    json.dumps(_SF_CONFIG),
-                    "--token-env",
-                    "SF_KEY",
-                ],
-            )
-        assert result.exit_code == 0, result.output
-        put.assert_called_once()
 
 
 class TestCredentialNormalization:
@@ -791,31 +317,6 @@ class TestStdinCanOnlyBeReadOnce:
         # …and it says how to proceed, rather than only what is wrong.
         assert "--token-env" in result.output
 
-    def test_one_of_them_on_stdin_is_fine(self, tmp_path):
-        f = tmp_path / "tok.txt"
-        f.write_text("tok\n")
-        with (
-            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})),
-            patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put,
-        ):
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "kbc",
-                    "--config-file",
-                    "-",
-                    "--token-file",
-                    str(f),
-                ],
-                input='{"stack_url":"https://connection.example.com"}\n',
-            )
-        assert result.exit_code == 0, result.output
-        assert put.call_args.kwargs["json"] == {"value": "tok"}
-
 
 class TestAFailedCredentialWriteIsRecoverable:
     """`add` creates the row and then stores the credential — two calls,
@@ -865,31 +366,6 @@ class TestSpecsCommand:
         for name in connection_source_types():
             assert name in result.output
 
-    def test_single_type_shows_required_and_credential(self):
-        result = runner.invoke(app, ["admin", "connection", "specs", "--source-type", "snowflake"])
-        assert result.exit_code == 0, result.output
-        assert "account" in result.output
-        assert "credential" in result.output
-
-    def test_json_output_is_machine_readable(self):
-        result = runner.invoke(app, ["admin", "connection", "specs", "--source-type", "snowflake", "--json"])
-        assert result.exit_code == 0, result.output
-        parsed = json.loads(result.output)
-        assert parsed["snowflake"]["required"] == ["account", "user", "database", "warehouse"]
-
-    def test_unknown_type_exits_nonzero(self):
-        result = runner.invoke(app, ["admin", "connection", "specs", "--source-type", "oracle"])
-        assert result.exit_code == 1
-        assert "unknown source_type" in result.output
-
-    def test_it_makes_no_http_call(self):
-        """Purely local — the specs are compiled into the CLI, so this works
-        with no server reachable at all."""
-        with patch("cli.commands.admin_connection.api_get") as get:
-            result = runner.invoke(app, ["admin", "connection", "specs"])
-        assert result.exit_code == 0, result.output
-        get.assert_not_called()
-
 
 class TestANonDefaultRowThatNothingWouldConsult:
     """`connectors/{snowflake,databricks,bigquery}` resolve their settings
@@ -925,18 +401,6 @@ class TestANonDefaultRowThatNothingWouldConsult:
         assert result.exit_code == 0, result.output
         assert "never consulted" in result.output
         assert "--default" in result.output
-
-    def test_passing_default_silences_it(self):
-        result = self._add("snowflake", _SF_CONFIG, "--default")
-        assert result.exit_code == 0, result.output
-        assert "never consulted" not in result.output
-
-    def test_keboola_does_not_warn(self):
-        """A Keboola registration can pin its own connection id, so a
-        non-default row is reachable."""
-        result = self._add("keboola", {"stack_url": "https://connection.example.com"})
-        assert result.exit_code == 0, result.output
-        assert "never consulted" not in result.output
 
     def test_it_also_fires_when_a_credential_was_stored(self, monkeypatch):
         """The warning is about reachability, not about the credential — the

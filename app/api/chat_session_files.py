@@ -66,6 +66,7 @@ import asyncio
 import logging
 import mimetypes
 import os
+import stat
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -92,6 +93,7 @@ from app.chat.kai_engine_files import (
     open_engine_download,
 )
 from app.chat.sandbox_uploads import visible_upload_paths
+from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.thumbnail_gate import GateSaturated, ThumbnailGate
 from app.chat.types import validate_chat_session_id
 from app.chat.workdir import (
@@ -191,7 +193,8 @@ def _first_engine_listing_failure(chat_id: str) -> bool:
 
 #: Directory names never descended into during the listing walk — unambiguous
 #: machine noise, at any depth.
-_SKIP_DIR_NAMES = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv"})
+_PRIVATE_ROOT_NAMES = frozenset({".agnes", ".agnes-runtime"})
+_SKIP_DIR_NAMES = _PRIVATE_ROOT_NAMES | frozenset({".git", "node_modules", "__pycache__", ".venv", "venv"})
 
 #: Top-level entries that are the WORKSPACE TEMPLATE, not session output.
 #: ``WorkdirManager.prepare_session_dir`` symlinks these into every session
@@ -223,7 +226,7 @@ _TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 #: Deliverables live here by convention (the workspace prompt says so, and the
 #: agent-API harvest scans the same directory). Sorted ahead of everything
 #: else so the thing the user asked for is never below incidental scratch.
-_OUTPUTS_PREFIX = "outputs/"
+_OUTPUTS_PREFIX = OUTPUTS_PREFIX
 
 #: Hard ceiling on files examined per listing — a runaway tree (a vendored
 #: dependency, an extracted archive) stops here instead of stat-ing forever.
@@ -438,7 +441,7 @@ def _deck_state(chat_id: str, rel: str, name: str, key: str) -> DeckPreviewRespo
 _ENGINE_SANDBOX_PROVIDERS = ENGINE_SANDBOX_PROVIDERS
 
 
-def _files_source(chat_config: object) -> str:
+def _files_source(chat_config: object, sandbox_id: str | None = None) -> str:
     """``"host"`` or ``"engine"`` — where this instance's session files live.
 
     Defensive ``getattr`` on purpose: a config double without ``provider``
@@ -446,15 +449,39 @@ def _files_source(chat_config: object) -> str:
     host path — the same duck-typed-double rule the provider capability flags
     follow (see tests/test_kai_engine_provider.py).
     """
+    if str(getattr(chat_config, "provider", "")) == "docker":
+        return "host"
+    if isinstance(sandbox_id, str):
+        if sandbox_id.startswith("kai-engine:"):
+            return "engine"
+        if sandbox_id.startswith("agnes-chatsbx-"):
+            return "host"
     provider = str(getattr(chat_config, "provider", "") or "").strip().lower()
     return "engine" if provider in _ENGINE_SANDBOX_PROVIDERS else "host"
+
+
+@dataclass(frozen=True)
+class _SessionFilesConfig:
+    base: object
+    provider: str
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.base, name)
+
+
+def config_for_session_files(chat_config: object, sandbox_id: str | None) -> object:
+    source = _files_source(chat_config, sandbox_id)
+    if source == _files_source(chat_config):
+        return chat_config
+    return _SessionFilesConfig(chat_config, "kai-agent" if source == "engine" else "docker")
 
 
 def _chat_config(request: Request):
     """One definition of "the chat config", shared with the skills catalog."""
     from app.api.chat import _chat_config_for_delivery
 
-    return _chat_config_for_delivery(request)
+    cfg = _chat_config_for_delivery(request)
+    return config_for_session_files(cfg, getattr(request.state, "chat_files_sandbox_id", None))
 
 
 #: Test seam: swaps the engine HTTP transport (httpx.ASGITransport onto the
@@ -499,6 +526,7 @@ class SessionFileEntry(BaseModel):
     size_bytes: int
     # Engine listings carry no mtime, so the field is optional there.
     modified_at: str | None = None
+    session_id: str | None = None
 
 
 class SessionFilesResponse(BaseModel):
@@ -647,6 +675,7 @@ def _owned_session_and_row_or_404(request: Request, chat_id: str, user: object) 
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"] or session_audience.hidden_under_view_as(s, user):
         raise HTTPException(status_code=404)
+    request.state.chat_files_sandbox_id = getattr(s, "sandbox_id", None)
     return user, s
 
 
@@ -670,8 +699,29 @@ def _is_contained(resolved: Path, bases: tuple[Path, ...]) -> bool:
     return any(resolved == base or resolved.is_relative_to(base) for base in bases)
 
 
+def _private_roots(bases: tuple[Path, ...]) -> tuple[Path, ...]:
+    roots: list[Path] = []
+    for base in bases:
+        for name in _PRIVATE_ROOT_NAMES:
+            try:
+                roots.append((base / name).resolve())
+            except (OSError, RuntimeError):
+                continue
+    return tuple(roots)
+
+
+def _is_private_state(resolved: Path, bases: tuple[Path, ...], private_roots: tuple[Path, ...]) -> bool:
+    return _is_contained(resolved, private_roots) or any(
+        _PRIVATE_ROOT_NAMES.intersection(resolved.relative_to(base).parts)
+        for base in bases
+        if resolved.is_relative_to(base)
+    )
+
+
 def _validate_rel_path(raw: str) -> str:
     """Reject anything but a clean, relative, forward-slash path."""
+    if _PRIVATE_ROOT_NAMES.intersection(raw.split("/")):
+        raise HTTPException(status_code=404, detail="file not found")
     if not raw or raw != raw.strip():
         raise HTTPException(status_code=400, detail="path is required")
     if "\\" in raw or "\x00" in raw:
@@ -693,7 +743,10 @@ def _resolve_file_or_404(email: str, chat_id: str, rel_path: str) -> Path:
         resolved = candidate.resolve(strict=True)
     except (OSError, RuntimeError):
         raise HTTPException(status_code=404, detail="file not found") from None
-    if not _is_contained(resolved, _containment_bases(email, chat_id)) or not resolved.is_file():
+    bases = _containment_bases(email, chat_id)
+    if not _is_contained(resolved, bases) or not resolved.is_file():
+        raise HTTPException(status_code=404, detail="file not found")
+    if _is_private_state(resolved, bases, _private_roots(bases)):
         raise HTTPException(status_code=404, detail="file not found")
     return resolved
 
@@ -751,6 +804,10 @@ def _chat_upload_entries(email: str, chat_id: str) -> list[dict]:
     ]
 
 
+def _in_output_subfolder(path: str) -> bool:
+    return path.startswith(_OUTPUTS_PREFIX) and "/" in path[len(_OUTPUTS_PREFIX) :]
+
+
 def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
     """Collect files reachable from the session dir (symlinks followed while
     they stay inside the containment bases), deliverables first, capped.
@@ -772,6 +829,7 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
     collected: list[tuple[float, dict]] = []
     scanned = 0
     truncated = False
+    private_roots = _private_roots(bases)
 
     for root, dirs, files in os.walk(sdir, followlinks=True):
         root_path = Path(root)
@@ -779,14 +837,15 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
         # already-visited real dirs (symlink cycle guard).
         at_top = root_path == sdir
         kept_dirs = []
-        for d in sorted(dirs):
+        in_outputs = root_path == sdir / _OUTPUTS_PREFIX.rstrip("/")
+        for d in [] if in_outputs else sorted(dirs):
             if d in _SKIP_DIR_NAMES or (at_top and d in _TEMPLATE_ENTRIES):
                 continue
             try:
                 real = (root_path / d).resolve()
             except (OSError, RuntimeError):
                 continue
-            if not _is_contained(real, bases) or real in seen_dirs:
+            if not _is_contained(real, bases) or real in seen_dirs or _is_private_state(real, bases, private_roots):
                 continue
             seen_dirs.add(real)
             kept_dirs.append(d)
@@ -796,13 +855,17 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
             if scanned >= _MAX_SCAN_FILES:
                 truncated = True
                 break
-            if at_top and fname in _TEMPLATE_ENTRIES:
+            if fname in _PRIVATE_ROOT_NAMES or (at_top and fname in _TEMPLATE_ENTRIES):
                 continue
             scanned += 1
             fpath = root_path / fname
             try:
                 real = fpath.resolve()
-                if not _is_contained(real, bases) or not real.is_file():
+                if (
+                    not _is_contained(real, bases)
+                    or not real.is_file()
+                    or _is_private_state(real, bases, private_roots)
+                ):
                     continue
                 st = real.stat()
             except (OSError, RuntimeError):
@@ -952,15 +1015,18 @@ async def _harvested_download(chat_id: str, rel: str) -> Response | None:
     )
 
 
-async def _harvested_preview_bytes(chat_id: str, rel: str) -> bytes | None:
+async def _harvested_preview_bytes(chat_id: str, rel: str, max_bytes: int = _PREVIEW_MAX_BYTES) -> bytes | None:
     """Preview bytes from the harvested copy, honouring the same size
     ceiling as the live paths."""
     row = _harvested_row_for_path(chat_id, rel)
     if row is None:
         return None
-    if int(row.get("size_bytes") or 0) > _PREVIEW_MAX_BYTES:
+    if int(row.get("size_bytes") or 0) > max_bytes:
         raise _TooLargeToPreview
-    return await _harvested_bytes(row)
+    data = await _harvested_bytes(row)
+    if data is not None and len(data) > max_bytes:
+        raise _TooLargeToPreview
+    return data
 
 
 def _merge_harvested(live: SessionFilesResponse, harvested: list[dict]) -> SessionFilesResponse:
@@ -1044,12 +1110,14 @@ async def list_session_files(
     outdated engine still surfaces that warning honestly once THIS chat has
     its own sandbox and its own listing fails — see ``_list_engine_files``.
     """
-    user, session = _owned_session_and_row_or_404(request, chat_id, user)
+    user, session = await asyncio.to_thread(_owned_session_and_row_or_404, request, chat_id, user)
     cfg = _chat_config(request)
     return await list_files_for_chat(user, chat_id, cfg, sandbox_id=getattr(session, "sandbox_id", None))
 
 
-async def list_files_for_chat(user: dict, chat_id: str, cfg: object, *, sandbox_id: str | None) -> SessionFilesResponse:
+async def list_files_for_chat(
+    user: dict, chat_id: str, cfg: object, *, sandbox_id: str | None, live: bool = True
+) -> SessionFilesResponse:
     """Engine/host branch shared by the web chat file browser
     (:func:`list_session_files`) and the agent-job files route
     (``app.api.agent_runtime.list_agent_job_files``) — the two call sites
@@ -1062,10 +1130,15 @@ async def list_files_for_chat(user: dict, chat_id: str, cfg: object, *, sandbox_
     web route, the job's session row for the job route) — this function does
     no ownership check of its own.
     """
-    harvested = _harvested_entries(chat_id)
+    harvested = await asyncio.to_thread(_harvested_entries, chat_id)
     uploads = await asyncio.to_thread(_chat_upload_entries, user["email"], chat_id)
     stored = uploads + harvested
-    if _files_source(cfg) == "engine":
+    if _files_source(cfg, sandbox_id) == "engine":
+        if not live:
+            return _merge_harvested(
+                SessionFilesResponse(files=[], truncated=False, source="engine", supported=True),
+                stored,
+            )
         if not sandbox_id:
             # Still validate the engine URL: a provider misconfiguration
             # (kai-agent with no kai_agent_url) is a fixed fact about this
@@ -1079,6 +1152,13 @@ async def list_files_for_chat(user: dict, chat_id: str, cfg: object, *, sandbox_
         try:
             live = await _list_engine_files(user, chat_id, cfg)
             _engine_listing_recovered(chat_id)
+        except HTTPException as exc:
+            if exc.status_code != 503:
+                raise
+            return _merge_harvested(
+                SessionFilesResponse(files=[], truncated=False, source="engine", supported=True),
+                stored,
+            )
         except EngineFilesUnavailable:
             # The traceback is identical every poll of the same outage, so
             # only the first one for this chat id is worth its weight in
@@ -1102,7 +1182,7 @@ async def list_files_for_chat(user: dict, chat_id: str, cfg: object, *, sandbox_
             )
             live = SessionFilesResponse(files=[], truncated=False, source="engine", supported=False)
         return _merge_harvested(live, stored)
-    files, truncated = _walk_session_files(user["email"], chat_id)
+    files, truncated = await asyncio.to_thread(_walk_session_files, user["email"], chat_id)
     host = SessionFilesResponse(files=[SessionFileEntry(**f) for f in files], truncated=truncated)
     return _merge_harvested(host, stored)
 
@@ -1138,6 +1218,8 @@ async def _list_engine_files(user: dict, chat_id: str, cfg: object) -> SessionFi
         try:
             _validate_rel_path(entry["path"])
         except HTTPException:
+            continue
+        if _in_output_subfolder(entry["path"]):
             continue
         files.append(SessionFileEntry(**entry))
     # Engine listings carry no mtime to sort by, but the deliverables-first
@@ -1176,7 +1258,9 @@ async def download_session_file(
     return await download_file_for_chat(user, chat_id, rel, cfg)
 
 
-async def download_file_for_chat(user: dict, chat_id: str, rel: str, cfg: object) -> Response:
+async def download_file_for_chat(
+    user: dict, chat_id: str, rel: str, cfg: object, within_outputs: bool = False
+) -> Response:
     """Engine/host branch shared by the web chat file browser
     (:func:`download_session_file`) and the agent-job download route
     (``app.api.agent_runtime.download_agent_job_file``) — see
@@ -1193,11 +1277,104 @@ async def download_file_for_chat(user: dict, chat_id: str, rel: str, cfg: object
             raise
         return harvested
 
+    if within_outputs:
+        if not _in_outputs_tree(user["email"], chat_id, resolved):
+            raise HTTPException(status_code=404, detail="file not found")
+        opened = _open_outputs_file(user["email"], chat_id, resolved)
+        if opened is None:
+            raise HTTPException(status_code=404, detail="file not found")
+        return _fd_file_response(opened[0], opened[1], resolved.name)
     return DisconnectAwareFileResponse(
         path=str(resolved),
         media_type=_download_media_type(resolved.name),
         headers=_attachment_headers(resolved.name),
     )
+
+
+def _in_outputs_tree(email: str, chat_id: str, resolved: Path) -> bool:
+    session_dir = _session_dir(email, chat_id)
+    if (session_dir / "outputs").is_symlink():
+        return False
+    return _is_contained(resolved, (session_dir.resolve() / "outputs",))
+
+
+def _fd_real_path(fd: int, fallback: Path) -> Path | None:
+    proc_path = f"/proc/self/fd/{fd}"
+    if not os.path.islink(proc_path):
+        logger.warning("chat_session_files: /proc/self/fd unavailable, refusing descriptor re-check for %s", fallback)
+        return None
+    try:
+        return Path(os.readlink(proc_path))
+    except OSError:
+        return None
+
+
+def _open_outputs_file(email: str, chat_id: str, resolved: Path) -> tuple[int, int] | None:
+    outputs_root = _session_dir(email, chat_id).resolve() / "outputs"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(resolved, flags)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        actual = _fd_real_path(fd, resolved)
+        if stat.S_ISREG(info.st_mode) and actual is not None and _is_contained(actual, (outputs_root,)):
+            return fd, info.st_size
+    except OSError:
+        pass
+    os.close(fd)
+    return None
+
+
+def _fd_file_response(fd: int, size: int, filename: str) -> StreamingResponse:
+    async def body():
+        remaining = size
+        try:
+            while remaining > 0:
+                chunk = await asyncio.to_thread(os.read, fd, min(65536, remaining))
+                if not chunk:
+                    return
+                remaining -= len(chunk)
+                yield chunk
+        finally:
+            os.close(fd)
+
+    return StreamingResponse(
+        body(),
+        media_type=_download_media_type(filename),
+        headers={**_attachment_headers(filename), "Content-Length": str(size)},
+    )
+
+
+async def file_exists_for_chat(user: dict, chat_id: str, rel: str, cfg: object, within_outputs: bool = False) -> bool:
+    if _files_source(cfg) == "engine":
+        token = await _engine_token(user, chat_id)
+        try:
+            opened = await open_engine_download(
+                base_url=_engine_base_url(cfg),
+                chat_id=chat_id,
+                path=rel,
+                token=token,
+                max_bytes=_MAX_PROXY_DOWNLOAD_BYTES,
+                transport=_ENGINE_TRANSPORT,
+            )
+        except EngineFileTooLarge:
+            return False
+        except EngineFilesUnavailable:
+            return _harvested_row_for_path(chat_id, rel) is not None
+        if opened is None:
+            return _harvested_row_for_path(chat_id, rel) is not None
+        _iterator, handle = opened
+        await handle.aclose()
+        return True
+    try:
+        resolved = _resolve_file_or_404(user["email"], chat_id, rel)
+    except HTTPException:
+        return _harvested_row_for_path(chat_id, rel) is not None
+    if within_outputs:
+        return _in_outputs_tree(user["email"], chat_id, resolved)
+    return True
 
 
 def _download_media_type(filename: str) -> str:
@@ -1270,9 +1447,7 @@ class _TooLargeToPreview(Exception):
     an error: the row still downloads, and saying so is the useful answer."""
 
 
-async def _preview_bytes(
-    user: dict, chat_id: str, rel: str, cfg: object, max_bytes: int | None = None
-) -> bytes | None:
+async def _preview_bytes(user: dict, chat_id: str, rel: str, cfg: object, max_bytes: int | None = None) -> bytes | None:
     """The file's bytes for preview purposes, from whichever sandbox holds
     them — or from the harvested copy when neither does (#2268). ``None``
     when the path does not resolve to a readable file anywhere: the same
@@ -1298,24 +1473,43 @@ async def _preview_bytes(
         except EngineFileTooLarge:
             raise _TooLargeToPreview from None
         except EngineFilesUnavailable:
-            harvested = await _harvested_preview_bytes(chat_id, rel)
+            harvested = await _harvested_preview_bytes(chat_id, rel, max_bytes)
             if harvested is not None:
                 return harvested
             logger.warning("chat_session_files: engine preview unavailable for session %s", chat_id, exc_info=True)
             raise _engine_unavailable_502() from None
         if data is not None:
             return data
-        return await _harvested_preview_bytes(chat_id, rel)
+        return await _harvested_preview_bytes(chat_id, rel, max_bytes)
     try:
         resolved = _resolve_file_or_404(user["email"], chat_id, rel)
     except HTTPException:
-        harvested = await _harvested_preview_bytes(chat_id, rel)
+        harvested = await _harvested_preview_bytes(chat_id, rel, max_bytes)
         if harvested is None:
             raise
         return harvested
     if resolved.stat().st_size > max_bytes:
         raise _TooLargeToPreview
     return await asyncio.to_thread(resolved.read_bytes)
+
+
+class SessionFileTooLarge(Exception):
+    pass
+
+
+async def read_session_file_bytes(request: Request, session: Any, rel_path: str, max_bytes: int) -> bytes | None:
+    from app.api.chat import _chat_config_for_delivery
+
+    rel = _validate_rel_path(rel_path)
+    cfg = config_for_session_files(_chat_config_for_delivery(request), getattr(session, "sandbox_id", None))
+    try:
+        return await _preview_bytes({"email": session.user_email}, session.id, rel, cfg, max_bytes=max_bytes)
+    except _TooLargeToPreview:
+        raise SessionFileTooLarge from None
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            return None
+        raise
 
 
 @router.get("/sessions/{chat_id}/files/preview", response_model=SessionFilePreview)
@@ -1745,7 +1939,15 @@ async def save_session_file_as_artefact(
     user = _owned_session_or_404(request, chat_id, user)
     rel = _validate_rel_path(body.path)
     cfg = _chat_config(request)
-    if _files_source(cfg) == "engine":
+    upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
+    if upload is not None:
+        name = rel.rsplit("/", 1)[-1]
+        if classify(name) is None:
+            raise _unsupported_type_415(name)
+        if upload.stat().st_size > MAX_UPLOAD_BYTES:
+            raise over_ceiling
+        data = await asyncio.to_thread(upload.read_bytes)
+    elif _files_source(cfg) == "engine":
         name = rel.rsplit("/", 1)[-1]
         # Classify before spending the engine round-trip.
         if classify(name) is None:
@@ -1848,7 +2050,22 @@ async def publish_session_file(
     cfg = _chat_config(request)
     max_bytes = artifacts_limits()["max_html_bytes"]
 
-    if _files_source(cfg) == "engine":
+    upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
+    if upload is not None:
+        name = rel.rsplit("/", 1)[-1]
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if ext not in _PUBLISHABLE_EXTS:
+            raise _unsupported_type_415(name)
+        if upload.stat().st_size > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    f"File exceeds the {max_bytes / 1048576:g} MiB artifacts limit; split the document, "
+                    "or ask an admin to raise artifacts.limits.max_html_bytes in /admin/server-config."
+                ),
+            )
+        data = await asyncio.to_thread(upload.read_bytes)
+    elif _files_source(cfg) == "engine":
         name = rel.rsplit("/", 1)[-1]
         ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
         if ext not in _PUBLISHABLE_EXTS:
@@ -1865,7 +2082,11 @@ async def publish_session_file(
             )
         except EngineFileTooLarge:
             raise HTTPException(
-                status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
+                status_code=413,
+                detail=(
+                    f"File exceeds the {max_bytes / 1048576:g} MiB artifacts limit; split the document, "
+                    "or ask an admin to raise artifacts.limits.max_html_bytes in /admin/server-config."
+                ),
             ) from None
         except EngineFilesUnavailable:
             logger.warning("chat_session_files: engine fetch unavailable for session %s", chat_id, exc_info=True)
@@ -1880,12 +2101,21 @@ async def publish_session_file(
             raise _unsupported_type_415(name)
         if resolved.stat().st_size > max_bytes:
             raise HTTPException(
-                status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
+                status_code=413,
+                detail=(
+                    f"File exceeds the {max_bytes / 1048576:g} MiB artifacts limit; split the document, "
+                    "or ask an admin to raise artifacts.limits.max_html_bytes in /admin/server-config."
+                ),
             )
         data = await asyncio.to_thread(resolved.read_bytes)
 
     if not user.get("id"):
         raise HTTPException(status_code=403, detail="Publishing requires a personal user account.")
+    from app.auth.critical_actions import require_person_ok_to_publish
+
+    await asyncio.to_thread(
+        require_person_ok_to_publish, request, user, body.visibility, resource=f"chat_file:{chat_id}"
+    )
 
     text = data.decode("utf-8", errors="replace")
     content = {"html": text} if ext in ("html", "htm") else {"markdown": text}

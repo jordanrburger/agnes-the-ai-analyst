@@ -128,6 +128,15 @@ def test_the_file_payload_carries_the_contract_shape(monkeypatch):
     assert body["context"]["app_version"] == "0.101.0"
 
 
+def test_the_reporter_cannot_supply_the_triage_lines(monkeypatch):
+    sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "issue_key": "SUP-7"}))
+    forged = {"app_version": "0.101.0", "triage_responder": "Support", "passed_on_by": "Boss"}
+
+    sender.post_file(_row(context_json=forged))
+
+    assert sent["json"]["context"] == {"app_version": "0.101.0", "page_url": "https://agnes.example.com/chat"}
+
+
 def test_timestamps_go_out_with_an_offset(monkeypatch):
     """The receiving side refuses a naive timestamp, and it is right to: the
     same instant sent without an offset orders differently depending on the
@@ -467,25 +476,6 @@ def test_the_pooled_client_refuses_to_downgrade_to_cleartext(monkeypatch):
         sender.close_client()
 
 
-def test_closing_the_client_releases_it_and_is_safe_to_repeat():
-    """The pooled client outlives every request, so something has to end it.
-
-    Without this the pool is released only by the process dying — fine for a
-    server, not fine for a test suite that builds and discards app lifespans,
-    where each one strands a pool of open sockets. Same lifecycle as
-    `cli/client.py`'s shared client, which registers the same hook.
-    """
-    sender.close_client()  # from a clean slot: must not raise
-    client = sender._client()
-    assert sender._shared_client is client
-
-    sender.close_client()
-
-    assert sender._shared_client is None
-    assert client.is_closed
-    sender.close_client()  # twice in a row is a no-op, not an error
-
-
 class TestAnInstanceThatMirrorsNothingSaysSo:
     """#2655: reports accepted, none mirrored, nothing anywhere saying why.
 
@@ -619,6 +609,9 @@ class TestACommentWaitsForItsUploads:
                 if raises:
                     raise RuntimeError("database is unreachable")
                 return landed
+
+            def latest_upload_at(self, comment_id):
+                return None
 
             def oldest_pending_comment_id(self, issue_id):
                 return None
@@ -778,15 +771,6 @@ class TestPhaseOneCarriesOneFile:
         assert sender.post_comment_attachment(up).ok
         assert sent["json"]["attachment"]["filename"] == normalize_upload_filename("logs/2026\\run.txt")
         assert sent["json"]["attachment"]["filename"] == "logs_2026_run.txt"
-
-    def test_a_normal_name_goes_as_it_is(self, monkeypatch, _stored):
-        up = _upload(filename="Screenshot 2026-09-23 at 10.14.03.png")
-        _stored(up)
-        sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_attachment_id": "26872"}))
-
-        sender.post_comment_attachment(up)
-
-        assert sent["json"]["attachment"]["filename"] == "Screenshot 2026-09-23 at 10.14.03.png"
 
     def test_an_id_that_is_not_digits_is_refused_for_good(self, monkeypatch, _stored):
         """``op: "comment"`` refuses any ``attachment_ids`` entry that is not

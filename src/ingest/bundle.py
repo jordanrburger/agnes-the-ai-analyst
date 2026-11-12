@@ -188,6 +188,8 @@ def _ingest_bundle_members(
     for k in cf_repo.list_children(file_id):
         prior_by_key[(k["filename"], k["sha256"])].append(k)
 
+    parent_sp_origin = (cf_repo.get(file_id) or {}).get("sp_origin")
+
     def _claim_prior(name: str, sha256: str) -> Optional[dict]:
         bucket = prior_by_key.get((name, sha256))
         return bucket.pop(0) if bucket else None
@@ -216,6 +218,7 @@ def _ingest_bundle_members(
                 size_bytes=size,
                 storage_path=None,
                 parent_file_id=file_id,
+                sp_origin=parent_sp_origin,
             )
         cf_repo.set_status(cid, status="rejected", detail={"reason": reason})
         counts["rejected"] += 1
@@ -259,6 +262,7 @@ def _ingest_bundle_members(
                 size_bytes=stored.size_bytes,
                 storage_path=stored.storage_path,
                 parent_file_id=file_id,
+                sp_origin=parent_sp_origin,
             )
         if sources_repo is not None:
             to_anchor.append((child_id, name, stored.sha256))

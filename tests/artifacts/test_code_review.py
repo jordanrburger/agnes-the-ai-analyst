@@ -86,7 +86,9 @@ def env(monkeypatch, svc, jobs, groups):
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: svc.repo)
     monkeypatch.setenv("AGNES_ARTIFACTS_CODE_REVIEW_ENABLED", "1")
     notes: list[tuple[str, dict]] = []
-    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: notes.append((user, payload)))
+    monkeypatch.setattr(
+        "app.notifications.publish_notification", lambda user, payload, **_: notes.append((user, payload))
+    )
     return svc, jobs, notes
 
 
@@ -188,7 +190,9 @@ def test_model_reject_flags_with_traced_findings_and_tells_the_owner(env, monkey
     assert hold["error"] == "code_review_flagged"
     assert notes and notes[0][0] == "u1" and notes[0][1]["state"] == "flagged"
     note = notes[0][1]
-    assert note["title"].startswith("Live data held on “") and note["body"] == note["summary"]
+    assert note["title"] == "t"
+    assert note["body"] == "Live data held, security check flagged it · Version 1"
+    assert note["body"] != note["summary"]
     assert note["event_key"].startswith(f"code_review:{note['artifact_id']}:")
     assert note["target_type"] == "artifact" and note["target_id"] == note["artifact_id"]
 
@@ -355,6 +359,37 @@ def test_round4_probes_are_never_approved_without_a_model(env, monkeypatch, html
     state = cr.run_code_review_job(_pending_run(svc, pub))["state"]
     assert state in ("flagged", "needs_admin")
     assert cr.viewer_hold(pub, 1, repo=svc.repo) is not None
+
+
+COMPONENTS_KPI = (
+    '<!doctype html><html><head><script src="/_static/agnes-components.js"></script></head>'
+    '<body><agnes-kpi query="revenue" value="value" label="Revenue"></agnes-kpi></body></html>'
+)
+
+
+def test_a_report_built_from_agnes_components_is_approved_without_a_model(env, monkeypatch):
+    from src.artifacts.report_starter import skeleton_html
+
+    svc, _jobs, _notes = env
+    fake = _model(monkeypatch, _FakeModel({"verdict": "unknown", "findings": []}))
+    for html in (COMPONENTS_KPI, skeleton_html([{"id": "status", "title": "Status"}])):
+        pub = _viewer_artifact(svc, html)
+        assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "approved"
+        assert svc.repo.get_version(pub["id"], 1)["code_review_reviewer"] == "scan"
+        assert cr.viewer_hold(pub, 1, repo=svc.repo) is None
+    assert fake.calls == []
+    monkeypatch.setenv("AGNES_ARTIFACTS_CODE_REVIEW_ENABLED", "0")
+    pub = _viewer_artifact(svc, COMPONENTS_KPI)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "needs_admin"
+
+
+def test_the_model_is_told_what_the_components_do_on_the_system_channel(env, monkeypatch):
+    svc, _jobs, _notes = env
+    fake = _model(monkeypatch, _FakeModel({"verdict": "approve", "findings": []}))
+    html = COMPONENTS_KPI.replace("</body>", "<script>document.title = 'Q3';</script></body>")
+    pub = _viewer_artifact(svc, html)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "approved"
+    assert "/_static/agnes-components.js" in fake.calls[0]["system"]
 
 
 def test_active_content_without_a_parsed_script_goes_to_the_model(env, monkeypatch):
@@ -529,6 +564,23 @@ def test_admin_approve_anyway_needs_a_reason_and_is_bound_and_revocable(env, mon
     out = cr.admin_decide(pub, number=1, decision="revoke", reason="new concern", admin_id="u2", repo=svc.repo)
     assert out["state"] == "needs_admin"
     assert cr.viewer_hold(pub, 1, repo=svc.repo)["error"] == "code_review_needs_admin"
+
+
+def test_an_admin_revoke_tells_the_owner_and_closes_the_older_hold(env, monkeypatch):
+    svc, _jobs, notes = env
+    resolved: list[tuple] = []
+    monkeypatch.setattr(
+        "app.notifications.resolve_notifications", lambda key, outcome=None, *, by_user_id=None: resolved.append((key, outcome))
+    )
+    _model(monkeypatch, _FakeModel({"verdict": "reject", "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    cr.run_code_review_job(_pending_run(svc, pub))
+    notes.clear()
+    resolved.clear()
+    cr.admin_decide(pub, number=1, decision="revoke", reason="needs a closer look", admin_id="u2", repo=svc.repo)
+    assert [(user, note["state"]) for user, note in notes] == [("u1", "needs_admin")]
+    assert (f"code_review:{pub['id']}:1:flagged", "Reviewed again") in resolved
+    assert all(not key.endswith(":needs_admin") for key, _ in resolved)
 
 
 # -- approved live-data authors -----------------------------------------------------

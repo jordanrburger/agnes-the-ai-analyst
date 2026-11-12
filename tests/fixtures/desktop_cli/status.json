@@ -1,0 +1,19 @@
+{
+  "workspace": "<tmp_path>/workspace",
+  "initialized": false,
+  "parquet_tables": 0,
+  "tables_downloaded_no_local_view": 0,
+  "duckdb_exists": false,
+  "last_synced": null,
+  "sessions_pending_upload": 0,
+  "session_anchor": null,
+  "session_anchor_differs_from_workspace": false,
+  "api_url": "http://testserver",
+  "profile": "default",
+  "account_id": "admin1",
+  "instance_id": "<hex>",
+  "signed_in": true,
+  "brokered": false,
+  "refusal": null,
+  "conversations": null
+}

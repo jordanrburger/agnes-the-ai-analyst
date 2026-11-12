@@ -1,0 +1,14 @@
+{
+  "path": "/news",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "News",
+    "chrome": "app",
+    "guard": "news",
+    "admin": false
+  },
+  "gate": {}
+}

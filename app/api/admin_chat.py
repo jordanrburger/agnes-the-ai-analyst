@@ -12,12 +12,14 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import can_read_transcripts, require_super_admin, require_transcript_access, super_admin_mode
 from app.chat.readiness import (
     ENV_ANTHROPIC,
     get_llm_runtime_diagnostic,
     secret_status,
     test_anthropic_key,
     test_docker_sandbox,
+    test_gateway_credentials,
     test_vertex_credentials,
     test_wif_credentials,
 )
@@ -81,31 +83,21 @@ class AdminChatTailTicket(BaseModel):
 async def list_active(request: Request, admin: dict = Depends(require_admin)):
     """List active chat sessions (or render the dashboard shell).
 
-    Content-negotiated: browsers (``Accept: text/html``) get the
-    ``admin_chat.html`` shell which then re-fetches this endpoint with
+    Content-negotiated: browsers (``Accept: text/html``) get the React
+    page shell, which then re-fetches this endpoint with
     ``Accept: application/json`` to populate the table.  Programmatic
-    callers and the dashboard JS get the JSON payload directly.
+    callers get the JSON payload directly.
 
     Single-endpoint design (per Task B.3 + architect finding #8) — the
     dashboard URL must match the JSON URL so admins typing /admin/chat
     in the address bar see something, not a 404.
     """
-    # Content-negotiated route. Browsers (Accept: text/html) get the admin_chat.html
-    # template; XHR / tooling get JSON {"sessions": [...]}. If you add a new
-    # /admin/chat/{subpath} route, mirror this pattern: don't add a separate HTML
-    # route in app/web/router.py — it would never match because this prefix wins.
     accept = request.headers.get("accept", "")
     if "text/html" in accept and "application/json" not in accept:
         from app.web import spa
-        from app.web.router import _build_context as _build_ctx
-        from app.web.router import templates as _templates
 
-        shell = next((r for r in spa.SPA_ROUTES if r.spa and r.path == router.prefix), None)
-        if shell is not None:
-            return spa.render_shell(request, admin, shell, spa.SPA_ROUTES)
-
-        ctx = _build_ctx(request, user=admin)
-        return _templates.TemplateResponse(request, "admin_chat.html", ctx)
+        shell = next(r for r in spa.SPA_ROUTES if r.spa and r.path == router.prefix)
+        return spa.render_shell(request, admin, shell, spa.SPA_ROUTES)
     mgr = getattr(request.app.state, "chat_manager", None)
     if mgr is None:
         return AdminChatSessionList(sessions=[], warning="chat_disabled")
@@ -142,7 +134,52 @@ class ChatSecretsBody(BaseModel):
     anthropic_api_key: str | None = None
 
 
-@router.get("/readiness")
+class ChatSecretState(BaseModel):
+    set: bool
+    required: bool
+
+
+class ChatLlmRuntime(BaseModel):
+    """The last classified LLM-credential failure chat hit at runtime."""
+
+    reason: str
+    detail: str = ""
+    status_code: int | None = None
+    at: str | None = None
+
+
+class ChatReadinessResponse(BaseModel):
+    """Presence-only chat readiness; never carries a secret value."""
+
+    anthropic_api_key_source: Literal["page", "server", "unset"] = "unset"
+    anthropic_api_key_server_fallback: bool = False
+    enabled: bool
+    provider: str
+    llm_provider: str
+    secrets: dict[str, ChatSecretState]
+    missing: list[str]
+    ready: bool
+    unmetered_caps: list[str] = []
+    llm_runtime: ChatLlmRuntime | None = None
+
+
+class ChatSecretsSaveResponse(BaseModel):
+    changed: list[str]
+    restart_required: bool
+    status: ChatReadinessResponse
+
+
+class ChatProbeResult(BaseModel):
+    ok: bool
+    detail: str = ""
+
+
+class ChatSecretsTestResponse(BaseModel):
+    anthropic_api_key: ChatProbeResult
+    docker_sandbox: ChatProbeResult | None = None
+
+
+@router.get("/readiness", response_model=ChatReadinessResponse)
 async def chat_readiness(request: Request, _admin: dict = Depends(require_admin)):
     """Presence-only readiness snapshot (no secret values leak).
 
@@ -153,14 +190,26 @@ async def chat_readiness(request: Request, _admin: dict = Depends(require_admin)
     chat error (#884)."""
     status = secret_status(getattr(request.app.state, "chat_config", None))
     status["llm_runtime"] = get_llm_runtime_diagnostic(request.app.state)
+    from app.secrets import server_env_value
+
+    status["anthropic_api_key_source"] = _anthropic_key_source()
+    status["anthropic_api_key_server_fallback"] = server_env_value(ENV_ANTHROPIC) is not None
     return status
 
 
-@router.post("/secrets")
+def _anthropic_key_source() -> Literal["page", "server", "unset"]:
+    from app.secrets import overlay_token_present, server_env_value
+
+    if overlay_token_present(ENV_ANTHROPIC):
+        return "page"
+    return "server" if server_env_value(ENV_ANTHROPIC) is not None else "unset"
+
+
+@router.post("/secrets", response_model=ChatSecretsSaveResponse)
 async def set_chat_secrets(
     body: ChatSecretsBody,
     request: Request,
-    admin: dict = Depends(require_admin),
+    admin: dict = Depends(require_super_admin),
     conn=Depends(_get_db),
 ):
     """Persist chat provider secrets to the env-overlay (survives restart).
@@ -198,15 +247,52 @@ async def set_chat_secrets(
     }
 
 
-@router.post("/secrets/test")
+@router.delete("/secrets/anthropic_api_key", status_code=204)
+async def remove_chat_key(admin: dict = Depends(require_super_admin)) -> None:
+    """Remove the chat key saved from the admin page. A key set in the server's own
+    environment can't be removed here (it would come back on restart): 409."""
+    from app.secrets import overlay_token_present, persist_overlay_token
+
+    if not overlay_token_present(ENV_ANTHROPIC):
+        raise HTTPException(
+            409,
+            detail={
+                "error": "set_on_server",
+                "hint": "The chat key is set on the server itself. Ask whoever runs it to remove it.",
+            },
+        )
+    from app.secrets_vault import VaultKeyInvalidError
+
+    try:
+        persist_overlay_token(ENV_ANTHROPIC, None)
+    except VaultKeyInvalidError as exc:
+        raise HTTPException(
+            409,
+            detail={
+                "error": "vault_key_invalid",
+                "hint": "The server's secrets key is misconfigured, so the chat key can't be removed. "
+                "Ask whoever runs the server to fix AGNES_VAULT_KEY.",
+            },
+        ) from exc
+    log_safe(
+        user_id=admin.get("id"),
+        action="chat.secrets.update",
+        resource="chat",
+        params={"removed": ["anthropic_api_key"]},
+        result="success",
+    )
+
+
+@router.post("/secrets/test", response_model=ChatSecretsTestResponse, response_model_exclude_none=True)
 async def test_chat_secrets(request: Request, _admin: dict = Depends(require_admin)):
     """Live-probe the currently-configured credentials. Per-key ``{ok, detail}``.
 
     The ``anthropic_api_key`` slot probes whatever the LLM provider/auth mode
     actually uses: the static key in ``api_key`` mode, the workload-identity
     federation (mint a token + confirm the API accepts it) in
-    ``workload_identity`` mode, or Google ADC + a Vertex completion when
-    ``chat.llm.provider`` is ``vertex`` — so the admin "test connection"
+    ``workload_identity`` mode, Google ADC + a Vertex completion when
+    ``chat.llm.provider`` is ``vertex``, or a completion through the chat LLM
+    gateway with its vault key when it is ``gateway`` — so the admin "test connection"
     surface works in every mode. The slot name stays ``anthropic_api_key``
     for UI compatibility; the detail string identifies which probe ran.
 
@@ -224,6 +310,8 @@ async def test_chat_secrets(request: Request, _admin: dict = Depends(require_adm
             getattr(chat_config, "vertex_project_id", ""),
             getattr(chat_config, "vertex_region", ""),
         )
+    elif llm_provider == "gateway":
+        anthropic_probe = await test_gateway_credentials()
     elif llm_auth == "workload_identity":
         anthropic_probe = await test_wif_credentials()
     else:
@@ -246,7 +334,7 @@ async def admin_kill(chat_id: str, request: Request, _admin: dict = Depends(requ
 async def admin_debug(
     chat_id: str,
     request: Request,
-    _admin: dict = Depends(require_admin),
+    _admin: dict = Depends(require_transcript_access),
 ) -> dict:
     """Admin-only introspection of per-session in-process counters.
 
@@ -258,11 +346,10 @@ async def admin_debug(
     instead. The shape is intentionally narrow: just the counters the
     suite needs to assert on.
     """
-    # bq_bytes — process-local accumulator inside app/api/query.py.
     try:
-        from app.api.query import _per_session_bq_bytes
+        from app.api.query import session_bq_bytes
 
-        bq_bytes = int(_per_session_bq_bytes.get(chat_id, 0))
+        bq_bytes = session_bq_bytes(chat_id)
     except Exception:
         bq_bytes = 0
     # session_state — live-manager view, if attached
@@ -293,7 +380,7 @@ async def admin_debug(
 async def tail_ticket(
     chat_id: str,
     request: Request,
-    admin: dict = Depends(require_admin),
+    admin: dict = Depends(require_transcript_access),
 ) -> AdminChatTailTicket:
     """Issue a short-TTL one-shot ticket for the tail WebSocket.
 
@@ -317,8 +404,11 @@ async def tail_ticket(
     repo = getattr(request.app.state, "chat_repo", None)
     if repo is None:
         raise HTTPException(status_code=503, detail="chat_disabled")
-    if repo.get_session(chat_id) is None:
+    session = repo.get_session(chat_id)
+    if session is None:
         raise HTTPException(status_code=404, detail="session_not_found")
+    if getattr(session, "knowledge_repository_touched_at", None) is not None:
+        raise HTTPException(status_code=403, detail="transcript_withheld")
     ticket = _issue_admin_ticket(admin["id"])
     return AdminChatTailTicket(ticket=ticket, ws_url=f"/admin/chat/{chat_id}/tail?ticket={ticket}")
 
@@ -345,6 +435,17 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         )
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
+    if super_admin_mode() and not await asyncio.to_thread(can_read_transcripts, user_id):
+        log_safe(
+            user_id=user_id,
+            action="chat.session.tail_rejected",
+            resource=f"chat_session:{chat_id}",
+            params={"reason": "transcript_access_required"},
+            result="denied",
+            client_kind="web",
+        )
+        await ws.close(code=4403, reason="transcript_access_required")
+        return
     repo = getattr(ws.app.state, "chat_repo", None)
     if repo is None:
         await ws.close(code=4404)
@@ -352,6 +453,9 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
     s = repo.get_session(chat_id)
     if s is None:
         await ws.close(code=4404)
+        return
+    if getattr(s, "knowledge_repository_touched_at", None) is not None:
+        await ws.close(code=4403, reason="transcript_withheld")
         return
     await ws.accept()
     # The admin is now streaming ANOTHER user's live chat log. The ticket
@@ -385,10 +489,27 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         f.seek(0, 2)  # tail: start from end
         try:
             while True:
-                line = f.readline()
-                if line:
-                    await ws.send_json({"type": "line", "text": line.rstrip()})
-                else:
+                batch = []
+                while len(batch) < _TAIL_BATCH_LINES and (line := f.readline()):
+                    batch.append(line)
+                if not batch:
                     await asyncio.sleep(0.5)
+                    continue
+                if await asyncio.to_thread(_repository_touched_now, repo, chat_id):
+                    await ws.close(code=4403, reason="transcript_withheld")
+                    return
+                for line in batch:
+                    await ws.send_json({"type": "line", "text": line.rstrip()})
         except WebSocketDisconnect:
             return
+
+
+_TAIL_BATCH_LINES = 200
+
+
+def _repository_touched_now(repo, chat_id: str) -> bool:
+    try:
+        current = repo.get_session(chat_id)
+    except Exception:  # noqa: BLE001
+        return True
+    return current is None or getattr(current, "knowledge_repository_touched_at", None) is not None

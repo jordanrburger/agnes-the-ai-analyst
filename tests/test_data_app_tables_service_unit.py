@@ -40,17 +40,11 @@ def _settled(predicate, timeout: float = 3.0) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def _isolated_debounce_state(monkeypatch):
+def _isolated_debounce_state(monkeypatch, tmp_path, isolated_data_app_debounce):
     """Fresh module state per test, and every timer a test armed is cancelled
     on teardown — a stray `threading.Timer` from one test must never fire into
     the next test's spies."""
-    monkeypatch.setattr(tables_service, "_last_rebuild_at", {})
-    monkeypatch.setattr(tables_service, "_pending_rebuild", {})
-    monkeypatch.setattr(tables_service, "_rebuild_failures", {})
-    yield
-    for timer in list(tables_service._pending_rebuild.values()):
-        timer.cancel()
-    tables_service._pending_rebuild.clear()
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
 
 
 @pytest.fixture
@@ -75,7 +69,7 @@ class _Spy:
         self.event = threading.Event()
         self.target = target
 
-    def __call__(self, source: str, *, full_on_ducklake: bool = False) -> bool:
+    def __call__(self, source: str, *, full: bool = False) -> bool:
         self.calls.append((source, time.monotonic()))
         ok = self.outcomes.pop(0) if self.outcomes else True
         if len(self.calls) >= self.target:
@@ -83,22 +77,14 @@ class _Spy:
         return ok
 
 
-def test_first_append_rebuilds_immediately(ducklake, monkeypatch):
-    spy = _Spy()
-    monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
-    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    assert [c[0] for c in spy.calls] == ["data_app_a"]
-    assert tables_service._pending_rebuild == {}
-
-
 def test_appends_inside_the_window_still_get_one_trailing_rebuild(ducklake, monkeypatch):
     spy = _Spy()
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
-    t0 = time.monotonic()
-    tables_service._maybe_schedule_rebuild_for_append("data_app_a")  # leading edge
-    tables_service._maybe_schedule_rebuild_for_append("data_app_a")  # suppressed → arms the timer
-    tables_service._maybe_schedule_rebuild_for_append("data_app_a")  # suppressed → coalesced into it
-    assert len(spy.calls) == 1, "only the leading edge ran synchronously"
+    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
+    assert _settled(lambda: len(spy.calls) == 1 and "data_app_a" not in tables_service._pending_rebuild)
+    t0 = spy.calls[0][1]
+    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
+    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
     assert "data_app_a" in tables_service._pending_rebuild
 
     assert spy.event.wait(timeout=5.0), "the trailing-edge rebuild never fired"
@@ -112,27 +98,14 @@ def test_sources_are_debounced_independently(ducklake, monkeypatch):
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
     tables_service._maybe_schedule_rebuild_for_append("data_app_a")
     tables_service._maybe_schedule_rebuild_for_append("data_app_b")
+    assert spy.event.wait(timeout=1.0), "each source got its own leading-edge rebuild"
     assert sorted(c[0] for c in spy.calls) == ["data_app_a", "data_app_b"]
 
 
-def test_legacy_backend_never_rebuilds_on_append(monkeypatch):
-    import src.analytics_backend as ab
-
-    monkeypatch.setattr(ab, "analytics_backend", lambda: "legacy")
-    spy = _Spy()
+def test_a_failed_first_rebuild_is_retried_after_the_window(ducklake, monkeypatch):
+    spy = _Spy(outcomes=[False, True])
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
     tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    assert spy.calls == []
-    assert tables_service._pending_rebuild == {}
-
-
-def test_a_failed_leading_rebuild_is_retried_after_the_window(ducklake, monkeypatch):
-    spy = _Spy(outcomes=[False, True])  # the leading attempt fails, the retry succeeds
-    monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
-    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    assert [c[0] for c in spy.calls] == ["data_app_a"], "the leading edge ran"
-    assert "data_app_a" in tables_service._pending_rebuild, "the failure re-armed the trailing timer"
     assert spy.event.wait(timeout=5.0), "no automatic retry after the failed rebuild"
     assert _settled(lambda: tables_service._rebuild_failures == {} and tables_service._pending_rebuild == {})
     assert [c[0] for c in spy.calls] == ["data_app_a", "data_app_a"]
@@ -142,7 +115,8 @@ def test_a_failed_deferred_rebuild_is_retried_too(ducklake, monkeypatch):
     spy = _Spy(outcomes=[True, False, True], target=3)  # leading ok, deferred fails, its retry succeeds
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
     tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    tables_service._maybe_schedule_rebuild_for_append("data_app_a")  # arms the deferred rebuild
+    assert _settled(lambda: len(spy.calls) == 1 and "data_app_a" not in tables_service._pending_rebuild)
+    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
     # Two window closes are needed here (deferred rebuild, then its retry
     # after the deferred one fails), so the timeout scales to more than
     # 2x the debounce window plus headroom.
@@ -160,13 +134,11 @@ def test_retries_give_up_after_the_cap(monkeypatch):
     spy = _Spy(outcomes=[False] * 10, target=99)
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
     tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    time.sleep(0.6)
+    assert _settled(lambda: tables_service._pending_rebuild == {} and tables_service._rebuild_failures == {})
     assert len(spy.calls) == 3, "exactly the capped number of attempts, then it stops"
-    assert tables_service._pending_rebuild == {}
-    assert tables_service._rebuild_failures == {}
 
 
-def test_best_effort_rebuild_does_a_full_rebuild_on_ducklake_when_asked(monkeypatch):
+def test_best_effort_rebuild_does_a_full_rebuild_when_asked_on_both_backends(monkeypatch):
     import src.analytics_backend as ab
     import src.orchestrator as orch
 
@@ -181,11 +153,11 @@ def test_best_effort_rebuild_does_a_full_rebuild_on_ducklake_when_asked(monkeypa
 
     monkeypatch.setattr(orch, "SyncOrchestrator", _Orch)
     monkeypatch.setattr(ab, "analytics_backend", lambda: "ducklake")
-    assert tables_service._best_effort_rebuild("data_app_a", full_on_ducklake=True) is True
+    assert tables_service._best_effort_rebuild("data_app_a", full=True) is True
     assert tables_service._best_effort_rebuild("data_app_a") is True
     monkeypatch.setattr(ab, "analytics_backend", lambda: "legacy")
-    assert tables_service._best_effort_rebuild("data_app_a", full_on_ducklake=True) is True
-    assert calls == ["rebuild", "rebuild_source:data_app_a", "rebuild_source:data_app_a"]
+    assert tables_service._best_effort_rebuild("data_app_a", full=True) is True
+    assert calls == ["rebuild", "rebuild_source:data_app_a", "rebuild"]
 
 
 def test_best_effort_rebuild_reports_failure(monkeypatch):
@@ -250,22 +222,43 @@ def test_a_failed_rebuild_leaves_a_durable_marker_and_a_success_clears_it(data_d
     assert tables_service.pending_rebuild_sources() == []
 
 
-def test_a_full_ducklake_rebuild_clears_every_marker(data_dir, monkeypatch):
-    import src.analytics_backend as ab
+@pytest.mark.parametrize("append", [False, True])
+def test_a_change_owed_while_a_rebuild_runs_stays_owed_after_it(data_dir, monkeypatch, append):
+    def rebuild_that_races_a_change(source, *, full=False):
+        tables_service._stamp_rebuild_owed(source, append=append)
+        return True
 
-    monkeypatch.setattr(ab, "analytics_backend", lambda: "ducklake")
-    monkeypatch.setattr(tables_service, "_best_effort_rebuild", _Spy(target=99))
-    tables_service._mark_rebuild_pending("data_app_a")
-    tables_service._mark_rebuild_pending("data_app_b")
+    monkeypatch.setattr(tables_service, "_best_effort_rebuild", rebuild_that_races_a_change)
+    tables_service._stamp_rebuild_owed("data_app_a", append=append)
 
-    assert tables_service._rebuild_and_track("data_app_a", full_on_ducklake=True) is True
-    assert tables_service.pending_rebuild_sources() == [], "a full rebuild reconciled every source"
+    assert tables_service._rebuild_and_track("data_app_a") is True
+    assert tables_service.pending_rebuild_sources() == ["data_app_a"]
+
+
+def test_a_delete_marker_stays_full_until_a_rebuild_clears_it(data_dir, monkeypatch):
+    spy = _Spy(outcomes=[False, True], target=99)
+    seen: list[bool] = []
+
+    def recording(source, *, full=False):
+        seen.append(full)
+        return spy(source, full=full)
+
+    monkeypatch.setattr(tables_service, "_best_effort_rebuild", recording)
+    tables_service._stamp_rebuild_owed("data_app_a", full=True)
+    tables_service._stamp_rebuild_owed("data_app_a")
+
+    with pytest.raises(RuntimeError):
+        tables_service.run_owed_rebuild("data_app_a")
+    tables_service.run_owed_rebuild("data_app_a")
+    tables_service.run_owed_rebuild("data_app_a")
+    assert seen == [True, True]
+    assert tables_service.pending_rebuild_sources() == []
 
 
 def test_a_per_source_rebuild_clears_only_its_own_marker(data_dir, monkeypatch):
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", _Spy(target=99))
-    tables_service._mark_rebuild_pending("data_app_a")
-    tables_service._mark_rebuild_pending("data_app_b")
+    tables_service._stamp_rebuild_owed("data_app_a")
+    tables_service._stamp_rebuild_owed("data_app_b")
 
     assert tables_service._rebuild_and_track("data_app_a") is True
     assert tables_service.pending_rebuild_sources() == ["data_app_b"]
@@ -276,10 +269,9 @@ def test_the_append_scheduler_picks_up_a_marker_left_by_a_previous_process(data_
     on disk is what lets the NEXT append (on any app) re-arm the rebuild."""
     spy = _Spy(target=2)
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
-    tables_service._mark_rebuild_pending("data_app_restarted")  # "left behind" by the dead process
+    tables_service._stamp_rebuild_owed("data_app_restarted")
 
     tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    assert [c[0] for c in spy.calls] == ["data_app_a"], "the appended source rebuilds on the leading edge"
     assert "data_app_restarted" in tables_service._pending_rebuild, "the orphaned marker got a timer"
     assert spy.event.wait(timeout=5.0), "the recovered source was never rebuilt"
     assert _settled(lambda: tables_service.pending_rebuild_sources() == [])
@@ -294,8 +286,9 @@ def test_giving_up_on_retries_keeps_the_marker_for_the_nightly_sweep(data_dir, m
     monkeypatch.setattr(tables_service, "_MAX_REBUILD_RETRIES", 2)
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", _Spy(outcomes=[False] * 10, target=99))
     tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    time.sleep(0.4)
-    assert tables_service._pending_rebuild == {}, "the in-process retries stopped at the cap"
+    assert _settled(lambda: tables_service._pending_rebuild == {} and tables_service._rebuild_failures == {}), (
+        "the in-process retries stopped at the cap"
+    )
     assert tables_service.pending_rebuild_sources() == ["data_app_a"], "…but the owed rebuild is still recorded"
 
 
@@ -313,7 +306,7 @@ def test_rebuild_if_owed_runs_one_full_rebuild_and_clears_the_markers(data_dir, 
     assert tables_service.rebuild_if_owed() is False, "nothing owed → no rebuild"
     assert calls == []
 
-    tables_service._mark_rebuild_pending("data_app_old")
+    tables_service._stamp_rebuild_owed("data_app_old")
     assert tables_service.rebuild_if_owed(["data_app_compacted"]) is True
     assert calls == ["rebuild"], "one full rebuild covers every owed source"
     assert tables_service.pending_rebuild_sources() == []
@@ -331,3 +324,74 @@ def test_rebuild_if_owed_keeps_the_markers_when_the_rebuild_fails(data_dir, monk
     assert tables_service.pending_rebuild_sources() == ["data_app_compacted"], (
         "a touched source is recorded BEFORE the rebuild runs, so a failure cannot lose it"
     )
+
+
+def _write_extract(data_dir, source, table):
+    import duckdb
+
+    source_dir = data_dir / "extracts" / source
+    (source_dir / "data").mkdir(parents=True)
+    duckdb.connect().execute(
+        f"COPY (SELECT 1 AS q1) TO '{source_dir / 'data' / (table + '.parquet')}' (FORMAT PARQUET)"
+    )
+    ext = duckdb.connect(str(source_dir / "extract.duckdb"))
+    ext.execute(
+        "CREATE TABLE _meta (table_name VARCHAR, description VARCHAR, rows BIGINT, size_bytes BIGINT, "
+        "extracted_at TIMESTAMP, query_mode VARCHAR)"
+    )
+    ext.execute(f"INSERT INTO _meta VALUES ('{table}', '', 1, 10, now(), 'local')")
+    ext.close()
+
+
+def test_an_append_stamps_its_own_table_and_leaves_other_tables_last_sync_alone(data_dir):
+    from src.repositories import sync_state_repo
+
+    _write_extract(data_dir, "data_app_a", "app_answers")
+    _write_extract(data_dir, "keboola", "orders")
+    repo = sync_state_repo()
+    repo.update_sync("orders", rows=1, file_size_bytes=10, hash="h")
+    before = repo.get_table_state("orders")["last_sync"]
+
+    tables_service._maybe_schedule_rebuild_for_append("data_app_a", "app_answers")
+
+    assert _settled(lambda: tables_service.pending_rebuild_sources() == [])
+    stamped = repo.get_table_state("app_answers")
+    assert stamped is not None and stamped["hash"]
+    assert repo.get_table_state("orders")["last_sync"] == before
+
+
+def test_a_failed_append_refresh_leaves_a_marker_that_a_successful_retry_clears(data_dir):
+    from src.repositories import sync_state_repo
+
+    assert tables_service._refresh_after_append("data_app_a") is False
+    assert tables_service.pending_rebuild_sources() == ["data_app_a"]
+
+    _write_extract(data_dir, "data_app_a", "app_answers")
+    assert tables_service._refresh_after_append("data_app_a") is True
+    assert tables_service.pending_rebuild_sources() == []
+    assert sync_state_repo().get_table_state("app_answers") is not None
+
+
+def test_an_append_refresh_leaves_sibling_tables_of_the_same_app_unstamped(data_dir):
+    import duckdb
+
+    from src.repositories import sync_state_repo
+
+    _write_extract(data_dir, "data_app_a", "app_answers")
+    ext = duckdb.connect(str(data_dir / "extracts" / "data_app_a" / "extract.duckdb"))
+    ext.execute("INSERT INTO _meta VALUES ('app_other', '', 1, 10, now(), 'local')")
+    ext.close()
+
+    tables_service._maybe_schedule_rebuild_for_append("data_app_a", "app_answers")
+
+    assert _settled(lambda: tables_service.pending_rebuild_sources() == [])
+    assert sync_state_repo().get_table_state("app_answers") is not None
+    assert sync_state_repo().get_table_state("app_other") is None
+
+
+def test_a_successful_append_refresh_keeps_a_marker_left_by_a_failed_delete_rebuild(data_dir):
+    _write_extract(data_dir, "data_app_a", "app_answers")
+    tables_service._stamp_rebuild_owed("data_app_a")
+
+    assert tables_service._refresh_after_append("data_app_a") is True
+    assert tables_service.pending_rebuild_sources() == ["data_app_a"]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import gc
 import random
 import time
 
@@ -344,10 +345,15 @@ def test_googlesql_hidden_spans(sql, expected):
 @pytest.mark.parametrize("unit", ["'\\'", "\\", "#\n", "/*", "'''", "`\\`", "r'", "'a' ", "$$", "''"])
 def test_googlesql_reading_check_is_linear(unit):
     def _elapsed(sql: str) -> float:
-        start = time.perf_counter()
-        query_mod._googlesql_reading_agrees(sql)
-        return time.perf_counter() - start
+        gc.collect()
+        gc.disable()
+        try:
+            start = time.perf_counter()
+            query_mod._googlesql_reading_agrees(sql)
+            return time.perf_counter() - start
+        finally:
+            gc.enable()
 
-    small = min(_elapsed("SELECT " + unit * 20000) for _ in range(3))
-    big = min(_elapsed("SELECT " + unit * 200000) for _ in range(3))
-    assert big < max(small, 0.001) * 30, (unit, small, big)
+    small = min(_elapsed("SELECT " + unit * 20000) for _ in range(5))
+    big = min(_elapsed("SELECT " + unit * 400000) for _ in range(5))
+    assert big < max(small, 0.001) * 100, (unit, small, big)

@@ -1,0 +1,16 @@
+{
+  "path": "/wallet/allowances",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Wallet allowances",
+    "chrome": "app",
+    "access": "wallet",
+    "admin": false
+  },
+  "gate": {
+    "waitFor": "body:not(:has([data-state-kind=\"loading\"]))"
+  }
+}

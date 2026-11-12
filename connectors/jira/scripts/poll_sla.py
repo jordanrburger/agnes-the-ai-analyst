@@ -44,6 +44,7 @@ from pathlib import Path
 
 import httpx
 import pandas as pd
+import pyarrow.parquet as pq
 
 # Add project root to sys.path for imports
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
@@ -57,12 +58,15 @@ from connectors.jira.scripts.backfill_sla import (
     configured_field_ids,
     load_config,
 )
+from connectors.jira.transform import resolved_refresh_columns
 
 setup_logging(__name__)
 logger = logging.getLogger(__name__)
 
 # Additional fields to fetch for self-healing stale status
 STATUS_FIELDS = ["status", "resolution", "resolutiondate", "updated"]
+
+UNSETTLED_SLA_LOOKBACK_DAYS = 90
 
 
 def fetch_sla_and_status(base_url: str, auth: tuple[str, str], issue_key: str) -> dict | None:
@@ -108,16 +112,17 @@ def fetch_sla_and_status(base_url: str, auth: tuple[str, str], issue_key: str) -
         return None
 
 
-def find_open_issues(parquet_dir: Path) -> tuple[list[str], int]:
-    """Open-ticket keys from the issues parquets, plus the unreadable-file count.
+def _has_ongoing_cycle(value: object) -> bool:
+    if not isinstance(value, str) or "ongoingCycle" not in value:
+        return False
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return False
+    return isinstance(parsed, dict) and parsed.get("ongoingCycle") is not None
 
-    Skipping an unreadable partition is right for making progress — the other
-    months' tickets still get polled — but it silently removes every open
-    ticket of that month from the working set, so their raw JSON stops being
-    refreshed and their SLA data goes stale at the source. The count exists so
-    `run()` can fold that into `failed` instead of the poll getting faster and
-    greener as the hole grows.
-    """
+
+def find_open_issues(parquet_dir: Path) -> tuple[list[str], int]:
     issues_dir = parquet_dir / "issues"
     if not issues_dir.exists():
         logger.error(f"Issues Parquet directory not found: {issues_dir}")
@@ -132,12 +137,18 @@ def find_open_issues(parquet_dir: Path) -> tuple[list[str], int]:
 
     logger.info(f"Reading {len(parquet_files)} Parquet files from {issues_dir}")
 
-    columns = ["issue_key", "status_category"]
+    sla_columns = [column for _, column in resolved_refresh_columns()]
+    required = ["issue_key", "status_category"]
+    optional = ["updated_at", *sla_columns]
     dfs = []
     unreadable = 0
     for pf in parquet_files:
         try:
-            df = pd.read_parquet(pf, columns=columns)
+            present = set(pq.read_schema(pf).names)
+            missing = [c for c in required if c not in present]
+            if missing:
+                raise ValueError(f"missing required columns {missing}")
+            df = pd.read_parquet(pf, columns=required + [c for c in optional if c in present])
             dfs.append(df)
         except Exception as e:
             unreadable += 1
@@ -149,9 +160,21 @@ def find_open_issues(parquet_dir: Path) -> tuple[list[str], int]:
     all_issues = pd.concat(dfs, ignore_index=True)
     logger.info(f"Total issues in Parquet: {len(all_issues)}")
 
-    open_issues = all_issues[all_issues["status_category"] != "Done"]
-    issue_keys = open_issues["issue_key"].tolist()
+    is_open = all_issues["status_category"] != "Done"
+    issue_keys = all_issues.loc[is_open, "issue_key"].tolist()
     logger.info(f"Open issues: {len(issue_keys)}")
+
+    present_sla = [c for c in sla_columns if c in all_issues.columns]
+    if present_sla and "updated_at" in all_issues.columns:
+        cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=UNSETTLED_SLA_LOOKBACK_DAYS)
+        updated = pd.to_datetime(all_issues["updated_at"], utc=True, errors="coerce")
+        recent_done = ~is_open & (updated >= cutoff)
+        ongoing = pd.concat([all_issues[c].map(_has_ongoing_cycle) for c in present_sla], axis=1).any(axis=1)
+        unsettled = recent_done & ongoing
+        unsettled_keys = all_issues.loc[unsettled, "issue_key"].tolist()
+        logger.info(f"Done issues with an unsettled SLA: {len(unsettled_keys)}")
+        issue_keys += unsettled_keys
+
     return issue_keys, unreadable
 
 
@@ -197,9 +220,9 @@ def update_issue_sla(
         if isinstance(status_cat, dict):
             api_status_category = status_cat.get("name")
 
-    is_healed = api_status_category == "Done"
+    api_done = api_status_category == "Done"
 
-    if not has_data and not is_healed:
+    if not has_data and not api_done:
         logger.debug(f"No fresh field data and not resolved for {issue_key}")
         return "skipped"
 
@@ -215,6 +238,11 @@ def update_issue_sla(
 
         if "fields" not in data:
             data["fields"] = {}
+
+        local_status = data["fields"].get("status")
+        local_category = local_status.get("statusCategory") if isinstance(local_status, dict) else None
+        local_done = isinstance(local_category, dict) and local_category.get("name") == "Done"
+        is_healed = api_done and not local_done
 
         # Update the configured fields
         for field_id in configured_field_ids():

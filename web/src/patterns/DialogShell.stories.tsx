@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, Checkbox } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
 import { DialogHost, DialogShell } from './DialogShell'
@@ -15,7 +15,7 @@ const meta = {
     onDismiss: fn(),
     actions: (
       <>
-        <Button type="button" variant="outline">
+        <Button type="button" variant="invisible">
           Cancel
         </Button>
         <Button type="button" variant="primary">
@@ -31,6 +31,14 @@ type Story = StoryObj<typeof meta>
 
 export const Default: Story = {}
 
+export const Large: Story = {
+  args: {
+    size: 'large',
+    title: 'New agent',
+    body: 'A large dialog holds a picker with a list beside the chosen item. On a phone it fills the screen.',
+  },
+}
+
 export const WithForm: Story = {
   args: {
     title: 'Grant package',
@@ -44,6 +52,22 @@ export const WithForm: Story = {
           ))}
         </select>
       </label>
+    ),
+  },
+}
+
+export const WithCheckboxes: Story = {
+  args: {
+    title: 'Artifact audience',
+    body: 'Choose the groups whose members may open this artifact.',
+    children: (
+      <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
+        {sampleGroups.map((group, index) => (
+          <li key={group}>
+            <Checkbox defaultChecked={index === 0}>{group}</Checkbox>
+          </li>
+        ))}
+      </ul>
     ),
   },
 }

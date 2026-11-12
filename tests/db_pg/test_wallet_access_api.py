@@ -143,7 +143,7 @@ def _access(agent: str = "ag_x", funder: str = "ua", *, everyone: bool = False, 
     cred, _ = repo.open_operation(
         adapter="apify",
         buying_agent_id=agent,
-        funding_user_id=funder,
+        manager_user_id=funder,
         idempotency_key=uuid.uuid4().hex,
         fingerprint="f",
         amount_atomic=1_000_000,
@@ -514,7 +514,7 @@ def test_list_is_bounded_newest_first_and_batched(env):
     created += [_access(agent="ag_b", funder="ud") for _ in range(3)]
     many = _count_statements(get)
     assert many == few
-    newest = [a["id"] for a in reversed(created) if a["funding_user_id"] == "ua"]
+    newest = [a["id"] for a in reversed(created) if a["manager_user_id"] == "ua"]
     page = env["client"].get(_API, headers=_person("ub"), params={"limit": 5})
     assert page.status_code == 200, page.text
     assert [a["access_id"] for a in page.json()["accesses"]] == newest[:5]

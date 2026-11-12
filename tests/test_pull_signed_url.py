@@ -221,8 +221,11 @@ def test_signed_url_dns_rebind_mid_fetch_falls_back(tmp_path, monkeypatch):
     monkeypatch.setattr("cli.lib.pull.stream_download", _write_bytes_stream_download(GOOD_BYTES), raising=False)
 
     calls = {"n": 0}
+    real_getaddrinfo = socket.getaddrinfo
 
     def fake_getaddrinfo(host, *args, **kwargs):
+        if host != "attacker.example":
+            return real_getaddrinfo(host, *args, **kwargs)
         calls["n"] += 1
         ip = "8.8.8.8" if calls["n"] == 1 else "169.254.169.254"
         return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", (ip, 0))]

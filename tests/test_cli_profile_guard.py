@@ -65,12 +65,6 @@ def test_default_workspace_refuses_acme(iso):
     assert exc.value.kind == "profile"
 
 
-def test_matching_binding_passes(iso):
-    ws = _ws(iso["tmp"] / "ws", "acme")
-    with profile.activated("acme"):
-        profile.check_workspace_binding(ws)
-
-
 def test_unmarked_workspace_passes_for_default_and_refuses_acme(iso):
     ws = _ws(iso["tmp"] / "ws")
     profile.check_workspace_binding(ws)

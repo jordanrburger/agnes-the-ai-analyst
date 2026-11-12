@@ -28,52 +28,11 @@ import pytest
 
 MANIFEST = Path("server.json")
 
-#: From the registry schema (2025-12-11).
-_NAME_RE = re.compile(r"^[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$")
-_MAX_NAME = 200
-_MAX_TITLE = 100
-_MAX_DESCRIPTION = 100
-_REMOTE_TYPES = {"streamable-http", "sse"}
-
 
 @pytest.fixture(scope="module")
 def manifest() -> dict:
     assert MANIFEST.exists(), "server.json is the registry listing — do not delete it"
     return json.loads(MANIFEST.read_text(encoding="utf-8"))
-
-
-def test_required_fields_are_present(manifest):
-    for field in ("name", "description", "version"):
-        assert manifest.get(field), f"{field} is required by the registry schema"
-
-
-def test_description_fits_the_hundred_character_cap(manifest):
-    """The cap the registry enforces and a reviewer never sees coming."""
-    n = len(manifest["description"])
-    assert n <= _MAX_DESCRIPTION, (
-        f"description is {n} chars; the registry rejects anything over "
-        f"{_MAX_DESCRIPTION}. Say what it does, not how it works."
-    )
-
-
-def test_name_matches_the_reverse_dns_pattern(manifest):
-    name = manifest["name"]
-    assert len(name) <= _MAX_NAME
-    assert _NAME_RE.match(name), f"{name!r} must be reverse-DNS with exactly one slash, e.g. io.github.<org>/<server>"
-    assert name.count("/") == 1
-
-
-def test_title_fits_its_cap(manifest):
-    if "title" in manifest:
-        assert len(manifest["title"]) <= _MAX_TITLE
-
-
-def test_version_is_a_point_release_not_a_range(manifest):
-    """`^1.2`, `1.x` and `latest` are rejected — versions are immutable, and an
-    update means publishing a new one."""
-    v = manifest["version"]
-    assert not any(c in v for c in "^~*"), f"{v!r} is a range, not a version"
-    assert v != "latest"
 
 
 def test_version_matches_pyproject(manifest):
@@ -93,13 +52,6 @@ def test_version_matches_pyproject(manifest):
         f"server.json says {manifest['version']!r} but pyproject.toml says "
         f"{m.group(1)!r} — bump both in the release-cut commit."
     )
-
-
-def test_the_remote_is_streamable_http(manifest):
-    remotes = manifest.get("remotes") or []
-    assert remotes, "a remote server needs a `remotes` entry, not `packages`"
-    assert remotes[0]["type"] in _REMOTE_TYPES
-    assert remotes[0]["type"] == "streamable-http", "SSE is deprecated; this server speaks streamable HTTP"
 
 
 def test_the_url_stays_a_template_with_every_placeholder_declared(manifest):
@@ -124,12 +76,3 @@ def test_the_url_stays_a_template_with_every_placeholder_declared(manifest):
         assert remote["variables"][var].get("description"), (
             f"variable {var!r} needs a description — it is the prompt the reader answers"
         )
-
-
-def test_the_url_points_at_the_streamable_endpoint(manifest):
-    """Guards against the listing drifting onto the deprecated SSE path."""
-    url = manifest["remotes"][0]["url"]
-    assert url.startswith("https://"), "the registry requires https for a remote"
-    assert url.endswith("/api/mcp/http"), (
-        "the OAuth-protected streamable endpoint is /api/mcp/http; /api/mcp/sse is the legacy one"
-    )

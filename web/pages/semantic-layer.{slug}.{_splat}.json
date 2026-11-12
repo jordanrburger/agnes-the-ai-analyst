@@ -1,0 +1,9 @@
+{
+  "path": "/semantic-layer/{slug}/{_splat:path}",
+  "status": {
+    "state": "flipped"
+  },
+  "gate": {
+    "seed": "semantic-object"
+  }
+}

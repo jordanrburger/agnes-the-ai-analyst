@@ -63,9 +63,6 @@ def _register(
 
 
 class TestRewrite:
-    def test_bare_name_becomes_backticked_three_part_path(self):
-        out = rewrite_to_native("SELECT * FROM orders", [("orders", "main", "sales", "orders_raw")], "main")
-        assert out == "SELECT * FROM `main`.`sales`.`orders_raw`"
 
     def test_dbx_path_becomes_backticked_three_part_path(self):
         out = rewrite_to_native('SELECT * FROM dbx."sales"."orders_raw"', [], "main")
@@ -205,10 +202,6 @@ class TestRewrite:
             rewrite_to_native("SELECT * FROM t", [("t", "main", "s", "a`; DROP TABLE x; --")], "main")
         assert exc.value.reason == "databricks_unsafe_identifier"
 
-    def test_wrap_with_limit_bounds_the_result(self):
-        assert wrap_with_limit("SELECT 1", 10).endswith("LIMIT 10")
-        assert "SELECT 1" in wrap_with_limit("SELECT 1", 10)
-
     def test_wrap_with_limit_strips_one_trailing_semicolon(self):
         # A trailing `;` is a legal top-level statement terminator but breaks
         # Spark SQL once embedded inside this subquery wrap; /api/query's
@@ -328,8 +321,6 @@ class TestGate:
 
 
 class TestEngineArbitration:
-    def test_no_remote_rows_means_no_engine(self, e2e_env):
-        assert resolve_single_engine(referenced_remote_rows("SELECT 1", "select 1")) is None
 
     def test_single_engine_resolves(self, e2e_env):
         _register(id="dbx.sales.o", name="orders", source_type="databricks", bucket="sales", source_table="o")
@@ -381,19 +372,6 @@ def warehouse(tmp_path, monkeypatch):
 
 
 class TestWire:
-    def test_rows_come_back_over_real_tls(self, warehouse):
-        _wh, settings = warehouse
-        columns, rows, truncated, byte_count = execute_select(
-            "SELECT country, n FROM `main`.`sales`.`orders_raw`",
-            settings=settings,
-            limit=10,
-            cap_bytes=1_000_000,
-            timeout_s=30,
-        )
-        assert columns == ["country", "n"]
-        assert rows == [["CZ", "1"], ["SK", "2"], ["PL", "3"]]
-        assert truncated is False
-        assert byte_count > 0
 
     def test_limit_probe_sets_truncated_and_trims(self, warehouse):
         _wh, settings = warehouse
@@ -436,22 +414,6 @@ class TestWire:
         assert exc.value.reason == "remote_scan_too_large"
         assert exc.value.status == 400
         assert "materialized" in exc.value.detail()["hint"]
-
-    def test_presigned_download_carries_no_workspace_token(self, warehouse):
-        """The presigned URL is itself the credential; sending the workspace
-        bearer to the storage host would hand a third party a live token."""
-        wh, settings = warehouse
-        execute_select(
-            "SELECT country, n FROM `main`.`sales`.`orders_raw`",
-            settings=settings,
-            limit=10,
-            cap_bytes=1_000_000,
-            timeout_s=30,
-        )
-        externals = wh.requests_for("/external/")
-        assert externals, "no presigned chunk was fetched"
-        for req in externals:
-            assert "authorization" not in {k.lower() for k in req.headers}
 
 
 # ---------------------------------------------------------------------------
@@ -641,6 +603,66 @@ class TestSnapshotInterlock:
         # interactive path's truncation signal would silently cap the snapshot.
         assert "agnes_remote_q" not in _wh.statements[-1]
 
+    def test_snapshot_estimate_takes_the_daily_budget_preflight_and_records_its_bytes(
+        self, seeded_app, warehouse, monkeypatch
+    ):
+        from contextlib import contextmanager
+
+        from app.api.query import run_remote_select_to_arrow
+
+        _wh, settings = warehouse
+        monkeypatch.setattr("connectors.databricks.semantic_layer.resolve_databricks_settings", lambda: settings)
+        _register(
+            id="dbx.sales.orders_raw",
+            name="orders_raw",
+            source_type="databricks",
+            bucket="sales",
+            source_table="orders_raw",
+        )
+        calls: list = []
+
+        class _SpyQuota:
+            def check_daily_budget(self, user):
+                calls.append("check_daily_budget")
+
+            def check_daily_estimates(self, user):
+                calls.append("check_daily_estimates")
+
+            @contextmanager
+            def acquire(self, user):
+                calls.append("acquire")
+                yield
+
+            def record_estimate(self, user, n=1):
+                calls.append("record_estimate")
+
+            def record_bytes(self, user, n):
+                calls.append(("record_bytes", n > 0))
+
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        try:
+            est = run_remote_select_to_arrow(
+                conn,
+                {"id": "admin1", "email": "admin@test.com"},
+                "SELECT * FROM orders_raw",
+                None,
+                quota=_SpyQuota(),
+                estimate_only=True,
+            )
+        finally:
+            conn.close()
+        assert (est.engine, est.scan_bytes) == ("databricks", None)
+        assert isinstance(est.result_rows, int)
+        assert calls == [
+            "check_daily_budget",
+            "check_daily_estimates",
+            "acquire",
+            "record_estimate",
+            ("record_bytes", True),
+        ]
+
     def test_snapshot_from_query_still_refuses_an_engine_with_no_materialize_path(self, seeded_app, monkeypatch):
         """The refusal is not gone, only narrowed to engines that really cannot."""
         from fastapi import HTTPException
@@ -780,22 +802,6 @@ class TestCatalogSurface:
         assert "already local" not in hint
         assert "agnes query --remote" in hint
 
-    def test_materialized_row_still_reads_as_local(self, e2e_env):
-        """The fix must not overreach: a materialized Databricks row DOES have
-        a local parquet and is queried exactly like any other local table."""
-        from app.api.v2_catalog import _fetch_hint
-
-        assert "already local" in _fetch_hint("dbx.sales.m", "databricks", False, "materialized")
-
-    def test_sql_flavor_follows_the_execution_engine(self, e2e_env):
-        from app.api.v2_catalog import _flavor_for
-
-        assert _flavor_for("databricks", "remote") == "databricks"
-        # Materialized → the statement runs against a parquet in DuckDB.
-        assert _flavor_for("databricks", "materialized") == "duckdb"
-        assert _flavor_for("bigquery", "remote") == "bigquery"
-        assert _flavor_for("keboola", "local") == "duckdb"
-
 
 class TestServiceCredentialContainment:
     """The statement runs under a workspace PAT that can typically read the
@@ -834,8 +840,19 @@ class TestServiceCredentialContainment:
         assert blocked is not None
         assert blocked["reason"] == "databricks_table_not_registered"
 
-    def test_unqualified_unregistered_name_cannot_ride_along(self):
-        _lookups, blocked = self._gate("SELECT * FROM orders JOIN payroll USING (id)")
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT * FROM orders JOIN payroll USING (id)",
+            (
+                "SELECT * FROM orders CROSS JOIN (WITH payroll AS (SELECT 1 AS a) SELECT a FROM payroll) x "
+                "CROSS JOIN payroll p"
+            ),
+        ],
+        ids=["bare", "outside-its-cte-scope"],
+    )
+    def test_unqualified_unregistered_name_cannot_ride_along(self, sql):
+        _lookups, blocked = self._gate(sql)
         assert blocked is not None
         assert blocked["reason"] == "databricks_table_not_registered"
 

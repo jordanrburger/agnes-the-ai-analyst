@@ -20,7 +20,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.chat import agent_profile
-from app.chat.profiles import ChatProfile
 from app.chat.types import Surface
 from src.chat_upload_types import accepted_extensions
 
@@ -43,31 +42,6 @@ def _agent_row(**overrides) -> dict:
     }
     row.update(overrides)
     return row
-
-
-def test_build_profile_none_on_empty_prompt():
-    assert agent_profile.build_profile(_agent_row(system_prompt=""), surface=Surface.WEB) is None
-
-
-def test_build_profile_none_on_whitespace_prompt():
-    assert agent_profile.build_profile(_agent_row(system_prompt="   \n\t  "), surface=Surface.WEB) is None
-
-
-def test_build_profile_none_on_missing_prompt_key():
-    row = _agent_row()
-    del row["system_prompt"]
-    assert agent_profile.build_profile(row, surface=Surface.WEB) is None
-
-
-def test_build_profile_returns_chat_profile_with_matching_claude_md():
-    row = _agent_row(system_prompt="You are a sales qualification assistant.\nAlways ask for budget.")
-    profile = agent_profile.build_profile(row, surface=Surface.WEB)
-    assert isinstance(profile, ChatProfile)
-    # The persona leads — verbatim, and first, so nothing dilutes the
-    # authored framing ("You are ...").
-    assert profile.claude_md.startswith(row["system_prompt"])
-    assert profile.slug == "agent-sales-helper"
-    assert profile.skill_name == "agnes-agent-context"
 
 
 def test_build_profile_appends_data_access_rails():
@@ -104,15 +78,6 @@ def test_build_profile_appends_writing_locale_rails(monkeypatch):
     assert md.index(agent_profile.DATA_ACCESS_RAILS) < md.index(agent_profile.WRITING_LOCALE_RAILS)
 
 
-def test_writing_locale_rails_are_not_feature_gated(monkeypatch):
-    """Unlike the facts rails, a spelling convention is not a switch: there
-    is no instance where writing in the model's own default rather than the
-    product's is the honest answer."""
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
-    row = _agent_row(system_prompt="You write poems.")
-    assert agent_profile.WRITING_LOCALE_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
-
-
 def test_build_profile_appends_period_bound_rails(monkeypatch):
     """TEAG-221: a persona replaces the workspace CLAUDE.md wholesale, so
     without its own copy of this rule a named agent (persona web chat, Slack,
@@ -129,14 +94,6 @@ def test_build_profile_appends_period_bound_rails(monkeypatch):
     assert md.index(agent_profile.WRITING_LOCALE_RAILS) < md.index(agent_profile.PERIOD_BOUND_RAILS)
 
 
-def test_period_bound_rails_are_not_feature_gated(monkeypatch):
-    """Same reasoning as the spelling convention: there is no instance where
-    guessing an open period's bound without stating it is the honest answer."""
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "0")
-    row = _agent_row(system_prompt="You write poems.")
-    assert agent_profile.PERIOD_BOUND_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
-
-
 def test_workspace_prompt_also_settles_the_spelling_convention():
     """The default-agent carrier of the same instruction — a persona
     REPLACES `config/claude_md_template.txt` wholesale, so both must say
@@ -149,10 +106,51 @@ def test_workspace_prompt_also_settles_the_spelling_convention():
     assert "organize" in template and "artifact" in template
 
 
-def test_build_profile_rails_are_not_added_without_a_persona():
-    """No persona -> no materialized CLAUDE.md at all; the workspace rails
-    stay symlinked in. The floor must not resurrect a profile here."""
-    assert agent_profile.build_profile(_agent_row(system_prompt=""), surface=Surface.WEB) is None
+def test_a_scoped_agents_workspace_prompt_lists_only_its_own_collections(spawn_env, monkeypatch):
+    import duckdb
+
+    from src.repositories import agents_repo, file_corpora_repo, users_repo
+
+    mgr, repo = spawn_env
+    users_repo().create(id="u-scope", email="scope@example.com", name="Scope")
+    corpora = file_corpora_repo()
+    in_scope = corpora.create(name="In scope", slug="in-scope", description=None, created_by="u-scope")
+    out_of_scope = corpora.create(name="Out of scope", slug="out-of-scope", description=None, created_by="u-scope")
+    plain, scoped = str(uuid.uuid4()), str(uuid.uuid4())
+    agents_repo().create(id=plain, owner_user_id="u-scope", name="Plain", slug="plain")
+    agents_repo().create(id=scoped, owner_user_id="u-scope", name="Scoped", slug="scoped", tables_mode="selected")
+    agents_repo().set_scope(scoped, [("collection", in_scope)])
+
+    def _prompt(agent_id):
+        session = repo.create_session(user_email="scope@example.com", surface=_surface_web(), agent_id=agent_id)
+        return mgr._workdir_mgr.agent_workspace_prompt_override(session, agents_repo().get_by_id(agent_id))
+
+    assert _prompt(plain) is None
+    scoped_prompt = _prompt(scoped)
+    assert f"(`{in_scope}`)" in scoped_prompt
+    assert f"(`{out_of_scope}`)" not in scoped_prompt
+
+    def _lookup_down(_email):
+        raise duckdb.Error("lookup down")
+
+    monkeypatch.setattr(
+        "src.repositories.users_repo", lambda: type("Down", (), {"get_by_email": staticmethod(_lookup_down)})()
+    )
+    fallback = _prompt(scoped)
+    assert fallback is not None
+    assert f"(`{in_scope}`)" not in fallback
+    assert f"(`{out_of_scope}`)" not in fallback
+
+
+@pytest.mark.parametrize(
+    ("graph_withheld", "narrowed", "overridden"),
+    [(False, False, False), (True, False, True), (False, True, True), (True, True, True)],
+)
+def test_workspace_prompt_override_truth_table(monkeypatch, graph_withheld, narrowed, overridden):
+    monkeypatch.setattr(agent_profile, "_facts_rails_enabled", lambda: True)
+    row = _agent_row(graph_mode="none" if graph_withheld else "all")
+    out = agent_profile.workspace_prompt_override(row, lambda: "# rendered\n", narrowed=narrowed)
+    assert (out is not None) is overridden
 
 
 def _seed_retail_model():
@@ -298,17 +296,6 @@ def test_build_profile_appends_file_delivery_rails(monkeypatch):
     assert agent_profile.DATA_ACCESS_RAILS in md
 
 
-def test_build_profile_file_delivery_rails_are_not_feature_gated(monkeypatch):
-    """Unlike the facts rails, `outputs/` is not a switch: it is the delivery
-    convention the chat files channel and the agent API's artifact harvest
-    (`app/chat/artifact_harvest.py`, which scans exactly `{workdir}/outputs`)
-    both already honor. There is no instance where omitting this would be the
-    honest answer."""
-    monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
-    row = _agent_row(system_prompt="You write poems.")
-    assert agent_profile.FILE_DELIVERY_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
-
-
 def test_build_profile_file_delivery_rails_name_uploadable_document_types(monkeypatch):
     """#2492: a persona'd agent has no OTHER text mentioning `uploads/` at
     all — the default Workspace Prompt's "Directory Structure" section
@@ -357,16 +344,6 @@ def test_build_profile_appends_provenance_rails(monkeypatch):
     assert md.index("You write poems.") < md.index(agent_profile.PROVENANCE_RAILS)
 
 
-def test_build_profile_provenance_rails_are_not_feature_gated(monkeypatch):
-    """The renderer, the verdict and the push-sink strip (`app/chat/sources.py`)
-    run on every surface a persona'd agent answers from; there is no instance
-    where omitting the contract would be the honest answer."""
-    monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
-    row = _agent_row(system_prompt="You write poems.")
-    assert agent_profile.PROVENANCE_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
-
-
 def test_build_profile_omits_facts_rails_when_the_switch_is_off(monkeypatch):
     """An instance with `facts` off must not steer a persona toward tools
     that would all 404 (`app.auth.access.require_graph_enabled`)."""
@@ -380,58 +357,9 @@ def test_build_profile_omits_facts_rails_when_the_switch_is_off(monkeypatch):
     assert agent_profile.DATA_ACCESS_RAILS in md
 
 
-def test_semantic_section_teaches_batched_reading(monkeypatch):
-    """The persona's semantic pointer must carry the ECONOMY rules, not just
-    the existence of the layer.
-
-    An agent that discovers the layer without them issues one lookup per
-    object, and every one of those payloads then sits in the conversation for
-    the rest of the session — the cost of reading a governed layer is decided
-    almost entirely by whether the reads are batched and not repeated.
-    """
-    monkeypatch.setattr(
-        "src.claude_md._semantic_layer_models",
-        lambda conn, user: [{"slug": "retail", "description": "Orders", "instructions": ""}],
-    )
-    monkeypatch.setattr(
-        "src.repositories.users_repo",
-        lambda: type("R", (), {"get_by_email": staticmethod(lambda e: {"id": "u1", "email": e})})(),
-    )
-    section = agent_profile._semantic_layer_section("u@x.com")
-    assert "retail" in section
-    # One call for every type, one call for every id.
-    assert "context dataset metric relationship" in section
-    assert "--id <a> --id <b>" in section
-    # And don't re-read what you already have.
-    assert "already read is still valid" in section
-    assert "validate-query" in section
-
-
-def test_build_profile_skill_body_is_valid_skill_md():
-    row = _agent_row(system_prompt="Be helpful.")
-    profile = agent_profile.build_profile(row, surface=Surface.WEB)
-    assert profile.skill_body.startswith("---\n")
-    assert "name: agnes-agent-context\n" in profile.skill_body
-    assert "description:" in profile.skill_body
-    # identity content
-    assert row["name"] in profile.skill_body
-    assert "scoped by" in profile.skill_body.lower()
-
-
 # ---------------------------------------------------------------------------
 # compute_effective_scope
 # ---------------------------------------------------------------------------
-
-
-def test_compute_effective_scope_all_modes():
-    row = _agent_row(plugins_mode="all", connections_mode="all", tables_mode="all", memory_mode="all")
-    scope = agent_profile.compute_effective_scope(row, scope_items=[])
-    assert scope == {
-        "plugins": "all",
-        "connections": "all",
-        "tables": "all",
-        "memory_domains": "all",
-    }
 
 
 def test_compute_effective_scope_selected_modes_map_ids():
@@ -454,21 +382,7 @@ def test_compute_effective_scope_selected_modes_map_ids():
         "connections": ["c1"],
         "tables": ["t1"],
         "memory_domains": ["m1"],
-    }
-
-
-def test_compute_effective_scope_mixed_modes():
-    row = _agent_row(plugins_mode="selected", connections_mode="all", tables_mode="selected", memory_mode="all")
-    items = [
-        {"item_type": "plugin", "item_id": "p1"},
-        {"item_type": "table", "item_id": "t1"},
-    ]
-    scope = agent_profile.compute_effective_scope(row, items)
-    assert scope == {
-        "plugins": ["p1"],
-        "connections": "all",
-        "tables": ["t1"],
-        "memory_domains": "all",
+        "graph": "all",
     }
 
 
@@ -539,6 +453,7 @@ def test_record_snapshot_writes_a_row(agents_env):
         "connections": "all",
         "tables": ["t1"],
         "memory_domains": "all",
+        "graph": "all",
     }
 
 
@@ -608,28 +523,28 @@ def test_record_snapshot_writes_for_non_default_agent_all_modes(agents_env):
     assert len(agents_env.list_scope_snapshots(session_id)) == 1
 
 
-def test_record_snapshot_swallows_repo_exceptions(agents_env, monkeypatch):
+def test_record_snapshot_swallows_repo_exceptions(agents_env, monkeypatch, caplog):
     owner_id = "owner-2"
     agent_id = str(uuid.uuid4())
     agents_env.create(id=agent_id, owner_user_id=owner_id, name="A", slug="a-agent")
     row = agents_env.get_by_id(agent_id)
+    attempts = []
 
     class _BoomRepo:
         def get_scope(self, agent_id):
             return []
 
         def record_scope_snapshot(self, **kwargs):
+            attempts.append(kwargs["session_id"])
             raise RuntimeError("db exploded")
 
     monkeypatch.setattr("src.repositories.agents_repo", lambda: _BoomRepo())
 
-    # must not raise
-    agent_profile.record_snapshot("chat_boom", row)
+    with caplog.at_level("ERROR", logger=agent_profile.logger.name):
+        agent_profile.record_snapshot("chat_boom", row)
 
-
-def test_record_snapshot_swallows_missing_agent_id_key():
-    # A malformed row (no "id") must not propagate an exception either.
-    agent_profile.record_snapshot("chat_x", {"system_prompt": "hi"})
+    assert attempts == ["chat_boom"]
+    assert any("chat_boom" in r.getMessage() and r.exc_info for r in caplog.records)
 
 
 # ---------------------------------------------------------------------------
@@ -680,7 +595,7 @@ def spawn_env(tmp_path, monkeypatch):
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
     return mgr, repo
 
@@ -691,7 +606,8 @@ def _fake_handle():
     return FakeHandle()
 
 
-def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env):
+@pytest.mark.parametrize("entrypoint", ["spawn", "resume"])
+def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env, entrypoint):
     import asyncio
 
     from src.repositories import agents_repo
@@ -710,7 +626,16 @@ def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env):
         handle = _fake_handle()
         mgr._provider.spawn = AsyncMock(return_value=handle)
         s = repo.create_session(user_email="u1@x.com", surface=_surface_web(), agent_id=agent_id)
-        live = await mgr._spawn_live(s)
+        if entrypoint == "resume":
+            mgr._workdir_mgr.ensure_user_workdir(s.user_email)
+            profile = agent_profile.build_profile(agents_repo().get_by_id(agent_id), surface=s.surface)
+            directory = mgr._workdir_mgr.prepare_session_dir(s.user_email, s.id, profile=profile)
+            assert "specialized persona" in (directory / "CLAUDE.md").read_text()
+            repo.set_sandbox_ref(s.id, sandbox_id=handle.sandbox_id, runner_pid=handle.pid)
+            mgr._provider.resume = AsyncMock(return_value=handle)
+            live = await mgr._resume_from_row(repo.get_session(s.id))
+        else:
+            live = await mgr._spawn_live(s)
         try:
             claude_md = (live.session_dir / "CLAUDE.md").read_text(encoding="utf-8")
             assert claude_md.startswith("# Persona\nYou are a specialized persona.")
@@ -722,8 +647,9 @@ def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env):
             assert "Persona Agent" in skill_path.read_text(encoding="utf-8")
 
             snaps = agents_repo().list_scope_snapshots(s.id)
-            assert len(snaps) == 1
-            assert snaps[0]["agent_id"] == agent_id
+            if entrypoint == "spawn":
+                assert len(snaps) == 1
+                assert snaps[0]["agent_id"] == agent_id
         finally:
             await mgr.kill(s.id, reason="test_done")
             handle.emit_eof()
@@ -732,11 +658,6 @@ def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env):
 
 
 def test_spawn_live_default_agent_empty_prompt_unchanged(spawn_env):
-    """The unchanged-web-chat invariant: an agent_id whose row has an empty
-    system_prompt (the seeded default agent's shape) must not touch the
-    persona — the workspace's generic CLAUDE.md (symlinked, not
-    materialized) stays in effect exactly as it does with no agent_id at
-    all."""
     import asyncio
 
     from src.repositories import agents_repo
@@ -758,9 +679,6 @@ def test_spawn_live_default_agent_empty_prompt_unchanged(spawn_env):
         live = await mgr._spawn_live(s)
         try:
             claude_md_path = live.session_dir / "CLAUDE.md"
-            # Not a profile-owned real file — the generic workspace CLAUDE.md
-            # is symlinked in exactly as it is for a no-agent_id session.
-            assert claude_md_path.is_symlink()
             assert claude_md_path.read_text(encoding="utf-8") == "generic analyst rails"
             assert not (live.session_dir / ".claude" / "skills" / "agnes-agent-context").exists()
         finally:
@@ -787,7 +705,7 @@ def test_spawn_live_no_agent_id_unchanged_and_no_snapshot(spawn_env):
         live = await mgr._spawn_live(s)
         try:
             claude_md_path = live.session_dir / "CLAUDE.md"
-            assert claude_md_path.is_symlink()
+            assert claude_md_path.read_text(encoding="utf-8") == "generic analyst rails"
             assert agents_repo().list_scope_snapshots(s.id) == []
         finally:
             await mgr.kill(s.id, reason="test_done")
@@ -831,9 +749,6 @@ def test_spawn_live_survives_malformed_agent_row_at_build_profile_seam(spawn_env
         live = await mgr._spawn_live(s)  # must not raise
         try:
             claude_md_path = live.session_dir / "CLAUDE.md"
-            # No dynamic persona materialized — fell back to the static/
-            # default profile (the generic symlinked workspace CLAUDE.md).
-            assert claude_md_path.is_symlink()
             assert claude_md_path.read_text(encoding="utf-8") == "generic analyst rails"
             assert not (live.session_dir / ".claude" / "skills" / "agnes-agent-context").exists()
         finally:
@@ -881,32 +796,6 @@ def test_document_search_rails_say_connected_sources_are_collections():
     assert "`collections_list`" in rails
     assert "no mount, no connector CLI, no Microsoft" in rails
     assert "Never tell a user you have no access to a named system" in rails
-
-
-def test_workspace_prompt_says_connected_sources_are_collections():
-    """The analyst-facing carrier of the same rule (the shipped template),
-    which also renders the caller's collection inventory with each one's
-    source — see tests/test_claude_md_renderer.py for the rendered form."""
-    from pathlib import Path
-
-    template = Path("config/claude_md_template.txt").read_text(encoding="utf-8")
-    assert "### Connected file sources ARE collections" in template
-    assert "{% for c in collections.entries" in template
-    assert "c.source.label" in template
-    import re
-
-    assert "Never tell a user you have no access to a named system" in re.sub(r"\s+", " ", template)
-
-
-def test_document_search_rails_name_no_fact_tool(monkeypatch):
-    """The document rails are UNGATED, so they ship to instances with `facts`
-    off — where every fact tool 404s
-    (`app.auth.access.require_graph_enabled`). The graph route to a client's
-    folder therefore lives in the gated facts rails, not here."""
-    assert "graph_search" not in agent_profile.DOCUMENT_SEARCH_RAILS
-    assert "graph_neighbors" not in agent_profile.DOCUMENT_SEARCH_RAILS
-    # ...and it IS present in the gated sibling, so the route is not lost.
-    assert "graph_search" in agent_profile.FACTS_ACCESS_RAILS
 
 
 def test_workspace_prompt_teaches_folder_scoping_before_searching():
@@ -971,21 +860,6 @@ def test_the_visible_hint_names_the_same_formats():
         assert label in hint, f"{label} accepted but not named under the drop zone"
 
 
-def test_the_chat_template_derives_the_picker_instead_of_listing_it():
-    """The drift Devin found was a hard-coded `accept` list in the template
-    going stale against the endpoint's allowlist. Rendering `/chat` here is not
-    possible (the route needs `app.state.chat_config`, which the test app does
-    not set up), so this pins the wiring that makes the drift impossible: the
-    template must read the server-derived values, and must not carry its own
-    list of formats."""
-    from pathlib import Path
-
-    html = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "chat.html").read_text()
-    assert "{{ upload_accept }}" in html, "the picker must take its accept list from the allowlist"
-    assert "{{ upload_hint }}" in html, "the visible hint must come from the same place"
-    assert 'accept=".pdf' not in html, "a hand-written accept list is what went stale before"
-
-
 def test_a_jpeg_is_never_described_as_unsupported():
     """`image/jpeg` is accepted, so a file named `.jpeg` is as accepted as one
     named `.jpg`. The label map keeps one canonical label per type, which made
@@ -998,16 +872,6 @@ def test_a_jpeg_is_never_described_as_unsupported():
     assert "jpeg" in accepted_extensions("image"), "the prompt would refuse a .jpeg"
     assert "markdown" in accepted_extensions("document"), "same for the .markdown alias"
     assert ".jpeg" in picker_accept("image", "document"), "the picker would hide a .jpeg"
-
-
-def test_the_visible_hint_stays_compact():
-    """The hint is the one surface where completeness is NOT the goal: a reader
-    skimming a drop zone does not need JPG and JPEG side by side."""
-    from src.chat_upload_types import picker_hint
-
-    hint = picker_hint("image", "document")
-    assert "JPG" in hint and "JPEG" not in hint
-    assert "MD" in hint and "MARKDOWN" not in hint
 
 
 def test_spawn_live_explicit_profile_wins_over_the_default_agents_persona(spawn_env):

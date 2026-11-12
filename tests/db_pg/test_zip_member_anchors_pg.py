@@ -21,8 +21,6 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -34,16 +32,9 @@ def _zip_bytes(entries: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
-def _setup_pg(pg_engine, monkeypatch, tmp_path):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def _setup_pg(pg_engine_at_head, monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     import src.db_pg as db_pg
 
@@ -56,8 +47,8 @@ def _setup_pg(pg_engine, monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def pg_repos(pg_engine, monkeypatch, tmp_path):
-    return _setup_pg(pg_engine, monkeypatch, tmp_path)
+def pg_repos(pg_engine_at_head, monkeypatch, tmp_path):
+    return _setup_pg(pg_engine_at_head, monkeypatch, tmp_path)
 
 
 def _new_corpus(factory, slug: str) -> str:
@@ -124,7 +115,7 @@ def _members_by_filename(factory, archive_id: str) -> dict[str, dict]:
 # ---------------------------------------------------------------------------
 
 
-def test_three_member_zip_gets_three_member_anchors_resolvable_by_doc_id(pg_repos, pg_engine):
+def test_three_member_zip_gets_three_member_anchors_resolvable_by_doc_id(pg_repos, pg_engine_at_head):
     from src.ingest.bundle import ingest_bundle
 
     corpus_id = _new_corpus(pg_repos, "anchors-3")
@@ -171,7 +162,7 @@ def test_three_member_zip_gets_three_member_anchors_resolvable_by_doc_id(pg_repo
     assert result["claims_written"] == 1, result
     assert result["claims_rejected"] == []
 
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         claim = (
             conn.execute(
                 sa.text("SELECT corpus_file_id, corpus_id FROM claims WHERE quote = :q"), {"q": "beta content"}
@@ -191,7 +182,7 @@ def test_three_member_zip_gets_three_member_anchors_resolvable_by_doc_id(pg_repo
 # ---------------------------------------------------------------------------
 
 
-def test_reupload_with_one_member_changed_purges_only_that_members_claims(pg_repos, pg_engine):
+def test_reupload_with_one_member_changed_purges_only_that_members_claims(pg_repos, pg_engine_at_head):
     from app.api.collections import _upsert_corpus_file
     from src.ingest.bundle import ingest_bundle
 
@@ -232,9 +223,9 @@ def test_reupload_with_one_member_changed_purges_only_that_members_claims(pg_rep
             sha=member["sha256"],
             quote=f"seeded claim for {name}",
         )
-    assert _claim_count(pg_engine, members_v1["a.md"]["id"]) == 1
-    assert _claim_count(pg_engine, members_v1["b.md"]["id"]) == 1
-    assert _claim_count(pg_engine, members_v1["c.md"]["id"]) == 1
+    assert _claim_count(pg_engine_at_head, members_v1["a.md"]["id"]) == 1
+    assert _claim_count(pg_engine_at_head, members_v1["b.md"]["id"]) == 1
+    assert _claim_count(pg_engine_at_head, members_v1["c.md"]["id"]) == 1
 
     # Re-upload: a.md and b.md byte-identical, c.md's content changed — so the
     # ARCHIVE's own sha256 changes too (routine re-sync of a mostly-unchanged
@@ -274,8 +265,12 @@ def test_reupload_with_one_member_changed_purges_only_that_members_claims(pg_rep
     # a.md and b.md: SAME corpus_file id, SAME claim still there.
     assert members_v2["a.md"]["id"] == members_v1["a.md"]["id"]
     assert members_v2["b.md"]["id"] == members_v1["b.md"]["id"]
-    assert _claim_count(pg_engine, members_v1["a.md"]["id"]) == 1, "unrelated member's claim must survive the re-sync"
-    assert _claim_count(pg_engine, members_v1["b.md"]["id"]) == 1, "unrelated member's claim must survive the re-sync"
+    assert _claim_count(pg_engine_at_head, members_v1["a.md"]["id"]) == 1, (
+        "unrelated member's claim must survive the re-sync"
+    )
+    assert _claim_count(pg_engine_at_head, members_v1["b.md"]["id"]) == 1, (
+        "unrelated member's claim must survive the re-sync"
+    )
 
     # c.md: content changed -> a NEW row (matches the pre-existing
     # (filename, sha256) child-matching contract, unaffected by this change).
@@ -285,8 +280,8 @@ def test_reupload_with_one_member_changed_purges_only_that_members_claims(pg_rep
     new_c_id = members_v2["c.md"]["id"]
     assert new_c_id != old_c_id
     assert cf_repo.get(old_c_id) is None, "the changed member's OLD row must be hard-deleted"
-    assert _claim_count(pg_engine, old_c_id) == 0
-    assert _claim_count(pg_engine, new_c_id) == 0, "a freshly re-minted row starts with no claims of its own"
+    assert _claim_count(pg_engine_at_head, old_c_id) == 0
+    assert _claim_count(pg_engine_at_head, new_c_id) == 0, "a freshly re-minted row starts with no claims of its own"
     assert sources_repo.resolve(corpus_id, f"{archive_id}!c.md") == new_c_id
     assert sources_repo.get_by_source_doc_id(members_v2["c.md"]["sha256"][:16])["corpus_file_id"] == new_c_id
     # The old anchor cannot still resolve to a row that no longer exists.
@@ -302,7 +297,7 @@ def test_reupload_with_one_member_changed_purges_only_that_members_claims(pg_rep
 # ---------------------------------------------------------------------------
 
 
-def test_member_rename_is_delete_old_and_create_new_not_an_in_place_move(pg_repos, pg_engine):
+def test_member_rename_is_delete_old_and_create_new_not_an_in_place_move(pg_repos, pg_engine_at_head):
     from app.api.collections import _upsert_corpus_file
     from src.ingest.bundle import ingest_bundle
 
@@ -336,7 +331,7 @@ def test_member_rename_is_delete_old_and_create_new_not_an_in_place_move(pg_repo
         sha=old_member["sha256"],
         quote="seeded before rename",
     )
-    assert _claim_count(pg_engine, old_member["id"]) == 1
+    assert _claim_count(pg_engine_at_head, old_member["id"]) == 1
 
     # Same content, renamed member inside the archive -> the ARCHIVE's own
     # bytes (and sha256) still change, because the zip's central directory
@@ -367,7 +362,7 @@ def test_member_rename_is_delete_old_and_create_new_not_an_in_place_move(pg_repo
 
     assert new_member["id"] != old_member["id"], "documented: a rename mints a NEW member row"
     assert cf_repo.get(old_member["id"]) is None
-    assert _claim_count(pg_engine, old_member["id"]) == 0, "the old row's claim is gone with the row"
+    assert _claim_count(pg_engine_at_head, old_member["id"]) == 0, "the old row's claim is gone with the row"
     assert sources_repo.get(old_member["id"]) is None, "the old anchor is gone (FK cascade)"
     assert sources_repo.resolve(corpus_id, f"{archive_id}!renamed.md") == new_member["id"]
 
@@ -443,7 +438,7 @@ def test_guards_still_hold_and_rejected_members_get_no_anchor(pg_repos):
 # ---------------------------------------------------------------------------
 
 
-def test_identity_grounded_quote_accepted_for_the_member_not_the_archive(pg_repos, pg_engine):
+def test_identity_grounded_quote_accepted_for_the_member_not_the_archive(pg_repos, pg_engine_at_head):
     from src.ingest.bundle import ingest_bundle
 
     corpus_id = _new_corpus(pg_repos, "identity-1")
@@ -476,7 +471,7 @@ def test_identity_grounded_quote_accepted_for_the_member_not_the_archive(pg_repo
     assert result["claims_written"] == 1, result
     assert result["claims_accepted_via_identity"] == 1
 
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         claim = (
             conn.execute(sa.text("SELECT corpus_file_id FROM claims WHERE quote = :q"), {"q": "Project Kemp"})
             .mappings()
@@ -500,7 +495,7 @@ def test_identity_grounded_quote_accepted_for_the_member_not_the_archive(pg_repo
 # ---------------------------------------------------------------------------
 
 
-def test_reserved_stable_id_refused_at_upload_endpoint(pg_engine, monkeypatch, tmp_path):
+def test_reserved_stable_id_refused_at_upload_endpoint(pg_engine_at_head, monkeypatch, tmp_path):
     """A caller who can only READ a collection can already reconstruct a
     real member's exact anchor from an ordinary file listing (`_file_out`
     returns both `corpus_files.id` and `filename`); a caller with WRITE
@@ -511,7 +506,7 @@ def test_reserved_stable_id_refused_at_upload_endpoint(pg_engine, monkeypatch, t
 
     from ._parity_sweep_util import build_seeded_client
 
-    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
     auth = {"Authorization": f"Bearer {admin_token}"}
 
     cr = client.post("/api/collections", json={"name": "Reserved Shape"}, headers=auth)
@@ -543,7 +538,9 @@ def test_reserved_stable_id_refused_at_upload_endpoint(pg_engine, monkeypatch, t
     assert ok.status_code == 201, ok.text
 
 
-def test_reserved_stable_id_cannot_retarget_a_real_member_via_upload(pg_repos, pg_engine, monkeypatch, tmp_path):
+def test_reserved_stable_id_cannot_retarget_a_real_member_via_upload(
+    pg_repos, pg_engine_at_head, monkeypatch, tmp_path
+):
     """End-to-end version of the attack the guard closes: mint a real
     member anchor via `ingest_bundle`, then try to re-upload a DIFFERENT
     file's bytes under that EXACT anchor through the upload endpoint. Must
@@ -571,7 +568,7 @@ def test_reserved_stable_id_cannot_retarget_a_real_member_via_upload(pg_repos, p
     real_stable_id = f"{archive_id}!member.md"
     assert pg_repos.corpus_file_sources_repo().resolve(corpus_id, real_stable_id) == member["id"]
 
-    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
     auth = {"Authorization": f"Bearer {admin_token}"}
     resp = client.post(
         f"/api/collections/{corpus_id}/files",
@@ -586,7 +583,7 @@ def test_reserved_stable_id_cannot_retarget_a_real_member_via_upload(pg_repos, p
     assert unchanged["sha256"] == member["sha256"], "the real member's content must be untouched by the refused upload"
 
 
-def test_reserved_stable_id_refused_at_facts_ingest(pg_repos, pg_engine):
+def test_reserved_stable_id_refused_at_facts_ingest(pg_repos, pg_engine_at_head):
     """The second, worse path the review flagged: `documents[].stable_id`
     resolves through the SAME stable-id-first match, then
     `sources_repo.upsert(...)` whose conflict target is the `corpus_file_id`
@@ -637,14 +634,14 @@ def test_reserved_stable_id_refused_at_facts_ingest(pg_repos, pg_engine):
     # Nothing was written: the real member's own citation key is untouched,
     # and no claim was created under either doc_id.
     assert pg_repos.corpus_file_sources_repo().get(member["id"])["source_doc_id"] == original_doc_id
-    assert _claim_count(pg_engine, member["id"]) == 0
+    assert _claim_count(pg_engine_at_head, member["id"]) == 0
 
 
-def test_facts_ingest_http_400s_on_reserved_stable_id(pg_engine, monkeypatch, tmp_path):
+def test_facts_ingest_http_400s_on_reserved_stable_id(pg_engine_at_head, monkeypatch, tmp_path):
     """HTTP round trip proving the exception is actually wired to a 400."""
     from ._parity_sweep_util import build_seeded_client
 
-    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
     auth = {"Authorization": f"Bearer {admin_token}"}
 
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
@@ -672,7 +669,7 @@ def test_facts_ingest_http_400s_on_reserved_stable_id(pg_engine, monkeypatch, tm
     assert forged in resp.text
 
 
-def test_bundle_to_non_bundle_replacement_purges_children_chunks_claims_and_anchors(pg_repos, pg_engine):
+def test_bundle_to_non_bundle_replacement_purges_children_chunks_claims_and_anchors(pg_repos, pg_engine_at_head):
     """Review finding 2. `report.zip` (2 indexed members, each with a
     claim) re-uploaded at the SAME identity as `report.pdf`: deciding
     whether to purge children from the row's OLD filename alone skipped the
@@ -722,7 +719,7 @@ def test_bundle_to_non_bundle_replacement_purges_children_chunks_claims_and_anch
             sha=member["sha256"],
             quote=f"seeded for {name}",
         )
-        assert _claim_count(pg_engine, member["id"]) == 1
+        assert _claim_count(pg_engine_at_head, member["id"]) == 1
         assert len(chunks_repo.list_for_file(member["id"])) == 1
         assert sources_repo.get(member["id"]) is not None
 
@@ -751,12 +748,12 @@ def test_bundle_to_non_bundle_replacement_purges_children_chunks_claims_and_anch
     assert cf_repo.list_children(archive_id) == []
     for name, member in members.items():
         assert cf_repo.get(member["id"]) is None, f"{name}'s row must be hard-deleted"
-        assert _claim_count(pg_engine, member["id"]) == 0, f"{name}'s claim must be gone"
+        assert _claim_count(pg_engine_at_head, member["id"]) == 0, f"{name}'s claim must be gone"
         assert chunks_repo.list_for_file(member["id"]) == [], f"{name}'s chunks must be gone"
         assert sources_repo.get(member["id"]) is None, f"{name}'s anchor must be gone"
 
 
-def test_non_bundle_to_bundle_replacement_still_works(pg_repos, pg_engine):
+def test_non_bundle_to_bundle_replacement_still_works(pg_repos, pg_engine_at_head):
     """Reverse direction, negative control: a plain document re-uploaded as
     a zip at the same identity has no children to lose (a non-bundle row
     never has any), and the archive's own content-changed purge behaves
@@ -811,7 +808,7 @@ def test_non_bundle_to_bundle_replacement_still_works(pg_repos, pg_engine):
     assert sources_repo.resolve(corpus_id, f"{file_id}!x.md") == members["x.md"]["id"]
 
 
-def test_concurrent_anchor_write_race_does_not_500(pg_repos, pg_engine):
+def test_concurrent_anchor_write_race_does_not_500(pg_repos, pg_engine_at_head):
     """Review finding 3. Two overlapping `ingest_bundle` runs on the same
     archive can both mint a fresh row for the same changed member and both
     try to claim the identical `_member_stable_id` — `upsert`'s conflict

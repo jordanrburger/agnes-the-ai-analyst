@@ -1,26 +1,22 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge } from '@keboola/design'
-import { RowActions, type Column } from '../../patterns'
+import { RowActions, StatusMark, Timestamp, type Column } from '../../patterns'
 import type { SemanticSource } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
-export function matchesFilter(s: SemanticSource, filter: string): boolean {
-  const q = filter.trim().toLowerCase()
-  if (!q) return true
-  return (
-    (s.name ?? '').toLowerCase().includes(q) ||
-    (s.kind ?? '').toLowerCase().includes(q) ||
-    (s.adapter ?? '').toLowerCase().includes(q)
-  )
+export function searchText(s: SemanticSource): string[] {
+  return [s.name ?? '', s.kind ?? '', s.adapter ?? '']
 }
 
 function fmtLastSync(s: SemanticSource) {
-  if (!s.last_sync_at) return <Badge color="gray-inverse">never synced</Badge>
-  const when = new Date(s.last_sync_at).toLocaleString()
+  if (!s.last_sync_at) return <StatusMark tone="scheduled" label="Never synced" />
+  const when = <Timestamp value={s.last_sync_at} />
   if (s.last_sync_status === 'error') {
     return (
       <>
-        <Badge color="red" title={s.last_sync_error || ''}>
-          ✗ failed
-        </Badge>{' '}
+        <span title={s.last_sync_error || ''}>
+          <StatusMark tone="failed" label="Failed" />
+        </span>{' '}
         · {when}
       </>
     )
@@ -28,16 +24,16 @@ function fmtLastSync(s: SemanticSource) {
   if (s.last_sync_status === 'ok') {
     return (
       <>
-        <Badge color="green-inverse">✓ ok</Badge> · {when}
+        <StatusMark tone="ready" label="Synced" /> · {when}
       </>
     )
   }
   if (s.last_sync_status === 'skipped') {
     return (
       <>
-        <Badge color="gray-inverse" title={s.last_sync_error || ''}>
-          — skipped
-        </Badge>{' '}
+        <span title={s.last_sync_error || ''}>
+          <StatusMark tone="nothing-new" label="Skipped" />
+        </span>{' '}
         · {when}
       </>
     )
@@ -64,35 +60,29 @@ function fmtOwnedModels(s: SemanticSource) {
         : 'Not reported by this server.'
     return <span title={why}>—</span>
   }
-  const label = `${n} model${n === 1 ? '' : 's'}`
+  const label = pluralize(n, 'model')
   if (n === 0 && s.last_sync_status === 'ok') {
     return (
-      <Badge
-        variant="pill"
-        color="orange-inverse"
-        title="Synced, but imported nothing — check this source's scope/config."
-      >
-        {label}
-      </Badge>
+      <span title="Synced, but imported nothing — check this source's scope/config.">
+        <StatusMark tone="needs-you" label="Nothing imported" />
+      </span>
     )
   }
   if (n > 0) {
     const ref = s.owned_model_source_ref || s.id
     return (
-      <a
+      <AppLink
         href={`/semantic-layer?tab=models&source_ref=${encodeURIComponent(ref)}`}
         title="See the imported models."
       >
-        <Badge variant="pill" color="blue-inverse">
-          {label}
-        </Badge>
-      </a>
+        {label}
+      </AppLink>
     )
   }
   return (
-    <Badge variant="pill" color="gray-inverse" title="Nothing imported yet.">
+    <span className="tw:text-muted-foreground" title="Nothing imported yet.">
       {label}
-    </Badge>
+    </span>
   )
 }
 
@@ -128,9 +118,7 @@ export const SEMANTIC_SOURCE_COLUMNS: Column<SemanticSource>[] = [
     cell: (s) => {
       const enabled = s.enabled !== false
       return (
-        <Badge variant="pill" color={enabled ? 'green-inverse' : 'gray-inverse'}>
-          {enabled ? 'Enabled' : 'Disabled'}
-        </Badge>
+        <StatusMark tone={enabled ? 'ready' : 'stopped'} label={enabled ? 'Enabled' : 'Disabled'} />
       )
     },
   },

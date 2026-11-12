@@ -1,0 +1,14 @@
+{
+  "path": "/metric-catalog/requests/new",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Request certification",
+    "chrome": "app",
+    "guard": "metric_governance",
+    "admin": false
+  },
+  "gate": {}
+}

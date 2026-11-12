@@ -66,6 +66,50 @@ def test_mandate_detail_lifetime_and_revocation(env):
     assert m["revoked_at"] is not None and m["revoke_reason"] == "over budget"
 
 
+def _ceiling(monkeypatch, value):
+    from src.wallet import settings as wallet_settings
+
+    def fake(*keys, default=None):
+        return value if keys == ("wallet", "authorization_validity_seconds") else default
+
+    monkeypatch.setattr(wallet_settings, "get_value", fake)
+
+
+def test_mandate_views_carry_the_900_second_payment_window(env):
+    _allow(env)
+    mandate = _mandate(env)
+    assert mandate["authorization_ceiling_seconds"] == 900
+    assert mandate["authorization_ceiling_error"] is None
+    detail = env["client"].get(f"{API}/finance/mandates/{mandate['id']}", headers=env["reader"]).json()
+    assert detail["authorization_ceiling_seconds"] == 900
+    page = env["client"].get(f"{API}/finance/mandates", headers=env["reader"]).json()
+    assert [m["authorization_ceiling_seconds"] for m in page["mandates"]] == [900]
+    own = env["client"].get(f"{API}/mandates", headers=env["owner"]).json()
+    assert [m["authorization_ceiling_seconds"] for m in own] == [900]
+
+
+def test_mandate_views_show_an_explicit_override_not_the_default(env, monkeypatch):
+    _allow(env)
+    mandate = _mandate(env)
+    _ceiling(monkeypatch, 120)
+    detail = env["client"].get(f"{API}/finance/mandates/{mandate['id']}", headers=env["reader"]).json()
+    assert detail["authorization_ceiling_seconds"] == 120
+    own = env["client"].get(f"{API}/mandates", headers=env["owner"]).json()
+    assert own[0]["authorization_ceiling_seconds"] == 120
+
+
+def test_mandate_views_name_an_invalid_window_instead_of_a_number(env, monkeypatch):
+    _allow(env)
+    mandate = _mandate(env)
+    _ceiling(monkeypatch, 0)
+    for body in (
+        env["client"].get(f"{API}/finance/mandates/{mandate['id']}", headers=env["reader"]).json(),
+        env["client"].get(f"{API}/mandates", headers=env["owner"]).json()[0],
+    ):
+        assert body["authorization_ceiling_seconds"] is None
+        assert "wallet.authorization_validity_seconds" in body["authorization_ceiling_error"]
+
+
 def test_mandate_detail_404(env):
     r = env["client"].get(f"{API}/finance/mandates/no-such-mandate", headers=env["reader"])
     assert r.status_code == 404

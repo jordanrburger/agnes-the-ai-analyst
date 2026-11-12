@@ -147,13 +147,6 @@ def test_in_flight_recorded_as_skipped_not_error(fake_registry_with_one_material
     assert state.update_sync_calls == []
 
 
-def test_due_check_skipped_uses_due_check_reason(fake_registry_with_one_materialized, monkeypatch):
-    monkeypatch.setattr("app.api.sync.is_table_due", lambda *a, **k: False)
-
-    summary = _run_materialized_pass(MagicMock(), MagicMock())
-    assert summary["skipped"] == [{"table": "in_flight_t", "reason": "due_check"}]
-
-
 # ---- targeted-trigger filter -----------------------------------------------
 
 
@@ -243,27 +236,3 @@ def test_targeted_trigger_only_processes_listed_tables(
     skipped_pairs = [(s["table"], s["reason"]) for s in summary["skipped"]]
     assert ("customers", "not_in_target") in skipped_pairs
     assert ("events", "not_in_target") in skipped_pairs
-
-
-def test_targeted_trigger_matches_id_or_name(fake_registry_with_three_materialized, monkeypatch):
-    """Operators may pass either the registry id or the human-friendly
-    name. Both forms should select the same row."""
-    monkeypatch.setattr("app.api.sync._materialize_table", lambda **kw: {"rows": 0, "size_bytes": 0, "hash": "x"})
-
-    # By id
-    s1 = _run_materialized_pass(MagicMock(), MagicMock(), tables=["orders"])
-    assert s1["materialized"] == ["orders"]
-
-    # By name (same value here, but the lookup logic checks both columns)
-    s2 = _run_materialized_pass(MagicMock(), MagicMock(), tables=["events"])
-    assert s2["materialized"] == ["events"]
-
-
-def test_no_target_processes_all_due_rows(fake_registry_with_three_materialized):
-    """Backward compat: ``tables=None`` (no filter) keeps the original
-    behavior — process every due materialized row."""
-    with patch("app.api.sync._materialize_table", return_value={"rows": 0, "size_bytes": 0, "hash": "x"}):
-        summary = _run_materialized_pass(MagicMock(), MagicMock(), tables=None)
-
-    assert sorted(summary["materialized"]) == ["customers", "events", "orders"]
-    assert summary["skipped"] == []

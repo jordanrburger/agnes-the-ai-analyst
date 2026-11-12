@@ -8,6 +8,7 @@ import type {
   Group,
   MCPSource,
   MCPSourceGrantResult,
+  MCPOAuthClient,
   MCPSourceIntrospection,
   OAuthClientConfigRequest,
   OAuthDiscoveryDetail,
@@ -40,6 +41,7 @@ interface ErrorDetail {
   token_endpoint?: string
   issuer?: string
   redirect_uri?: string
+  scopes?: string
 }
 
 function errorDetail(error: unknown): ErrorDetail {
@@ -54,7 +56,7 @@ export function isPublicUrlMissing(error: unknown): boolean {
 
 const DISCOVERY_PREFIX = /^oauth_discovery_failed:\s*(OAuthDiscoveryError:\s*)?/
 
-const API_HINT = /[;,]?\s*(configure|use)\s+PUT\s+\S+/i
+const API_HINT = /[;,.]?\s*\b(configure|use)\b[^;]*?\bPUT\b.*$/is
 
 const STATUS_REASONS: [RegExp, string][] = [
   [/\b401\b|unauthori[sz]ed/i, 'the server rejected the credentials (401 Unauthorized)'],
@@ -84,6 +86,7 @@ export function oauthDiscoveryDetail(error: unknown): OAuthDiscoveryDetail | nul
     tokenEndpoint: detail.token_endpoint ?? '',
     issuer: detail.issuer ?? '',
     redirectUri: detail.redirect_uri ?? '',
+    scopes: detail.scopes ?? '',
   }
 }
 
@@ -170,7 +173,7 @@ export function mcpSourcesApi(api: ApiClient) {
           }),
         ),
       ),
-    registerOAuthClient: (source_id: string) =>
+    registerOAuthClient: (source_id: string): Promise<MCPOAuthClient> =>
       unwrap(
         api.POST('/api/admin/mcp-sources/{source_id}/oauth/register', {
           params: { path: { source_id } },

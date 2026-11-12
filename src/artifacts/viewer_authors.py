@@ -53,6 +53,7 @@ def is_approved_author(user_id: str | None) -> bool:
     view-as session of the caller must not change the answer. Fails closed."""
     if not user_id:
         return False
+    from app.auth.super_admin import is_super_admin_in_mode
     from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import user_group_members_repo, user_groups_repo, users_repo
 
@@ -62,10 +63,11 @@ def is_approved_author(user_id: str | None) -> bool:
             return False
         groups = set(user_group_members_repo().list_groups_for_user(str(user_id)))
         admin = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+        super_admin = is_super_admin_in_mode(str(user_id))
     except Exception:
         log.exception("artifacts: could not resolve live-data author approval for %s", user_id)
         return False
-    if admin and admin["id"] in groups:
+    if (admin and admin["id"] in groups) or super_admin:
         return True
     authors = authors_group_id()
     return bool(authors) and authors in groups

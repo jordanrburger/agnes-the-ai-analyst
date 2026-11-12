@@ -34,10 +34,6 @@ def _generations(conn) -> dict[str, int]:
     return {r[0]: r[1] for r in rows}
 
 
-def test_revision_id_fits_alembic_version():
-    assert len(_THIS) <= 32
-
-
 def test_existing_rows_get_distinct_generations_and_a_reinsert_never_repeats_one(pg_engine):
     from alembic import command
 

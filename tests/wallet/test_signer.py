@@ -71,7 +71,10 @@ def test_signer_refuses_over_ceiling(configured):
 
 
 def test_signer_allows_exactly_ceiling(configured):
-    operating_signer().sign_authorization(auth(configured.address, 5_000_000), "USDC", "2", BASE_SEPOLIA)
+    a = auth(configured.address, 5_000_000)
+    sig = operating_signer().sign_authorization(a, "USDC", "2", BASE_SEPOLIA)
+    message = encode_typed_data(full_message=typed_data(a, "USDC", "2", BASE_SEPOLIA))
+    assert Account.recover_message(message, signature=sig) == configured.address
 
 
 def test_signer_missing_key_is_not_configured(monkeypatch):

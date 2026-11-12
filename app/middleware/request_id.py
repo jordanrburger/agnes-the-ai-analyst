@@ -39,6 +39,7 @@ class RequestIdMiddleware:
                 break
         rid = _sanitize(rid_header) if rid_header else uuid.uuid4().hex[:12]
         request_id_var.set(rid)
+        scope["agnes_request_id"] = rid
 
         async def send_wrapper(message: Message) -> None:
             if message["type"] == "http.response.start":

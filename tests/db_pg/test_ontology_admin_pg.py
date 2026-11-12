@@ -15,8 +15,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -25,21 +23,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # ---------------------------------------------------------------------------
 
 
-def _repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def _repo(pg_engine_at_head):
     from src.repositories.ontology_drafts_pg import OntologyDraftsPgRepository
 
-    return OntologyDraftsPgRepository(pg_engine)
+    return OntologyDraftsPgRepository(pg_engine_at_head)
 
 
-def test_create_get_update_delete_round_trip(pg_engine):
-    repo = _repo(pg_engine)
+def test_create_get_update_delete_round_trip(pg_engine_at_head):
+    repo = _repo(pg_engine_at_head)
     row = repo.create(name="my ontology", created_by="admin1")
     assert row["name"] == "my ontology"
     assert row["node_types"] == {}
@@ -63,8 +54,8 @@ def test_create_get_update_delete_round_trip(pg_engine):
     assert repo.get(row["id"]) is None
 
 
-def test_update_unknown_draft_returns_none(pg_engine):
-    repo = _repo(pg_engine)
+def test_update_unknown_draft_returns_none(pg_engine_at_head):
+    repo = _repo(pg_engine_at_head)
     assert repo.update("does-not-exist", name="x") is None
 
 
@@ -77,16 +68,16 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _pg_client(tmp_path, monkeypatch, pg_engine):
+def _pg_client(tmp_path, monkeypatch, pg_engine_at_head):
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
     return client, admin_token
 
 
-def test_http_draft_crud(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_draft_crud(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/admin/ontology/drafts", json={"name": "acme"}, headers=headers)
@@ -107,8 +98,8 @@ def test_http_draft_crud(tmp_path, monkeypatch, pg_engine):
     assert missing.status_code == 404
 
 
-def test_http_import_fills_draft_and_never_creates_a_semantic_model(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_import_fills_draft_and_never_creates_a_semantic_model(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     draft_id = client.post("/api/admin/ontology/drafts", json={"name": "x"}, headers=headers).json()["id"]
@@ -133,10 +124,10 @@ def test_http_import_fills_draft_and_never_creates_a_semantic_model(tmp_path, mo
     assert not any(m.get("slug") == "acme_ontology" for m in models)
 
 
-def test_http_save_only_write_editing_never_writes_until_save(tmp_path, monkeypatch, pg_engine):
+def test_http_save_only_write_editing_never_writes_until_save(tmp_path, monkeypatch, pg_engine_at_head):
     """The core invariant (spec §13.2): section edits (PUT) never touch
     semantic_models; Save creates exactly one model, exactly once."""
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     draft_id = client.post("/api/admin/ontology/drafts", json={"name": "widgets_co"}, headers=headers).json()["id"]
@@ -187,8 +178,8 @@ def test_http_save_only_write_editing_never_writes_until_save(tmp_path, monkeypa
     assert sum(1 for m in all_models if m.get("slug") == slug) == 1
 
 
-def test_http_save_empty_draft_is_422(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_save_empty_draft_is_422(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
     draft_id = client.post("/api/admin/ontology/drafts", json={"name": "empty"}, headers=headers).json()["id"]
 
@@ -197,11 +188,11 @@ def test_http_save_empty_draft_is_422(tmp_path, monkeypatch, pg_engine):
     assert r.json()["detail"]["error"] == "empty_draft"
 
 
-def test_http_save_relationship_description_survives_into_the_model(tmp_path, monkeypatch, pg_engine):
+def test_http_save_relationship_description_survives_into_the_model(tmp_path, monkeypatch, pg_engine_at_head):
     """The end-to-end path for section 3's description field: draft edit ->
     Save -> the saved semantic-model document carries the relationship's own
     description, not just the entity endpoints' descriptions."""
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
     draft_id = client.post("/api/admin/ontology/drafts", json={"name": "desc_test"}, headers=headers).json()["id"]
     client.put(
@@ -218,8 +209,8 @@ def test_http_save_relationship_description_survives_into_the_model(tmp_path, mo
     assert "what this relationship represents" in model["document"]
 
 
-def test_http_save_evidence_required_false_survives_into_the_model(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_save_evidence_required_false_survives_into_the_model(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
     draft_id = client.post("/api/admin/ontology/drafts", json={"name": "ev_test"}, headers=headers).json()["id"]
     client.put(

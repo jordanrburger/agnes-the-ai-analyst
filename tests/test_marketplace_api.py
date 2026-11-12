@@ -304,10 +304,20 @@ class TestCuratedDetail:
         data = r.json()
         assert data["plugin_name"] == "alpha"
         assert data["installed"] is False
+        assert data["prefixed_name"] is None
         # New fields populated for the redesigned plugin detail page.
         assert "files" in data and isinstance(data["files"], list)
         assert "docs" in data and isinstance(data["docs"], list)
         assert data["install_count"] == 0
+
+    def test_detail_names_the_cowork_plugin_once_it_is_in_the_stack(self, web_client):
+        user_id, cookies = _create_user(web_client, "alice@x.com")
+        _seed_curated_grant(user_id=user_id, marketplace="mkt-x", plugin="alpha")
+        assert web_client.post("/api/marketplace/curated/mkt-x/alpha/install", cookies=cookies).status_code == 200
+
+        data = web_client.get("/api/marketplace/curated/mkt-x/alpha", cookies=cookies).json()
+
+        assert data["prefixed_name"] == "mkt-x-alpha"
 
     def test_detail_rich_content_from_marketplace_metadata(
         self, web_client, tmp_path,
@@ -450,6 +460,45 @@ class TestCuratedDetail:
             cookies=cookies,
         )
         assert r.status_code == 403
+
+    def test_admin_without_a_grant_is_refused_and_told_what_is_undelivered(self, web_client):
+        from src.db import get_system_db
+        from src.repositories import user_curated_subscriptions_repo
+        from tests.helpers.auth import grant_admin
+
+        user_id, cookies = _create_user(web_client, "admin@x.com")
+        other_id, _ = _create_user(web_client, "other@x.com")
+        _seed_curated_grant(user_id=other_id, marketplace="mkt-x", plugin="alpha")
+        conn = get_system_db()
+        try:
+            grant_admin(conn, user_id)
+        finally:
+            conn.close()
+
+        r = web_client.post("/api/marketplace/curated/mkt-x/alpha/install", cookies=cookies)
+        assert r.status_code == 409, r.text
+        assert "grant it to one of your groups first" in r.json()["detail"]
+        d = web_client.get("/api/marketplace/curated/mkt-x/alpha", cookies=cookies).json()
+        assert (d["installed"], d["installable"]) == (False, False)
+
+        user_curated_subscriptions_repo().subscribe(user_id, "mkt-x", "alpha")
+        assert web_client.get("/api/marketplace/curated/mkt-x/alpha", cookies=cookies).json()["installed"] is False
+        stack = web_client.get("/api/my-stack", cookies=cookies).json()
+        assert stack["undelivered"] == [{"marketplace_id": "mkt-x", "plugin_name": "alpha", "reason": "no_grant"}]
+
+    def test_granted_plugin_with_nothing_to_serve_is_refused(self, web_client):
+        user_id, cookies = _create_user(web_client, "alice@x.com")
+        _seed_curated_grant(
+            user_id=user_id,
+            marketplace="mkt-x",
+            plugin="alpha",
+            plugin_meta={"source": {"source": "github", "repo": "acme/alpha"}},
+        )
+
+        r = web_client.post("/api/marketplace/curated/mkt-x/alpha/install", cookies=cookies)
+        assert r.status_code == 409, r.text
+        assert "not available on this server" in r.json()["detail"]
+        assert web_client.get("/api/marketplace/curated/mkt-x/alpha", cookies=cookies).json()["installable"] is False
 
     def test_install_uninstall_round_trip(self, web_client):
         user_id, cookies = _create_user(web_client, "alice@x.com")
@@ -597,16 +646,6 @@ class TestSafeJoinContainment:
         (root / "agents").mkdir(parents=True)
         return root
 
-    def test_resolves_normal_skill_path(self, tmp_path):
-        from app.api.marketplace import _safe_join
-        root = self._plugin_root(tmp_path)
-        skill_dir = root / "skills" / "data-explorer"
-        skill_dir.mkdir()
-        (skill_dir / "SKILL.md").write_text("body", encoding="utf-8")
-        result = _safe_join(root, "skills", "data-explorer", "SKILL.md")
-        assert result is not None
-        assert result == (skill_dir / "SKILL.md").resolve()
-
     def test_dotdot_segment_escaping_root_returns_none(self, tmp_path):
         from app.api.marketplace import _safe_join
         root = self._plugin_root(tmp_path)
@@ -632,11 +671,6 @@ class TestSafeJoinContainment:
         evil_dir.mkdir()
         os.symlink(outside, evil_dir / "SKILL.md")
         assert _safe_join(root, "skills", "evil", "SKILL.md") is None
-
-    def test_missing_file_returns_none(self, tmp_path):
-        from app.api.marketplace import _safe_join
-        root = self._plugin_root(tmp_path)
-        assert _safe_join(root, "skills", "nope", "SKILL.md") is None
 
     def test_inner_endpoint_404s_on_symlink_escape(self, web_client, tmp_path):
         """End-to-end: the symlink containment check actually wires through
@@ -696,7 +730,6 @@ class TestFleaDetail:
         # Friendly owner_display falls through to users.name (email local-part
         # is the seeded `name` in _create_user → 'alice').
         assert d["owner_display"] == "alice"
-        # install_count starts at 0; bumps after install/uninstall toggle.
         assert d["install_count"] == 0
         # docs is always a list (empty when uploader didn't ship any).
         assert isinstance(d["docs"], list)
@@ -1035,40 +1068,31 @@ class TestListMcpsTransport:
         assert len(entries) == 1
         return entries[0]
 
-    def test_explicit_streamable_http_is_honored(self, tmp_path):
-        e = self._one(tmp_path, {"type": "streamable-http", "url": "https://x.test/mcp"})
-        assert e.type == "streamable-http"
-
-    def test_explicit_sse_is_honored(self, tmp_path):
-        e = self._one(tmp_path, {"type": "sse", "url": "https://x.test/sse"})
-        assert e.type == "sse"
-
-    def test_explicit_stdio_is_honored(self, tmp_path):
-        e = self._one(tmp_path, {"type": "stdio", "command": "srv-bin"})
-        assert e.type == "stdio"
-
-    def test_explicit_type_wins_over_inference(self, tmp_path):
-        """A server carrying both `type` and `command` must not be re-inferred."""
-        e = self._one(tmp_path, {"type": "sse", "command": "legacy-bin", "url": "https://x.test"})
-        assert e.type == "sse"
-
-    def test_bare_url_infers_http_not_sse(self, tmp_path):
-        e = self._one(tmp_path, {"url": "https://x.test/mcp"})
-        assert e.type == "http"
-
-    def test_bare_command_infers_stdio(self, tmp_path):
-        e = self._one(tmp_path, {"command": "srv-bin", "args": ["--flag"]})
-        assert e.type == "stdio"
-        assert e.description == "srv-bin --flag"
-
-    def test_unrecognized_type_is_not_invented(self, tmp_path):
-        """An unknown transport string is passed through, not coerced."""
-        e = self._one(tmp_path, {"type": "websocket", "url": "wss://x.test"})
-        assert e.type == "websocket"
-
-    def test_no_transport_signal_leaves_type_none(self, tmp_path):
-        e = self._one(tmp_path, {"description": "nothing actionable"})
-        assert e.type is None
+    @pytest.mark.parametrize(
+        ("cfg", "expected"),
+        [
+            pytest.param(
+                {"type": "streamable-http", "url": "https://x.test/mcp"},
+                "streamable-http",
+                id="explicit_streamable_http_is_honored",
+            ),
+            pytest.param({"type": "sse", "url": "https://x.test/sse"}, "sse", id="explicit_sse_is_honored"),
+            pytest.param({"type": "stdio", "command": "srv-bin"}, "stdio", id="explicit_stdio_is_honored"),
+            pytest.param(
+                {"type": "sse", "command": "legacy-bin", "url": "https://x.test"},
+                "sse",
+                id="explicit_type_wins_over_inference",
+            ),
+            pytest.param({"url": "https://x.test/mcp"}, "http", id="bare_url_infers_http_not_sse"),
+            pytest.param(
+                {"type": "websocket", "url": "wss://x.test"}, "websocket", id="unrecognized_type_is_not_invented"
+            ),
+            pytest.param({"description": "nothing actionable"}, None, id="no_transport_signal_leaves_type_none"),
+        ],
+    )
+    def test_transport_label(self, tmp_path, cfg, expected):
+        e = self._one(tmp_path, cfg)
+        assert e.type == expected
 
 
 

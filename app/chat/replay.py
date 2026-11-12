@@ -37,6 +37,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 
+from app.chat.config import replay_stream_ttl_seconds
 from app.chat.frame_seq import peek_seq
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
@@ -65,6 +66,7 @@ async def append_frame(chat_id: str, frame: dict) -> None:
             _stream_key(chat_id),
             frame,
             maxlen=STREAM_MAXLEN,
+            ttl_s=replay_stream_ttl_seconds(),
         )
     except CoordinationUnavailable:
         logger.warning(
@@ -277,8 +279,11 @@ class GapReplayGate:
                 return
             await self._real.send_json(frame)
 
-    async def close(self) -> None:
-        await self._real.close()
+    async def close(self, code: int | None = None, reason: str | None = None) -> None:
+        if code is None:
+            await self._real.close()
+            return
+        await self._real.close(code=code, reason=reason)
 
     async def release(self, extra_frames: list[dict] | None = None) -> None:
         """Stop buffering and flush everything captured, in seq order.

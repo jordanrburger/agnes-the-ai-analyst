@@ -1,10 +1,10 @@
-import { Badge } from '@keboola/design'
-import type { ComponentProps } from 'react'
 import type { Column } from '../../../patterns'
 import type { FinanceMandate, MandateStatus } from '../api/mandates'
-import { AgentName, PersonName, RowMenu, copyText, money, utcText } from '../ui'
+import { copyText } from '../../../patterns/useCopy'
+import { AgentName, PersonName, RowMenu, money, utcText } from '../ui'
 import { mandateHref } from '../detail/hrefs'
 import { SpaLink } from '../purchases/SpaLink'
+import { WalletStatus } from '../shell/StatusBadge'
 import { LimitsPopover } from './LimitsPopover'
 
 const MUTED = 'tw:text-muted-foreground tw:text-sm'
@@ -13,12 +13,6 @@ export const MANDATE_STATUS_TEXT: Record<MandateStatus, string> = {
   active: 'Active',
   revoked: 'Revoked',
   expired: 'Expired',
-}
-
-const STATUS_COLOR: Record<MandateStatus, ComponentProps<typeof Badge>['color']> = {
-  active: 'green-inverse',
-  revoked: 'red',
-  expired: 'gray-inverse',
 }
 
 function dayBefore(iso: string): string | null {
@@ -71,7 +65,7 @@ function Remaining({ mandate }: { mandate: FinanceMandate }) {
 function Status({ mandate }: { mandate: FinanceMandate }) {
   return (
     <span className="tw:flex tw:flex-col tw:items-start tw:gap-1">
-      <Badge color={STATUS_COLOR[mandate.status]}>{MANDATE_STATUS_TEXT[mandate.status]}</Badge>
+      <WalletStatus value={mandate.status} label={MANDATE_STATUS_TEXT[mandate.status]} />
       {mandate.status === 'revoked' && (
         <>
           <span className={MUTED}>
@@ -118,11 +112,13 @@ export function mandateColumns({
       header: 'Task',
       cell: (m) => (
         <span className="tw:flex tw:flex-col" style={{ minWidth: '14rem' }}>
-          <span className="tw:line-clamp-2 tw:break-words" title={m.task || m.id}>
-            <SpaLink href={mandateHref(m.id)} title={m.task || m.id}>
-              {m.task || m.id}
-            </SpaLink>
-          </span>
+          <SpaLink
+            href={mandateHref(m.id)}
+            title={m.task || m.id}
+            className="tw:line-clamp-2 tw:min-h-6 tw:self-start tw:break-words"
+          >
+            {m.task || m.id}
+          </SpaLink>
           <span className={MUTED}>Stated by the agent</span>
         </span>
       ),
@@ -168,11 +164,7 @@ export function mandateColumns({
             {
               key: 'copy',
               label: 'Copy mandate ID',
-              onSelect: () =>
-                void copyText(m.id).then(
-                  () => onCopied(true),
-                  () => onCopied(false),
-                ),
+              onSelect: () => void copyText(m.id, { copied: null, failed: null }).then(onCopied),
             },
             ...(canControl && m.status === 'active'
               ? [{ key: 'revoke', label: 'Revoke', danger: true, onSelect: () => onRevoke(m) }]

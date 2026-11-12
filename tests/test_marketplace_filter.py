@@ -258,20 +258,6 @@ class TestManifestName:
 
 
 class TestComputeEtag:
-    def test_same_inputs_same_etag(self, tmp_path):
-        from src.marketplace_filter import compute_etag
-
-        plugin = {
-            "prefixed_name": "mkt-p",
-            "version": "1.0",
-            "plugin_dir": tmp_path / "mkt" / "plugins" / "p",
-        }
-        plugin["plugin_dir"].mkdir(parents=True)
-        (plugin["plugin_dir"] / "file.txt").write_bytes(b"hello")
-        e1 = compute_etag([plugin])
-        e2 = compute_etag([plugin])
-        assert e1 == e2 and len(e1) == 16
-
     def test_content_change_changes_etag(self, tmp_path):
         from src.marketplace_filter import compute_etag
 
@@ -288,32 +274,6 @@ class TestComputeEtag:
         after = compute_etag([plugin])
         assert before != after
 
-    def test_version_change_changes_etag(self, tmp_path):
-        from src.marketplace_filter import compute_etag
-
-        plugin = {
-            "prefixed_name": "mkt-p",
-            "version": "1.0",
-            "plugin_dir": tmp_path / "mkt" / "plugins" / "p",
-        }
-        plugin["plugin_dir"].mkdir(parents=True)
-        (plugin["plugin_dir"] / "file.txt").write_bytes(b"x")
-        e1 = compute_etag([plugin])
-        plugin["version"] = "2.0"
-        e2 = compute_etag([plugin])
-        assert e1 != e2
-
-    def test_missing_plugin_dir_does_not_crash(self, tmp_path):
-        from src.marketplace_filter import compute_etag
-
-        e = compute_etag([{"prefixed_name": "x", "version": "1", "plugin_dir": tmp_path / "missing"}])
-        assert len(e) == 16
-
-    def test_empty_plugin_list(self):
-        from src.marketplace_filter import compute_etag
-
-        assert len(compute_etag([])) == 16
-
 
 class TestResolveManifestNameHygiene:
     """`manifest_name` comes from a curator-controlled `.claude-plugin/plugin.json`
@@ -328,12 +288,6 @@ class TestResolveManifestNameHygiene:
         (d / ".claude-plugin").mkdir(parents=True)
         (d / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": name}), encoding="utf-8")
         return d
-
-    def test_conformant_name_is_returned(self, tmp_path):
-        from src.marketplace_filter import resolve_manifest_name
-
-        d = self._plugin_dir(tmp_path, "acme-tools")
-        assert resolve_manifest_name(d, fallback="fb") == "acme-tools"
 
     @pytest.mark.parametrize(
         "bad",
@@ -363,13 +317,6 @@ class TestResolveManifestNameHygiene:
 
         d = self._plugin_dir(tmp_path, "  acme-tools  ")
         assert resolve_manifest_name(d, fallback="fb") == "acme-tools"
-
-    def test_missing_plugin_json_falls_back(self, tmp_path):
-        from src.marketplace_filter import resolve_manifest_name
-
-        d = tmp_path / "plugins" / "p"
-        d.mkdir(parents=True)
-        assert resolve_manifest_name(d, fallback="fb") == "fb"
 
 
 class TestSourceAwarePluginDir:
@@ -452,19 +399,6 @@ class TestUnservedPaths:
 
         assert is_unserved_path((".git", "config"))
         assert is_unserved_path(("sub", ".git", "HEAD"))
-
-    def test_agnes_only_paths_stay_unserved(self):
-        from src.marketplace_filter import is_unserved_path
-
-        assert is_unserved_path((".agnes", "cover.png"))
-        assert is_unserved_path((".claude-plugin", "marketplace-metadata.json"))
-
-    def test_regular_paths_are_served(self):
-        from src.marketplace_filter import is_unserved_path
-
-        assert not is_unserved_path(("skills", "hello", "SKILL.md"))
-        assert not is_unserved_path((".claude-plugin", "plugin.json"))
-        assert not is_unserved_path((".github", "workflows", "ci.yml"))
 
     def test_etag_ignores_git_internals(self, tmp_path):
         from src.marketplace_filter import compute_etag

@@ -1,0 +1,13 @@
+{
+  "path": "/admin/marketplaces",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Marketplaces",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
+}

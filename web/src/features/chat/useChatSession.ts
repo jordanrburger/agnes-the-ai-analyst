@@ -1,0 +1,1609 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
+import type { ApiClient } from '../../api/client'
+import { toast } from '../../patterns/toast'
+import { isSelectionRefusal, selectionRefusalCopy } from './artifactTarget'
+import { artifactLabel } from './artifactPick'
+import {
+  composeText,
+  EMPTY_TAKEN,
+  needsCarry,
+  matchUpload,
+  settleUploads,
+  stripLines,
+  toStash,
+  type TakenAttachments,
+} from './attachments'
+import { browserSocket, chatApi, errorCode, errorStatus, type HistoryPage } from './api'
+import { openMainConversation } from './useAgentLink'
+import {
+  chatErrorCopy,
+  forbiddenCopy,
+  HISTORY_COPY,
+  isReadOnlyKind,
+  OFFLINE_ANSWER_COPY,
+  OFFLINE_APPROVAL_COPY,
+  HISTORY_RETRY_WAIT,
+  refusalCopy,
+  RESTORE_COPY,
+  SESSION_EXPIRED_COPY,
+  undeliveredCopy,
+  withDetail,
+} from './errorCopy'
+import { EMPTY_CONTEXT, isEmptyContext, type ComposerContext } from './composerContext'
+import { quoteOf } from './contextSelection'
+import { historyFingerprint } from './fingerprint'
+import { landingApi } from './landingApi'
+import type { Journeys } from './journeys'
+import {
+  emptyTranscript,
+  type ApprovalChoice,
+  type HistoryMessage,
+  type ChatNotice,
+  type CreatedSession,
+  type NoticeTone,
+  type TranscriptState,
+} from './model'
+import { readPending, settleAgainstRows, updatePending, writePending } from './pendingSubmits'
+import { NO_EXTRAS, redirectToSignIn, stashDraftForSignIn, type SignInExtras } from './signIn'
+import {
+  createChatStream,
+  isRuntimeReadyFrame,
+  type ChatStream,
+  type OpenSocket,
+  type PreparedConnection,
+  type StreamPhase,
+  type StreamStatus,
+} from './stream'
+import { ModelChoiceRefused } from './modelChoice'
+import { stopProofCandidates, transcriptReducer } from './transcriptReducer'
+import { uploadsApi, type UploadsApi } from './uploadsApi'
+import {
+  stopEntries,
+  TURN_COPY,
+  TURN_OUTCOME_COPY,
+  turnStateReconcileAction,
+  type StopEntry,
+  frameLine,
+} from './turnStatus'
+import { createTurnWatcher, type TurnWatcher } from './turnWatcher'
+import type { SteeringOutcome } from './steering'
+
+export interface StatusLine {
+  text: string
+  tone: NoticeTone
+  origin?: 'startup'
+}
+
+export type ToolsSnapshot = Pick<
+  CreatedSession,
+  | 'agent_id'
+  | 'tools_check'
+  | 'tools_hidden_unavailable'
+  | 'tools_label'
+  | 'tools_limited'
+  | 'tools_unavailable'
+>
+
+export interface ChatSessionOptions {
+  api: ApiClient
+  chatId: string | null
+  brand: string
+  viewerEmail: string | undefined
+  newestFirst: boolean | null
+  embeddedAgent: string | null
+  agentConversations?: boolean
+  conversationPrewarm?: boolean
+  backgroundRuns?: boolean
+  journeys: Journeys
+  onCreated: (chatId: string) => void
+  onLeave: () => void
+  onRestoreDraft: (text: string) => void
+  onResubmitted: (text: string, taken: TakenAttachments, context: ComposerContext) => void
+  draftText: () => string
+  composerAttachments: () => TakenAttachments
+  onRestoreAttachments: (taken: TakenAttachments) => void
+  memoryOff: () => boolean
+  pickedAgent: () => string | null
+  onAgentRefused: () => void
+  adoptModel?: (chatId: string) => void
+  applyModel?: (chatId: string) => Promise<void>
+  onRestoreContext: (taken: ComposerContext) => void
+  onFrame?: (frame: ServerFrame) => void
+  openSocket?: OpenSocket
+}
+
+interface PreparedSession {
+  agent: string | undefined
+  memoryOff: boolean
+  claimed: boolean
+  promise: Promise<CreatedSession>
+  connection: PreparedConnection | null
+  timer: ReturnType<typeof setTimeout> | null
+}
+
+export interface ChatSession {
+  state: TranscriptState
+  phase: StreamPhase
+  line: StatusLine | null
+  loading: boolean
+  revalidating: boolean
+  topNotice: ChatNotice | null
+  hasOlder: boolean
+  toolsNote: ToolsSnapshot | null
+  loadOlder: () => void
+  send: (text: string, taken?: TakenAttachments, context?: ComposerContext, reuse?: string) => void
+  localExchange: (text: string, reply: string) => string
+  localReply: (text: string) => void
+  ensureChat: () => Promise<string>
+  reconcile: (chatId: string) => Promise<boolean>
+  currentChatId: () => string | null
+  resend: (clientMsgId: string) => string
+  discard: (clientMsgId: string) => void
+  stop: () => void
+  canSteer: boolean
+  steeringPending: boolean
+  steer: (text: string) => boolean
+  prewarm: () => void
+  invalidatePreparation: () => void
+  preparationPending: boolean
+  decide: (requestId: string, decision: ApprovalChoice, change?: string) => void
+  answer: (requestId: string, answers: Record<string, string>) => void
+  dismissQuestion: (requestId: string) => void
+}
+
+const HISTORY_RETRY_MS = 3000
+const BUSY_RETRY_MS = 2000
+const PREWARM_GAP_MS = 20_000
+const PREPARATION_TTL_MS = 50_000
+const TURN_STATE_DEFER_MS = 2000
+
+const historyKey = (chatId: string) => ['chat', 'history', chatId] as const
+
+const isTransient = (error: unknown) => {
+  const status = errorStatus(error)
+  return status === 0 || status >= 500
+}
+
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+const newClientMsgId = () => crypto.randomUUID()
+
+const messageText = (state: TranscriptState, clientMsgId: string) => {
+  for (const item of state.items) {
+    if (item.kind === 'message' && item.message.clientMsgId === clientMsgId) {
+      return item.message.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('')
+    }
+  }
+  return ''
+}
+
+const lastPersistedId = (state: TranscriptState): string | null => {
+  for (let i = state.items.length - 1; i >= 0; i -= 1) {
+    const item = state.items[i]
+    if (item?.kind === 'message' && item.message.persistedId) return item.message.persistedId
+  }
+  return null
+}
+
+const lastAnswerId = (state: TranscriptState): string | null => {
+  for (let i = state.items.length - 1; i >= 0; i -= 1) {
+    const item = state.items[i]
+    if (item?.kind === 'message' && item.message.role === 'assistant') {
+      return item.message.persistedId ?? null
+    }
+  }
+  return null
+}
+
+const hasSending = (state: TranscriptState) =>
+  state.items.some((i) => i.kind === 'message' && i.message.status === 'sending')
+
+const lineFor = (status: StreamStatus): StatusLine | null | undefined => {
+  if (status.phase === 'readOnly') return undefined
+  if (status.message)
+    return {
+      text: status.message,
+      tone: status.phase === 'failed' ? 'error' : 'info',
+      ...(status.phase === 'starting' ? { origin: 'startup' as const } : {}),
+    }
+  return status.phase === 'open' ? null : undefined
+}
+
+const carryUploads = async (api: UploadsApi, extras: TakenAttachments, chatId: string) => {
+  const wanted = extras.uploads.filter((item) => needsCarry(item, chatId))
+  if (wanted.length === 0) return
+  const rows = await api.list()
+  const matched = wanted.map((item) => {
+    const row = matchUpload(rows, item)
+    if (!row) throw new Error(`upload ${item.uploadName} not found`)
+    return row
+  })
+  await Promise.all(matched.map((row) => api.attach(row.id, chatId)))
+}
+
+export const useChatSession = ({
+  api,
+  chatId,
+  brand,
+  viewerEmail,
+  newestFirst,
+  embeddedAgent,
+  agentConversations = false,
+  conversationPrewarm = false,
+  backgroundRuns = false,
+  journeys,
+  onCreated,
+  onLeave,
+  onRestoreDraft,
+  onResubmitted,
+  draftText,
+  composerAttachments,
+  onRestoreAttachments,
+  memoryOff,
+  pickedAgent,
+  onAgentRefused,
+  adoptModel,
+  applyModel,
+  onRestoreContext,
+  onFrame: onFrameOption,
+  openSocket = browserSocket,
+}: ChatSessionOptions): ChatSession => {
+  const client = useMemo(() => chatApi(api), [api])
+  const uploads = useMemo(() => uploadsApi(api), [api])
+  const landing = useMemo(() => landingApi(api), [api])
+  const prepared = useRef<PreparedSession | null>(null)
+  const submitExtras = useRef(new Map<string, TakenAttachments>())
+  const submitContext = useRef(new Map<string, ComposerContext>())
+  const streamRef = useRef<ChatStream | null>(null)
+  const stopCandidates = useRef<{ chatId: string; ids: string[] } | null>(null)
+  const creating = useRef<Promise<string> | null>(null)
+  const queryClient = useQueryClient()
+  const [state, dispatch] = useReducer(transcriptReducer, emptyTranscript)
+  const [phase, setPhase] = useState<StreamPhase>('idle')
+  const [preparationPending, setPreparationPending] = useState(false)
+  const preparationEpoch = useRef(0)
+  const preparationTarget = useRef<string | null>(null)
+  const preparationExpired = useRef(false)
+  const preparationTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [line, setLine] = useState<StatusLine | null>(null)
+  const [loading, setLoading] = useState(chatId !== null)
+  const [revalidating, setRevalidating] = useState(false)
+  const [topNotice, setTopNotice] = useState<ChatNotice | null>(null)
+  const [cursor, setCursor] = useState<string | null>(null)
+  const [toolsNotes, setToolsNotes] = useState<Readonly<Record<string, ToolsSnapshot>>>({})
+  const [steeringCapability, setSteeringCapability] = useState({ chatId, supported: false })
+  const [steeringPending, setSteeringPending] = useState(false)
+  const steering = useRef<{
+    chatId: string
+    id: string
+    text: string
+    turnId: string
+    persisted: boolean
+    unconfirmed?: boolean
+  } | null>(null)
+  const live = useRef({
+    state,
+    brand,
+    chatId,
+    client,
+    viewerEmail,
+    newestFirst,
+    embeddedAgent,
+    agentConversations,
+    conversationPrewarm,
+    backgroundRuns,
+    journeys,
+    onCreated,
+    onLeave,
+    onRestoreDraft,
+    onResubmitted,
+    draftText,
+    composerAttachments,
+    onRestoreAttachments,
+    memoryOff,
+    pickedAgent,
+    onAgentRefused,
+    adoptModel,
+    applyModel,
+    onRestoreContext,
+    onFrame: onFrameOption,
+  })
+  const created = useRef<string | null>(null)
+  const carried = useRef<ChatNotice | null>(null)
+  const fallbackAgent = useRef<string | null>(null)
+  const fingerprint = useRef('')
+  const recheck = useRef(false)
+  const historyFailed = useRef<string | null>(null)
+  const olderBusy = useRef(false)
+  const olderFailed = useRef(false)
+  const olderLoaded = useRef(false)
+  const prewarmed = useRef(new Map<string, number>())
+  const ownLine = useRef<string | null>(null)
+  const mounted = useRef(true)
+  const historyRequest = useRef(0)
+  const opening = useRef<string | null>(null)
+  const deferred = useRef(new Set<ReturnType<typeof setTimeout>>())
+
+  const defer = useCallback((id: string, run: () => void, delay: number) => {
+    const timer = setTimeout(() => {
+      deferred.current.delete(timer)
+      if (mounted.current && live.current.chatId === id) run()
+    }, delay)
+    deferred.current.add(timer)
+  }, [])
+
+  const readHistory = useCallback(async (id: string) => {
+    const request = ++historyRequest.current
+    const current = () =>
+      mounted.current && live.current.chatId === id && request === historyRequest.current
+    try {
+      const page = await live.current.client.messages(id, live.current.newestFirst === true)
+      return current() ? page : null
+    } catch (error: unknown) {
+      if (current()) throw error
+      return null
+    }
+  }, [])
+
+  useEffect(() => {
+    live.current = {
+      ...live.current,
+      state,
+      brand,
+      client,
+      viewerEmail,
+      newestFirst,
+      embeddedAgent,
+      agentConversations,
+      conversationPrewarm,
+      backgroundRuns,
+      journeys,
+      onCreated,
+      onLeave,
+      onRestoreDraft,
+      onResubmitted,
+      draftText,
+      composerAttachments,
+      onRestoreAttachments,
+      memoryOff,
+      pickedAgent,
+      onAgentRefused,
+      adoptModel,
+      applyModel,
+      onRestoreContext,
+      onFrame: onFrameOption,
+    }
+  })
+
+  const notice = useCallback(
+    (value: Omit<ChatNotice, 'id'> & { id?: string }) =>
+      dispatch({
+        type: 'notice',
+        notice: { id: value.id ?? `note-${crypto.randomUUID()}`, ...value },
+      }),
+    [],
+  )
+
+  const expire = useCallback(
+    (lost: readonly string[] = [], extras: SignInExtras = NO_EXTRAS) => {
+      queryClient.removeQueries({ queryKey: ['chat', 'history'] })
+      const composer = live.current.composerAttachments()
+      stashDraftForSignIn(live.current.chatId, [...lost, live.current.draftText()], {
+        attachments: [...toStash(composer.uploads), ...extras.attachments],
+        artifacts: [...composer.artifacts, ...extras.artifacts],
+      })
+      setLine({ text: SESSION_EXPIRED_COPY, tone: 'error' })
+      redirectToSignIn()
+    },
+    [queryClient],
+  )
+
+  const handleAccess = useCallback(
+    (error: unknown, lost: readonly string[] = [], extras: SignInExtras = NO_EXTRAS) => {
+      const status = errorStatus(error)
+      if (status === 401) {
+        expire(lost, extras)
+        return true
+      }
+      if (status === 403) {
+        setLine({ text: forbiddenCopy(live.current.brand, errorCode(error)), tone: 'error' })
+        return true
+      }
+      return false
+    },
+    [expire],
+  )
+
+  const leaveWith = useCallback(
+    (note: ChatNotice, status: StatusLine | null, toastText: string) => {
+      carried.current = note
+      toast.error(toastText, { timeout: 6000 })
+      live.current.onLeave()
+      if (status) setLine(status)
+    },
+    [],
+  )
+
+  const receiveSteering = useCallback(
+    (
+      id: string,
+      outcome: Pick<SteeringOutcome, 'client_msg_id' | 'status' | 'reason'> & {
+        message_id?: string | null
+      },
+      persisted: boolean,
+    ) => {
+      const pending = steering.current
+      if (!pending || pending.chatId !== id || pending.id !== outcome.client_msg_id) return
+      if (persisted) pending.persisted = true
+      const settled =
+        pending.unconfirmed && (outcome.status === 'requested' || outcome.status === 'unconfirmed')
+      if (outcome.status === 'unconfirmed') pending.unconfirmed = true
+      dispatch({
+        type: 'frame',
+        frame: { type: 'steer_result', turn_id: pending.turnId, ...outcome },
+        now: Date.now(),
+        brand: live.current.brand,
+      })
+      if (settled) return
+      if (outcome.status === 'requested') {
+        setLine({ text: 'Update requested — waiting for the agent', tone: 'info' })
+        return
+      }
+      setSteeringPending(false)
+      if (outcome.status === 'delivered') {
+        setLine({ text: 'Update delivered to the current answer', tone: 'info' })
+      } else {
+        if (!pending.persisted && outcome.status === 'rejected') {
+          live.current.onRestoreDraft(pending.text)
+        }
+        setLine({
+          text:
+            outcome.reason === 'too_late'
+              ? 'The answer already finished. Send your change as a follow-up.'
+              : outcome.status === 'unconfirmed'
+                ? 'Update not confirmed. Check the answer before sending it again.'
+                : 'Could not update this answer. Send your change as a follow-up.',
+          tone: 'warn',
+        })
+      }
+      if (outcome.status !== 'unconfirmed') steering.current = null
+    },
+    [],
+  )
+
+  const reconcileSteering = useCallback(
+    (id: string, messages: readonly HistoryMessage[]) => {
+      const pending = steering.current
+      if (!pending || pending.chatId !== id) return
+      for (const row of messages) {
+        if (row.role !== 'user' || row.client_msg_id !== `steer:${pending.id}`) continue
+        for (const part of row.parts ?? []) {
+          if (part.type === 'text' && part.steering)
+            receiveSteering(id, { ...part.steering, message_id: row.id }, true)
+        }
+      }
+    },
+    [receiveSteering],
+  )
+
+  const applyHistory = useCallback(
+    (id: string, page: HistoryPage) => {
+      if (live.current.chatId !== id) return
+      reconcileSteering(id, page.messages)
+      stopCandidates.current = { chatId: id, ids: stopProofCandidates(page.messages) }
+      const admitted = new Set(
+        readPending(id)
+          .filter((submit) => submit.admission)
+          .map((submit) => submit.id),
+      )
+      const own = page.messages.filter(
+        (row) =>
+          row.role === 'user' &&
+          (!row.sender_email ||
+            row.sender_email === live.current.viewerEmail ||
+            (!!row.client_msg_id && admitted.has(row.client_msg_id))),
+      )
+      streamRef.current?.noteAccepted(
+        id,
+        own.flatMap((row) =>
+          row.client_msg_id && row.turn_id
+            ? [{ clientMsgId: row.client_msg_id, turnId: row.turn_id }]
+            : [],
+        ),
+      )
+      updatePending(id, (submits) => settleAgainstRows(submits, own, live.current.viewerEmail))
+      for (const row of own) {
+        if (row.client_msg_id) {
+          submitExtras.current.delete(row.client_msg_id)
+          submitContext.current.delete(row.client_msg_id)
+        }
+      }
+      const print = historyFingerprint(page.messages)
+      queryClient.setQueryData(historyKey(id), page)
+      if (print !== fingerprint.current) {
+        fingerprint.current = print
+        dispatch({ type: 'history', messages: page.messages, brand: live.current.brand })
+      }
+      if (!olderLoaded.current) setCursor(page.nextCursor)
+    },
+    [queryClient, reconcileSteering],
+  )
+
+  const reconcile = useCallback(
+    async (id: string): Promise<boolean> => {
+      if (opening.current === id) return true
+      try {
+        const page = await readHistory(id)
+        if (!page) return true
+        reconcileSteering(id, page.messages)
+        if (historyFingerprint(page.messages) === fingerprint.current) return true
+        if (live.current.state.turnInFlight || hasSending(live.current.state)) {
+          if (live.current.backgroundRuns)
+            dispatch({ type: 'canonicalPosts', messages: page.messages })
+          return false
+        }
+        applyHistory(id, page)
+        return true
+      } catch (error: unknown) {
+        handleAccess(error)
+        return false
+      }
+    },
+    [applyHistory, handleAccess, reconcileSteering, readHistory],
+  )
+
+  const restorePending = useCallback(
+    async (id: string) => {
+      const stored = readPending(id)
+      const first = stored[0]
+      if (!first) return
+      try {
+        const rows = await live.current.client.after(id, first.afterMessageId)
+        if (live.current.chatId !== id) return
+        const rest = settleAgainstRows(stored, rows, live.current.viewerEmail)
+        writePending(
+          id,
+          rest.map((s) => ({ ...s, unsent: true })),
+        )
+        if (rest.length === 0) return
+        dispatch({
+          type: 'restoreUnsent',
+          submits: rest.map((s) => ({ clientMsgId: s.id, text: s.text })),
+        })
+        if (rest.some((s) => !s.unsent)) {
+          notice({ tone: 'warn', text: undeliveredCopy(live.current.brand) })
+        }
+      } catch (error: unknown) {
+        if (errorStatus(error) === 401) expire(stored.map((s) => s.text))
+      }
+    },
+    [expire, notice],
+  )
+
+  const retryHistory = useCallback(
+    (id: string, quiet: boolean) => {
+      if (live.current.chatId !== id || historyFailed.current !== id) return
+      const current = live.current.state
+      if (current.turnInFlight || hasSending(current)) {
+        if (!quiet) {
+          ownLine.current = HISTORY_RETRY_WAIT
+          setLine({ text: HISTORY_RETRY_WAIT, tone: 'info' })
+        }
+        defer(id, () => retryHistory(id, quiet), BUSY_RETRY_MS)
+        return
+      }
+      const clearWait = () => setLine((prev) => (prev?.text === HISTORY_RETRY_WAIT ? null : prev))
+      readHistory(id).then(
+        (page) => {
+          if (!page) return
+          historyFailed.current = null
+          clearWait()
+          setTopNotice(null)
+          applyHistory(id, page)
+        },
+        (error: unknown) => {
+          if (live.current.chatId !== id || handleAccess(error)) return
+          clearWait()
+          setTopNotice({
+            id: 'history-failed',
+            tone: 'warn',
+            text: HISTORY_COPY.failedAgain,
+            action: { label: 'Retry', run: () => retryHistory(id, false) },
+          })
+          if (!quiet) toast.warning(HISTORY_COPY.retryToast)
+        },
+      )
+    },
+    [applyHistory, handleAccess, defer, readHistory],
+  )
+
+  const loadOlder = useCallback(() => {
+    const id = live.current.chatId
+    if (!id || !cursor || olderBusy.current || olderFailed.current) return
+    olderBusy.current = true
+    live.current.client.older(id, cursor).then(
+      (page) => {
+        olderBusy.current = false
+        if (live.current.chatId !== id) return
+        setTopNotice(null)
+        olderLoaded.current = true
+        setCursor(page.nextCursor)
+        dispatch({ type: 'prepend', messages: page.messages, brand: live.current.brand })
+      },
+      (error: unknown) => {
+        olderBusy.current = false
+        if (live.current.chatId !== id || handleAccess(error)) return
+        olderFailed.current = true
+        setTopNotice({
+          id: 'older-failed',
+          tone: 'warn',
+          text: HISTORY_COPY.older,
+          action: {
+            label: 'Retry',
+            run: () => {
+              olderFailed.current = false
+              setTopNotice(null)
+            },
+          },
+        })
+      },
+    )
+  }, [cursor, handleAccess])
+
+  const handlers = useRef({
+    reconcile,
+    handleAccess,
+    applyHistory,
+    notice,
+    onFrame: (_frame: ServerFrame) => {},
+  })
+
+  const giveBack = (clientMsgId: string) => {
+    const extras = submitExtras.current.get(clientMsgId)
+    if (extras) live.current.onRestoreAttachments(extras)
+    const context = submitContext.current.get(clientMsgId)
+    if (context) live.current.onRestoreContext(context)
+  }
+
+  const giveBackRefused = (clientMsgId: string) => {
+    const typed = stripLines(
+      messageText(live.current.state, clientMsgId),
+      submitExtras.current.get(clientMsgId)?.uploads ?? [],
+    )
+    if (typed) live.current.onRestoreDraft(typed)
+    giveBack(clientMsgId)
+  }
+
+  const [{ stream, watcher }] = useState(() => {
+    const holder: { stream: ChatStream | null } = { stream: null }
+    const noteStops = (entries: StopEntry[]) => holder.stream?.noteStops(entries)
+    const watcher: TurnWatcher = createTurnWatcher({
+      fetchStatus: (id, ids) => live.current.client.status(id, ids),
+      isHidden: () => document.hidden,
+      socketLive: () => holder.stream?.isLive() ?? false,
+      currentChatId: () => live.current.chatId,
+      submitPending: () => (holder.stream?.pendingCount() ?? 0) > 0,
+      renderedAssistantId: () => lastAnswerId(live.current.state),
+      reconcile: (id) => handlers.current.reconcile(id),
+      onState: (turnState) => {
+        if (turnState === 'running') {
+          ownLine.current = null
+          if (!live.current.state.turnInFlight) dispatch({ type: 'turn', inFlight: true })
+          return
+        }
+        const copy = TURN_COPY[turnState]
+        if (copy) {
+          ownLine.current = copy
+          setLine({ text: copy, tone: 'info' })
+        } else {
+          const own = ownLine.current
+          ownLine.current = null
+          setLine((prev) => (prev && prev.text === own ? null : prev))
+        }
+      },
+      onRefused: (error) => handlers.current.handleAccess(error),
+      onTurnOutcome: (turn) => {
+        const id = live.current.chatId
+        if (id) holder.stream?.noteTurnStatus(id, { state: 'idle', turns: [turn] })
+        const copy = turn.stop || turn.state === 'stopped' ? null : TURN_OUTCOME_COPY[turn.state]
+        if (copy) setLine({ text: copy, tone: 'info' })
+      },
+      onStopTurns: (turns, id) => {
+        if (live.current.chatId !== id) return
+        holder.stream?.noteTurnStatus(id, { state: 'idle', turns })
+        noteStops(stopEntries(turns))
+        dispatch({ type: 'turnStatus', turns })
+      },
+    })
+
+    const stream: ChatStream = createChatStream({
+      openSocket,
+      requiresRuntimeReady: () => live.current.conversationPrewarm,
+      mintTicket: (id) =>
+        live.current.client.ticket(
+          id,
+          [
+            ...new Set([
+              ...watcher.trackedIds(id),
+              ...(stopCandidates.current?.chatId === id ? stopCandidates.current.ids : []),
+            ]),
+          ].slice(0, 20),
+        ),
+      cancelTurns: (id, turnIds) => live.current.client.cancel(id, turnIds),
+      turnStatus: (id, turnIds) => live.current.client.status(id, turnIds),
+      trackedTurnIds: (id) => watcher.trackedIds(id),
+      isTurnInFlight: () => live.current.state.turnInFlight,
+      isExecutionInFlight: () =>
+        !!live.current.state.activeTurnId ||
+        live.current.state.items.some(
+          (item) => item.kind === 'message' && item.message.streaming === true,
+        ),
+      onFrame: (frame) => handlers.current.onFrame(frame),
+      onFullRefresh: () => {
+        const id = live.current.chatId
+        if (!id) return
+        readHistory(id).then(
+          (page) => {
+            if (page) handlers.current.applyHistory(id, page)
+          },
+          (error: unknown) => {
+            if (!handlers.current.handleAccess(error)) {
+              setLine({ text: `Could not load history: ${errorMessage(error)}`, tone: 'warn' })
+            }
+          },
+        )
+      },
+      onStatus: (status) => {
+        if (status.phase === 'closed' || status.phase === 'failed' || status.phase === 'readOnly') {
+          const pending = steering.current
+          if (pending)
+            receiveSteering(
+              pending.chatId,
+              { client_msg_id: pending.id, status: 'unconfirmed' },
+              false,
+            )
+          setPreparationPending(false)
+          if (preparationTimer.current !== null) clearTimeout(preparationTimer.current)
+          preparationTimer.current = null
+          setLine((previous) => (previous?.origin === 'startup' ? null : previous))
+        }
+        setPhase(status.phase)
+        const next =
+          preparationExpired.current && status.phase === 'starting' ? null : lineFor(status)
+        if (next !== undefined) setLine(next)
+      },
+      onAdmitting: (clientMsgId) => {
+        const id = live.current.chatId
+        if (id)
+          updatePending(id, (submits) =>
+            submits.map((submit) =>
+              submit.id === clientMsgId ? { ...submit, admission: true } : submit,
+            ),
+          )
+      },
+      onUndelivered: (submits, note) => {
+        const id = live.current.chatId
+        dispatch({ type: 'undelivered', clientMsgIds: submits.map((s) => s.clientMsgId) })
+        if (id) {
+          const ids = new Set(submits.map((s) => s.clientMsgId))
+          updatePending(id, (list) => list.map((s) => (ids.has(s.id) ? { ...s, unsent: true } : s)))
+        }
+        if (note)
+          handlers.current.notice({ tone: 'warn', text: undeliveredCopy(live.current.brand) })
+        const last = submits[submits.length - 1]
+        if (last) {
+          const extras = submitExtras.current.get(last.clientMsgId) ?? EMPTY_TAKEN
+          live.current.onRestoreDraft(stripLines(last.text, extras.uploads))
+        }
+        for (const submit of submits) giveBack(submit.clientMsgId)
+        live.current.journeys.cancel('chat_first_token')
+      },
+      onSendFailure: (copy) => setLine({ text: copy, tone: 'error' }),
+      onStopCopy: (copy, tone) => setLine({ text: copy, tone }),
+      onTicket: (id, ticket) => {
+        if (ticket.turnStatus) watcher.observe(id, ticket.turnStatus)
+      },
+      onOpenFailure: (error) => {
+        if (handlers.current.handleAccess(error)) return
+        const detail = errorMessage(error)
+        handlers.current.notice({
+          tone: 'warn',
+          text: withDetail(RESTORE_COPY.resumeNote, detail),
+        })
+        setLine({ text: `Could not resume chat: ${detail}`, tone: 'error' })
+      },
+      onRefused: (error) => handlers.current.handleAccess(error),
+      onTurn: (inFlight) => dispatch({ type: 'turn', inFlight }),
+      onConnected: (inFlight) => dispatch({ type: 'connected', inFlight }),
+      onReadOnly: (text) => dispatch({ type: 'readOnly', text }),
+    })
+    holder.stream = stream
+    return { stream, watcher }
+  })
+
+  streamRef.current = stream
+
+  const onFrame = (frame: ServerFrame) => {
+    const id = live.current.chatId
+    switch (frame.type) {
+      case 'ready':
+      case 'runner_ready':
+        if (frame.type === 'ready' && typeof frame.steering_supported === 'boolean') {
+          setSteeringCapability({ chatId: id, supported: frame.steering_supported })
+        }
+        if (!isRuntimeReadyFrame(frame, live.current.conversationPrewarm)) break
+        preparationExpired.current = false
+        setPreparationPending(false)
+        if (preparationTimer.current !== null) clearTimeout(preparationTimer.current)
+        preparationTimer.current = null
+        watcher.stop()
+        if (
+          recheck.current &&
+          id &&
+          frame.type === 'ready' &&
+          frame.turn_in_flight === false &&
+          !live.current.state.turnInFlight &&
+          stream.pendingCount() === 0
+        ) {
+          recheck.current = false
+          void reconcile(id)
+        }
+        break
+      case 'context_cleared':
+        historyRequest.current += 1
+        if (id) queryClient.removeQueries({ queryKey: historyKey(id), exact: true })
+        setLoading(false)
+        setRevalidating(false)
+        break
+      case 'steer_result': {
+        if (id) receiveSteering(id, frame, !!frame.message_id)
+        break
+      }
+      case 'token':
+        if (frame.text.trim()) live.current.journeys.mark('chat_first_token')
+        break
+      case 'user_message_ack':
+      case 'user_message_nack':
+        if (id && frame.client_msg_id) {
+          const done = frame.client_msg_id
+          updatePending(id, (list) => list.filter((s) => s.id !== done))
+          if (frame.type === 'user_message_ack') {
+            submitExtras.current.delete(done)
+            submitContext.current.delete(done)
+          } else {
+            const context = submitContext.current.get(done)
+            giveBackRefused(done)
+            if (context?.selection && isSelectionRefusal(frame.reason)) {
+              handlers.current.notice({ tone: 'warn', text: selectionRefusalCopy(frame.reason) })
+            }
+          }
+        }
+        break
+      case 'error':
+        if (id && frame.client_msg_id) {
+          const done = frame.client_msg_id
+          updatePending(id, (list) => list.filter((s) => s.id !== done))
+          if (/^artifact/i.test(frame.kind)) giveBackRefused(done)
+          else if (frame.persisted !== false) {
+            submitExtras.current.delete(done)
+            submitContext.current.delete(done)
+          }
+        }
+        live.current.journeys.cancel('chat_first_token')
+        break
+      case 'cancelled':
+      case 'done':
+        if (steering.current?.chatId === id) {
+          receiveSteering(id, { client_msg_id: steering.current.id, status: 'unconfirmed' }, false)
+        }
+        live.current.journeys.end('chat_first_token')
+        void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] })
+        document.dispatchEvent(new CustomEvent('agnes:turn-end'))
+        if (id && historyFailed.current === id) defer(id, () => retryHistory(id, true), 1000)
+        break
+      case 'turn_state':
+        handleTurnState(frame)
+        break
+    }
+    const status = frameLine(frame)
+    if (status) setLine(status)
+    live.current.onFrame?.(frame)
+    dispatch({ type: 'frame', frame, now: Date.now(), brand: live.current.brand })
+  }
+
+  const handleTurnState = (frame: Extract<ServerFrame, { type: 'turn_state' }>) => {
+    const id = live.current.chatId
+    if (!id) return
+    if (
+      steering.current?.chatId === id &&
+      steering.current.turnId === frame.turn_id &&
+      (frame.outcome || frame.stop === 'confirmed')
+    )
+      receiveSteering(id, { client_msg_id: steering.current.id, status: 'unconfirmed' }, false)
+    if (frame.stop) {
+      stream.noteStops([
+        { turn_id: frame.turn_id, stop: frame.stop, state: frame.outcome ?? undefined },
+      ])
+      if (frame.stop === 'confirmed') watcher.untrack(id, frame.turn_id)
+    } else {
+      const copy =
+        frame.outcome && frame.outcome !== 'stopped' ? TURN_OUTCOME_COPY[frame.outcome] : undefined
+      if (copy) setLine({ text: copy, tone: 'info' })
+    }
+    const attempt = () => {
+      if (live.current.chatId !== id) return
+      const action = turnStateReconcileAction({
+        outcome: frame.outcome,
+        late: frame.late,
+        busy: live.current.state.turnInFlight || stream.pendingCount() > 0,
+      })
+      if (action === 'now') void reconcile(id)
+      if (action === 'defer') defer(id, attempt, TURN_STATE_DEFER_MS)
+    }
+    attempt()
+  }
+
+  useEffect(() => {
+    handlers.current = { reconcile, handleAccess, applyHistory, notice, onFrame }
+  })
+
+  useEffect(() => {
+    mounted.current = true
+    const timers = deferred.current
+    return () => {
+      mounted.current = false
+      historyRequest.current += 1
+      for (const timer of timers) clearTimeout(timer)
+      timers.clear()
+      stream.close()
+    }
+  }, [stream])
+
+  useEffect(() => {
+    const onBackgroundResult = (event: Event) => {
+      const id = live.current.chatId
+      if (
+        !live.current.backgroundRuns ||
+        !id ||
+        !(event instanceof CustomEvent) ||
+        event.detail?.chat_id !== id
+      )
+        return
+      void reconcile(id)
+      void queryClient.invalidateQueries({
+        queryKey: ['chat', 'agent-runs'],
+        predicate: (query) => query.queryKey[3] === id,
+      })
+    }
+    window.addEventListener('agnes:background-result-ready', onBackgroundResult)
+    return () => window.removeEventListener('agnes:background-result-ready', onBackgroundResult)
+  }, [queryClient, reconcile])
+
+  useEffect(() => {
+    const onVisibility = () => watcher.visibilityChanged()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      watcher.stop()
+    }
+  }, [watcher])
+
+  const historyFailure = useCallback(
+    (id: string, error: unknown) => {
+      setLoading(false)
+      setRevalidating(false)
+      live.current.journeys.cancel('chat_open')
+      if (errorStatus(error) === 401) {
+        expire()
+        return
+      }
+      if (errorStatus(error) === 403) {
+        leaveWith(
+          { id: 'restore-denied', tone: 'error', text: RESTORE_COPY.deniedNote },
+          { text: forbiddenCopy(live.current.brand, ''), tone: 'error' },
+          RESTORE_COPY.deniedToast,
+        )
+        return
+      }
+      if (isTransient(error)) {
+        historyFailed.current = id
+        setTopNotice({
+          id: 'history-failed',
+          tone: 'warn',
+          text: HISTORY_COPY.failed,
+          action: { label: 'Retry', run: () => retryHistory(id, false) },
+        })
+        defer(id, () => retryHistory(id, true), HISTORY_RETRY_MS)
+        recheck.current = true
+        void stream.open(id)
+        return
+      }
+      const agent = live.current.embeddedAgent
+      if (agent) {
+        fallbackAgent.current = agent
+        carried.current = null
+        toast.error(RESTORE_COPY.embeddedToast, { timeout: 6000 })
+        live.current.onLeave()
+        return
+      }
+      leaveWith(
+        {
+          id: 'restore-failed',
+          tone: 'error',
+          text: withDetail(RESTORE_COPY.failedNote, errorMessage(error)),
+        },
+        { text: RESTORE_COPY.failedStatus, tone: 'error' },
+        RESTORE_COPY.failedToast,
+      )
+    },
+    [expire, leaveWith, retryHistory, stream, defer],
+  )
+
+  const modeKnown = newestFirst !== null
+
+  useEffect(() => {
+    live.current.chatId = chatId
+    if (created.current === chatId && chatId !== null) return
+    historyRequest.current += 1
+    for (const timer of deferred.current) clearTimeout(timer)
+    deferred.current.clear()
+    dispatch({ type: 'reset' })
+    stream.close()
+    watcher.stop()
+    fingerprint.current = ''
+    recheck.current = false
+    historyFailed.current = null
+    olderFailed.current = false
+    olderLoaded.current = false
+    setTopNotice(null)
+    setCursor(null)
+    setRevalidating(false)
+    const note = carried.current
+    carried.current = null
+    if (note) dispatch({ type: 'notice', notice: note })
+    else setLine(null)
+    if (!chatId) {
+      created.current = null
+      setLoading(false)
+      live.current.journeys.end('chat_new')
+      return
+    }
+    if (!modeKnown) {
+      setLoading(true)
+      return
+    }
+    let cancelled = false
+    const cached = queryClient.getQueryData<HistoryPage>(historyKey(chatId))
+    if (cached) {
+      fingerprint.current = historyFingerprint(cached.messages)
+      dispatch({ type: 'history', messages: cached.messages, brand: live.current.brand })
+      setCursor(cached.nextCursor)
+      setLoading(false)
+      setRevalidating(true)
+    } else setLoading(true)
+    opening.current = chatId
+    readHistory(chatId).then(
+      (page) => {
+        if (cancelled || !page) return
+        opening.current = null
+        applyHistory(chatId, page)
+        setLoading(false)
+        setRevalidating(false)
+        live.current.journeys.end('chat_open')
+        recheck.current = true
+        void restorePending(chatId)
+        void stream.open(chatId)
+      },
+      (error: unknown) => {
+        if (cancelled) return
+        opening.current = null
+        historyFailure(chatId, error)
+      },
+    )
+    return () => {
+      cancelled = true
+      if (opening.current === chatId) opening.current = null
+    }
+  }, [
+    chatId,
+    modeKnown,
+    stream,
+    watcher,
+    queryClient,
+    applyHistory,
+    restorePending,
+    historyFailure,
+    readHistory,
+  ])
+
+  const sendRef = useRef<
+    (text: string, taken?: TakenAttachments, context?: ComposerContext) => void
+  >(() => {})
+
+  const releasePrepared = useCallback(() => {
+    preparationEpoch.current += 1
+    preparationTarget.current = null
+    preparationExpired.current = false
+    setPreparationPending(false)
+    if (preparationTimer.current !== null) clearTimeout(preparationTimer.current)
+    preparationTimer.current = null
+    const unused = prepared.current
+    prepared.current = null
+    if (!unused || unused.claimed) return
+    if (unused.timer !== null) clearTimeout(unused.timer)
+    unused.connection?.close()
+    void unused.promise.then((row) => landing.release(row.id)).catch(() => {})
+  }, [landing])
+
+  useEffect(() => releasePrepared, [releasePrepared])
+
+  useEffect(() => {
+    if (chatId !== null && chatId !== preparationTarget.current) releasePrepared()
+  }, [chatId, releasePrepared])
+
+  const beginPreparation = useCallback(
+    (id: string | null) => {
+      const epoch = ++preparationEpoch.current
+      preparationTarget.current = id
+      preparationExpired.current = false
+      setPreparationPending(id === null || !stream.isRuntimeReady(id))
+      if (preparationTimer.current !== null) clearTimeout(preparationTimer.current)
+      preparationTimer.current = setTimeout(() => {
+        preparationTimer.current = null
+        if (epoch !== preparationEpoch.current) return
+        preparationExpired.current = true
+        setPreparationPending(false)
+        setLine((previous) => (previous?.origin === 'startup' ? null : previous))
+      }, PREPARATION_TTL_MS)
+      return epoch
+    },
+    [stream],
+  )
+
+  const createChat = useCallback(async (): Promise<string> => {
+    const agent = fallbackAgent.current ?? live.current.pickedAgent() ?? undefined
+    if (agent && agent === live.current.embeddedAgent && live.current.agentConversations) {
+      const mainId = await openMainConversation(live.current.client, agent)
+      if (mainId) {
+        live.current.adoptModel?.(mainId)
+        created.current = mainId
+        live.current.chatId = mainId
+        live.current.journeys.end('chat_new')
+        live.current.onCreated(mainId)
+        await stream.open(mainId)
+        return mainId
+      }
+    }
+    const memoryOff = !agent && live.current.memoryOff()
+    let warm = prepared.current
+    if (warm && (warm.agent !== agent || warm.memoryOff !== memoryOff)) {
+      releasePrepared()
+      warm = null
+    }
+    if (warm) {
+      warm.claimed = true
+      if (warm.timer !== null) clearTimeout(warm.timer)
+      prepared.current = null
+    }
+    const session = await (warm?.promise ?? live.current.client.create(agent, memoryOff))
+    fallbackAgent.current = null
+    const id = session.id
+    if (live.current.conversationPrewarm && !stream.isRuntimeReady(id)) beginPreparation(id)
+    if (warm) preparationTarget.current = id
+    live.current.adoptModel?.(id)
+    created.current = id
+    live.current.chatId = id
+    setToolsNotes((prev) => ({ ...prev, [session.id]: session }))
+    live.current.journeys.end('chat_new')
+    live.current.onCreated(id)
+    if (!warm?.connection?.adopt())
+      await stream.open(id, warm?.connection ? undefined : session.ws_url)
+    return id
+  }, [stream, releasePrepared, beginPreparation])
+
+  const ensureChat = useCallback((): Promise<string> => {
+    const known = live.current.chatId
+    if (known) return Promise.resolve(known)
+    creating.current ??= createChat().finally(() => {
+      creating.current = null
+    })
+    return creating.current
+  }, [createChat])
+
+  const currentChatId = useCallback(() => live.current.chatId, [])
+
+  const deliver = useCallback(
+    async (
+      clientMsgId: string,
+      text: string,
+      extras: TakenAttachments,
+      context: ComposerContext = EMPTY_CONTEXT,
+    ) => {
+      let id: string
+      try {
+        id = await ensureChat()
+        await live.current.applyModel?.(id)
+        await carryUploads(uploads, extras, id)
+      } catch (error: unknown) {
+        const typed = stripLines(text, extras.uploads)
+        dispatch({ type: 'discard', clientMsgId })
+        dispatch({ type: 'undelivered', clientMsgIds: [clientMsgId] })
+        dispatch({ type: 'discard', clientMsgId })
+        live.current.journeys.cancel('chat_first_token')
+        submitExtras.current.delete(clientMsgId)
+        const stash = {
+          attachments: toStash(extras.uploads),
+          artifacts: extras.artifacts,
+        }
+        if (handleAccess(error, [typed], stash)) return
+        live.current.onRestoreAttachments(extras)
+        live.current.onRestoreContext(context)
+        if (error instanceof ModelChoiceRefused) {
+          live.current.onRestoreDraft(typed)
+          return
+        }
+        if (errorStatus(error) === 404 && errorCode(error) === 'agent_not_found') {
+          live.current.onRestoreDraft(typed)
+          live.current.onAgentRefused()
+          return
+        }
+        const b = live.current.brand
+        const message = errorMessage(error)
+        const code = errorCode(error)
+        const refusal = refusalCopy(b, errorStatus(error), code, message)
+        setLine({
+          text: chatErrorCopy(b, message, code || 'session_create_failed'),
+          tone: 'error',
+        })
+        live.current.onRestoreDraft(typed)
+        const noteId = `create-${clientMsgId}`
+        notice({
+          id: noteId,
+          tone: refusal.tone,
+          text: refusal.text,
+          action: {
+            label: 'Try again',
+            run: () => {
+              dispatch({ type: 'dropNotice', id: noteId })
+              live.current.onResubmitted(typed, extras, context)
+              sendRef.current(typed, extras, context)
+            },
+          },
+        })
+        return
+      }
+      updatePending(id, (list) => [
+        ...list.filter((s) => s.id !== clientMsgId),
+        {
+          id: clientMsgId,
+          text,
+          afterMessageId: lastPersistedId(live.current.state),
+          unsent: false,
+        },
+      ])
+      await stream.send(clientMsgId, text, extras.artifacts, {
+        ...(context.selection ? { selection: context.selection } : {}),
+        ...(context.run ? { runId: context.run.runId } : {}),
+        ...(context.about ? { about: context.about.about } : {}),
+      })
+    },
+    [stream, handleAccess, notice, ensureChat, uploads],
+  )
+
+  const send = useCallback(
+    (
+      text: string,
+      taken: TakenAttachments = EMPTY_TAKEN,
+      context: ComposerContext = EMPTY_CONTEXT,
+      reuse?: string,
+    ) => {
+      const clientMsgId = reuse ?? newClientMsgId()
+      live.current.journeys.start('chat_first_token')
+      const begin = (body: string, extras: TakenAttachments) => {
+        if (extras.uploads.length > 0 || extras.artifacts.length > 0)
+          submitExtras.current.set(clientMsgId, extras)
+        if (!isEmptyContext(context)) submitContext.current.set(clientMsgId, context)
+        dispatch({
+          type: 'send',
+          clientMsgId,
+          ...(reuse ? { reuse: true } : {}),
+          text: body,
+          at: new Date().toISOString(),
+          artifacts: extras.artifacts.map(artifactLabel),
+          ...(context.selection ? { quote: quoteOf(context.selection) } : {}),
+          ...(context.about ? { about: context.about.about } : {}),
+        })
+        deliver(clientMsgId, body, extras, context).catch(() => {})
+      }
+      if (taken.uploads.length === 0) {
+        begin(text, taken)
+        return
+      }
+      settleUploads(taken.uploads).then(
+        ({ ready, failed }) => {
+          for (const item of taken.uploads) {
+            if (item.previewUrl) URL.revokeObjectURL(item.previewUrl)
+          }
+          const body = composeText(text, ready)
+          const nothingToSend = !body && taken.artifacts.length === 0
+          if (failed.length > 0) {
+            const subject =
+              failed.length === 1
+                ? `${failed[0]?.uploadName ?? 'The file'} didn't`
+                : `${failed.length} attachments didn't`
+            toast.error(
+              `${subject} upload — ${nothingToSend ? 'nothing was sent.' : 'sending without it.'}`,
+              { timeout: 6000 },
+            )
+          }
+          if (nothingToSend) {
+            live.current.journeys.cancel('chat_first_token')
+            live.current.onRestoreAttachments({ uploads: failed, artifacts: [] })
+            live.current.onRestoreContext(context)
+            if (text) live.current.onRestoreDraft(text)
+            return
+          }
+          begin(body, { uploads: ready, artifacts: taken.artifacts })
+        },
+        () => live.current.journeys.cancel('chat_first_token'),
+      )
+    },
+    [deliver],
+  )
+
+  useEffect(() => {
+    sendRef.current = send
+  })
+
+  const resend = useCallback(
+    (clientMsgId: string) => {
+      const text = messageText(live.current.state, clientMsgId)
+      if (!text) return ''
+      const extras = submitExtras.current.get(clientMsgId) ?? EMPTY_TAKEN
+      const context = submitContext.current.get(clientMsgId) ?? EMPTY_CONTEXT
+      dispatch({ type: 'resend', clientMsgId })
+      deliver(clientMsgId, text, extras, context).catch(() => {})
+      live.current.onResubmitted(stripLines(text, extras.uploads), extras, context)
+      return text
+    },
+    [deliver],
+  )
+
+  const discard = useCallback((clientMsgId: string) => {
+    const id = live.current.chatId
+    if (id) updatePending(id, (list) => list.filter((s) => s.id !== clientMsgId))
+    submitExtras.current.delete(clientMsgId)
+    submitContext.current.delete(clientMsgId)
+    dispatch({ type: 'discard', clientMsgId })
+  }, [])
+
+  const stop = useCallback(() => stream.stop(), [stream])
+
+  useEffect(() => {
+    steering.current = null
+    setSteeringPending(false)
+  }, [chatId])
+
+  const executingTurn = state.items.find(
+    (item) =>
+      item.kind === 'message' && item.message.role === 'assistant' && item.message.streaming,
+  )
+  const steeringTurnId =
+    executingTurn?.kind === 'message' ? executingTurn.message.turnId : undefined
+  const canSteer =
+    steeringCapability.chatId === chatId &&
+    steeringCapability.supported &&
+    state.turnInFlight &&
+    phase === 'open' &&
+    !!steeringTurnId &&
+    !state.readOnly
+  const steer = useCallback(
+    (text: string) => {
+      const id = live.current.chatId
+      if (!id || !canSteer || !steeringTurnId || steeringPending || !text.trim()) return false
+      const clientMsgId = newClientMsgId()
+      if (
+        !stream.sendFrame({
+          type: 'steer',
+          turn_id: steeringTurnId,
+          text,
+          client_msg_id: clientMsgId,
+        })
+      ) {
+        setLine({
+          text: 'Connection lost. Wait for chat to reconnect, then try the update again.',
+          tone: 'warn',
+        })
+        return false
+      }
+      steering.current = {
+        chatId: id,
+        id: clientMsgId,
+        text,
+        turnId: steeringTurnId,
+        persisted: false,
+      }
+      setSteeringPending(true)
+      setLine({ text: 'Update requested — waiting for the agent', tone: 'info' })
+      dispatch({
+        type: 'steer',
+        clientMsgId,
+        turnId: steeringTurnId,
+        text,
+        at: new Date().toISOString(),
+      })
+      return true
+    },
+    [canSteer, steeringTurnId, steeringPending, stream],
+  )
+
+  const sendDecisionFrame = useCallback(
+    (requestId: string, frame: ClientFrame, offline: string) => {
+      if (!stream.sendFrame(frame)) {
+        setLine({ text: offline, tone: 'warn' })
+        return
+      }
+      dispatch({
+        type: 'decisionSending',
+        requestId,
+        sending: true,
+        submitted: frame.type === 'approval_decision' ? frame.decision : 'allow',
+      })
+    },
+    [stream],
+  )
+
+  const decide = useCallback(
+    (requestId: string, decision: ApprovalChoice, change?: string) =>
+      sendDecisionFrame(
+        requestId,
+        {
+          type: 'approval_decision',
+          request_id: requestId,
+          decision,
+          ...(decision === 'deny' && change ? { change } : {}),
+        },
+        OFFLINE_APPROVAL_COPY,
+      ),
+    [sendDecisionFrame],
+  )
+
+  const answer = useCallback(
+    (requestId: string, answers: Record<string, string>) =>
+      sendDecisionFrame(
+        requestId,
+        { type: 'question_answer', request_id: requestId, answers },
+        OFFLINE_ANSWER_COPY,
+      ),
+    [sendDecisionFrame],
+  )
+
+  const dismissQuestion = useCallback(
+    (requestId: string) =>
+      sendDecisionFrame(
+        requestId,
+        { type: 'question_answer', request_id: requestId, dismissed: true },
+        OFFLINE_ANSWER_COPY,
+      ),
+    [sendDecisionFrame],
+  )
+
+  const prewarm = useCallback(() => {
+    const id = live.current.chatId
+    if (live.current.state.readOnly) return
+    if (!id) {
+      if (!live.current.conversationPrewarm || live.current.embeddedAgent || creating.current)
+        return
+      const agent = live.current.pickedAgent() ?? undefined
+      const memoryOff = !agent && live.current.memoryOff()
+      if (
+        prepared.current &&
+        (prepared.current.agent !== agent || prepared.current.memoryOff !== memoryOff)
+      )
+        releasePrepared()
+      if (prepared.current) return
+      const epoch = beginPreparation(null)
+      const warm: PreparedSession = {
+        agent,
+        memoryOff,
+        claimed: false,
+        promise: live.current.client.create(agent, memoryOff),
+        connection: null,
+        timer: null,
+      }
+      prepared.current = warm
+      warm.timer = setTimeout(() => {
+        if (prepared.current === warm && !warm.claimed) releasePrepared()
+      }, PREPARATION_TTL_MS)
+      void warm.promise
+        .then((row) => {
+          if (prepared.current === warm && !warm.claimed) {
+            preparationTarget.current = row.id
+            warm.connection = stream.preconnect(row.id, row.ws_url)
+            void warm.connection.runtimeReady.then(() => {
+              if (epoch !== preparationEpoch.current) return
+              setPreparationPending(false)
+              if (preparationTimer.current !== null) clearTimeout(preparationTimer.current)
+              preparationTimer.current = null
+            })
+            prewarmed.current.set(row.id, Date.now())
+            return live.current.client.prepare(row.id).catch(() => {
+              prewarmed.current.delete(row.id)
+            })
+          }
+        })
+        .catch(() => {
+          if (prepared.current === warm) releasePrepared()
+        })
+      return
+    }
+    const last = prewarmed.current.get(id) ?? 0
+    if (Date.now() - last < PREWARM_GAP_MS) return
+    prewarmed.current.set(id, Date.now())
+    if (live.current.conversationPrewarm) beginPreparation(id)
+    live.current.client.prepare(id).catch((error: unknown) => {
+      const code = errorCode(error)
+      if (isReadOnlyKind(code)) {
+        dispatch({
+          type: 'readOnly',
+          text: chatErrorCopy(live.current.brand, '', code),
+        })
+        return
+      }
+      prewarmed.current.delete(id)
+    })
+  }, [releasePrepared, stream, beginPreparation])
+
+  useEffect(() => {
+    if (conversationPrewarm && !embeddedAgent) prewarm()
+    else releasePrepared()
+  }, [conversationPrewarm, chatId, embeddedAgent, prewarm, releasePrepared])
+
+  const localExchange = useCallback((text: string, reply: string) => {
+    const clientMsgId = newClientMsgId()
+    dispatch({
+      type: 'localExchange',
+      clientMsgId,
+      text,
+      reply,
+      at: new Date().toISOString(),
+    })
+    return clientMsgId
+  }, [])
+
+  const localReply = useCallback((text: string) => {
+    dispatch({ type: 'localReply', id: newClientMsgId(), text, at: new Date().toISOString() })
+  }, [])
+
+  return {
+    state,
+    phase,
+    line,
+    loading,
+    revalidating,
+    topNotice,
+    hasOlder: cursor !== null,
+    localExchange,
+    localReply,
+    toolsNote: chatId ? (toolsNotes[chatId] ?? null) : null,
+    loadOlder,
+    send,
+    ensureChat,
+    reconcile,
+    currentChatId,
+    resend,
+    discard,
+    stop,
+    canSteer,
+    steeringPending,
+    steer,
+    prewarm,
+    invalidatePreparation: releasePrepared,
+    preparationPending,
+    decide,
+    answer,
+    dismissQuestion,
+  }
+}

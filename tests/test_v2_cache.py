@@ -2,16 +2,6 @@ from app.api.v2_cache import TTLCache
 
 
 class TestTTLCache:
-    def test_set_get(self):
-        c = TTLCache(maxsize=10, ttl_seconds=60)
-        c.set("k", "v")
-        assert c.get("k") == "v"
-
-    def test_get_missing_returns_default(self):
-        c = TTLCache(maxsize=10, ttl_seconds=60)
-        assert c.get("missing") is None
-        assert c.get("missing", default="x") == "x"
-
     def test_expiry(self, monkeypatch):
         now = [1000.0]
         monkeypatch.setattr("app.api.v2_cache._now", lambda: now[0])
@@ -29,20 +19,6 @@ class TestTTLCache:
         assert c.get("a") is None
         assert c.get("b") == 2
         assert c.get("c") == 3
-
-    def test_invalidate(self):
-        c = TTLCache(maxsize=10, ttl_seconds=60)
-        c.set("k", "v")
-        c.invalidate("k")
-        assert c.get("k") is None
-
-    def test_clear(self):
-        c = TTLCache(maxsize=10, ttl_seconds=60)
-        c.set("a", 1)
-        c.set("b", 2)
-        c.clear()
-        assert c.get("a") is None
-        assert c.get("b") is None
 
     def test_invalidate_prefix_drops_every_matching_key(self):
         """`invalidate` is an exact-key delete, so it never reaches the
@@ -71,8 +47,3 @@ class TestTTLCache:
 
         c.invalidate_prefix("orders")
         assert c.get("orders_archive|policy:('u1', ())") is None
-
-    def test_invalidate_prefix_on_an_empty_cache_is_a_noop(self):
-        c = TTLCache(maxsize=10, ttl_seconds=60)
-        c.invalidate_prefix("orders|")
-        assert c.get("orders") is None

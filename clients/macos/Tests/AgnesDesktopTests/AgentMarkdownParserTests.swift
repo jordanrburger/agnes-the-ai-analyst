@@ -1,5 +1,6 @@
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 final class AgentMarkdownParserTests: XCTestCase {

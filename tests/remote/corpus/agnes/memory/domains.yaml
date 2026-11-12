@@ -1,0 +1,16 @@
+domains:
+  - slug: commerce
+    name: Commerce
+    description: "Northwind Outfitters orders, products and revenue."
+  - slug: marketing
+    name: Marketing
+    description: "Campaigns, web traffic and the lead funnel."
+  - slug: support
+    name: Customer Support
+    description: "Support tickets, response targets and satisfaction."
+  - slug: finance
+    name: Finance
+    description: "Payments, refunds, invoicing and reporting close."
+  - slug: data
+    name: Data Platform
+    description: "How Kestrel Analytics loads and models the Northwind Outfitters data."

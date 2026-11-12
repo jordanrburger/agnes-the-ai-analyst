@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any
 
+from app.worker.registry import AGENT_RUN_ACTIVE_TURNS
 from src import repositories
 from src.repositories.agent_job_protocol_pg import DISPATCHING, RUNNING, SETTLED_TURN_KINDS, TURN_INTERRUPTED
 
@@ -18,6 +20,33 @@ JOB_SESSION_BUSY_MESSAGE = (
     "This conversation is running a background agent job. Wait for it to finish, then send your message."
 )
 LIVE_BINDING_STATES = frozenset({DISPATCHING, RUNNING})
+
+
+class Admission:
+    def __init__(self, capacity: int) -> None:
+        self.capacity = capacity
+        self._held: set[str] = set()
+        self._lock = threading.Lock()
+
+    def try_acquire(self, job_id: str) -> bool:
+        with self._lock:
+            if job_id in self._held:
+                return True
+            if len(self._held) >= self.capacity:
+                return False
+            self._held.add(job_id)
+            return True
+
+    def release(self, job_id: str) -> None:
+        with self._lock:
+            self._held.discard(job_id)
+
+    def held(self) -> frozenset[str]:
+        with self._lock:
+            return frozenset(self._held)
+
+
+admission = Admission(AGENT_RUN_ACTIVE_TURNS)
 
 
 class BoundWrite(StrEnum):
@@ -60,6 +89,7 @@ class TurnEnvelope:
     error_message: str | None = None
     unattended_denials: int | None = None
     unattended_denied_tool: str | None = None
+    completion: str | None = None
 
 
 OutcomeProcessor = Callable[[TurnEnvelope], Awaitable[None]]
@@ -163,6 +193,9 @@ class BoundTurns:
         self._bound.pop((chat_id, turn_id), None)
         self._captured.pop((chat_id, turn_id), None)
 
+    def holds_chat(self, chat_id: str) -> bool:
+        return any(key[0] == chat_id for key in self._bound)
+
     def running_here(self, owner_gateway: str) -> list[BoundTurn]:
         return [
             bound
@@ -177,6 +210,12 @@ class BoundTurns:
             return None
         self._captured[key] = envelope
         return envelope
+
+    def stamp_completion(self, chat_id: str, turn_id: str, completion: str | None) -> None:
+        key = (chat_id, turn_id)
+        envelope = self._captured.get(key)
+        if envelope is not None:
+            self._captured[key] = replace(envelope, completion=completion)
 
     def captured(self, chat_id: str, turn_id: str) -> TurnEnvelope | None:
         return self._captured.get((chat_id, turn_id))

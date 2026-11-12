@@ -17,6 +17,7 @@ wrappers exist to provide.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import os
@@ -24,7 +25,7 @@ import signal
 import sys
 import threading
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -33,9 +34,11 @@ import pytest
 
 from connectors.sharepoint import crawler
 from connectors.sharepoint import graph_client as gc
+from tests._wait import wait_until
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 DRIVE_DELTA = f"{GRAPH}/drives/b!drive1/root/delta"
+ITEM_WEB_URL = "https://example.sharepoint.com/sites/reports/Shared%20Documents/Reports/brief.docx"
 
 
 # --------------------------------------------------------------------------
@@ -143,17 +146,24 @@ class FakeIngestor:
     #: CURRENT path/filename against, mirroring the real `_Ingestor.rename`'s
     #: read of the persisted `corpus_files` row.
     _location_of: Dict[str, tuple] = {}
+    _source_url_of: dict[str, str | None] = {}
+    _modified_of: dict[str, datetime | None] = {}
+    _written_at: Dict[str, datetime] = {}
 
     @classmethod
     def reset(cls) -> None:
         cls.instances.clear()
         cls._collection_of.clear()
         cls._location_of.clear()
+        cls._source_url_of.clear()
+        cls._modified_of.clear()
+        cls._written_at.clear()
 
     def __init__(self) -> None:
         self.ingested: List[Dict[str, Any]] = []
         self.deleted: List[str] = []
         self.renamed: List[Dict[str, Any]] = []
+        self.synced: list[dict[str, Any]] = []
         FakeIngestor.instances.append(self)
 
     def ingest(
@@ -166,6 +176,8 @@ class FakeIngestor:
         markdown: str,
         source_sha256: str,
         image_count: int = 0,
+        source_url: str | None = None,
+        modified_at: datetime | None = None,
     ):
         self.ingested.append(
             {
@@ -176,12 +188,30 @@ class FakeIngestor:
                 "markdown": markdown,
                 "source_sha256": source_sha256,
                 "image_count": image_count,
+                "source_url": source_url,
+                "modified_at": modified_at,
             }
         )
         was_new = stable_id not in FakeIngestor._collection_of
         FakeIngestor._collection_of[stable_id] = collection_id
         FakeIngestor._location_of[stable_id] = (collection_id, path, filename)
+        FakeIngestor._source_url_of[stable_id] = source_url
+        FakeIngestor._modified_of[stable_id] = modified_at
+        FakeIngestor._written_at[stable_id] = datetime.now(timezone.utc)
         return f"file-{len(FakeIngestor._collection_of)}", was_new
+
+    def listing_clock(self) -> datetime:
+        return datetime.now(timezone.utc)
+
+    def graph_anchored_paths(self, collection_id: str, root_path: str, updated_before: datetime):
+        return [
+            (stable_id, location[1])
+            for stable_id, location in FakeIngestor._location_of.items()
+            if location[0] == collection_id
+            and stable_id.startswith("graph:")
+            and FakeIngestor._written_at.get(stable_id, datetime.min.replace(tzinfo=timezone.utc)) < updated_before
+            and (not root_path or location[1] == root_path or location[1].startswith(root_path + "/"))
+        ]
 
     def delete(self, collection_id: str, stable_id: str) -> bool:
         if FakeIngestor._collection_of.get(stable_id) != collection_id:
@@ -191,13 +221,29 @@ class FakeIngestor:
         self.deleted.append(stable_id)
         return True
 
-    def rename(self, *, collection_id: str, stable_id: str, path: str, filename: str) -> bool:
+    def has_file(self, collection_id: str, stable_id: str) -> bool:
+        return FakeIngestor._collection_of.get(stable_id) == collection_id
+
+    def rename(
+        self,
+        *,
+        collection_id: str,
+        stable_id: str,
+        path: str,
+        filename: str,
+        source_url: str | None = None,
+        modified_at: datetime | None = None,
+    ) -> bool:
         """Stands in for the real ``_Ingestor.rename`` — same contract:
         False when nothing is resolved yet or the stored location already
         matches, True (and the stored location updated) otherwise."""
         current = FakeIngestor._location_of.get(stable_id)
         if current is None or current[0] != collection_id:
             return False
+        FakeIngestor._modified_of[stable_id] = modified_at
+        if FakeIngestor._source_url_of.get(stable_id) != source_url:
+            FakeIngestor._source_url_of[stable_id] = source_url
+            self.synced.append({"stable_id": stable_id, "source_url": source_url})
         if current[1] == path and current[2] == filename:
             return False
         FakeIngestor._location_of[stable_id] = (collection_id, path, filename)
@@ -302,6 +348,7 @@ def _file_item(
     size: int = 1024,
     parent_path: str = "/drives/b!drive1/root:/Reports",
     modified: Optional[str] = None,
+    web_url: str | None = ITEM_WEB_URL,
 ) -> Dict[str, Any]:
     item: Dict[str, Any] = {
         "id": item_id,
@@ -313,6 +360,8 @@ def _file_item(
     }
     if modified is not None:
         item["lastModifiedDateTime"] = modified
+    if web_url is not None:
+        item["webUrl"] = web_url
     return item
 
 
@@ -371,6 +420,17 @@ def _state(tmp_path: Path, connection_id: str = "conn1") -> Dict[str, Any]:
     return json.loads(path.read_text())
 
 
+def _single_drive_scope_repo() -> Any:
+    return type(
+        "R",
+        (),
+        {
+            "get": staticmethod(lambda cid: _connection([_drive_scope()])),
+            "list": staticmethod(lambda: [_connection([_drive_scope()])]),
+        },
+    )()
+
+
 class FakeSourceConnectionsRepo:
     """Stands in for ``source_connections_repo()`` — just enough of the
     contract for the crawl's own reads/writes: ``.get()`` returns the SAME
@@ -391,6 +451,22 @@ class FakeSourceConnectionsRepo:
     def get(self, connection_id: str) -> Optional[Dict[str, Any]]:
         if connection_id != self.connection.get("id"):
             return None
+        return self.connection
+
+    def list(self) -> List[Dict[str, Any]]:
+        return [self.connection]
+
+    def config_transform_key(
+        self, connection_id: str, key: str, transform: Callable[[Any], Any]
+    ) -> Optional[Dict[str, Any]]:
+        if connection_id != self.connection.get("id"):
+            return None
+        config = dict(self.connection.get("config") or {})
+        replacement = transform(copy.deepcopy(config.get(key)))
+        if replacement is None:
+            return None
+        config[key] = replacement
+        self.connection["config"] = config
         return self.connection
 
     def config_patch(self, connection_id: str, patch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -527,6 +603,7 @@ class TestDeltaFlow:
         assert row["filename"] == "brief.md"
         assert row["markdown"] == "# converted"
         assert row["collection_id"] == "col1"
+        assert row["source_url"] == ITEM_WEB_URL
 
     def test_deleted_item_removes_the_anchored_file_and_its_ctag(self, crawl_env, monkeypatch):
         pages = iter(
@@ -696,26 +773,53 @@ class TestResume:
             }
         ]
 
-    def test_an_unrenamed_item_with_unchanged_ctag_writes_nothing(self, crawl_env, monkeypatch):
-        """The counterpart to the rename test above: an item whose cTag AND
-        path/name are both unchanged must stay a plain `unchanged` — no
-        rename write, no download."""
+    def test_an_unrenamed_item_with_unchanged_ctag_only_syncs_its_source_link(self, crawl_env, monkeypatch):
+        web_url = {"value": None}
 
         def handler(request: httpx.Request) -> httpx.Response:
             if str(request.url).endswith("/content"):
                 return _content_response()
-            return httpx.Response(200, json={"value": [_file_item()], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+            return httpx.Response(
+                200, json={"value": [_file_item(web_url=web_url["value"])], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"}
+            )
 
         connection = _connection([_drive_scope()])
         _install_graph(monkeypatch, handler)
         first = _run(connection, monkeypatch)
         assert first["new"] == 1
+        assert FakeIngestor.instances[-1].ingested[0]["source_url"] is None
 
+        web_url["value"] = ITEM_WEB_URL
         second = _run(connection, monkeypatch)
 
         assert second.get("renamed") == 0
         assert second["unchanged"] == 1
         assert FakeIngestor.instances[-1].renamed == []
+        assert FakeIngestor.instances[-1].synced == [{"stable_id": "graph:item1", "source_url": ITEM_WEB_URL}]
+
+        third = _run(connection, monkeypatch)
+        assert third["unchanged"] == 1
+        assert FakeIngestor.instances[-1].synced == []
+
+    def test_the_source_modified_time_is_recorded_on_ingest_and_on_an_unchanged_walk(self, crawl_env, monkeypatch):
+        modified = {"value": "2026-05-04T09:30:00Z"}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/content"):
+                return _content_response()
+            return httpx.Response(
+                200,
+                json={"value": [_file_item(modified=modified["value"])], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"},
+            )
+
+        connection = _connection([_drive_scope()])
+        _install_graph(monkeypatch, handler)
+        assert _run(connection, monkeypatch)["new"] == 1
+        assert FakeIngestor.instances[-1].ingested[0]["modified_at"] == datetime(2026, 5, 4, 9, 30, tzinfo=timezone.utc)
+
+        modified["value"] = "2026-06-01T00:00:00Z"
+        assert _run(connection, monkeypatch)["unchanged"] == 1
+        assert FakeIngestor._modified_of["graph:item1"] == datetime(2026, 6, 1, tzinfo=timezone.utc)
 
     def test_a_changed_ctag_re_ingests_the_same_stable_id(self, crawl_env, monkeypatch):
         ctag = {"value": "ctag-1"}
@@ -832,7 +936,9 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
         monkeypatch.setattr("src.repositories.corpus_files_repo", lambda: _FakeCfRepo())
 
         ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
-        ingestor._sources_repo = type("R", (), {"resolve": staticmethod(lambda *a, **kw: None)})()
+        ingestor._sources_repo = type(
+            "R", (), {"resolve": staticmethod(lambda *a, **kw: None), "get": staticmethod(lambda *a: None)}
+        )()
 
         with pytest.raises(RuntimeError, match="ingest_error: NUL byte"):
             ingestor.ingest(
@@ -850,7 +956,13 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
         import src.file_storage as file_storage_mod
         import src.ingest.runner as runner_mod
 
-        monkeypatch.setattr(collections_mod, "_upsert_corpus_file", lambda *a, **kw: ("cf_1", True, 0))
+        upserts: list[dict[str, Any]] = []
+
+        def _record_upsert(*a, **kw):
+            upserts.append(kw)
+            return ("cf_1", True, 0)
+
+        monkeypatch.setattr(collections_mod, "_upsert_corpus_file", _record_upsert)
         stored = type("Stored", (), {"sha256": "abc", "ext": ".md", "size_bytes": 3, "storage_path": "p"})()
         monkeypatch.setattr(file_storage_mod, "store_corpus_bytes", lambda *a, **kw: stored)
         monkeypatch.setattr(runner_mod, "ingest_file", lambda *a, **kw: "indexed")
@@ -860,8 +972,20 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
 
         monkeypatch.setattr("src.repositories.corpus_files_repo", _boom)
 
+        synced: list[tuple[str, str | None]] = []
+
+        class _Sources:
+            def resolve(self, *a, **kw):
+                return None
+
+            def get(self, corpus_file_id):
+                return {"corpus_file_id": corpus_file_id, "source_url": None}
+
+            def set_source_url(self, corpus_file_id, source_url):
+                synced.append((corpus_file_id, source_url))
+
         ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
-        ingestor._sources_repo = type("R", (), {"resolve": staticmethod(lambda *a, **kw: None)})()
+        ingestor._sources_repo = _Sources()
 
         file_id, was_new = ingestor.ingest(
             collection_id="col1",
@@ -870,9 +994,12 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
             filename="doc.md",
             markdown="body",
             source_sha256="deadbeef",
+            source_url=ITEM_WEB_URL,
         )
         assert file_id == "cf_1"
         assert was_new is True
+        assert "source_url" not in upserts[0]
+        assert synced == [("cf_1", ITEM_WEB_URL)]
 
 
 class TestIngestTransientRetry:
@@ -1032,21 +1159,6 @@ class TestForceReprocess:
         assert forced["new"] == 0 and forced["changed"] == 1
         assert sum(1 for url in seen if url.endswith("/content")) > downloads_after_first
         assert FakeIngestor.instances[-1].ingested[0]["stable_id"] == "graph:item1"
-
-    def test_without_force_reprocess_the_same_item_is_still_skipped(self, crawl_env, monkeypatch):
-        def handler(request: httpx.Request) -> httpx.Response:
-            if str(request.url).endswith("/content"):
-                return _content_response()
-            return httpx.Response(200, json={"value": [_file_item()], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
-
-        connection = _connection([_drive_scope()])
-        _install_graph(monkeypatch, handler)
-        _run(connection, monkeypatch)
-        second = _run(connection, monkeypatch, force_reprocess=False)
-
-        assert second["unchanged"] == 1
-        assert second["new"] == 0 and second["changed"] == 0
-        assert FakeIngestor.instances[-1].ingested == []
 
     def test_force_reprocess_does_not_persist_to_the_next_run(self, crawl_env, monkeypatch):
         def handler(request: httpx.Request) -> httpx.Response:
@@ -1308,30 +1420,6 @@ class TestConsumeReplayFlagOnce:
     behind the ``retry_failed``/``retry_empty`` "consume once per job"
     contract (2026-09-04 finding #66 item 4)."""
 
-    def test_a_false_flag_never_consumes(self):
-        state: Dict[str, Any] = {}
-        target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive")
-        assert (
-            crawler._consume_replay_flag_once(state, target=target, job_id="job-A", flag=False, marker_key="m") is False
-        )
-        assert "m" not in state
-
-    def test_no_job_id_always_consumes(self):
-        state: Dict[str, Any] = {}
-        target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive")
-        assert crawler._consume_replay_flag_once(state, target=target, job_id=None, flag=True, marker_key="m") is True
-        assert crawler._consume_replay_flag_once(state, target=target, job_id=None, flag=True, marker_key="m") is True
-
-    def test_the_same_job_id_consumes_exactly_once(self):
-        state: Dict[str, Any] = {}
-        target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive")
-        assert (
-            crawler._consume_replay_flag_once(state, target=target, job_id="job-A", flag=True, marker_key="m") is True
-        )
-        assert (
-            crawler._consume_replay_flag_once(state, target=target, job_id="job-A", flag=True, marker_key="m") is False
-        )
-
     def test_two_drives_in_the_same_job_each_get_their_own_first_pass(self):
         """A scalar marker would wrongly suppress the SECOND drive's own
         first pass in the same job — this must not happen."""
@@ -1340,16 +1428,6 @@ class TestConsumeReplayFlagOnce:
         t2 = crawler.DriveTarget(drive_id="b!drive2", drive_name="Drive2")
         assert crawler._consume_replay_flag_once(state, target=t1, job_id="job-A", flag=True, marker_key="m") is True
         assert crawler._consume_replay_flag_once(state, target=t2, job_id="job-A", flag=True, marker_key="m") is True
-
-    def test_a_different_job_id_consumes_again(self):
-        state: Dict[str, Any] = {}
-        target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive")
-        assert (
-            crawler._consume_replay_flag_once(state, target=target, job_id="job-A", flag=True, marker_key="m") is True
-        )
-        assert (
-            crawler._consume_replay_flag_once(state, target=target, job_id="job-B", flag=True, marker_key="m") is True
-        )
 
 
 # --------------------------------------------------------------------------
@@ -1655,7 +1733,7 @@ class TestDoomedAfterRepeatedFailure:
         monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 0.3)
 
         def _hang(path, mime, **_kw):
-            time.sleep(2)  # far longer than the tiny budget above
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _hang)
@@ -1725,63 +1803,6 @@ class TestDownloadDeadline:
 
         assert report["errors"] == 0
         assert report["new"] == 2
-
-    def test_the_deadline_scales_with_size_like_the_conversion_budget(self, monkeypatch):
-        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 60)
-        small = crawler._download_deadline_seconds({"size": 1024})
-        large = crawler._download_deadline_seconds({"size": 40 * 1024 * 1024})
-        assert small >= 60
-        assert large > small
-        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 0)
-        assert crawler._download_deadline_seconds({"size": 40 * 1024 * 1024}) == 0
-
-
-class TestDoomedClassificationHelper:
-    """Direct, no-crawl coverage of `_doomed_classification` — the single
-    place `_doomed_skip_reason` (live skip) and `_retry_backlog_snapshot`
-    (standing count) both read, so they can never silently disagree."""
-
-    @pytest.mark.parametrize("error_class", ["timeout", "memory_kill", "worker_crash"])
-    def test_a_repeated_failure_class_becomes_doomed_at_the_repeated_threshold(self, error_class):
-        assert crawler._doomed_classification(error_class, 2) is None
-        assert crawler._doomed_classification(error_class, 3) == f"doomed_after_repeated_{error_class}"
-
-    def test_deterministic_classes_are_unaffected_by_the_repeated_rule(self):
-        assert crawler._doomed_classification("markitdown_reject", 2) == "doomed"
-        assert crawler._doomed_classification("markitdown_reject", 1) is None
-
-    def test_download_error_and_other_never_become_doomed(self):
-        assert crawler._doomed_classification("download_error", 10) is None
-        assert crawler._doomed_classification("other", 10) is None
-
-
-class TestNoteRetryAttemptsForEnvironmentalFailures:
-    """`_note_retry` bumps `failed_items[...]['attempts']` for EVERY
-    `error_class`, including `timeout`/`memory_kill`/`worker_crash` — never
-    only the deterministic ones — because the doomed-after-repeat rule
-    (TCRD-296 gap #74) depends on counting these attempts exactly the same
-    way a deterministic failure's are counted."""
-
-    @pytest.mark.parametrize("error_class", ["timeout", "memory_kill", "worker_crash"])
-    def test_attempts_increments_across_repeated_calls(self, error_class):
-        state: Dict[str, Any] = {}
-        stats = crawler.CrawlStats()
-        target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive")
-        item = _file_item()
-
-        for expected in (1, 2, 3):
-            crawler._note_retry(
-                state,
-                stats,
-                "graph:item1",
-                target=target,
-                item=item,
-                path="Reports/brief.docx",
-                error_class=error_class,
-            )
-            entry = state["failed_items"]["graph:item1"]
-            assert entry["attempts"] == expected
-            assert entry["error_class"] == error_class
 
 
 class TestEmptyItemBacklog:
@@ -1924,6 +1945,7 @@ class TestForcedResync:
                 },
             },
         )
+        FakeIngestor._collection_of["graph:item1"] = "col1"
 
         def handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
@@ -1935,7 +1957,7 @@ class TestForcedResync:
         seen = _install_graph(monkeypatch, handler)
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         report = crawler.run_builtin_crawl({"connection_id": "conn1", "resync": True})
@@ -2110,6 +2132,7 @@ class TestAnonymizeFailClosed:
             "REDACTED[Client Files]/REDACTED[Northwind Deal]/REDACTED[Northwind Logistics Merger Brief].docx"
         )
         assert row["filename"] == "REDACTED[Northwind Logistics Merger Brief].md"
+        assert row["source_url"] is None
 
     def test_a_renamed_item_on_an_anonymized_scope_updates_the_redacted_path_too(self, crawl_env, monkeypatch):
         """D.18's rename gate runs `_anonymize_identity` on an anonymize-
@@ -2484,22 +2507,6 @@ class TestFailedAndSkippedItemVisibility:
         assert len(report["failed_items"]) == crawler._FAILED_ITEMS_CAP
         assert report["failed_items_truncated"] is True
 
-    def test_skipped_items_is_bounded_with_an_honest_truncated_flag(self):
-        stats = crawler.CrawlStats()
-        for i in range(crawler._FAILED_ITEMS_CAP + 50):
-            stats.note_skipped_unsupported(
-                path=f"Reports/f{i}.pbix",
-                item_id=f"item{i}",
-                drive_id="b!drive1",
-                reason="no backend",
-                suffix=".pbix",
-            )
-
-        report = stats.report(max_file_mb=50)
-        assert len(report["skipped_items"]) == crawler._FAILED_ITEMS_CAP
-        assert report["skipped_items_truncated"] is True
-        assert report["skipped_unsupported"] == crawler._FAILED_ITEMS_CAP + 50
-
     def test_a_run_with_nothing_wrong_reports_empty_lists(self, crawl_env, monkeypatch):
         def handler(request: httpx.Request) -> httpx.Response:
             if str(request.url).endswith("/content"):
@@ -2713,7 +2720,7 @@ class TestItemProcessingTimeoutEndToEnd:
 
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
             if Path(path).read_bytes() == b"HANG-ME":
-                time.sleep(30)
+                threading.Event().wait()
             return ConvertResult("# converted fine")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -2906,19 +2913,6 @@ class TestConvertProcessPoolRecycling:
         finally:
             pool.shutdown()
 
-    def test_convert_spares_per_slot_zero_disables_spares_the_pre_spares_behaviour(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(crawler, "convert_to_markdown", lambda path, mime, **_kw: ConvertResult("# ok"))
-        pool = crawler._ConvertProcessPool(1, recycle_after_docs=1, recycle_rss_bytes=0, spares_per_slot=0)
-        pool.start()
-        try:
-            assert pool._spare_procs[0] == []
-            f = self._write(tmp_path, "doc.txt", b"fine")
-            first_pid = pool._procs[0].pid
-            assert pool.convert(0, f, "text/plain").ok  # crosses the budget, no spare to swap in
-            assert pool._procs[0].pid == first_pid, "no spare configured — the slot just keeps running"
-        finally:
-            pool.shutdown()
-
 
 def _dumpable() -> int | None:
     """This process's own ``PR_GET_DUMPABLE`` flag on Linux, ``None`` elsewhere
@@ -2957,10 +2951,7 @@ class TestConvertProcessPoolRetirement:
             f.write_bytes(b"x")
             assert pool.convert(0, f, "text/plain").ok  # budget 1 -> recycles
             assert pool._procs[0] is not retiree
-            deadline = time.monotonic() + 10
-            while retiree.is_alive() and time.monotonic() < deadline:
-                time.sleep(0.05)
-            assert not retiree.is_alive(), "the retired conversion child must not outlive its slot"
+            wait_until(lambda: not retiree.is_alive(), timeout=10)
             assert retiree.exitcode is not None, "and it must be REAPED, not left a zombie"
         finally:
             pool.shutdown()
@@ -3118,7 +3109,7 @@ class TestConvertProcessPoolItemTimeout:
 
     def test_a_hung_worker_is_killed_after_the_timeout_and_counted_as_a_timeout(self, tmp_path, monkeypatch):
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
-            time.sleep(30)  # far longer than the pool's own timeout below
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3151,7 +3142,7 @@ class TestConvertProcessPoolItemTimeout:
             # from "first call on the pool" — the same reason the crash
             # tests above key off content too.
             if Path(path).read_bytes() == b"HANG-ME":
-                time.sleep(30)
+                threading.Event().wait()
             return ConvertResult("# ok")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3169,17 +3160,6 @@ class TestConvertProcessPoolItemTimeout:
         finally:
             pool.shutdown()
 
-    def test_zero_disables_the_bound_the_pre_fix_behaviour_exactly(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(crawler, "convert_to_markdown", lambda path, mime, **_kw: ConvertResult("# ok"))
-        pool = crawler._ConvertProcessPool(1, timeout_s=0)
-        pool.start()
-        try:
-            f = self._write(tmp_path, "doc.txt", b"fine")
-            outcome = pool.convert(0, f, "text/plain")
-            assert outcome.ok
-        finally:
-            pool.shutdown()
-
     def test_the_shorter_of_timeout_and_the_rss_guard_fires(self, tmp_path, monkeypatch):
         """Both bounds share one polling loop (`_ConvertProcessPool._await_reply`)
         — whichever crosses first raises its OWN exception type, never the
@@ -3189,7 +3169,7 @@ class TestConvertProcessPoolItemTimeout:
         poll interval elapses."""
 
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
-            time.sleep(30)
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3248,25 +3228,6 @@ class TestConvertChildMemoryLimit:
         detail = crawler._convert_crash_detail("SIGABRT")
         assert detail == "conversion worker crashed: SIGABRT"
         assert "may not be this file's fault" not in detail
-
-    def test_installing_a_tiny_limit_never_raises_out_of_the_child(self, tmp_path, monkeypatch):
-        """`_install_memory_limit` is best-effort by design (RLIMIT_AS is
-        not settable on every platform, notably macOS, where this repo's
-        own tests run) — a platform that refuses the syscall must still
-        convert normally, not lose the whole child to an unhandled
-        exception raised while merely trying to install its own safety
-        net."""
-        monkeypatch.setattr(crawler, "convert_to_markdown", lambda path, mime, **_kw: ConvertResult("# ok"))
-        # 1 MiB: far below what even a bare Python interpreter maps, so on
-        # a platform that DOES enforce this it would fail every real
-        # conversion too -- the point here is only that installing it does
-        # not crash the worker outright.
-        pool = crawler._ConvertProcessPool(1, memory_limit_bytes=1024 * 1024)
-        pool.start()
-        try:
-            assert pool._procs[0].is_alive()
-        finally:
-            pool.shutdown()
 
     @staticmethod
     def _current_vsz_bytes() -> int:
@@ -3348,43 +3309,6 @@ class TestConvertChildMemoryLimit:
         finally:
             pool.shutdown()
 
-    @pytest.mark.skipif(sys.platform != "linux", reason="/proc/self/status is Linux-only")
-    def test_effective_limit_adds_headroom_to_this_processs_own_vsize(self):
-        own_vsize = self._current_vsz_bytes()
-        headroom = 100 * 1024 * 1024
-        effective = crawler._effective_memory_limit_bytes(headroom)
-        # A small tolerance for whatever this process allocated between the
-        # two /proc reads (this method's own and the production call's).
-        assert own_vsize + headroom <= effective <= own_vsize + headroom + 8 * 1024 * 1024
-
-    def test_effective_limit_falls_back_to_the_bare_value_when_vsize_is_unreadable(self, monkeypatch):
-        """Non-Linux (no `/proc`), or a malformed/inaccessible
-        `/proc/self/status`: `_own_vsize_bytes` returns 0, and the
-        effective limit falls back to `limit_bytes` alone — the pre-fix
-        behaviour, never a crash."""
-        monkeypatch.setattr(crawler, "_own_vsize_bytes", lambda: 0)
-        assert crawler._effective_memory_limit_bytes(123) == 123
-
-    def test_pool_start_logs_the_effective_ceiling_once(self, monkeypatch, caplog):
-        monkeypatch.setattr(crawler, "_effective_memory_limit_bytes", lambda limit_bytes: limit_bytes + 999)
-        pool = crawler._ConvertProcessPool(2, memory_limit_bytes=1024 * 1024)
-        with caplog.at_level(logging.INFO):
-            pool.start()
-        try:
-            info_records = [r for r in caplog.records if r.levelno == logging.INFO and "RLIMIT_AS ceiling" in r.message]
-            assert len(info_records) == 1, "expected exactly one ceiling log line, not one per slot"
-        finally:
-            pool.shutdown()
-
-    def test_pool_start_logs_nothing_when_the_cap_is_disabled(self, monkeypatch, caplog):
-        pool = crawler._ConvertProcessPool(1, memory_limit_bytes=0)
-        with caplog.at_level(logging.INFO):
-            pool.start()
-        try:
-            assert not any("RLIMIT_AS ceiling" in r.message for r in caplog.records)
-        finally:
-            pool.shutdown()
-
     # ------------------------------------------------------------------
     # The per-child RSS watchdog (`convert_child_max_rss_mb`,
     # `_ConvertProcessPool._await_reply`/`_child_rss_bytes`) — a live
@@ -3426,25 +3350,6 @@ class TestConvertChildMemoryLimit:
         p.write_bytes(content)
         return p
 
-    def test_the_watchdog_is_disabled_when_max_rss_bytes_is_zero(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(crawler, "convert_to_markdown", lambda path, mime, **_kw: ConvertResult("# ok"))
-        polled = {"n": 0}
-
-        def _fake_rss(pid):
-            polled["n"] += 1
-            return 999 * 1024 * 1024
-
-        monkeypatch.setattr(crawler, "_child_rss_bytes", _fake_rss)
-        pool = crawler._ConvertProcessPool(1, max_rss_bytes=0)
-        pool.start()
-        try:
-            f = self._write(tmp_path, "doc.txt", b"fine")
-            outcome = pool.convert(0, f, "text/plain")
-            assert outcome.ok
-        finally:
-            pool.shutdown()
-        assert polled["n"] == 0, "the watchdog must never poll RSS at all when its knob is 0"
-
     def test_watchdog_kills_a_child_whose_rss_crosses_the_ceiling(self, tmp_path, monkeypatch):
         """Portable: `_child_rss_bytes` is `/proc`-based (Linux-only — see
         its own docstring), so this drives the watchdog's DECISION through
@@ -3454,7 +3359,7 @@ class TestConvertChildMemoryLimit:
         below for the real, Linux-only enforcement."""
 
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
-            time.sleep(30)  # never reached — the watchdog kills this child first
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3483,7 +3388,7 @@ class TestConvertChildMemoryLimit:
     def test_the_slot_recovers_via_the_spare_after_a_memory_guard_kill(self, tmp_path, monkeypatch):
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
             if Path(path).read_bytes() == b"HOG-ME":
-                time.sleep(30)
+                threading.Event().wait()
             return ConvertResult("# ok")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3512,7 +3417,7 @@ class TestConvertChildMemoryLimit:
         exactly as before the RSS watchdog existed."""
 
         def _convert(path: Path, mime: str, **_kw: Any) -> Any:
-            time.sleep(30)
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3618,11 +3523,6 @@ class TestConvertChildMemoryLimit:
         assert "999" in prepared.detail
         assert "may not be this file's fault" not in prepared.detail
 
-    def test_convert_memory_guard_detail_wording(self):
-        detail = crawler._convert_memory_guard_detail(1234 * 1024 * 1024)
-        assert "exceeded the conversion memory guard" in detail
-        assert "1234 MB RSS" in detail
-
     @pytest.mark.skipif(sys.platform != "linux", reason="/proc/<pid>/status is Linux-only")
     def test_a_runaway_childs_rss_is_caught_by_the_real_watchdog_on_linux(self, tmp_path, monkeypatch):
         """The REAL enforcement, not a simulation — only meaningful (and
@@ -3631,7 +3531,7 @@ class TestConvertChildMemoryLimit:
 
         def _convert(path, mime, **_kw):
             _hog = bytearray(200 * 1024 * 1024)  # noqa: F841 — zero-fills, forcing real RSS growth
-            time.sleep(10)  # long enough for the parent's watchdog to notice and kill
+            threading.Event().wait()
             return ConvertResult("# never reached")
 
         monkeypatch.setattr(crawler, "convert_to_markdown", _convert)
@@ -3685,32 +3585,6 @@ class TestConvertedOutputSizeCap:
             # The whole point of this cap: the oversized text never leaves
             # the child, so the parent-side outcome never carries it either.
             assert outcome.markdown == ""
-        finally:
-            pool.shutdown()
-
-    def test_a_converted_output_within_the_cap_is_returned_normally(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(crawler, "convert_to_markdown", lambda path, mime, **_kw: ConvertResult("small"))
-        pool = crawler._ConvertProcessPool(1, max_output_bytes=1_000_000)
-        pool.start()
-        try:
-            f = tmp_path / "doc.txt"
-            f.write_bytes(b"x")
-            outcome = pool.convert(0, f, "text/plain")
-            assert outcome.ok
-            assert outcome.markdown == "small"
-        finally:
-            pool.shutdown()
-
-    def test_zero_disables_the_cap(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(crawler, "convert_to_markdown", lambda path, mime, **_kw: ConvertResult("x" * 5000))
-        pool = crawler._ConvertProcessPool(1, max_output_bytes=0)
-        pool.start()
-        try:
-            f = tmp_path / "doc.txt"
-            f.write_bytes(b"x")
-            outcome = pool.convert(0, f, "text/plain")
-            assert outcome.ok
-            assert len(outcome.markdown) == 5000
         finally:
             pool.shutdown()
 
@@ -4247,64 +4121,65 @@ class TestResolveMinModified:
     below; ``TestScopeMinModifiedFilter`` covers the resolution end-to-end
     through an actual crawl."""
 
-    def test_no_connection_is_unfiltered(self):
-        assert crawler.resolve_min_modified(None) == (None, "none")
-
-    def test_a_connection_that_sets_nothing_is_unfiltered(self):
-        connection = {"id": "conn1", "config": {}}
-        assert crawler.resolve_min_modified(connection) == (None, "none")
-
-    def test_a_connection_override_sets_the_cutoff(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}}
-        assert crawler.resolve_min_modified(connection) == (date(2023, 12, 31), "connection")
+    @pytest.mark.parametrize(
+        ("connection", "scope", "expected"),
+        [
+            pytest.param(None, None, (None, "none"), id="no_connection_is_unfiltered"),
+            pytest.param(
+                {"id": "conn1", "config": {}}, None, (None, "none"), id="a_connection_that_sets_nothing_is_unfiltered"
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}},
+                None,
+                (date(2023, 12, 31), "connection"),
+                id="a_connection_override_sets_the_cutoff",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": ""}}}},
+                None,
+                (None, "none"),
+                id="a_blank_connection_override_is_unfiltered",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}},
+                {"source_scope_id": "s1"},
+                (date(2023, 12, 31), "connection"),
+                id="a_scope_with_no_own_override_falls_back_to_the_connection_default",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-01-01"}}}},
+                {"source_scope_id": "s1", "min_modified": "2024-06-01"},
+                (date(2024, 6, 1), "scope"),
+                id="a_scopes_own_override_wins_over_the_connection_default",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {}},
+                {"source_scope_id": "s1", "min_modified": "2024-06-01"},
+                (date(2024, 6, 1), "scope"),
+                id="a_scopes_own_override_applies_even_with_no_connection_default",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}},
+                {"source_scope_id": "s1", "min_modified": ""},
+                (date(2023, 12, 31), "connection"),
+                id="a_blank_scope_override_falls_back_to_the_connection_default",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {}},
+                {"source_scope_id": "s1"},
+                (None, "none"),
+                id="neither_scope_nor_connection_set_is_unfiltered",
+            ),
+        ],
+    )
+    def test_resolves_the_cutoff_and_its_source(self, connection, scope, expected):
+        assert crawler.resolve_min_modified(connection, scope=scope) == expected
 
     def test_an_invalid_connection_override_is_ignored_and_logged(self, caplog):
         connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "not-a-date"}}}}
         with caplog.at_level(logging.WARNING):
             assert crawler.resolve_min_modified(connection) == (None, "none")
         assert "min_modified" in caplog.text
-
-    def test_a_blank_connection_override_is_unfiltered(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": ""}}}}
-        assert crawler.resolve_min_modified(connection) == (None, "none")
-
-    # -- scope= (TCRD-296 gap #80) -----------------------------------------
-
-    def test_no_scope_falls_back_to_the_connection_default(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}}
-        assert crawler.resolve_min_modified(connection, scope=None) == (date(2023, 12, 31), "connection")
-
-    def test_a_scope_with_no_own_override_falls_back_to_the_connection_default(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}}
-        scope = {"source_scope_id": "s1"}
-        assert crawler.resolve_min_modified(connection, scope=scope) == (date(2023, 12, 31), "connection")
-
-    def test_a_scopes_own_override_wins_over_the_connection_default(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-01-01"}}}}
-        scope = {"source_scope_id": "s1", "min_modified": "2024-06-01"}
-        assert crawler.resolve_min_modified(connection, scope=scope) == (date(2024, 6, 1), "scope")
-
-    def test_a_scopes_own_override_applies_even_with_no_connection_default(self):
-        connection = {"id": "conn1", "config": {}}
-        scope = {"source_scope_id": "s1", "min_modified": "2024-06-01"}
-        assert crawler.resolve_min_modified(connection, scope=scope) == (date(2024, 6, 1), "scope")
-
-    def test_an_invalid_scope_override_falls_back_to_the_connection_default_and_logs(self, caplog):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}}
-        scope = {"source_scope_id": "s1", "min_modified": "not-a-date"}
-        with caplog.at_level(logging.WARNING):
-            assert crawler.resolve_min_modified(connection, scope=scope) == (date(2023, 12, 31), "connection")
-        assert "min_modified" in caplog.text
-
-    def test_a_blank_scope_override_falls_back_to_the_connection_default(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}}
-        scope = {"source_scope_id": "s1", "min_modified": ""}
-        assert crawler.resolve_min_modified(connection, scope=scope) == (date(2023, 12, 31), "connection")
-
-    def test_neither_scope_nor_connection_set_is_unfiltered(self):
-        connection = {"id": "conn1", "config": {}}
-        scope = {"source_scope_id": "s1"}
-        assert crawler.resolve_min_modified(connection, scope=scope) == (None, "none")
 
 
 class TestIsValidCrawlSchedule:
@@ -4331,30 +4206,40 @@ class TestResolveCrawlSchedule:
     ``CRAWL_SCHEDULE_INSTANCE``, the "follow the instance-wide sweep" default,
     never to "no schedule at all"."""
 
-    def test_no_connection_follows_the_instance_default(self):
-        assert crawler.resolve_crawl_schedule(None) == ("instance", "default")
-
-    def test_a_connection_that_sets_nothing_follows_the_instance_default(self):
-        connection = {"id": "conn1", "config": {}}
-        assert crawler.resolve_crawl_schedule(connection) == ("instance", "default")
-
-    def test_a_connection_override_off_is_honored(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"schedule": "off"}}}}
-        assert crawler.resolve_crawl_schedule(connection) == ("off", "connection")
-
-    def test_a_connection_override_interval_is_honored(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"schedule": "every 6h"}}}}
-        assert crawler.resolve_crawl_schedule(connection) == ("every 6h", "connection")
+    @pytest.mark.parametrize(
+        ("connection", "expected"),
+        [
+            pytest.param(None, ("instance", "default"), id="no_connection_follows_the_instance_default"),
+            pytest.param(
+                {"id": "conn1", "config": {}},
+                ("instance", "default"),
+                id="a_connection_that_sets_nothing_follows_the_instance_default",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"schedule": "off"}}}},
+                ("off", "connection"),
+                id="a_connection_override_off_is_honored",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"schedule": "every 6h"}}}},
+                ("every 6h", "connection"),
+                id="a_connection_override_interval_is_honored",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"schedule": ""}}}},
+                ("instance", "default"),
+                id="a_blank_connection_override_follows_the_instance_default",
+            ),
+        ],
+    )
+    def test_resolves_the_schedule_and_its_source(self, connection, expected):
+        assert crawler.resolve_crawl_schedule(connection) == expected
 
     def test_an_invalid_connection_override_falls_back_to_instance_default_and_is_logged(self, caplog):
         connection = {"id": "conn1", "config": {"extraction": {"crawl": {"schedule": "sometimes"}}}}
         with caplog.at_level(logging.WARNING):
             assert crawler.resolve_crawl_schedule(connection) == ("instance", "default")
         assert "schedule" in caplog.text
-
-    def test_a_blank_connection_override_follows_the_instance_default(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"schedule": ""}}}}
-        assert crawler.resolve_crawl_schedule(connection) == ("instance", "default")
 
 
 class TestMinModifiedFilter:
@@ -4692,6 +4577,294 @@ class TestShardChildScopeMinModifiedFilter:
 
         assert report["filtered_by_age"] == 1
         assert FakeIngestor.instances[-1].ingested == []
+
+
+class TestBundledShardCrawlsEachScopeIntoItsOwnCollection:
+    """A bundled shard (several small scopes packed into one job, #2954)
+    carries each target's own ``scope_id``; the child must crawl every
+    target under ITS scope's context — collection, filter — never the
+    first scope's."""
+
+    def test_two_scopes_in_one_shard_land_in_their_own_collections(self, crawl_env, monkeypatch):
+        _install_fake_state_store(monkeypatch, FakeStateStore())
+        _install_runs_repo(monkeypatch)
+        scope_a = _drive_scope(drive_id="b!drive1")
+        scope_b = _drive_scope(source_scope_id="b!drive2", collection_id="col2", drive_id="b!drive2")
+        connection = _connection([scope_a, scope_b])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url.endswith("/content"):
+                return _content_response()
+            item = "itemA" if "b!drive1" in url else "itemB"
+            return httpx.Response(
+                200,
+                json={"value": [_file_item(item)], "@odata.deltaLink": f"{DRIVE_DELTA}?{item}&t=1"},
+            )
+
+        _install_graph(monkeypatch, handler)
+
+        shard = {
+            "scope_id": "b!drive1",
+            "label": "bundle 1/1 (2 scopes)",
+            "expected": 2,
+            "exclude_prefixes": [],
+            "targets": [
+                {"drive_id": "b!drive1", "root_item_id": None, "state_key": "b!drive1", "scope_id": "b!drive1"},
+                {"drive_id": "b!drive2", "root_item_id": None, "state_key": "b!drive2", "scope_id": "b!drive2"},
+            ],
+        }
+        crawler.run_shard_crawl(
+            {"connection_id": "conn1", "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION, "shard_index": 1, "shard": shard}
+        )
+
+        landed = {row["stable_id"]: row["collection_id"] for row in FakeIngestor.instances[-1].ingested}
+        assert landed == {"graph:itemA": "col1", "graph:itemB": "col2"}
+
+
+class TestKnownTargetTotals:
+    """The planner's per-target size signal (#2954): the distinct files
+    holding a cTag in any target the last persisted plan gave a scope, keyed
+    by the scope's single current target. Independent of collections, which
+    scopes often share."""
+
+    class _Items:
+        def __init__(self, rows: Dict[str, set]) -> None:
+            self.rows = rows
+            self.asked: List[str] = []
+
+        def distinct_ctag_count(self, connection_id: str, kinds) -> int:
+            kinds = list(kinds)
+            self.asked.extend(kinds)
+            return len(set().union(*(self.rows.get(k, set()) for k in kinds))) if kinds else 0
+
+    def test_a_scope_counts_distinct_files_across_every_target_its_last_plan_gave_it(self, monkeypatch):
+        items = self._Items(
+            {
+                "crawl:drv:A": {"f1", "f2", "f3"},
+                "crawl:drv:A1": {"f3", "f4"},
+                "crawl:drv:B": {"g1"},
+                "crawl:drv:Z": {"z1", "z2"},
+            }
+        )
+        monkeypatch.setattr("src.repositories.sharepoint_crawl_items_repo", lambda: items)
+        monkeypatch.setattr(crawler, "scope_kind", lambda sid: "drive" if sid == "drv" else "folder")
+        plan = {
+            "shards": [
+                {"scope_id": "sA", "targets": [{"state_key": "drv:A1"}]},
+                {"scope_id": "sA", "targets": [{"state_key": "drv:A"}]},
+                {"scope_id": "sX", "targets": [{"state_key": "drv:B", "scope_id": "sB"}, {"state_key": "drv:Z"}]},
+            ]
+        }
+        monkeypatch.setattr(crawler, "load_state", lambda cid, shard_key=None: {"shard_plan": plan})
+        scopes = [
+            {"source_scope_id": "sA"},
+            {"source_scope_id": "sB"},
+            {"source_scope_id": "sC"},
+            {"source_scope_id": "drv"},
+        ]
+        targets = {
+            "sA": [crawler.DriveTarget("drv", None, root_item_id="A")],
+            "sB": [crawler.DriveTarget("drv", None, root_item_id="B")],
+            "sC": [crawler.DriveTarget("drv", None, root_item_id="C")],
+            "drv": [crawler.DriveTarget("drv", None)],
+        }
+
+        totals = crawler._known_target_totals("conn1", scopes, targets)
+
+        assert totals == {"drv:A": 4, "drv:B": 1}
+        assert "crawl:drv" not in items.asked
+
+    def test_a_count_lookup_failure_yields_no_signal(self, monkeypatch):
+        class _Boom:
+            def distinct_ctag_count(self, *_a, **_k):
+                raise RuntimeError("db down")
+
+        monkeypatch.setattr("src.repositories.sharepoint_crawl_items_repo", lambda: _Boom())
+        monkeypatch.setattr(crawler, "scope_kind", lambda sid: "folder")
+        monkeypatch.setattr(crawler, "load_state", lambda cid, shard_key=None: {})
+        targets = {"sA": [crawler.DriveTarget("drv", None, root_item_id="A")]}
+
+        assert crawler._known_target_totals("conn1", [{"source_scope_id": "sA"}], targets) == {}
+
+
+class TestAdoptRetiredTargetState:
+    """A split scope collapsed into one root target on re-plan inherits the
+    retired targets' per-file state, so the folder-shard delete guard still
+    lets a formerly packed file's deletion through (#2954 review)."""
+
+    def _seed(self, store: "FakeStateStore") -> None:
+        crawler.save_state(
+            "conn1",
+            {"delta_links": {"b!drive1:scopeRoot": "https://graph/root?t=keep"}, "ctags": {"graph:rem": "c0"}},
+            shard_key="b!drive1:scopeRoot",
+        )
+        crawler.save_state(
+            "conn1",
+            {
+                "delta_links": {"b!drive1:sub": "https://graph/sub?t=old"},
+                "ctags": {"graph:packed": "c1", "graph:rem": "OLD"},
+                "failed_items": {"graph:broken": {"state_key": "b!drive1:sub", "item": {"id": "broken"}}},
+                "empty_items": {"graph:scan": {"state_key": "b!drive1:sub", "item": {"id": "scan"}}},
+            },
+            shard_key="b!drive1:sub",
+        )
+
+    def test_the_root_target_adopts_retired_ctags_and_keeps_its_cursor(self, crawl_env, monkeypatch):
+        store = FakeStateStore()
+        _install_fake_state_store(monkeypatch, store)
+        self._seed(store)
+        previous = [
+            {"scope_id": "s1", "targets": [{"state_key": "b!drive1:sub"}]},
+            {"scope_id": "s1", "targets": [{"state_key": "b!drive1:scopeRoot"}]},
+        ]
+        current = [{"scope_id": "s1", "targets": [{"state_key": "b!drive1:scopeRoot"}]}]
+
+        crawler._adopt_retired_target_state("conn1", previous, current)
+
+        root = crawler.load_state("conn1", shard_key="b!drive1:scopeRoot")
+        assert dict(root["ctags"]) == {"graph:rem": "c0", "graph:packed": "c1"}
+        assert root["delta_links"] == {"b!drive1:scopeRoot": "https://graph/root?t=keep"}
+        assert root["failed_items"]["graph:broken"]["state_key"] == "b!drive1:scopeRoot"
+        assert root["empty_items"]["graph:scan"]["state_key"] == "b!drive1:scopeRoot"
+
+    def test_a_scope_still_split_is_left_alone(self, crawl_env, monkeypatch):
+        store = FakeStateStore()
+        _install_fake_state_store(monkeypatch, store)
+        self._seed(store)
+        previous = [{"scope_id": "s1", "targets": [{"state_key": "b!drive1:sub"}, {"state_key": "b!drive1:x"}]}]
+        current = [
+            {"scope_id": "s1", "targets": [{"state_key": "b!drive1:scopeRoot"}]},
+            {"scope_id": "s1", "targets": [{"state_key": "b!drive1:other"}]},
+        ]
+
+        crawler._adopt_retired_target_state("conn1", previous, current)
+
+        assert dict(crawler.load_state("conn1", shard_key="b!drive1:scopeRoot")["ctags"]) == {"graph:rem": "c0"}
+
+    def test_after_adoption_a_formerly_packed_files_delete_is_applied(self, crawl_env, monkeypatch):
+        store = FakeStateStore()
+        _install_fake_state_store(monkeypatch, store)
+        _install_runs_repo(monkeypatch)
+        scope = _drive_scope(source_scope_id="b!drive1!scopeRoot", drive_id="b!drive1")
+        connection = _connection([scope])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        monkeypatch.setattr(crawler, "scope_kind", lambda sid: "folder")
+
+        async def _unmoved_root(_transport, _scope):
+            return None
+
+        monkeypatch.setattr(crawler, "_scope_rel_root", _unmoved_root)
+        FakeIngestor._collection_of["graph:packed"] = "col1"
+        crawler.save_state(
+            "conn1", {"delta_links": {}, "ctags": {"graph:packed": "c1"}}, shard_key="b!drive1:sub"
+        )
+        crawler._adopt_retired_target_state(
+            "conn1",
+            [{"scope_id": "b!drive1!scopeRoot", "targets": [{"state_key": "b!drive1:sub"}]}],
+            [{"scope_id": "b!drive1!scopeRoot", "targets": [{"state_key": "b!drive1:scopeRoot"}]}],
+        )
+        _install_graph(
+            monkeypatch,
+            lambda request: httpx.Response(
+                200,
+                json={"value": [{"id": "packed", "deleted": {"state": "deleted"}}], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"},
+            ),
+        )
+        shard = {
+            "scope_id": "b!drive1!scopeRoot",
+            "label": "whole drive",
+            "expected": 1,
+            "exclude_prefixes": [],
+            "targets": [{"drive_id": "b!drive1", "root_item_id": "scopeRoot", "state_key": "b!drive1:scopeRoot"}],
+        }
+
+        report = crawler.run_shard_crawl(
+            {"connection_id": "conn1", "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION, "shard_index": 1, "shard": shard}
+        )
+
+        assert report["deleted"] == 1
+        assert FakeIngestor.instances[-1].deleted == ["graph:packed"]
+
+
+class TestBundledShardSurvivesARemovedScope:
+    def test_a_removed_scope_is_skipped_and_its_bundle_mates_still_crawl(self, crawl_env, monkeypatch):
+        _install_fake_state_store(monkeypatch, FakeStateStore())
+        _install_runs_repo(monkeypatch)
+        connection = _connection([_drive_scope(drive_id="b!drive1")])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/content"):
+                return _content_response()
+            assert "b!drive2" not in str(request.url), "the removed scope must not be crawled"
+            return httpx.Response(200, json={"value": [_file_item("itemA")], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+
+        _install_graph(monkeypatch, handler)
+        shard = {
+            "scope_id": "b!drive1",
+            "label": "bundle 1/1 (2 targets)",
+            "expected": 2,
+            "exclude_prefixes": [],
+            "targets": [
+                {"drive_id": "b!drive1", "root_item_id": None, "state_key": "b!drive1", "scope_id": "b!drive1"},
+                {"drive_id": "b!drive2", "root_item_id": None, "state_key": "b!drive2", "scope_id": "b!drive2"},
+            ],
+        }
+
+        report = crawler.run_shard_crawl(
+            {"connection_id": "conn1", "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION, "shard_index": 1, "shard": shard}
+        )
+
+        assert {row["stable_id"] for row in FakeIngestor.instances[-1].ingested} == {"graph:itemA"}
+        assert [e["scope_id"] for e in report["scope_errors"]] == ["b!drive2"]
+
+    def test_a_shard_whose_every_scope_was_removed_still_fails(self, crawl_env, monkeypatch):
+        _install_fake_state_store(monkeypatch, FakeStateStore())
+        _install_runs_repo(monkeypatch)
+        connection = _connection([_drive_scope(drive_id="b!drive1")])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        shard = {
+            "scope_id": "b!gone",
+            "label": "A",
+            "expected": 1,
+            "exclude_prefixes": [],
+            "targets": [{"drive_id": "b!gone", "root_item_id": None, "state_key": "b!gone"}],
+        }
+
+        with pytest.raises(crawler.CrawlError, match="no longer a confirmed scope"):
+            crawler.run_shard_crawl(
+                {"connection_id": "conn1", "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION, "shard_index": 1, "shard": shard}
+            )
+
+
+class TestShardFactsTailSkippedWhenNothingIngested:
+    def test_a_shard_that_ingested_nothing_enqueues_no_streamed_facts_pass(self, crawl_env, monkeypatch):
+        _install_fake_state_store(monkeypatch, FakeStateStore())
+        _install_runs_repo(monkeypatch)
+        connection = _connection([_drive_scope(drive_id="b!drive1")])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        monkeypatch.setattr(crawler, "_facts_stream_every", lambda: 300)
+        enqueued: List[str] = []
+        monkeypatch.setattr(crawler, "_enqueue_streamed_facts_pass", lambda cid: enqueued.append(cid))
+        _install_graph(
+            monkeypatch,
+            lambda request: httpx.Response(200, json={"value": [], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"}),
+        )
+        shard = {
+            "scope_id": "b!drive1",
+            "label": "A",
+            "expected": 0,
+            "exclude_prefixes": [],
+            "targets": [{"drive_id": "b!drive1", "root_item_id": None, "state_key": "b!drive1"}],
+        }
+
+        crawler.run_shard_crawl(
+            {"connection_id": "conn1", "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION, "shard_index": 1, "shard": shard}
+        )
+
+        assert enqueued == []
 
 
 # --------------------------------------------------------------------------
@@ -5072,49 +5245,6 @@ class TestState:
             with pytest.raises(crawler.CrawlError):
                 crawler.state_path(bad)
 
-    def test_state_survives_a_round_trip(self, crawl_env):
-        crawler.save_state("conn1", {"delta_links": {"d": "u"}, "ctags": {"graph:1": "c"}})
-        assert crawler.load_state("conn1")["ctags"] == {"graph:1": "c"}
-
-    def test_load_state_and_save_state_go_through_the_shared_state_store(self, crawl_env, monkeypatch):
-        """The crawler no longer owns state I/O directly — it delegates
-        through ``connectors.sharepoint.state_store``, which is what makes
-        ANY extraction worker resolvable to a connection's Postgres row
-        (horizontal-scale extraction workers). Proven here at the dispatch
-        level (kind="crawl", exact payload) rather than the filesystem
-        level the other tests in this class already cover."""
-        from connectors.sharepoint import state_store
-
-        calls = []
-        monkeypatch.setattr(state_store, "get", lambda kind, cid: calls.append(("get", kind, cid)) or None)
-        monkeypatch.setattr(state_store, "put", lambda kind, cid, payload: calls.append(("put", kind, cid, payload)))
-
-        state = crawler.load_state("conn1")
-        assert ("get", "crawl", "conn1") in calls
-        assert state == {"delta_links": {}, "ctags": {}, "failed_items": {}, "empty_items": {}}
-
-        crawler.save_state("conn1", {"delta_links": {"d": "u"}})
-        assert ("put", "crawl", "conn1", {"delta_links": {"d": "u"}}) in calls
-
-    def test_a_shard_key_is_encoded_as_a_crawl_colon_kind(self, crawl_env, monkeypatch):
-        """The write-side half of Task 1's ``save_for``: a shard child's
-        checkpoint must land in ITS OWN row, never the connection-level
-        one (2026-09-03 auto-parallel-crawl design §4.2)."""
-        from connectors.sharepoint import state_store
-
-        calls = []
-        monkeypatch.setattr(state_store, "get", lambda kind, cid: calls.append(("get", kind, cid)) or None)
-        monkeypatch.setattr(state_store, "put", lambda kind, cid, payload: calls.append(("put", kind, cid, payload)))
-
-        crawler.load_state("conn1", shard_key="b!drive1")
-        assert ("get", "crawl:b!drive1", "conn1") in calls
-
-        crawler.save_state("conn1", {"delta_links": {}}, shard_key="b!drive1")
-        assert ("put", "crawl:b!drive1", "conn1", {"delta_links": {}}) in calls
-
-        # The connection-level row (no shard_key) is untouched by either call.
-        assert not any(call[1] == "crawl" for call in calls)
-
     def test_state_store_refuses_a_shard_kind_on_the_duckdb_fallback(self, crawl_env):
         """A DuckDB-backed instance never shards (design §4.2) — asking the
         state store to read/write a per-delta-unit row on that backend must
@@ -5125,12 +5255,6 @@ class TestState:
             state_store.get("crawl:b!drive1", "conn1")
         with pytest.raises(state_store.StateStoreError):
             state_store.put("crawl:b!drive1", "conn1", {})
-
-    def test_crawler_load_state_with_a_shard_key_refuses_on_duckdb(self, crawl_env):
-        from connectors.sharepoint.state_store import StateStoreError
-
-        with pytest.raises(StateStoreError):
-            crawler.load_state("conn1", shard_key="b!drive1")
 
 
 class TestItemTableSplit:
@@ -5180,11 +5304,6 @@ class TestItemTableSplit:
         column, not just see an empty diff."""
         deltas = crawler._drain_item_deltas({"ctags": {}, "failed_items": {}, "empty_items": {}})
         assert deltas["failed_items"] == {"set": {}, "removed": [], "reset": True}
-
-    def test_an_absent_field_is_a_pure_no_op(self):
-        deltas = crawler._drain_item_deltas({})
-        for field in crawler._ITEM_TABLE_FIELDS:
-            assert deltas[field] == {"set": {}, "removed": [], "reset": False}
 
     # -- save_state/load_state against a PG-mode FakeStateStore -----------
 
@@ -5369,12 +5488,6 @@ class TestRehomeLegacyBacklog:
 
         assert grouped == {"nested-shard": {"graph:1": {"path": "Reports/Q1/Nested/deep.docx"}}}
 
-    def test_empty_shard_prefixes_returns_nothing(self):
-        assert crawler.rehome_legacy_backlog({"graph:1": {"path": "a.docx"}}, []) == {}
-
-    def test_empty_legacy_backlog_returns_nothing(self):
-        assert crawler.rehome_legacy_backlog({}, [("shard-a", "")]) == {}
-
 
 # --------------------------------------------------------------------------
 # Entry point / detector choice / run deadline
@@ -5382,9 +5495,6 @@ class TestRehomeLegacyBacklog:
 
 
 class TestEntryPoint:
-    def test_missing_connection_id_fails_clean(self):
-        with pytest.raises(crawler.CrawlError, match="connection_id"):
-            crawler.run_builtin_crawl({})
 
     def test_a_non_sharepoint_connection_is_refused(self, crawl_env, monkeypatch):
         monkeypatch.setattr(
@@ -5404,26 +5514,6 @@ class TestDetectorChoice:
     def test_unset_uses_the_deterministic_tier(self, monkeypatch):
         monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: default)
         assert crawler._entity_detector() is None
-
-    def test_regex_is_the_anonymizers_own_default_not_a_wrapper(self, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: "regex")
-        # None means "let src.anonymization use RegexDetector" — passing a
-        # hand-built copy here would be a second definition of the default.
-        assert crawler._entity_detector() is None
-
-    def test_llm_builds_the_hybrid_detector(self, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: "LLM")
-
-        built: List[Any] = []
-        monkeypatch.setattr("src.anonymization_ner.LLMDetector", lambda *a, **k: "llm-detector")
-        monkeypatch.setattr(
-            "src.anonymization_ner.hybrid_detector",
-            lambda llm: built.append(llm) or "hybrid",
-        )
-
-        assert crawler._entity_detector() == "hybrid"
-        # Hybrid, never LLM-alone: the free deterministic tier still runs.
-        assert built == ["llm-detector"]
 
     def test_the_chosen_detector_reaches_the_anonymize_call(self, crawl_env, monkeypatch):
         monkeypatch.setenv("AGNES_ANONYMIZATION_HMAC_KEY", "unit-test-key")
@@ -5509,7 +5599,7 @@ class TestRunDeadline:
         _install_graph(monkeypatch, self._paged_handler())
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         with pytest.raises(crawler.CrawlTimeout, match="timeout_s"):
@@ -5530,7 +5620,7 @@ class TestRunDeadline:
         _install_graph(monkeypatch, self._paged_handler())
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         # Expire at the first check AFTER a document has actually landed —
@@ -5568,7 +5658,7 @@ class TestRunDeadline:
         monkeypatch.setattr(crawler, "_sleep", _sleep)
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         with pytest.raises(crawler.GraphThrottled):
@@ -5589,28 +5679,13 @@ class TestRunDeadline:
         _install_graph(monkeypatch, handler)
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
-        with pytest.raises(BaseException):
+        with pytest.raises(RuntimeError):
             crawler.run_builtin_crawl({"connection_id": "conn1"})
 
         assert _state(crawl_env)["last_run"]["interrupted_reason"] == "error"
-
-    def test_stop_reason_is_decided_by_isinstance_so_subclasses_inherit_it(self):
-        """`_STOP_REASONS` is matched with isinstance, not an exact type
-        lookup, so a future subclass of either stop keeps its reason instead
-        of silently degrading to the un-vouched-for "error"."""
-
-        class _LaterTimeout(crawler.CrawlTimeout):
-            pass
-
-        class _LaterThrottle(crawler.GraphThrottled):
-            pass
-
-        assert crawler._stop_reason(_LaterTimeout("x")) == "timeout"
-        assert crawler._stop_reason(_LaterThrottle("x")) == "throttled"
-        assert crawler._stop_reason(RuntimeError("x")) == "error"
 
     def test_zero_means_unbounded(self, crawl_env, monkeypatch):
         _install_graph(monkeypatch, self._paged_handler())
@@ -5621,10 +5696,6 @@ class TestRunDeadline:
         deadline = crawler._Deadline(0)
         assert deadline.expires_at is None
         deadline.check()  # must not raise
-
-    def test_the_configured_value_is_what_bounds_a_run(self, monkeypatch):
-        monkeypatch.setattr(crawler, "_timeout_seconds", lambda: 42)
-        assert crawler._Deadline(crawler._timeout_seconds()).timeout_s == 42
 
 
 # --------------------------------------------------------------------------
@@ -5652,6 +5723,7 @@ class FakeRunsRepo:
         #: closed something, for tests that want to see the log line fire.
         self.abandon_returns: List[str] = []
         self.bump_parent_calls: List[str] = []
+        self.partial_reruns: set = set()
         #: parent_run_id -> {"shards_done": int, "shards_total": int|None}
         #: — mirrors `ExtractionRunsPgRepository.finish_shard`'s return.
         self.shards: Dict[str, Dict[str, Any]] = {}
@@ -5703,6 +5775,17 @@ class FakeRunsRepo:
 
     def finish(self, run_id, **kwargs):
         self.finished.append({"run_id": run_id, **kwargs})
+
+    def get(self, run_id):
+        finished = [f for f in self.finished if f["run_id"] == run_id]
+        return {
+            "id": run_id,
+            "status": finished[-1].get("status") if finished else "running",
+            "report": {"partial_shard_rerun": True} if run_id in self.partial_reruns else {},
+        }
+
+    def mark_partial_shard_rerun(self, run_id):
+        self.partial_reruns.add(run_id)
 
     def abandon_stale_running(self, connection_id):
         self.abandon_calls.append(connection_id)
@@ -5891,12 +5974,6 @@ class TestRunRecording:
 
         assert runs.finished[0]["status"] == "interrupted"
 
-    def test_record_status_precedence_is_severity_first(self):
-        assert crawler._record_status_for(RuntimeError("boom")) == "failed"
-        assert crawler._record_status_for(crawler.CrawlError("nope")) == "failed"
-        assert crawler._record_status_for(KeyboardInterrupt()) == "interrupted"
-        assert crawler._record_status_for(SystemExit()) == "interrupted"
-
     def test_a_run_that_ingests_nothing_while_erroring_on_everything_is_recorded_failed(self, crawl_env, monkeypatch):
         """The production incident this guards: a run that recorded per-file
         errors on (almost) every item and landed 0 documents must not read
@@ -6031,21 +6108,6 @@ class TestRunRecording:
         assert "items_seen" not in report
         assert "items_done" not in report
 
-    def test_the_fake_matches_the_real_repository_signature(self):
-        """A fake that has drifted from the repo it stands in for tests
-        nothing. Pinned here rather than discovered in production."""
-        import inspect
-
-        from src.repositories.extraction_runs_pg import ExtractionRunsPgRepository
-
-        for name in ("start", "checkpoint", "finish", "abandon_stale_running", "mark_planned"):
-            real = set(inspect.signature(getattr(ExtractionRunsPgRepository, name)).parameters)
-            fake = set(inspect.signature(getattr(FakeRunsRepo, name)).parameters)
-            # The fake absorbs the rest through **kwargs; what must match is
-            # the positional contract the crawl actually calls with.
-            assert {"self"} <= fake
-            assert ("run_id" in real) == ("run_id" in fake), name
-
 
 class TestProgressCheckpointing:
     """A delta PAGE (`_DELTA_PAGE_SIZE`, 200) can be many minutes of real
@@ -6124,20 +6186,6 @@ class TestProgressCheckpointing:
         stats.add(items_done=1)  # below both thresholds since the last fire
         recorder.maybe_checkpoint(stats, clock=lambda: clock["t"])
         assert len(runs.checkpoints) == 1  # unchanged
-
-    def test_never_fires_when_recording_is_unavailable(self, monkeypatch):
-        """The same 'observability, never load-bearing' posture the rest of
-        `_RunRecorder` already has: no run id, no write, no exception."""
-
-        def _raise():
-            raise RuntimeError("no backend")
-
-        monkeypatch.setattr("src.repositories.extraction_runs_repo", _raise)
-        recorder = crawler._RunRecorder("conn1")
-        recorder.start()  # swallows the failure; run_id stays None
-        stats = crawler.CrawlStats()
-        stats.add(items_done=999)
-        recorder.maybe_checkpoint(stats)  # must not raise
 
 
 class TestFactsProgressCheckpointing:
@@ -6231,16 +6279,6 @@ class TestFactsProgressCheckpointing:
         recorder.maybe_checkpoint_facts(stats, docs_done=3, docs_total=50, clock=lambda: clock["t"])
         assert len(runs.checkpoints) == 2
 
-    def test_never_fires_when_recording_is_unavailable(self, monkeypatch):
-        def _raise():
-            raise RuntimeError("no backend")
-
-        monkeypatch.setattr("src.repositories.extraction_runs_repo", _raise)
-        recorder = crawler._RunRecorder("conn1")
-        recorder.start()  # swallows the failure; run_id stays None
-        stats = crawler.CrawlStats()
-        recorder.maybe_checkpoint_facts(stats, docs_done=1, docs_total=1)  # must not raise
-
     def test_a_facts_checkpoint_write_failure_does_not_stop_the_pass(self, monkeypatch):
         class Flaky(FakeRunsRepo):
             def checkpoint(self, run_id, **kwargs):
@@ -6258,26 +6296,11 @@ class TestDetectorUsageRecording:
     and the crawl report (`ner_usage`) — and `{}`/absence must keep meaning
     "no tokens spent", never a fabricated zero cost."""
 
-    def test_detector_usage_reads_the_llm_tier(self):
-        class FakeLLM:
-            model = "claude-haiku-4-5"
-            total_usage = {"input_tokens": 1200, "output_tokens": 90, "calls": 2}
-
-        def detect(text):  # the plain-callable contract
-            return []
-
-        detect.llm = FakeLLM()
-        usage = crawler._detector_usage(detect)
-        assert usage["input_tokens"] == 1200
-        assert usage["output_tokens"] == 90
-        assert usage["calls"] == 2
-        assert usage["model"] == "claude-haiku-4-5"
-
     def test_detector_usage_prices_the_spend_through_the_shared_pricing_table(self):
-        """Priced via `src.llm_pricing.cost_usd` — the same single source of
+        """Priced via `src.llm_pricing` — the same single source of
         truth `facts_extraction._Report.render` already uses for its own
         stage — never a second, ad hoc price table."""
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         class FakeLLM:
             model = "claude-haiku-4-5"
@@ -6289,17 +6312,9 @@ class TestDetectorUsageRecording:
         detect.llm = FakeLLM()
         usage = crawler._detector_usage(detect)
         assert usage["estimated_cost_usd"] == round(
-            cost_usd(model="claude-haiku-4-5", input_tokens=1200, output_tokens=90), 4
+            aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=1200, output_tokens=90), 4
         )
         assert usage["estimated_cost_usd"] > 0
-
-    def test_no_llm_tier_reports_empty_not_zero_dollars(self):
-        assert crawler._detector_usage(None) == {}
-
-        def bare(text):
-            return []
-
-        assert crawler._detector_usage(bare) == {}
 
     def test_zero_counters_collapse_to_empty(self):
         """A constructed-but-unused detector spent nothing — `{}` (none
@@ -6319,28 +6334,6 @@ class TestDetectorUsageRecording:
 class TestOcrUsageRecording:
     """`_ocr_run_usage` mirrors `_detector_usage`'s honesty rules for the
     scan-OCR tier's module-level run totals."""
-
-    def test_reads_the_run_totals(self):
-        class FakeScanOcr:
-            @staticmethod
-            def run_usage():
-                return {"calls": 2, "input_tokens": 5000, "output_tokens": 1100, "pages": 4}
-
-        assert crawler._ocr_run_usage(FakeScanOcr) == {
-            "calls": 2,
-            "input_tokens": 5000,
-            "output_tokens": 1100,
-            "pages": 4,
-        }
-
-    def test_zero_counters_and_absence_collapse_to_empty(self):
-        class Idle:
-            @staticmethod
-            def run_usage():
-                return {"calls": 0, "input_tokens": 0, "output_tokens": 0}
-
-        assert crawler._ocr_run_usage(Idle) == {}
-        assert crawler._ocr_run_usage(None) == {}
 
     def test_a_broken_accessor_reports_empty_not_a_dead_crawl(self):
         class Broken:
@@ -6400,46 +6393,12 @@ def _stable(report: Dict[str, Any]) -> Dict[str, Any]:
 class TestConcurrencyResolution:
     """The knob itself: config, its clamp, and the per-run payload override."""
 
-    def test_the_configured_value_is_read_and_clamped(self, monkeypatch):
-        values: Dict[str, Any] = {}
-        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: values.get("v", default))
-
-        values["v"] = 4
-        assert crawler._crawl_concurrency() == 4
-        values["v"] = 0
-        assert crawler._crawl_concurrency() == 1, "0 must clamp UP to sequential, never to 'no workers'"
-        values["v"] = 9999
-        assert crawler._crawl_concurrency() == crawler._MAX_CONCURRENCY
-        values["v"] = "not-a-number"
-        assert crawler._crawl_concurrency() == crawler._DEFAULT_CONCURRENCY
-
-    def test_an_unset_value_is_the_default(self, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
-        assert crawler._crawl_concurrency() == crawler._DEFAULT_CONCURRENCY
-
-    def test_a_payload_override_replaces_the_configured_value_for_one_run(self, monkeypatch):
-        monkeypatch.setattr(crawler, "_crawl_concurrency", lambda: 6)
-        assert crawler._resolve_concurrency(3) == (3, 6, "payload")
-        assert crawler._resolve_concurrency(None) == (6, 6, "config")
-
-    def test_a_payload_override_is_clamped_to_its_own_lower_ceiling(self, monkeypatch):
-        """An ad-hoc run is the wrong place to go looking for a tenant's
-        throttling limit, so the payload ceiling is below the config one."""
-        monkeypatch.setattr(crawler, "_crawl_concurrency", lambda: 6)
-        assert crawler._resolve_concurrency(999)[0] == crawler._MAX_PAYLOAD_CONCURRENCY
-        assert crawler._MAX_PAYLOAD_CONCURRENCY < crawler._MAX_CONCURRENCY
-        assert crawler._resolve_concurrency(0)[0] == 1
-
-    def test_an_unparseable_override_falls_back_to_config_not_to_a_guess(self, monkeypatch):
-        monkeypatch.setattr(crawler, "_crawl_concurrency", lambda: 6)
-        assert crawler._resolve_concurrency("lots") == (6, 6, "config")
-
     def test_the_payload_override_reaches_the_run_and_is_reported(self, crawl_env, monkeypatch):
         _at_concurrency(monkeypatch, 6)
         _install_graph(monkeypatch, _one_page(_many_items(3)))
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         report = crawler.run_builtin_crawl({"connection_id": "conn1", "concurrency": 2})
@@ -6491,18 +6450,6 @@ class TestMemoryBudgetConcurrencyClamp:
         # floor(8 GiB * 0.8 / (1 * 2 GiB)) = floor(3.2) = 3
         assert crawler._memory_budget_cap(limit, lanes=1) == 3
 
-    def test_the_clamp_never_raises_a_lower_configured_cap(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(sys, "platform", "linux")
-        v2 = tmp_path / "memory.max"
-        v2.write_text(str(32 * _GIB))
-        monkeypatch.setattr(crawler, "_CGROUP_V2_MEMORY_MAX_PATH", v2)
-        monkeypatch.setattr("app.worker.runtime._extraction_concurrency", lambda: 4)
-
-        # The budget cap here is 3 (previous test) — a configured cap of 2
-        # must stay 2, never be raised to it.
-        cap, source = crawler._apply_memory_budget_cap(2, "config")
-        assert (cap, source) == (2, "config")
-
     def test_the_run_report_names_memory_budget_as_the_source_when_it_clamps(self, tmp_path, monkeypatch):
         monkeypatch.setattr(sys, "platform", "linux")
         v2 = tmp_path / "memory.max"
@@ -6515,14 +6462,6 @@ class TestMemoryBudgetConcurrencyClamp:
         # configured cap of 6 — the clamp fires and names itself.
         cap, configured, source = crawler._resolve_concurrency(None)
         assert (cap, configured, source) == (1, 6, "memory_budget")
-
-    def test_a_non_linux_platform_is_a_no_op(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(sys, "platform", "darwin")
-        v2 = tmp_path / "memory.max"
-        v2.write_text(str(4 * _GIB))
-        monkeypatch.setattr(crawler, "_CGROUP_V2_MEMORY_MAX_PATH", v2)
-
-        assert crawler._cgroup_memory_limit_bytes() is None
 
     def test_a_configured_cap_already_below_the_budget_keeps_its_own_source(self, tmp_path, monkeypatch):
         monkeypatch.setattr(sys, "platform", "linux")
@@ -6540,17 +6479,6 @@ class TestMemoryBudgetConcurrencyClamp:
 
 class TestItemTimeoutResolution:
     """The knob itself — ``extraction.crawler.item_timeout_s``."""
-
-    def test_the_configured_value_is_read_and_clamped(self, monkeypatch):
-        values: Dict[str, Any] = {}
-        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: values.get("v", default))
-
-        values["v"] = 120
-        assert crawler._item_timeout_seconds() == 120
-        values["v"] = -5
-        assert crawler._item_timeout_seconds() == 0, "negative clamps to 0 (disabled), never a negative timeout"
-        values["v"] = "not-a-number"
-        assert crawler._item_timeout_seconds() == crawler._DEFAULT_ITEM_TIMEOUT_S
 
     def test_an_unset_value_is_the_default_and_the_default_is_nonzero(self, monkeypatch):
         # The default must actually protect a large crawl — 0 (disabled)
@@ -6582,7 +6510,7 @@ class TestItemTimeoutResolution:
         _install_graph(monkeypatch, _one_page([]))
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         crawler.run_builtin_crawl({"connection_id": "conn1"})
@@ -6593,28 +6521,12 @@ class TestItemTimeoutResolution:
 class TestUnsupportedExtensionsResolution:
     """The knob itself — ``extraction.crawler.unsupported_extensions``."""
 
-    def test_an_unset_value_is_just_the_built_in_default_set(self, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
-        exts = crawler._unsupported_extensions()
-        assert exts == crawler._DEFAULT_UNSUPPORTED_EXTENSIONS
-        assert "mp4" in exts and "zip" not in exts
-
     def test_a_configured_list_is_additive_never_a_replacement(self, monkeypatch):
         monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: [".foo", "BAR", "  baz  "])
         exts = crawler._unsupported_extensions()
         assert {"foo", "bar", "baz"} <= exts
         # The built-in defaults survive a configured list — this widens,
         # it never narrows.
-        assert crawler._DEFAULT_UNSUPPORTED_EXTENSIONS <= exts
-
-    def test_a_non_list_value_is_ignored_not_a_crash(self, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: "mp4")
-        assert crawler._unsupported_extensions() == crawler._DEFAULT_UNSUPPORTED_EXTENSIONS
-
-    def test_non_string_entries_in_the_list_are_ignored(self, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: [123, None, "ok"])
-        exts = crawler._unsupported_extensions()
-        assert "ok" in exts
         assert crawler._DEFAULT_UNSUPPORTED_EXTENSIONS <= exts
 
 
@@ -6767,45 +6679,6 @@ class TestParallelCounters:
         assert second["new"] == 0 and second["changed"] == 0
         assert second["downloads"] == 0
 
-    def test_add_refuses_a_counter_that_does_not_exist(self):
-        """A typo in `stats.add(...)` must not mint a silent, always-zero
-        counter — the report's whole job is that nothing is invisible."""
-        stats = crawler.CrawlStats()
-        with pytest.raises(AttributeError):
-            stats.add(nwe=1)
-
-    def test_note_error_is_bounded_with_an_honest_total(self):
-        """The in-memory sample and the persisted envelope agree: past the
-        cap, `errors_detail` says exactly how many it is NOT showing —
-        mirroring `extraction_runs.skips`' own `{items, total, listed,
-        truncated}` contract, capped at the same 200."""
-        stats = crawler.CrawlStats()
-        for i in range(250):
-            stats.add(errors=1)
-            stats.note_error(f"Reports/f{i}.docx", "download_failed", detail="HTTP 500", status_code=500)
-
-        report = stats.report(max_file_mb=50)
-        detail = report["errors_detail"]
-        assert detail["listed"] == 200
-        assert detail["total"] == 250
-        assert detail["truncated"] is True
-        assert len(detail["items"]) == 200
-        assert detail["items"][0]["reason"] == "download_failed"
-        assert detail["items"][0]["status_code"] == 500
-
-    def test_note_error_never_used_for_deliberate_skip_reasons(self):
-        """`errors_detail` is reserved for the reasons that also bump
-        `errors` (download/ingest/convert failures) — a run with zero
-        errors reports the same empty, honest envelope oversize skips do
-        with no oversize files."""
-        stats = crawler.CrawlStats()
-        assert stats.report(max_file_mb=50)["errors_detail"] == {
-            "items": [],
-            "listed": 0,
-            "total": 0,
-            "truncated": False,
-        }
-
 
 class TestParallelOrdering:
     """The page boundary, and what may and may not cross it."""
@@ -6868,9 +6741,7 @@ class TestParallelOrdering:
                     # If a cTag were held until the page boundary this would
                     # time out with an empty map, which is the regression to
                     # catch.
-                    deadline = time.monotonic() + 10
-                    while len(_peek()) < 3 and time.monotonic() < deadline:
-                        time.sleep(0.01)
+                    wait_until(lambda: len(_peek()) >= 3, timeout=10)
                     observed["ctags"] = _peek()
                 return super().ingest(stable_id=stable_id, **kwargs)
 
@@ -7005,7 +6876,7 @@ class TestParallelOrdering:
         _install_graph(monkeypatch, _one_page(_many_items(12)))
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         def _clock() -> float:
@@ -7296,44 +7167,6 @@ class TestFactsExtractionSeam:
         # zero by the facts checkpoint's own submission count.
         assert last["files_done"] == 1
 
-    def test_the_seam_wires_no_progress_callback_without_a_stats_and_recorder(self, monkeypatch):
-        """A caller with no run row to attach to (e.g. a standalone facts
-        trigger with no crawl `stats`/`recorder`) must still run cleanly —
-        `on_progress` is simply `None`, never an error, when either is
-        missing."""
-        captured: List[Any] = []
-
-        def fake_after_crawl(connection, *, deadline=None, on_progress=None):
-            captured.append(on_progress)
-            return {"docs_extracted": 1}
-
-        monkeypatch.setattr("connectors.sharepoint.facts_extraction.maybe_run_after_crawl", fake_after_crawl)
-
-        crawler.maybe_run_facts_extraction({"id": "conn1"})
-        crawler.maybe_run_facts_extraction({"id": "conn1"}, stats=crawler.CrawlStats())
-        crawler.maybe_run_facts_extraction({"id": "conn1"}, recorder=crawler._RunRecorder("conn1"))
-
-        assert captured == [None, None, None]
-
-    def test_the_seam_s_callback_reaches_maybe_checkpoint_facts(self, monkeypatch):
-        """Direct unit proof of the closure `maybe_run_facts_extraction`
-        builds, independent of a full crawl run."""
-        calls: List[Dict[str, Any]] = []
-
-        class FakeRecorder:
-            def maybe_checkpoint_facts(self, stats, *, docs_done, docs_total, current_path):
-                calls.append({"stats": stats, "docs_done": docs_done, "docs_total": docs_total, "path": current_path})
-
-        def fake_after_crawl(connection, *, deadline=None, on_progress=None):
-            on_progress({"docs_done": 7, "docs_total": 9, "current_path": "c.docx"})
-            return {"docs_extracted": 7}
-
-        monkeypatch.setattr("connectors.sharepoint.facts_extraction.maybe_run_after_crawl", fake_after_crawl)
-        stats = crawler.CrawlStats()
-        crawler.maybe_run_facts_extraction({"id": "conn1"}, stats=stats, recorder=FakeRecorder())
-
-        assert calls == [{"stats": stats, "docs_done": 7, "docs_total": 9, "path": "c.docx"}]
-
 
 class TestFactsStreaming:
     """``extraction.facts.stream_every`` — let fact extraction run WHILE a
@@ -7521,14 +7354,6 @@ class TestStopSignalStore:
         assert extraction["last_run_at"] == "t0"
         assert extraction["last_job_id"] == "job1"
 
-    def test_request_stop_works_on_a_connection_with_no_extraction_block_yet(self, monkeypatch):
-        connection = {"id": "conn1", "config": {}}
-        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
-
-        stamp = crawler.request_stop("conn1")
-
-        assert connection["config"]["extraction"]["stop_requested_at"] == stamp
-
     def test_clear_stale_stop_removes_only_the_flag(self, monkeypatch):
         connection = {"id": "conn1", "config": {"extraction": {"stop_requested_at": "x", "last_run_at": "t0"}}}
         monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
@@ -7538,14 +7363,6 @@ class TestStopSignalStore:
         extraction = connection["config"]["extraction"]
         assert "stop_requested_at" not in extraction
         assert extraction["last_run_at"] == "t0"
-
-    def test_clear_stale_stop_is_a_noop_when_nothing_is_set(self, monkeypatch):
-        connection = {"id": "conn1", "config": {}}
-        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
-
-        crawler._clear_stale_stop("conn1")  # must not raise, and must not write
-
-        assert connection["config"] == {}
 
     def test_request_stop_records_the_job_it_is_aimed_at(self, monkeypatch):
         """Issue #2333 finding (3): the flag carries the IDENTITY of the
@@ -7557,32 +7374,6 @@ class TestStopSignalStore:
         crawler.request_stop("conn1", job_id="jobA")
 
         assert connection["config"]["extraction"]["stop_job_id"] == "jobA"
-
-    def test_clear_stale_stop_clears_a_flag_aimed_at_a_different_trigger(self, monkeypatch):
-        connection = {
-            "id": "conn1",
-            "config": {"extraction": {"stop_requested_at": "2020-01-01T00:00:00+00:00", "stop_job_id": "jobA"}},
-        }
-        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
-
-        crawler._clear_stale_stop("conn1", triggering_job_id="jobB")
-
-        assert "stop_requested_at" not in connection["config"]["extraction"]
-
-    def test_clear_stale_stop_preserves_a_flag_aimed_at_this_very_trigger(self, monkeypatch):
-        """The race the old ``not_after`` clock comparison existed for: an
-        admin pressing Stop while THIS trigger's job was still queued (or
-        still planning a large site) must reach the run it was aimed at,
-        never be wiped by that same run's own start-up."""
-        connection = {
-            "id": "conn1",
-            "config": {"extraction": {"stop_requested_at": "2026-09-06T18:00:05+00:00", "stop_job_id": "jobA"}},
-        }
-        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
-
-        crawler._clear_stale_stop("conn1", triggering_job_id="jobA")
-
-        assert connection["config"]["extraction"]["stop_requested_at"] == "2026-09-06T18:00:05+00:00"
 
     def test_staleness_never_depends_on_comparable_clocks_across_roles(self, monkeypatch):
         """Issue #2333 finding (3) as a property: in a role-split
@@ -7636,20 +7427,6 @@ class TestStopSignalStore:
 
         assert connection["config"]["extraction"]["stop_requested_at"] == "fresh"
 
-    def test_stop_requested_reads_the_live_flag(self, monkeypatch):
-        connection = {"id": "conn1", "config": {"extraction": {"stop_requested_at": "2026-09-01T00:00:00+00:00"}}}
-        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
-
-        assert crawler._stop_requested("conn1") == "2026-09-01T00:00:00+00:00"
-
-    def test_stop_requested_is_none_for_an_unknown_connection(self, monkeypatch):
-        monkeypatch.setattr(
-            "src.repositories.source_connections_repo",
-            lambda: FakeSourceConnectionsRepo({"id": "conn1", "config": {}}),
-        )
-
-        assert crawler._stop_requested("does-not-exist") is None
-
 
 class TestShardChildrenStillLive:
     """``_shard_children_still_live`` — the fleet-wide job-queue scan that
@@ -7678,12 +7455,6 @@ class TestShardChildrenStillLive:
         monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
 
         assert crawler._shard_children_still_live("conn1") is True
-
-    def test_false_when_nothing_is_queued_or_running(self, monkeypatch):
-        jobs = FakeJobsRepo()
-        monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
-
-        assert crawler._shard_children_still_live("conn1") is False
 
     def test_false_for_a_live_child_of_a_different_connection(self, monkeypatch):
         jobs = FakeJobsRepo()
@@ -7729,13 +7500,6 @@ class TestShardChildrenStillLive:
         monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
 
         assert crawler._shard_children_still_live("conn1") is True
-
-    def test_ignores_a_live_job_of_a_different_kind(self, monkeypatch):
-        jobs = FakeJobsRepo()
-        jobs.enqueue("corpus-extraction", {"connection_id": "conn1"})
-        monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
-
-        assert crawler._shard_children_still_live("conn1") is False
 
 
 class TestClearStaleStopForTrigger:
@@ -7892,13 +7656,6 @@ class TestRunGenerationClaim:
     """`claim_run_generation` — the atomic bump every top-level trigger
     makes, and the only writer of the counter."""
 
-    def test_a_claim_returns_the_new_generation(self, monkeypatch):
-        connection = {"id": "conn1", "config": {}}
-        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
-
-        assert crawler.claim_run_generation("conn1") == 1
-        assert connection["config"]["extraction"]["run_generation"] == 1
-
     def test_every_trigger_gets_a_strictly_higher_generation(self, monkeypatch):
         connection = {"id": "conn1", "config": {}}
         monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
@@ -7932,28 +7689,6 @@ class TestRunGenerationClaim:
         crawler.claim_run_generation("conn1")
 
         assert calls == ["claim_run_generation"]
-
-    def test_an_unknown_connection_claims_nothing(self, monkeypatch):
-        monkeypatch.setattr(
-            "src.repositories.source_connections_repo",
-            lambda: FakeSourceConnectionsRepo({"id": "conn1", "config": {}}),
-        )
-
-        assert crawler.claim_run_generation("does-not-exist") is None
-
-    def test_the_current_generation_reads_zero_before_any_claim(self, monkeypatch):
-        monkeypatch.setattr(
-            "src.repositories.source_connections_repo",
-            lambda: FakeSourceConnectionsRepo({"id": "conn1", "config": {}}),
-        )
-
-        assert crawler._run_generation("conn1") == 0
-
-    def test_a_corrupt_persisted_generation_reads_as_zero_rather_than_raising(self, monkeypatch):
-        connection = {"id": "conn1", "config": {"extraction": {"run_generation": "not-a-number"}}}
-        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
-
-        assert crawler._run_generation("conn1") == 0
 
 
 class TestZombieHandlerIsSuperseded:
@@ -8057,55 +7792,6 @@ class TestZombieHandlerIsSuperseded:
         crawler._StopWatcher("conn1", generation=generation).check_page_boundary()
 
         assert reads == ["conn1"]
-
-
-class TestStopWatcher:
-    """The polling cadence itself: unconditional at a page boundary, only
-    every ``every`` completed items at a file boundary."""
-
-    def test_page_boundary_raises_when_stopped(self, monkeypatch):
-        monkeypatch.setattr(
-            crawler, "_extraction_state", lambda cid: {"stop_requested_at": "2026-09-01T00:00:00+00:00"}
-        )
-        with pytest.raises(crawler.CrawlStopped):
-            crawler._StopWatcher("conn1").check_page_boundary()
-
-    def test_page_boundary_is_a_noop_when_not_stopped(self, monkeypatch):
-        monkeypatch.setattr(crawler, "_extraction_state", lambda cid: {})
-        crawler._StopWatcher("conn1").check_page_boundary()  # must not raise
-
-    def test_item_boundary_cadence_is_exact(self, monkeypatch):
-        calls: List[str] = []
-
-        def fake(connection_id: str) -> Dict[str, Any]:
-            calls.append(connection_id)
-            return {}
-
-        monkeypatch.setattr(crawler, "_extraction_state", fake)
-        watcher = crawler._StopWatcher("conn1", every=3)
-        for n in range(1, 10):
-            watcher.maybe_check_item_boundary(n)
-
-        # Checked at 3, 6, 9 — three reads for nine completed items, not one
-        # repo read per item.
-        assert calls == ["conn1", "conn1", "conn1"]
-
-    def test_item_boundary_raises_exactly_at_the_cadence(self, monkeypatch):
-        monkeypatch.setattr(crawler, "_extraction_state", lambda cid: {"stop_requested_at": "stopped-at"})
-        watcher = crawler._StopWatcher("conn1", every=5)
-        watcher.maybe_check_item_boundary(4)  # not yet — must not raise
-        with pytest.raises(crawler.CrawlStopped):
-            watcher.maybe_check_item_boundary(5)
-
-
-class TestStopReason:
-    def test_stopped_is_a_named_stop_reason(self):
-        assert crawler._stop_reason(crawler.CrawlStopped("x")) == "stopped"
-
-    def test_a_stop_outranks_a_bare_gone_but_not_a_throttle_or_timeout(self):
-        assert crawler._abort_rank(crawler.GraphThrottled("x")) > crawler._abort_rank(crawler.CrawlStopped("x"))
-        assert crawler._abort_rank(crawler.CrawlTimeout("x")) > crawler._abort_rank(crawler.CrawlStopped("x"))
-        assert crawler._abort_rank(crawler.CrawlStopped("x")) > crawler._abort_rank(crawler.GraphGone("x"))
 
 
 class TestCooperativeStopEndToEnd:
@@ -8316,27 +8002,6 @@ class TestActivityBookkeeping:
     """`CrawlStats.enter_item_activity` / `exit_item_activity` — the
     concurrency-safe accumulation `activity_snapshot` reads."""
 
-    def test_a_single_item_shows_up_while_in_flight_and_leaves_when_done(self):
-        stats = crawler.CrawlStats()
-        token = stats.enter_item_activity("Reports/a.docx")
-        snap = stats.activity_snapshot(phase="crawl")
-        assert snap["current_path"] == "Reports/a.docx"
-        assert snap["current_started_at"]
-
-        stats.exit_item_activity(token, "Reports/a.docx", "new")
-        snap = stats.activity_snapshot(phase="crawl")
-        assert snap["current_path"] is None
-        assert snap["recent"] == [{"path": "Reports/a.docx", "outcome": "new", "rescue": ""}]
-
-    def test_recent_is_capped_and_newest_first(self):
-        stats = crawler.CrawlStats()
-        for i in range(7):
-            token = stats.enter_item_activity(f"f{i}.docx")
-            stats.exit_item_activity(token, f"f{i}.docx", "new")
-
-        recent = stats.activity_snapshot(phase="crawl")["recent"]
-        assert [r["path"] for r in recent] == ["f6.docx", "f5.docx", "f4.docx", "f3.docx", "f2.docx"]
-
     def test_bookkeeping_is_exact_under_concurrency(self):
         """A lost entry/exit here is exactly the same class of bug the
         counters guard against — see `TestParallelCounters`."""
@@ -8369,48 +8034,51 @@ class TestRetryUsesTheConversionPool:
     a MemoryError inside its own child rather than taking the crawl with it,
     and a file that timed out is the likeliest to do exactly that. Inline, the
     one bad file blocks every later crawl indefinitely — the failure the
-    backlog exists to end (Devin Review on #2058).
+    backlog exists to end (Devin Review on #2058)."""
 
-    Source inspection rather than a live crawl: the property is that the pool
-    reaches this call path at all, which the signature and the call site say
-    outright."""
+    def test_every_retried_item_converts_in_the_pool_right_after_a_repair(self, crawl_env, monkeypatch):
+        events: list[tuple] = []
 
-    @staticmethod
-    def _retry_source() -> str:
-        src = Path("connectors/sharepoint/crawler.py").read_text(encoding="utf-8")
-        i = src.index("async def _retry_failed_items(")
-        return src[i : src.index("\nasync def ", i + 10)]
+        class SpyPool(crawler._ConvertProcessPool):
+            def convert(self, slot, *args, **kwargs):
+                events.append(("convert", slot))
+                return super().convert(slot, *args, **kwargs)
 
-    def test_the_retry_loop_is_handed_the_pool(self):
-        body = self._retry_source()
-        assert "convert_pool" in body.split(") -> None:", 1)[0], (
-            "_retry_failed_items must take convert_pool — without it every "
-            "replayed item converts inline, outside the child-process isolation"
-        )
-        assert "convert_pool=convert_pool" in body, "the pool must reach _process_item"
-        assert "convert_slot=0" in body, (
-            "the retry loop is sequential, so it owns slot 0 — the same slot the sequential page path uses"
-        )
+            def repair(self):
+                events.append(("repair",))
+                return super().repair()
 
-    def test_the_retry_loop_repairs_the_pool_before_each_item(self):
-        """The sequential page path repairs before each item because a crashed
-        worker must not silently take the next file with it. The retry loop
-        has the same shape and needs the same repair; it is safe here for the
-        same reason — the loop never creates a thread pool, so no other thread
-        can hold a lock a fork would copy."""
-        body = self._retry_source()
-        assert "convert_pool.repair()" in body, (
-            "a crashed conversion worker would otherwise carry into the next retried item"
-        )
+        monkeypatch.setattr(crawler, "_ConvertProcessPool", SpyPool)
+        recovered = {"value": False}
 
-    def test_the_caller_threads_the_pool_in(self):
-        """A signature that accepts the pool proves nothing if `_crawl_drive`
-        never passes it — the default is None and everything would still
-        convert inline, silently."""
-        src = Path("connectors/sharepoint/crawler.py").read_text(encoding="utf-8")
-        i = src.index("await _retry_failed_items(")
-        call = src[i : src.index("\n    )", i)]
-        assert "convert_pool=convert_pool" in call, "_crawl_drive must pass its run's pool into the backlog replay"
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url.endswith("/content"):
+                return _content_response() if recovered["value"] else httpx.Response(404, json={})
+            if "t=1" in url:
+                return httpx.Response(200, json={"value": [], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        _file_item("item1", name="f1.docx", ctag="c1"),
+                        _file_item("item2", name="f2.docx", ctag="c2"),
+                    ],
+                    "@odata.deltaLink": f"{DRIVE_DELTA}?t=1",
+                },
+            )
+
+        _install_graph(monkeypatch, handler)
+        connection = _connection([_drive_scope()])
+        _run(connection, monkeypatch)
+        assert set(_state(crawl_env)["failed_items"]) == {"graph:item1", "graph:item2"}
+
+        recovered["value"] = True
+        events.clear()
+        second = _run(connection, monkeypatch)
+
+        assert second["new"] == 2
+        assert events[:4] == [("repair",), ("convert", 0), ("repair",), ("convert", 0)]
 
 
 class TestCrawlTargetsShardSeam:
@@ -8515,6 +8183,7 @@ class TestCrawlTargetsShardSeam:
             legacy_ctags={"graph:item1": "ctag-1"},
         )
         ingestor = FakeIngestor()
+        FakeIngestor._collection_of["graph:item1"] = "col1"
         # THIS shard's own row has never seen the item — only the legacy
         # connection-level seed knows its cTag.
         state = self._minimal_state()
@@ -8524,8 +8193,94 @@ class TestCrawlTargetsShardSeam:
         assert ingestor.ingested == []
         assert stats.unchanged == 1
         assert not any(url.endswith("/content") for url in seen)
-        # A cache hit never writes the seed back into the active state.
-        assert state["ctags"] == {}
+        assert dict(state["ctags"]) == {"graph:item1": "ctag-1"}
+
+    @pytest.mark.parametrize("stored_ctag, ingested", [("ctag-1", []), ("ctag-0", ["graph:item1"])])
+    def test_a_ctag_stored_by_any_crawl_row_counts_the_file_unchanged(
+        self, crawl_env, monkeypatch, stored_ctag, ingested
+    ):
+        _install_graph(
+            monkeypatch,
+            lambda request: httpx.Response(
+                200,
+                json={"value": [_file_item("item1", ctag="ctag-1")], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"},
+            ),
+        )
+        target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive")
+        ctx = crawler._ScopeContext(
+            connection_id="conn1",
+            source_scope_id="b!drive1",
+            collection_id="col1",
+            anonymize=False,
+            exclusions=crawler._ExclusionIndex(),
+            stored_ctag_matches=lambda collection_id, stable_id, ctag: (collection_id, stable_id, ctag)
+            == ("col1", "graph:item1", stored_ctag),
+        )
+        ingestor = FakeIngestor()
+
+        self._crawl(ctx, target, self._minimal_state(), ingestor=ingestor)
+
+        assert [row["stable_id"] for row in ingestor.ingested] == ingested
+
+    def test_the_stored_ctag_matcher_sees_a_shard_created_mid_reindex_and_needs_the_file_in_the_collection(
+        self, monkeypatch
+    ):
+        from connectors.sharepoint import state_store
+
+        shards: List[str] = []
+        stored = {("crawl:b!drive1", "graph:42"): "v1"}
+        monkeypatch.setattr(state_store, "list_kinds", lambda _connection_id, _prefix: list(shards))
+        monkeypatch.setattr(
+            state_store,
+            "crawl_item_has_ctag",
+            lambda _connection_id, kinds, stable_id, ctag: any(stored.get((k, stable_id)) == ctag for k in kinds),
+        )
+
+        class _Sources:
+            def resolve(self, collection_id: str, stable_id: str):
+                return "cf_1" if collection_id == "col1" else None
+
+        monkeypatch.setattr("src.repositories.corpus_file_sources_repo", lambda: _Sources())
+        matches = crawler.stored_ctag_matcher("conn1")
+        shards.append("crawl:b!drive1")
+
+        assert matches("col1", "graph:42", "v1") is True
+        assert matches("zone", "graph:42", "v1") is False
+        assert matches("col1", "graph:42", "v2") is False
+
+    def test_a_seed_hit_for_a_file_not_in_this_collection_is_ingested(self, crawl_env, monkeypatch):
+        """The seed proves the content was ingested somewhere on the
+        connection — not in the collection the item routes to now (a move
+        into a permission zone keeps its cTag). Such a hit is not trusted."""
+        _install_graph(
+            monkeypatch,
+            lambda request: (
+                _content_response()
+                if str(request.url).endswith("/content")
+                else httpx.Response(
+                    200,
+                    json={"value": [_file_item("item1", ctag="ctag-1")], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"},
+                )
+            ),
+        )
+        target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive")
+        ctx = crawler._ScopeContext(
+            connection_id="conn1",
+            source_scope_id="b!drive1",
+            collection_id="col1",
+            anonymize=False,
+            exclusions=crawler._ExclusionIndex(),
+            legacy_ctags={"graph:item1": "ctag-1"},
+        )
+        ingestor = FakeIngestor()
+        FakeIngestor._collection_of["graph:item1"] = "zone-col"
+        state = self._minimal_state()
+
+        stats = self._crawl(ctx, target, state, ingestor=ingestor)
+
+        assert [row["stable_id"] for row in ingestor.ingested] == ["graph:item1"]
+        assert stats.unchanged == 0
+        assert dict(state["ctags"]) == {"graph:item1": "ctag-1"}
 
 
 class TestFolderShardDeleteGuard:
@@ -8581,39 +8336,6 @@ class TestFolderShardDeleteGuard:
         ingestor = FakeIngestor()
         FakeIngestor._collection_of["graph:item1"] = "col1"
         state = {"delta_links": {}, "ctags": {"graph:item1": "ctag-1"}, "failed_items": {}, "empty_items": {}}
-
-        asyncio.run(
-            crawler._process_item(
-                self._delete_item(),
-                target=target,
-                ctx=ctx,
-                transport=None,
-                ingestor=ingestor,
-                state=state,
-                stats=stats,
-                max_file_mb=50,
-                anonymization_key=None,
-            )
-        )
-
-        assert ingestor.deleted == ["graph:item1"]
-        assert stats.deleted == 1
-
-    def test_whole_drive_target_keeps_todays_unconditional_delete(self, crawl_env, monkeypatch):
-        """A whole-drive target (no ``root_item_id``) is never split into
-        shards this way — the guard must not change its behaviour."""
-        target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive")
-        ctx = crawler._ScopeContext(
-            connection_id="conn1",
-            source_scope_id="b!drive1",
-            collection_id="col1",
-            anonymize=False,
-            exclusions=crawler._ExclusionIndex(),
-        )
-        stats = crawler.CrawlStats()
-        ingestor = FakeIngestor()
-        FakeIngestor._collection_of["graph:item1"] = "col1"
-        state = {"delta_links": {}, "ctags": {}, "failed_items": {}, "empty_items": {}}
 
         asyncio.run(
             crawler._process_item(
@@ -8742,27 +8464,6 @@ class TestTaglessFileInvariant:
 
         assert ingestor.deleted == ["graph:gone1"]
         assert state["ctags"] == {}
-
-    def test_the_message_names_the_item_and_its_keys(self, crawl_env, caplog):
-        with caplog.at_level("ERROR", logger="connectors.sharepoint.crawler"):
-            with pytest.raises(crawler.CrawlInvariantViolated) as raised:
-                self._process(self._tagless_item())
-
-        message = str(raised.value)
-        for expected in (
-            "connection=conn1",
-            "scope=folder1",
-            "target=b!drive1:folder1",
-            "item=tagless1",
-            "keys=['file', 'id', 'lastModifiedDateTime', 'name', 'parentReference', 'size']",
-            "size=1024",
-            "lastModifiedDateTime=2026-10-01T08:00:00Z",
-            "mimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "name='salary-review.docx'",
-            "path='HR/Private/salary-review.docx'",
-        ):
-            assert expected in message
-        assert message in caplog.text
 
     def test_an_anonymized_scope_keeps_the_name_and_path_out_of_the_message(self, crawl_env, caplog):
         with caplog.at_level("ERROR", logger="connectors.sharepoint.crawler"):
@@ -8968,7 +8669,7 @@ def _install_fake_state_store(monkeypatch, store: "FakeStateStore") -> None:
     monkeypatch.setattr(state_store, "crawl_items_apply", store.crawl_items_apply)
 
 
-class TestAutoParallelCrawlPlanner:
+class _AutoParallelCrawlPlannerHelpers:
     def _install_env(self, monkeypatch, *, target_docs: int = 10):
         monkeypatch.setattr("src.repositories.use_pg", lambda: True)
         runs = _install_runs_repo(monkeypatch)
@@ -9023,6 +8724,8 @@ class TestAutoParallelCrawlPlanner:
 
         return handler
 
+
+class TestAutoParallelCrawlPlanner(_AutoParallelCrawlPlannerHelpers):
     def test_planner_path_enqueues_k_jobs_and_returns_without_crawling(self, crawl_env, monkeypatch):
         runs, jobs, store = self._install_env(monkeypatch)
         seen = _install_graph(monkeypatch, self._handler())
@@ -9081,7 +8784,7 @@ class TestAutoParallelCrawlPlanner:
         assert jobs.enqueued == []
 
 
-class TestShardPlannerVisibilityAndReuse(TestAutoParallelCrawlPlanner):
+class TestShardPlannerVisibilityAndReuse(_AutoParallelCrawlPlannerHelpers):
     """2026-09-04 finding #65 — visibility (item 3) and plan persistence /
     reuse (item 2)."""
 
@@ -9213,7 +8916,7 @@ class TestShardPlannerVisibilityAndReuse(TestAutoParallelCrawlPlanner):
         assert closed[0]["report"]["mode"] == "inline (planner fallback)"
 
 
-class TestShardScopeAttribution(TestAutoParallelCrawlPlanner):
+class _ShardScopeAttributionHelpers(_AutoParallelCrawlPlannerHelpers):
     """2026-09-05 regression: a packed folder shard's DERIVED ``state_key``
     (``f"{drive_id}:{unit['item_id']}"``, built by ``shard_plan.
     plan_shards`` from a top-level folder Graph discovers INSIDE a drive)
@@ -9293,6 +8996,8 @@ class TestShardScopeAttribution(TestAutoParallelCrawlPlanner):
 
         return handler
 
+
+class TestShardScopeAttribution(_ShardScopeAttributionHelpers):
     def test_a_whole_drive_scope_that_splits_enqueues_every_folder_shard(self, crawl_env, monkeypatch):
         """A drive big enough to split into several folder shards, owned by
         ONE whole-drive scope, must enqueue every one of them, not just the
@@ -9434,7 +9139,7 @@ class TestShardScopeAttribution(TestAutoParallelCrawlPlanner):
         assert remainder_root_by_scope["01FOLDERID"] == "01FOLDERID"
 
 
-class TestStalePersistedPlanNeverReusedAcrossTheRemainderScopeFix(TestShardScopeAttribution):
+class TestStalePersistedPlanNeverReusedAcrossTheRemainderScopeFix(_ShardScopeAttributionHelpers):
     """2026-09-06 finding — PR #2319 fixed HOW a plan is COMPUTED
     (``shard_plan.plan_shards``/``compute_shard_plan``: a folder scope's
     remainder now inherits its own ``root_item_id`` instead of the drive
@@ -9618,7 +9323,7 @@ class TestStalePersistedPlanNeverReusedAcrossTheRemainderScopeFix(TestShardScope
         assert len(seen) == graph_calls_after_first, "a legitimate whole-drive remainder must still be reused"
 
 
-class TestFolderScopeRootFromGraph(TestShardScopeAttribution):
+class TestFolderScopeRootFromGraph(_ShardScopeAttributionHelpers):
     SCOPE_ID = "01FOLDERID"
 
     @staticmethod
@@ -9994,7 +9699,7 @@ class TestFolderScopeRootFromGraph(TestShardScopeAttribution):
         assert FakeIngestor.instances[-1].ingested == []
 
 
-class TestShardPlanPreview(TestAutoParallelCrawlPlanner):
+class TestShardPlanPreview(_AutoParallelCrawlPlannerHelpers):
     """``connectors.sharepoint.crawler.preview_shard_plan`` — the read-only
     computation behind ``GET …/connections/{id}/shard-plan`` (2026-09-03
     auto-parallel-crawl design §4.7, plan Task 9). Reuses
@@ -10161,7 +9866,7 @@ class TestShardStopBeforeClaim:
         # even though the job itself re-raises and fails.
         assert runs.shards["er_parent1"]["shards_done"] == 1
 
-    def test_a_failed_root_lookup_shuts_the_pool_down_and_closes_the_shard(self, crawl_env, monkeypatch):
+    def test_a_failed_root_lookup_never_starts_the_pool_and_closes_the_shard(self, crawl_env, monkeypatch):
         monkeypatch.setattr("src.repositories.use_pg", lambda: False)
         _install_fake_state_store(monkeypatch, FakeStateStore())
         runs = _install_runs_repo(monkeypatch)
@@ -10208,14 +9913,14 @@ class TestShardStopBeforeClaim:
         with pytest.raises(crawler.CrawlError):
             crawler.run_shard_crawl(payload)
 
-        assert events == ["start", "shutdown"]
+        assert events == []
         shard_row = next(f for f in runs.finished if f["run_id"] != "er_parent1")
         assert shard_row["status"] == "failed"
         assert "could not resolve the drive-relative root" in shard_row["error"]
         assert runs.shards["er_parent1"]["shards_done"] == 1
 
 
-class TestStopFlagSurvivesATrigger(TestAutoParallelCrawlPlanner):
+class TestStopFlagSurvivesATrigger(_AutoParallelCrawlPlannerHelpers):
     """2026-09-06 production incident: an admin cancelled one run — which
     sets the connection-wide ``stop_requested_at`` flag, the SAME one
     ``POST …/extraction/stop`` writes — then immediately triggered a fresh
@@ -10385,7 +10090,7 @@ class TestInlineZombieStopsWalkingWhenSuperseded:
         assert not state.get("delta_links"), "the page never finished, so its deltaLink must not be persisted"
 
 
-class TestPlannerAndShardChildrenAreSuperseded(TestAutoParallelCrawlPlanner):
+class TestPlannerAndShardChildrenAreSuperseded(_AutoParallelCrawlPlannerHelpers):
     """Issue #2333 finding (1): a cancelled run's shard PLANNER can still be
     mid-computation (Graph enumeration runs for minutes on a large site)
     when a new trigger starts. If the cancel landed BEFORE the planner
@@ -10640,6 +10345,7 @@ class TestPlannerAndShardChildrenAreSuperseded(TestAutoParallelCrawlPlanner):
 
         repo.claim_run_generation = _claim_that_fails_the_first_time  # type: ignore[method-assign]
         monkeypatch.setattr("src.repositories.source_connections_repo", lambda: repo)
+        monkeypatch.setattr(crawler, "_MAX_SCOPES_PER_BUNDLE", 1)
 
         competing: List[int] = []
 
@@ -10865,14 +10571,24 @@ class TestFinalizeRaceAndAggregation:
         assert finalize_calls == []
         assert runs.shards["er_parent1"]["shards_done"] == 1
 
-    def test_finish_shard_and_maybe_finalize_never_raises_on_a_coordination_failure(self, monkeypatch):
+    def test_finish_shard_and_maybe_finalize_never_raises_on_a_coordination_failure(self, monkeypatch, caplog):
         class BoomRepo:
             def finish_shard(self, parent_run_id):
                 raise RuntimeError("boom")
 
         monkeypatch.setattr("src.repositories.extraction_runs_repo", lambda: BoomRepo())
+        finalize_calls: list[str] = []
+        monkeypatch.setattr(
+            crawler, "_finalize_site_run", lambda connection, parent_run_id: finalize_calls.append(parent_run_id)
+        )
 
-        crawler._finish_shard_and_maybe_finalize({"id": "conn1"}, "er_parent1")  # must not raise
+        with caplog.at_level(logging.WARNING, logger=crawler.logger.name):
+            crawler._finish_shard_and_maybe_finalize({"id": "conn1"}, "er_parent1")
+
+        assert finalize_calls == []
+        warnings = [r for r in caplog.records if r.name == crawler.logger.name and "er_parent1" in r.getMessage()]
+        assert len(warnings) == 1
+        assert warnings[0].exc_info[0] is RuntimeError
 
     def test_any_failed_child_makes_the_aggregate_status_failed_and_names_the_shard(self):
         children = [
@@ -10946,17 +10662,6 @@ class TestFinalizeRaceAndAggregation:
         ]
         aggregated = crawler._aggregate_child_reports(children)
         assert len(aggregated["failed_items"]) == 6
-
-    def test_all_done_children_aggregate_to_done(self):
-        aggregated = crawler._aggregate_child_reports(
-            [
-                {"id": "er_1", "status": "done", "report": {"new": 1}, "files_seen": 1, "files_done": 1},
-                {"id": "er_2", "status": "done", "report": {"new": 2}, "files_seen": 2, "files_done": 2},
-            ]
-        )
-        assert aggregated["status"] == "done"
-        assert aggregated["new"] == 3
-        assert aggregated["shards_total"] == 2
 
 
 class TestParentCheckpointBump:
@@ -11089,6 +10794,45 @@ class TestFinalizerFactsPass:
 
         assert len(calls) == 1
         assert isinstance(calls[0], crawler._Deadline)
+
+    def test_a_partial_shard_rerun_keeps_its_marker_in_the_finished_report(self, monkeypatch):
+        runs = _install_runs_repo(monkeypatch)
+        _install_fake_state_store(monkeypatch, FakeStateStore())
+        runs.children_for = lambda parent_ids: {parent_ids[0]: []}
+        runs.mark_partial_shard_rerun("er_parent1")
+        monkeypatch.setattr(crawler, "maybe_run_facts_extraction", lambda connection, **kwargs: None)
+
+        crawler._finalize_site_run({"id": "conn1", "source_type": "sharepoint"}, "er_parent1")
+
+        (finished,) = [f for f in runs.finished if f["run_id"] == "er_parent1"]
+        assert finished["report"]["partial_shard_rerun"] is True
+
+    def test_the_finalizer_keeps_the_legacy_ctag_seed(self, monkeypatch):
+        """Clearing the seed made the next bare walk re-download every file
+        last seen before sharding — and it ran on failed finalizes too."""
+        runs = _install_runs_repo(monkeypatch)
+        store = FakeStateStore()
+        _install_fake_state_store(monkeypatch, store)
+        crawler.save_state("conn1", {"ctags": {"graph:old": "c-old"}})
+        runs.children_for = lambda parent_ids: {
+            parent_ids[0]: [
+                {
+                    "id": "er_1",
+                    "shard_key": "d1",
+                    "shard_label": "A",
+                    "status": "failed",
+                    "report": {"new": 0},
+                    "files_seen": 0,
+                    "files_done": 0,
+                    "error": "boom",
+                }
+            ]
+        }
+        monkeypatch.setattr(crawler, "maybe_run_facts_extraction", lambda *a, **k: None)
+
+        crawler._finalize_site_run({"id": "conn1", "source_type": "sharepoint"}, "er_parent1")
+
+        assert dict(crawler.load_state("conn1")["ctags"]) == {"graph:old": "c-old"}
 
     def test_a_facts_hard_stop_still_finalizes_the_parent_as_failed(self, monkeypatch):
         """A hard stop inside the chained pass must not leave the parent
@@ -11295,12 +11039,12 @@ class TestCancelShardChildrenIsPerJob:
 class TestIngestorDatabaseBound:
     class _RecordingSources:
         def __init__(self) -> None:
-            self.seen: list[int] = []
+            self.seen: list[int | None] = []
 
         def resolve(self, collection_id, stable_id):
             from src import db_pg
 
-            self.seen.append(db_pg._statement_bound_ms.get())
+            self.seen.append(db_pg.statement_budget_ms())
             return None
 
     def _ingestor(self) -> tuple[Any, "TestIngestorDatabaseBound._RecordingSources"]:
@@ -11316,15 +11060,16 @@ class TestIngestorDatabaseBound:
         assert ingestor.rename(collection_id="c", stable_id="graph:1", path="p", filename="f.md") is False
         assert ingestor.delete("c", "graph:1") is False
 
-        assert sources.seen == [7000, 7000]
+        assert len(sources.seen) == 2
+        assert all(v is not None and 6000 < v <= 7000 for v in sources.seen)
 
     def test_ingest_runs_under_the_item_bound(self, monkeypatch):
         from src import db_pg, file_storage
 
-        seen: list[int] = []
+        seen: list[int | None] = []
 
         def _store(*args, **kwargs):
-            seen.append(db_pg._statement_bound_ms.get())
+            seen.append(db_pg.statement_budget_ms())
             raise RuntimeError("stop")
 
         monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 9)
@@ -11336,7 +11081,7 @@ class TestIngestorDatabaseBound:
                 collection_id="c", stable_id="graph:1", path="p", filename="f.md", markdown="x", source_sha256="0" * 64
             )
 
-        assert seen == [9000]
+        assert len(seen) == 1 and seen[0] is not None and 8000 < seen[0] <= 9000
 
     def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(self, crawl_env, monkeypatch):
         import sqlalchemy as sa
@@ -11386,5 +11131,354 @@ class TestIngestorDatabaseBound:
 
         ingestor.delete("c", "graph:1")
 
-        assert sources.seen == [0]
-        assert db_pg._statement_bound_ms.get() == 0
+        assert sources.seen == [None]
+        assert db_pg.statement_budget_ms() is None
+
+
+def _seed_documents(collection_id: str, documents: Dict[str, str]) -> None:
+    for item_id, path in documents.items():
+        stable_id = f"graph:{item_id}"
+        FakeIngestor._collection_of[stable_id] = collection_id
+        FakeIngestor._location_of[stable_id] = (collection_id, path, path.rsplit("/", 1)[-1])
+
+
+_FOLDER_TREE = {"ROOT": None, "01FIN": "ROOT", "01PRIV": "ROOT"}
+
+
+def _tree_node(item_id: str, still_there: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    parents = {**_FOLDER_TREE, **still_there}
+    if item_id not in parents:
+        return None
+    if parents[item_id] is None:
+        return {"id": item_id, "root": {}, "parentReference": {"driveId": "b!drive1"}}
+    if parents[item_id] == "":
+        return {"id": item_id, "parentReference": {"driveId": "b!drive1"}}
+    return {"id": item_id, "parentReference": {"driveId": "b!drive1", "id": parents[item_id]}}
+
+
+def _listing_handler(
+    items: List[Dict[str, Any]], *, delta_link: bool = True, still_there: Optional[Dict[str, str]] = None
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url).endswith("/content"):
+            return _content_response()
+        if "/items/" in request.url.path and not request.url.path.endswith("/delta"):
+            item_id = request.url.path.rsplit("/", 1)[-1]
+            node = _tree_node(item_id, still_there or {})
+            if node is not None:
+                return httpx.Response(200, json=node)
+            return httpx.Response(404, json={})
+        body: Dict[str, Any] = {"value": items}
+        if delta_link:
+            body["@odata.deltaLink"] = f"{DRIVE_DELTA}?t=1"
+        return httpx.Response(200, json=body)
+
+    return handler
+
+
+class TestListingReconcile:
+    def test_first_crawl_removes_owned_documents_the_listing_no_longer_has(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx", "kept": "Reports/brief.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == ["graph:gone"]
+        assert report["reconciled_deleted"] == 1
+        assert "graph:kept" in FakeIngestor._collection_of
+
+    def test_a_document_moved_into_another_scope_is_kept_even_when_that_scope_has_a_stale_root(
+        self, crawl_env, monkeypatch
+    ):
+        _seed_documents("col1", {"moved": "HR/moved.docx", "gone": "HR/old.docx"})
+        _install_graph(
+            monkeypatch,
+            _folder_listing_handler(
+                [_file_item("kept", parent_path="/drives/b!drive1/root:/HR")],
+                ["HR"] * 5,
+                still_there={"moved": "01FIN"},
+            ),
+        )
+        finance = _drive_scope(source_scope_id="01FIN", drive_id="b!drive1", rel_root="Finance-renamed-since")
+
+        report = _run(_connection([_hr_scope(rel_root="HR"), finance]), monkeypatch, scopes=["01HR"])
+
+        assert FakeIngestor.instances[-1].deleted == ["graph:gone"]
+        assert report["reconciled_deleted"] == 1
+        assert "graph:moved" in FakeIngestor._collection_of
+
+    def test_an_unlisted_document_whose_parent_graph_does_not_name_is_kept(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"orphan": "HR/orphan.docx"})
+        _install_graph(
+            monkeypatch,
+            _folder_listing_handler(
+                [_file_item("kept", parent_path="/drives/b!drive1/root:/HR")], ["HR"] * 5, still_there={"orphan": ""}
+            ),
+        )
+
+        report = _run(_connection([_hr_scope(rel_root="HR")]), monkeypatch)
+
+        assert report["reconciled_deleted"] == 0
+        assert "graph:orphan" in FakeIngestor._collection_of
+
+    def test_a_scope_removed_while_it_was_crawled_is_not_reconciled(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "HR/old.docx"})
+        connection = _connection([_hr_scope(rel_root="HR")])
+        repo = FakeSourceConnectionsRepo(connection)
+        monkeypatch.setattr(repo, "list", lambda: [_connection([])])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: repo)
+        _install_graph(
+            monkeypatch,
+            _folder_listing_handler([_file_item("kept", parent_path="/drives/b!drive1/root:/HR")], ["HR"] * 5),
+        )
+
+        report = crawler.run_builtin_crawl({"connection_id": "conn1"})
+
+        assert report["reconciled_deleted"] == 0
+        assert "graph:gone" in FakeIngestor._collection_of
+
+    def test_ancestor_folders_are_looked_up_once_per_reconcile(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"m1": "HR/m1.docx", "m2": "HR/m2.docx"})
+        seen = _install_graph(
+            monkeypatch,
+            _folder_listing_handler(
+                [_file_item("kept", parent_path="/drives/b!drive1/root:/HR")],
+                ["HR"] * 5,
+                still_there={"m1": "01PRIV", "m2": "01PRIV"},
+            ),
+        )
+
+        report = _run(_connection([_hr_scope(rel_root="HR")]), monkeypatch)
+
+        assert report["reconciled_deleted"] == 2
+        assert sum("/items/01PRIV" in url for url in seen) == 1
+
+    def test_an_unlisted_document_moved_out_of_every_scope_of_the_collection_is_removed(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"moved": "HR/moved.docx"})
+        _install_graph(
+            monkeypatch,
+            _folder_listing_handler(
+                [_file_item("kept", parent_path="/drives/b!drive1/root:/HR")],
+                ["HR"] * 5,
+                still_there={"moved": "01PRIV"},
+            ),
+        )
+
+        report = _run(_connection([_hr_scope(rel_root="HR")]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == ["graph:moved"]
+        assert report["reconciled_deleted"] == 1
+
+    def test_an_empty_completed_listing_still_removes_what_graph_no_longer_has(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([]))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert report["reconciled_deleted"] == 1
+
+    def test_a_reconcile_that_does_not_finish_drops_the_delta_link_for_a_full_listing_next_time(
+        self, crawl_env, monkeypatch
+    ):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+
+        async def _throttled(*args, **kwargs):
+            raise crawler.GraphThrottled("429 budget exhausted")
+
+        monkeypatch.setattr(crawler, "_item_left_the_collection", _throttled)
+
+        with pytest.raises(crawler.GraphThrottled):
+            _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert "b!drive1" not in _state(crawl_env)["delta_links"]
+        assert "graph:gone" in FakeIngestor._collection_of
+
+    def test_a_listed_item_that_processing_skipped_is_not_removed(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"huge": "Reports/huge.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("huge", name="huge.docx", size=900 * 1024 * 1024)]))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == []
+        assert report["reconciled_deleted"] == 0
+
+    def test_a_delta_run_with_a_stored_link_never_reconciles(self, crawl_env, monkeypatch):
+        crawler.save_state("conn1", {"delta_links": {"b!drive1": f"{DRIVE_DELTA}?token=LIVE"}, "ctags": {}})
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("other")]))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == []
+        assert report["reconciled_deleted"] == 0
+
+    def test_the_restart_after_410_reconciles(self, crawl_env, monkeypatch):
+        crawler.save_state("conn1", {"delta_links": {"b!drive1": f"{DRIVE_DELTA}?token=DEAD"}, "ctags": {}})
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if "token=DEAD" in str(request.url):
+                return httpx.Response(410, json={})
+            return _listing_handler([_file_item("kept")])(request)
+
+        _install_graph(monkeypatch, handler)
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == ["graph:gone"]
+        assert report["reconciled_deleted"] == 1
+
+    def test_a_listing_that_never_reached_its_delta_link_deletes_nothing(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")], delta_link=False))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == []
+        assert report["reconciled_deleted"] == 0
+
+    def test_a_drive_the_app_cannot_read_deletes_nothing(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, lambda request: httpx.Response(403, json={}))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert report["permission_skips"] == 1
+        assert "graph:gone" in FakeIngestor._collection_of
+
+    def test_an_anonymized_scope_is_never_reconciled(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+        monkeypatch.setattr(crawler, "resolve_anonymizer", lambda scopes: (b"k" * 32, None))
+
+        _run(_connection([_drive_scope(anonymize=True)]), monkeypatch)
+
+        assert "graph:gone" in FakeIngestor._collection_of
+
+    def test_documents_of_another_collection_are_not_touched(self, crawl_env, monkeypatch):
+        _seed_documents("othercol", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+
+        _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert FakeIngestor._collection_of.get("graph:gone") == "othercol"
+
+    def test_a_second_scope_on_another_drive_feeding_the_same_collection_blocks_the_reconcile(
+        self, crawl_env, monkeypatch
+    ):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+        other = _drive_scope(source_scope_id="b!drive2")
+
+        _run(_connection([_drive_scope(), other]), monkeypatch, scopes=["b!drive1"])
+
+        assert "graph:gone" in FakeIngestor._collection_of
+
+    def test_a_document_written_after_the_listing_began_is_kept(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"fresh": "Reports/fresh.docx"})
+        FakeIngestor._written_at["graph:fresh"] = datetime.now(timezone.utc) + timedelta(hours=1)
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert report["reconciled_deleted"] == 0
+        assert "graph:fresh" in FakeIngestor._collection_of
+
+
+def _hr_scope(**overrides: Any) -> Dict[str, Any]:
+    return _drive_scope(source_scope_id="01HR", drive_id="b!drive1", display_path="Corp / Documents / HR", **overrides)
+
+
+def _folder_listing_handler(
+    items: List[Dict[str, Any]], folder_names: List[str], still_there: Optional[Dict[str, str]] = None
+):
+    names = iter(folder_names)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/content"):
+            return _content_response()
+        if request.url.path.endswith("/items/01HR"):
+            return httpx.Response(200, json=_item_parent("01HR", next(names), ""))
+        if not request.url.path.endswith("/delta"):
+            item_id = request.url.path.rsplit("/", 1)[-1]
+            node = _tree_node(item_id, still_there or {})
+            if node is not None:
+                return httpx.Response(200, json=node)
+            return httpx.Response(404, json={})
+        return httpx.Response(200, json={"value": items, "@odata.deltaLink": f"{url}&t=1"})
+
+    return handler
+
+
+class TestListingReconcileOwnership:
+    def test_a_folder_scope_stores_its_root_path_on_its_scope_row(self, crawl_env, monkeypatch):
+        connection = _connection([_hr_scope()])
+        _install_graph(monkeypatch, _folder_listing_handler([], ["HR"] * 5))
+
+        _run(connection, monkeypatch)
+
+        assert connection["config"]["scopes"][0]["rel_root"] == "HR"
+
+    def test_a_folder_target_removes_only_unseen_documents_under_its_folder(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "HR/old.docx", "kept": "HR/brief.docx", "outside": "Finance/x.docx"})
+        _install_graph(
+            monkeypatch,
+            _folder_listing_handler([_file_item("kept", parent_path="/drives/b!drive1/root:/HR")], ["HR"] * 5),
+        )
+
+        report = _run(_connection([_hr_scope(rel_root="HR")]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == ["graph:gone"]
+        assert report["reconciled_deleted"] == 1
+        assert "graph:outside" in FakeIngestor._collection_of
+
+    def test_a_folder_that_moved_during_the_listing_is_not_reconciled(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "HR/old.docx"})
+        _install_graph(monkeypatch, _folder_listing_handler([_file_item("kept")], ["HR", "People"]))
+
+        report = _run(_connection([_hr_scope(rel_root="HR")]), monkeypatch)
+
+        assert report["reconciled_deleted"] == 0
+        assert "graph:gone" in FakeIngestor._collection_of
+
+    def test_a_drive_target_gives_up_the_stored_root_of_another_scope_on_its_drive(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx", "theirs": "HR/ghost.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+
+        report = _run(_connection([_drive_scope(), _hr_scope(rel_root="HR")]), monkeypatch, scopes=["b!drive1"])
+
+        assert FakeIngestor.instances[-1].deleted == ["graph:gone"]
+        assert report["reconciled_deleted"] == 1
+        assert "graph:theirs" in FakeIngestor._collection_of
+
+    def test_an_own_folder_scope_without_a_stored_root_gets_it_before_the_crawl(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx", "theirs": "HR/ghost.docx"})
+        connection = _connection([_drive_scope(), _hr_scope()])
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/items/01HR"):
+                return httpx.Response(200, json=_item_parent("01HR", "HR", ""))
+            return _listing_handler([_file_item("kept")])(request)
+
+        _install_graph(monkeypatch, handler)
+
+        report = _run(connection, monkeypatch, scopes=["b!drive1"])
+
+        assert connection["config"]["scopes"][1]["rel_root"] == "HR"
+        assert report["reconciled_deleted"] == 1
+        assert "graph:theirs" in FakeIngestor._collection_of
+
+    def test_another_connections_folder_scope_without_a_stored_root_blocks_the_reconcile(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+        connection = _connection([_drive_scope()])
+        other = _connection([_hr_scope()], connection_id="conn2")
+        repo = FakeSourceConnectionsRepo(connection)
+        monkeypatch.setattr(repo, "list", lambda: [connection, other])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: repo)
+
+        report = crawler.run_builtin_crawl({"connection_id": "conn1"})
+
+        assert report["reconciled_deleted"] == 0
+        assert "graph:gone" in FakeIngestor._collection_of

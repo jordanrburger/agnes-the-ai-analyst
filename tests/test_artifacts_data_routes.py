@@ -14,7 +14,8 @@ anonymous or guest reader never gets one" each get their own test.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+import json
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -57,6 +58,8 @@ class FakeLive:
         self.enqueued: list[tuple[str, str | None]] = []
         self.viewer_runs: list[dict] = []
         self.shared_runs: list[str | None] = []
+        self.fetches: tuple = ()
+        self.cache = None
 
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         return {
@@ -78,10 +81,16 @@ class FakeLive:
     def next_allowed_at(self, artifact: dict, viewer: dict | None = None):
         return self.next_at
 
+    def verification_detail(self, artifact, name, user, result_id):
+        return None
+
     def manifest(self, artifact: dict):
         from types import SimpleNamespace
 
-        return SimpleNamespace(queries=[] if self.no_queries else ["revenue"])
+        return SimpleNamespace(queries=[] if self.no_queries else ["revenue"], fetches=self.fetches)
+
+    def require_person_session(self, artifact: dict, viewer, http_request) -> None:
+        return None
 
     def enqueue_refresh(self, artifact_id: str, actor_user_id: str | None) -> str:
         self.enqueued.append((artifact_id, actor_user_id))
@@ -386,7 +395,7 @@ def test_a_refresh_from_the_sandboxed_document_is_accepted(data_client, reader_s
     assert "origin" in response.headers["vary"].lower()
 
 
-@pytest.mark.parametrize("path", ["/data", "/data/revenue", "/data/refresh", "/data/jobs/job_1"])
+@pytest.mark.parametrize("path", ["/data", "/data/revenue", "/data/refresh", "/data/jobs/job_1", "/fetch-progress"])
 def test_the_data_preflight_from_a_sandboxed_document_is_answered(data_client, path):
     response = data_client.options(
         f"/p/{SHARE}{path}",
@@ -600,24 +609,6 @@ def test_an_account_with_no_artifact_audience_cannot_back_data(data_client, read
 # -- the helper tag on the document ---------------------------------------
 
 
-def test_the_document_carries_the_helper_and_a_token_for_a_signed_in_reader(
-    data_client, reader_state, monkeypatch, users
-):
-    """The token is minted per document response, from the reader's context —
-    never stored, never in a cookie."""
-    from app.artifacts import reader_auth
-    from src.artifacts.secrets import mint_viewer_cookie
-
-    monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": READER})
-    # The session the token is bound to (a token with nothing to bind to is
-    # never minted — tests/test_artifacts_credential_boundaries.py).
-    data_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie(READER, HOST), domain=HOST)
-    body = data_client.get(f"/p/{SHARE}").text
-    assert 'src="/_static/agnes-artifact.js"' in body
-    assert 'data-token="' in body
-    assert f'data-share="{SHARE}"' in body
-
-
 def test_an_anonymous_reader_gets_the_document_but_no_token(data_client, reader_state):
     body = data_client.get(f"/p/{SHARE}").text
     assert "agnes-artifact.js" not in body
@@ -635,6 +626,14 @@ def test_the_helper_is_served_from_the_static_allowlist(data_client):
     response = data_client.get("/_static/agnes-artifact.js")
     assert response.status_code == 200
     assert "Agnes.data" in response.text or "data:" in response.text
+
+
+def test_the_component_kit_is_served_with_the_static_headers(data_client):
+    response = data_client.get("/_static/agnes-components.js")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/javascript")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "no-cache"
 
 
 def test_context_documents_the_live_data_surface(data_client):
@@ -702,7 +701,7 @@ def test_an_anonymous_reader_of_a_published_snapshot_gets_a_tokenless_helper(dat
     _publish_snapshot(reader_state)
     body = data_client.get(f"/p/{SHARE}").text
     assert 'src="/_static/agnes-artifact.js"' in body
-    assert 'data-token=""' in body
+    assert 'data-token="' not in body
     assert 'data-public-snapshot="1"' in body
 
 
@@ -860,3 +859,86 @@ def test_a_view_as_data_token_carries_the_view_as_actor_to_the_read(data_client,
     own = _token(reader_state["artifact"])
     assert data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(own)).status_code == 200
     assert [is_view_as(v) for v in live.viewer_runs] == [True, False]
+
+
+_RUN_DAY = date(2026, 11, 12)
+
+
+def _fetching(reader_state, live, monkeypatch) -> dict:
+    from app.coordination.memory import MemoryCoordinationBackend
+    from src.artifacts import fetch_live
+
+    _viewer(reader_state, live)
+    live.fetches = ("issues",)
+    live.cache = MemoryCoordinationBackend()
+    gate: dict = {"failure": None}
+    monkeypatch.setattr(fetch_live, "gate_failure", lambda _manifest, _viewer, _artifact: gate["failure"])
+    monkeypatch.setattr(
+        fetch_live,
+        "plan",
+        lambda _live, _artifact, _manifest, viewer: fetch_live.FetchPlan(_RUN_DAY, "d", "b", f"key-{viewer['id']}"),
+    )
+    return gate
+
+
+def _running(live, user_id: str, *, owner: str = "run-a", recorded: str = "run-a") -> None:
+    from src.artifacts import fetch_live, fetch_progress
+
+    lease = fetch_live._lease_name(fetch_live.FetchPlan(_RUN_DAY, "d", "b", f"key-{user_id}"))
+    live.cache.lease_acquire(lease, owner, ttl_s=60)
+    payload = {
+        "run_id": recorded,
+        "fence": 1,
+        "started_at": "2026-11-12T10:00:00+00:00",
+        "phase": "fetching",
+        "fetches": [
+            {"name": "issues", "source": "Linear", "pages_received": 3, "pages_expected": None, "state": "running"}
+        ],
+    }
+    live.cache.kv_set(fetch_progress.progress_key(lease, recorded), json.dumps(payload), ttl_s=60)
+
+
+def test_fetch_progress_answers_the_callers_own_run_only(data_client, reader_state, live, monkeypatch):
+    _fetching(reader_state, live, monkeypatch)
+    _running(live, READER)
+
+    own = data_client.get(f"/p/{SHARE}/fetch-progress", headers=_auth(_token(reader_state["artifact"])))
+    assert own.status_code == 200, own.text
+    assert own.headers["cache-control"] == "private, no-store"
+    assert own.json() == {
+        "state": "running",
+        "phase": "fetching",
+        "started_at": "2026-11-12T10:00:00+00:00",
+        "fetches": [
+            {"name": "issues", "source": "Linear", "pages_received": 3, "pages_expected": None, "state": "running"}
+        ],
+    }
+    other_token = _token(reader_state["artifact"], user_id="svc")
+    other = data_client.get(f"/p/{SHARE}/fetch-progress", headers=_auth(other_token))
+    assert other.status_code == 200 and other.json() == {"state": "idle"}
+
+
+def test_fetch_progress_is_idle_when_no_run_of_this_reader_is_current(data_client, reader_state, live, monkeypatch):
+    _fetching(reader_state, live, monkeypatch)
+    token = _token(reader_state["artifact"])
+    assert data_client.get(f"/p/{SHARE}/fetch-progress", headers=_auth(token)).json() == {"state": "idle"}
+
+    _running(live, READER, owner="run-b", recorded="run-a")
+    assert data_client.get(f"/p/{SHARE}/fetch-progress", headers=_auth(token)).json() == {"state": "idle"}
+
+
+@pytest.mark.parametrize("refusal", ["held", "revoked", "shared_mode"])
+def test_fetch_progress_carries_no_counts_past_a_refusal(data_client, reader_state, live, review, monkeypatch, refusal):
+    from src.artifacts import fetch_live
+
+    gate = _fetching(reader_state, live, monkeypatch)
+    _running(live, READER)
+    if refusal == "held":
+        review.hold = _HOLDS["pending"]
+    elif refusal == "revoked":
+        gate["failure"] = fetch_live.Failure("forbidden", "grant_denied", "no grant for this tool")
+    else:
+        reader_state["artifact"]["data_mode"] = "shared"
+
+    response = data_client.get(f"/p/{SHARE}/fetch-progress", headers=_auth(_token(reader_state["artifact"])))
+    assert response.status_code == 200 and response.json() == {"state": "idle"}

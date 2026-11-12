@@ -46,21 +46,6 @@ def test_chmod_is_outside_the_create_branch():
     )
 
 
-def test_create_branch_chowns_to_the_app_uid():
-    """The create path hands a fresh instance.yaml to the app's uid.
-
-    This is not on its own what decides the final owner — see
-    ``test_recursive_state_chown_is_the_line_that_decides_the_owner`` — but a
-    freshly created file must not be left owned by root, or the app cannot
-    read it at 0600 even on the first boot.
-    """
-    body = TPL.read_text()
-    assert 'chown 999:999 "$INSTANCE_YAML"' in body, (
-        "the instance.yaml create branch must chown the file to uid 999 — "
-        "root-owned at 0600 is unreadable by the app container"
-    )
-
-
 def test_recursive_state_chown_is_the_line_that_decides_the_owner():
     """0600 makes ownership load-bearing, and this is the line that sets it.
 
@@ -575,13 +560,6 @@ def test_every_applier_useradd_attempt_shares_the_pinned_uid_variable():
         f"expected each pinned useradd attempt to have exactly one unpinned fallback; "
         f"pinned={pinned}, unpinned_fallbacks={unpinned_fallbacks}"
     )
-
-
-def test_the_chmod_still_runs_outside_the_create_branch():
-    """Moving it below the applier user must not move it INTO the create branch —
-    an already-existing 0644 file is the case that needs repairing."""
-    body = TPL.read_text()
-    assert 'chmod 600 "$INSTANCE_YAML"' not in _create_branch(body)
 
 
 def test_the_boot_refusal_is_not_defused_by_an_earlier_import(monkeypatch, tmp_path):

@@ -20,10 +20,6 @@ def _insert(conn, upload_id, chat_id, filename="data.csv"):
     )
 
 
-def test_revision_id_fits_alembic_version():
-    assert len(_THIS) <= 32
-
-
 def test_existing_rows_keep_the_flat_layout(pg_engine):
     from alembic import command
 

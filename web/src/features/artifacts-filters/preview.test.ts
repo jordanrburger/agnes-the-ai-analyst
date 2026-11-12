@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { acquireSlot, slotState } from './ArtifactPreview'
+import { acquireSlot, isDocument, slotState } from './ArtifactPreview'
 
 describe('preview loading slots', () => {
   it('lets three load at a time and hands a freed slot to the next in line', () => {
@@ -29,5 +29,19 @@ describe('preview loading slots', () => {
     expect(later).toBe(true)
     next()
     expect(slotState()).toEqual({ loading: 0, waiting: 0 })
+  })
+})
+
+describe('document or visual page', () => {
+  const row = (head_source_type: 'markdown' | 'html' | null) =>
+    ({ id: 'a', head_source_type }) as Parameters<typeof isDocument>[0]
+
+  it('treats a Markdown head as a document', () => {
+    expect(isDocument(row('markdown'))).toBe(true)
+  })
+
+  it('treats an HTML head, or an unknown one, as a visual page', () => {
+    expect(isDocument(row('html'))).toBe(false)
+    expect(isDocument(row(null))).toBe(false)
   })
 })

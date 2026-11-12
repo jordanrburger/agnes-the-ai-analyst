@@ -51,7 +51,7 @@ def docker_env():
         pytest.skip(f"{COMPOSE_FILE} not found")
 
     # Start services
-    _docker_compose("up", "-d", "--build")
+    _docker_compose("up", "-d", "--build", timeout=1200)
 
     # Wait for health
     if not _wait_for_health(BASE_URL, timeout=60):

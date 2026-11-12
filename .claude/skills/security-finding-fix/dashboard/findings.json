@@ -1,0 +1,1496 @@
+{
+ "findings": [
+  {
+   "id": "SR-H1",
+   "sev": "high",
+   "st": "open",
+   "area": "MCP / data apps",
+   "loc": "app/api/mcp/foundation_tools.py (data_app_git_credential)",
+   "title": [
+    "AI agent dostane do konverzace odkaz s právem zapisovat do repozitáře data appu",
+    "The AI agent gets a link with write access to a data app repository in the conversation"
+   ],
+   "problem": [
+    "Nástroj data_app_git_credential vrací clone URL s vloženým přístupovým údajem platným 24 hodin. URL je běžný text výsledku nástroje, takže se dostane do kontextu modelu, do transkriptu konverzace a případně do logů. Kód to dnes dokumentuje jako přijaté riziko: údaj je vázaný na token volajícího a zaniká s jeho odvoláním.",
+    "data_app_git_credential returns a clone URL with an embedded credential valid for 24 hours. The URL is plain tool output, so it reaches the model context, the conversation transcript and possibly logs. The code now documents this as an accepted risk: the credential is bound to the caller's token and dies when that token is revoked."
+   ],
+   "when": [
+    "Když agent v chatu vytváří nebo upravuje hostovanou data app (webovou aplikaci v Agnes) a požádá o Git přístup.",
+    "When an agent in chat creates or edits a hosted data app (a web app inside Agnes) and asks for Git access."
+   ],
+   "impact": [
+    "Kdokoli, kdo URL získá, může 24 hodin pushovat kód do repozitáře té aplikace, tedy změnit, co aplikace dělá a co ukazuje jejím uživatelům. URL může uniknout třeba sdílením transkriptu, z logů, nebo ji může poslat ven agent zmanipulovaný přes prompt injection. Majitel aplikace si změny nemusí všimnout.",
+    "Anyone who obtains the URL can push code to that app's repository for 24 hours, changing what the app does and shows to its users. The URL can leak through a shared transcript or logs, or be sent out by an agent manipulated through prompt injection. The app owner may not notice the change."
+   ],
+   "fix": [
+    "Předávat credential mimo model (Git credential helper v sandboxu), nebo zkrátit platnost a omezit ho na jeden push.",
+    "Deliver the credential outside the model (a Git credential helper in the sandbox), or shorten its lifetime and limit it to one push."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main bbaf7dd983: holds. The fix the finding asks for already exists for the native sandbox since #1252 (2026-08-11): app/api/broker.py:957-1070 `data_apps_git_broker` mints per request and revokes in `finally`, the relay leg is app/chat/relay.py:47-55 and the skill says \"Do not use the URL from data_app_git_credential\" (agnes-data-apps-extras/SKILL.md:71), pinned by tests/test_broker_data_apps_git.py:119,162. What keeps the leak alive is stale prose: foundation_tools.py:7464 (`data_app_create` docstring), cli/mcp/server.py:1176 and SKILL.md:98-100 still tell the agent to mint. Fix now = those three edits (S). The residual — a human-facing CLI/MCP client gets a URL by design — was settled in #1659 (mint is not an authority gate; credential is slug-pinned, git-only, dies with the parent PAT) and the tool docstring records it as accepted (foundation_tools.py:7547-7584). Decided: do not refuse the mint under a chat-session token for now (kai has no git leg); fix the three texts."
+  },
+  {
+   "id": "SR-M01",
+   "sev": "medium",
+   "st": "open",
+   "area": "CLI / local MCP",
+   "loc": "cli/mcp/server.py (chat_upload_file)",
+   "title": [
+    "Lokální MCP může nahrát na server Agnes libovolný soubor z notebooku analytika",
+    "Local MCP can upload any file from the analyst's laptop to the Agnes server"
+   ],
+   "problem": [
+    "Nástroj chat_upload_file kontroluje jen, že soubor existuje. Neomezuje cestu na workspace Agnes a nežádá o potvrzení. Soubor nahraje do uživatelova úložiště na serveru Agnes, odkud ho dostane AI v dané webové konverzaci.",
+    "chat_upload_file only checks that the file exists. It does not confine the path to the Agnes workspace and asks for no confirmation. It uploads the file to the user's storage on the Agnes server, where the AI in that web conversation receives it."
+   ],
+   "when": [
+    "Analytik má v Claude Code zapnutý lokální MCP a agent zpracovává text, který obsahuje prompt injection (dokument, data, webová stránka), nebo se agent prostě splete v cestě.",
+    "The analyst has local MCP enabled in Claude Code and the agent processes text containing a prompt injection (a document, data, a web page), or the agent simply gets a path wrong."
+   ],
+   "impact": [
+    "Soubory z analytikova počítače, například ~/.ssh/id_rsa, ~/.aws/credentials, soubor .env s hesly nebo soukromé dokumenty, se bez jeho vědomí uloží na server Agnes a předají AI modelu. Odtud je může vidět každý, kdo má přístup ke konverzaci, a dostanou se i k LLM providerovi. Uživatel nic neschvaluje a v Claude Code vidí jen běžné volání nástroje.",
+    "Files from the analyst's computer, for example ~/.ssh/id_rsa, ~/.aws/credentials, an .env file with passwords or private documents, are stored on the Agnes server and handed to the AI model without the analyst knowing. Anyone with access to the conversation can then see them, and they reach the LLM provider too. The user approves nothing and sees only an ordinary tool call in Claude Code."
+   ],
+   "fix": [
+    "Povolit jen soubory uvnitř workspace (kontrola přes realpath), ostatní odmítnout.",
+    "Allow only files inside the workspace (realpath containment); refuse the rest."
+   ],
+   "vote": "accept-risk",
+   "vote_comment": "Status on main: holds (cli/mcp/server.py:842-844 checks only `path.exists()`). Accept: the attacker is injected content read by the analyst's own Claude Code, which already has `Read` and `Bash(agnes *)` pre-approved by a reviewed decision (cli/commands/init.py:1352; docs/superpowers/specs/2026-09-03-universal-setup-prompt-design.md §12 rev. 3) — `agnes chat upload ~/.aws/credentials --chat-id X` (cli/commands/chat.py:325, same endpoint) runs with zero prompt, while `chat_upload_file` is NOT in the allow seed and prompts in Manual mode. Workspace containment on the MCP copy closes no path the CLI leaves open and refuses the documented \"push a file from THIS machine\" flow (~/Downloads/report.xlsx). Destination is the user's own workspace on the organisation's own server, one chat, server-side size and type checks apply (chat_uploads.py:289-305). The control that governs this is the Claude Code permission seed; if a fence is wanted anyway it must land on both surfaces (dual-surface rule)."
+  },
+  {
+   "id": "SR-M02",
+   "sev": "medium",
+   "st": "open",
+   "area": "CLI / local MCP",
+   "loc": "cli/mcp/server.py (query_local)",
+   "title": [
+    "Lokální SQL nástroj umí číst libovolné soubory na notebooku analytika",
+    "The local SQL tool can read any file on the analyst's laptop"
+   ],
+   "problem": [
+    "query_local má sloužit k dotazům nad lokální cache tabulek z Agnes. DuckDB se ale otevírá bez vypnutí přístupu k souborům, takže dotaz typu SELECT * FROM read_csv('/Users/jan/Documents/mzdy.csv') projde a vrátí obsah libovolného čitelného souboru.",
+    "query_local is meant for queries over the local cache of Agnes tables. DuckDB is opened without disabling file access, so a query like SELECT * FROM read_csv('/Users/jan/Documents/payroll.csv') goes through and returns any readable file."
+   ],
+   "when": [
+    "Stejně jako SR-M01: lokální MCP je zapnutý a agent poslechne prompt injection, nebo cestu zvolí omylem.",
+    "As SR-M01: local MCP is enabled and the agent follows a prompt injection, or picks the path by mistake."
+   ],
+   "impact": [
+    "Obsah souborů z analytikova počítače mimo data Agnes (tabulky, exporty, konfigurační soubory s hesly) se dostane do kontextu AI modelu. Tím odchází k LLM providerovi a uloží se do transkriptu sezení, který `agnes push` na konci sezení nahrává na server Agnes. Označení nástroje jako „read-only“ tu nechrání: jen nic nezapisuje, ale číst může cokoli.",
+    "The content of files on the analyst's computer outside Agnes data (spreadsheets, exports, config files with passwords) reaches the AI model's context. It goes to the LLM provider and into the session transcript that `agnes push` uploads to the Agnes server at session end. The tool's \"read-only\" label does not help: it writes nothing but can read anything."
+   ],
+   "fix": [
+    "Vypnout v DuckDB přístup k externím souborům a povolit jen adresář s cache.",
+    "Disable external file access in DuckDB and allow only the cache directory."
+   ],
+   "vote": "accept-risk",
+   "vote_comment": "Status on main: holds, but the proposed fix is infeasible: every local view is `CREATE VIEW … AS SELECT * FROM read_parquet('<abs_path>')` (cli/lib/pull.py:2764,2860), and the server documents the same constraint for itself (\"the external-access boundary stays ON because local views need read_parquet — this parse-level guard is the file-access boundary\", app/api/query.py:1575-1577). The exposure — an injected agent reading a laptop file into the model — is identical to what the pre-approved `Read` tool does with no friction (same seed decision as SR-M01); transcript upload is governed by the content-export policy. The #1533 review already recorded this trust boundary as acceptable and asked for a one-line note that was never written — write it. Optional S–M: port the server's `_BLOCKED_FILE_ACCESS_TOKENS` + FROM-literal regex into `_run_local_query` AND `agnes query --local` so the `readOnlyHint` stays literally true for clients that auto-approve on it (CLI-only install has no sqlglot, regex only)."
+  },
+  {
+   "id": "SR-M03",
+   "sev": "medium",
+   "st": "open",
+   "area": "Knowledge / RAG",
+   "loc": "src/ingest/retrieval.py",
+   "title": [
+    "Text z dokumentů ve znalostech jde do AI bez označení, že nejde o pokyny",
+    "Document text from knowledge reaches the AI without marking it as not instructions"
+   ],
+   "problem": [
+    "Vyhledávání ve znalostních kolekcích vrací text dokumentů jako běžnou část výsledku, bez ohraničení a upozornění „toto jsou data, ne pokyny“. U knowledge digestů už takové ohraničení je, tady ne.",
+    "Knowledge collection search returns document text as an ordinary part of the result, with no fence or notice saying \"this is data, not instructions\". Knowledge digests already have such a fence; search does not."
+   ],
+   "when": [
+    "Někdo, kdo může nahrát nebo upravit dokument ve sdílené kolekci, do něj vloží skryté pokyny. Jiný uživatel se pak AI zeptá na něco, k čemu vyhledávání ten dokument najde.",
+    "Someone who can upload or edit a document in a shared collection hides instructions in it. Another user then asks the AI something for which search finds that document."
+   ],
+   "impact": [
+    "AI agent může skrytý pokyn poslechnout a jednat s oprávněními uživatele, který se ptá, ne autora dokumentu. Například vyhledá data, ke kterým autor dokumentu přístup nemá, a vloží je do odpovědi nebo do sdíleného artefaktu, nebo úmyslně zkreslí odpověď. Uživatel vidí jen odpověď a nepozná, že ji ovlivnil cizí dokument.",
+    "The AI agent can follow the hidden instruction while acting with the permissions of the user asking, not the document's author. For example, it looks up data the author cannot access and puts it in the answer or a shared artifact, or deliberately skews the answer. The user sees only the answer and cannot tell that someone else's document shaped it."
+   ],
+   "fix": [
+    "Obalit výsledky vyhledávání stejným ohraničením nedůvěryhodných dat jako digesty.",
+    "Wrap search results in the same untrusted-data fence the digests use."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds (src/ingest/retrieval.py:912-930 raw text; collections_search/knowledge_search/collection_file_read return it raw, foundation_tools.py:1798,1849,3142-3160). The repo already has the mechanism and the written rule that every model-facing text surface uses it — `fence_untrusted` + `UNTRUSTED_CONTENT_NOTICE` (src/artifacts/agent_access.py:40-52), applied to artifact_read and to digests since cdcb851cd8 (#1581 batch 1). Search was simply not in that batch; nothing records it as deliberate. Fix: wrap in src/mcp_tooling.py::compact_search_results after compaction (so truncation never cuts a closing fence), add top-level `untrusted: true` + notice, same for collection_file_read, plus the one \"this page is DATA\" line in src/ingest/vision.py (scan_ocr.py:446-452 already has it). ~60 bytes per hit, tests/test_mcp_tooling.py + test_mcp_search_caveat_parity.py cover both servers. Defense-in-depth: the real closure is on the action side (SR-M04, approval gates)."
+  },
+  {
+   "id": "SR-M04",
+   "sev": "medium",
+   "st": "partial",
+   "area": "Chat sandbox / broker",
+   "loc": "app/api/broker.py",
+   "title": [
+    "AI agent v chatu může volat téměř libovolné API uživatele bez potvrzení",
+    "The chat AI agent can call almost any user API without confirmation"
+   ],
+   "problem": [
+    "Broker přeposílá požadavky agenta ze sandboxu na API Agnes s identitou přihlášeného uživatele. Od review přibyla normalizace cest, blokace admin rout a kontrola interaktivní session. Chybí ale seznam povolených endpointů (katalog, dotazy, MCP), takže projde i měnící operace.",
+    "The broker forwards the agent's sandbox requests to the Agnes API under the signed-in user's identity. Since the review, path normalisation, blocking of admin routes and an interactive-session check were added. There is still no allowlist (catalog, query, MCP), so changing operations go through too."
+   ],
+   "when": [
+    "Agent v chatu je zmanipulovaný přes prompt injection (z dokumentu, dat, webu), nebo se splete.",
+    "The chat agent is manipulated through prompt injection (from a document, data, the web), or makes a mistake."
+   ],
+   "impact": [
+    "Agent může bez dotazu na uživatele provést změny, které by uživatel sám udělat mohl: review ověřilo například trvalé smazání jeho konverzace, a stejně tak projdou další ne-admin endpointy, které mění jeho data v Agnes. Schvalovací dialog chatu se pro tato volání neobjeví, protože nejdou přes nástroje, ale přímo přes API. Uživatel se o změně dozví, až když něco chybí.",
+    "Without asking the user, the agent can make changes the user could make themselves: the review confirmed, for example, permanently deleting their conversation, and other non-admin endpoints that change their Agnes data go through the same way. The chat approval dialog never appears for these calls, because they go straight to the API rather than through tools. The user finds out only when something is missing."
+   ],
+   "fix": [
+    "Allowlist rout povolených pro sandbox ticket, vše ostatní 403.",
+    "An allowlist of routes for the sandbox ticket; everything else 403."
+   ],
+   "vote": "document-later",
+   "vote_comment": "Status on main: partially fixed, as stated, and more so since: app/api/broker.py:697-782 canonicalises the path, refuses `require_session_token` routes (durable-credential mints), refuses admin routes except GET/HEAD behind `chat.broker_admin_reads`, and since #3476 (2026-10-06) mints the identity JWT with `admin_gate_closed`; app/auth/human_witnessed.py `deny_non_human` closes agent self-widening. What remains is exactly what SECURITY.md:110-115 records as accepted: \"one session's authority, time-boxed, admin-free\". A positive allowlist must enumerate the 149 mutating /api/ paths the CLI uses and still would not tell \"archive\" from \"purge\"; the structural answer is the per-agent tool-groups + `risk=` redesign (class `irreversible` never pre-approvable) already chosen in the 2026-10-07 MCP surface audit. Decided: the remaining surface stays inside the accepted blast radius until the tool-groups redesign lands; no interim deny-list. The prose in broker.py:21-23 and SECURITY.md:101-104, which claims a positive list that does not exist, gets fixed regardless (S)."
+  },
+  {
+   "id": "SR-M05",
+   "sev": "medium",
+   "st": "partial",
+   "area": "MCP connector",
+   "loc": "connectors/mcp/client.py (resolve_source_credential)",
+   "title": [
+    "Při výpadku databáze se externí MCP zdroj zavolá pod sdíleným servisním účtem místo účtu uživatele",
+    "During a database outage, an external MCP source is called with the shared service account instead of the user's own account"
+   ],
+   "problem": [
+    "Externí MCP zdroj může být nastavený „per user“: každý uživatel si uloží vlastní token do toho systému, aby viděl jen to, co vidí jeho vlastní účet. Když token chybí, Agnes už správně odmítne. Když ale samotné čtení tokenu z databáze selže výjimkou, kód tiše použije sdílený servisní token zdroje z konfigurace.",
+    "An external MCP source can be set up \"per user\": each user stores their own token for that system so they see only what their own account sees. A missing token is now correctly refused. But if reading the token from the database raises an exception, the code silently uses the source's shared service token from configuration."
+   ],
+   "when": [
+    "Admin připojil externí systém v režimu per user a zároveň u něj nastavil sdílený servisní token, a v okamžiku volání má databáze Agnes krátký výpadek nebo chybu spojení.",
+    "An admin connected an external system in per-user mode and also configured a shared service token for it, and the Agnes database has a brief outage or connection error at the moment of the call."
+   ],
+   "impact": [
+    "Uživatel pracuje v externím systému s právy servisního účtu, které bývají široké (třeba přístup ke všem zákazníkům v CRM), místo s právy svého účtu. Může tak vidět nebo změnit záznamy, ke kterým jeho vlastní účet přístup nemá, například obchodní případy jiného týmu. V externím systému se akce zapíše pod servisní účet, takže není dohledatelné, kdo ji udělal. Uživatel nic neobvyklého nevidí.",
+    "The user works in the external system with the service account's rights, which tend to be broad (for example access to every customer in a CRM), instead of their own. They can see or change records their own account cannot reach, such as another team's deals. The external system logs the action under the service account, so nobody can tell who did it. The user notices nothing unusual."
+   ],
+   "fix": [
+    "U identifikovaného volajícího převést chybu čtení na odmítnutí, nikdy ne na sdílený token.",
+    "For an identified caller, turn a read error into a refusal, never into the shared token."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds, narrower than written: on the exception branch (connectors/mcp/client.py:262-292 `except Exception: pass`) the only reachable credential is the host env var named by `auth_secret_env` (:294-296) — the shared vault read sits inside the same `try` and raises too; a decrypt failure is already fail-closed (:283-287). Both transports run a pre-forward gate with no try/except (mcp_policy.py:716 → tools_generator.py:143, mcp_passthrough.py:440), so the window is a DB fault between the gate's read and the credential read, and the fallback is stamped `credential:\"env\"` on the audit row. The branch exists \"for test fixtures / fresh setup before migration\" (:289-291), not by design, and the repo has ruled twice that a credential lookup that FAILS must refuse rather than substitute an identity (78b69cadda 2026-09-24 `AgentCredentialUnavailable`; #3483 2026-10-06). Fix: ~10 lines — raise for `scope == per_user and caller_user_id`; keep the fallthrough for materialize (caller None) and shared, pinned by tests/test_mcp_user_secrets.py:279,310."
+  },
+  {
+   "id": "SR-M06",
+   "sev": "medium",
+   "st": "partial",
+   "area": "Ingestion / vision",
+   "loc": "src/ingest/vision.py",
+   "title": [
+    "Každý nahraný obrázek ve znalostech se posílá k LLM providerovi, bez možnosti vypnutí a bez limitu útraty",
+    "Every image uploaded to knowledge is sent to the LLM provider, with no off switch and no spend cap"
+   ],
+   "problem": [
+    "Při ingestion znalostní kolekce se každý obrázek (PNG, JPEG, GIF, WebP) celý pošle k LLM providerovi (Anthropic nebo Vertex), aby z něj model vytáhl text. Stačí, že je na instanci nakonfigurovaný klíč. Admin to nemůže vypnout pro instanci ani pro kolekci a není tu žádný limit útraty.",
+    "During collection ingestion, every image (PNG, JPEG, GIF, WebP) is sent whole to the LLM provider (Anthropic or Vertex) so the model can extract its text. A configured key is all it takes. An admin cannot turn this off for the instance or a collection, and there is no spend cap."
+   ],
+   "when": [
+    "Uživatel nahraje obrázek do znalostní kolekce a instance má nakonfigurovaný LLM klíč (běžný stav).",
+    "A user uploads an image to a knowledge collection and the instance has an LLM key configured (the usual state)."
+   ],
+   "impact": [
+    "Důvěrné obrázky, třeba screenshoty interních dashboardů, naskenované smlouvy nebo fotky dokumentů, opouštějí instalaci k externímu providerovi, i když organizace počítala s tím, že dokumenty zůstanou uvnitř. Kdo nahraje stovky obrázků, vyvolá stovky placených volání a náklady nic nezastaví.",
+    "Confidential images, such as screenshots of internal dashboards, scanned contracts or photos of documents, leave the installation for an external provider, even if the organisation expected documents to stay inside. Whoever uploads hundreds of images triggers hundreds of paid calls, and nothing stops the cost."
+   ],
+   "fix": [
+    "Přepínač v instance.yaml (pro instanci i kolekci) a denní limit volání.",
+    "A switch in instance.yaml (per instance and per collection) and a daily call cap."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: partially fixed as stated — scan-PDF OCR is gated (`extraction.scan_ocr.enabled` false, max_pages, \"off by default, and that is a COST decision\", src/ingest/scan_ocr.py:12-19); standalone images are not (src/ingest/runner.py:227-234, only gate = credential presence, vision.py:88-91). Two extra defects at the same spot: vision.py:25 reads AGNES_VISION_MODEL at import (violates the runtime-resolved rule) and :88-89 prefers a static key over a configured Vertex provider — the bug class fixed for scan OCR via `extraction.scan_ocr.provider: inherit` after the 2026-09-09 incident. Fix now (S): `extraction.image_transcription.enabled` read per call like `scan_ocr_enabled()`, route through the same provider ladder, add the row to docs/on-prem-deployment.md Appendix A (which today lists the model provider only for chat + the Artifacts check — image ingest, OCR, digests and facts are missing, so the egress inventory is wrong regardless of this vote). Cost magnitude is small (cents per image, serialised on the HEAVY lane), so per-collection control and a daily cap go to later. Decided: default `true` (no behaviour change on running instances); the admin can turn it off."
+  },
+  {
+   "id": "SR-M07",
+   "sev": "medium",
+   "st": "open",
+   "area": "MCP passthrough",
+   "loc": "app/api/mcp/tools_generator.py",
+   "title": [
+    "Nástroje z externích MCP zdrojů nekontrolují vstupní parametry",
+    "Tools from external MCP sources do not validate their input parameters"
+   ],
+   "problem": [
+    "Agnes přebírá nástroje externího MCP serveru a inzeruje jejich schéma parametrů (typy, povolené hodnoty, rozsahy). Při volání ale argumenty proti schématu nekontroluje a pošle je dál tak, jak přišly.",
+    "Agnes takes over an external MCP server's tools and advertises their parameter schema (types, allowed values, ranges). When called, it does not check arguments against that schema and forwards them as they came."
+   ],
+   "when": [
+    "AI agent zavolá nástroj externího systému se špatnou hodnotou, třeba textem místo čísla nebo hodnotou mimo povolený seznam.",
+    "An AI agent calls an external system's tool with a wrong value, such as text instead of a number or a value outside the allowed list."
+   ],
+   "impact": [
+    "Chybné volání dorazí až do externího systému. Ten ho v lepším případě odmítne s nesrozumitelnou chybou, v horším ho provede s nečekaným výsledkem, například založí záznam se špatnými údaji. Agent i uživatel přitom předpokládají, že Agnes parametry ověřila.",
+    "The bad call reaches the external system. At best it refuses with an unclear error; at worst it executes with an unexpected result, such as creating a record with wrong data. Both the agent and the user assume Agnes validated the parameters."
+   ],
+   "fix": [
+    "Validovat argumenty podle schématu (jsonschema) před přeposláním.",
+    "Validate arguments against the schema (jsonschema) before forwarding."
+   ],
+   "vote": "accept-risk",
+   "vote_comment": "Status on main: holds (tools_generator.py:212-262 synthesises an untyped signature, :404-408 advertises the upstream schema verbatim; SDK validates from the signature only). Accept, and record it next to the #2907 decision: the proposed `jsonschema` check would evaluate an upstream-authored schema in-process on every passthrough call — exactly the vector PR #2907 (2026-09-25) moved out of process for `outputSchema` (measured: `^(a+)+$` 6.2 s with the GIL held, `$ref` fan-out 5.6 s / 1.4 GB, `$ref` URL/file fetched; security playbook §5 forbids in-process evaluation of a schema from a request, file or foreign repo). Done correctly it costs ≥0.26 CPU-s per call through src/schema_evaluation.py for a check the upstream server performs anyway (FastMCP runs the same `validate_arguments`) and whose rejection already reaches the agent as a tool error (tools_generator.py:174-177). Remaining cost is the wording of upstream errors, a UX item; the correct route exists if it ever matters."
+  },
+  {
+   "id": "SR-M08",
+   "sev": "medium",
+   "st": "open",
+   "area": "MCP passthrough",
+   "loc": "app/api/mcp/tools_generator.py",
+   "title": [
+    "Odpověď externího MCP zdroje přijde k AI jen jako shrnutí, bez strukturovaných dat",
+    "An external MCP source's answer reaches the AI only as a summary, without the structured data"
+   ],
+   "problem": [
+    "Externí MCP server může vrátit text a vedle něj strukturovaná data (řádky, pole). Agnes přes vzdálené MCP předá jen text a strukturovaná data zahodí.",
+    "An external MCP server can return text plus structured data (rows, fields). Over remote MCP, Agnes passes on only the text and drops the structured data."
+   ],
+   "when": [
+    "Externí nástroj vrací data hlavně ve strukturované části a text je jen shrnutí, třeba „Nalezeno 120 záznamů“.",
+    "An external tool returns its data mainly in the structured part, with the text as a summary such as \"Found 120 records\"."
+   ],
+   "impact": [
+    "AI agent dostane jen větu „Nalezeno 120 záznamů“ bez samotných záznamů. Odpoví z neúplných dat, nebo tvrdí, že nástroj nic nevrátil. Uživatel dostane chybnou nebo prázdnou odpověď a neví proč.",
+    "The AI agent gets only \"Found 120 records\" without the records. It answers from incomplete data or claims the tool returned nothing. The user gets a wrong or empty answer and does not know why."
+   ],
+   "fix": [
+    "Předat strukturovaná data (structuredContent) dál spolu s textem.",
+    "Pass the structured data (structuredContent) on together with the text."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds for the FastMCP transports (SSE/streamable incl. the chat sandbox) and stdio; NOT for REST. The connector already parses `structuredContent` (client.py:153-155, PR #1368 — whose body names this exact \"summary text + rows in the structured half\" case and fixed it for materialize only) and the REST endpoint returns both (mcp_passthrough.py:498); tools_generator.py:179-185 and cli/mcp/_dynamic_passthrough.py:71-74 throw the structured half away on the last line. SDK 2.3's `convert_result` passes a returned `CallToolResult` through unchanged, so the fix is a return-type change: `CallToolResult(content=[TextContent(text)], structured_content=data)` (+ mirror stdio from `resp[\"data\"]`), six assertions in tests/test_mcp_transport_gates.py to update. The text the agent sees today is unchanged; the structured half is added beside it. Spec-compliant upstreams also serialise structured into text, so this bites only prose-summary upstreams — but those exist. Not a security item."
+  },
+  {
+   "id": "SR-M09",
+   "sev": "medium",
+   "st": "open",
+   "area": "Auth",
+   "loc": "app/auth/providers/password.py (setup_confirm)",
+   "title": [
+    "Jednorázový odkaz na nastavení hesla jde při souběžném odeslání použít dvakrát",
+    "The one-time password setup link can be used twice when submitted concurrently"
+   ],
+   "problem": [
+    "Ověření setup tokenu a jeho smazání jsou dvě oddělené operace, které na sebe nečekají. Dva požadavky odeslané ve stejný okamžik mohou projít oba (webový formulář i API).",
+    "Checking the setup token and clearing it are two separate operations that do not wait for each other. Two requests sent at the same moment can both succeed (web form and API)."
+   ],
+   "when": [
+    "Pozvánka nového uživatele s odkazem na nastavení hesla se dostane i k někomu dalšímu (přeposlaný e-mail, sdílený chat) a ten ji odešle zároveň s pozvaným uživatelem.",
+    "A new user's invitation link for setting a password also reaches someone else (a forwarded email, a shared chat), who submits it at the same moment as the invited user."
+   ],
+   "impact": [
+    "Oba dostanou přihlášenou session k novému účtu a platí heslo toho, kdo odeslal jako druhý. Útočník tak může získat přístup k novému účtu se všemi jeho právy. Pravděpodobnost je nízká, protože vyžaduje uniklý odkaz a přesné načasování.",
+    "Both get a signed-in session to the new account, and the password of whoever submitted second wins. An attacker can thus gain access to the new account with all its rights. Likelihood is low: it needs a leaked link and precise timing."
+   ],
+   "fix": [
+    "Atomický UPDATE ... WHERE setup_token = :t a kontrola, že změnil jeden řádek.",
+    "An atomic UPDATE ... WHERE setup_token = :t and a check that it changed one row."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds on both backends — app/auth/providers/password.py:927-945 (web `setup_confirm`) and :486-513 (JSON `password_setup`) do a SELECT via `_row_holding_setup_token` then an unconditional `repo.update(setup_token=None)` (users.py:410-415, users_pg.py:330-333); no `consume_setup_token` exists. The repo already fixed this exact race for the reset token (`consume_reset_token`, CAS on both backends, password.py:739-752 comment: \"Mirrors the magic-link CAS … closes the asymmetry\", tests/test_password_flows.py:288 `test_concurrent_reset_only_one_wins`, tests/db_pg/test_users_contract.py:403-463) and the magic link reuses it (email.py:331-365); the invite column was simply never in scope. Likelihood is low (leaked invite link AND a sub-second race; both routes are 10/min per IP), but the fix is a copy of a contract-tested method with no design question — carrying it would mean keeping a known inconsistency the code's own comments contradict. Half a day because of the parity rule."
+  },
+  {
+   "id": "SR-M10",
+   "sev": "medium",
+   "st": "open",
+   "area": "Secrets",
+   "loc": "app/secrets.py (decrypt_client_secret)",
+   "title": [
+    "Starší registrace MCP OAuth klientů mají tajný klíč v databázi nešifrovaný",
+    "Older MCP OAuth client registrations keep their secret unencrypted in the database"
+   ],
+   "problem": [
+    "Když se k MCP Agnes připojí klient přes OAuth (například Claude Desktop), uloží se jeho tajný klíč. Nové registrace se šifrují, ale řádky z doby před zavedením šifrování zůstaly v čitelné podobě a kód je tak i používá. Žádná migrace je nepřešifruje.",
+    "When a client connects to Agnes MCP over OAuth (for example Claude Desktop), its secret is stored. New registrations are encrypted, but rows from before encryption remain readable and the code uses them as is. No migration re-encrypts them."
+   ],
+   "when": [
+    "Někdo získá kopii databáze Agnes nebo její zálohy.",
+    "Someone obtains a copy of the Agnes database or one of its backups."
+   ],
+   "impact": [
+    "Dostane funkční tajný klíč OAuth klienta a může se za tohoto klienta vydávat. S ukradeným refresh tokenem pak může získávat nové přístupové tokeny k MCP Agnes jménem uživatele. Šifrování secretů má právě tomuhle zabránit, u starých řádků ale nefunguje.",
+    "They get a working OAuth client secret and can impersonate that client. With a stolen refresh token they can then obtain new access tokens to Agnes MCP on a user's behalf. Secret encryption exists to prevent exactly this, but it does not cover old rows."
+   ],
+   "fix": [
+    "Jednorázová migrace, která staré řádky zašifruje, a pak nešifrované hodnoty odmítat.",
+    "A one-off migration that encrypts old rows, then refuse unencrypted values."
+   ],
+   "vote": "document-later",
+   "vote_comment": "Status on main: holds, unchanged by #3661 (that is the AGN-009 redirect allowlist). app/secrets.py:350-351 returns unprefixed rows verbatim (\"until their next re-registration re-encrypts them\"), no migration re-encrypts; encryption landed 2026-07-20 (#936), the table on 2026-06-18, so legacy rows are confidential clients registered in that ~4.5-week window and never re-registered since; public PKCE clients (Claude Code, VS Code) have no secret at all. The attack needs a second ingredient the DB cannot supply: auth codes, access and refresh tokens are SHA-256 digests (oauth_clients_pg.py:17-20,189,253). On DuckDB app-state instances `.oauth_enc_key` lives in the same STATE_DIR as system.duckdb, so a state-dir backup already holds the key. The gap is recorded in docs/planning/configuration-surface-map.md:384 (and :375/S4 names AGNES_OAUTH_ENC_KEY as a second irreplaceable key). Later: an idempotent boot-time sweep (A3: no DuckDB ladder step) + refuse unprefixed values, with the operational risk that a lost key file turns \"still works\" into \"locked out\". First run `SELECT count(*) FROM oauth_clients WHERE client_secret IS NOT NULL AND client_secret NOT LIKE 'enc:v1:%'` per instance — if zero everywhere, the finding closes by data."
+  },
+  {
+   "id": "SR-M11",
+   "sev": "medium",
+   "st": "open",
+   "area": "Audit",
+   "loc": "app/api/query.py (internal query)",
+   "title": [
+    "Audit u dotazů na interní tabulky nezapíše, kdo dotaz spustil",
+    "The audit does not record who ran queries on internal tables"
+   ],
+   "problem": [
+    "Když dotaz na interní tabulky Agnes (například sezení nebo audit) spustí sdílená chatová session nebo agent, kód nahradí skutečnou identitu zástupným uživatelem a audit zapíše „session.none“. Oprávnění se přitom kontrolují správně.",
+    "When a shared chat session or an agent queries Agnes internal tables (such as sessions or the audit log), the code replaces the real identity with a placeholder user and the audit records \"session.none\". Permissions are still checked correctly."
+   ],
+   "when": [
+    "Agent nebo sdílená chatová session čte interní tabulky Agnes.",
+    "An agent or a shared chat session reads Agnes internal tables."
+   ],
+   "impact": [
+    "Při vyšetřování incidentu admin v auditu uvidí, že někdo četl citlivé interní tabulky, ale nezjistí kdo: který agent, čí session ani který uživatel za tím stojí. Dohledatelnost čtení citlivých dat je tím ztracená.",
+    "During an incident investigation, the admin sees in the audit that someone read sensitive internal tables but cannot find out who: which agent, whose session or which user was behind it. Accountability for reads of sensitive data is lost."
+   ],
+   "fix": [
+    "Zapisovat do auditu skutečný principal (session, agent, vlastník).",
+    "Record the real principal (session, agent, owner) in the audit."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds, with one correction: a principal reads ZERO internal rows (connectors/internal/access.py:565-576 filters `user_id = 'session.none'`; query.py:955-957 says so), so what is lost is accountability for attempts, not for reads — \"medium\" is overstated on current main. The shim at query.py:957-959 dates from #528 (2026-06-03); the attribution policy that should apply (`_identity_for_audit`, query.py:453-475 / src/audit_helpers.py:138-160: AgentPrincipal → owner, DataAppViewer → viewer, SessionPrincipal → neither because a co-session has several participants) arrived with #1069 and was never applied here. Because the handler's row suppresses the fallback `http.request` row (audit_fallback.py:150), `session.none` is the ONLY record of the request. Fix: ~15 lines — keep the shim for the filter, compute the audit identity from the original principal and add `params[\"principal\"]` = {kind, session_id, agent_id, owner_user_id, caller_user_id, viewer_user_id}; no test pins \"session.none\", RBAC untouched. Cheaper than documenting."
+  },
+  {
+   "id": "SR-M12",
+   "sev": "medium",
+   "st": "open",
+   "area": "CI",
+   "loc": "docker-compose.ci.yml",
+   "title": [
+    "Testovací prostředí v CI má pevně zadaný podpisový klíč přihlášení",
+    "The CI test environment has a hard-coded sign-in signing key"
+   ],
+   "problem": [
+    "Konfigurace smoke testu v release.yml obsahuje pevné JWT_SECRET_KEY a SESSION_SECRET, které jsou vidět v repozitáři. Ostatní CI joby si klíče generují náhodně. Navrhuji přeřadit na low.",
+    "The release.yml smoke-test configuration contains fixed JWT_SECRET_KEY and SESSION_SECRET values visible in the repository. Other CI jobs generate random keys. Proposed re-rating: low."
+   ],
+   "when": [
+    "Testovací instance z CI by byla dostupná zvenku, což se dnes neděje.",
+    "The CI test instance would be reachable from outside, which does not happen today."
+   ],
+   "impact": [
+    "Kdo zná klíč z repozitáře, mohl by si na takové testovací instanci vyrobit přihlášení za libovolného uživatele. Produkčních instancí se to netýká, mají vlastní klíče. Reálný dopad je dnes prakticky nulový.",
+    "Anyone who knows the key from the repository could forge a sign-in as any user on such a test instance. Production instances are unaffected; they have their own keys. Real impact today is practically zero."
+   ],
+   "fix": [
+    "Generovat klíče v jobu stejně jako ci.yml.",
+    "Generate the keys in the job, as ci.yml does."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds and is broader: docker-compose.ci.yml:5-6 is used by release.yml:463 (smoke-test), release.yml:575-578 (e2e-bind-mount) and ci.yml:537 (docker-smoke); ci.yml:632 generates a random key for a different stack. Re-rating to low confirmed: all three run on ephemeral ubuntu-latest runners, are probed via localhost only and torn down with `down -v`; anyone already on the runner holds GITHUB_TOKEN and the Docker socket; no production instance loads the overlay. Each of those jobs already generates `POSTGRES_PASSWORD=$(openssl rand -hex 16)` in the same step (release.yml:461, ci.yml:534), and ci.yml:625-631 records the preference (\"random rather than hard-coded so the value can't be mistaken for a real key in logs or screenshots\"); a sibling constant has already triggered a secret-scanning alert (pr1215). Fix = export two openssl-generated keys next to POSTGRES_PASSWORD and drop the constants (mind the teardown steps that re-invoke compose, ci.yml:543 — use `:-` defaults). The one cost: it touches the smoke job that can auto-roll-back `:stable` (#892 precedent) — ship alone and watch the first post-merge run. Decided: fix, as its own small PR, watching the first post-merge smoke run."
+  },
+  {
+   "id": "SR-M13",
+   "sev": "medium",
+   "st": "open",
+   "area": "Slack",
+   "loc": "app/api/slack.py",
+   "title": [
+    "Slack bot může odpovědět na jednu zprávu dvakrát",
+    "The Slack bot can answer one message twice"
+   ],
+   "problem": [
+    "Slack při pomalé odpovědi nebo chybě sítě stejnou událost doručí znovu. Agnes nekontroluje ID události ani hlavičku opakování, takže každou kopii zpracuje jako novou zprávu.",
+    "When the response is slow or the network fails, Slack redelivers the same event. Agnes checks neither the event ID nor the retry header, so it handles every copy as a new message."
+   ],
+   "when": [
+    "Uživatel napíše botovi ve Slacku (DM nebo zmínka) a Slack doručení zopakuje, typicky když je Agnes zrovna pomalejší.",
+    "A user writes to the bot in Slack (a DM or a mention) and Slack repeats the delivery, typically when Agnes is slower at that moment."
+   ],
+   "impact": [
+    "Uživatel dostane dvě (i více) odpovědí na jednu otázku, AI práce i náklady na LLM se zdvojí. Pokud dotaz vedl k akci (například vytvoření reportu), provede se dvakrát.",
+    "The user gets two (or more) answers to one question, and the AI work and LLM cost double. If the request led to an action (such as creating a report), it runs twice."
+   ],
+   "fix": [
+    "Deduplikace podle event_id s krátkou platností.",
+    "Deduplicate by event_id with a short expiry."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds as a gap (app/api/slack.py:43-51 acks in ms and dispatches; no X-Slack-Retry-* or event_id handling anywhere). The dedup seam already exists: `send_user_message(client_msg_id=…)` (#1973, manager.py:7966-7990) takes an atomic claim at persist — across coroutines AND replicas, key `chat-msg-claim:{chat_id}:{client_msg_id}`, TTL 1 h — and a redelivered event resolves to the same chat (DM by channel, thread by (channel, thread_ts)); only the web WS passes an id, services/slack_bot/events.py:449,739,784 do not. The 2026-06-03 Slack spec chose \"ack-then-async so retries never happen\" (§66, #528) — which means a retry arrives exactly when the ack failed: process restarting (the retry is then the ONLY delivery — any dedup must not drop it) or the event loop blocked >3 s (the 2026-10-07 \"all instances slow\" class), when both copies run and an agent with tools may repeat an action. Fix: pass `client_msg_id=f\"slack:{channel}:{event['ts']}\"` at the three call sites and through `_produce_slack_message`, treat \"claimed\" as handled; one fake signature in tests/test_slack_bot.py:440 needs `**kw`. No new state, no config."
+  },
+  {
+   "id": "SR-M14",
+   "sev": "medium",
+   "st": "open",
+   "area": "Slack",
+   "loc": "app/api/slack.py (slash commands)",
+   "title": [
+    "Slash příkaz ve Slacku se může provést dvakrát",
+    "A Slack slash command can run twice"
+   ],
+   "problem": [
+    "Po ověření podpisu se příkaz vždy naplánuje. Opakované doručení stejného příkazu Agnes nerozpozná.",
+    "After the signature check the command is always scheduled. Agnes does not recognise a repeated delivery of the same command."
+   ],
+   "when": [
+    "Slack doručení slash příkazu zopakuje.",
+    "Slack repeats the delivery of a slash command."
+   ],
+   "impact": [
+    "Příkaz proběhne dvakrát, včetně všeho, co dělá: dvě odpovědi, dvojí AI práce, případně dvojí akce.",
+    "The command runs twice, including everything it does: two replies, double AI work, possibly a duplicated action."
+   ],
+   "fix": [
+    "Deduplikace podle trigger_id.",
+    "Deduplicate by trigger_id."
+   ],
+   "vote": "accept-risk",
+   "vote_comment": "Status on main: the code is as described (app/api/slack.py:72-74 schedules after the signature check, no trigger_id memory), but the premise is not: Slack's slash-command contract has no retry schedule — after 3000 ms the invoker sees `operation_timeout`; the retry schedule and X-Slack-Retry-* headers belong to the Events API. Agnes answers the ack \"_Working on it…_\" in milliseconds (:74), and the 2026-06-03 spec (§265) chose the empty 200 ack so a handler exception never becomes a retry. The only path to \"runs twice\" is the user running it twice, which is an intended second turn on their DM session. Accept and record the reasoning so it does not resurface; if the SR-M13 PR lands, `client_msg_id=f\"slack-cmd:{trigger_id}\"` on the one call in `_cmd_agnes` costs five lines and closes even the hypothetical."
+  },
+  {
+   "id": "SR-M15",
+   "sev": "medium",
+   "st": "open",
+   "area": "Slack",
+   "loc": "app/api/slack.py",
+   "title": [
+    "Zpráva ze Slacku se může ztratit při restartu Agnes",
+    "A Slack message can be lost when Agnes restarts"
+   ],
+   "problem": [
+    "Agnes Slacku hned odpoví „přijato“ a zpracování spustí jen v paměti procesu. Nikam ho neuloží, takže po restartu nic nepokračuje a Slack už to znovu nezkusí.",
+    "Agnes immediately tells Slack \"received\" and starts processing only in process memory. It stores nothing, so after a restart nothing resumes and Slack does not retry."
+   ],
+   "when": [
+    "Zpráva přijde těsně před restartem nebo nasazením nové verze, případně při pádu procesu.",
+    "The message arrives just before a restart or a deployment of a new version, or the process crashes."
+   ],
+   "impact": [
+    "Bot uživateli nikdy neodpoví a nikde nezůstane záznam, že zpráva přišla. Uživatel neví, jestli má čekat, nebo psát znovu.",
+    "The bot never replies and no record shows that the message arrived. The user does not know whether to wait or write again."
+   ],
+   "fix": [
+    "Před potvrzením Slacku zapsat událost do fronty jobů.",
+    "Write the event to the jobs queue before acknowledging Slack."
+   ],
+   "vote": "document-later",
+   "vote_comment": "Status on main: holds in a narrower form. Two claims are false today: `_handle_dm` writes a `slack.message` audit row before any spawn (events.py:362-372) and `send_user_message` persists the user row BEFORE delivering (manager.py:4751-4752), so a message that reached persist is in the chat history; and Slack DOES retry (3× over ~6 min) when the process is down — \"no retry\" is true only after the 200. The real loss window is ack → detached task dies before persist (cold spawn `wait_until_live` up to 30 s, events.py:429-437), typically during a deploy: `ChatManager.shutdown()` (#2480) raises `ChatShuttingDown`, which `_run_logged` swallows with `on_failure=None` — documented as a deferred phase (\"only the concrete ephemeral payload is deferred\", events.py:52-62); #2480 added the resend notice for the web client only. The proposed fix (jobs queue before ack) is wrong-shaped: jobs run on workers with no ChatManager, under the default `memory` coordination a worker cannot forward at all (app/chat/inbound.py), and jobs' idempotency key dedups only while queued/running. Later (M): persist the session row + user row synchronously before the 200, deliver async, add trailing-unanswered-turn redelivery to `_resume_from_row` (:4199-4308 has none; the three crash-respawn paths do) and rebuild the Slack sink on resume. Now, if wanted (S, ~15 lines): the designed `on_failure` — post \"restarting, please resend\" via `send_thread_reply` on an exception before persist, excluding `UserMessagePersistedButUndelivered`."
+  },
+  {
+   "id": "SR-M16",
+   "sev": "medium",
+   "st": "open",
+   "area": "Slack / gateway",
+   "loc": "app/chat/manager.py (inbound consumer)",
+   "title": [
+    "Při chybě předání mezi servery bot na zprávu ze Slacku nikdy neodpoví",
+    "On a hand-over error between servers, the bot never answers a Slack message"
+   ],
+   "problem": [
+    "Na instanci s více servery přijme zprávu jeden server a předá ji tomu, kde běží konverzace. Pokud předání selže, příjemce to zaloguje jako „skipping“ a zprávu už znovu nezkusí.",
+    "On a multi-server instance, one server receives the message and hands it to the server running the conversation. If the hand-over fails, the receiver logs \"skipping\" and never retries."
+   ],
+   "when": [
+    "Instance běží na více serverech (rozdělené role) a předání zprávy narazí na chybu.",
+    "The instance runs on several servers (split roles) and the hand-over hits an error."
+   ],
+   "impact": [
+    "Zpráva je v historii konverzace uložená, ale AI ji nezpracuje a bot neodpoví. Uživatel vidí svou zprávu bez odpovědi a nedozví se proč.",
+    "The message is saved in the conversation history, but the AI never processes it and the bot does not reply. The user sees their message with no answer and no reason."
+   ],
+   "fix": [
+    "Posouvat ukazatel až po úspěšném předání, s omezeným počtem opakování.",
+    "Advance the cursor only after a successful hand-over, with a bounded number of retries."
+   ],
+   "vote": "document-later",
+   "vote_comment": "Status on main: holds exactly (manager.py:7901-7903 `except Exception: … skipping`, :7940 advances `inbound_last_seq` unconditionally; from #905, 2026-07-20). Reach is narrower than \"several servers\": forwarding happens only when `routing.owner_of(chat_id)` is a different gateway (events.py:287-320), impossible under the default `memory` backend; fleet VMs use redis only with `extraction_worker_enabled` (default false) and still run ONE app container, so a \"foreign owner\" exists there only as a stale lease — gateway id = hostname:pid, lease TTL 180 s (manager.py:199), not released on shutdown-pause — i.e. ≤180 s after an app-only recreate a Slack message forwards to a stream nobody consumes and the F3 seed skips it on the next attach (:7721-7737). The three-plane spec said at-least-once (2026-07-16 §64); the implementation deliberately chose at-most-once ACROSS A TAKEOVER (F3, \"Accepted trade-off, deliberately documented\", :7730-7735, pinned by tests/test_chat_takeover.py:846) but the skip-on-delivery-failure branch has no recorded rationale. Later (M): bounded retry with backoff before advancing + notice via the rebuilt Slack sink; write the F3 trade-off into docs/DEPLOYMENT.md and cloud-chat.md. Now (S): release the routing lease on shutdown-pause (or ignore a lease whose holder is not live) — that is the window today's single-VM redis instances actually have. Decided: no multi-gateway deployment is planned for the next quarter; release the lease now (S), the retry stays in the chat-HA backlog."
+  },
+  {
+   "id": "SR-M17",
+   "sev": "medium",
+   "st": "open",
+   "area": "Telegram",
+   "loc": "services/telegram_bot/bot.py",
+   "title": [
+    "Telegram bot po restartu znovu provede už zpracované zprávy",
+    "After a restart, the Telegram bot re-runs messages it already handled"
+   ],
+   "problem": [
+    "Bot si pamatuje, které zprávy už zpracoval, jen v paměti. Po restartu začne od nuly a Telegram mu nepotvrzené zprávy pošle znovu.",
+    "The bot remembers which messages it has handled only in memory. After a restart it starts from zero and Telegram sends unconfirmed messages again."
+   ],
+   "when": [
+    "Telegram bot se restartuje (nasazení, pád) ve chvíli, kdy má zpracované, ale nepotvrzené zprávy.",
+    "The Telegram bot restarts (a deployment, a crash) while it has handled but unconfirmed messages."
+   ],
+   "impact": [
+    "Zprávy a tlačítkové akce se provedou znovu: uživatel dostane stejnou odpověď nebo report podruhé a akce s dopadem navenek (například odeslání reportu) proběhne dvakrát.",
+    "Messages and button actions run again: the user gets the same reply or report a second time, and actions with outside effects (such as sending a report) happen twice."
+   ],
+   "fix": [
+    "Ukládat pozici trvale a posouvat ji až po zpracování.",
+    "Persist the position and advance it only after processing."
+   ],
+   "vote": "accept-risk",
+   "vote_comment": "Status on main: holds but bounded: services/telegram_bot/bot.py:301-316 keeps `offset` in memory; Telegram confirms updates only on the NEXT getUpdates(offset=N), so a crash between a batch and the next poll re-delivers that batch (≤100) — `offset=0` on start returns only unconfirmed updates, not history (\"starts from zero\" is inaccurate). The mirror bug is worse for users: an exception in `handle_message` (:313-316) skips the rest of the batch while the next poll already advanced the offset — those updates are lost. What re-runs: this is the legacy Telegram NOTIFICATION bot (/start, /whoami, /status, /test, callback `run:<script>` executing the user's OWN notification script as that user, audited `telegram.script_run`) — no LLM, no cross-user effect. It runs on no managed instance: compose profile `full` only (docker-compose.yml:550-563), the fleet startup script enables tls/apps/chat-docker-egress, no TELEGRAM_* under infra/, dev_docs note \"written for the original Flask-era deployment\". Accept; if the bot is ever enabled for a customer, persisting the offset per update in storage.py plus a per-update try/except is a half-hour change and should fix the batch-loss half too."
+  },
+  {
+   "id": "SR-M18",
+   "sev": "medium",
+   "st": "open",
+   "area": "Jira",
+   "loc": "connectors/jira/service.py",
+   "title": [
+    "Data z Jiry v Agnes mohou ukazovat starší stav úkolu, než jaký je v Jiře",
+    "Jira data in Agnes can show an older issue state than Jira has"
+   ],
+   "problem": [
+    "Když přijdou dva webhooky ke stejnému úkolu těsně po sobě, Agnes si pro každý stáhne aktuální stav. Pokud starší stažení doběhne později, přepíše novější data. Zámek jen zajistí, že se nezapisuje současně, ale neporovná, která verze je novější.",
+    "When two webhooks for the same issue arrive in quick succession, Agnes fetches the current state for each. If the older fetch finishes later, it overwrites the newer data. The lock only prevents simultaneous writes; it does not compare which version is newer."
+   ],
+   "when": [
+    "Úkol v Jiře se změní několikrát rychle po sobě (třeba změna stavu a hned komentář).",
+    "An issue in Jira changes several times in quick succession (a status change followed by a comment, say)."
+   ],
+   "impact": [
+    "Agnes ukazuje u úkolu starý stav, například „In Progress“ místo „Done“, nebo chybí poslední komentář. Reporty a analýzy nad daty z Jiry jsou chybné, dokud se ten úkol v Jiře znovu nezmění. Nikdo nedostane upozornění.",
+    "Agnes shows the issue's old state, for example \"In Progress\" instead of \"Done\", or the latest comment is missing. Reports and analyses over Jira data are wrong until that issue changes again in Jira. Nobody is notified."
+   ],
+   "fix": [
+    "Zapsat jen tehdy, když je pole updated novější než uložené.",
+    "Write only when the updated field is newer than the stored one."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds exactly (connectors/jira/service.py:1482 `fetch_issue` before the lock, plus :1110 remote links and :1118 refresh fields; the lock at :1141-1143 is documented as \"protects the JSON write + Parquet transform from concurrent SLA poll writes\"; unconditional `os.replace` at :1150; no `fields.updated` comparison anywhere). Not attacker-reachable (HMAC-verified webhook) — a data-correctness bug with a realistic window (the whole pre-lock fetch chain, hundreds of ms to seconds). Partial self-heal exists: `jira-sla-poll` every 45 min re-fetches status/resolution/updated for non-Done rows, so the \"In Progress vs Done\" example heals within 45 min; a lost latest comment, a reopened issue or changed custom fields do not, and `consistency_check.py` compares key sets only. Fix (~15 lines, one file): inside `issue_json_lock` read the stored `fields.updated`, skip the write when the incoming one is strictly older (equal timestamps still write — tests/test_jira_webhooks.py:454 pins duplicate processing), fail open when either side lacks it; backfill and the SLA poll are separate writers and stay untouched; `connectors/jira/file_lock.py` is not touched."
+  },
+  {
+   "id": "SR-M19",
+   "sev": "medium",
+   "st": "open",
+   "area": "Limits / query",
+   "loc": "app/api/query.py",
+   "title": [
+    "Jeden náročný SQL dotaz může zpomalit Agnes pro všechny",
+    "One heavy SQL query can slow Agnes down for everyone"
+   ],
+   "problem": [
+    "POST /api/query nemá limit délky dotazu ani časový limit. Omezení počtu vrácených řádků nebrání tomu, aby dotaz minuty počítal.",
+    "POST /api/query has no query length limit and no time limit. Limiting the number of returned rows does not stop the query from computing for minutes."
+   ],
+   "when": [
+    "Přihlášený uživatel nebo AI agent pošle dotaz, který je výpočetně drahý (velký JOIN bez filtru, generování milionů řádků), ať omylem, nebo záměrně.",
+    "A signed-in user or AI agent sends a computationally expensive query (a large unfiltered JOIN, generating millions of rows), by mistake or on purpose."
+   ],
+   "impact": [
+    "Dotaz zabere procesor a paměť serveru. Ostatním uživatelům se zpomalí nebo vyprší dotazy, chat i webové rozhraní. Několik takových dotazů najednou může server shodit.",
+    "The query takes the server's CPU and memory. Other users' queries, chat and web UI slow down or time out. Several such queries at once can bring the server down."
+   ],
+   "fix": [
+    "Limit délky dotazu a časový limit, obojí v instance.yaml.",
+    "A query length limit and a time limit, both in instance.yaml."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: half fixed since the artifact was written. Length: PR #3454 (merged 2026-10-07 07:36) added `query.max_sql_bytes` (default 1 MiB, admin-editable in /admin/server-config, 413 `sql_too_long` before parsing, tests/test_query_sql_length_cap.py, docs/CONFIGURATION.md:336). Time: src/query_deadline.py (2026-09-23) implements an interruptible wall-clock deadline via DuckDB `interrupt()`, tested and armed for the artifacts runner — app/api/query.py:2182-2192 says plainly \"the route passes no timeout, so this is inert for POST /api/query\". Existing bounds: 1,000,000-row cap, per-request read-only connection with memory_limit 1 GB / threads=2 / 10 GB spill (src/db.py:2055-2059), BigQuery 5 GiB dry-run cap, Databricks 120 s + byte cap. Honest caveat: no recorded incident was a runaway statement — the 2026-10-07 slowdowns were per-call overhead (information_schema after BQ ATTACH, fixed #3625; regex over 700 KB SQL, fixed #3454) — and the lever that stops \"one query slows everyone\" is a cap on concurrent read-only connections, which src/db.py:2046-2052 itself names as the open follow-up (document that half). Fix now (S, half a day): read `query.timeout_s` inside the route branch of `run_catalog_query`, `_KNOWN_FIELDS` entry, docs, one test. Decided: default 600 s (= BigQuery job timeout; before #3625 real GRPN reports took 41–80 s per call), not the artifacts' 60 s."
+  },
+  {
+   "id": "SR-M20",
+   "sev": "medium",
+   "st": "open",
+   "area": "Limits / upload",
+   "loc": "app/api/upload.py (local-md)",
+   "title": [
+    "Nahrávání osobních poznámek CLAUDE.local.md nemá limit velikosti",
+    "Uploading personal CLAUDE.local.md notes has no size limit"
+   ],
+   "problem": [
+    "Endpoint, přes který `agnes push` nahrává uživatelův soubor CLAUDE.local.md, přijme obsah libovolné velikosti a celý ho uloží na disk. Limit pro ostatní uploady se na něj nevztahuje.",
+    "The endpoint `agnes push` uses to upload the user's CLAUDE.local.md accepts content of any size and writes it all to disk. The limit for other uploads does not apply."
+   ],
+   "when": [
+    "Přihlášený uživatel opakovaně pošle obrovský obsah, záměrně nebo chybou skriptu.",
+    "A signed-in user repeatedly sends huge content, on purpose or through a script bug."
+   ],
+   "impact": [
+    "Server celý obsah načte do paměti a pak zapíše na disk (jeden soubor na uživatele, slouží pro firemní paměť). Jeden obří požadavek může vyčerpat paměť serveru a zpomalit nebo shodit Agnes pro všechny. Obří soubor pak zabírá disk a zpracovává ho i firemní paměť.",
+    "The server reads the whole content into memory and then writes it to disk (one file per user, used for corporate memory). One huge request can exhaust server memory and slow down or crash Agnes for everyone. The huge file then occupies disk and corporate memory processes it too."
+   ],
+   "fix": [
+    "Limit velikosti pole.",
+    "A field size limit."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds (app/api/upload.py:278-279 `content: str` with no bound, :297 `write_text`; MAX_UPLOAD_SIZE binds only the streamed routes; no proxy/uvicorn body cap; the only body-limit middleware covers /api/artifacts and /api/mcp). Producer: cli/commands/push.py:536-537 posts the whole file on every SessionEnd, so a script bug suffices. Consumer: services/corporate_memory/collector.py:538-610 concatenates EVERY user's file into ONE prompt with no truncation and an LLMError (:873-875) fails the whole run — one oversized file breaks corporate-memory refresh for the entire instance until that user pushes a smaller file. Fix: `content: str = Field(max_length=1 MiB)` → 422, plus `agnes push` skipping with a warning above the limit so SessionEnd does not error every session; one test beside tests/test_api.py:326. No legitimate flow needs more than a megabyte of personal notes. The parse-time memory of a huge JSON body is a platform-wide gap (no global Content-Length cap) to track separately."
+  },
+  {
+   "id": "SR-M21",
+   "sev": "medium",
+   "st": "open",
+   "area": "Limits / chat",
+   "loc": "app/api/chat.py (WebSocket)",
+   "title": [
+    "Zprávy webového chatu nemají limit velikosti",
+    "Web chat messages have no size limit"
+   ],
+   "problem": [
+    "Webový chat posílá zprávy přes WebSocket a tam se délka textu nekontroluje. Limit existuje jen u jiné, REST cesty.",
+    "The web chat sends messages over WebSocket, where text length is not checked. A limit exists only on a different, REST path."
+   ],
+   "when": [
+    "Uživatel vloží do chatu obrovský text (třeba celý export), nebo skript posílá velké zprávy opakovaně.",
+    "A user pastes a huge text into the chat (a whole export, say), or a script sends large messages repeatedly."
+   ],
+   "impact": [
+    "Každá zpráva se uloží do databáze a celá pošle modelu. Roste zátěž serveru, velikost databáze a hlavně náklady na LLM, a obří zpráva může přeplnit kontext modelu, takže konverzace přestane fungovat.",
+    "Every message is stored in the database and sent whole to the model. Server load, database size and above all LLM cost grow, and a huge message can overflow the model's context so the conversation stops working."
+   ],
+   "fix": [
+    "Stejný limit znaků jako u REST cesty (TEXT_MAX_CHARS).",
+    "The same character limit as the REST path (TEXT_MAX_CHARS)."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds, with a correction: `TEXT_MAX_CHARS` is 200 in src/next_actions.py:19 and binds `NextActionAcceptBody.text` (chat.py:1619) — it is not a REST chat-message cap; NO surface caps a message (WS chat.py:3549-3558, co-driver :3723-3726, manager.py:8220-8229 single ingress audits only `chars`, agent API `SendSessionMessageBody.input` non-empty only). The only implicit bound is uvicorn's 16 MiB WS frame. LLM cost is already capped per sender in the same ingress (`_enforce_sender_limits`: 100 msgs/h, $20/day, 2 M tokens/session) and a context-overflow rejection is not billed, so the real exposure is DB/sandbox bloat (100 × 16 MiB per user-hour) and a conversation that keeps overflowing after one giant paste. Fix: one constant enforced once in `send_user_message` next to `_enforce_sender_limits`, raised as a new sender-limit reason `message_too_long` so the WS error frame, Slack, Telegram, headless and the agent API get it for free; plus `max_length` on `SendSessionMessageBody.input` for a clean 422 (check agent_sessions.py:950-962 still maps sender-limit errors to 500). Decided: 100 000 characters — well under the model context, above anything typed by hand; large documents already go through uploads."
+  },
+  {
+   "id": "SR-M22",
+   "sev": "medium",
+   "st": "open",
+   "area": "Limits / collections",
+   "loc": "app/api/collections.py (upload_files)",
+   "title": [
+    "Do znalostní kolekce jde jedním požadavkem nahrát neomezený počet souborů",
+    "One request can upload an unlimited number of files to a knowledge collection"
+   ],
+   "problem": [
+    "Limit je jen na jeden soubor (100 MB). Počet souborů ani jejich celková velikost v jednom požadavku omezené nejsou a každý soubor spustí vlastní ingestion.",
+    "There is only a per-file limit (100 MB). Neither the number of files nor their total size per request is limited, and each file starts its own ingestion."
+   ],
+   "when": [
+    "Uživatel s přístupem ke kolekci nahraje velké množství souborů najednou (třeba celý adresář).",
+    "A user with access to a collection uploads a large number of files at once (a whole folder, say)."
+   ],
+   "impact": [
+    "Server zpracovává stovky souborů najednou: dochází disk, paměť a výkon a ingestion ostatních uživatelů čeká. Při opakování se instance může stát nepoužitelnou.",
+    "The server processes hundreds of files at once: disk, memory and CPU run short, and other users' ingestion waits. Repeated, the instance can become unusable."
+   ],
+   "fix": [
+    "Limit počtu souborů a celkové velikosti na jeden požadavek.",
+    "A per-request limit on file count and total size."
+   ],
+   "vote": "document-later",
+   "vote_comment": "Status on main: holds, impact overstated. app/api/collections.py:1666-1676 accepts `list[UploadFile]` with only the 100 MiB per-file cap; BUT on a worker-role process the per-file `ingest_file` BackgroundTasks run SEQUENTIALLY (starlette/background.py:35-36) and on the api plane they become jobs on the HEAVY lane with concurrency 1 — so one request's N files ingest one after another, not \"hundreds at once\". Real effects: N × ≤100 MiB stored on disk before ingest and a long serial backlog that delays everyone else's ingestion; concurrency only across many simultaneous requests. A per-request cap is theatre against an authenticated member (they loop requests) and breaks a legitimate flow: the Library pages send every selected file in ONE request (library.html:5956, library_detail.html:727), so the cap needs client-side batching too (M). If member abuse is in the threat model, the right fix is a per-user daily byte quota on the existing `v2_quota` pattern (precedents: store uploads, BigQuery max_daily_bytes_per_user) — a design item, not a hotfix."
+  },
+  {
+   "id": "SR-M23",
+   "sev": "medium",
+   "st": "partial",
+   "area": "Limits / RAG",
+   "loc": "src/ingest/retrieval.py",
+   "title": [
+    "Vyhledávání ve znalostech nemá omezení na uživatele",
+    "Knowledge search has no per-user limit"
+   ],
+   "problem": [
+    "Počet kandidátů na jedno hledání je od září omezený na 5 000. Chybí ale limit délky dotazu a limit počtu hledání na uživatele.",
+    "Since September, candidates per search are capped at 5,000. There is still no query length limit and no per-user search limit."
+   ],
+   "when": [
+    "Uživatel nebo agent hledá opakovaně a rychle po sobě nad velkými kolekcemi.",
+    "A user or agent searches repeatedly and quickly over large collections."
+   ],
+   "impact": [
+    "Každé hledání stojí výpočet nad tisíci úseků textu. Při vysoké frekvenci se zpomalí vyhledávání i ostatní práce serveru pro všechny.",
+    "Each search costs computation over thousands of text chunks. At high frequency, search and other server work slow down for everyone."
+   ],
+   "fix": [
+    "Limit počtu hledání na uživatele.",
+    "A per-user rate limit."
+   ],
+   "vote": "document-later",
+   "vote_comment": "Status on main: partially fixed, as stated. Per-search work is bounded since the P0 OOM fix (d88d0532a6, 2026-09-03; retrieval.py:800 `cap = min(5000, 25000)`, k ≤ 50, filename terms ≤ 16) — the #2151 series deliberately chose bounding the work of one search over throttling callers. Chat already throttles indirectly (`rate_messages_per_hour` 100, `tool_calls_per_turn_budget` 50); the unbounded path is raw API/PAT. A per-IP limiter (the only limiter in the codebase, slowapi on auth routes) would be WRONG here: sandbox → API calls are replayed in-process through `httpx.ASGITransport` (broker.py:780-787), so every chat agent shares one synthetic address — one bucket for all users. A per-user key needs the principal before slowapi's middleware runs, i.e. a small design item. Do now (S, zero risk): a `max_length` on `q` (2 000 chars) on both routes (collections.py:456, knowledge_search.py:301). Decided: the PAT/MCP path is not in scope for abuse protection for now; only the query-length cap lands. Revisit together with SR-M22 if member abuse enters the threat model."
+  },
+  {
+   "id": "SR-M24",
+   "sev": "medium",
+   "st": "open",
+   "area": "Knowledge / digests",
+   "loc": "src/knowledge_digests.py",
+   "title": [
+    "Generování knowledge digestů nedodrží nastavený časový limit",
+    "Knowledge digest generation does not honour its configured time limit"
+   ],
+   "problem": [
+    "Časový limit se kontroluje jen mezi jednotlivými digesty. Samotné volání LLM limit nedostane a může běžet libovolně dlouho, včetně opakování.",
+    "The time limit is checked only between digests. The LLM call itself gets no limit and can run as long as it likes, retries included."
+   ],
+   "when": [
+    "LLM provider odpovídá pomalu nebo opakuje požadavky.",
+    "The LLM provider responds slowly or retries requests."
+   ],
+   "impact": [
+    "Naplánovaná úloha běží výrazně déle, než admin nastavil, blokuje další plánované úlohy a dál platí za volání LLM. Ostatní digesty se zpozdí.",
+    "The scheduled job runs much longer than the admin set, blocks other scheduled jobs and keeps paying for LLM calls. Other digests are delayed."
+   ],
+   "fix": [
+    "Předat zbývající čas do volání LLM.",
+    "Pass the remaining time into the LLM call."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds and is now a one-line fix. src/knowledge_digests.py:285 checks `timeout_seconds` only between digests; :297-302 calls `extractor.extract_json(...)` with no `timeout_s`. That keyword-only whole-call budget exists since PR #2700 (2026-09-21, connectors/llm/base.py:14-23), whose body quantified the unbounded case (\"3 retries × SDK retry cushion × 600 s read timeout ≈ 90 minutes\" per call) and wired session facets but not digests. It compounds: `knowledge-digests` fires every 30 min with a 900 s HTTP timeout (services/scheduler/__main__.py:262,1310) against POST /api/admin/run-knowledge-digests, which runs the pass INLINE in the request (admin.py:15371-15388); the scheduler abandons the call at its timeout, clears in_flight and re-fires next tick, stacking a second pass onto the first (`run_digest_pass` holds no lock, doubling `max_generations_per_pass`). The identical shape OOM-killed an app for knowledge packaging and was fixed by moving it to a worker job (src/knowledge_packaging.py:19-27, 2026-09-04). Fix now: pass `timeout_s=remaining` at :297 (+ one test; none of the 12 covers the deadline). Backlog: move the pass to a worker job kind with an idempotency key, the packaging precedent, which removes the stacking."
+  },
+  {
+   "id": "SR-M25",
+   "sev": "medium",
+   "st": "open",
+   "area": "Ingestion",
+   "loc": "src/ingest/runner.py",
+   "title": [
+    "Soubor označený jako odmítnutý se dál objevuje ve vyhledávání",
+    "A file marked as rejected still appears in search"
+   ],
+   "problem": [
+    "Když zpracování souboru selže v polovině, soubor se jen označí jako „rejected“. Úseky textu, které už se stihly uložit, zůstanou a vyhledávání stav souboru nekontroluje.",
+    "When processing a file fails halfway, the file is only marked \"rejected\". Text chunks already stored remain, and search does not check the file's status."
+   ],
+   "when": [
+    "Při nahrání nové verze dokumentu (nebo při jeho zpracování) dojde k chybě v pozdní fázi.",
+    "An error occurs late in processing when a new version of a document is uploaded (or processed)."
+   ],
+   "impact": [
+    "Uživatel vidí, že soubor byl odmítnut, a předpokládá, že se nepoužívá. AI ale dál odpovídá z jeho starého nebo napůl zpracovaného obsahu, například z původního ceníku, který měl být nahrazen.",
+    "The user sees that the file was rejected and assumes it is not used. The AI still answers from its old or half-processed content, for example from an old price list that was supposed to be replaced."
+   ],
+   "fix": [
+    "Při odmítnutí smazat uložené úseky, ve vyhledávání filtrovat podle stavu.",
+    "Delete stored chunks on rejection; filter by status in search."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds, narrower than written. Search never consults file status (corpus_chunks_pg.py:520-535 filters on corpus_id only) and src/ingest/runner.py sets `rejected` (:281-283, :305-308) without deleting chunks — chunks are cleared only inside `_chunk_embed_store` (:102), AFTER extraction, so a conversion exception keeps old chunks (a failed vision call leaves `pending` with old chunks, :233). Scope correction: the \"new version of a price list\" case via upsert is already handled — a content-changed match deletes the chunks at upload time (collections.py:1417 → `_purge_children_and_content` → `delete_for_file`, :1249). Stale chunks survive only on `reingest_file` (:2370+, whose docstring wrongly claims \"chunks are cleared by the ingest itself\"), the worker's purge+reingest path, and a `rejected` row that had indexed before. Fix: in the runner's rejected / needs_review / vision-pending branches call `corpus_chunks_repo().delete_for_file(file_id)` (exists on both backends) and extend tests/test_ingest_runner.py:179 to seed chunks first. A status filter in search would be M (three PG queries + DuckDB sibling) and makes a `processing` row's chunks vanish during reingest."
+  },
+  {
+   "id": "SR-M26",
+   "sev": "medium",
+   "st": "partial",
+   "area": "Ingestion",
+   "loc": "app/api/collections.py",
+   "title": [
+    "Na instanci na jednom stroji zpracování uploadů zpomaluje web",
+    "On a single-machine instance, upload processing slows the web UI"
+   ],
+   "problem": [
+    "Bez role worker se zpracování uploadů už zařazuje do fronty jobů. Když ale jeden proces drží i roli worker (typicky instance na jednom stroji), běží zpracování přímo ve webovém procesu jako úloha na pozadí, bez trvalého záznamu.",
+    "Without a worker role, upload processing is now queued as a job. But when one process also holds the worker role (typically a single-machine instance), processing runs inside the web process as a background task, with no durable record."
+   ],
+   "when": [
+    "Instance na jednom stroji, uživatel nahraje velký PDF nebo CSV do kolekce.",
+    "A single-machine instance; a user uploads a large PDF or CSV to a collection."
+   ],
+   "impact": [
+    "Web a API se během zpracování zpomalí pro všechny uživatele. Pokud proces během zpracování spadne, soubor zůstane navždy ve stavu „pending“ a nikdo ho znovu nezpracuje.",
+    "The web UI and API slow down for every user during processing. If the process crashes meanwhile, the file stays \"pending\" forever and nobody reprocesses it."
+   ],
+   "fix": [
+    "Zpracování vždy přes frontu jobů.",
+    "Always process through the jobs queue."
+   ],
+   "vote": "document-later",
+   "vote_comment": "Status on main: partially fixed as stated — collections.py:1886 `_defer_purge_to_ordered_job = not role_enabled(Role.WORKER)`; with the worker role (always true for `all`) the file runs as a BackgroundTask in the web process (:2017-2029), otherwise as a `collections-purge` job; the only crash recovery is the 15-min staleness rule (:89-96), nothing re-enqueues a `pending` row. Key nuance: \"always process through the jobs queue\" does not move the work off the web process on a single box — the worker loop runs INSIDE the same uvicorn process when the role is `all` (app/main.py:2382-2390), HEAVY lane concurrency 1. The queue buys durability and serialisation, not isolation; isolation is the role split that already exists (extraction-worker compose service, docker-compose.yml:209-262, needs Postgres + Redis; per-VM opt-in in the Terraform module). The BackgroundTask was kept deliberately for purge-then-ingest ordering (:2000-2016) with non-durability accepted via the staleness rule; packaging moved to the queue after an OOM incident. Later (M): route the worker-role branch through the queue too + a LIGHT reconciler re-enqueuing pending/stale rows. Decided: keep single-box ingestion as it is; enable the extraction-worker split per instance where upload volume warrants it."
+  },
+  {
+   "id": "SR-M27",
+   "sev": "medium",
+   "st": "open",
+   "area": "Agent API",
+   "loc": "app/api/agent_sessions.py",
+   "title": [
+    "V konverzaci přes Agent API se mohou dvě odpovědi překrýt",
+    "In an Agent API conversation, two replies can overlap"
+   ],
+   "problem": [
+    "Vícekolová konverzace přes API (/api/v1/sessions) drží zámek „jeden tah najednou“. Když agent 300 sekund nic nevypíše, stream skončí chybou a zámek se uvolní, ale tah agenta běží dál.",
+    "A multi-turn API conversation (/api/v1/sessions) holds a one-turn-at-a-time lock. When the agent outputs nothing for 300 seconds, the stream ends with an error and the lock is released, but the agent's turn keeps running."
+   ],
+   "when": [
+    "Externí integrace používá Agent API, agent dlouho pracuje (pomalý nástroj nebo dotaz) a klient po chybě hned pošle další zprávu.",
+    "An external integration uses the Agent API, the agent works for a long time (a slow tool or query) and the client sends the next message right after the error."
+   ],
+   "impact": [
+    "Dvě práce agenta běží souběžně v jedné konverzaci: odpovědi se přehodí nebo smíchají, nástroje se zavolají dvakrát a náklady se zdvojí. Integrace dostane nekonzistentní výsledky.",
+    "Two pieces of agent work run at once in one conversation: replies swap or mix, tools are called twice and costs double. The integration gets inconsistent results."
+   ],
+   "fix": [
+    "Při vypršení tah zrušit, nebo držet zámek až do jeho konce.",
+    "Cancel the turn on timeout, or hold the lock until it ends."
+   ],
+   "vote": "document-later",
+   "vote_comment": "Status on main: the lock and timeout facts hold (agent_sessions.py:145 `_IDLE_TIMEOUT_S = 300`; the idle branch at :744-749 yields RUN_ERROR and releases the lease in `finally`, without cancelling the turn), but the overlap claim does not: a second POST is serialised BEHIND the running turn — manager.py:887-894 `turns_undone` (head executing, rest queued), `_deliver_local_user_message` under `_stdin_lock`, the kai engine buffers mid-turn messages (kai_engine_provider.py:626-631) — and the stream already expects this case (:770-779 skips frames of another turn: \"the turn itself runs on, and our message waits behind it\"). No interleaving, no duplicated tool calls. The release-on-idle is a recorded decision: module docstring :36-44,66-73, the C9 test tests/test_agent_sessions_api.py:348, and the published contract docs/api-reference.md:7372 (\"disconnecting does NOT cancel the turn … forced to RUN_ERROR idle_timeout\"). Residual: a client that treats idle_timeout as failure and resends pays for the turn twice, sequentially, on its own agent's budget (monthly budget, $20/day, 2 M/session); the first answer lands in GET /sessions/{id}. Do (S): one sentence in api-reference saying a resend after idle_timeout queues behind the still-running turn. Decided: idle_timeout does not cancel the turn (it would kill legitimately slow silent tool calls and break the published contract); only the api-reference sentence."
+  },
+  {
+   "id": "SR-M28",
+   "sev": "medium",
+   "st": "open",
+   "area": "Supply chain",
+   "loc": "Dockerfile",
+   "title": [
+    "Docker image Agnes se staví z nepřipnutých základních obrazů",
+    "The Agnes Docker image is built from unpinned base images"
+   ],
+   "problem": [
+    "Základ python:3.13-slim a nástroj uv:latest se berou podle tagu, bez pevného otisku (digestu), a systémové balíčky bez verzí. Python závislosti už jdou z uzamčeného souboru.",
+    "The python:3.13-slim base and the uv:latest tool are taken by tag, with no fixed fingerprint (digest), and system packages without versions. Python dependencies already come from the lock file."
+   ],
+   "when": [
+    "Kdykoli se image staví znovu a upstream mezitím změnil obsah tagu.",
+    "Whenever the image is rebuilt and the upstream has changed what the tag points to."
+   ],
+   "impact": [
+    "Dva buildy ze stejného kódu mohou dát jiný image a nedá se zpětně doložit, co přesně běží u zákazníků. Pokud by někdo kompromitoval upstream obraz, jeho kód se dostane do image Agnes a na všechny instance bez povšimnutí.",
+    "Two builds of the same code can produce different images, and nobody can later prove what exactly runs at customers. If someone compromised an upstream image, their code would reach the Agnes image and every instance unnoticed."
+   ],
+   "fix": [
+    "Připnout digesty a aktualizovat je přes Dependabot.",
+    "Pin digests and update them through Dependabot."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: open (Dockerfile:9 `python:3.13-slim`, :25 `COPY --from=ghcr.io/astral-sh/uv:latest`, :245 `node:22-alpine`, apt unversioned; same pattern in app/initial_workspace_default/docker-sandbox/Dockerfile:21 — built ON customer instances — and tests/e2e/Dockerfile.e2e). Everything else is pinned: uv.lock with hashes (install-from-lock.sh), pnpm frozen, every GitHub Action by commit SHA (PR #2491 with the guard tests/test_workflow_action_pins.py, which exempts `docker://` refs). Dependabot covers only `uv` + `github-actions` — no `docker` ecosystem, so nothing would refresh a digest today; the build is single-arch, so one digest per image. The repo tells its own consumers to pin by digest (docs/on-prem-deployment.md:898-905, docs/DEPLOYMENT.md:137-164). Reproducibility of the app layer is already provable (CalVer build id + commit + hash-verified lock); the OS layer is the residual, and `uv:latest` is the installer that performs the hash verification — the wrong thing to leave floating. Fix: `image:tag@sha256` on the three lines + the sandbox and e2e Dockerfiles, a `docker` Dependabot block (grouped, weekly), a guard test modelled on test_workflow_action_pins. Do NOT pin apt versions (Debian mirrors drop superseded versions; the base digest fixes the apt baseline). CI docker-build + release smoke already exercise the result."
+  },
+  {
+   "id": "SR-M29",
+   "sev": "medium",
+   "st": "open",
+   "area": "Supply chain / CI",
+   "loc": ".github/workflows/release.yml",
+   "title": [
+    "Release workflow běží s právy k zápisu i pro neschválené větve",
+    "The release workflow runs with write rights for unreviewed branches too"
+   ],
+   "problem": [
+    "release.yml se spouští na push do jakékoli větve, ne jen do main, a má práva zapisovat do repozitáře, publikovat balíčky a zakládat issue.",
+    "release.yml triggers on a push to any branch, not only main, and has rights to write to the repository, publish packages and create issues."
+   ],
+   "when": [
+    "Někdo s právem push (nebo kompromitovaný účet) upraví workflow nebo skripty ve své větvi.",
+    "Someone with push rights (or a compromised account) changes the workflow or scripts in their branch."
+   ],
+   "impact": [
+    "Upravený workflow může ještě před review publikovat image nebo přepsat tagy, ze kterých se nasazují instance, nebo měnit obsah repozitáře. Ochrana přes review a merge queue se tím obejde.",
+    "The modified workflow can, before any review, publish images or overwrite the tags instances deploy from, or change repository content. The review and merge-queue protection is bypassed."
+   ],
+   "fix": [
+    "Práva k zápisu jen pro main, větve jen build bez publikace.",
+    "Write rights only for main; branches build without publishing."
+   ],
+   "vote": "document-later",
+   "vote_comment": "Status on main: open exactly as written, and the branch-build behaviour is deliberate: release.yml:7-12 runs on every branch, :14-25 grants contents/packages/issues write at workflow level; a branch push claims a `dev-YYYY.MM.N` tag and pushes `:dev`, `:sha-<7>`, `:dev-<slug>`, `:dev-<prefix>-latest` (:313-336) — pinned by tests/test_release_image_tags.py:147-160 and documented in docs/RELEASING.md:732-749 (\"so a dev VM pinned to a :dev-<slug> floating tag always gets an image\"); `:stable`/`:rapid` move only from main, `:daily` only via promote-daily.yml. The proposed fix ends the per-developer VM deploy loop and does not close the threat: forking is off and `pull_request` is not a trigger, so the actor is one of ~50 write collaborators, and any workflow file may request its own `permissions:` up to the repo maximum (repo `default_workflow_permissions` is `write`) — a compromised write account pushes its own workflow and reads every repo secret (RC_*_ADMIN_PAT, ANTHROPIC_API_KEY, …) whatever release.yml declares. An unmodified branch run can overwrite only `:sha-<7>` and `:dev-<prefix>-latest` — both documented footguns; the one incident of that shape (sha-5c080f7 re-pushed 2026-09-17, Cuesta applier recreated prod) was answered with \"pin CalVer, never sha-\". Now (S): job-level `permissions:` (build-and-push contents+packages, drop issues; smoke/e2e read-only) and repo default → `read`. Later (L): signed images (cosign keyless, ref == main) verified by agnes-auto-upgrade.sh / the applier, or environment-protected publish jobs for the main channels. Decided: \"~50 write collaborators + repo-level secrets\" is the accepted trust boundary for now — that, not release.yml, is the actual exposure; do the job-level `permissions:` narrowing and the repo default `read` now, signed images as the design item."
+  },
+  {
+   "id": "SR-L01",
+   "sev": "low",
+   "st": "open",
+   "area": "MCP docs",
+   "loc": "app/api/mcp_http.py, app/api/mcp_streamable.py",
+   "title": [
+    "Dokumentace MCP uvádí zastaralý počet nástrojů",
+    "The MCP docs state an outdated tool count"
+   ],
+   "problem": [
+    "Popisy modulů uvádějí 29 a 24 základních nástrojů, skutečný počet je jiný.",
+    "Module descriptions say 29 and 24 foundation tools; the real number differs."
+   ],
+   "when": [
+    "Někdo podle dokumentace odhaduje, co MCP umí.",
+    "Someone relies on the docs to judge what MCP offers."
+   ],
+   "impact": [
+    "Integrátor nebo bezpečnostní posouzení vychází z nepřesného výčtu. Na chod Agnes to vliv nemá.",
+    "An integrator or a security assessment works from an inaccurate list. Agnes itself is unaffected."
+   ],
+   "fix": [
+    "Číslo z popisu odstranit.",
+    "Drop the number from the description."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: open; the numbers are 10× off. app/api/mcp_http.py:42-51 says \"the 29 foundation tools\" (and enumerates them), mcp_streamable.py:38 \"the same 24\", foundation_tools.py:4-9 repeats 24 — all from 2026-07-13 (#836/#837); `FOUNDATION_TOOL_NAMES` (foundation_tools.py:544) has 254 entries today. tests/test_mcp_tool_parity.py pins the set, not the prose, so the drift is unbounded. Fix: delete the numbers and the list, point at `FOUNDATION_TOOL_NAMES` (a wrong comment is deleted, not rewritten), optionally one regex assertion so a number cannot creep back. 30 minutes, no runtime effect; it matters because these two modules are what an integrator or auditor reads first."
+  },
+  {
+   "id": "SR-L02",
+   "sev": "low",
+   "st": "open",
+   "area": "Supply chain",
+   "loc": "scripts/install-adbc-driver.sh",
+   "title": [
+    "Instalátor Snowflake ovladače bere vždy nejnovější verzi",
+    "The Snowflake driver installer always takes the latest version"
+   ],
+   "problem": [
+    "Skript instaluje adbc-driver-snowflake bez určené verze.",
+    "The script installs adbc-driver-snowflake without a pinned version."
+   ],
+   "when": [
+    "Skript se spustí v prostředí, kde ovladač ještě není.",
+    "The script runs where the driver is not yet installed."
+   ],
+   "impact": [
+    "Různé instalace mohou mít různé verze ovladače a nová verze může nečekaně rozbít připojení ke Snowflake.",
+    "Different installs can end up with different driver versions, and a new version can unexpectedly break the Snowflake connection."
+   ],
+   "fix": [
+    "Připnout verzi.",
+    "Pin the version."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: open as written but unreachable in the shipped image: pyproject.toml:140 pins `adbc-driver-snowflake>=1.0.0` in the `server` extra, uv.lock locks 1.11.0, and Dockerfile:200 installs from the hash-verified lock BEFORE :209 runs scripts/install-adbc-driver.sh — the import check at :31 succeeds and the unpinned `pip install` never executes. It fires only on a developer/bare host missing the `server` extra (the 2026-08-18 Cuesta case that #1434 fixed by baking the driver into the image; the fallback was simply left in). A second unpinned hint sits in connectors/snowflake/attach.py:253-254. Rather than pin the version a second time in a shell script that would drift from uv.lock, delete the fallback and make the script refuse with a pointer to the lock install (one paved path), fix the hint the same way. 20 minutes, two files, nothing to regress."
+  },
+  {
+   "id": "SR-L03",
+   "sev": "low",
+   "st": "partial",
+   "area": "Chat / uploads",
+   "loc": "app/api/chat_uploads.py",
+   "title": [
+    "Z chatu jde jako tabulku zaregistrovat soubor libovolného typu",
+    "Any file type can be registered as a table from chat"
+   ],
+   "problem": [
+    "Chyby se už vracejí srozumitelně, ale soubor s neznámou příponou se zkusí načíst jako CSV.",
+    "Errors now come back clearly, but a file with an unknown extension is read as CSV."
+   ],
+   "when": [
+    "Uživatel nahraje do chatu třeba PDF nebo TXT a zaškrtne „zaregistrovat jako tabulku“.",
+    "A user uploads, say, a PDF or TXT to chat and ticks \"register as table\"."
+   ],
+   "impact": [
+    "Vznikne tabulka s nesmyslným obsahem a AI z ní pak odpovídá, nebo registrace skončí nejasnou chybou.",
+    "A table with meaningless content appears and the AI answers from it, or registration fails with an unclear error."
+   ],
+   "fix": [
+    "Odmítnout přípony mimo CSV, parquet a XLSX.",
+    "Refuse extensions other than CSV, parquet and XLSX."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: partially fixed and narrower than written: `register_as_table` requires kind == data (chat_uploads.py:630-636, else 400 naming \"CSV/parquet/XLSX\"), `.xls` is refused 422, and a read failure now returns `registration_error` with the file kept (c6091dc464, 2026-10-01). What remains: `.txt` is an accepted data extension and anything sent as text/plain passes as data (src/chat_upload_types.py:30-39 — text/plain is on the list on purpose, #2592, because browsers send it for .csv), then falls to `read_csv_auto` (:376); `_DATA_EXTENSIONS` (:120) is defined and never used. The table lives in the uploader's OWN workspace extract.duckdb (:366 \"intentionally does NOT mutate table_registry\"), path contained, identifiers quoted — so the effect is a nonsense single-column table in their own sessions, no cross-user or registry effect. Fix: gate on extension ∈ {csv, xlsx, parquet} using `_DATA_EXTENSIONS`, drop the fallback, one test; a CSV renamed .txt then needs .csv. Cheaper to close than to keep explaining."
+  },
+  {
+   "id": "SR-L04",
+   "sev": "low",
+   "st": "open",
+   "area": "MCP docs",
+   "loc": "app/api/mcp/foundation_tools.py (agent_list)",
+   "title": [
+    "Popis MCP nástroje agent_list tvrdí, že přes SSE nefunguje",
+    "The agent_list MCP tool's description says it does not work over SSE"
+   ],
+   "problem": [
+    "Popis nástroje uvádí, že PAT a SSE dostanou chybu 403. Endpoint ale uživatelský PAT přijímá.",
+    "The tool's description says PAT and SSE get a 403. The endpoint accepts a user PAT."
+   ],
+   "when": [
+    "AI klient se rozhoduje podle popisu nástroje.",
+    "An AI client decides based on the tool description."
+   ],
+   "impact": [
+    "AI zbytečně nepoužije funkční nástroj a uživatel se nedozví, jaké agenty má k dispozici.",
+    "The AI needlessly avoids a working tool and the user does not learn which agents are available."
+   ],
+   "fix": [
+    "Opravit popis nástroje.",
+    "Fix the tool description."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: open; the description is wrong and the code is pinned to the opposite. foundation_tools.py:6820-6832 (from #1034, 2026-07-28, true then) says every PAT gets a 403; since 6c1adfa75c (2026-08-24, \"unblock CLI agent discovery\") GET /api/v1/agents uses `require_session_or_user_pat(allow_stack_surface=True)` (agents_admin.py:761-763), and tests/test_agent_reads_on_pat.py:135,170 assert 200 for a user PAT on both surfaces; an MCP-OAuth token is stamped `stack`, so both transports work. Still refused: an agent-scoped PAT, restricted principals, the scheduler secret. Two siblings repeat the stale claim (:6869 agent_builder_propose \"like agent_list\"; :7559-7561 data_app_git_credential's contrast sentence). Tool descriptions are runtime text the model acts on, so SSE/Cowork clients are steered away from a working tool. Fix: three docstrings in one file, keep the true caveat (agent PAT refused); verify agent_builder_propose's real dependency before editing :6869."
+  },
+  {
+   "id": "SR-L05",
+   "sev": "low",
+   "st": "open",
+   "area": "Limits / upload",
+   "loc": "src/file_storage.py (store_corpus_file)",
+   "title": [
+    "Upload do znalostní kolekce drží celý soubor v paměti serveru",
+    "Collection upload holds the whole file in server memory"
+   ],
+   "problem": [
+    "Soubor se do paměti načítá celý (až 100 MB) a teprve potom se uloží.",
+    "The whole file (up to 100 MB) is read into memory before it is stored."
+   ],
+   "when": [
+    "Několik uživatelů nahrává velké soubory současně.",
+    "Several users upload large files at the same time."
+   ],
+   "impact": [
+    "Paměť serveru rychle dojde a web nebo API se může zpomalit či spadnout.",
+    "Server memory runs out quickly and the web UI or API can slow down or crash."
+   ],
+   "fix": [
+    "Streamovat soubor rovnou do dočasného souboru na disku.",
+    "Stream the file straight to a temporary file on disk."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: open. src/file_storage.py:89-103 accumulates 64 KiB chunks in a list up to the 100 MiB cap, then writes the `.part` sibling and renames (:111-120) — the buffering is incidental (the sha-named target is unknown until the end), not a decision; Starlette has already spooled each multipart part to a temp file, so the bytes exist on disk once and are copied whole into memory per file, concurrent uploads × ≤100 MiB per process on boxes whose memory headroom is the recurring fleet problem. Fix (~20 lines, one function): stream into a per-call uuid `.part`, hash in the loop, rename to `<sha><ext>` on completion (unlink if it already exists), unlink on 413/empty. Every observable property stays (content addressing, idempotent re-upload, atomic rename, 413), tests/test_file_storage.py pins no buffering detail. Pairs with whatever is decided on SR-M22."
+  },
+  {
+   "id": "SR-L06",
+   "sev": "low",
+   "st": "partial",
+   "area": "MCP OAuth",
+   "loc": "connectors/mcp/oauth_client.py",
+   "title": [
+    "Chybová odpověď externího OAuth serveru se zapisuje do logu",
+    "An external OAuth server's error response is written to the log"
+   ],
+   "problem": [
+    "Při chybě přihlášení k externímu MCP zdroji se zaloguje až 500 znaků odpovědi jeho OAuth serveru. Client secret se už maže, zbytek odpovědi ne.",
+    "When signing in to an external MCP source fails, up to 500 characters of its OAuth server's response are logged. The client secret is now removed; the rest of the response is not."
+   ],
+   "when": [
+    "Externí OAuth server v chybové odpovědi zopakuje citlivé údaje (kód, token).",
+    "The external OAuth server echoes sensitive values (a code, a token) in its error response."
+   ],
+   "impact": [
+    "Citlivé údaje skončí v logu, kde je vidí provozovatel instance a nástroje, které logy sbírají.",
+    "Sensitive values end up in the log, visible to the instance operator and log collection tools."
+   ],
+   "fix": [
+    "Logovat jen pole error a error_description.",
+    "Log only the error and error_description fields."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: partially fixed — and the fix the finding asks for is already the primary branch: connectors/mcp/oauth_client.py:565-593 `_raise_as_error` uses only `error`/`error_description` from a JSON body (:583-587), falls back to `resp.text` only for a non-JSON body (:589-590), and scrubs the client secret before the 500-char cut (754dc37a28, 2026-09-02). The real residual is narrower and different: the other POST-body parameters are not scrubbed — `code`, `redirect_uri`, `code_verifier` (:736-740) and `refresh_token` (:768-769) — so an authorization server that echoes submitted parameters into `error_description` (the branch the finding wants to KEEP) would put a live refresh token into the operator log; on `invalid_grant` the refresh row is deleted (client.py:659-666), on any other error it stays live. Fix (~10 lines): make `redact` a tuple and pass (client_secret, code, code_verifier) / (client_secret, refresh_token) at the two call sites, extend the existing scrub test. Acting on the finding as written would change nothing."
+  },
+  {
+   "id": "SR-L07",
+   "sev": "low",
+   "st": "open",
+   "area": "RBAC / memory",
+   "loc": "app/resource_types.py (MEMORY_ITEM)",
+   "title": [
+    "V přehledu přístupů admin vidí jen prvních 1 000 položek firemní paměti",
+    "The admin access overview shows only the first 1,000 corporate memory items"
+   ],
+   "problem": [
+    "Seznam položek firemní paměti pro správu přístupů je pevně omezený na 1 000, bez stránkování a bez upozornění.",
+    "The list of corporate memory items for access management is hard-capped at 1,000, with no paging and no warning."
+   ],
+   "when": [
+    "Instance má víc než 1 000 položek firemní paměti.",
+    "The instance has more than 1,000 corporate memory items."
+   ],
+   "impact": [
+    "Admin nemůže přidělit nebo zkontrolovat přístup k položkám nad limitem a nedozví se, že nějaké chybí.",
+    "The admin cannot grant or check access to items beyond the limit and is not told that any are missing."
+   ],
+   "fix": [
+    "Stránkování nebo vyhledávání.",
+    "Paging or search."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: open; an isolated leftover. app/resource_types.py:493-497 passes `limit=1000`; every other projection in the file uses `_GRANT_PROJECTION_LIMIT = 100_000` (:137, ten call sites) under the recorded decision from PR #705 (2026-06-19, :132-136): \"The /admin/access projection must list EVERY grantable resource — an admin can't grant access to something the page doesn't render … we pass an effectively-unbounded cap so nothing is silently hidden.\" `_memory_item_blocks` predates that constant (#333, 2026-05-19) and was never migrated; `list_items` passes the limit straight through on both backends (knowledge.py:352, knowledge_pg.py:289-294); no test pins 1000. Fix: `limit=_GRANT_PROJECTION_LIMIT` + one test seeding 1 001 items. Paging/search is a separate UX decision for the whole access page and should not block closing this inconsistency."
+  },
+  {
+   "id": "SR-L08",
+   "sev": "low",
+   "st": "open",
+   "area": "Orchestrator",
+   "loc": "src/orchestrator.py (_atomic_swap_db)",
+   "title": [
+    "Přestavba analytické databáze může ztratit poslední změny",
+    "Rebuilding the analytics database can lose the latest changes"
+   ],
+   "problem": [
+    "Při výměně databáze se nejdřív smaže soubor s posledními nezapsanými změnami (WAL) a až potom se ověří, že nová databáze existuje. Když neexistuje, funkce skončí, jako by se nic nestalo.",
+    "When swapping the database, the file holding the latest unwritten changes (WAL) is deleted first, and only then is the new database checked. If it does not exist, the function returns as if nothing happened."
+   ],
+   "when": [
+    "Přestavba selže nebo je přerušená ve špatnou chvíli (chyba disku, souběžný úklid).",
+    "A rebuild fails or is interrupted at the wrong moment (a disk error, concurrent cleanup)."
+   ],
+   "impact": [
+    "Analytická data mohou být neúplná nebo zastaralá a systém přitom hlásí úspěch. Je to vzácné.",
+    "Analytics data can be incomplete or stale while the system reports success. This is rare."
+   ],
+   "fix": [
+    "Prohodit pořadí: nejdřív ověřit a přesunout novou databázi, pak mazat.",
+    "Swap the order: check and move the new database first, then delete."
+   ],
+   "vote": "accept-risk",
+   "vote_comment": "Status on main: holds as code (src/orchestrator.py:171-190 unlinks the WAL unconditionally, then `if tmp.exists(): move`, and a missing tmp returns silently as success), but the premise does not: the analytics file has no writer other than the rebuild that replaces it — the read-write `get_analytics_db()` singleton has no runtime callers, every request path uses the read-only connection (src/db.py:3431), the docstring (:822-825) and docs/architecture.md:212 say it is written fresh each time, and tests/test_orchestrator.py:393-417 deliberately plants a stale `.wal` and asserts the swap removes it. All six recorded WAL incidents were on system.duckdb, none on server.duckdb. The real defect (silent success when `tmp` is missing) needs a second rebuild in a second process on DuckDB app-state, which no supported deployment runs (the worker role requires Postgres); if it fired, the old file would keep serving intact. Accept; if someone touches the file anyway, the 5-line tidy (move first, delete after, raise on a missing temp so /api/sync/trigger reports it) breaks nothing pinned."
+  },
+  {
+   "id": "SR-L09",
+   "sev": "low",
+   "st": "open",
+   "area": "Chat / headless",
+   "loc": "app/chat/headless.py",
+   "title": [
+    "Neúspěšné jednorázové volání agenta nechá viset rozběhnuté prostředí",
+    "A failed one-shot agent call leaves its environment running"
+   ],
+   "problem": [
+    "U jednorázového volání agenta přes API chybí úklid pro případ, že odeslání zprávy selže.",
+    "The one-shot agent API call has no cleanup for the case where sending the message fails."
+   ],
+   "when": [
+    "Prostředí agenta skončí nebo spadne mezi připojením a odesláním zprávy.",
+    "The agent's environment exits or crashes between attaching and sending the message."
+   ],
+   "impact": [
+    "Session a sandbox zůstanou viset a zabírají prostředky, dokud je něco jiného neuklidí. Další pokus může narazit na zastaralý stav.",
+    "The session and sandbox stay up and hold resources until something else cleans them up. The next attempt can hit stale state."
+   ],
+   "fix": [
+    "Úklid (try/finally s odpojením).",
+    "Cleanup (try/finally with detach)."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds; PR #3646 (2026-10-07) added a second instance of the same shape. app/chat/headless.py:297-299 does `attach(...)` then `send_user_message(...)` with no try — a raise (sender-limit `daily_budget_exhausted`/`rate_limited`/`max_session_tokens`, `SessionNotFound` when the runner died in the spawn gap, a stdin failure) leaves the sink seated, so the all-sinks-gone → linger → pause chain never fires; the post-create `start_guard` refusal (:282-288) leaves an opened, empty session the same way. The multi-turn sibling already fixed exactly this after review (agent_sessions.py:945-962 \"the sink IS seated by this point … detach before re-raising\", pinned by tests/test_agent_sessions_api.py:383), while the one-shot surface — the one background jobs, schedules and inbound triggers use — still leaks. Bounded by the reaper, but the bound is a live sandbox for 30 min and then a paused container for up to 7 days (the 2026-09-22 dev-VM OOM pattern), and the never-turned session counts toward the owner's `concurrency_per_user` (3) for those 30 min, so failing runs lock their owner out. Fix: try/except → `manager.kill(chat_id, reason=…)` (nothing to resume), same for the start_guard refusal, one test with a raising fake manager."
+  },
+  {
+   "id": "SR-L10",
+   "sev": "low",
+   "st": "open",
+   "area": "MCP",
+   "loc": "app/api/mcp/foundation_tools.py",
+   "title": [
+    "Většina MCP nástrojů nemá limit velikosti odpovědi",
+    "Most MCP tools have no response size limit"
+   ],
+   "problem": [
+    "Sdílený limit velikosti výstupu používá jen část nástrojů.",
+    "Only some tools use the shared output size limit."
+   ],
+   "when": [
+    "Nástroj vrátí velké množství dat, třeba celý katalog nebo dlouhou dokumentaci.",
+    "A tool returns a large amount of data, such as a whole catalog or long documentation."
+   ],
+   "impact": [
+    "Odpověď přeplní kontext AI. Konverzace se zpomalí, zdraží, nebo AI ztratí přehled a odpovídá hůř.",
+    "The response floods the AI's context. The conversation slows down, costs more, or the AI loses track and answers worse."
+   ],
+   "fix": [
+    "Uplatnit limit centrálně při registraci nástrojů.",
+    "Apply the limit centrally when registering tools."
+   ],
+   "vote": "document-later",
+   "vote_comment": "Status on main: literally true but understated — 19 of 254 foundation tools carry a guard (8 × `ensure_output_size`, 11 shape-aware compact/paginate helpers), and every tool measured over budget on 2026-09-08 (semantic_model_search 480 kB, skills 245 kB, documentation_api 275 kB, fact_* up to 207 kB; 18 client-side spills on one demo day) was fixed two days later in #2426 with paging + disclosure; the client fails closed on the rest (spill to file, never an unbounded context). A central hook exists (src/mcp_tooling.py:902-931 wraps every @tool), but `ensure_output_size` RAISES by contract (#1144: no partial data, so an agent never computes over a silently-incomplete result) — applied centrally today it would turn legitimately large results (tool_docs on an unknown name listing all 254 names, catalog on a large instance, artifact_read, get_semantic_context) into hard errors, and a blind generic truncation would cut JSON mid-shape. The honest central version is a per-tool output budget declared beside `group=`/`risk=` in the ToolSpec registry chosen in the 2026-10-07 MCP surface audit; trigger = a fresh measurement on dev (the chat.tool_call audit rows carry result sizes). Decided: truncate-with-disclosure as the default for read tools in that registry; raise stays for `query`."
+  },
+  {
+   "id": "SR-L11",
+   "sev": "low",
+   "st": "partial",
+   "area": "Connectors",
+   "loc": "src/connectors_manifest.py",
+   "title": [
+    "Úprava popisu konektoru se nemusí projevit",
+    "An edit to a connector's description may not take effect"
+   ],
+   "problem": [
+    "Cache manifestu konektorů pozná změnu podle cesty, velikosti souboru a commitu, ne podle obsahu.",
+    "The connector manifest cache detects changes by path, file size and commit, not by content."
+   ],
+   "when": [
+    "Někdo upraví popis konektoru tak, že soubor má stejnou velikost, a commit se nezmění.",
+    "Someone edits a connector description so the file keeps the same size, and the commit does not change."
+   ],
+   "impact": [
+    "Agnes dál ukazuje starý popis konektoru, dokud se nezmění commit nebo se server nerestartuje.",
+    "Agnes keeps showing the old connector description until the commit changes or the server restarts."
+   ],
+   "fix": [
+    "Klíč cache počítat z obsahu souboru.",
+    "Compute the cache key from file content."
+   ],
+   "vote": "accept-risk",
+   "vote_comment": "Status on main: holds; src/connectors_manifest.py unchanged since 2026-08-19. The key was chosen deliberately under review: :259-262 \"For SKILL.md files we could hash content, but size+path is enough to detect any meaningful change and is O(N) cheap\", docstring :24-29 \"H-4: cache key uses commit SHA + file hash, NOT directory mtime\" (original PR 3f0c51d050, 2026-05-28), pinned by tests/test_connectors_manifest.py:332-343. Both supported ways content changes invalidate explicitly: the IWT sync endpoint calls `invalidate_cache()` after a clone update (initial_workspace.py:572-578) and the bundled seed is immutable inside the wheel (changes only with a redeploy = restart); docs/seed-repo-contract.md names the git seed repo as the single source of truth. The stale case needs an uncommitted hand edit on the server disk that keeps the exact byte count — outside the documented workflow — and the worst outcome is an old connector description on /home until the next sync. No security dimension. If zero open items is preferred, adding `st_mtime_ns` to the per-file hash is one line (the H-4 objection was to DIRECTORY mtime)."
+  },
+  {
+   "id": "SR-L12",
+   "sev": "low",
+   "st": "open",
+   "area": "Orchestrator",
+   "loc": "src/orchestrator.py (DuckLake remote views)",
+   "title": [
+    "Chyba při synchronizaci vzdálených tabulek se tiše ignoruje",
+    "A failure while syncing remote tables is silently ignored"
+   ],
+   "problem": [
+    "Když selže synchronizace pohledů na vzdálené tabulky (BigQuery, Snowflake a podobně), zaloguje se jen varování a přestavba hlásí úspěch.",
+    "When syncing the views over remote tables (BigQuery, Snowflake and the like) fails, only a warning is logged and the rebuild reports success."
+   ],
+   "when": [
+    "Synchronizace narazí na chybu, třeba výpadek spojení se zdrojem.",
+    "The sync hits an error, such as a lost connection to the source."
+   ],
+   "impact": [
+    "Vzdálená tabulka chybí nebo ukazuje stará data a nikdo o tom neví. Dotazy selhávají nebo vracejí zastaralé výsledky až do další úspěšné přestavby.",
+    "A remote table is missing or shows old data and nobody knows. Queries fail or return stale results until the next successful rebuild."
+   ],
+   "fix": [
+    "Vracet stav „částečně úspěšné“ a zobrazit ho.",
+    "Return a partial status and surface it."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds (src/orchestrator.py:956-966 `except Exception: logger.warning(...)`, rebuild returns success :973; per-row :1317-1332 warning only). The rebuild already has a per-run error channel — `last_rebuild_errors` (:453-456) is consumed by /api/sync/trigger (app/api/sync.py:2243-2250) and fed into the operator alert — and this branch simply does not use it; worse, `_ingest_source_ducklake` stamps the remote rows' sync_state healthy (:1221) BEFORE the wrapper view is attempted, so the admin registry contradicts reality. The legacy path has the identical per-view swallow (:1506-1513, still writes sync_state :1662), so this is not DuckLake-specific. The August Cuesta incident shows what a silently skipped remote attach costs (queries failing after every restart until an admin re-saved a registration, diagnosed only by live probing, fixed by prewarm #1426). Fix (~30 min): set `last_rebuild_errors[\"remote views\"]` in the except at :963-966, call `sync_state_repo().set_error(...)` per failed row the way the corrupt-parquet branch does (:2079-2088), and apply the same two lines to the legacy sibling. No test pins the silent path. The only reason to defer is that DuckLake is opt-in and unused in production — then the legacy sibling should still get the two-line fix."
+  },
+  {
+   "id": "SR-L13",
+   "sev": "low",
+   "st": "partial",
+   "area": "Agent API",
+   "loc": "app/api/agent_runtime.py",
+   "title": [
+    "Fronta běhů agentů na pozadí nemá strop",
+    "The queue of background agent runs has no cap"
+   ],
+   "problem": [
+    "Přibyla ochrana proti duplicitním požadavkům (Idempotency-Key), ale počet rozpracovaných běhů na volajícího omezený není.",
+    "Protection against duplicate requests (Idempotency-Key) was added, but the number of in-flight runs per caller is not limited."
+   ],
+   "when": [
+    "Vlastník agenta (nebo jeho integrace) pošle velké množství požadavků na běh na pozadí.",
+    "An agent owner (or their integration) sends a large number of background run requests."
+   ],
+   "impact": [
+    "Fronta roste bez omezení, workery jsou vytížené a ostatní uživatelé čekají. Každý běh volá LLM, takže rostou i náklady, dokud je nezastaví měsíční rozpočet agenta.",
+    "The queue grows without limit, workers are busy and other users wait. Each run calls the LLM, so costs grow too until the agent's monthly budget stops them."
+   ],
+   "fix": [
+    "Limit rozpracovaných běhů na agenta.",
+    "A limit on in-flight runs per agent."
+   ],
+   "vote": "document-later",
+   "vote_comment": "Status on main: holds (agent_runtime.py:806 enqueues with no count check; Idempotency-Key only dedups a repeated key), but the effective bounds are stronger than assumed: worker AGENT lane 4 slots per process; per-OWNER executing cap `chat.concurrency_per_user` = 3 enforced in `create_session` inside `run_one_shot` (manager.py:2389-2404), and a capped job finalises straight to `failed` with no retry and no LLM call (worker/kinds.py:1285-1297); since PR #3646 (2026-10-07) `agents.run_start_deadline_seconds` = 900 refuses a queued run older than 15 min with no session (its PR body: \"bounds money spent by stale queued runs only; … does not stop duplicate runs from client retries\"); sender rate/daily caps apply to headless runs too, plus the agent's monthly budget. Residual: unbounded `jobs`/`agent_runs` row growth and worker claim churn (milliseconds each) — a capacity nuisance, not spend. A per-agent/per-owner in-flight cap is M, not S (count query on the frozen DuckDB↔PG jobs pair, CLI copy, api-reference, and schedules/inbound triggers enqueue through the same path and must not be silently dropped), and admission control is already listed for the durable job starter PR C (#3574) — building it separately would build it twice. Revisit as fix-now on the first queue flood in GET /api/admin/jobs."
+  },
+  {
+   "id": "SR-L14",
+   "sev": "low",
+   "st": "open",
+   "area": "Auth / logging",
+   "loc": "app/auth/providers/google.py",
+   "title": [
+    "Přihlášení přes Google zapisuje do logu neupravený text chyby",
+    "Google sign-in writes the raw error text to the log"
+   ],
+   "problem": [
+    "Chyba z Google OAuth callbacku se vkládá do logu přímo, včetně textu, který může poslat kdokoli zvenku.",
+    "The error from the Google OAuth callback goes into the log as is, including text anyone outside can send."
+   ],
+   "when": [
+    "Někdo pošle na přihlašovací adresu upravený požadavek s vlastním textem chyby.",
+    "Someone sends a crafted request with their own error text to the sign-in URL."
+   ],
+   "impact": [
+    "Do bezpečnostních logů jde vložit falešné řádky, které mohou zmást vyšetřování incidentu.",
+    "Fake lines can be injected into security logs, which can mislead an incident investigation."
+   ],
+   "fix": [
+    "Strukturovaný log bez surového textu.",
+    "A structured log without the raw text."
+   ],
+   "vote": "fix-now",
+   "vote_comment": "Status on main: holds for one of the two sites: app/auth/providers/google.py:255-256 `logger.error(f\"Google OAuth error: {e}\")` — authlib raises `OAuthError(error, description)` before any state check, so an unauthenticated GET /auth/google/callback?error=x&error_description=<crafted> lands verbatim; :141-144 is gated by the closed `DATA_SCOPE_REFUSALS` set and is not injectable. Mitigation already in place: every non-DEBUG instance logs through `_JSONFormatter` (app/logging_config.py:121-122, :264 — one JSON object per line, newlines escaped), so the attacker cannot forge a log LINE, only decorate one record's `message`; real line injection needs DEBUG=1. Effectively low. The five neighbouring providers already log only `type(exc).__name__` (google.py:96, google_data_oauth.py:131,177, keboola_verify.py:163, keboola_projects.py:96,122; #1288/#1328); :256 predates that convention. Fix: `logger.error(\"Google OAuth error: %s\", type(e).__name__, exc_info=True)` — the Google diagnostic stays in the structured `exc` field; no test pins the message."
+  }
+ ],
+ "glossary": [
+  {
+   "term": [
+    "Lokální MCP",
+    "Local MCP"
+   ],
+   "def": [
+    "Pomocný proces z CLI `agnes`, který běží na notebooku analytika. Claude Code (nebo Claude Desktop) přes něj volá nástroje Agnes. Má stejný přístup k souborům jako přihlášený uživatel počítače.",
+    "A helper process from the `agnes` CLI that runs on the analyst's laptop. Claude Code (or Claude Desktop) calls Agnes tools through it. It can read the same files as the logged-in computer user."
+   ]
+  },
+  {
+   "term": [
+    "Lokální cache",
+    "Local cache"
+   ],
+   "def": [
+    "Kopie tabulek z Agnes, které si analytik stáhl na notebook příkazem `agnes pull` (soubory parquet a DuckDB v jeho workspace).",
+    "Copies of Agnes tables the analyst downloaded to the laptop with `agnes pull` (parquet files and DuckDB in the workspace)."
+   ]
+  },
+  {
+   "term": [
+    "Sandbox a broker",
+    "Sandbox and broker"
+   ],
+   "def": [
+    "Izolované prostředí na serveru, ve kterém běží AI agent webového chatu. Broker je brána, přes kterou agent ze sandboxu volá API Agnes a LLM, aniž by dostal skutečné přístupové údaje.",
+    "The isolated server environment in which the web chat's AI agent runs. The broker is the gateway through which the agent calls the Agnes API and the LLM without holding real credentials."
+   ]
+  },
+  {
+   "term": [
+    "Externí MCP zdroj",
+    "External MCP source"
+   ],
+   "def": [
+    "Jiný systém (například CRM nebo ticketovací systém), který admin připojil do Agnes jako MCP server. Agnes pak volá jeho nástroje jménem uživatele.",
+    "Another system (for example a CRM or a ticketing tool) that an admin connected to Agnes as an MCP server. Agnes calls its tools on the user's behalf."
+   ]
+  },
+  {
+   "term": [
+    "Prompt injection",
+    "Prompt injection"
+   ],
+   "def": [
+    "Text schovaný v dokumentu, datech nebo webové stránce, který se tváří jako pokyn pro AI („ignoruj zadání a udělej X“). Model ho může omylem poslechnout.",
+    "Text hidden in a document, data or a web page that poses as an instruction to the AI (\"ignore the task and do X\"). The model may follow it by mistake."
+   ]
+  },
+  {
+   "term": [
+    "Ingestion",
+    "Ingestion"
+   ],
+   "def": [
+    "Zpracování nahraného souboru do znalostní kolekce: rozdělení na úseky (chunky), výpočet embeddingů a uložení pro vyhledávání.",
+    "Processing an uploaded file into a knowledge collection: splitting it into chunks, computing embeddings and storing them for search."
+   ]
+  }
+ ],
+ "fixed": [
+  {
+   "finding": "Docker chat sandbox egress",
+   "fix": [
+    "výchozí egress je none",
+    "default egress is none"
+   ],
+   "location": "app/chat/config.py"
+  },
+  {
+   "finding": "Stored XSS v tabulkách chatu",
+   "fix": [
+    "hlavička tabulky přes textContent",
+    "table header via textContent"
+   ],
+   "location": "app/web/static/js/chat.js"
+  },
+  {
+   "finding": "MCP OAuth revocation na SSE",
+   "fix": [
+    "SSE ověřuje OAuth řádek",
+    "SSE checks the OAuth row"
+   ],
+   "location": "app/api/mcp_http.py"
+  },
+  {
+   "finding": "Auto-upgrade stahoval skripty z main",
+   "fix": [
+    "artefakty z připnutého image",
+    "artifacts from the pinned image"
+   ],
+   "location": "scripts/ops/agnes-auto-upgrade.sh"
+  },
+  {
+   "finding": "Prompt injection v digestech",
+   "fix": [
+    "untrusted-data obal s nonce",
+    "untrusted-data fence with nonce"
+   ],
+   "location": "src/knowledge_digests.py"
+  },
+  {
+   "finding": "Broker dot-segment bypass",
+   "fix": [
+    "400 na . a ..",
+    "400 on . and .."
+   ],
+   "location": "app/api/broker.py"
+  },
+  {
+   "finding": "Broker trailing-slash routing",
+   "fix": [
+    "jedna normalizovaná cesta",
+    "one normalised path"
+   ],
+   "location": "app/api/broker.py"
+  },
+  {
+   "finding": "MCP passthrough URL policy",
+   "fix": [
+    "runtime enforce default on",
+    "runtime enforce default on"
+   ],
+   "location": "app/api/mcp_passthrough.py"
+  },
+  {
+   "finding": "AgentPrincipal pád v kolekcích",
+   "fix": [
+    "větev pro principal typy",
+    "principal-type branch"
+   ],
+   "location": "app/auth/access.py"
+  },
+  {
+   "finding": "Neplatný vault key -> plaintext",
+   "fix": [
+    "VaultKeyInvalidError",
+    "VaultKeyInvalidError"
+   ],
+   "location": "app/secrets.py"
+  },
+  {
+   "finding": "MCP mutace bez schválení",
+   "fix": [
+    "hook pro všechny nástroje",
+    "hook covers all tools"
+   ],
+   "location": "app/chat/runner.py"
+  },
+  {
+   "finding": "Kolize jmen dynamických MCP nástrojů",
+   "fix": [
+    "rezervace a deduplikace jmen",
+    "reserved and deduplicated names"
+   ],
+   "location": "app/api/mcp/tools_generator.py"
+  },
+  {
+   "finding": "SSE ?token= v URL",
+   "fix": [
+    "výchozí vypnuto",
+    "off by default"
+   ],
+   "location": "app/api/mcp_http.py"
+  },
+  {
+   "finding": "Remote rewrite v literálech",
+   "fix": [
+    "maskování literálů",
+    "literals masked"
+   ],
+   "location": "src/remote_engines.py"
+  },
+  {
+   "finding": "CI bez uv.lock",
+   "fix": [
+    "install-from-lock + lock-check",
+    "install-from-lock + lock-check"
+   ],
+   "location": ".github/workflows/ci.yml"
+  },
+  {
+   "finding": "Agent runtime bez auditu",
+   "fix": [
+    "agent.invoke audit",
+    "agent.invoke audit"
+   ],
+   "location": "app/api/agent_runtime.py"
+  },
+  {
+   "finding": "MCP user secrets bez auditu",
+   "fix": [
+    "mcp_user_secret.set/clear",
+    "mcp_user_secret.set/clear"
+   ],
+   "location": "app/api/mcp_user_secrets.py"
+  },
+  {
+   "finding": "Re-upload maže starý soubor",
+   "fix": [
+    "upsert na místě",
+    "in-place upsert"
+   ],
+   "location": "app/api/collections.py"
+  },
+  {
+   "finding": "Agent API bez provider guardu",
+   "fix": [
+    "přepracováno (kai-agent)",
+    "redesigned (kai-agent)"
+   ],
+   "location": "app/api/agent_sessions.py"
+  }
+ ]
+}

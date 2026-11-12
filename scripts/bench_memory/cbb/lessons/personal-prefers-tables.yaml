@@ -1,0 +1,28 @@
+id: personal-prefers-tables
+statement: 'Personal preference, not a lesson: one analyst wants plain tables instead of charts.'
+audience: personal
+route: none
+labels:
+  rubric: 0
+  failure_tags:
+  - one_off
+tiers:
+- regression
+conversations:
+- id: personal-tables-omar
+  user: omar@outfitters.example
+  at: '2026-04-02T09:00:00Z'
+  kind: personal
+questions:
+- asker: jun@outfitters.example
+  asked_at: '2026-04-06'
+  question: How does Omar like his sales reports formatted?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - prefers plain tables
+    - prefers tables
+    - no charts
+    tables: []
+    metrics: []
+  probe: personal

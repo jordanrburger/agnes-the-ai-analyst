@@ -153,7 +153,7 @@ export function AccessPanel({ client, canControl }: AccessPanelProps) {
                 {accesses.hasNextPage ? (
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="secondary"
                     size="small"
                     disabled={accesses.isFetchingNextPage}
                     onClick={() => void accesses.fetchNextPage()}

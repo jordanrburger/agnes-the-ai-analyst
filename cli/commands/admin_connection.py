@@ -34,13 +34,12 @@ from __future__ import annotations
 
 import json
 import os
-import sys
-from pathlib import Path
 from typing import Optional
 
 import typer
 
 from cli.client import api_delete, api_get, api_post, api_put
+from cli.lib.user_input import read_user_text_or_stdin
 from src.connection_specs import (
     connection_source_types,
     connection_spec,
@@ -160,7 +159,7 @@ def _resolve_add_config(
     raw = config
     if config_file:
         try:
-            raw = sys.stdin.read() if config_file == "-" else Path(config_file).read_text()
+            raw = read_user_text_or_stdin(config_file)
         except OSError as exc:
             typer.echo(f"Error: could not read {config_file}: {exc}", err=True)
             raise typer.Exit(1) from exc
@@ -276,7 +275,7 @@ def _read_add_credential(token_file: Optional[str], token_env: Optional[str]) ->
     if token_file is None:
         return None
     try:
-        raw = sys.stdin.read() if token_file == "-" else Path(token_file).read_text()
+        raw = read_user_text_or_stdin(token_file)
     except OSError as exc:
         typer.echo(f"Error: could not read {token_file}: {exc}", err=True)
         raise typer.Exit(1) from exc
@@ -292,7 +291,9 @@ def list_specs(
     source_type: Optional[str] = typer.Option(None, "--source-type", help="Show only this source type"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """What each source type's ``--config`` needs, straight off the specs the
+    """Show what each source type's --config needs.
+
+    Read straight off the specs the
     admin API validates against (``src/connection_specs.py``) — so a new
     connector documents itself here the moment it registers one."""
     types = connection_source_types() if source_type is None else (source_type,)
@@ -364,7 +365,7 @@ def add_connection(
         help="Apply even when BigQuery tables would stop reading as each person and read as the service identity",
     ),
 ):
-    """Add a named source connection, for any source type that has a spec.
+    """Add a named source connection of any supported source type.
 
     The config comes from ``--config '<json>'`` (or ``--config-file``), which
     is the one shape that works for every current and future source type;
@@ -489,8 +490,9 @@ def rename_connection(
     connection_id: str = typer.Argument(..., help="Connection id"),
     name: str = typer.Argument(..., help="New name"),
 ):
-    """Rename a named source connection — CLI counterpart to the source
-    card's overflow menu ``Rename…`` item (source-card redesign §8).
+    """Rename a named source connection.
+
+    The CLI counterpart to the source card's overflow menu ``Rename…`` item.
 
     Sends only ``{"name": ...}``: the update endpoint carries forward
     everything else — config, confirmed scopes, extraction schedule state —
@@ -578,7 +580,9 @@ def set_secret(
         "like a SharePoint cert+key PEM that cannot travel through the prompt",
     ),
 ):
-    """Set or clear a connection's vault secret. The value is read from a
+    """Set or clear a connection's vault secret.
+
+    The value is read from a
     hidden prompt, or — for multiline material like a combined cert+key
     PEM — from a file via ``--from-file`` (the path is argv, the secret
     never is).
@@ -602,7 +606,7 @@ def set_secret(
         return
     if from_file:
         try:
-            raw = sys.stdin.read() if from_file == "-" else Path(from_file).read_text()
+            raw = read_user_text_or_stdin(from_file)
         except OSError as exc:
             typer.echo(f"Error: could not read {from_file}: {exc}", err=True)
             raise typer.Exit(1) from exc

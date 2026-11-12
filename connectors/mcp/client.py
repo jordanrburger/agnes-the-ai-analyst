@@ -24,13 +24,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import os
 import threading
 import time
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 
@@ -43,6 +44,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 
 from connectors.mcp.bounded_session import BoundedClientSession
+from connectors.mcp.run_sessions import RunSessions
 
 if TYPE_CHECKING:
     from src.wallet.access_network import PinnedConnection
@@ -110,6 +112,52 @@ class ToolCallResult:
     is_error: bool
     structured_present: bool = False
     block_types: tuple[str, ...] = ()
+    error_text: Optional[str] = None
+    error_document: Optional[str] = None
+    response_bytes: Optional[int] = None
+    too_large: bool = False
+
+
+def _lower_bound_over(value: Any, limit: int) -> Optional[int]:
+    total = 0
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (str, bytes, bytearray)):
+            total += len(item)
+        elif isinstance(item, dict):
+            total += len(item)
+            if total <= limit:
+                for key, child in item.items():
+                    stack.append(key)
+                    stack.append(child)
+        elif isinstance(item, (list, tuple)):
+            total += len(item)
+            if total <= limit:
+                stack.extend(item)
+        else:
+            total += 1
+        if total > limit:
+            return total
+    return None
+
+
+def response_size(text: str, structured: Optional[Any], limit: Optional[int] = None) -> int:
+    if limit is not None and len(text) > limit:
+        return len(text)
+    size = len(text.encode("utf-8"))
+    if structured is not None and limit is not None:
+        over = _lower_bound_over(structured, limit)
+        if over is not None:
+            return max(size, over)
+    if structured is not None:
+        total = 0
+        for chunk in json.JSONEncoder(default=str).iterencode(structured):
+            total += len(chunk.encode("utf-8"))
+            if limit is not None and total > limit:
+                break
+        size = max(size, total)
+    return size
 
 
 def _parse_json(text: str) -> Optional[Any]:
@@ -124,6 +172,7 @@ def _to_call_result(
     *,
     structured: Optional[Any] = None,
     is_error: bool = False,
+    max_text_bytes: Optional[int] = None,
 ) -> ToolCallResult:
     """Reduce an MCP tool result to text + parsed JSON (best-effort).
 
@@ -150,6 +199,18 @@ def _to_call_result(
             text_parts.append(t)
     text = "\n".join(text_parts)
 
+    size = response_size(text, structured, max_text_bytes) if max_text_bytes is not None else None
+    if size is not None and max_text_bytes is not None and size > max_text_bytes:
+        return ToolCallResult(
+            text="",
+            data=None,
+            is_error=is_error,
+            structured_present=structured is not None,
+            block_types=tuple(block_types),
+            response_bytes=size,
+            too_large=True,
+        )
+
     data: Optional[Any] = None
     if structured is not None:
         data = structured
@@ -166,12 +227,25 @@ def _to_call_result(
         is_error=is_error,
         structured_present=structured is not None,
         block_types=tuple(block_types),
+        response_bytes=size,
     )
 
 
 #: Where a forwarded credential came from — recorded on the
 #: ``mcp.passthrough_call`` audit row (never the value itself).
 CREDENTIAL_ORIGINS = ("agent", "user", "shared", "env", "preview", "none")
+
+
+class PerUserCredentialUnavailable(Exception):
+    def __init__(self, source_id: str) -> None:
+        super().__init__(f"the caller's own credential for MCP source {source_id} could not be read")
+        self.source_id = source_id
+
+
+class ReaderCredentialRequired(Exception):
+    def __init__(self, source_id: str) -> None:
+        super().__init__(f"the reader has no usable personal credential for MCP source {source_id}")
+        self.source_id = source_id
 
 
 def _lookup_secret_for_source(
@@ -260,7 +334,15 @@ def resolve_source_credential(
             from src.repositories import per_user_secrets_repo, shared_secrets_repo
 
             if scope == "per_user" and caller_user_id:
-                value = per_user_secrets_repo().get(source_id, caller_user_id)
+                try:
+                    value = per_user_secrets_repo().get(source_id, caller_user_id)
+                except Exception as exc:
+                    logger.warning(
+                        "per-user credential lookup failed for source %s — refusing the forward",
+                        source_id,
+                        exc_info=True,
+                    )
+                    raise PerUserCredentialUnavailable(source_id) from exc
                 if value:
                     return value, "user"
                 # Fail closed: an identified caller on a per_user source must
@@ -272,11 +354,15 @@ def resolve_source_credential(
             value = shared_secrets_repo().get(source_id)
             if value:
                 return value, "shared"
+        except PerUserCredentialUnavailable:
+            raise
         except Exception:
             # System DB unavailable (test fixtures, fresh setup before
             # migration) — silently fall through to the env-var path.
             pass
 
+    if scope == "per_user" and caller_user_id:
+        raise PerUserCredentialUnavailable(source_id or "")
     secret_env = source.get("auth_secret_env")
     if secret_env and secret_env in os.environ:
         return os.environ[secret_env], "env"
@@ -328,6 +414,8 @@ def credential_origin(
     except AgentCredentialUnavailable:
         # The agent's own (unreadable) credential — never the owner's.
         return "agent"
+    except PerUserCredentialUnavailable:
+        return "user"
 
 
 def _build_http_headers(
@@ -570,8 +658,11 @@ async def _refresh_oauth_token_with_lease(
     from app.coordination.factory import coordination
     from src.repositories import mcp_source_oauth_clients_repo, mcp_user_oauth_tokens_repo
 
-    tokens_repo = mcp_user_oauth_tokens_repo()
-    row = tokens_repo.get(source_id, user_id)
+    try:
+        tokens_repo = mcp_user_oauth_tokens_repo()
+        row = tokens_repo.get(source_id, user_id)
+    except Exception as exc:
+        raise PerUserCredentialUnavailable(source_id) from exc
     if row is None:
         return None
     if not _needs_refresh(row):
@@ -624,6 +715,7 @@ async def _refresh_oauth_token_with_lease(
 
     try:
         from app.secrets_vault import VaultKeyNotConfiguredError
+        from connectors.mcp.google_oauth import client_secret_for
         from connectors.mcp.oauth_client import (
             OAuthTokenError,
             build_oauth_http_client,
@@ -651,7 +743,7 @@ async def _refresh_oauth_token_with_lease(
                 token_set = await refresh_access_token(
                     token_endpoint=client_row["token_endpoint"],
                     client_id=client_row["client_id"],
-                    client_secret=client_row.get("client_secret"),
+                    client_secret=client_secret_for(client_row),
                     refresh_token=refresh_token,
                     client=http_client,
                 )
@@ -741,7 +833,10 @@ async def _resolve_oauth_access_token(
         return None
     from src.repositories import mcp_user_oauth_tokens_repo
 
-    row = mcp_user_oauth_tokens_repo().get(source_id, caller_user_id)
+    try:
+        row = mcp_user_oauth_tokens_repo().get(source_id, caller_user_id)
+    except Exception as exc:
+        raise PerUserCredentialUnavailable(source_id) from exc
     if row is None:
         return None
     if not _needs_refresh(row):
@@ -889,6 +984,177 @@ async def _open_pinned_session(
         raise outcome
 
 
+_MIN_SCRUBBED_LENGTH = 4
+TOOL_ERROR_TEXT_LIMIT = 300
+
+
+def _normalize_result(result: Any, secrets: List[str], max_text_bytes: Optional[int]) -> "ToolCallResult":
+    outcome = _to_call_result(
+        result.content,
+        structured=result.structured_content,
+        is_error=bool(result.is_error),
+        max_text_bytes=max_text_bytes,
+    )
+    if outcome.is_error and not outcome.too_large:
+        outcome.error_text = _scrubbed_error_text(outcome.text, secrets)
+        outcome.error_document = _scrubbed_error_document(outcome, secrets)
+    return outcome
+
+
+def _scrubbed_error_text(text: str, secrets: List[str]) -> str:
+    from src.redaction import scrub
+
+    return scrub(text, secrets, limit=TOOL_ERROR_TEXT_LIMIT)
+
+
+def _scrubbed_error_document(outcome: "ToolCallResult", secrets: List[str]) -> str:
+    from src.redaction import scrub
+
+    document = outcome.text if outcome.data is None else json.dumps(outcome.data, default=str)
+    return scrub(document, secrets, limit=len(document) * 4 + 1024)
+
+
+@dataclass
+class _Probe:
+    phase: str = "local"
+    secrets: List[str] = field(default_factory=list)
+    session: Any = None
+    http_status: Optional[int] = None
+    resolving_credential: bool = False
+    started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+    async def on_response(self, response: httpx2.Response) -> None:
+        if response.request.method == "POST" and response.status_code >= 400:
+            self.http_status = response.status_code
+
+    def effective_phase(self) -> str:
+        if self.phase == "call" and getattr(self.session, "reply_received", False):
+            return "response"
+        return self.phase
+
+    def remember_headers(self, headers: Dict[str, str]) -> None:
+        for value in headers.values():
+            self.secrets.append(value)
+            _scheme, _, credential = value.partition(" ")
+            if credential:
+                self.secrets.append(credential)
+
+
+def _personal_credential(source: Dict[str, Any], caller_user_id: Optional[str], caller_agent_id: Optional[str]) -> bool:
+    from src.agent_credentials import AgentCredentialUnavailable
+
+    try:
+        origin = credential_origin(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id)
+    except AgentCredentialUnavailable:
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+    if origin in ("user", "agent"):
+        return True
+    per_user = (source.get("scope") or "shared").lower() == "per_user"
+    return origin == "none" and (per_user or (source.get("auth_method") or "").lower() == "oauth")
+
+
+async def _observe_failure(
+    source: Dict[str, Any],
+    probe: _Probe,
+    exc: BaseException,
+    *,
+    caller_user_id: Optional[str],
+    caller_agent_id: Optional[str],
+    pinned: Optional[PinnedConnection],
+) -> None:
+    from src import mcp_source_health
+
+    personal = False
+    if pinned is None and (probe.http_status in (401, 403) or mcp_source_health.is_auth_failure(exc)):
+        personal = await asyncio.to_thread(_personal_credential, source, caller_user_id, caller_agent_id)
+    diag = mcp_source_health.diagnose(
+        exc,
+        probe.effective_phase(),
+        probe.secrets,
+        personal_credential=personal,
+        http_status=probe.http_status,
+        credential_failure=probe.resolving_credential,
+    )
+    if diag is None:
+        return
+    try:
+        exc.mcp_diagnosis = diag  # type: ignore[attr-defined]
+    except AttributeError:
+        pass
+    mcp_source_health.record_observation(
+        source.get("id"), _source_fingerprint(source, pinned), diag.outcome, diag, started_at=probe.started_at
+    )
+
+
+def _observe_success(source: Dict[str, Any], probe: _Probe, pinned: Optional[PinnedConnection]) -> None:
+    from src import mcp_source_health
+
+    mcp_source_health.record_observation(
+        source.get("id"),
+        _source_fingerprint(source, pinned),
+        mcp_source_health.REACHABLE,
+        started_at=probe.started_at,
+    )
+
+
+def _capture_instructions(source: Dict[str, Any], session: Any, pinned: Optional[PinnedConnection]) -> None:
+    if pinned is not None:
+        return
+    from src import mcp_source_instructions
+
+    try:
+        mcp_source_instructions.capture(source.get("id"), getattr(session, "initialize_result", None))
+    except Exception:  # noqa: BLE001
+        logger.warning("could not capture the instructions of mcp source %s", source.get("id"), exc_info=True)
+
+
+def _source_fingerprint(source: Dict[str, Any], pinned: Optional[PinnedConnection]) -> Optional[str]:
+    if pinned is not None:
+        return None
+    from src.mcp_source_health import fingerprint
+
+    return fingerprint(source)
+
+
+def _reuse_slot(
+    source: Dict[str, Any], url: str, caller_user_id: Optional[str], caller_agent_id: Optional[str]
+) -> Tuple[Any, ...]:
+    from src.mcp_source_health import fingerprint
+
+    return (source.get("id"), fingerprint(source), url, caller_user_id, caller_agent_id)
+
+
+def _credential_generation(headers: Dict[str, str]) -> str:
+    material = json.dumps(sorted(headers.items()), separators=(",", ":"))
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+@asynccontextmanager
+async def _open_remote(transport: str, url: str, headers: Dict[str, str], probe: Any) -> AsyncIterator[ClientSession]:
+    probe.phase = "connect"
+    if transport == "http":
+        async with (
+            httpx2.AsyncClient(
+                headers=headers or None,
+                timeout=_STREAMABLE_HTTP_TIMEOUT,
+                event_hooks={"response": [probe.on_response]},
+            ) as http_client,
+            streamable_http_client(url, http_client=http_client, max_sse_event_size=None) as (read, write),
+            BoundedClientSession(read, write) as session,
+        ):
+            probe.phase = "handshake"
+            await session.initialize()
+            yield session
+        return
+    async with sse_client(url, headers=headers or None) as (read, write):
+        async with BoundedClientSession(read, write) as session:
+            probe.phase = "handshake"
+            await session.initialize()
+            yield session
+
+
 @asynccontextmanager
 async def _open_session(
     source: Dict[str, Any],
@@ -897,13 +1163,25 @@ async def _open_session(
     caller_agent_id: Optional[str] = None,
     pinned: Optional[PinnedConnection] = None,
     inner: Optional[httpx2.AsyncBaseTransport] = None,
+    probe: Optional[_Probe] = None,
+    reader_credential_only: bool = False,
+    sessions: Optional[RunSessions] = None,
 ) -> AsyncIterator[ClientSession]:
     """Open an MCP session for the given source row (see mcp_sources schema).
 
     ``caller_user_id`` is propagated through to the secret lookup so
     sources with ``scope='per_user'`` resolve the analyst's own token.
+    ``reader_credential_only`` ignores any agent credential and refuses to
+    connect without the caller's own personal credential.
     """
+    probe = probe if probe is not None else _Probe()
+    if reader_credential_only:
+        caller_agent_id = None
+        if not caller_user_id:
+            raise ReaderCredentialRequired(str(source.get("id") or ""))
     if pinned is not None:
+        probe.secrets.append(pinned.token)
+        probe.phase = "handshake"
         async with _open_pinned_session(pinned, inner) as pinned_session:
             yield pinned_session
         return
@@ -926,6 +1204,7 @@ async def _open_session(
         # Per-source non-secret env (e.g. CRM_API_URL) is the base; the
         # auth_secret_env secret overlays it (takes precedence).
         env_extra: Dict[str, str] = dict(source.get("env") or {})
+        probe.secrets.extend(str(v) for v in env_extra.values() if v and len(str(v)) >= _MIN_SCRUBBED_LENGTH)
         secret_env = source.get("auth_secret_env")
         if secret_env:
             # Vault first, env-var second — same precedence as the HTTP
@@ -937,6 +1216,11 @@ async def _open_session(
             token = _lookup_secret_for_source(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id)
             if token:
                 env_extra[secret_env] = token
+                probe.secrets.append(token)
+            elif reader_credential_only:
+                raise ReaderCredentialRequired(str(source.get("id") or ""))
+        elif reader_credential_only:
+            raise ReaderCredentialRequired(str(source.get("id") or ""))
 
         params = StdioServerParameters(command=command, args=list(args), env=env_extra or None)
         # Reuse a warm subprocess when one matches this exact launch spec.
@@ -964,11 +1248,14 @@ async def _open_session(
                 key_salt = f"agent:{caller_agent_id}"
             elif (source.get("scope") or "shared").lower() == "per_user" and caller_user_id:
                 key_salt = f"user:{caller_user_id}"
+            probe.phase = "connect"
             async with session_pool.get_pool().acquire(params, key_salt=key_salt) as session:
                 yield session
             return
+        probe.phase = "connect"
         async with stdio_client(params) as (read, write):
             async with BoundedClientSession(read, write) as session:
+                probe.phase = "handshake"
                 await session.initialize()
                 yield session
         return
@@ -980,23 +1267,26 @@ async def _open_session(
         from app.api.mcp_policy import enforce_source_url_runtime_policy
 
         enforce_source_url_runtime_policy(source)
+        probe.resolving_credential = True
         headers = await _resolve_http_headers_async(
             source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id
         )
+        probe.resolving_credential = False
+        if reader_credential_only and not headers:
+            raise ReaderCredentialRequired(str(source.get("id") or ""))
+        probe.remember_headers(headers)
 
-        if transport == "http":
-            async with (
-                httpx2.AsyncClient(headers=headers or None, timeout=_STREAMABLE_HTTP_TIMEOUT) as http_client,
-                streamable_http_client(url, http_client=http_client, max_sse_event_size=None) as (read, write),
-                BoundedClientSession(read, write) as session,
-            ):
-                await session.initialize()
-                yield session
-        else:  # sse
-            async with sse_client(url, headers=headers or None) as (read, write):
-                async with BoundedClientSession(read, write) as session:
-                    await session.initialize()
-                    yield session
+        if sessions is not None:
+            async with sessions.checkout(
+                _reuse_slot(source, url, caller_user_id, caller_agent_id),
+                _credential_generation(headers),
+                lambda relay: _open_remote(transport, url, headers, relay),
+                probe,
+            ) as reused:
+                yield reused
+            return
+        async with _open_remote(transport, url, headers, probe) as session:
+            yield session
         return
 
     raise NotImplementedError(f"transport {transport!r} not supported (expected stdio | http | sse)")
@@ -1017,11 +1307,20 @@ async def list_tools_async(
     per-user ``…/my-secret/test`` endpoint). Materialize/admin callers leave it
     ``None`` and stay on the shared vault path.
     """
+    probe = _Probe()
     try:
         async with _open_session(
-            source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id, pinned=pinned, inner=inner
+            source,
+            caller_user_id=caller_user_id,
+            caller_agent_id=caller_agent_id,
+            pinned=pinned,
+            inner=inner,
+            probe=probe,
         ) as session:
+            _capture_instructions(source, session, pinned)
+            probe.phase = "call"
             result = await session.list_tools()
+            probe.phase = "response"
             out: List[ToolInfo] = []
             allowed = _pinned_allowlist() if pinned is not None else None
             for t in result.tools:
@@ -1038,11 +1337,15 @@ async def list_tools_async(
                         read_only=read_only,
                     )
                 )
-            return out
     except BaseException as exc:
+        await _observe_failure(
+            source, probe, exc, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id, pinned=pinned
+        )
         if pinned is not None:
             _detach_upstream_failure(exc)
         raise
+    _observe_success(source, probe, pinned)
+    return out
 
 
 def list_tools(
@@ -1065,6 +1368,9 @@ async def call_tool_async(
     pinned: Optional[PinnedConnection] = None,
     inner: Optional[httpx2.AsyncBaseTransport] = None,
     before_call: Optional[Callable[[], Awaitable[None]]] = None,
+    reader_credential_only: bool = False,
+    max_text_bytes: Optional[int] = None,
+    sessions: Optional[RunSessions] = None,
 ) -> ToolCallResult:
     """Forward a single ``tool_name`` call to the upstream MCP described
     by ``source``.
@@ -1074,36 +1380,56 @@ async def call_tool_async(
     have no calling user) leave it at ``None`` and stay on the shared
     vault / env-var path.
     """
+    probe = _Probe()
+    if reader_credential_only:
+        caller_agent_id = None
     try:
         async with _open_session(
-            source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id, pinned=pinned, inner=inner
+            source,
+            caller_user_id=caller_user_id,
+            caller_agent_id=caller_agent_id,
+            pinned=pinned,
+            inner=inner,
+            probe=probe,
+            reader_credential_only=reader_credential_only,
+            sessions=sessions if pinned is None else None,
         ) as session:
+            _capture_instructions(source, session, pinned)
             if before_call is not None:
                 try:
                     await before_call()
                 except Exception as exc:
                     raise _CallerAbort(exc) from None
+            probe.phase = "call"
+            probe.session = session
+            expect_reply = getattr(session, "expect_reply", None)
+            if callable(expect_reply):
+                expect_reply()
             try:
                 result = await session.call_tool(tool_name, arguments or {})
             except MCPError as exc:
                 if pinned is None:
                     raise
                 raise _pinned_rpc_failure(exc.code, exc.message) from None
-            is_error = bool(result.is_error)
-            return _to_call_result(
-                result.content,
-                structured=result.structured_content,
-                is_error=is_error,
-            )
+            probe.phase = "response"
+            if max_text_bytes is None:
+                outcome = _normalize_result(result, probe.secrets, None)
+            else:
+                outcome = await asyncio.to_thread(_normalize_result, result, list(probe.secrets), max_text_bytes)
     except BaseException as exc:
         leaf = _single_leaf(exc)
         if isinstance(leaf, _CallerAbort):
             raise leaf.original from None
+        await _observe_failure(
+            source, probe, exc, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id, pinned=pinned
+        )
         if pinned is not None:
             _detach_upstream_failure(exc)
             if leaf is not None and leaf is not exc:
                 _detach_upstream_failure(leaf)
         raise
+    _observe_success(source, probe, pinned)
+    return outcome
 
 
 def call_tool(

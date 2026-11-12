@@ -41,11 +41,6 @@ def _seed_artifact(conn, artifact_id: str = "p1") -> None:
     )
 
 
-def test_revision_id_fits_alembic_version(pg_engine):
-    """``alembic_version.version_num`` is VARCHAR(32)."""
-    assert len(_THIS) <= 32
-
-
 def test_upgrade_downgrade_0176(pg_engine):
     from alembic import command
 

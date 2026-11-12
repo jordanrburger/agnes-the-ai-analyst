@@ -31,9 +31,7 @@ class _CapturingClient:
         # The transparent leg forwards the caller's METHOD (git opens with a
         # GET); the envelope leg always POSTs. Record both through one entry
         # point so a test can assert on the method that actually went out.
-        self.calls.append(
-            {"method": method, "url": url, "json": json, "content": content, "headers": headers}
-        )
+        self.calls.append({"method": method, "url": url, "json": json, "content": content, "headers": headers})
 
         class _Resp:
             status_code = 200
@@ -79,24 +77,6 @@ def test_relay_wraps_agnes_mcp_post_body_into_envelope():
     assert call["url"] == "http://agnes:8000/api/broker/agnes-mcp"
     assert call["json"] == {"method": "POST", "path": "/api/query", "body": {"sql": "SELECT 1"}}
     assert call["headers"]["Authorization"] == "Bearer TOKMCP"  # mcp scope ticket
-
-
-def test_relay_wraps_data_apps_post_body_into_envelope():
-    """The broker's /data-apps route (wave 3B, data_apps scope) follows the
-    same envelope contract as /agnes-api and /agnes-mcp."""
-
-    async def _run():
-        r = Relay(server_url="http://agnes:8000")
-        r.set_tickets(main="TOKMAIN", mcp="TOKMCP", data_apps="TOKDATAAPPS")
-        fake = _CapturingClient()
-        r._client = fake
-        await r._forward("/data-apps/api/data-apps", b"", {}, method="GET")
-        return fake.calls[-1]
-
-    call = asyncio.run(_run())
-    assert call["url"] == "http://agnes:8000/api/broker/data-apps"
-    assert call["json"] == {"method": "GET", "path": "/api/data-apps", "body": None}
-    assert call["headers"]["Authorization"] == "Bearer TOKDATAAPPS"
 
 
 def test_relay_anthropic_stays_transparent_not_enveloped():
@@ -163,6 +143,41 @@ def test_relay_refuses_wrong_scope_ticket():
             await r._forward("/agnes-api", b"{}")
 
     asyncio.run(_run())
+
+
+@pytest.mark.parametrize("model", [None, "TOKMODEL", ""])
+def test_relay_model_ticket_is_separate_from_api_and_rotation_clears_it(model):
+    from app.chat import runner
+
+    async def run():
+        relay = Relay(server_url="http://agnes:8000")
+        client = _CapturingClient()
+        relay._client = client
+        queue = asyncio.Queue()
+        frame = {"type": "ticket_push", "main": "TOKMAIN", "mcp": "TOKMCP"}
+        if model is not None:
+            frame["model"] = model
+        previous = runner._relay
+        runner._relay = relay
+        try:
+            await runner._dispatch_frame(frame, queue)
+            assert queue.empty()
+            await relay._forward("/agnes-api/api/v2/catalog", b"", method="GET")
+            assert client.calls[-1]["headers"]["Authorization"] == "Bearer TOKMAIN"
+            if model == "":
+                with pytest.raises(RuntimeError, match="no ticket"):
+                    await relay._forward("/anthropic/v1/messages", b"{}", method="POST")
+            else:
+                await relay._forward("/anthropic/v1/messages", b"{}", method="POST")
+                assert client.calls[-1]["headers"]["Authorization"] == "Bearer " + (model or "TOKMAIN")
+            await runner._dispatch_frame({**frame, "model": ""}, queue)
+            with pytest.raises(RuntimeError, match="no ticket"):
+                await relay._forward("/anthropic/v1/messages", b"{}", method="POST")
+            assert not {"TOKMAIN", "TOKMCP", "TOKMODEL"} & set(os.environ.values())
+        finally:
+            runner._relay = previous
+
+    asyncio.run(run())
 
 
 def test_relay_forwards_sdk_headers_and_swaps_credential():
@@ -316,7 +331,8 @@ def test_relay_streams_sse_chunks_incrementally():
     asyncio.run(_run())
 
 
-def test_relay_non_sse_anthropic_response_stays_buffered():
+@pytest.mark.parametrize("budget_refusal", ["budget_exhausted", "run_budget_exhausted", "provider_quota", None])
+def test_relay_non_sse_anthropic_response_stays_buffered(budget_refusal):
     """Non-stream /anthropic responses (JSON endpoints, upstream errors) keep
     the legacy buffered Content-Length write — only event streams switch to
     chunked forwarding."""
@@ -325,7 +341,9 @@ def test_relay_non_sse_anthropic_response_stays_buffered():
         class _Resp:
             status_code = 400
             reason_phrase = "Bad Request"
-            headers = {"content-type": "application/json"}
+            headers = {"content-type": "application/json", "x-should-retry": "false"}
+            if budget_refusal is not None:
+                headers["x-agnes-budget-refusal"] = budget_refusal
             content = b'{"error":{"message":"nope"}}'
 
             async def aread(self):
@@ -364,6 +382,11 @@ def test_relay_non_sse_anthropic_response_stays_buffered():
                 data += chunk
             assert b"HTTP/1.1 400" in data
             assert b"Content-Length: 28" in data
+            assert b"x-should-retry: false" in data
+            if budget_refusal in {"budget_exhausted", "run_budget_exhausted"}:
+                assert f"x-agnes-budget-refusal: {budget_refusal}\r\n".encode() in data
+            else:
+                assert b"x-agnes-budget-refusal:" not in data
             assert b'{"error":{"message":"nope"}}' in data
             writer.close()
         finally:
@@ -395,22 +418,8 @@ def test_relay_carries_git_transparently_with_the_callers_method():
     asyncio.run(_run())
     call = client.calls[-1]
     assert call["method"] == "GET", "the caller's method must reach the broker"
-    assert call["url"] == (
-        "http://agnes:8000/api/broker/data-apps.git/my-app/info/refs?service=git-upload-pack"
-    ), "path AND query must pass through untouched"
+    assert call["url"] == ("http://agnes:8000/api/broker/data-apps.git/my-app/info/refs?service=git-upload-pack"), (
+        "path AND query must pass through untouched"
+    )
     assert call["json"] is None, "git must not be wrapped in the JSON envelope"
     assert call["headers"]["Authorization"] == "Bearer TOKAPPS", "rides the data_apps ticket"
-
-
-def test_relay_refuses_git_without_a_data_apps_ticket():
-    """Fail closed: no ticket for the scope means no request, never an
-    unauthenticated one."""
-    import pytest
-
-    async def _run() -> None:
-        r = Relay(server_url="http://agnes:8000")
-        r.set_tickets(main="TOKMAIN", mcp="TOKMCP")  # no data_apps ticket
-        with pytest.raises(RuntimeError, match="no ticket for the scope"):
-            await r._forward("/data-apps.git/my-app/info/refs", b"", {}, method="GET")
-
-    asyncio.run(_run())

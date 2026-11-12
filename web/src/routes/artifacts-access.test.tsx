@@ -21,6 +21,7 @@ function json(body: unknown, status = 200) {
 
 beforeEach(() => {
   handlers.clear()
+  window.sessionStorage.clear()
   requests.length = 0
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
@@ -85,6 +86,42 @@ describe('ArtifactsAccessPage', () => {
     expect(new URL(requests[0]!.url).searchParams.get('share_id')).toBe('abc123')
   })
 
+  it('shows owner, recipient and last update when the context is present', async () => {
+    handlers.set(MINE, () =>
+      json({
+        state: 'form',
+        request: null,
+        reader_url: null,
+        context: {
+          owner_name: 'Olga Owner',
+          recipient: 'owner',
+          updated_at: '2026-10-01T10:00:00Z',
+        },
+      }),
+    )
+    mount()
+    expect(await screen.findByText('Olga Owner (the owner)')).toBeInTheDocument()
+    expect(screen.getByText('Last updated')).toBeInTheDocument()
+    expect(screen.getByLabelText('Message to the owner (optional)')).toBeInTheDocument()
+    expect(screen.queryByText(/not notified automatically/)).toBeNull()
+  })
+
+  it('names the administrators and says they are not notified when the owner cannot take requests', async () => {
+    handlers.set(MINE, () =>
+      json({
+        state: 'form',
+        request: null,
+        reader_url: null,
+        context: { owner_name: null, recipient: 'admins', updated_at: null },
+      }),
+    )
+    mount()
+    expect(await screen.findByText('Instance administrators')).toBeInTheDocument()
+    expect(screen.getByText('Name unavailable')).toBeInTheDocument()
+    expect(screen.getByLabelText('Message to the administrators (optional)')).toBeInTheDocument()
+    expect(screen.getByText(/They are not\s+notified automatically\./)).toBeInTheDocument()
+  })
+
   it('counts typed characters and sends the message, then shows the pending state', async () => {
     let state: unknown = { state: 'form', request: null, reader_url: null }
     handlers.set(MINE, () => json(state))
@@ -132,6 +169,33 @@ describe('ArtifactsAccessPage', () => {
 
   it('opens the reader URL when the caller already has access', async () => {
     const go = vi.spyOn(navigation, 'go').mockImplementation(() => {})
+    handlers.set(MINE, () =>
+      json({ state: 'has_access', request: null, reader_url: 'https://reader.example.com/p/abc' }),
+    )
+    mount()
+    await waitFor(() => expect(go).toHaveBeenCalledWith('https://reader.example.com/p/abc'))
+  })
+
+  it('does not bounce back to the reader a second time within a minute', async () => {
+    const go = vi.spyOn(navigation, 'go').mockImplementation(() => {})
+    window.sessionStorage.setItem(
+      'artifact-access-redirect:ada@example.com:abc123',
+      JSON.stringify([Date.now()]),
+    )
+    handlers.set(MINE, () =>
+      json({ state: 'has_access', request: null, reader_url: 'https://reader.example.com/p/abc' }),
+    )
+    mount()
+    expect(await screen.findByText('Could not load this page. Try again.')).toBeInTheDocument()
+    expect(go).not.toHaveBeenCalled()
+  })
+
+  it('does not block another account that opens the same link in the same tab', async () => {
+    const go = vi.spyOn(navigation, 'go').mockImplementation(() => {})
+    window.sessionStorage.setItem(
+      'artifact-access-redirect:bob@example.com:abc123',
+      JSON.stringify([Date.now()]),
+    )
     handlers.set(MINE, () =>
       json({ state: 'has_access', request: null, reader_url: 'https://reader.example.com/p/abc' }),
     )

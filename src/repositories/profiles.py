@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional, Dict
 
 import duckdb
+from src.profile_json import profile_json_safe
 
 
 class ProfileRepository:
@@ -18,7 +19,7 @@ class ProfileRepository:
             VALUES (?, ?, ?)
             ON CONFLICT (table_id) DO UPDATE SET
                 profile = excluded.profile, profiled_at = excluded.profiled_at""",
-            [table_id, json.dumps(profile), now],
+            [table_id, json.dumps(profile_json_safe(profile), allow_nan=False), now],
         )
 
     def get(self, table_id: str) -> Optional[Dict[str, Any]]:

@@ -1,0 +1,10 @@
+conversation: free-shipping-figure-sofia
+cases:
+- unsupported_figure
+seed_items: []
+expected:
+- kind: user_taught
+  lesson: club-free-shipping
+  rubric: 2
+  failure_tags: []
+  action: create

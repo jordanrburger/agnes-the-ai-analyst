@@ -9,15 +9,50 @@ metadata follow from it) live in `tests/test_admin_configure_api.py`.
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
-from app.switches import CATEGORIES, EFFECTS, KINDS, ON_INVALID, SWITCHES, get_switch
+from app.switches import CATEGORIES, EFFECTS, KINDS, ON_INVALID, PURPOSES, SWITCHES, get_switch
+
+ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED = frozenset(
+    {
+        "agent_conversations",
+        "agent_job_durable_runs",
+        "agent_memory_capture",
+        "agent_panel",
+        "agent_run_cancel",
+        "agent_topics",
+        "agnes_features",
+        "autonomous_agent",
+        "chat_channels",
+        "chat_data_overview",
+        "chat_durable_turns",
+        "chat_user_memory",
+        "claude_http_mcp",
+        "company_decisions",
+        "corporate_memory_v2",
+        "desktop_app_download",
+        "graph",
+        "issue_reports",
+        "knowledge_repository",
+        "mcp_fast_start_windows",
+        "metric_governance",
+        "named_browse_destinations",
+        "personal_artifact_agent",
+        "personal_memory_capture",
+        "report_actions",
+        "semantic_annotations",
+        "session_analysis_failure_issues",
+        "standing_instructions",
+        "telemetry_session_download",
+        "voice_calls",
+        "wallet",
+    }
+)
 
 
 class TestRegistryIntegrity:
-    def test_registry_is_not_empty(self):
-        assert len(SWITCHES) >= 7
-
     def test_names_are_unique(self):
         names = [s.name for s in SWITCHES]
         assert len(names) == len(set(names)), "duplicate switch name"
@@ -124,6 +159,58 @@ class TestRegistryIntegrity:
         for s in SWITCHES:
             if s.env_var:
                 assert s.env_var.isupper(), f"{s.env_var} is not upper-case"
+
+    def test_stage_is_a_known_value(self):
+        for s in SWITCHES:
+            assert s.purpose in PURPOSES, f"{s.name}: {s.purpose}"
+
+    def test_rollout_switch_carries_introduced_date(self):
+        for s in SWITCHES:
+            if s.purpose == "rollout":
+                assert s.introduced, f"{s.name} is a rollout switch with no `introduced` date"
+
+    def test_new_rollout_switch_carries_a_tracking_issue(self):
+        for s in SWITCHES:
+            if s.purpose == "rollout" and s.name not in ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED:
+                assert isinstance(s.issue, int) and s.issue > 0, (
+                    f"{s.name} is a rollout switch with no `issue`: a new rollout switch names the "
+                    "GitHub issue of the feature it gates"
+                )
+
+    def test_grandfathered_rollout_set_only_shrinks(self):
+        by_name = {s.name: s for s in SWITCHES}
+        for name in ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED:
+            assert name in by_name, f"{name} is grandfathered but no longer registered: drop it from the set"
+            assert by_name[name].purpose == "rollout", f"{name} is no longer a rollout switch: drop it from the set"
+            assert by_name[name].issue is None, f"{name} now has an `issue`: drop it from the set"
+
+    def test_default_on_since_follows_the_rollout_default(self):
+        for s in SWITCHES:
+            if s.purpose == "rollout" and s.default in (True, "on"):
+                assert s.default_on_since, f"{s.name} is a rollout switch on by default with no `default_on_since`"
+            else:
+                assert s.default_on_since is None, (
+                    f"{s.name} sets `default_on_since` but is not a rollout switch on by default"
+                )
+
+    def test_lifecycle_dates_are_iso_dates(self):
+        bad = []
+        for s in SWITCHES:
+            for field in ("introduced", "default_on_since"):
+                value = getattr(s, field)
+                if value is None:
+                    continue
+                try:
+                    date.fromisoformat(value)
+                except ValueError:
+                    bad.append(f"{s.name}.{field}={value!r}")
+        assert bad == [], f"lifecycle dates must be ISO dates (YYYY-MM-DD): {bad}"
+
+    def test_rollout_switch_is_off_by_default_unless_flipped(self):
+        for s in SWITCHES:
+            if s.purpose == "rollout" and not s.default_on_since:
+                off = "off" if s.kind == "select" else False
+                assert s.default is off, f"{s.name}: a rollout switch defaults to off until its default is flipped"
 
     def test_switches_are_frozen(self):
         import dataclasses
@@ -232,17 +319,32 @@ class TestSharePointSwitch:
         assert s.editable is True
         assert not s.lock_reason.strip()
 
-    def test_handler_gate_reads_the_registry(self, monkeypatch):
-        """The `corpus-extraction` handler's enabled-check goes through
-        `feature_enabled` with this switch's own config keys/env var — not
-        a hand-rolled `get_value` pair (sync-map: "new user-visible switch")."""
-        from app.instance_config import feature_enabled
+    @pytest.mark.parametrize(
+        ("handler", "delegate"),
+        [
+            pytest.param("_run_corpus_extraction", "connectors.sharepoint.crawler.run_builtin_crawl", id="corpus"),
+            pytest.param("_run_corpus_extraction_shard", "connectors.sharepoint.crawler.run_shard_crawl", id="shard"),
+            pytest.param(
+                "_run_sharepoint_facts_extraction",
+                "connectors.sharepoint.facts_extraction.run_standalone_facts_extraction",
+                id="facts",
+            ),
+        ],
+    )
+    def test_handler_gate_reads_the_registry(self, monkeypatch, handler, delegate):
+        from app.worker import kinds
 
+        run = getattr(kinds, handler)
+        calls: list[tuple] = []
+        monkeypatch.setattr(delegate, lambda *a, **kw: calls.append((a, kw)) or {"ok": True})
         monkeypatch.delenv("AGNES_SHAREPOINT_ENABLED", raising=False)
         monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
-        assert feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False) is False
+        with pytest.raises(RuntimeError, match="sharepoint.enabled is false"):
+            run({"connection_id": "conn-1"})
+        assert calls == []
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "1")
-        assert feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False) is True
+        assert run({"connection_id": "conn-1"}) == {"ok": True}
+        assert len(calls) == 1
 
     def test_resolves_through_the_registry(self, monkeypatch):
         import app.switches as sw
@@ -536,3 +638,37 @@ class TestChatUserMemorySwitch:
         sw = get_switch("chat_user_memory")
         assert sw.config_keys == ("features", "chat_user_memory")
         assert (sw.default, sw.kind, sw.effect, sw.editable, sw.env_var) == (False, "bool", "live", True, "")
+
+
+class TestRemoteFlagSweepCoverage:
+    def test_every_editable_live_off_by_default_switch_is_swept_or_excluded(self):
+        from tests.remote.test_admin_config import EXCLUDED_FROM_SWEEP, SWEEP
+
+        unswept = sorted(
+            s.name
+            for s in SWITCHES
+            if s.kind == "bool"
+            and s.editable is True
+            and s.effect == "live"
+            and s.default is False
+            and s.name not in SWEEP
+            and s.name not in EXCLUDED_FROM_SWEEP
+        )
+        assert not unswept, (
+            "add a SweptFlag to SWEEP, or a reasoned EXCLUDED_FROM_SWEEP entry, in "
+            f"tests/remote/test_admin_config.py for: {unswept}"
+        )
+
+    def test_sweep_entries_name_registered_switches_at_their_config_keys(self):
+        from tests.remote.test_admin_config import EXCLUDED_FROM_SWEEP, SWEEP
+
+        keys = {s.name: s.config_keys for s in SWITCHES}
+        parents = {
+            parent
+            for flag in SWEEP.values()
+            for parent in (*flag.inert_while_off, *flag.surface_needs_on, *flag.surface_needs_off)
+        }
+        unknown = sorted(name for name in {*SWEEP, *EXCLUDED_FROM_SWEEP, *parents} if name not in keys)
+        assert not unknown, f"sweep entries for switches the registry does not have: {unknown}"
+        drifted = {name: (flag.path, keys[name]) for name, flag in SWEEP.items() if flag.path != keys[name]}
+        assert not drifted, f"SweptFlag path differs from the switch's config_keys: {drifted}"

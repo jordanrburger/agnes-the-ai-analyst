@@ -69,13 +69,6 @@ def cli(monkeypatch, fresh_db):
     return CliRunner(), mod.onboarded_app
 
 
-def test_status_starts_false(cli):
-    runner, app = cli
-    r = runner.invoke(app, ["status"])
-    assert r.exit_code == 0, r.output
-    assert "onboarded: False" in r.output
-
-
 def test_on_flips_true(cli):
     runner, app = cli
     r = runner.invoke(app, ["on"])

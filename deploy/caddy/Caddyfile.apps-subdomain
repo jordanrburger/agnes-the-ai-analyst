@@ -31,7 +31,7 @@
 		output stdout
 		format json
 	}
-	reverse_proxy app:8000 {
+	reverse_proxy {$AGNES_API_UPSTREAM:app:8000} {
 		header_up X-Forwarded-Proto https
 		header_up X-Forwarded-Host {host}
 		# Immediate flush for SSE (see the main Caddyfile for the full

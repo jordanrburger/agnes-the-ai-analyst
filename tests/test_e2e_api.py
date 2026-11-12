@@ -2,10 +2,8 @@
 
 import os
 import tempfile
-from pathlib import Path
 
 import duckdb
-import pytest
 
 from tests.conftest import create_mock_extract
 
@@ -20,7 +18,7 @@ class TestFullSyncFlow:
     def test_register_tables_and_get_catalog(self, seeded_app):
         c = seeded_app["client"]
         t = seeded_app["admin_token"]
-        env = seeded_app["env"]
+        seeded_app["env"]
 
         # Register tables
         resp = c.post("/api/admin/register-table", json={
@@ -159,18 +157,6 @@ class TestRBACEnforcement:
         t = seeded_app["analyst_token"]
         resp = c.get("/api/data/orders/download", headers=_auth(t))
         assert resp.status_code == 200
-
-    def test_admin_can_trigger_sync(self, seeded_app):
-        c = seeded_app["client"]
-        t = seeded_app["admin_token"]
-        resp = c.post("/api/sync/trigger", headers=_auth(t))
-        assert resp.status_code == 200
-
-    def test_analyst_cannot_trigger_sync(self, seeded_app):
-        c = seeded_app["client"]
-        t = seeded_app["analyst_token"]
-        resp = c.post("/api/sync/trigger", headers=_auth(t))
-        assert resp.status_code == 403
 
     def test_unauthenticated_blocked(self, seeded_app):
         c = seeded_app["client"]

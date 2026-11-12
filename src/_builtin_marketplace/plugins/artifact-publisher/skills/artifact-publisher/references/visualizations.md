@@ -9,7 +9,8 @@ fails, and there is no way around it.
 What the policy allows, in short: inline scripts and styles, and scripts,
 styles, fonts and network calls to the reader host's own origin (use only
 the documented `/_static/` files and live-data routes there); images and
-media only as `data:`/`blob:`; no workers, no frames, no form submission,
+media only as `data:`/`blob:` or as this artifact's own stored files
+(`agnes-asset:` markers, see `references/knowledge-spaces.md`); no workers, no frames, no form submission,
 no storage (the document has an opaque origin). The policy does not stop
 every way data could leave a page — popups and navigation are possible —
 which is why pages with per-reader live data get an extra security review
@@ -356,12 +357,11 @@ bundle uses Mermaid already does this.
   answer for tabular data that doesn't need sorting/filtering — simpler than
   reaching for Tabulator.
 - **Fonts.** Prefer the bundled families:
-  `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo,
-  Crimson Pro, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono,
-  Manrope, Nunito and Source Serif 4, served from the reader host. Any
+  `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3, Source Serif 4 and Work Sans, served from the reader host. Any
   other font must be embedded as a `data:` URI `@font-face`. A Google Fonts
   `<link>` (which a design-system bundle may list) does NOT load — the
   policy refuses external stylesheets — so the font stack's fallback
   family is used instead.
 - **Images** as `data:` URIs (or `blob:` URLs you create in script);
-  `img-src` accepts nothing else, not even the reader host.
+  `img-src` accepts nothing else, not even the reader host, apart from this
+  artifact's own stored files (`agnes-asset:` markers).

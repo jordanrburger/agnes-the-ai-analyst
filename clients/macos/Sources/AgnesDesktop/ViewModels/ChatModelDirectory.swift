@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 extension ChatModel {
@@ -79,6 +80,7 @@ extension ChatModel {
         pendingConversationIDs.subtract(rows.map(\.id))
         conversationsError = nil
         lastRefreshSucceeded = true
+        hasListedConversations = true
         return
       } catch {
         // A listing cancelled on the way out is not an error to show.
@@ -163,16 +165,27 @@ extension ChatModel {
   /// runs when the composer first appears.
   public func refreshAgentCards() async {
     guard !isTerminating else { return }
-    guard case .success(let executable) = executableLocator() else { return }
+    await agentCardsLoad.run(workspaceEpoch, mode: .share) { isCurrent in
+      await self.loadAgentCards(isCurrent: isCurrent)
+    }
+  }
+
+  private func loadAgentCards(isCurrent: @escaping @MainActor () -> Bool) async -> Bool {
+    guard case .success(let executable) = executableLocator() else { return false }
     let epoch = workspaceEpoch
     do {
       let cards = try await cli.agentCards(executable: executable)
-      guard epoch == workspaceEpoch else { return }
+      guard epoch == workspaceEpoch, isCurrent() else { return false }
       agentCards = cards
       agentCardsError = nil
+      agentCardsLoaded = true
+      return true
+    } catch is CancellationError {
+      return false
     } catch {
-      guard epoch == workspaceEpoch else { return }
+      guard epoch == workspaceEpoch, isCurrent() else { return false }
       agentCardsError = error.localizedDescription
+      return false
     }
   }
 
@@ -227,14 +240,15 @@ extension ChatModel {
     }
   }
 
-  func applyHistoryResult(_ result: JSONValue, key: String) {
-    guard let info = ChatRecordDecoder.decodeHistoryResult(result) else { return }
+  @discardableResult
+  func applyHistoryResult(_ result: JSONValue, key: String) -> Bool {
+    guard let info = ChatRecordDecoder.decodeHistoryResult(result) else { return false }
     // `decodeHistoryResult` happily decodes a `result` object with no
     // `messages` field at all into `messages: []`, which would otherwise
     // wipe every persisted row and the truncation marker.
     guard result["messages"]?.arrayValue != nil else {
       appendActivity("History result carried no messages.", raw: result, key: key)
-      return
+      return false
     }
     // `decodeSession` defaults a missing/null `state` to `"active"`, so
     // applying `info.isArchived` unconditionally would clear a legitimate
@@ -244,28 +258,32 @@ extension ChatModel {
     if result["state"]?.stringValue != nil {
       mutate(key) { $0.isReadOnly = info.isArchived }
     }
-    applyHistory(info.messages, historyTruncated: info.historyTruncated, key: key)
+    if info.hasMore != nil, state(for: key).hasLoadedEarlier {
+      applyLatestPage(info.messages, key: key)
+    } else {
+      applyHistory(info.messages, historyTruncated: info.historyTruncated, key: key)
+      if info.hasMore != nil {
+        mutate(key) { $0.earlierCursor = info.before }
+      }
+    }
+    if let seq = info.agentPostSeq {
+      mutate(key) { $0.agentPostSeq = seq }
+    }
+    noteSnapshot()
+    evaluateReadAck()
+    return true
   }
 
-  /// Persisted messages replace persisted items; local items that never got
-  /// marked persisted (`ChatModel.markPersisted`, set on a clean `TURN_END`)
-  /// stay in the transcript, flagged unconfirmed, never deduplicated by text
-  /// — two identical questions are two questions.
-  ///
-  /// The surviving remainder keeps every item's original relative order — an
-  /// activity row (a tool call, a refusal, an "abandoned" notice)
-  /// interleaved with a still-local user/agent item must stay interleaved
-  /// with it, not hoisted in front of every local item.
   func applyHistory(_ messages: [ChatHistoryMessage], historyTruncated: Bool, key: String) {
     mutate(key) { state in
       state.historyTruncated = historyTruncated
       let remainder = state.items.filter { !$0.isPersisted }.map { item -> TranscriptItem in
-        guard item.kind != .activity else { return item }
+        guard item.kind != .activity, item.kind != .card else { return item }
         var copy = item
         copy.isUnconfirmed = true
         return copy
       }
-      state.items = messages.map(ChatModel.historyItem) + remainder
+      state.items = messages.map(TranscriptItem.init(historyMessage:)) + remainder
     }
   }
 

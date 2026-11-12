@@ -1,0 +1,7 @@
+{
+  "path": "/profile/sessions",
+  "gate": {
+    "skip": "Permanent (301) alias for /me/activity?tab=sessions; no page of its own. /me/activity is gated directly.",
+    "redirectOnly": true
+  }
+}

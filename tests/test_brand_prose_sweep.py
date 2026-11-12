@@ -2,7 +2,7 @@
 `AGNES_INSTANCE_BRAND`) must show its own name in PROSE across the web UI,
 with no hardcoded "Agnes" leaking through on a representative page set.
 
-Renders chat, home (not-onboarded), login, and how-it-works with a custom
+Renders chat, home (not-onboarded) and login with a custom
 brand and asserts:
   (a) the custom brand appears in the rendered prose;
   (b) the literal "Agnes" does NOT appear in that prose.
@@ -92,15 +92,13 @@ def _representative_pages(branded) -> dict:
     client = branded["client"]
     return {
         "chat": client.get("/chat", headers=_auth(branded["admin_token"])),
-        "home_not_onboarded": client.get("/home", headers=_auth(branded["analyst_token"])),
         "login": client.get("/login?error=deactivated"),
-        "how_it_works": client.get("/how-it-works", headers=_auth(branded["analyst_token"])),
     }
 
 
 @pytest.mark.parametrize(
     "page_name",
-    ["chat", "home_not_onboarded", "login", "how_it_works"],
+    ["chat", "login"],
 )
 def test_custom_brand_appears_in_prose(branded, page_name):
     resp = _representative_pages(branded)[page_name]
@@ -110,7 +108,7 @@ def test_custom_brand_appears_in_prose(branded, page_name):
 
 @pytest.mark.parametrize(
     "page_name",
-    ["chat", "home_not_onboarded", "login", "how_it_works"],
+    ["chat", "login"],
 )
 def test_no_literal_agnes_in_prose(branded, page_name):
     resp = _representative_pages(branded)[page_name]
@@ -119,76 +117,6 @@ def test_no_literal_agnes_in_prose(branded, page_name):
     assert "Agnes" not in prose, (
         f"literal 'Agnes' leaked into rendered prose on /{page_name} with AGNES_INSTANCE_BRAND={CUSTOM_BRAND!r} set"
     )
-
-
-def test_cli_command_examples_survive_the_brand_sweep(branded):
-    """The lowercase `agnes` binary name in a CLI example is a technical
-    identifier, not the product name — the prose sweep must not have
-    touched it. `/how-it-works` documents `agnes catalog` inside a
-    `<pre>` block."""
-    resp = branded["client"].get("/how-it-works", headers=_auth(branded["analyst_token"]))
-    assert resp.status_code == 200
-    assert "agnes catalog" in resp.text
-
-
-def test_rail_hands_the_resolved_brand_to_the_onboarding_script(branded, monkeypatch):
-    """The rail's onboarding card is branded server-side AND rewritten by
-    `chat_onboarding.js` once `/api/chat/journey` resolves, so the resolved
-    brand has to reach the script — otherwise a rebranded instance shows its
-    own name for one frame and then has "Agnes" written over it.
-
-    The seam is `data-brand-short` on `#railGetStarted` (read by
-    `brandShort()`); this pins that the attribute is emitted with the
-    operator's value, not the fallback.
-
-    The analyst card stands down for an admin whose setup chain is unfinished
-    — two six-step journeys must not share one slot — and that rule reaches
-    EVERY page now, not just /chat as when this test was written. Reading on
-    /library is no longer an escape hatch, so the chain is stood down here
-    instead: this test is about the brand seam, and it should fail when the
-    brand stops reaching the script, not when an unrelated rule about which
-    card owns the slot changes underneath it."""
-    import app.web.router as _router
-
-    monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
-    resp = branded["client"].get("/library", headers=_auth(branded["admin_token"]))
-    assert resp.status_code == 200, resp.text
-    assert 'id="railGetStarted"' in resp.text, "rail onboarding card did not render — the widget under test is absent"
-    assert f'data-brand-short="{CUSTOM_BRAND}"' in resp.text, (
-        "the rail does not hand the resolved brand to chat_onboarding.js, so the script's "
-        f"rewrite will replace {CUSTOM_BRAND!r} with the literal fallback"
-    )
-
-
-def test_onboarding_script_reads_the_brand_seam_for_the_copy_it_rewrites():
-    """pytest cannot execute the module, so this pins the source shape of the
-    three strings that overwrite server-rendered branded text: the rail card
-    title, the popover heading, and the replay tooltip in that same header.
-
-    Deliberately narrow. The module's other product-name literals (step
-    `why` copy, the first-visit greeting) are pre-existing prose that nothing
-    server-side contradicts — see `brandShort()`'s comment for what is and
-    is not in this seam's reach."""
-    from pathlib import Path
-
-    src = Path("app/web/static/js/chat_onboarding.js").read_text()
-    # Comment lines mention the old copy on purpose (they explain the flip to
-    # "Continue setup"); only executable lines are under test.
-    code = "\n".join(line for line in src.splitlines() if not line.strip().startswith("//"))
-
-    # The rail card title and the popover heading are BOTH the fixed string
-    # "Getting started" now, so neither carries a brand to protect. That is a
-    # narrowing of this seam rather than a hole in it: the hazard being guarded
-    # is a literal "Agnes" overwriting an operator's rebrand, and a title with
-    # no product name in it cannot do that. The two absence assertions at the
-    # bottom of this test are what keep it honest, and the replay tooltip below
-    # is still a live consumer.
-    assert '"Getting started"' in code, "the rail card and popover share one fixed title"
-    assert "`Replay the ${brand} tour`" in code or "Replay the ${brand} tour" in code, (
-        "replay tooltip no longer reads the brand seam"
-    )
-    assert '"Set up Agnes"' not in code, "a hardcoded product name is back in the onboarding copy"
-    assert "Replay Agnes's" not in code, "a hardcoded product name is back in the replay tooltip"
 
 
 # ── #2596/TEAG-217: no hardcoded "Agnes" in JS surfaces with no per-request
@@ -247,47 +175,29 @@ def _strip_js_comments(src: str) -> str:
     return "\n".join(re.sub(r"//.*$", "", line) for line in without_blocks.splitlines())
 
 
-@pytest.mark.parametrize("relpath", _BRAND_SWEEP_JS_FILES)
-def test_no_hardcoded_product_name_outside_brand_seam(relpath):
-    from pathlib import Path
+def test_mcp_connection_shows_the_brand(monkeypatch):
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND", CUSTOM_BRAND)
+    from mcp.server.mcpserver import MCPServer
 
-    code = _strip_js_comments(Path(relpath).read_text())
-    without_seam_fallback = _NAMESPACED_IDENTIFIER_RE.sub("", _SEAM_FALLBACK_RE.sub("", code))
-    assert "Agnes" not in without_seam_fallback, (
-        f"{relpath} names the product directly in rendered copy outside the brand seam — "
-        "a white-labelled instance's tour/rail/chat surface would introduce itself as Agnes (#2596, TEAG-217)"
+    from app.api.mcp.foundation_tools import attach_server_instructions
+    from app.auth.mcp_oauth import _render_consent_page, _render_notice_page
+
+    consent = _render_consent_page(
+        user_email="analyst@example.com",
+        client_name="Claude",
+        scopes=["read"],
+        pending="p",
+        redirect_uri="https://claude.ai/api/mcp/auth_callback",
     )
+    connected = _render_notice_page(title=f"Connected to {CUSTOM_BRAND}", body="")
+    for page in (consent, connected):
+        assert CUSTOM_BRAND in _prose(page)
+        assert "Agnes" not in _prose(page)
 
-
-def test_every_page_stamps_the_resolved_brand_as_a_window_global():
-    """tour.js has no server-rendered DOM element of its own to read a brand
-    attribute off (unlike chat_onboarding.js's `#railGetStarted`), so it
-    needs a window-level stamp — set unconditionally, on EVERY page, before
-    either script can possibly load.
-
-    Which is why it belongs in `_app_scripts.html` and not in a base: that
-    partial is included from `base.html` and `base_ds.html` alike, and it is
-    a classic non-deferred script rather than a module. Stamped in
-    `base_ds.html` alone, the three pages still extending the legacy base
-    (the catalog detail views) carried no brand at all, and the rail's
-    checklist can launch the tour from any of them — so a white-labelled
-    instance still read "Agnes is showing you around" there. That is the bug
-    #2596 exists to fix, surviving on three pages, which is exactly what this
-    test's location now pins. The onboarding kill switch beside it was
-    centralised for the same reason and its comment says so.
-    """
-    from pathlib import Path
-
-    shared = Path("app/web/templates/_app_scripts.html").read_text()
-    assert "window._agBrandShort" in shared, (
-        "_app_scripts.html no longer stamps window._agBrandShort — tour.js's brandShort() "
-        "has no seam to read on a page that does not extend base_ds.html"
-    )
-    assert "instance_brand_short" in shared.split("window._agBrandShort", 1)[1][:200], (
-        "window._agBrandShort is not fed from instance_brand_short"
-    )
-    # Both bases must pull the partial in, or "every page" is not true.
-    for base in ("base.html", "base_ds.html"):
-        assert "_app_scripts.html" in Path(f"app/web/templates/{base}").read_text(), (
-            f"{base} no longer includes _app_scripts.html — pages built on it lose the brand stamp"
-        )
+    server = MCPServer("Agnes", instructions="")
+    attach_server_instructions(server)
+    init = server._lowlevel_server.create_initialization_options()
+    assert init.server_name == "Agnes"
+    assert init.title == CUSTOM_BRAND
+    assert CUSTOM_BRAND in init.instructions
+    assert "Agnes" not in init.instructions
