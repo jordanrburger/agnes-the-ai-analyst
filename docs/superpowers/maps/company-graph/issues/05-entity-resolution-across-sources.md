@@ -88,3 +88,14 @@ on the list. Automatic merging would need a new ruling from Jordan.
 - **List row ids can outlive removal after a reviewed merge,** as a named limit until a customer list. They stay in `node_aliases`,
   `corrections.natural_keys` and the merge log, are never returned to readers once #6945 lands, and no command erases them. This
   needs revisiting before any customer's list goes in.
+
+**Objection to the curated list (Jordan, 12 Nov).** He didn't want another setting or a hand-built list, so the whole CRM table with a
+common-word gate was measured instead. It matches the curated list's precision with lower recall, and keeps vendor links (ticket 02).
+This isn't a new ruling. The curated definition above stands until Jordan rules on the gate, and the gate's word list needs a legal check.
+
+**Registry-first on Test B (12 Nov, TEAG-1871).** A list of suppliers and stores, keyed by row id, was tested against #7212 at
+`eda0b1eecb`, on synthetic data with no LLM. With #7212's identifying attributes and any_evidence, 1 supplier split is left, and the list
+removes it only when the row's node is also keyed by its name. Without that, opaque row ids add 38 store splits. Under all_evidence, the
+list closes supplier splits only by merging across collections, which lowers what each persona can see. With reconcile alone, every
+supplier split is a former name, which an ontology alias closes and a current-name list doesn't. No run merged wrongly, but the test
+never put a namesake alone on the list, so it says nothing about safety.
