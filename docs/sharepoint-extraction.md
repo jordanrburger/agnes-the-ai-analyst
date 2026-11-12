@@ -1105,6 +1105,10 @@ no edge. The `extraction_facts_table_relationships` switch (off by default,
 `extraction.facts.table_relationships_enabled`) adds one rule to the system
 prompt, after the extraction rules and before the ontology:
 
+- The model reads every table to its last row. Without the rule it skipped
+  some tables entirely: in Test B, 9 of 1,300 spec sheets came back with
+  the product and no material at all. Every cell naming an entity of an
+  ontology entity type yields that node, in every row.
 - When a row names an entity of a relationship type's source type and, in
   another cell, one of its target type, and the column headers fit that
   relationship, the row states it: the model emits the edge for every such

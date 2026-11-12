@@ -3168,7 +3168,8 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Fact extraction reads a table row as a statement. When a row names an entity of a "
+            "Fact extraction reads every table row as a statement: each cell naming an entity of an "
+            "ontology type yields that entity, and when a row names an entity of a "
             "relationship type's source type and one of its target type, and the column headers fit "
             "that relationship, the model emits the relationship for every such row, quoting the row "
             "as its evidence. Driven by the ontology's relationship types, never by column names. "

@@ -175,15 +175,18 @@ TABLE_RELATIONSHIPS_SWITCH = "extraction_facts_table_relationships"
 TABLE_ROW_RELATIONSHIPS_RULE = """\
 **Relationships stated by table rows.** A markdown table states facts row by
 row: its header row names what each column holds, and each row below it is
-one statement. The ontology lists every relationship type as
-`name: source -> target`. When one row names an entity of a relationship
-type's source type and, in another cell, an entity of that type's target
-type, and the column headers are consistent with that relationship, the row
-states the relationship:
+one statement. Read every table in the document to its last row; never skip
+a table because its rows are short or repetitive.
 
-- Emit the edge from the source entity to the target entity, and both
-  endpoint nodes, for EVERY row of the table that states it — not only the
-  first row. A cell naming several entities states one edge to each.
+- Every cell that names an entity of an ontology entity type yields that
+  node, in every row, quoting the cell or the row verbatim.
+- The ontology lists every relationship type as `name: source -> target`.
+  When one row names an entity of a relationship type's source type and, in
+  another cell, an entity of that type's target type, and the column headers
+  are consistent with that relationship, the row states the relationship.
+  Emit the edge from the source entity to the target entity for EVERY row of
+  the table that states it — not only the first row. A cell naming several
+  entities states one edge to each.
 - This is not the mere co-occurrence of names the rules above drop: the
   header row is what states the relationship, and the row is its evidence.
 - The evidence quote is the row itself, copied verbatim from its first
