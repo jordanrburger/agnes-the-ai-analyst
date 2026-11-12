@@ -18,6 +18,11 @@ DEFAULT_TABLE_PART_ROWS = 50
 DEFAULT_TABLE_PART_CHARS = 10_000
 LEAD_CHARS = 1_500
 _SEPARATOR_RE = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
+EMPTY_PART_NOTE = (
+    "\n\nYour earlier reply for this table part stated no fact from any of its table rows. Every row of the "
+    "table above is data: read each row and emit the NODES and EDGES it states, each quoting the row or its "
+    "cell verbatim. Emit the NODES and EDGES streams now."
+)
 
 Failures = list[tuple[dict, str]]
 PendingRetry = tuple["_Work", list[dict], list[dict], list[tuple["_Work", Failures]], int]
@@ -29,6 +34,7 @@ class TablePart(NamedTuple):
     custom_id: str
     cache_suffix: str
     limits: tuple[int, int]
+    rows: tuple[str, ...] = ()
 
 
 def _positive_setting(key: str, default: int) -> int:
@@ -100,6 +106,65 @@ def split_table_parts(text: str, *, max_rows: int, max_chars: int) -> list[str]:
     return texts
 
 
+def part_rows(text: str) -> tuple[str, ...]:
+    lines = text.split("\n")
+    headers = {index for index in range(len(lines)) if _is_header(lines, index)}
+    return tuple(
+        line.strip()
+        for index, line in enumerate(lines)
+        if line.lstrip().startswith("|") and index not in headers and index - 1 not in headers
+    )
+
+
+def rows_yield_facts(rows: Sequence[str], facts: Sequence[dict]) -> bool:
+    for fact in facts:
+        for entry in fact.get("evidence") or []:
+            if not isinstance(entry, dict):
+                continue
+            core = str(entry.get("quote") or "").strip().strip("|").strip()
+            if len(core) >= 2 and any(core in row for row in rows):
+                return True
+    return False
+
+
+def is_empty_part(work: _Work, nodes: Sequence[dict], edges: Sequence[dict]) -> bool:
+    part = work.part
+    return part is not None and bool(part.rows) and not rows_yield_facts(part.rows, [*nodes, *edges])
+
+
+def empty_part_retry(work: _Work) -> _Work:
+    from connectors.sharepoint.facts_extraction import _Work
+
+    assert work.part is not None
+    return _Work(
+        file_id=work.file_id,
+        doc_id=work.doc_id,
+        collection_id=work.collection_id,
+        filename=work.filename,
+        path=work.path,
+        sha256=work.sha256,
+        mapping=work.mapping,
+        chunk_texts=work.chunk_texts,
+        user_message=work.user_message + EMPTY_PART_NOTE,
+        tabular=work.tabular,
+        sent_chars=work.sent_chars,
+        part=work.part._replace(
+            custom_id=work.part.custom_id + "_empty", cache_suffix=work.part.cache_suffix + ":empty-retry"
+        ),
+    )
+
+
+def _warn_still_empty(work: _Work) -> None:
+    part = work.part
+    logger.warning(
+        "facts extraction: document %s — table part %d of %d stated no fact from its %d rows, even after a retry",
+        work.file_id,
+        (part.position + 1) if part else 0,
+        part.total if part else 0,
+        len(part.rows) if part else 0,
+    )
+
+
 def _leading_text(lines: Sequence[str]) -> str:
     kept: list[str] = []
     used = 0
@@ -161,6 +226,7 @@ def with_table_parts(work: _Work, *, text: str, metadata: dict[str, Any], limits
                 custom_id=f"{work.file_id}__p{index}",
                 cache_suffix=f"part:{index}/{count}:" + hashlib.sha256(part_text.encode("utf-8")).hexdigest(),
                 limits=limits,
+                rows=part_rows(part_text),
             ),
         )
         for index, part_text in enumerate(texts)
@@ -176,22 +242,38 @@ def dedupe_facts(facts: Sequence[dict]) -> list[dict]:
     return list(kept.values())
 
 
-def extract_in_parts(extract_one: Callable[..., _DocResult], extractor: Any, work: _Work, **kwargs: Any) -> _DocResult:
+def _merged_result(
+    work: _Work, results: Sequence[_DocResult], *, still_empty: int = 0, retried: bool = False
+) -> _DocResult:
     from connectors.sharepoint.facts_extraction import _DocResult
 
-    results = [extract_one(extractor, part, **kwargs) for part in requests_of(work)]
     return _DocResult(
         work=work,
         nodes=dedupe_facts([node for result in results for node in result.nodes]),
         edges=dedupe_facts([edge for result in results for edge in result.edges]),
-        dropped=sum(result.dropped for result in results),
-        retried=any(result.retried for result in results),
+        dropped=sum(result.dropped for result in results) + still_empty,
+        retried=retried or any(result.retried for result in results),
         repaired=sum(result.repaired for result in results),
         parse_errors=sum(result.parse_errors for result in results),
         seconds=round(sum(result.seconds for result in results), 1),
         cache_hits=sum(result.cache_hits for result in results),
         evidence_doc_id_rewritten=sum(result.evidence_doc_id_rewritten for result in results),
     )
+
+
+def _part_result(extract_one: Callable[..., _DocResult], extractor: Any, part: _Work, **kwargs: Any) -> _DocResult:
+    result = extract_one(extractor, part, **kwargs)
+    if kwargs.get("retry_mode") == "off" or not is_empty_part(part, result.nodes, result.edges):
+        return result
+    retry = extract_one(extractor, empty_part_retry(part), **kwargs)
+    still_empty = is_empty_part(part, retry.nodes, retry.edges)
+    if still_empty:
+        _warn_still_empty(part)
+    return _merged_result(part, [result, retry], still_empty=int(still_empty), retried=True)
+
+
+def extract_in_parts(extract_one: Callable[..., _DocResult], extractor: Any, work: _Work, **kwargs: Any) -> _DocResult:
+    return _merged_result(work, [_part_result(extract_one, extractor, part, **kwargs) for part in requests_of(work)])
 
 
 def note_done(report: _Report, work: _Work, entry: dict[str, Any]) -> None:
@@ -409,7 +491,12 @@ class SplitBatchCollector:
     def _finalize_initial(self, work: _Work, parts: list[_Work], replies: dict[int, str]) -> None:
         from connectors.sharepoint.facts_extraction import _deadline_expired, _filter_kept, _finalize_gate
 
-        gated = [(part, *gate_initial_reply(part, replies[index])) for index, part in enumerate(parts)]
+        gated = [
+            self._retry_if_empty(work, part, gate_initial_reply(part, replies[index]))
+            for index, part in enumerate(parts)
+        ]
+        empty_retried = any(outcome[6] for outcome in gated)
+        gated = [outcome[:6] for outcome in gated]
         repaired = sum(outcome[5] for outcome in gated)
         if self.retry_transport == "batch" and self.retry_mode != "off" and any(outcome[4] for outcome in gated):
             kept_nodes: list[dict] = []
@@ -454,8 +541,34 @@ class SplitBatchCollector:
             dropped += part_dropped
             retried = retried or part_retried
             parse_errors += part_errors
+        retried = retried or empty_retried
         self.accept(
             work, dedupe_facts(final_nodes), dedupe_facts(final_edges), dropped, retried, repaired, parse_errors
+        )
+
+    def _retry_if_empty(
+        self, work: _Work, part: _Work, outcome: tuple[list[dict], list[dict], int, Failures, int]
+    ) -> tuple[Any, ...]:
+        from connectors.sharepoint.facts_extraction import _deadline_expired, _filter_kept
+
+        nodes, edges, errors, failures, repaired = outcome
+        if self.retry_mode == "off" or _deadline_expired(self.deadline):
+            return (part, nodes, edges, errors, failures, repaired, False)
+        if not is_empty_part(part, *_filter_kept(nodes, edges, failures)):
+            return (part, nodes, edges, errors, failures, repaired, False)
+        reply = self.sync_retry(part.user_message + EMPTY_PART_NOTE, subject_id=work.file_id)
+        more_nodes, more_edges, more_errors, more_failures, more_repaired = gate_initial_reply(part, reply)
+        if is_empty_part(part, *_filter_kept(more_nodes, more_edges, more_failures)):
+            self.report.facts_quotes_dropped += 1
+            _warn_still_empty(part)
+        return (
+            part,
+            dedupe_facts([*nodes, *more_nodes]),
+            dedupe_facts([*edges, *more_edges]),
+            errors + more_errors,
+            [*failures, *more_failures],
+            repaired + more_repaired,
+            True,
         )
 
     def _finalize_retry(self, work: _Work, parts: list[_Work], entry: dict[str, Any], replies: dict[int, str]) -> None:

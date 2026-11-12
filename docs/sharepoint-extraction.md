@@ -1081,6 +1081,16 @@ default) reads such a table in parts:
 - Each part has its own response-cache entry and its own corrective retry. A
   reply cut off at the output limit is counted per part
   (`facts_replies_truncated`).
+- A table part whose rows yield no fact is a failure the reply doesn't
+  announce: no truncation, no failed quote, just no facts. A part counts as
+  empty when none of its kept facts quotes text from one of its own rows
+  (facts from the opening text or the header don't count). An empty part is
+  read once more, with a note that its rows are data, as an ordinary sync
+  call in either transport. If it is still empty, it counts as one failed
+  fact (`facts_quotes_dropped`) and the pass logs the document and the
+  part. The retry follows `extraction.facts.retry_mode`: `off` turns it off
+  too. The retry's reply has its own response-cache entry, next to each
+  part's.
 - The document is done only when every part's call succeeded. A part that
   fails fails the document (sync transport, where the parts that did answer
   stay in the response cache for the next pass) or sends the whole document

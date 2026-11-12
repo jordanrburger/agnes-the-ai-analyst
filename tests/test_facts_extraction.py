@@ -3264,3 +3264,77 @@ def test_a_table_part_retry_that_returns_only_unrelated_facts_drops_every_failed
     assert dropped == 2
     assert retried is True
     assert sorted(n["id"] for n in nodes) == ["concept:price-list", "product:sku-005"]
+
+
+def _price_list_parts():
+    text = _price_list(7)
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    work = _work(text, user_message=build_user_message(metadata, text))
+    return table_parts.with_table_parts(work, text=text, metadata=metadata, limits=(3, 10_000))
+
+
+def _row_facts_unless_part_two(*, retry_answers: bool):
+    def reply(user_message: str) -> str:
+        retry = table_parts.EMPTY_PART_NOTE in user_message
+        if '"part": "2 of 3"' in user_message and not (retry and retry_answers):
+            header = {"id": "concept:price-list", "type": "concept", "attrs": {}}
+            return _stream({**header, "evidence": [{"quote": "SKU | Item | Price"}]})
+        return _row_facts_reply(user_message)
+
+    return reply
+
+
+@pytest.mark.parametrize("retry_answers", [True, False])
+def test_a_table_part_whose_rows_yield_no_facts_is_retried_once_then_counted_failed(retry_answers):
+    work = _price_list_parts()
+    extractor = StubExtractor([_row_facts_unless_part_two(retry_answers=retry_answers)])
+    cache = FakeCache()
+
+    result = extract_one(extractor, work, retry_mode="on_gate_fail", cache=cache)
+
+    assert len(extractor.seen) == 4
+    assert sum(table_parts.EMPTY_PART_NOTE in message for message in extractor.seen) == 1
+    assert len(set(cache.puts)) == 4
+    assert result.retried is True
+    products = {node["id"] for node in result.nodes if node["type"] == "product"}
+    assert ({"product:sku-003", "product:sku-004", "product:sku-005"} <= products) is retry_answers
+    assert result.dropped == (0 if retry_answers else 1)
+
+
+@pytest.mark.parametrize("retry_answers", [True, False])
+def test_a_batch_table_part_whose_rows_yield_no_facts_is_retried_once_then_counted_failed(retry_answers):
+    from types import SimpleNamespace
+
+    work = _price_list_parts()
+    reply = _row_facts_unless_part_two(retry_answers=retry_answers)
+    retries: list[str] = []
+    accepted: list[tuple] = []
+    report = SimpleNamespace(facts_quotes_dropped=0)
+    collector = table_parts.SplitBatchCollector(
+        report=report,
+        accept=lambda *args: accepted.append(args),
+        requeue=lambda *args, **kwargs: None,
+        sync_retry=lambda message, **kwargs: retries.append(message) or reply(message),
+        record_message=lambda file_id, message: "",
+        load_work=lambda file_id, limits: None,
+        limits=(3, 10_000),
+        pending_retries=[],
+        docs_state={},
+        batch_attempts={},
+        retry_mode="on_gate_fail",
+        retry_transport="sync",
+        deadline=None,
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+        provider="anthropic",
+        model="claude-haiku-4-5",
+    )
+
+    collector._finalize_initial(work, work.parts, {i: reply(part.user_message) for i, part in enumerate(work.parts)})
+
+    _work_out, nodes, _edges, _dropped, retried, _repaired, _parse_errors = accepted[0]
+    assert len(retries) == 1 and table_parts.EMPTY_PART_NOTE in retries[0]
+    assert retried is True
+    products = {node["id"] for node in nodes if node["type"] == "product"}
+    assert ({"product:sku-003", "product:sku-004", "product:sku-005"} <= products) is retry_answers
+    assert report.facts_quotes_dropped == (0 if retry_answers else 1)
