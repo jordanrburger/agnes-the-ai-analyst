@@ -625,6 +625,26 @@ def test_final_a_baseline_only_unfinished_shard_still_finds_a_regression_through
     assert [f.key for f in final.of("regression")] == ["test_cli.py::test_x"]
 
 
+def test_final_a_baseline_only_unfinished_shard_without_a_baseline_rerun_is_s4_no_verdict(tmp_path):
+    root = _stages(
+        tmp_path,
+        candidate={"api": [_failing()], "ui": UI_PASS},
+        rerun_candidate=[_failing(), _failing()],
+        prev=("test_cli.py::test_x",),
+        outcomes={("baseline", "api"): {"pytest_exit": "", "scan": "clean"}},
+    )
+    final = _final_of(root)
+    assert final.verdict == "NO_VERDICT" and final.stage_unfinished == "S4"
+    assert [step.split(":")[0] for step in final.unfinished] == ["S4", "S3"]
+    assert sem.BASELINE_UNFINISHED_NOTE not in final.notes
+
+
+def test_shard_finished_accepts_only_a_shard_the_verdict_accepts(tmp_path):
+    root = _stages(tmp_path, outcomes={("baseline", "api"): {"pytest_exit": "", "scan": "clean"}})
+    assert sem.main(["shard-finished", str(root / "s3" / "candidate" / "api")]) == 0
+    assert sem.main(["shard-finished", str(root / "s3" / "baseline" / "api")]) == 1
+
+
 def test_final_an_unfinished_candidate_shard_is_no_verdict_and_names_the_baseline_too(tmp_path):
     outcomes = {
         ("candidate", "api"): {"pytest_exit": "", "scan": "clean"},

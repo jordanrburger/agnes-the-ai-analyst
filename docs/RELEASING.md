@@ -1489,10 +1489,13 @@ is one verdict message per candidate, posted at the end.
     did not finish" when a later stage did, lists only the first stage that
     did not finish (the later ones never started) and shows no finding counts.
   - A shard that did not finish on qa-baseline alone, while every candidate
-    shard finished, still gives a verdict: the candidate's failures are
-    classified by the qa-baseline re-runs in S4, the unfinished qa-baseline
-    shard is listed under "Did not finish", and GREEN becomes AMBER because a
-    known issue in that shard was not checked against qa-baseline.
+    shard finished, does not stop the run: S4 re-runs every candidate failure
+    of that shard on qa-baseline (a partial qa-baseline report settles
+    nothing), and the candidate's failures are classified from those re-runs.
+    The unfinished qa-baseline shard is listed under "Did not finish", and
+    GREEN becomes AMBER because a known issue in that shard was not checked
+    against qa-baseline. A missing or unreadable S4 result is still no verdict
+    (S4), with the qa-baseline shard listed after it.
 
   Entries in `tests/remote/known_issues.yaml` run as non-strict xfails. Every
   entry names its open tracker in `issue` (`TEAG-<n>` or `<owner>/<repo>#<n>`)
