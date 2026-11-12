@@ -3921,8 +3921,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Keboola",
         "tier": "advanced",
         "unit": "rows",
-        "help": "Registering a Keboola table as Direct extract (local) with more rows than this warns and "
-        "suggests Whole table (Storage API export), unless Direct extract tables already read through the export. "
+        "help": "Registering an unfiltered full-refresh Keboola table as Direct extract (local) with more rows "
+        "than this warns and suggests Whole table (Storage API export), unless Direct extract tables already "
+        "read through the export. "
         "0 turns the warning off. Default 5,000,000.",
     },
     "data_source.databricks.host": {

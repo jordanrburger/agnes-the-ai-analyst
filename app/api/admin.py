@@ -11628,8 +11628,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 5000000,
                     "hint": (
-                        "Registering a Keboola table in query_mode='local' whose row count is above this "
-                        "number returns a warning suggesting query_mode='materialized', unless the "
+                        "Registering an unfiltered full_refresh Keboola table in query_mode='local' whose row count "
+                        "is above this number returns a warning suggesting query_mode='materialized', unless the "
                         "keboola_export_full_refresh switch is on. 0 turns the warning off. Read on every registration."
                     ),
                 },

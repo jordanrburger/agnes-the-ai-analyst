@@ -1961,8 +1961,8 @@ def _extract_via_storage_export(
     from connectors.keboola.storage_api import KeboolaStorageClient
 
     target = Path(pq_path)
-    bucket = tc.get("bucket", "")
-    source_table = tc.get("source_table", tc["name"])
+    bucket = tc.get("bucket") or ""
+    source_table = tc.get("source_table") or tc["name"]
     if not bucket and "." in (tc.get("id") or ""):
         bucket, source_table = tc["id"].rsplit(".", 1)
     materialize_query(
