@@ -10117,6 +10117,8 @@
               "own_calls",
               "tier",
               "route",
+              "cascade",
+              "fallback",
               "chat",
               "chat_model"
             ],

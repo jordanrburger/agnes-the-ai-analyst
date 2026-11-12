@@ -25,6 +25,9 @@ export const redesignOn = (data: SettingsResponse) => isOn(data, AI_SETTINGS_RED
 
 export const needsKey = (kind: string) => kind !== 'vertex'
 
+export const lockOf = (items: SettingItem[], key: string): string | undefined =>
+  items.find((i) => i.key === key)?.lockedReason ?? undefined
+
 export const takesEffort = (kind: string) => EFFORT_KINDS.includes(kind)
 
 export function kindBlocked(data: SettingsResponse, kind: string): string | undefined {

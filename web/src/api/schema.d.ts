@@ -43178,7 +43178,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "own_calls" | "tier" | "route" | "chat" | "chat_model";
+            kind: "own_calls" | "tier" | "route" | "cascade" | "fallback" | "chat" | "chat_model";
             /** Label */
             label: string;
             /** Setting */

@@ -858,6 +858,8 @@ _COPILOT_CHAT = {
                     "providers": {"router": _ROUTER},
                     "tiers": {"heavy": "open-large", "light": "claude-haiku-4-5"},
                     "routes": {"session_analysis": "heavy", "knowledge_digest": "claude-sonnet-5-5"},
+                    "cascades": {"session_analysis": "open-large"},
+                    "fallbacks": {"knowledge_digest": "open-large, claude-haiku-4-5"},
                 }
             },
             {"routing": True, "main_key": True, "named_keys": {"router": False}},
@@ -866,11 +868,26 @@ _COPILOT_CHAT = {
                     "main",
                     "anthropic",
                     "stored",
-                    ["Agnes's own AI calls", "Model tier: light", "Model route: knowledge_digest"],
+                    [
+                        "Agnes's own AI calls",
+                        "Model tier: light",
+                        "Model route: knowledge_digest",
+                        "Model fallback: knowledge_digest",
+                    ],
                 ),
-                ("named:router", "openai_compat", "missing", ["Model tier: heavy", "Model route: session_analysis"]),
+                (
+                    "named:router",
+                    "openai_compat",
+                    "missing",
+                    [
+                        "Model tier: heavy",
+                        "Model route: session_analysis",
+                        "Model cascade: session_analysis",
+                        "Model fallback: knowledge_digest",
+                    ],
+                ),
             ],
-            id="tiers-and-routes-go-to-the-provider-serving-their-model",
+            id="tiers-routes-cascades-and-fallbacks-go-to-the-provider-serving-their-model",
         ),
         pytest.param(
             {"ai": {"providers": {"router": _ROUTER}}, "chat": {"llm": {"provider": "vertex"}, **_COPILOT_CHAT}},
@@ -887,10 +904,10 @@ _COPILOT_CHAT = {
             {"routing": True, "chat_on": True, "chat_copilot": True, "chat_key": True, "named_keys": {"router": True}},
             [
                 ("main", "anthropic", "missing", ["Agnes's own AI calls"]),
-                ("named:router", "openai_compat", "stored", []),
+                ("named:router", "openai_compat", "stored", ["Chat conversations"]),
                 ("chat", "anthropic", "stored", ["Chat's Claude calls", "Chat background work"]),
             ],
-            id="copilot-models-off-leaves-the-named-model-unused",
+            id="a-chat-setting-counts-for-its-provider-while-copilot-on-named-providers-is-off",
         ),
     ],
 )

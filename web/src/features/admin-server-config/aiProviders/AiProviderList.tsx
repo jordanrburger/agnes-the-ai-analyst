@@ -16,6 +16,7 @@ import { areaHref } from '../model'
 import { ProviderDialog, type DialogTarget } from './ProviderDialog'
 import {
   isOn,
+  lockOf,
   providersChange,
   refusalOf,
   ROUTING_SWITCH,
@@ -101,6 +102,7 @@ export function AiProviderList({
   const [removeBusy, setRemoveBusy] = useState(false)
   const [removeError, setRemoveError] = useState<string | undefined>()
   const routing = isOn(data, ROUTING_SWITCH)
+  const namedLock = lockOf(items, 'ai.providers')
   const rows = overview.data?.ai_providers ?? null
 
   const remove = async (row: ProviderRow) => {
@@ -136,9 +138,9 @@ export function AiProviderList({
       type="button"
       variant="secondary"
       size="small"
-      disabled={!routing}
+      disabled={!routing || !!namedLock}
       disabledReason={
-        routing ? undefined : 'Turn on “Route AI calls by task” under Advanced settings first.'
+        routing ? namedLock : 'Turn on “Route AI calls by task” under Advanced settings first.'
       }
       onClick={() => setEditing({ main: false, name: null })}
     >
@@ -216,6 +218,8 @@ export function AiProviderList({
                         type="button"
                         variant="secondary"
                         size="small"
+                        disabled={!!namedLock}
+                        disabledReason={namedLock}
                         onClick={() => setEditing({ main: false, name: p.name })}
                       >
                         Edit
@@ -227,11 +231,12 @@ export function AiProviderList({
                           type="button"
                           variant="danger"
                           size="small"
-                          disabled={row.uses.length > 0}
+                          disabled={!!namedLock || row.uses.length > 0}
                           disabledReason={
-                            row.uses.length > 0
+                            namedLock ??
+                            (row.uses.length > 0
                               ? `Still used by ${row.uses.map((u) => u.label).join(', ')}. Change those settings first.`
-                              : undefined
+                              : undefined)
                           }
                           onClick={() => {
                             setRemoveError(undefined)

@@ -10,7 +10,7 @@ from app.api.server_config_layout import FIELDS
 
 ProviderRole = Literal["main", "named", "chat"]
 KeyState = Literal["stored", "missing", "not_needed", "unknown"]
-UseKind = Literal["own_calls", "tier", "route", "chat", "chat_model"]
+UseKind = Literal["own_calls", "tier", "route", "cascade", "fallback", "chat", "chat_model"]
 
 KIND_LABELS: dict[str, str] = {
     **{kind: labels[0] for kind, labels in FIELDS["ai.provider"].get("option_labels", {}).items()},
@@ -97,8 +97,9 @@ def read_signals(config: Mapping[str, Any], *, main_key: bool, chat_key: bool, c
 
 
 def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> list[AiProviderRow]:
+    from app.chat.copilot_providers import provider_models
     from connectors.llm.providers import named_providers
-    from connectors.llm.routing import TIERS, resolve_target
+    from connectors.llm.routing import TIERS, fallback_targets, resolve_target
 
     ai = _section(config, "ai")
     main_kind = _text(ai.get("provider")).lower() or "anthropic"
@@ -153,6 +154,19 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
                 row_for(resolve_target(text, ai)),
                 AiProviderUse(kind="route", label=f"Model route: {key}", setting="ai.routes"),
             )
+        for key, target in sorted(_section(ai, "cascades").items(), key=lambda item: str(item[0])):
+            text = _text(target)
+            if text:
+                add_use(
+                    row_for(resolve_target(text, ai)),
+                    AiProviderUse(kind="cascade", label=f"Model cascade: {key}", setting="ai.cascades"),
+                )
+        for key, target in sorted(_section(ai, "fallbacks").items(), key=lambda item: str(item[0])):
+            for text in fallback_targets(target):
+                add_use(
+                    row_for(resolve_target(text, ai)),
+                    AiProviderUse(kind="fallback", label=f"Model fallback: {key}", setting="ai.fallbacks"),
+                )
 
     if signals.chat_on:
         chat_kind = _text((_section(_section(config, "chat"), "llm")).get("provider")).lower() or "anthropic"
@@ -166,6 +180,7 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
             uses=[AiProviderUse(kind="chat", label="Chat's Claude calls")],
         )
         if signals.chat_copilot:
+            served = provider_models(dict(ai)) if signals.routing else {}
             copilot = _section(_section(config, "chat"), "copilot")
             for path, label in _CHAT_MODEL_SETTINGS:
                 node: Any = copilot
@@ -176,9 +191,9 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
                     continue
                 setting = "chat.copilot." + ".".join(path) + ".model"
                 use = AiProviderUse(kind="chat_model", label=label, setting=setting)
-                if model in owner and signals.copilot_models:
-                    add_use(rows[f"named:{owner[model]}"], use)
-                elif model not in owner:
+                if model in served:
+                    add_use(rows[f"named:{served[model].provider}"], use)
+                else:
                     if model not in chat_row.models:
                         chat_row.models.append(model)
                     add_use(chat_row, use)

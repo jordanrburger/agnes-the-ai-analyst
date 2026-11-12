@@ -361,6 +361,14 @@ def _chat_key_set(cfg: SimpleNamespace) -> bool:
     return bool(secrets["anthropic_api_key"]["set"])
 
 
+def _chat_key_stored(cfg: SimpleNamespace) -> bool:
+    from app.chat.readiness import secret_status
+
+    secrets = secret_status(cfg)["secrets"]
+    name = "chat_gateway_api_key" if cfg.llm_provider == "gateway" else "anthropic_api_key"
+    return bool(secrets[name]["set"])
+
+
 def _slack_connected() -> bool:
     try:
         from services.slack_bot.secrets import SLACK_SECRET_NAMES, slack_secret
@@ -622,7 +630,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             "the list of AI providers",
             lambda: ai_provider_rows(
                 merged,
-                read_signals(merged, main_key=_ai_key_saved(), chat_key=chat_key_set, chat_on=chat_on),
+                read_signals(merged, main_key=_ai_key_saved(), chat_key=_chat_key_stored(chat_cfg), chat_on=chat_on),
             ),
             None,
         )

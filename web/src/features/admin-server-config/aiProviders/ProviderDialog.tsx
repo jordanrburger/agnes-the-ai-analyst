@@ -23,6 +23,7 @@ import {
   EFFORTS,
   kindBlocked,
   kindOptions,
+  lockOf,
   mainChanges,
   mainForm,
   namedForm,
@@ -141,6 +142,11 @@ export function ProviderDialog({
   }
 
   const kinds = kindOptions(data)
+  const lock = (key: string) => (main ? lockOf(items, key) : undefined)
+  const kindLock = lock('ai.provider')
+  const addressLock = lock('ai.base_url')
+  const projectLock = lock('ai.vertex.project_id')
+  const regionLock = lock('ai.vertex.region')
   return (
     <DialogShell
       open
@@ -200,7 +206,7 @@ export function ProviderDialog({
               <RadioGroup.Item
                 key={k.value}
                 value={k.value}
-                disabled={!!blocked}
+                disabled={!!blocked || !!kindLock}
                 description={blocked ?? k.about}
               >
                 {k.label}
@@ -208,6 +214,7 @@ export function ProviderDialog({
             )
           })}
         </RadioGroup>
+        {kindLock && <FormGroup.Help>{kindLock}</FormGroup.Help>}
         {at('kind') && <FormGroup.Error role="alert">{at('kind')}</FormGroup.Error>}
       </FormGroup>
       {form.kind === 'openai_compat' && (
@@ -217,10 +224,11 @@ export function ProviderDialog({
             id="ai-provider-address"
             value={form.address}
             placeholder="https://llm.example.com/v1"
+            disabled={!!addressLock}
             onValueChange={(address) => set({ address })}
           />
           <FormGroup.Help>
-            The service’s address, for example LiteLLM, OpenRouter or vLLM.
+            {addressLock ?? 'The service’s address, for example LiteLLM, OpenRouter or vLLM.'}
           </FormGroup.Help>
           {at('address') && <FormGroup.Error role="alert">{at('address')}</FormGroup.Error>}
         </FormGroup>
@@ -233,9 +241,12 @@ export function ProviderDialog({
               id="ai-provider-project"
               value={form.project}
               placeholder="my-project"
+              disabled={!!projectLock}
               onValueChange={(project) => set({ project })}
             />
-            <FormGroup.Help>The project that runs and pays for the calls.</FormGroup.Help>
+            <FormGroup.Help>
+              {projectLock ?? 'The project that runs and pays for the calls.'}
+            </FormGroup.Help>
             {at('project') && <FormGroup.Error role="alert">{at('project')}</FormGroup.Error>}
           </FormGroup>
           <FormGroup state={at('region') ? 'error' : 'default'}>
@@ -244,10 +255,11 @@ export function ProviderDialog({
               id="ai-provider-region"
               value={form.region}
               placeholder="global"
+              disabled={!!regionLock}
               onValueChange={(region) => set({ region })}
             />
             <FormGroup.Help>
-              Such as global, eu, us or europe-west1. Empty means global.
+              {regionLock ?? 'Such as global, eu, us or europe-west1. Empty means global.'}
             </FormGroup.Help>
             {at('region') && <FormGroup.Error role="alert">{at('region')}</FormGroup.Error>}
           </FormGroup>
