@@ -39,11 +39,18 @@ from app.api.admin_telemetry_ingest import require_quiet_telemetry
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential, require_session_token
 from app.auth.password_state import can_change_password, has_password
 from app.auth.super_admin import is_super_admin_session, super_admin_contacts, super_admin_mode
+from src.google_chat.sender import PersonState
 from src.repositories import audit_repo, usage_repo, users_repo
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/me", tags=["me"])
+
+
+def _google_group_prefix() -> str:
+    from app.auth.group_sources import google_config
+
+    return google_config.active().group_prefix
 
 
 def _external_identity_for(account_id: str) -> dict | None:
@@ -108,6 +115,7 @@ def _me_payload(request: Request, user: dict) -> dict:
     )
     from app.services.journey import JOURNEY_STEP_KEYS
     from src.repositories import user_journey_repo
+    from src.session_telemetry.upload_only import enabled as telemetry_off_notice
 
     auth = build_auth_context(user, request=request)
     name = str(user.get("name") or "") if isinstance(user, dict) else ""
@@ -141,12 +149,12 @@ def _me_payload(request: Request, user: dict) -> dict:
         },
         "external_identity": _external_identity_for(auth.account_id),
         "conversations": _conversation_slots(request, auth.email),
-        "telemetry": {"required": _telemetry_required(auth.account_id)},
+        "telemetry": {"required": _telemetry_required(auth.account_id), "off_notice": telemetry_off_notice()},
     }
 
 
 def _rail_capabilities(user: object) -> dict[str, bool]:
-    from app.web.router import rail_capabilities
+    from app.web.chrome_state import rail_capabilities
 
     try:
         return rail_capabilities(user if isinstance(user, dict) else None)
@@ -260,6 +268,24 @@ def post_onboarded(
         result="success",
     )
     return {"status": "ok", "onboarded": target}
+
+
+class UseAnywhereResponse(BaseModel):
+    use_anywhere: bool
+
+
+@router.post("/journey/use-anywhere", response_model=UseAnywhereResponse)
+def post_use_anywhere(user: dict = Depends(get_current_user)) -> UseAnywhereResponse:
+    """Record that the caller opened the connect and CLI setup on ``/home``.
+
+    Ticks the onboarding step ``use_anywhere`` (taking the workspace to your tools)
+    and retires the chat landing's one-time tools offer. True-only and
+    best-effort, like every other journey milestone.
+    """
+    from app.services.journey import mark_journey
+
+    mark_journey(user.get("id"), use_anywhere=True)
+    return UseAnywhereResponse(use_anywhere=True)
 
 
 class OnboardingStatusResponse(BaseModel):
@@ -824,7 +850,9 @@ class ProfileResponse(BaseModel):
     voice_enabled: bool
     preferred_language: str | None = None
     artifact_comment_emails: Literal["all", "mentions", "none"] | None = None
+    approval_level: Literal["ask", "except_critical", "everything"] | None = None
     telegram: ProfileTelegram
+    google_chat: PersonState | None = None
     external_identity: ProfileExternalIdentity | None = None
     google_group_prefix: str | None = None
     sharepoint_access_refresh: bool = False
@@ -877,6 +905,28 @@ def _profile_artifact_comment_emails(user_id: str) -> str | None:
         from src.repositories import user_preferences_repo
 
         return str(user_preferences_repo().get_artifact_comment_emails(str(user_id)))
+    except Exception:
+        return None
+
+
+def _profile_approval_level(user_id: str) -> str | None:
+    from app.switches import switch_value
+
+    if not switch_value("approval_levels"):
+        return None
+    try:
+        from src.repositories import user_preferences_repo
+
+        return str(user_preferences_repo().get_approval_level(str(user_id)))
+    except Exception:
+        return None
+
+
+def _profile_google_chat(user_id: str) -> PersonState | None:
+    from src.google_chat.sender import status_for
+
+    try:
+        return status_for(str(user_id))
     except Exception:
         return None
 
@@ -957,12 +1007,14 @@ def get_profile(
         voice_enabled=voice_enabled,
         preferred_language=preferred_language,
         artifact_comment_emails=_profile_artifact_comment_emails(user["id"]),
+        approval_level=_profile_approval_level(user["id"]),
         telegram=ProfileTelegram(
             linked=_profile_telegram_linked(user["id"]),
             bot_username=os.environ.get("TELEGRAM_BOT_USERNAME", "").strip() or None,
         ),
+        google_chat=_profile_google_chat(user["id"]),
         external_identity=_profile_external_identity(user["id"]),
-        google_group_prefix=os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip() or None,
+        google_group_prefix=_google_group_prefix() or None,
         sharepoint_access_refresh=self_refresh_available(user["id"]),
         debug_auth_enabled=is_debug_auth_enabled(),
         session_claims=ProfileSessionClaims.model_validate(claims) if claims else None,

@@ -1,17 +1,9 @@
 import { Timestamp, type Column } from '../../patterns'
-import {
-  errorText,
-  factsText,
-  fmtBytes,
-  fmtCost,
-  fmtNum,
-  fmtRate,
-  phaseText,
-  tokenTotals,
-} from './format'
+import { errorText, factsText, fmtCost, fmtNum, fmtRate, phaseText, tokenTotals } from './format'
 import type { ExtensionRow, FleetRow, ReasonRow } from './types'
 import { StatusMark } from '../../patterns/StatusMark'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
+import { formatBytes } from '../../patterns/numberFormat'
 
 const OUTCOME_TONE: Record<string, StatusTone> = {
   done: 'ready',
@@ -116,7 +108,7 @@ export function reasonSearchText(row: ReasonRow): string[] {
 }
 
 function bucket(value: { count: number; bytes: number }): string {
-  return value.count ? `${fmtNum(value.count)} (${fmtBytes(value.bytes)})` : '—'
+  return value.count ? `${fmtNum(value.count)} (${formatBytes(value.bytes)})` : '—'
 }
 
 export const EXTENSION_COLUMNS: Column<ExtensionRow>[] = [

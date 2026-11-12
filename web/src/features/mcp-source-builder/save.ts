@@ -8,6 +8,13 @@ import {
   type BuilderTool,
   type McpDraft,
 } from './draft'
+import { pluralWord } from '../../patterns/pluralize'
+import { mcpDisplayNamesOn } from '../mcp-sources/displayName'
+
+function namePayload(draft: McpDraft): { name: string } | { display_name: string } {
+  const name = draft.name.trim()
+  return mcpDisplayNamesOn() ? { display_name: name } : { name }
+}
 
 export interface SaveInput {
   draft: McpDraft
@@ -55,7 +62,7 @@ export function registerLabel(
     Boolean,
   )
   const detail = parts.length ? `; ${parts.join(' and ')} stay admin-only` : ''
-  return `Register and give ${who} ${shared} read-only ${shared === 1 ? 'tool' : 'tools'}${detail}`
+  return `Register and give ${who} ${shared} read-only ${pluralWord(shared, 'tool')}${detail}`
 }
 
 async function step(prefix: string, savedId: string, run: () => Promise<unknown>): Promise<void> {
@@ -73,7 +80,7 @@ export async function saveSource(client: McpSourceBuilderApi, input: SaveInput):
   if (!id) {
     try {
       id = await client.create({
-        name: draft.name.trim(),
+        ...namePayload(draft),
         enabled: true,
         scope: sourceScope(draft),
         ...connectionPayload(draft),
@@ -124,11 +131,11 @@ function memberAccessGroups(groupIds: string[], groups: Group[]): string[] {
   return everyone ? [everyone.id] : []
 }
 
-function updatePayload(draft: McpDraft) {
+export function updatePayload(draft: McpDraft, withName: boolean = true) {
   const stdio = draft.transport === 'stdio'
   const connection = connectionPayload(draft)
   return {
-    name: draft.name.trim(),
+    ...(withName ? namePayload(draft) : {}),
     scope: sourceScope(draft),
     transport: draft.transport,
     url: stdio ? null : (connection.url ?? null),

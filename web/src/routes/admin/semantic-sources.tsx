@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -16,13 +17,15 @@ import type {
   CreateSemanticSourceRequest,
   SemanticSource,
 } from '../../features/semantic-sources/types'
+import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const SUBTITLE = (
   <>
     Where semantic-layer documents come from — a git repo, an upload, or a data-source
     connection&rsquo;s own native models (Keboola Metastore, Snowflake semantic views, Databricks
     Unity Catalog metric views). Each source can be synced independently; see the imported result at{' '}
-    <a href="/semantic-layer">Semantic models</a>.
+    <AppLink href="/semantic-layer">Semantic models</AppLink>.
   </>
 )
 
@@ -50,7 +53,7 @@ function SemanticSourcesRoute() {
   const [tokenFor, setTokenFor] = useState<SemanticSource | null>(null)
   const [removingToken, setRemovingToken] = useState<SemanticSource | null>(null)
   const vaultToken = bootstrap.switches?.semantic_source_vault_token === true
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = useCallback((target: string) => {
     setWriting((current) => [...current, target])
@@ -62,7 +65,7 @@ function SemanticSourcesRoute() {
   const sources = useQuery({ queryKey: QUERY_KEY, queryFn: client.list })
 
   useEffect(() => {
-    if (sources.error) toast('Failed to load sources: ' + sources.error.message, 'error')
+    if (sources.error) toast('Failed to load sources: ' + humanError(sources.error), 'error')
   }, [sources.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
@@ -82,7 +85,7 @@ function SemanticSourcesRoute() {
       if (tokenError) {
         toast(
           'Semantic source added, but the token was not saved: ' +
-            tokenError.message +
+            humanError(tokenError) +
             '. Use Set token on its row to try again.',
           'error',
         )
@@ -92,7 +95,7 @@ function SemanticSourcesRoute() {
       setCreating(false)
       return invalidate()
     },
-    onError: (e: Error) => toast('Add failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Add failed: ' + humanError(e), 'error'),
   })
 
   const saveToken = useMutation({
@@ -104,7 +107,7 @@ function SemanticSourcesRoute() {
       setTokenFor(null)
       return invalidate()
     },
-    onError: (e: Error) => toast('Could not store the token: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not store the token: ' + humanError(e), 'error'),
   })
 
   const removeToken = useMutation({
@@ -118,7 +121,7 @@ function SemanticSourcesRoute() {
       return invalidate()
     },
     onError: (e: Error) => {
-      toast('Could not remove the token: ' + e.message, 'error')
+      toast('Could not remove the token: ' + humanError(e), 'error')
       setRemovingToken(null)
     },
   })
@@ -131,7 +134,7 @@ function SemanticSourcesRoute() {
       toast(s.enabled !== false ? 'Source disabled' : 'Source enabled', 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Update failed: ' + humanError(e), 'error'),
   })
 
   const sync = useMutation({
@@ -148,7 +151,7 @@ function SemanticSourcesRoute() {
       return invalidate()
     },
     onError: (e: Error) => {
-      toast('Sync failed: ' + e.message, 'error')
+      toast('Sync failed: ' + humanError(e), 'error')
       return invalidate()
     },
   })
@@ -162,7 +165,7 @@ function SemanticSourcesRoute() {
       setDeleting((current) => (current?.id === id ? null : current))
       return invalidate()
     },
-    onError: (e: Error) => toast('Delete failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Delete failed: ' + humanError(e), 'error'),
   })
 
   const closeConfirm = useCallback(() => setDeleting(null), [])

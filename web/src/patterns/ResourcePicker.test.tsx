@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
+import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ResourcePicker, type PickerKind } from './ResourcePicker'
@@ -85,5 +86,73 @@ describe('ResourcePicker', () => {
     picker()
     await user.type(screen.getByRole('searchbox'), 'plan')
     expect(await screen.findByRole('checkbox', { name: /Plan\.pdf/ })).toBeInTheDocument()
+  })
+  it('loads later search results without losing selections from an earlier page', async () => {
+    const user = userEvent.setup()
+    const first = Array.from({ length: 25 }, (_, index) => ({
+      id: `policy-${index}`,
+      kind: 'artifact',
+      name: `Policy ${index}`,
+    }))
+    const later = { id: 'late-policy', kind: 'artifact', name: 'Policy after the first page' }
+    const { onSubmit } = picker({
+      kinds: [
+        {
+          key: 'artifact',
+          label: 'Artifacts',
+          glyph: 'doc',
+          search: async (_term, offset = 0) => ({
+            items: offset === 0 ? first : [later],
+            nextOffset: offset === 0 ? 25 : null,
+            total: 26,
+          }),
+        },
+      ],
+    })
+    await user.type(screen.getByRole('searchbox'), 'policy')
+    await user.click(await screen.findByRole('checkbox', { name: 'Policy 0' }))
+    await user.click(screen.getByRole('button', { name: 'Load more results (25 of 26)' }))
+    await user.click(await screen.findByRole('checkbox', { name: later.name }))
+    expect(screen.getByRole('checkbox', { name: 'Policy 0' })).toBeChecked()
+    expect(screen.queryByRole('button', { name: /Load more results/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Grant 2' }))
+    expect(onSubmit).toHaveBeenCalledWith([first[0], later])
+  })
+  it('retains only unfinished selections after a partial save updates availability', async () => {
+    const user = userEvent.setup()
+    const submitted = vi.fn()
+    function BatchPicker() {
+      const [partiallySaved, setPartiallySaved] = useState(false)
+      return (
+        <ResourcePicker
+          open
+          title="Add documents"
+          kinds={[KINDS[0]!]}
+          submitLabel={(count) => `Add ${count}`}
+          unavailable={(item) => (partiallySaved && item.id === 'orders' ? 'Already added' : null)}
+          onSubmit={async (chosen) => {
+            submitted(chosen)
+            if (!partiallySaved) {
+              setPartiallySaved(true)
+              throw new Error('1 of 2 documents were added. Retry the remaining 1.')
+            }
+          }}
+          onDismiss={() => {}}
+        />
+      )
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <BatchPicker />
+      </QueryClientProvider>,
+    )
+    await user.click(screen.getByRole('checkbox', { name: /Orders/ }))
+    await user.click(screen.getByRole('checkbox', { name: /Leads/ }))
+    await user.click(screen.getByRole('button', { name: 'Add 2' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('1 of 2 documents were added.')
+    await user.click(await screen.findByRole('button', { name: 'Add 1' }))
+    expect(
+      submitted.mock.calls.map(([items]) => items.map((item: { id: string }) => item.id)),
+    ).toEqual([['orders', 'leads'], ['leads']])
   })
 })

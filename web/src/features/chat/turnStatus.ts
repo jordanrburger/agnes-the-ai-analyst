@@ -1,3 +1,4 @@
+import type { ServerFrame } from '../../api/chatFrames'
 import type { TurnStatus } from './api'
 
 export type TurnRecord = NonNullable<TurnStatus['turns']>[number]
@@ -139,4 +140,12 @@ export const turnStateReconcileAction = (input: {
 }): 'skip' | 'defer' | 'now' => {
   if (!input.outcome || (input.outcome === 'completed' && !input.late)) return 'skip'
   return input.busy ? 'defer' : 'now'
+}
+
+export const BUDGET_REACHED_LINE = 'Tool budget reached.'
+
+export function frameLine(frame: ServerFrame): { text: string; tone: 'warn' } | undefined {
+  return frame.type === 'confirmation_required'
+    ? { text: BUDGET_REACHED_LINE, tone: 'warn' }
+    : undefined
 }

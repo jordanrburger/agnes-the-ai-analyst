@@ -9,6 +9,7 @@ import {
   SHARING_LABEL,
   matchesAllTerms,
   ResourceName,
+  TIER_HELP,
   TIER_LABEL,
   selectColumn,
   type Column,
@@ -19,6 +20,7 @@ import { toast } from '../../patterns/toast'
 import { GroupPicker } from '../data-package-builder/GroupPicker'
 import type { AccessApi, OverviewGroup } from './api'
 import { curatedDomainName, warnUnreachedCuration } from './curationWarning'
+import { loses } from './groups'
 import {
   groupHref,
   groupName,
@@ -27,6 +29,7 @@ import {
   type Holder,
   type ResourceRow,
 } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 const TIERS: { value: GrantTier; label: string }[] = [
   { value: 'available', label: TIER_LABEL.available },
@@ -52,7 +55,7 @@ export function ShareButton({ onClick }: { onClick: () => void }) {
 }
 
 function count(n: number, one: string, other: string) {
-  return `${n} ${n === 1 ? one : other}`
+  return pluralize(n, one, other)
 }
 
 function errorText(error: unknown) {
@@ -105,7 +108,7 @@ export function ResourceHolders({
     columns.push(
       selectColumn<Holder, GrantTier>({
         id: 'tier',
-        header: 'Tier',
+        header: <abbr title={TIER_HELP}>How they get it</abbr>,
         options: TIERS,
         value: (holder) => holder.tier,
         label: (holder) => `Tier for ${holder.name}`,
@@ -194,7 +197,7 @@ export function ResourceHolders({
             : revoking
               ? revoking.members === null
                 ? `Members of ${revoking.name} lose ${row.name}, unless another group also grants it.`
-                : `${count(revoking.members, 'member', 'members')} of ${revoking.name} lose ${row.name}, unless another group also grants it.`
+                : `${count(revoking.members, 'member', 'members')} of ${revoking.name} ${loses(revoking.members)} ${row.name}, unless another group also grants it.`
               : undefined
         }
         confirmLabel="Revoke"
@@ -299,7 +302,11 @@ function ShareWithGroups({
           <Button variant="invisible" onClick={close} disabled={busy}>
             Cancel
           </Button>
-          <Button disabled={picked === 0 || busy} onClick={() => void submit()}>
+          <Button
+            disabled={busy}
+            disabledReason={picked === 0 ? 'Pick at least one group.' : undefined}
+            onClick={() => void submit()}
+          >
             {busy ? 'Sharing…' : picked > 1 ? `Share with ${picked} groups` : 'Share'}
           </Button>
         </>

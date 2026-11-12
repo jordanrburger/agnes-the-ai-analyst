@@ -33,6 +33,7 @@ export interface StateViewProps {
   title?: string
   icon?: ReactNode
   hint?: ReactNode
+  titleAs?: 'h1' | 'h3'
 }
 
 export interface KeyHint {
@@ -40,9 +41,15 @@ export interface KeyHint {
   label: string
 }
 
-export function KeyHints({ hints }: { hints: KeyHint[] }) {
+export function KeyHints({
+  hints,
+  align = 'center',
+}: {
+  hints: KeyHint[]
+  align?: 'center' | 'start'
+}) {
   return (
-    <p className="state-hints">
+    <p className={align === 'start' ? 'state-hints state-hints--start' : 'state-hints'}>
       {hints.map((hint, index) => (
         <Fragment key={hint.label}>
           {index > 0 && (
@@ -95,6 +102,7 @@ export function StateView({
   title,
   icon,
   hint,
+  titleAs = 'h3',
 }: StateViewProps) {
   if (state === 'loading') {
     const block = <SkeletonBlock label={message} />
@@ -112,7 +120,14 @@ export function StateView({
           <EmptyState.Icon className="state-page__icon">
             {icon ?? defaultIcon(state)}
           </EmptyState.Icon>
-          {title && <EmptyState.Title className="state-page__title">{title}</EmptyState.Title>}
+          {title && titleAs === 'h1' && (
+            <h1 className="state-page__title tw:m-0 tw:text-lg tw:leading-7 tw:font-semibold tw:text-foreground">
+              {title}
+            </h1>
+          )}
+          {title && titleAs === 'h3' && (
+            <EmptyState.Title className="state-page__title">{title}</EmptyState.Title>
+          )}
           {message && (
             <EmptyState.Description className="state-page__text">{message}</EmptyState.Description>
           )}

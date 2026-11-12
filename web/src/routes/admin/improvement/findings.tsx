@@ -17,9 +17,12 @@ import {
   FINDING_KIND_LABELS,
   findingSearchText,
   isLive,
+  subjectName,
+  withSkillColumn,
 } from '../../../features/improvement/finding-columns'
-import { FINDINGS_PATH, improvementTabs } from '../../../features/improvement/paths'
+import { FINDINGS_PATH, improvementTabs, reviewRoles } from '../../../features/improvement/paths'
 import type { TopicFinding } from '../../../features/improvement/types'
+import { humanError } from '../../../api/errorMessages'
 
 const SUBTITLE =
   'Conversation Topics and Categories that need attention: work there keeps failing, people keep running into knowledge nobody wrote down, or they keep teaching the assistant the same things. A daily check finds them and closes them once the condition has stayed clear for its whole window. A finding changes nothing by itself.'
@@ -35,6 +38,7 @@ function FindingsRoute() {
   const [dismissing, setDismissing] = useState<TopicFinding | null>(null)
   const [openFilter, setOpenFilter] = useState('')
   const [closedFilter, setClosedFilter] = useState('')
+  const skillProposals = reviewRoles(bootstrap).skillProposals === true
 
   const queryKey = ['improvement', 'findings']
   const findings = useQuery({
@@ -55,7 +59,7 @@ function FindingsRoute() {
       )
       return queryClient.invalidateQueries({ queryKey })
     },
-    onError: (e: Error) => toast('Could not dismiss it: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not dismiss it: ' + humanError(e), 'error'),
   })
 
   const data = findings.data
@@ -94,14 +98,14 @@ function FindingsRoute() {
               />
             }
             body={{
-              columns: FINDING_COLUMNS,
+              columns: withSkillColumn(FINDING_COLUMNS, skillProposals),
               rowKey: (row) => row.id,
               rowActions: {
                 menu: (row: TopicFinding) => [
                   { label: 'Dismiss', onSelect: () => setDismissing(row) },
                 ],
                 label: (row: TopicFinding) =>
-                  `Actions for ${FINDING_KIND_LABELS[row.kind].toLowerCase()} on ${row.node_name ?? 'an unnamed node'}`,
+                  `Actions for ${FINDING_KIND_LABELS[row.kind].toLowerCase()} on ${subjectName(row)}`,
               },
               messages: {
                 loading: 'Loading Topic Findings',
@@ -125,7 +129,7 @@ function FindingsRoute() {
               <StateView state="empty" message="No finding has been dismissed or resolved yet." />
             }
             body={{
-              columns: CLOSED_FINDING_COLUMNS,
+              columns: withSkillColumn(CLOSED_FINDING_COLUMNS, skillProposals),
               rowKey: (row) => row.id,
               messages: {
                 loading: 'Loading closed Topic Findings',
@@ -144,7 +148,7 @@ function FindingsRoute() {
         title="Dismiss this finding?"
         body={
           dismissing
-            ? `${FINDING_KIND_LABELS[dismissing.kind]} on ${dismissing.node_name ?? 'this node'} leaves the list that needs attention. It is flagged again only after the condition has stayed clear for a full window and then returns.`
+            ? `${FINDING_KIND_LABELS[dismissing.kind]} on ${subjectName(dismissing)} leaves the list that needs attention. It is flagged again only after the condition has stayed clear for a full window and then returns.`
             : undefined
         }
         confirmLabel="Dismiss"

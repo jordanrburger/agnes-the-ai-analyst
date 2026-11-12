@@ -33,9 +33,10 @@ export function urgentSections({
   const failed = needs.find((item) => item.kind === 'agent' && item.urgent && item.agent.failed)
   const blocked = needs.find((item) => item.kind === 'agent' && item.urgent)
   const broken = needs.find((item) => item.kind === 'signal' && item.signal.severity === 'error')
-  if (failed) out.push({ section: 'needs', reason: `${failed.title} failed` })
-  else if (blocked) out.push({ section: 'needs', reason: `${blocked.title} is blocked` })
-  else if (broken) out.push({ section: 'needs', reason: `${broken.title} needs fixing` })
+  if (failed) out.push({ section: 'needs', reason: `your agent ${failed.title} failed` })
+  else if (blocked) out.push({ section: 'needs', reason: `your agent ${blocked.title} is blocked` })
+  else if (broken)
+    out.push({ section: 'needs', reason: `an admin check needs fixing: ${broken.title}` })
   const at = now.getTime()
   const soon = meetings.find((item) => {
     if (item.kind !== 'meeting' || item.allDay) return false
@@ -51,6 +52,11 @@ export function urgentSections({
   }
   return out
 }
+
+export const movedSentence = (section: string, reason: string, editing = false) =>
+  editing
+    ? `Today ${section} goes above your usual order because ${reason}. Here it stays where you put it.`
+    : `${section} is above your usual order because ${reason}.`
 
 export function movedOrder(order: HomeSection[], moved: MovedUp[]): HomeSection[] {
   const first = moved.map((m) => m.section).filter((key) => order.includes(key))

@@ -123,6 +123,7 @@ import logging
 import math
 import os
 import socket
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Executor, ThreadPoolExecutor
@@ -131,12 +132,14 @@ from typing import Any
 from app.api.health_probes import to_thread_drain_on_cancel
 from app.job_correlation import bind_request_id, unbind_request_id
 from app.observability import metrics as obs_metrics
-from app.worker import wakeup
+from app.worker import otlp_inbox_drain, wakeup
+from app.worker.claim_cancel import bind_claim_lost_event, unbind_claim_lost_event
 from app.worker.kinds import dispatch_job
 from app.worker.registry import (
     AGENT_LANE,
     EXTRACTION_LANE,
     HEAVY_LANE,
+    INGEST_LANE,
     INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
@@ -176,6 +179,7 @@ _DURABLE_AGENT_KIND = "agent_run"
 _HEAVY_CONCURRENCY = 1
 _LIGHT_CONCURRENCY = 2
 _AGENT_CONCURRENCY = 4
+_INGEST_CONCURRENCY = 8
 #: Extraction lane concurrency (spec §7.5 / §16 step 7) fallback — this
 #: constant is used only as the STATIC placeholder in `_LANE_CONCURRENCY`
 #: below (kept for the `selected_lanes()` valid-token check); the actual
@@ -210,15 +214,16 @@ _MAX_EXTRACTION_CONCURRENCY = 24
 
 #: Every lane this build knows about, in spawn order — the valid-token set
 #: ``selected_lanes()`` checks an ``AGNES_WORKER_LANES`` token against.
-_ALL_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE, AGENT_LANE)
+_ALL_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE, AGENT_LANE, INGEST_LANE)
 
-_DEFAULT_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE, AGENT_LANE)
+_DEFAULT_LANES: tuple[str, ...] = (HEAVY_LANE, LIGHT_LANE, AGENT_LANE, INGEST_LANE)
 
 _LANE_CONCURRENCY: dict[str, int] = {
     HEAVY_LANE: _HEAVY_CONCURRENCY,
     LIGHT_LANE: _LIGHT_CONCURRENCY,
     EXTRACTION_LANE: _EXTRACTION_CONCURRENCY,
     AGENT_LANE: _AGENT_CONCURRENCY,
+    INGEST_LANE: _INGEST_CONCURRENCY,
 }
 
 _INTERACTIVE_CONCURRENCY = 2
@@ -227,6 +232,7 @@ _IMPLICIT_LANES: dict[str, str] = {EXTRACTION_LANE: INTERACTIVE_LANE}
 
 def spawned_lanes(lanes: tuple[str, ...]) -> tuple[str, ...]:
     return lanes + tuple(_IMPLICIT_LANES[lane] for lane in lanes if lane in _IMPLICIT_LANES)
+
 
 #: Floor on the heartbeat cadence so a misconfigured/very short
 #: ``lease_seconds`` (e.g. in a test) can't spin the heartbeat loop.
@@ -571,19 +577,18 @@ def _maybe_continue_facts_extraction(job: dict, result: dict | None) -> None:
         )
 
 
-def _sweep_stale_scratch() -> None:
-    """Best-effort orphaned-scratch sweep, run before each HEAVY job.
+def _maybe_continue_embedding_backfill(job: dict, result: dict | None) -> None:
+    if job.get("kind") != "corpus-chunks-embed":
+        return
+    try:
+        from src.ingest.embedding_backfill import continue_backfill
 
-    Heavy jobs (``data-refresh``, ``jira-refresh`` — registered in a later
-    task) are exactly the Keboola-export workload that leaves
-    ``kbc-export-*`` / ``kbc-slice-*`` staging dirs behind when a process
-    is hard-killed mid-export (SIGKILL/OOM/container recreate) — see
-    ``connectors/keboola/storage_api.py:sweep_orphaned_scratch``'s
-    docstring for the full failure mode this prevents (unswept scratch
-    fills the data disk until every sync fails with ENOSPC). Reused as-is,
-    not reimplemented: same age-gate (``AGNES_SCRATCH_MAX_AGE_SEC``,
-    default 1h) and prefix set.
-    """
+        continue_backfill(result)
+    except Exception:
+        logger.exception("worker: corpus-chunks-embed continuation failed for job %s (non-fatal)", job.get("id"))
+
+
+def _sweep_stale_scratch() -> None:
     try:
         from connectors.keboola.storage_api import sweep_orphaned_scratch
 
@@ -615,7 +620,9 @@ class _InFlightJob:
     started_at: float
 
 
-async def _heartbeat_loop(job_id: str, worker_id: str, lease_token: str, lease_seconds: int) -> None:
+async def _heartbeat_loop(
+    job_id: str, worker_id: str, lease_token: str, lease_seconds: int, claim_lost: threading.Event | None = None
+) -> None:
     """Extend the lease every ``lease_seconds/3`` while a handler runs.
 
     Stops silently (no exception) the first time ``heartbeat()`` returns
@@ -629,6 +636,8 @@ async def _heartbeat_loop(job_id: str, worker_id: str, lease_token: str, lease_s
     while True:
         await asyncio.sleep(interval)
         if not await _extend_lease(job_id, worker_id, lease_token, lease_seconds):
+            if claim_lost is not None:
+                claim_lost.set()
             return
 
 
@@ -658,7 +667,9 @@ async def _settle_typed_result(job_id: str, kind_name: str, lease_token: str, re
     if isinstance(result, HandedOff):
         return True
     if isinstance(result, Deferred):
-        deferred = await to_thread_drain_on_cancel(_jobs_repo().defer, job_id, lease_token, result.run_after)
+        deferred = await to_thread_drain_on_cancel(
+            _jobs_repo().defer, job_id, lease_token, result.run_after, payload=result.payload
+        )
         if not deferred:
             logger.warning("worker: deferring job %s (kind=%s) found its claim gone", job_id, kind_name)
         return True
@@ -669,6 +680,14 @@ def _legacy_agent_core(job: dict) -> bool:
     from app.chat.agent_run_cancel import legacy_core_applies
 
     return legacy_core_applies(job)
+
+
+def _stored_result(job: dict | None, result: Any) -> Any:
+    if job is None or job.get("kind") != "agent_response" or not isinstance(result, dict):
+        return result
+    from app.chat.agent_jobs import without_run_report
+
+    return without_run_report(job, result)
 
 
 def _finalize_legacy_agent_response(job: dict, lease_token: str, status: str, **kwargs) -> str:
@@ -774,10 +793,12 @@ async def _run_one(
     from src.observability.llm_context import bind_llm_context, unbind_llm_context
 
     llm_token = bind_llm_context(job_id=str(job.get("id") or "") or None)
+    claim_lost, claim_lost_token = bind_claim_lost_event()
     try:
-        await _extend_lease(job["id"], worker_id, lease_token, kind.lease_seconds)
+        if not await _extend_lease(job["id"], worker_id, lease_token, kind.lease_seconds):
+            claim_lost.set()
         hb_task = asyncio.create_task(
-            _heartbeat_loop(job["id"], worker_id, lease_token, kind.lease_seconds),
+            _heartbeat_loop(job["id"], worker_id, lease_token, kind.lease_seconds, claim_lost),
             name=f"worker-heartbeat-{job['id']}",
         )
         # `dispatch_job` (F2b — audit-full-coverage plan, Task 4) is the ONE
@@ -886,6 +907,9 @@ async def _run_one(
                 from app.worker.kinds_artifact_expiry import record_webhook_delivery_failed
 
                 record_webhook_delivery_failed(job)
+                from src.data_apps.alerts import record_deliver_failed
+
+                record_deliver_failed(job)
         else:
             if await _settle_typed_result(job["id"], job["kind"], lease_token, handler_result):
                 return
@@ -910,7 +934,7 @@ async def _run_one(
                 job["id"],
                 worker_id,
                 lease_token,
-                handler_result,
+                _stored_result(job, handler_result),
             )
             if mutated:
                 # `complete()` returns `False` for the same stale-lease
@@ -923,13 +947,17 @@ async def _run_one(
                 # a duplicate facts-extraction continuation onto a job
                 # another slot already owns.
                 _maybe_continue_facts_extraction(job, handler_result)
+                _maybe_continue_embedding_backfill(job, handler_result)
                 _notify_folder_reindex_job(job["id"], job["kind"], result=handler_result, error=None)
         finally:
             if not handed_off:
                 obs_metrics.end_job_running(job["kind"], kind.lane)
                 hb_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
+                try:
                     await hb_task
+                except asyncio.CancelledError:
+                    if (current := asyncio.current_task()) is not None and current.cancelling():
+                        raise
     finally:
         # Safe to reset unconditionally, including when handed off: the
         # handler future already copied its own context at creation time
@@ -938,6 +966,7 @@ async def _run_one(
         # leaking into whatever `_lane_slot` claims next in this same task.
         unbind_request_id(rid_token)
         unbind_llm_context(llm_token)
+        unbind_claim_lost_event(claim_lost_token)
 
 
 async def _lane_slot(
@@ -1104,6 +1133,10 @@ async def _reconcile_reaped_agent_run(job_id: str) -> None:
         logger.warning("worker: reconciling reaped agent_run job %s failed (non-fatal)", job_id, exc_info=True)
 
 
+async def _in_flight_job(job_id: str) -> dict | None:
+    return await to_thread_drain_on_cancel(_jobs_repo().get, job_id)
+
+
 async def _in_flight_legacy_job(job_id: str) -> dict | None:
     job_row = await to_thread_drain_on_cancel(_jobs_repo().get, job_id)
     if job_row is None or not _legacy_agent_core(job_row):
@@ -1127,9 +1160,7 @@ async def _notify_in_flight_agent_response(job_id: str, status: str) -> None:
         job_row = await to_thread_drain_on_cancel(_jobs_repo().get, job_id)
         if job_row is not None:
             _notify_agent_response_webhooks(job_row, status)
-            _close_agent_run_for_job(
-                job_row, status, result=(job_row.get("payload_json") or {}).get("result")
-            )
+            _close_agent_run_for_job(job_row, status, result=(job_row.get("payload_json") or {}).get("result"))
     except Exception:
         logger.warning(
             "worker: agent_response webhook notify (shutdown drain) failed for job %s", job_id, exc_info=True
@@ -1301,7 +1332,10 @@ async def _drain_in_flight(
                         job_id,
                         entry.worker_id,
                         entry.lease_token,
-                        handler_result,
+                        _stored_result(
+                            await _in_flight_job(job_id) if entry.kind_name == "agent_response" else None,
+                            handler_result,
+                        ),
                     )
                     if entry.kind_name == "agent_response" and mutated:
                         await _notify_in_flight_agent_response(job_id, "completed")
@@ -1367,6 +1401,12 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
     # connect — the lane slots keep polling regardless.
     tasks.append(asyncio.create_task(wakeup.notify_listener(), name="worker-notify-listener"))
     for lane in lanes:
+        if lane == INGEST_LANE:
+            tasks += [
+                asyncio.create_task(otlp_inbox_drain.drain_slot(i, worker_executor), name=f"worker-{lane}-{i}")
+                for i in range(lane_concurrency[lane])
+            ]
+            continue
         tasks += [
             asyncio.create_task(
                 _lane_slot(lane, worker_id, poll_interval_s, in_flight, worker_executor), name=f"worker-{lane}-{i}"

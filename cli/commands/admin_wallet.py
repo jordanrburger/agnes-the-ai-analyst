@@ -64,7 +64,7 @@ admin_wallet_allowance_app = typer.Typer(
 )
 admin_wallet_app.add_typer(admin_wallet_rpc_app, name="rpc", rich_help_panel=_SECTION_SETUP)
 admin_wallet_app.add_typer(admin_wallet_allowance_app, name="allowance", rich_help_panel=_SECTION_ALLOWANCES)
-admin_wallet_merchant_app = typer.Typer(help="Block, promote or reset a Merchant.", no_args_is_help=True)
+admin_wallet_merchant_app = typer.Typer(help="Show, block, promote or reset a Merchant.", no_args_is_help=True)
 admin_wallet_app.add_typer(admin_wallet_merchant_app, name="merchant", rich_help_panel=_SECTION_PURCHASES)
 admin_wallet_mandate_app = typer.Typer(help="Show or revoke any user's Spending Mandate.", no_args_is_help=True)
 admin_wallet_app.add_typer(admin_wallet_mandate_app, name="mandate", rich_help_panel=_SECTION_ALLOWANCES)
@@ -1220,6 +1220,29 @@ def _patch_merchant(merchant_id: str, payload: dict, as_json: bool) -> None:
     typer.echo(f"Merchant {_plain(after['origin'])} ({after['id']}): {before['status']} → {after['status']}")
     typer.echo(f"  now: {_merchant_line(after)}")
     _print_exposure(body)
+
+
+@admin_wallet_merchant_app.command("show")
+def merchant_show(
+    merchant_id: str = typer.Argument(..., help="Merchant id"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Show one Merchant with its status, limits and spend.
+
+    Runs on the server."""
+    resp = api_get(f"{_FINANCE}/merchants/{quote(merchant_id, safe='')}")
+    if resp.status_code != 200:
+        _fail_with_hint(resp, "find the id with `agnes admin wallet merchants`.")
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2))
+        return
+    typer.echo(_merchant_line(row))
+    typer.echo(
+        f"  spent today ${row['spent_today_usd']}  this month ${row['spent_month_usd']}  "
+        f"pending ${row['pending_usd']}  {row['purchase_count']} purchases"
+    )
+    _source()
 
 
 @admin_wallet_merchant_app.command("block")

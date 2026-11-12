@@ -23,8 +23,10 @@ export function useRailOpensHere(open: (agentId: string, topic?: RailTopic) => v
     }
     attach()
     if (!rail) window.addEventListener('load', attach, { once: true })
+    window.addEventListener('agnes:rail-agents-ready', attach)
     return () => {
       window.removeEventListener('load', attach)
+      window.removeEventListener('agnes:rail-agents-ready', attach)
       rail?.onOpen(null)
     }
   }, [])

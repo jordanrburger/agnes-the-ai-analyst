@@ -267,6 +267,7 @@ class TestIterTurnUsage:
             "cache_read_tokens": 333,
             "cache_creation_tokens": 44,
             "occurred_at": turns[0]["occurred_at"],
+            "prompts": 1,
         }
         assert turns[0]["occurred_at"].isoformat() == "2026-08-31T10:00:05+00:00"
         assert turns[1]["model"] == "claude-haiku-4"
@@ -355,6 +356,7 @@ class TestAMessageWrittenOverSeveralLinesCountsOnce:
             "cache_read_tokens": 9000,
             "cache_creation_tokens": 120,
             "occurred_at": turns[0]["occurred_at"],
+            "prompts": 1,
         }
         assert turns[0]["occurred_at"].isoformat() == "2026-10-02T10:00:05+00:00"
 

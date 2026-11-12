@@ -1,6 +1,8 @@
+import { ApiError } from '../../api/errors'
 import type { FormValues } from '../../patterns/FormPage'
 import type { EditPayload } from './editApi'
 import type { RegistryRow } from './types'
+import { filtersProblem } from './whereFilters'
 
 export type EditKind = 'bigquery' | 'keboola' | 'generic'
 
@@ -27,6 +29,9 @@ export const FILTER_DOC_KEYS = [
   'file_type',
 ]
 const FILTER_KEYS = [...FILTER_DOC_KEYS, 'fileType']
+
+export const SCHEDULE_REQUIRED =
+  'Enter a schedule (e.g. every 6h, daily 03:00) or choose another refresh mode.'
 
 export const FILTER_NOT_SQL_MESSAGE =
   "Keboola materialized source_query must be a JSON filter spec (columns/whereFilters/changedSince), not SQL. Use null for full-table export, or set query_mode='local' for DuckDB-based Keboola pulls."
@@ -56,15 +61,15 @@ export const BQ_SYNC_OPTIONS = [
 export const KB_MODES = [
   {
     value: 'whole',
-    label: 'Whole table (extension)',
+    label: 'Whole table (Storage API export)',
     queryMode: 'materialized',
-    hint: 'DuckDB Keboola extension pulls the full table each tick.',
+    hint: 'Keboola exports the full table to parquet each tick. Fast for large tables.',
   },
   {
     value: 'direct',
-    label: 'Direct extract (Storage API)',
+    label: 'Direct extract (extension)',
     queryMode: 'local',
-    hint: 'Supports incremental, partitioned, where_filters.',
+    hint: 'Supports incremental, partitioned, where_filters. A plain full refresh reads through the DuckDB Keboola extension unless the Storage API export setting is on.',
   },
   {
     value: 'custom',
@@ -325,12 +330,17 @@ function kbSchedule(values: FormValues): string | null {
   const refresh = text(values, 'refresh')
   if (refresh === 'on_change') return 'on_change'
   if (refresh === 'manual') return 'manual'
-  return text(values, 'schedule') || null
+  const schedule = text(values, 'schedule')
+  if (refresh === 'scheduled' && !schedule)
+    throw new ApiError(SCHEDULE_REQUIRED, 422, [{ field: 'schedule', message: SCHEDULE_REQUIRED }])
+  return schedule || null
 }
 
 function kbWhereFilters(values: FormValues): EditPayload['where_filters'] {
   const raw = text(values, 'where_filters')
   if (!raw) return null
+  const problem = filtersProblem(raw)
+  if (problem) throw new Error(problem)
   try {
     return JSON.parse(raw) as EditPayload['where_filters']
   } catch (e) {
@@ -435,4 +445,27 @@ export function editPayload(row: RegistryRow, values: FormValues): EditPayload {
   if (kind === 'bigquery') return bqPayload(values, row)
   if (kind === 'keboola') return kbPayload(values)
   return genericPayload(values)
+}
+
+export const RETIRED_NOTE_MAX = 500
+
+export function retireInitialValues(row: RegistryRow): FormValues {
+  return {
+    retired: row.retired_at != null,
+    replaced_by: row.replaced_by ?? '',
+    retired_note: row.retired_note ?? '',
+  }
+}
+
+export function isRetired(values: FormValues): boolean {
+  return flag(values, 'retired')
+}
+
+export function retirePayload(values: FormValues): EditPayload {
+  if (!isRetired(values)) return { retired: false }
+  return {
+    retired: true,
+    replaced_by: orNull(text(values, 'replaced_by')),
+    retired_note: orNull(text(values, 'retired_note')),
+  }
 }

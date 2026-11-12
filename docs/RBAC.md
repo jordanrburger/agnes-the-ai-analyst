@@ -363,7 +363,12 @@ collaborator, system groups (`Admin`, `Everyone`) cannot be one, and on an app
 in `owner` data identity adding a collaborator needs
 `confirm_owner_data_access` because their code runs with the owner's data
 access (audited as `data_app.collaborator_add`). A collaborator also reads the
-app's own tables, below.
+app's own tables, below, and, like the owner and an Admin, lists the app's
+jobs, starts a run of one and reads what a run printed
+(`/api/data-apps/{slug}/jobs*`, `403` for anyone the app is only shared with);
+the app's own token reaches none of those routes, and a run executes with the
+app's data identity (the bound service account, otherwise the owner), not with
+the identity of whoever started it.
 
 ### App-owned tables: a `data_app` grant does not carry to its tables
 
@@ -380,12 +385,59 @@ and grants that package to a group, same as any other table — a caller who
 can query it that way then shows up in `get_accessible_tables` regardless of
 whether they can open the app itself.
 
+### Collection access levels: read and edit
+
+A `resource_grants` row on a `collection` carries `access_level`: `read`
+(the column default, and every grant written before migration
+`0437_grants_access_level`) or `edit`. A CHECK constraint allows
+`edit` on collection rows only.
+
+| Action on a collection's files | read grant | edit grant | owner (`created_by`) | admin |
+|---|---|---|---|---|
+| list, show, search, preview, download, publish as an artifact, SharePoint folder reindex | yes | yes | yes | yes |
+| upload, replace in place (re-upload to the same path), move out of or into, delete, re-ingest | no | yes | yes | yes |
+| rename, edit the description, delete the collection, change its sharing | no | no | yes | yes |
+
+The read gate is `require_collection_access`; the write routes
+(`POST /api/collections/{id}/files`, `POST …/files/{fid}/move` for both the
+source and the target, `DELETE …/files/{fid}`, `POST …/files/{fid}/reingest`)
+use `require_collection_edit`, which runs the read gate first and then
+`can_user_edit_collection`. A refusal is `403` with
+`{"reason": "collection_edit_required", "collection_id", "hint"}`. The MCP
+tools reach these routes through REST and inherit the gate.
+
+Moving the last file out of a collection deletes the emptied collection and its
+grants only when the caller may delete it (its owner or an admin) and no source
+connection feeds it. For an edit grantee the empty collection stays with its
+owner.
+
+A file's derived table (`source_type='collection'`) moves with the file: it
+keeps its id and is re-filed under the target collection (`bucket`), so
+collection grants, purge and the owner-visibility rule follow the new
+collection. Grants made on the table itself, data-package memberships and an
+access policy stay with the table id; they were set on the table, not obtained
+through the collection. Its parquet and `extract.duckdb` entry stay where they
+were written; purge and delete find them by table id, not by the collection.
+
+Restricted principals: an `AgentPrincipal` may edit only when the collection
+is in its intersection and its owner (and its caller, when it has one) can
+edit without the admin short-circuit; every other principal is read-only.
+
+Who sets it: an admin with `POST /api/admin/grants` / `PUT
+/api/admin/grants/{grant_id}` (`access_level`, also `agnes admin grant create
+… --level edit`), and the owner in the Share dialog (`PUT
+/api/sharing/collection/{id}` with `levels: {group_id: "read"|"edit"}`). An
+everyone-scoped grant is always `read`. On the DuckDB app-state backend the
+column does not exist: every grant is `read`, owners and admins keep edit, and
+asking for `edit` answers the typed `501`.
+
 ### Auto-share for admin uploads (opt-in)
 
 Collections are private to their creator by default — without a grant, only
 the owner (and admins on a full-surface credential, via god-mode; a
 narrowed `surface='stack'` admin credential reaches collections like any
-analyst) can see an upload, in every surface at
+analyst, so the Library offers it no Share or Manage control and the
+web-chat sandbox prompt does not name the collection) can see an upload, in every surface at
 once: the Library (both `/library`'s index and each collection's own
 `/library/{slug}` page — an admin-only-visible row on the index carries a
 "Not shared with you" note, so an admin can tell it apart from an ordinary
@@ -426,6 +478,19 @@ The `path_template` argument is a Python format string resolved against the requ
 
 Admin short-circuits both helpers — admins never need explicit grants.
 
+### Admin routes and feature switches
+
+An admin route checks that the caller is an admin before it checks the
+route's feature switch. A non-admin gets `403` whether the feature is on or
+off, so an admin route never tells them which features are switched off; an
+admin gets the feature-off answer (`404 <feature>_disabled`, or
+`409 feature_disabled`). Put `Depends(require_admin)` first in the route's
+`dependencies`, or serve the admin routes of a feature from an admin router
+whose dependencies start with it; a router-level feature gate resolves before
+anything the route declares.
+`tests/test_route_auth_guard.py::test_admin_check_resolves_before_feature_gates_on_admin_routes`
+fails when anything other than authentication resolves before the admin check.
+
 ### Exists but not shared: what a refused caller learns
 
 A member who opens a table, data package, memory domain or data app that
@@ -443,12 +508,32 @@ sent, never the object's name, so a guessed id confirms that the object exists
 and nothing more. `GET /api/memory/domains/{slug}` (403
 `access_denied:memory_domain:<slug>`), `GET /api/chat/citation` with
 `kind=table` (403 naming the cited id, 200 with `status: missing` for an
-unregistered one), `POST /api/stack/artefacts/{corpus_id}`
-(403 `no_access`, 404 `artefact_not_found`) and `GET /api/v2/schema/{table_id}`
-with the MCP `schema` and `describe` tools and `agnes schema` (403 "not in
-your stack", 404 not found) draw the same line. A non-admin who opens
+unregistered one), and `GET /api/v2/schema/{table_id}` and
+`GET /api/v2/sample/{table_id}` with the MCP `schema` and `describe` tools and
+`agnes schema` (403 "not in your stack", 404 not found) draw the same line.
+
+Collections do not. A collection's slug is built from its name, and a folder
+is often named after a client, so confirming that a slug exists can disclose
+who the organization works for. A caller who cannot open a collection gets the
+same status and detail whether or not it exists: 404 on `/library/{slug}`,
+its file pages, the file preview, raw and publish routes, `PATCH` and
+`DELETE /api/collections/{id}` and `POST /api/stack/artefacts/{corpus_id}`,
+and the `require_collection_access` 403 (whose detail echoes only the id the
+caller sent) on the other entity-scoped collection routes. A caller who can
+open a collection but is neither its owner nor an admin keeps `PATCH` and
+`DELETE`'s 403 `collection_not_owned`. A non-admin who opens
 `/admin/data-packages/{pkg_id}` gets a link to the package's catalog page only
 when they can read the package.
+
+A metric draws the same line without naming its tables:
+`GET /api/metrics/{metric_id}` and `GET /api/chat/citation` with `kind=metric`
+answer 403 "Metric '<id>' reads data that is not shared with you" when the
+caller cannot read one of the metric's tables, and 404 (or `status: missing`)
+for an unknown metric. The metric approval routes refuse anyone but the
+metric's owner or an admin with 403 `approval_forbidden` first; an owner or
+admin who cannot read one of the tables gets the same metric sentence. The
+detail names only the metric id the caller sent, never the backing table,
+which the caller did not ask about and the metric list hides from them.
 
 `POST /api/query`, `/api/data/{table_id}/check-access`,
 `/api/catalog/profile/{table_name}`, `/api/collections/{collection_id}` and the
@@ -509,6 +594,30 @@ same rule: only the owner takes, renews, releases or force-releases it, through
 the owner reader. There is no admin route to it, so an admin can neither free
 nor take a person's lease; their own calls reach only their own repository.
 
+### Contributed channels and Collaborative Sessions: who runs the channel's agent
+
+In a contributed channel (`context_mode: contributed`, which every
+Collaborative Session is; switch `channel_shared_context`), any current member
+may make the channel's agent answer, without a grant of their own on that
+agent. This was ruled on 31 Oct 2026 and differs from a team channel, where a
+member without access to the agent gets `403 mention_requires_agent_access`.
+It does not widen anyone's access:
+
+- **The agent's own authority is never used.** In such a channel the agent's
+  reach is replaced by what the members contribute (`contributed_reach` in
+  `src/chat_channels/contributions.py`). It sees none of the agent's or its
+  owner's data, only the items members brought.
+- **The agent's owner must opt in.** The owner must have allowed the agent in
+  channels (`allow_in_channels`). Promotion never turns that on for them.
+- **Each contribution runs as its contributor, checked at every use.** A lent
+  harness offers only the read-only tools, tables, collections and Store
+  skills its lender picked, and each use is decided against the lender's guard
+  rails. It never carries the lender's memory notes, standing instructions or
+  Personal Knowledge Repository, and no channel accepts a memory note captured
+  from a repository.
+- **Member sessions are private.** A Collaborative Session's member session is
+  read only by its member (`404 thread_not_found` for anyone else).
+
 ### Admin elevation consent gate
 
 The short-circuit is subject to a per-browser consent gate
@@ -563,6 +672,84 @@ routes are unaffected, because the stamping middleware is
 connections read the contextvar default (elevated). Each case fails toward
 the historical behavior and none can grant a non-admin anything.
 
+Agents ask it too, with the caller's id. `_load_agent`
+(`app/api/agents_admin.py`), which every `/api/v1/agents/{agent_id}` route
+passes through, the agent panel, the usage and runs fallback
+(`require_agent_usage_principal`) and the voice and instruction settings all
+decide with `admin_reach`, so a paused admin reaches another person's agent
+only as far as it is shared with them, gets `404 agent_not_found` otherwise
+like anyone else, and cannot manage a system-owned profile. Run cancel asks
+it too: a paused admin stops a run they started or a run of their own agent,
+and gets `404 run_not_found` for any other. The card's `management` block reads `AuthContext.admin_elevated`, so
+it never offers what the route refuses. A `surface='stack'` credential keeps
+the agent metadata it had.
+
+Artifacts follow the same rule. On a `surface='stack'` credential an admin has
+no Admin level on an artifact (`app/artifacts/access.py::admin_sees_every_artifact`,
+which `effective_level`, the list and the facets all ask): they reach what they
+own, what is shared with them or their groups, and what is open to everyone. Someone
+else's private artifact answers `404` on the API, the CLI and every MCP tool, and
+`view=instance` answers `403 admin_required`. The same credential cannot share
+that artifact, answer its access requests, list everyone's watches on it, or
+change its reach. A chat about an artifact is refused at the door by the same
+test even from a browser session (`sandbox_read_level`), because the chat's agent
+reads under the sandbox's stack credential and could not open it. `require_admin`
+routes stay available to a stack credential as everywhere else: this keeps agents
+and tools from reaching private content on an admin's behalf, it does not contain
+the admin. A browser session, a regular PAT and `agnes init --as-admin` keep the
+Admin level.
+
+The admin access-management lists narrow the same way, in collection mode and
+in SharePoint document mode alike. On a `surface='stack'` credential
+`GET /api/admin/access/resources/{resource_type}/search` (the grant picker) and
+the `collection` and `corpus_file` blocks of `GET /api/admin/access-overview`
+list only the collections and files the credential reaches;
+`GET /api/graph/corrections` and `GET /api/graph/ingest-runs` withhold
+subjects and run details from collections it cannot read, and
+`PUT /api/graph/corrections/{subject_kind}/{subject_id}` answers
+`404 subject_not_found` for such a subject;
+`GET /api/admin/sharepoint/connections/{connection_id}/facts-graph-counts`
+answers `graph_counts_kind: "unavailable"`; and
+`GET /api/v1/agents/{agent_id}/reach` and `GET /api/v1/agents/{agent_id}/panel`
+name only the agent's items the credential reaches and count the rest. A
+narrowed admin's lists are therefore partial: the grants themselves
+(`grants` in the overview, `GET /api/admin/grants`) stay listed, and the grant
+write routes are unchanged, but an item it cannot reach does not appear in the
+picker, and `GET /api/admin/users/{user_id}/effective-access` and the
+overview's `grant_names` show such an item by its id instead of its name.
+In collection mode `GET /api/me/effective-access` still names a file shared
+with the caller on its own, outside any collection they can open. Complete grant management needs
+a full-surface credential: a browser session (the `/admin/access` page), a
+regular PAT or `agnes init --as-admin`. A full-surface admin whose collection
+reach is narrowed anyway (a paused admin while `admin_pause_covers_reads` is
+on, or an admin who is not a super admin while super-admin mode is on) gets
+the same partial lists.
+
+Sharing someone else's item follows too (`app/api/sharing.py::_admin_shares_for_others`,
+every shareable type): on a stack credential an admin shares only what they own,
+or what no person owns and the credential can read through that type's own read
+check, such as a linked data app. A stack credential never shares what it cannot
+read, so sharing cannot become a way to read. Owners keep sharing their own items
+from any credential.
+
+Writing access with admin authority is for a person. A chat or agent sandbox token
+and an MCP connector token (`scope=chat` or `mcp-oauth`) get `403
+sandbox_credential_not_allowed` on the routes that write a grant or a group
+membership, delete a group, change super admins, decide a share request or
+transfer ownership (`refuse_agent_surface_credential`). A stack PAT keeps them
+for `agnes admin grant` and `agnes admin group`. The three ownership-transfer MCP
+tools therefore work only over a person's own token, not from a chat agent or a
+connector. The other `require_admin` routes are not covered by this refusal.
+
+The same refusal covers one route that is not admin-gated:
+`POST /api/data-apps/{slug}/git-credential`, when the token belongs to an admin
+who does not own the app, even if that admin is also a collaborator. The
+credential it issues carries the app owner's identity for 24 hours, so an agent
+token must not obtain it. `POST /api/data-apps/{slug}/drafts` still creates the
+draft on such a token but returns a URL with no credential. The app's owner and a
+collaborator who is not an admin keep both routes on their own connector and Kai
+tokens, and a browser session and a stack PAT are unchanged.
+
 The pause belongs to the admin who set it. `can_access` is also asked about
 OTHER users (co-drive invites check the invitee), so the request also carries
 whose pause it is — a paused admin's own checks fall through to their grants
@@ -602,7 +789,7 @@ typed into it. Two things change, and nothing more:
 
 **Naming.** The stored group is still `Admin` (`SYSTEM_ADMIN_GROUP`), so
 existing grants, `is_user_admin`, token scopes and directory mappings
-(`AGNES_GROUP_ADMIN_EMAIL`, Okta and Entra `admin_group`) keep working. With
+(`AGNES_GROUP_ADMIN_EMAIL` or the managed Google source's `admin_group`, Okta and Entra `admin_group`) keep working. With
 the mode on, the UI, user docs and error messages call it **Content admin**;
 group payloads keep `name: "Admin"` and add `display_name`, the label to show
 ("Content admin" and "Super admin" with the mode on, the stored name
@@ -739,13 +926,14 @@ does not close them for a super admin's implicit right.
 | History built from audit rows for one object (agent share and approval history, marketplace history, store submission audit) and usage aggregates computed from `audit_log` | unchanged: they describe one object or an aggregate, not everyone's trail | none |
 | Members of `Admin` and of the super admin set; grants of the two rights; groups that carry them, including their rename and delete | refused (`403 super_admin_required`); other groups unchanged | Super admin |
 | Server configuration: `POST /api/admin/server-config`, `POST /api/admin/configure`, every overlay writer, `agnes admin config apply`, feature switches | refused; reading stays allowed with secrets masked | Super admin |
-| Sign-in: SSO configuration, `auth.*`, Okta and Entra group sources (including `admin_group`), identity relink, SSO, Okta and Entra binding deletes, `mcp.oauth_redirect_uri_allowlist` | refused | Super admin |
+| Sign-in: SSO configuration, `auth.*`, Okta, Entra and Google group sources (including `admin_group`), identity relink, SSO, Okta and Entra binding deletes, `mcp.oauth_redirect_uri_allowlist` | refused | Super admin |
 | System secrets: LLM and chat keys, SSO and OAuth clients, telemetry export endpoints and headers, messaging, wallet and object-store credentials, marketplace and initial-workspace tokens (and repointing a repository that has one) | refused | Super admin |
 | Data-source connection secrets and MCP shared secrets | unchanged, write-only | none |
 | Protected accounts (including a service account that holds a right): reset or set password, delete, deactivate, activate, revoke tokens or sessions, mint a service-account token, view-as, ownership transfers away from them | refused | Super admin |
 | Code on the server: `POST /api/scripts/run`, `/deploy` and `/{id}/run`, stdio MCP sources (create, and changing what one launches), `POST /api/admin/db/migrate` and its cancel | refused | Super admin |
 | Other people's private content: artifacts (no admin level on someone else's artifact, so no readership, no every comment thread and no `view=instance` list), collections and their files, collection- and data-app-derived tables (and adding such a table to a data package), data apps (tables, files, logs, repository), store items and agent templates that are not approved (private, pending or archived), another person's agent (detail, memories, instructions, voice settings, runs' prompt and outcome, panel, reach), and sharing or granting any of those to a group | the admin is treated like any other person: owner, grantee or collaborator only; items owned by a service account or the platform stay manageable | Super admin |
-| Ownership transfer of an agent, artifact or data app | refused | Super admin |
+| Ownership transfer of an agent or data app | refused | Super admin |
+| Ownership transfer of an artifact (`POST /api/admin/artifacts/{id}/transfer-ownership`, `POST /api/admin/artifacts/reassign`) | a content admin may hand over the artifacts of a deactivated owner, to anyone including themselves, and sees their titles, status and warnings; an active owner's artifact is refused (`403 super_admin_required`) and its title and details stay hidden unless the admin can read it; a protected account's artifacts are always refused | Super admin for an active or protected owner |
 | Ops export setup and its Storage token | refused | Super admin |
 | Grants of `memory_domain_curation`, and the members of a group that holds one | refused | Super admin |
 
@@ -954,7 +1142,7 @@ No DB migration, no startup hook, no second wiring step in `access-overview` —
 
 Members are added to groups by the sources below, distinguished by the `source` column. Two more, `super_admin` and `cli_break_glass`, exist only for the `Super Admin` group (see [Super admin mode](#super-admin-mode)); with `system_seed` they are the only sources that confer the super admin role.
 
-- **`google_sync`** — written by the OAuth callback on every login. The previous Google-sync set is wholesale replaced (DELETE + INSERT) so a removed Workspace membership disappears immediately.
+- **`google_sync`** — written by the OAuth callback on every login. The previous Google-sync set is wholesale replaced (DELETE + INSERT) so a removed Workspace membership disappears immediately. With the `google_group_source` switch on and the managed Google source turned on, a person Google reports as deleted loses these rows at the next refresh, and turning the source off removes them all; see [`auth-group-sources.md`](auth-group-sources.md#google-workspace).
 - **`microsoft_sync`** — same DELETE + INSERT mechanism, driven by Microsoft Graph `GET /me/transitiveMemberOf/microsoft.graph.group` instead of the Workspace Admin SDK. Groups are keyed `entra:<object-id>` — the SAME key the SharePoint ACL mirror uses for the same Entra group (`src.entra_identity.entra_group_name`) — and read-only through `/admin/access` (`409 microsoft_managed_readonly`). Config-gated and off by default; see [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md#entra-group-sync-off-by-default).
 - **`okta_sync`** — written by the Okta group source in the background, one wholesale replace per person. Groups are keyed `okta:<group id>` and are read-only through `/admin/access`. When an admin names an Okta admin group, its members also get a row in the system `Admin` group with this source (the Entra group source does the same under `microsoft_sync`), removed again when they leave the directory group or the source is turned off; `admin`, `google_sync` and `system_seed` rows in `Admin` are never touched. See [`auth-group-sources.md`](auth-group-sources.md#admin-from-a-directory-group).
 - **`admin`** — written by admin actions in the UI (`/admin/groups/{id}` → Members), CLI (`agnes admin group add-member …`), or REST (`POST /api/admin/groups/{id}/members`). Survives either sync. Admin can only delete admin-source rows. With super admin mode on, only a super admin changes the members of `Admin`, `Super Admin` and any group that holds Transcript access or Audit log access.
@@ -1221,7 +1409,7 @@ shared choke point rather than copied per call site:
 3. **Visible where grants are managed, absent from human-only pickers.**
    `GET /api/users` (`search_recent`) is BOTH the `/admin/users` listing AND
    the only "add someone to a group" picker in the product
-   (`group_drawer.js`, `admin_access.html`'s member-add search) — it
+   (the member-add search on `/admin/access`) — it
    deliberately INCLUDES service accounts on both, since granting one a
    scoped membership is the entire point of the feature.
 
@@ -1229,7 +1417,133 @@ DuckDB has no `kind` column (frozen post-A3 schema): every admin
 service-account endpoint answers a typed `501 requires_postgres_backend`
 there. Guards 1–2 are no-ops because a service account cannot exist there.
 
+### Service accounts for automations (`service_accounts_v2`)
+
+Behind the rollout switch `service_accounts_v2` (default off):
+
+- **Owner group and purpose.** `users.owner_group_id` (FK to `user_groups`,
+  `ON DELETE SET NULL`; existing service accounts were given the Admin group)
+  and `users.purpose`, set on create or with `PATCH`. Everyone cannot
+  be named as the owner (`422 owner_group_invalid`).
+- **Own group.** Create also makes `svc:<slug>` with the account as its only
+  member, linked by `users.own_group_id` (`create_group: false` skips it; a
+  taken name is `409 group_name_taken`).
+- **Allowed rights.** `ResourceTypeSpec.service_account_allowed` marks the
+  types a service account may hold: data packages, collections, corpus files,
+  MCP sources and artifacts. `src.service_accounts.refuse_service_account_right`
+  runs inside `add_member` (both repository sides) and in the grant writers
+  (`resource_grants(_pg).create`, the SharePoint consolidation), so adding a
+  service account to a group that holds any other right, or granting such a
+  right to a group a service account is in, is `409
+  service_account_right_forbidden`. A grant with an everyone `scope` is not
+  checked, because the everyone scope never reaches a service account. A
+  service account can never join the Everyone group (`409
+  service_account_everyone_forbidden`), next to the Admin refusal above.
+  Turning the switch on does not re-check what an account acquired while it
+  was off.
+- **Detail.** `GET /api/admin/service-accounts/{id}` (`agnes admin
+  service-account show`) lists the owner, purpose, groups, every grant those
+  groups hold, the tokens with their token scopes, its job rights
+  (`job_scopes`), and the apps bound to the account with the last run of each
+  of their jobs.
+
+#### Token scopes
+
+A service account's token can carry token scopes (`scopes` on `POST
+/api/admin/service-accounts/{id}/tokens`, CLI `--scope`), stored in
+`personal_access_tokens.token_scopes` and in the JWT claim `scopes`. On every
+request `resolve_token_to_user` checks the claim before anything else about
+the token: a path no scope admits is refused `401 pat_scope_forbidden`, and
+a caller that passes no request (git smart-HTTP, MCP over HTTP) is refused
+too, so a scoped token reaches only REST routes its scopes name. Scopes only
+narrow: RBAC still runs on the account's own grants.
+
+| Token scope | Admits |
+|---|---|
+| `read:data` | reads only (`GET`, plus `POST` on the query and scan endpoints) on the hosted-app read surface without the app's own tables and files: `/api/query`, the catalog, v2 catalog, scan, schema and sample, data downloads, metrics, glossary, read-only semantic-model members |
+| `write:own-groups` | `/api/own-groups` and below: a job creates owned groups and changes the ones its account owns (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`): the hand-mint path refuses it, and the route also requires the caller to be a service account carrying it |
+| `read:user-lookup` | `POST /api/users/lookup` only: a job finds the user ids of active people by exact id, email or linked identity. A job right, server-minted only, like `write:own-groups` |
+| `write:service-problems` | `PUT /api/service-problems` only: a service app job tells every admin about its current problems (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`), like `write:own-groups` |
+| `data-app:<slug>` | the hosted-app data surface (`/api/query`, the catalog, semantic models, metrics, glossary, v2 catalog, schema and sample, data downloads) and the tables and files routes of app `<slug>` only, never another app's. Only on a job run token; never minted by hand |
+
+Only `read:data` can be minted by hand; anything else, the server-minted scopes and `data-app:<slug>` included, is `422 token_scope_invalid`,
+and `scopes` on `POST /auth/tokens` (a person's own token) is `422
+token_scopes_service_accounts_only`. Audit rows of a request made with a
+scoped token carry `token_scopes` in `params`. A service account's token
+minted without an expiry lasts `service_accounts.default_token_ttl_days`
+(90, 1–365), and the daily `service-account-token-expiry` job gives every
+admin one inbox item `service_accounts.expiry_warning_days` (14, 1–90)
+before such a token expires (`personal_access_tokens.expiry_warned_at`
+records it; revoking the token resolves the item).
+
+#### Job rights and the job run token
+
+A service account's job rights are the list `users.job_scopes` (JSONB,
+default empty), only values of `SERVER_MINTED_SCOPES`: `write:own-groups`,
+`read:user-lookup` and `write:service-problems`. An admin sets them with `job_scopes` on `POST
+/api/admin/service-accounts` and `PATCH /api/admin/service-accounts/{id}`
+(CLI `--job-right`, `--no-job-rights`; the **Job rights** checkboxes of the
+create and edit dialogs). They need the `data_app_jobs` switch (`409
+data_app_jobs_disabled`); any other value is `422 job_scope_invalid`. Only a
+`kind='service'` account holds them, and the `user.service_account_create` and
+`user.service_account_update` audit rows carry `job_scopes`. They never reach
+a hand-minted token. Changing them deletes the tokens of the jobs that are running
+for apps bound to the account (the audit row names those apps in
+`job_runs_revoked`), so a removed right stops working at once; the run's
+container keeps going until it ends but can no longer call Agnes.
+
+Every job run token carries `scopes` = `data-app:<slug>` plus the job rights
+of the service account the app is bound to (none for an app that runs as its
+owner), and a `job_run` claim with the run id. A token with `scopes` reaches
+only what they admit, so a job run token reaches the app's data surface, its
+own tables and files, and the routes its job rights name. The resolver
+refuses it (`401 pat_scope_forbidden`) as soon as its run is no longer
+`running` or belongs to another app, checked against `data_app_job_runs` on
+every request, and it stops working when the app's identity changes. The
+web container's runtime token carries no `scopes` and is checked as before.
+Audit rows of the `/api/own-groups` writes (`user_group.*`) and of `PUT
+/api/service-problems` (`service_problem.report`) made with a job run token
+carry `data_app_slug` and `job_run_id`.
+
+Job rights belong to the account, not to one app: two apps bound to the same
+service account get the same job rights. Keeping them apart, with one account
+per app, is the admin's job.
+
 ---
+
+### Hosted apps bound to a service account
+
+Behind the rollout switch `data_app_service_identity`, a hosted App's
+`data_identity` can be `service_account:<id>` (a Service app). Only an admin
+sets it, with `PATCH /api/data-apps/{slug}` `data_identity:
+service_account:<id or slug>` (`agnes app set-identity`, MCP
+`data_app_set_data_identity`, the app's page), and only an admin moves the
+App back to `owner` or `viewer`; anyone else gets `403
+data_identity_admin_only`. Binding also passes the protected-account guard,
+like minting a token for the account does.
+
+The App's runtime token (`scope: data-app:<slug>`, `surface="stack"`) and
+its container's git credential are then minted for the account, not the
+owner, so the App reads with the account's grants. The resolver accepts a
+`data-app:<slug>` token only when its holder is the App's current runtime
+principal (the bound account, otherwise the owner), so the owner's previous
+token stops at once. The tables and files routes accept the bound App's own
+token as the App; every other route judges it as the account. The account
+may clone the App's repository.
+
+Binding, unbinding and deleting the App revoke the App's runtime and git
+tokens; deactivating the account (on its service account page or as a user)
+revokes the tokens of every App bound to it, and a redeploy then answers
+`409 service_account_unavailable`. Reactivating does not re-mint: a redeploy
+or the daily credential renewal does. Transferring a bound App to another owner keeps
+it running with its tokens (its runtime identity does not change); its
+drafts, which read as the owner, are stopped as before. A draft of a bound App reads as its
+owner. Adding a Collaborator to a bound App needs
+`confirm_owner_data_access`; the broad-share confirmation stays for
+owner-mode Apps only, because the admin's bind is that consent. The App does
+not count as owned by the account, so the account reads the App's own tables
+only through a data package that holds them. Audited as
+`data_app.identity_bound` and `data_app.identity_unbound`.
 
 ## Bootstrapping the first admin
 

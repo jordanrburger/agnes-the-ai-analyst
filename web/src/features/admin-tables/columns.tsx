@@ -20,6 +20,7 @@ export function editHref(id: string): string {
 
 function SyncCell({ t }: { t: TableRow }) {
   const status = t.row.last_sync_status || 'pending'
+  const precision = t.row.precision_notice
   return (
     <span title={t.row.last_sync_error ?? undefined}>
       {status === 'ok' ? (
@@ -32,6 +33,14 @@ function SyncCell({ t }: { t: TableRow }) {
           {' · '}
           <Timestamp value={t.row.last_sync} mode="relative" />
         </>
+      ) : null}
+      {precision && precision.length > 0 ? (
+        <span
+          title={`Stored as floating point, so large values can lose digits: ${precision.join(', ')}. Change the table to a full refresh or an incremental sync to store them exactly.`}
+        >
+          {' · '}
+          <StatusMark tone="needs-you" label="Precision" />
+        </span>
       ) : null}
     </span>
   )

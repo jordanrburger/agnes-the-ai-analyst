@@ -13,8 +13,9 @@ import { newRequestPath } from '../decisions/requests'
 import { decisionPath } from '../decisions/types'
 import { AskAgentLink } from '../wallet/assist/AskAgentLink'
 import { draftAnswerPrompt } from './draftPrompt'
-import { questionLink } from './paths'
+import { proposalPath, questionLink } from './paths'
 import type { Domain, OpenQuestion, OpenQuestionSample, OpenQuestionWording } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const NO_DOMAIN = ''
 
@@ -32,9 +33,7 @@ export interface QuestionPanelHandlers {
 }
 
 function counts(people: number, conversations: number): string {
-  return `${people} ${people === 1 ? 'person' : 'people'} · ${conversations} ${
-    conversations === 1 ? 'conversation' : 'conversations'
-  }`
+  return `${pluralize(people, 'person', 'people')} · ${pluralize(conversations, 'conversation')}`
 }
 
 function owners(question: OpenQuestion): string {
@@ -51,7 +50,12 @@ function domainFact(
   domains: DomainChoices,
   handlers: QuestionPanelHandlers | null,
 ): Fact {
-  const value = question.domain?.name ?? 'None'
+  const suggested = question.domain_suggested === true
+  const value = question.domain
+    ? suggested
+      ? `${question.domain.name} (suggested)`
+      : question.domain.name
+    : 'None'
   if (domains === 'loading' || handlers === null) return { label: 'Domain', value }
   if (domains === 'failed') {
     return {
@@ -65,7 +69,7 @@ function domainFact(
     value,
     edit: {
       kind: 'menu',
-      current: question.domain?.domain_id ?? NO_DOMAIN,
+      current: suggested ? NO_DOMAIN : (question.domain?.domain_id ?? NO_DOMAIN),
       options: [
         { value: NO_DOMAIN, label: 'None' },
         ...domains.map((domain) => ({ value: domain.id, label: domain.name })),
@@ -184,6 +188,21 @@ function SimilarQuestions({
   )
 }
 
+function LinkedGaps({ question }: { question: OpenQuestion }) {
+  const gaps = question.linked_gaps ?? []
+  if (gaps.length === 0) return null
+  return (
+    <SidePanelSection
+      title="Source gaps that would answer it"
+      description="Found in the same conversations or worded alike. Fixing the gap at its source answers the question."
+    >
+      {gaps.map((gap) => (
+        <ListRow key={gap.gap_id} href={proposalPath(gap.gap_id)} clamp={20} title={gap.title} />
+      ))}
+    </SidePanelSection>
+  )
+}
+
 function sourceLabel(source: string): string {
   return source === ''
     ? 'Conversation'
@@ -291,6 +310,7 @@ export function questionAside(
         <FactList layout="properties" facts={facts(question, domains, editing)} />
         <DraftWithAgnes question={question} canChat={canChat && !readOnly} />
         <ExampleConversations samples={question.samples} />
+        <LinkedGaps question={question} />
         {editing && <SimilarQuestions question={question} handlers={editing} />}
         <SidePanelSection
           title="Wordings"

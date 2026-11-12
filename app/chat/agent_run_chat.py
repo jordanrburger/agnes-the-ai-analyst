@@ -148,6 +148,12 @@ CLOSE_REASONS: dict[str, tuple[str, str, str]] = {
         "the session was torn down with this turn in flight; whatever had arrived is saved in the "
         "transcript, marked interrupted",
     ),
+    "server_restarting": (
+        "cancelled",
+        "server_restarting",
+        "the server restarted with this turn in flight; whatever had arrived is saved in the transcript, "
+        "marked interrupted",
+    ),
     "runner_gone": (
         "failed",
         "subprocess_crashed",
@@ -202,6 +208,8 @@ def chat_run_outcome(
     # Not spelled as an `if frame.get("type") == "assistant_message":`
     # branch anywhere in `app/chat/manager.py` — see the note beside the
     # cost derivation there. Here it is free of that constraint.
+    if turn_outcome == "cancelled" or (frame or {}).get("interrupted_reason") == "stopped_by_user":
+        return "cancelled", "cancelled", "the turn was stopped by the user"
     if (frame or {}).get("type") == "assistant_message":
         return "succeeded", None, None
     if turn_outcome == "cancelled":
@@ -249,7 +257,7 @@ def open_chat_run(
         # every single message.
         return None
     try:
-        agent = agents_repo().get_by_id(agent_id)
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
         owner_user_id = str((agent or {}).get("owner_user_id") or "")
         if not owner_user_id:
             # No owner means no row we could write honestly: the column is

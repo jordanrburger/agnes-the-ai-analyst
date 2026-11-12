@@ -3,7 +3,8 @@ import type { DecisionBody, ProposalSummary } from './types'
 type Effects = NonNullable<ProposalSummary['effects']>
 type RetiredItem = Effects['retires'][number]
 type WithEffects = Pick<ProposalSummary, 'effects'>
-type EditableProposal = Pick<ProposalSummary, 'effects' | 'statement' | 'target_kind'>
+type EditableProposal = Pick<ProposalSummary, 'effects' | 'statement' | 'target_kind'> &
+  Partial<Pick<ProposalSummary, 'action'>>
 
 export const HIDDEN_ITEM = 'an item outside your domains'
 
@@ -32,6 +33,7 @@ export const skipsChecks = (proposal: EditableProposal, statement: string): bool
   words(proposal.statement) !== words(statement)
 
 export const approvedText = (proposal: EditableProposal, body: DecisionBody): string => {
+  if (proposal.action === 'retire') return 'Retired. Agents stop using it.'
   const lead =
     body.statement != null && skipsChecks(proposal, body.statement)
       ? 'Approved without checks: the item is Not verified.'

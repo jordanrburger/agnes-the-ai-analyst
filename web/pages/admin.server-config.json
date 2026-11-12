@@ -5,13 +5,9 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Instance settings",
     "chrome": "admin",
     "admin": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

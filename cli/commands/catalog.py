@@ -5,6 +5,7 @@ from typing import Optional
 
 import typer
 
+from cli.api_paths import encode_segment
 from cli.client import api_get, error_detail
 from cli.v2_client import api_get_json, V2ClientError
 
@@ -100,8 +101,17 @@ def catalog(
         refresh_mode = t.get("refresh_mode") or "-"
         typer.echo(
             f"{t['id']:30s}  {t['source_type']:10s}  {t['query_mode']:8s}  "
-            f"{refresh_mode:10s}  {entity:18s}  {t.get('display_name') or t.get('name', '')}"
+            f"{refresh_mode:10s}  {entity:18s}  {t.get('display_name') or t.get('name', '')}{_retirement_label(t)}"
         )
+
+
+def _retirement_label(table: dict) -> str:
+    retired = table.get("retired")
+    if retired:
+        successor = retired.get("replaced_by")
+        return f"  [retired; use {successor}]" if successor else "  [retired]"
+    replaces = table.get("replaces") or []
+    return f"  [replaces {', '.join(replaces)}]" if replaces else ""
 
 
 def _list_metrics(as_json: bool, category: Optional[str] = None, filters: Optional[dict] = None) -> None:
@@ -186,7 +196,7 @@ def _fetch_metric(metric_id: str) -> tuple[bool, dict]:
     """``(ok, payload)`` for one metric id — the metric dict on success, an
     ``{"error", "hints"}`` dict on failure. No process exit: a multi-id
     lookup must not lose the ids that did resolve."""
-    resp = api_get(f"/api/metrics/{metric_id}")
+    resp = api_get(f"/api/metrics/{encode_segment(metric_id)}")
     if resp.status_code == 404:
         hints = []
         # The semantic-layer cutover changed Keboola metric ids from

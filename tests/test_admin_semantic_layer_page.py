@@ -23,8 +23,6 @@ from __future__ import annotations
 
 import pytest
 
-from tests import _ds_page_source
-
 
 @pytest.fixture(autouse=True)
 def _reset_refresh_state():
@@ -67,16 +65,3 @@ class TestTheRetiredKeboolaSpecificSections:
         )
         conn = source_connections_repo().get("conn-nourl")
         assert _keboola_missing_master_reason(conn) == "no owner (master) token — the semantic-layer sync cannot run"
-
-
-def test_the_data_sources_page_shows_both_mismatch_codes():
-    """Devin Review on #1248: the more serious warning was filtered out.
-
-    A master token contradicting the project the connection is locked to
-    stops the sync outright — and the message tells the admin to go to this
-    page, which then did not show it.
-    """
-
-    src = _ds_page_source.page_source()
-    assert 'w.code === "master_token_project_mismatch"' in src
-    assert 'w.code === "token_project_mismatch"' in src

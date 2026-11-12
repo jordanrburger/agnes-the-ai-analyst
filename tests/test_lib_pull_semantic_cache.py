@@ -238,3 +238,19 @@ def test_dry_run_writes_nothing(tmp_path, monkeypatch):
 
     assert not (tmp_path / "semantic").exists()
     assert result.semantic_models_updated == 0
+
+
+def test_hostile_names_never_touch_files_outside_the_semantic_cache(tmp_path, monkeypatch):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    sentinel = workspace / "notes.md"
+    sentinel.write_text("keep")
+    hostile = _model_row(slug="..")
+    hostile["document_json"]["semantic_model"][0]["metrics"] = [{"name": "../../../escape"}]
+    _server(monkeypatch, bundle=_bundle([_model_row(), hostile]))
+
+    run_pull(server_url="http://x", token="t", workspace=workspace)
+
+    assert sentinel.read_text() == "keep"
+    assert (workspace / "semantic" / "retail" / "_brief.md").exists()
+    assert not list(tmp_path.glob("escape*"))

@@ -490,12 +490,21 @@ class SharePointAclPgRepository:
         columns: tuple[str, ...] = ("corpus_id", "connection_id", "site_id", "drive_id", "item_id", "parent_item_id")
         if reindexed:
             columns = (*columns, "acl_set_id", "binding_state", "binding_version")
-        stmt = pg_insert(self._bindings)
+        b = self._bindings
+        stmt = pg_insert(b)
+        keeps_set_owner = None
+        if not reindexed:
+            keeps_set_owner = sa.or_(
+                b.c.connection_id == stmt.excluded.connection_id,
+                b.c.acl_set_id.is_(None),
+                b.c.binding_state == "unverified",
+            )
         stmt = stmt.on_conflict_do_update(
-            index_elements=["corpus_file_id"], set_={col: stmt.excluded[col] for col in columns}
+            index_elements=["corpus_file_id"],
+            set_={col: stmt.excluded[col] for col in columns},
+            where=keeps_set_owner,
         )
-        conn.execute(stmt, values)
-        return len(values)
+        return len(conn.execute(stmt.returning(b.c.corpus_file_id), values).all())
 
     def drop_binding(self, corpus_file_id: str) -> None:
         b = self._bindings
@@ -617,6 +626,13 @@ class SharePointAclPgRepository:
             for item_id, file_id in conn.execute(stmt):
                 items.setdefault(str(item_id), []).append(str(file_id))
         return items
+
+    def binding_owner(self, corpus_file_id: str) -> str | None:
+        b = self._bindings
+        stmt = sa.select(b.c.connection_id).where(b.c.corpus_file_id == corpus_file_id)
+        with self._engine.connect() as conn:
+            value = conn.execute(stmt).scalar_one_or_none()
+        return str(value) if value is not None else None
 
     def binding_version(self, connection_id: str, drive_id: str) -> int | None:
         d = self._drives

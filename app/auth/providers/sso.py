@@ -227,9 +227,9 @@ def _oauth_client():
     oauth._clients.pop("sso", None)
     client_kwargs: dict[str, Any] = {"scope": sso_presets.SCOPES}
     if sso_presets.uses_issuer(cfg["preset"]):
-        from src.net.ssrf_safe_client import SSRFGuardAsyncTransport
+        from src.net.ssrf_safe_client import SSRFGuardHttpx2AsyncTransport
 
-        client_kwargs["transport"] = SSRFGuardAsyncTransport(
+        client_kwargs["transport"] = SSRFGuardHttpx2AsyncTransport(
             https_only=True, private_networks=sso_presets.private_networks_mode(cfg["issuer"])
         )
     oauth.register(
@@ -275,7 +275,7 @@ async def _metadata_problem(client: Any, cfg: dict) -> str | None:
 
 
 async def _claims_with_userinfo(client: Any, cfg: dict, token: dict) -> tuple[dict, bool]:
-    import httpx
+    import httpx2
 
     from src.net.ssrf_safe_client import SSRFRejected
 
@@ -291,10 +291,10 @@ async def _claims_with_userinfo(client: Any, cfg: dict, token: dict) -> tuple[di
         return claims, True
     try:
         fetched = dict(await client.userinfo(token=token))
-    except httpx.HTTPStatusError as exc:
+    except httpx2.HTTPStatusError as exc:
         logger.error("SSO userinfo request failed: HTTP %s", exc.response.status_code)
         return claims, True
-    except (httpx.HTTPError, SSRFRejected, ValueError, TypeError) as exc:
+    except (httpx2.HTTPError, SSRFRejected, ValueError, TypeError) as exc:
         logger.error("SSO userinfo request failed: %s", type(exc).__name__)
         return claims, True
     subject = str(claims.get("sub") or "")
@@ -712,7 +712,7 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
                 binding = await run_in_threadpool(
                     preview_binding, provider_type=provider_type, subject=subject, tenant_id=realm, email=email
                 )
-            return _render_test_result(request, cfg, error, email, subject, realm, binding)
+            return _render_test_result(request, user["id"], cfg, error, email, subject, realm, binding)
 
         if error:
             return RedirectResponse(url=login_error_url(error, request.session.get("login_next")))
@@ -778,8 +778,12 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
 
 
+TEST_RESULT_SESSION_KEY = "sso_test_result"
+
+
 def _render_test_result(
     request: Request,
+    admin_id: str,
     cfg: dict,
     error: str | None,
     email: str,
@@ -787,31 +791,26 @@ def _render_test_result(
     realm: str,
     binding: dict | None,
 ):
-    """The admin test sign-in's result page: resolved claims, the
-    domain-allowlist verdict, and the :func:`preview_binding` prediction of
-    what a real sign-in would do — computed read-only (no ``ensure_user``,
-    no identity write, no cookie)."""
-    from app.web.router import _build_context, templates
-
     binding = binding or {}
     preset = sso_presets.PRESET_INFO[sso_presets.preset_of(cfg)]
     domain = email.split("@")[-1] if email and "@" in email else ""
-    ctx = _build_context(
-        request,
-        result_error=error,
-        resolved_email=email,
-        resolved_oid=subject,
-        resolved_tid=realm,
-        preset=preset.name,
-        preset_label=preset.label,
-        subject_claim=preset.subject_claim,
-        realm_claim=preset.realm_claim,
-        domain=domain,
-        domain_allowed=bool(domain and domain in cfg.get("allowed_email_domains", [])),
-        allowed_domains=cfg.get("allowed_email_domains", []),
-        display_name=cfg.get("display_name", ""),
-        binding_outcome=binding.get("outcome"),
-        binding_refusal=binding.get("refusal"),
-        binding_account_email=binding.get("account_email"),
-    )
-    return templates.TemplateResponse(request, "sso_test_result.html", ctx)
+    allowed_domains = list(cfg.get("allowed_email_domains", []))
+    request.session[TEST_RESULT_SESSION_KEY] = {
+        "admin_id": admin_id,
+        "error": error,
+        "email": email,
+        "subject": subject,
+        "realm": realm,
+        "preset": preset.name,
+        "preset_label": preset.label,
+        "subject_claim": preset.subject_claim,
+        "realm_claim": preset.realm_claim,
+        "domain": domain,
+        "domain_allowed": bool(domain and domain in allowed_domains),
+        "allowed_domains": allowed_domains,
+        "display_name": cfg.get("display_name", ""),
+        "binding_outcome": binding.get("outcome"),
+        "binding_refusal": binding.get("refusal"),
+        "binding_account_email": binding.get("account_email"),
+    }
+    return RedirectResponse(url="/admin/sso/test-result", status_code=303)

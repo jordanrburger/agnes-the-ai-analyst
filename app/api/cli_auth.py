@@ -16,8 +16,9 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, require_person_credential, require_session_token
 from app.auth.jwt import create_access_token
+from app.auth.pat_resolver import ANCESTOR_TOKEN_IDS_CLAIM, lineage_claims
 from app.coordination.factory import coordination, resolve_backend_name
-from app.instance_config import get_public_url
+from app.instance_config import get_public_url, get_value
 from src.audit_helpers import log_safe
 from src.repositories import access_token_repo, audit_repo
 from src.repositories.cli_auth_codes import CliAuthCodeRepository
@@ -30,6 +31,8 @@ _CODE_TTL = timedelta(seconds=120)
 # Default lifetime of the PAT minted by this flow. Mirrors the CLI token
 # default (90d) so analysts re-auth quarterly, not weekly.
 _PAT_TTL_DAYS = 90
+DEFAULT_MAX_RESCOPE_ANCESTORS = 8
+MAX_RESCOPE_ANCESTORS_CEILING = 32
 
 # Coordination-backend KV key prefix for CLI-auth codes (redis mode only —
 # see _create_cli_auth_code / _consume_cli_auth_code below).
@@ -339,12 +342,24 @@ class RescopeSurfaceResponse(BaseModel):
     expires_at: str | None
 
 
+def max_rescope_ancestors() -> int:
+    raw = get_value("auth", "max_rescope_ancestors", default=DEFAULT_MAX_RESCOPE_ANCESTORS)
+    if isinstance(raw, bool):
+        return DEFAULT_MAX_RESCOPE_ANCESTORS
+    try:
+        limit = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_MAX_RESCOPE_ANCESTORS
+    return min(max(limit, 0), MAX_RESCOPE_ANCESTORS_CEILING)
+
+
 @router.post(
     "/rescope-surface",
     response_model=RescopeSurfaceResponse,
     dependencies=[Depends(require_person_credential)],
 )
 async def rescope_surface(
+    request: Request,
     user=Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -370,20 +385,31 @@ async def rescope_surface(
     still using it; both tokens are the same user, listed side by side in
     /auth/tokens with their surface).
     """
-    if user.get("token_type") != "pat":
+    caller = getattr(request.state, "token_payload", None) or {}
+    lineage = lineage_claims(caller)
+    if user.get("token_type") != "pat" or not lineage:
         raise HTTPException(status_code=403, detail="rescope requires a PAT credential (run `agnes init` first)")
+    if len(lineage.get(ANCESTOR_TOKEN_IDS_CLAIM, [])) > max_rescope_ancestors():
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "this token was rescoped too many times; run `agnes auth login`, then `agnes init --as-admin` again"
+            ),
+        )
 
     token_id = str(uuid.uuid4())
-    expires_delta = timedelta(days=_PAT_TTL_DAYS)
+    now = datetime.now(UTC)
+    expires_at = now + timedelta(days=_PAT_TTL_DAYS)
+    if isinstance(caller.get("exp"), int):
+        expires_at = min(expires_at, datetime.fromtimestamp(caller["exp"], UTC))
     jwt_token = create_access_token(
         user_id=user["id"],
         email=user.get("email", ""),
         token_id=token_id,
         typ="pat",
-        expires_delta=expires_delta,
-        extra_claims={"scope": "cli-login"},
+        expires_at=expires_at,
+        extra_claims={"scope": "cli-login", **lineage},
     )
-    expires_at = datetime.now(UTC) + expires_delta
     access_token_repo().create(
         id=token_id,
         user_id=user["id"],

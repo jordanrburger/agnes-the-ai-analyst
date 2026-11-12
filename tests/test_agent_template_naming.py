@@ -6,46 +6,14 @@ prompt. Issue #865 predicted the collision and asked the newer concept to take a
 different name; it did not, and the copy spent three places insisting the two
 were different things instead. The Library one is now an "Agent Template".
 
-Where the collision actually lives, which is not obvious:
-
-* ``/skills`` (the Builder) is layout-independent — one template for everyone,
-  and the type picker is where the old "shareable agent" wording sat.
-* ``/agents`` and ``/library`` each serve TWO templates off ``get_ui_layout()``:
-  the ``*_legacy.html`` pair for the default ``topnav`` chrome, and the redesign
-  pair for ``rail``. The capability picker that rendered a bare ``agent`` tag is
-  in the **rail** template only — ``agents_legacy.html`` talks exclusively about
-  personal agents, which is correct usage and untouched here. So the rail
-  assertions below have to ask for the rail layout to see the code under test.
-
 The rename is DISPLAY ONLY. ``type='agent'`` stays the wire and DB value.
 """
 
 from __future__ import annotations
 
-import pytest
-
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
-
-
-class TestRailCapabilityPicker:
-    """/agents under the rail layout — where the bare `agent` tag rendered."""
-
-    @pytest.fixture
-    def rail_client(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        return seeded_app["client"]
-
-    def test_capability_type_tag_is_labelled_not_raw(self, rail_client, seeded_app):
-        resp = rail_client.get("/agents/build", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200
-        assert "TYPE_LABEL" in resp.text, (
-            "the capability row still renders the raw store `type`; a Library "
-            "agent template shows up as the bare word 'agent' inside the page "
-            "where the reader is building an agent"
-        )
-        assert "agent: 'Agent Template'" in resp.text
 
 
 class TestContractUnchanged:

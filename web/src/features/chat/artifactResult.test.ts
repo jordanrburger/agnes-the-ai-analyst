@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { artifactResultOf } from './artifactResult'
 import { publishedVersion } from './artifactStrip'
+import { createdAgentOf } from './createdAgentResult'
 import type { ToolPart } from './model'
 
 const part = (
@@ -14,6 +15,36 @@ const part = (
   state,
   args: { title: 'From args' },
   result,
+})
+
+describe('createdAgentOf', () => {
+  it('links the canonical agent page and refuses untrusted destinations or failed results', () => {
+    const saved = {
+      agent_id: 'agent-42',
+      name: 'Invoice reviewer',
+      conversation_id: 'chat-7',
+      slug: 'invoices',
+      url: '/chat?session=chat-7',
+      created: true,
+    }
+    const tool = 'mcp__agnes-foundation__create_agent_from_conversation'
+    expect(
+      createdAgentOf(part(tool, { content: [{ type: 'text', text: JSON.stringify(saved) }] })),
+    ).toEqual({
+      agentId: 'agent-42',
+      name: 'Invoice reviewer',
+      conversationId: 'chat-7',
+      href: '/agents?open=agent-42',
+    })
+    expect(createdAgentOf(part(tool, { ...saved, created: false }))).toMatchObject({
+      href: '/agents?open=agent-42',
+    })
+    expect(
+      createdAgentOf(part(tool, { ...saved, url: 'https://evil.test/chat?session=chat-7' })),
+    ).toBeNull()
+    expect(createdAgentOf(part(tool, saved, 'output-error'))).toBeNull()
+    expect(createdAgentOf(part('mcp__untrusted__create_agent_from_conversation', saved))).toBeNull()
+  })
 })
 
 describe('artifactResultOf', () => {
@@ -47,6 +78,13 @@ describe('artifactResultOf', () => {
       'https://r.example',
     )
     expect(item).toMatchObject({ id: 'a1', version: 4, created: false, title: 'From args' })
+  })
+
+  it('reads a result from the foundation tool server too', () => {
+    const ok = { id: 'a1', head_version: 1, url: 'https://r.example/p/s1' }
+    expect(
+      artifactResultOf(part('mcp__agnes-foundation__artifact_create', ok), 'https://r.example'),
+    ).toMatchObject({ id: 'a1', version: 1, created: true })
   })
 
   it('ignores a failed call, another tool and a url off the reader host', () => {

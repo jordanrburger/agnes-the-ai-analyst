@@ -82,7 +82,6 @@ PAGES = (
     ("/login", None),
     ("/privacy", None),
     ("/mcp-connect", "analyst_token"),
-    ("/_legacy/admin/data-sources", "admin_token"),
     ("/admin/mcp-sources", "admin_token"),
 )
 
@@ -114,8 +113,12 @@ def _forget_the_overlay_afterwards():
     ic._instance_config = None
 
 
+LOGO_LEAVES = {"logo_svg", "logo_mark_svg"}
+
+
 def _canary(leaf: str) -> str:
-    return f'<i data-c="CANARY_{leaf}">'
+    tag = "svg" if leaf in LOGO_LEAVES else "i"
+    return f'<{tag} data-c="CANARY_{leaf}">'
 
 
 def _write_overlay(tmp_path, monkeypatch, instance: dict, extra: dict | None = None) -> None:
@@ -169,7 +172,7 @@ def test_text_leaves_are_escaped_unless_they_are_the_raw_markup_ones(seeded_app,
         "`~` concat that is then `| safe`), or, if the leaf is meant to be raw markup, add it to the gate."
     )
     # The sweep must be able to see a raw sink, or a clean result proves nothing.
-    assert {"logo_svg", "support", "custom_scripts"} <= raw, sorted(raw)
+    assert {"support", "custom_scripts"} <= raw, sorted(raw)
     blind = sorted(set(TEXT_LEAVES) - NOT_RENDERED_YET - rendered)
     assert not blind, f"leaf(s) {blind} are rendered on none of the tested pages — add a page that shows them"
 
@@ -435,8 +438,6 @@ HOSTILE_WORKSPACE_DIRS = [
 ]
 
 
-
-
 @pytest.mark.parametrize("value", ["FoundryAI", "agnes-workspace", "a.b_c-d"])
 def test_a_plain_workspace_dir_is_used_as_given(value, tmp_path, monkeypatch):
     _write_overlay(tmp_path, monkeypatch, {"brand": "Acme", "workspace_dir": value})
@@ -449,8 +450,6 @@ def _guide_command(page: str, element_id: str) -> str:
     match = re.search(rf'id="{element_id}">(.*?)</(?:span|pre)>', page, re.DOTALL)
     assert match, f"{element_id} is not on the page"
     return html_lib.unescape(match.group(1)).strip()
-
-
 
 
 #: Values that could look like a script scheme to a browser: a digit or symbol before the word, invisible characters,

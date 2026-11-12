@@ -21,6 +21,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 import pytest
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
 
 _SECRET = "test-secret-key-minimum-32-characters!!"
 
@@ -260,6 +261,7 @@ def test_reset_confirm_revokes_prior_sessions(_env):
             "password": "reset-new-password-1",
             "confirm_password": "reset-new-password-1",
         },
+        headers=LINK_PAGE_CSRF_HEADERS,
     )
     assert resp.status_code == 200, resp.text  # followed the redirect to /login/password
     assert client.cookies.get("access_token"), "a completed reset must sign the user in"

@@ -167,3 +167,22 @@ def test_bundled_changelog_parses():
     versions = whats_new.load_versions()
     assert len(versions) > 100
     assert sum(1 for v in versions if v.sections) > 100
+
+
+def _link_destinations(rendered: str) -> set[str]:
+    from app import documentation
+
+    return {m["href"] for m in documentation.ANCHOR_RE.finditer(rendered)}
+
+
+def test_release_notes_unlink_this_products_private_repository():
+    text = "See [issue](https://github.com/keboola/agnes-the-ai-analyst/issues/1) and [docs](https://example.com/x)."
+    assert _link_destinations(whats_new._render_entry(text)) == {"https://example.com/x"}
+
+
+def test_curated_markdown_drops_relative_and_bracketed_dead_links(monkeypatch):
+    from app import documentation
+
+    monkeypatch.setitem(documentation.FEATURE_GATES, "artifacts", lambda: False)
+    rendered = documentation.render_curated("[repo file](docs/a.md) and [an [inner] bracket](/artifacts)")
+    assert _link_destinations(rendered) == set()

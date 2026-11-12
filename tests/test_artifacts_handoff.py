@@ -212,14 +212,21 @@ def test_main_session_cookie_alone_never_authorises_reader(hosts):
 
 def test_a_machine_gets_401_not_a_redirect(hosts):
     reader = hosts["reader"]
-    response = reader.get(f"/p/{SHARE}", headers={"Accept": "application/json"})
-    assert response.status_code == 401
-    assert response.json()["error"] == "authentication_required"
-    assert "Bearer" in response.json()["hint"]
-    # Without an Accept, the same 401 carries Markdown instructions instead.
-    bare = reader.get(f"/p/{SHARE}")
-    assert bare.status_code == 401
-    assert bare.headers["content-type"].startswith("text/markdown")
+    for suffix in (
+        "",
+        "/pages/research",
+        "/pages/research/v/1",
+        "/pages/research/raw",
+        "/pages/research/v/1/raw",
+        "/pages/research/export/markdown",
+    ):
+        response = reader.get(f"/p/{SHARE}{suffix}", headers={"Accept": "application/json"})
+        assert response.status_code == 401
+        assert response.json()["error"] == "authentication_required"
+        assert "Bearer" in response.json()["hint"]
+        bare = reader.get(f"/p/{SHARE}{suffix}")
+        assert bare.status_code == 401
+        assert bare.headers["content-type"].startswith("text/markdown")
 
 
 def test_revoked_access_mid_session_stops_the_next_request(hosts):

@@ -38,7 +38,6 @@ import {
   DEFAULT_SORT,
   keboolaDisconnected,
   NO_PACKAGE,
-  plural,
   refreshNudgeRows,
   searchText,
   SORTS,
@@ -47,6 +46,8 @@ import {
   toTableRows,
 } from '../../features/admin-tables/model'
 import type { TableRow } from '../../features/admin-tables/types'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { searchFlag } from '../../searchParams'
 
 const KEY = ['admin-tables'] as const
 const FACET_KEYS = ['source', 'project', 'mode', 'package'] as const
@@ -81,10 +82,6 @@ const JIRA_DOCS = {
   href: '/documentation/admin-guide',
 }
 
-function flag(value: unknown): boolean {
-  return value === true || value === 1 || value === '1'
-}
-
 function list(value: unknown): string[] | undefined {
   const values = (Array.isArray(value) ? value : [value]).filter(
     (v): v is string => typeof v === 'string' && v !== '',
@@ -98,9 +95,9 @@ function validateSearch(raw: Record<string, unknown>): TablesSearch {
   const result: TablesSearch = {
     ...(text(raw.q) && { q: text(raw.q) }),
     ...(sort && { sort }),
-    ...(flag(raw.unpackaged) && { unpackaged: true }),
-    ...(flag(raw.group_by_bucket) && { group_by_bucket: true }),
-    ...(flag(raw.new_package) && { new_package: true }),
+    ...(searchFlag(raw.unpackaged) && { unpackaged: true }),
+    ...(searchFlag(raw.group_by_bucket) && { group_by_bucket: true }),
+    ...(searchFlag(raw.new_package) && { new_package: true }),
     ...(text(raw.edit_package) && { edit_package: text(raw.edit_package) }),
     ...(text(raw.assign_to) && { assign_to: text(raw.assign_to) }),
     ...(text(raw.edit) && { edit: text(raw.edit) }),
@@ -270,6 +267,7 @@ function AdminTablesRoute() {
     void refresh()
     const { text, tone } = registerMessage(outcome)
     toast(text, tone)
+    for (const warning of outcome.warnings) toast(warning, 'warning')
     if (outcome.failed.length === 0) setRegistering(null)
   }
 
@@ -381,7 +379,7 @@ function AdminTablesRoute() {
       return
     }
     toast(
-      `${plural(targets.length, 'table', 'tables')} now refresh when the data changes`,
+      `${pluralize(targets.length, 'table', 'tables')} now refresh when the data changes`,
       'success',
     )
   }
@@ -412,7 +410,7 @@ function AdminTablesRoute() {
       id: 'keboola-disconnected',
       tone: 'warn',
       title: 'Keboola is not connected',
-      detail: `${plural(disconnected, 'registered table points', 'registered tables point')} at it and cannot sync until a project is connected.`,
+      detail: `${pluralize(disconnected, 'registered table points', 'registered tables point')} at it and cannot sync until a project is connected.`,
       action: { label: 'Connect a project', href: '/admin/data-sources?add=1' },
     })
   if (cache.item) notices.push(cache.item)
@@ -420,7 +418,7 @@ function AdminTablesRoute() {
     notices.push({
       id: 'semantic-drafts',
       tone: 'neutral',
-      title: `${drafts}${overview.data?.semantic_draft_pending_overflow ? '+' : ''} ${drafts === 1 ? 'table awaits' : 'tables await'} approval of a suggested model`,
+      title: `${drafts}${overview.data?.semantic_draft_pending_overflow ? '+' : ''} ${pluralWord(drafts, 'table awaits', 'tables await')} approval of a suggested model`,
       detail: overview.data?.studio_enabled
         ? 'Agnes drafted one for each table with no semantic-layer coverage. Nothing it drafts is applied until you approve it.'
         : 'Agnes drafted one for each table with no semantic-layer coverage. Reviewing them needs the Studio surface — set studio.enabled.',
@@ -432,10 +430,11 @@ function AdminTablesRoute() {
     notices.push({
       id: 'refresh-nudge',
       tone: 'neutral',
-      title:
-        nudge.length === 1
-          ? '1 Keboola table downloads on every sync, even when nothing changed'
-          : `${nudge.length} Keboola tables download on every sync, even when nothing changed`,
+      title: pluralize(
+        nudge.length,
+        'Keboola table downloads on every sync, even when nothing changed',
+        'Keboola tables download on every sync, even when nothing changed',
+      ),
       action: {
         label: 'Refresh when the data changes',
         onClick: () => {
@@ -614,7 +613,7 @@ function AdminTablesRoute() {
       <ConfirmAction
         open={widening !== null}
         title="Widen BigQuery access?"
-        body={`${plural(widening?.count ?? 0, 'BigQuery table', 'BigQuery tables')} would stop reading as each person and read with the connection’s service identity instead. People may then see rows and columns BigQuery denies them.`}
+        body={`${pluralize(widening?.count ?? 0, 'BigQuery table', 'BigQuery tables')} would stop reading as each person and read with the connection’s service identity instead. People may then see rows and columns BigQuery denies them.`}
         confirmLabel="Yes, widen access"
         busyLabel="Unregistering…"
         busy={busy}

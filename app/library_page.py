@@ -301,7 +301,7 @@ def load_library_page(user: dict, request, conn, destination) -> LibraryPageMode
     if auth.credential == CREDENTIAL_SESSION:
         mark_journey(auth.account_id, explored_stack=True)
     narrowed_to = destination.sections if destination is not None else ()
-    model = build_library_model(auth, LibraryQuery(sections=narrowed_to), conn)
+    model = build_library_model(auth, LibraryQuery(sections=narrowed_to, with_graph_detail=True), conn)
     items = model["library_items"]
     if narrowed_to:
         items = [c for c in items if c.get("type_key") in narrowed_to]

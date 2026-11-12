@@ -6,7 +6,7 @@ import pytest
 
 from src.corporate_memory.scope import MemoryReader
 
-pytestmark = pytest.mark.pg
+pytestmark = [pytest.mark.pg, pytest.mark.usefixtures("corporate_memory_on")]
 
 
 _PERSON_CREDENTIAL_REQUIRED = "This endpoint requires a signed-in person's session or their own personal access token"
@@ -280,6 +280,42 @@ def test_a_proposal_shows_its_audience_hint_to_the_reviewer(api):
     listed = {p["id"]: p for p in c.get("/api/memory/proposals", headers=api["admin"]).json()["proposals"]}
     assert listed[team["id"]]["audience_hint"] == "team"
     assert listed[plain["id"]]["audience_hint"] is None
+
+
+def test_with_the_team_hint_switch_review_flags_one_person_reaching_everyone_and_offers_the_groups(api, monkeypatch):
+    from app import switches
+    from src.repositories import improvement_proposals_repo, resource_grants_repo, user_groups_repo
+
+    c, admin = api["client"], api["admin"]
+    everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
+    resource_grants_repo().create(everyone["id"], "memory_domain", "md_finance", assigned_by="admin1")
+    wide = api["propose"](hint="org-wide")
+    restricted = api["propose"](domains=("md_data",), title="restricted lesson")
+    held = api["propose"](hint="team", title="team lesson")
+    choices = [{"id": api["curators_group"], "name": "Finance curators"}]
+    improvement_proposals_repo().set_payload_value(held["id"], "scope_held", True)
+    improvement_proposals_repo().set_payload_value(held["id"], "team_hint_choices", choices)
+
+    def listed():
+        return {p["id"]: p for p in c.get("/api/memory/proposals", headers=admin).json()["proposals"]}
+
+    off = listed()
+    assert (off[wide["id"]]["single_person_org_wide"], off[held["id"]]["team_hint_choices"]) == (False, [])
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_team_hint_scope" or real(name))
+    on = listed()
+    assert on[wide["id"]]["single_person_org_wide"] is True
+    assert on[restricted["id"]]["single_person_org_wide"] is False
+    assert on[held["id"]]["team_hint_choices"] == choices
+    decided = c.patch(
+        f"/api/memory/proposals/{held['id']}",
+        json={"decision": "approve", "scope": f"group:{api['curators_group']}"},
+        headers=admin,
+    )
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["item"]["scope"] == f"group:{api['curators_group']}"
+    detail = c.get(f"/api/memory/proposals/{held['id']}", headers=admin).json()
+    assert (detail["team_hint_choices"], detail["single_person_org_wide"]) == ([], False)
 
 
 def test_the_list_says_who_a_proposal_and_its_item_are_shared_with(api):
@@ -1017,11 +1053,11 @@ def test_proposals_filter_by_action_and_name_the_items_a_conflict_involves(api, 
     conflict = api["propose"](action="resolve_conflict", target_id=item_id, conflicts=("mem_y",))
     rows = api["client"].get("/api/memory/proposals?action=resolve_conflict", headers=api["admin"]).json()
     assert [r["id"] for r in rows["proposals"]] == [conflict["id"]]
-    assert rows["proposals"][0]["conflict_items"] == []
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "improvement_five_tabs" or real(name))
-    rows = api["client"].get("/api/memory/proposals?action=resolve_conflict", headers=api["admin"]).json()
     assert rows["proposals"][0]["conflict_items"] == [{"id": item_id, "title": title}, {"id": "mem_y", "title": None}]
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "improvement_five_tabs" and real(name))
+    rows = api["client"].get("/api/memory/proposals?action=resolve_conflict", headers=api["admin"]).json()
+    assert rows["proposals"][0]["conflict_items"] == []
 
 
 def test_status_open_lists_every_waiting_proposal_past_the_limit_and_no_decided_one(api):
@@ -1059,6 +1095,56 @@ def test_every_decided_proposal_is_reachable_by_cursor_past_the_limit_with_true_
         assert first["status_counts"]["applied"] == 201 and first["status_counts"]["rejected"] == 201
         assert not any(p["can_decide"] for p in first["proposals"])
     assert page("open")["status_counts"]["drafted"] == 1
+
+
+def test_review_filters_cover_every_proposal_and_count_each_option(api, monkeypatch):
+    import sqlalchemy as sa
+
+    from app.services import improvement_waiting
+    from src.repositories import improvement_proposals_repo
+
+    monkeypatch.setattr(improvement_waiting, "one_count_on", lambda: True)
+
+    repo = improvement_proposals_repo()
+    finance = [api["propose"](("md_finance",))["id"] for _ in range(3)]
+    data = api["propose"](("md_data",), action="update")["id"]
+    unassigned = api["propose"](())["id"]
+    with repo._engine.begin() as conn:
+        conn.execute(sa.update(repo._proposals).values(status="applied"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_check_evaluations (id, proposal_id, trigger, status, reason, runs_per_arm, margin) "
+                "VALUES ('ev_failed', :pid, 'proposal', 'unverified', 'regression', 3, 0.1)"
+            ),
+            {"pid": finance[0]},
+        )
+    c = api["client"]
+
+    def page(headers, **params):
+        answer = c.get("/api/memory/proposals", params={"status": "applied", **params}, headers=headers)
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    first = page(api["admin"], domain_id="md_finance", limit=2)
+    rest = page(api["admin"], domain_id="md_finance", limit=2, cursor=first["next_cursor"])
+    assert {p["id"] for p in first["proposals"] + rest["proposals"]} == set(finance)
+    assert (first["total"], first["status_counts"]) == (3, {"applied": 3})
+    assert first["domain_counts"] == {"md_finance": 3, "md_data": 1, "none": 1}
+    assert first["check_counts"] == {"failed": 1, "decided_without": 2}
+
+    assert [p["id"] for p in page(api["admin"], domain_id="none")["proposals"]] == [unassigned]
+    failed = page(api["admin"], check="failed")
+    assert ([p["id"] for p in failed["proposals"]], failed["check_counts"]) == (
+        [finance[0]],
+        {"failed": 1, "decided_without": 4},
+    )
+    updates = page(api["admin"], action="update")
+    assert ([p["id"] for p in updates["proposals"]], updates["action_counts"]) == ([data], {"create": 4, "update": 1})
+    assert page(api["curator"], domain_id="md_data")["total"] == 0
+
+    monkeypatch.setattr(improvement_waiting, "one_count_on", lambda: False)
+    off = page(api["admin"], domain_id="md_finance")
+    assert (off["total"], off["domain_counts"]) == (5, {})
 
 
 def test_a_proposal_created_between_pages_neither_repeats_nor_skips_a_row(api):

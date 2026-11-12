@@ -79,7 +79,7 @@ def test_a_repository_without_a_lease_takes_pushes_until_the_first_lease(world):
     grant = laptop.json()
     assert grant["generation"] == 1 and grant["enforced"] is True
 
-    held = _acquire(world, "agnes:run-1", kind="agnes")
+    held = _acquire(world, "laptop:air")
     assert held.status_code == 409
     detail = held.json()["detail"]
     assert detail["code"] == "repository_lease_held" and detail["holder"]["holder_label"] == "laptop:mac"
@@ -102,7 +102,7 @@ def test_an_expired_lease_is_taken_over_and_its_old_holder_is_fenced(world):
     )
     assert late_release.status_code == 409 and late_release.json()["detail"]["code"] == "repository_lease_lost"
 
-    taken = _acquire(world, "agnes:run-2", kind="agnes")
+    taken = _acquire(world, "laptop:air")
     assert taken.status_code == 201, taken.text
     new = taken.json()
     assert new["generation"] == old["generation"] + 1 and new["took_over"] is True
@@ -113,6 +113,21 @@ def test_an_expired_lease_is_taken_over_and_its_old_holder_is_fenced(world):
     renew = world.client.post(f"{LEASE}/renew", headers={**_bearer(world.owner), "X-Agnes-Lease-Token": old["token"]})
     assert renew.status_code == 409 and renew.json()["detail"]["code"] == "repository_lease_lost"
     assert b"ok refs/heads/main" in _push(world, "current", new)
+
+
+def test_the_flush_probe_git_sends_before_a_large_push_passes_but_the_push_still_meets_every_check(world):
+    probe = {"Content-Type": "application/x-git-receive-pack-request"}
+    url = "/knowledge-repository.git/git-receive-pack"
+    assert world.client.post(url, headers=probe, content=b"0000").status_code == 401
+
+    grant = _acquire(world, "laptop:mac").json()
+    answered = world.client.post(url, headers={**probe, **_basic(world.owner)}, content=b"0000")
+    assert answered.status_code == 200 and answered.content == b""
+    assert answered.headers["content-type"] == "application/x-git-receive-pack-result"
+    assert world.client.get("/api/me/knowledge-repository", headers=_bearer(world.owner)).json()["head_sha"] is None
+
+    assert b"ng refs/heads/main repository_lease_not_held" in _push(world, "probed-unleased")
+    assert b"ok refs/heads/main" in _push(world, "probed-leased", grant)
 
 
 def test_the_owner_force_release_fences_a_wedged_holder(world):

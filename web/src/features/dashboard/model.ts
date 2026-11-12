@@ -1,11 +1,12 @@
 import { clock, daysFrom, keepAcronyms, relativeAgo, toDate } from '../../patterns'
 import type { ChatAbout } from '../../patterns/askHandoff'
-import { needsAttention } from '../agent-schedules/attention'
+import { needsAttention, scheduleFails } from '../agent-schedules/attention'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { agentStatusLabel, needsYou, type AgentIndexRow } from '../agents-list/model'
 import type { AgentResult, HomePin, HomeSummary, InboxItem } from './api'
 import { changeOf, tileLabel, tileView } from './tileView'
 import type { MetricChange } from '../../patterns/MetricTile'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export const DAY_ROWS_SHOWN = 4
 export const AGENT_RESULTS_SHOWN = 4
@@ -81,6 +82,19 @@ export function humanRunMessage(code: string | null | undefined, message: string
   return rest ? rest[0]!.toUpperCase() + rest.slice(1) : text
 }
 
+const runReason = (s: ScheduleRow) => {
+  const summary = s.attention_summary
+  if (!summary?.last_message) return ''
+  return humanRunMessage(summary.last_error_code, summary.last_message).trim().replace(/\.$/, '')
+}
+
+function severalSchedules(own: ScheduleRow[]): string {
+  const head = `${own.length} schedules ${own.every(scheduleFails) ? 'failed' : 'need you'}`
+  const reasons = new Set(own.map(runReason))
+  const [reason] = reasons
+  return reasons.size === 1 && reason ? `${head} · ${reason}` : head
+}
+
 function agentDayRow(agent: AgentIndexRow, schedules: ScheduleRow[]): AgentDayRow {
   const own = schedules.filter((s) => s.agent_id === agent.id && needsAttention(s))
   const withFix = own.find((s) => s.attention_summary?.fix?.href)
@@ -99,7 +113,7 @@ function agentDayRow(agent: AgentIndexRow, schedules: ScheduleRow[]): AgentDayRo
     at: latest([...own.map((s) => s.attention_summary?.last_at), agent.updated_at]),
     agent,
     title: agent.name,
-    sub: message?.trim() || agentStatusLabel(agent),
+    sub: own.length > 1 ? severalSchedules(own) : message?.trim() || agentStatusLabel(agent),
     action: reconnect
       ? { label: 'Reconnect', href: reconnect.href }
       : {
@@ -242,20 +256,23 @@ export function taskSubject(title: string): string {
   return `the ${plain.slice(match[0].length)}`
 }
 
+const MIN_PREVIOUS = 5
+
+const meaningfulBase = (previous: number | null | undefined) =>
+  previous !== null && previous !== undefined && previous >= MIN_PREVIOUS
+
 function pinQuestion(
   pins: HomePin[],
   tones: ('good' | 'bad' | 'neutral')[],
 ): PersonalSuggestion | null {
   const moves = pins.flatMap((pin) => {
     if (!pin.available || !pin.last_value) return []
-    const { state } = tileView(pin.last_value)
+    const { state, previous } = tileView(pin.last_value)
     if (state.kind !== 'ready' || !state.change) return []
+    if (state.change.against !== 'target' && !meaningfulBase(previous)) return []
     const { movement, tone } = state.change
     if ((movement !== 'up' && movement !== 'down') || !tones.includes(tone)) return []
-    const size = Number.parseFloat(
-      (/[\d.,]+/.exec(state.change.text)?.[0] ?? '0').replace(/,/g, ''),
-    )
-    return [{ pin, change: state.change, movement, size: Number.isFinite(size) ? size : 0 }]
+    return [{ pin, change: state.change, movement, size: state.change.size?.amount ?? 0 }]
   })
   const pick = moves.sort((a, b) => b.size - a.size)[0]
   if (!pick) return null
@@ -263,7 +280,7 @@ function pinQuestion(
   return {
     id: `number:${pick.pin.id}`,
     kind: 'number',
-    label: numberQuestion(label, pick.change.text, pick.movement),
+    label: numberQuestion(label, pick.change, pick.movement),
     reason: `Your number · ${label}`,
     tone: pick.change.tone === 'bad' ? 'bad' : 'violet',
   }
@@ -385,8 +402,6 @@ export function personalSuggestions({
   return candidates.filter((c): c is PersonalSuggestion => !!c && !asked(c.label))
 }
 
-const FIGURE = /^\s*([\d.,]+)\s?(%|pt)/
-
 export function subjectOf(label: string): string {
   const plain = label.replace(/\s+vs\.?\s+target$/i, '').trim()
   const first = plain.split(/\s+/)[0] ?? ''
@@ -395,19 +410,22 @@ export function subjectOf(label: string): string {
     : plain.charAt(0).toLowerCase() + plain.slice(1)
 }
 
-export function numberQuestion(label: string, change: string, movement: 'up' | 'down'): string {
+export function numberQuestion(
+  label: string,
+  change: Pick<MetricChange, 'against' | 'size'>,
+  movement: 'up' | 'down',
+): string {
   const subject = subjectOf(label)
-  const match = FIGURE.exec(change)
-  const amount = match ? Number.parseFloat(match[1]!.replace(/,/g, '')) : NaN
-  const figure = Number.isFinite(amount)
-    ? `${Number.isInteger(amount) || amount >= 10 ? Math.round(amount) : amount.toFixed(1)}${match![2] === 'pt' ? ' pt' : '%'}`
+  const size = change.size
+  const figure = size
+    ? `${Number.isInteger(size.amount) || size.amount >= 10 ? Math.round(size.amount) : formatNumber(size.amount, { digits: 1, fixed: true })}${size.unit === 'pt' ? ' pt' : '%'}`
     : null
-  if (/target/i.test(change))
+  if (change.against === 'target')
     return figure
-      ? `Why is ${subject} ${figure} ${movement === 'up' ? 'over' : 'under'} target?`
-      : `Why is ${subject} ${movement === 'up' ? 'over' : 'under'} target?`
+      ? `Why did ${subject} come in ${figure} ${movement === 'up' ? 'over' : 'under'} target?`
+      : `Why did ${subject} come in ${movement === 'up' ? 'over' : 'under'} target?`
   const way = movement === 'up' ? 'up' : 'down'
-  return figure ? `Why is ${subject} ${way} ${figure}?` : `Why is ${subject} ${way}?`
+  return figure ? `Why did ${subject} go ${way} ${figure}?` : `Why did ${subject} go ${way}?`
 }
 
 function seeded(text: string): number {
@@ -552,7 +570,8 @@ export function figureChange(
     return {
       movement,
       tone: 'neutral',
-      text: `${points > 0 ? '+' : '−'}${Math.abs(points).toFixed(1)} pt vs last report`,
+      text: `${points > 0 ? '+' : '−'}${formatNumber(Math.abs(points), { digits: 1, fixed: true })} pt vs last report`,
+      size: { amount: Math.abs(points), unit: 'pt' },
     }
   }
   const change = changeOf(now.amount, {
@@ -698,7 +717,7 @@ export interface NewItem {
   key: string
   item: InboxItem
   title: string
-  sub: string
+  sub?: string
   at: string
   href: string
 }
@@ -715,7 +734,7 @@ export function newForYou(
       key: item.id,
       item,
       title: keepAcronyms(item.title),
-      sub: item.body?.trim() || item.reason,
+      sub: item.body?.trim() || undefined,
       at: item.created_at,
       href: `/inbox?tab=updates&item=${encodeURIComponent(item.id)}`,
     })),

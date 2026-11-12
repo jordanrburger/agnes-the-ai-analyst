@@ -214,7 +214,7 @@ Each gets its own short plan after the change check lands.
 
 | Run | What it does | Estimate |
 |---|---|---|
-| Company build | ingest about 200 documents, extract the graph, build the ontology from the training half | about $15–30, once per lock version |
+| Company build | ingest about 200 documents, extract the graph, build the ontology from the training half; `run_eval build-company` prints the current estimate, about $0.30 at `claude-haiku-5-5` | about $15–30 when written, once per lock version |
 | One `proposal` check, on every change | up to 3 targets × 3 runs × 2 arms, 5 nearest regression and leak cases, cached baseline, one judge | about $0.50–1.50 |
 | One `comparison` check, on approval | about 60 regression cases plus targets, 2 arms × 3 runs, judge plus second judge on 20% | about $30–60 |
 | Test A or Test B | one `comparison` check each | about $30–60 each |

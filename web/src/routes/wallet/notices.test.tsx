@@ -1,7 +1,13 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { NOTICE_LIMIT } from '../../features/wallet/api/notices'
 import { OVERVIEW_READER } from '../../features/wallet/testing/fixtures'
 import { bodyOf, json, renderAt, requests, stubFetch } from '../../features/wallet/testing/harness'
+
+vi.mock('../../features/wallet/api/notices', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/wallet/api/notices')>()),
+  NOTICE_LIMIT: 5,
+}))
 
 stubFetch()
 
@@ -164,7 +170,7 @@ describe('WalletPage notices paging', () => {
     renderAt(PAGE, {
       'GET /api/v1/wallet/notices': (r) => {
         const params = new URL(r.url).searchParams
-        return json({ notices: params.get('before') ? page(1000, 2) : page(0, 200) })
+        return json({ notices: params.get('before') ? page(1000, 2) : page(0, NOTICE_LIMIT) })
       },
     })
     await screen.findByText('Notice 0')
@@ -172,23 +178,23 @@ describe('WalletPage notices paging', () => {
     await screen.findByText('Notice 1000')
     expect(screen.getByText('Notice 0')).toBeTruthy()
     const cursor = requests.map((r) => new URL(r.url).searchParams).find((p) => p.get('before'))
-    expect(cursor?.get('before')).toBe('2026-10-02T07:56:41.000Z')
-    expect(cursor?.get('before_id')).toBe('n199')
+    expect(cursor?.get('before')).toBe('2026-10-02T07:59:56.000Z')
+    expect(cursor?.get('before_id')).toBe('n4')
     expect(screen.queryByRole('button', { name: 'Load older' })).toBeNull()
-  }, 15000)
+  })
 
   it('keeps the loaded notices when an older page fails', async () => {
     renderAt(PAGE, {
       'GET /api/v1/wallet/notices': (r) =>
         new URL(r.url).searchParams.get('before')
           ? json({ detail: 'boom' }, 500)
-          : json({ notices: page(0, 200), can_manage_notices: true }),
+          : json({ notices: page(0, NOTICE_LIMIT), can_manage_notices: true }),
     })
     await screen.findByText('Notice 0')
     fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
     expect(await screen.findByText(/Failed to load older notices/)).toBeTruthy()
     expect(screen.getByText('Notice 0')).toBeTruthy()
-  }, 15000)
+  })
 
   it('offers no older page when the first one is not full', async () => {
     renderAt(PAGE)

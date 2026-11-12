@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 import json
+from pathlib import Path
 
 import pytest
 
@@ -24,7 +25,7 @@ __all__ = ["world"]
 
 CANARY = "zebracorn7q2x"
 NOT_EVEN_A_PERSON = {"channel principal", "co-session"}
-INDEX_WRITES = {"replace_file", "move_file", "delete_files", "clear", "relabel", "index_lock"}
+INDEX_WRITES = {"replace_file", "move_file", "delete_files", "clear", "relabel", "index_lock", "mark_captured"}
 VAULT = {
     "knowledge-base/people/sam.md": (
         f"---\nname: Sam\ntype: person\nvisibility: private\n---\n# Sam\n\n## Deals\n\nSam agreed the {CANARY} discount.\n"
@@ -32,6 +33,17 @@ VAULT = {
     "knowledge-base/projects/widget/widget.md": "---\ntype: project\n---\n# Widget\n\nRollout run with [[sam]].\n",
     "knowledge-base/personal/vet.md": "# Vet\n\nThe cat sees the vet on Friday.\n",
     "knowledge-base/topics/broken.md": "---\nvisibility: [unclosed\n---\n# Broken\n",
+    "knowledge-base/topics/standup.md": "---\ntype: topic\nfederation_scope: org\n---\n# Standup\n\nThe user hosts it.\n",
+    ".scout-state/privacy-policy.json": json.dumps(
+        {
+            "policy": {
+                **json.loads(
+                    (Path(__file__).parents[2] / "src/knowledge_repository/privacy_snapshot.json").read_text()
+                )["policy"],
+                "federation": {"enabled": True},
+            }
+        }
+    ),
 }
 
 
@@ -100,6 +112,31 @@ def test_labels_follow_the_scout_privacy_rules(vault):
     assert (vet["visibility"], vet["label"]["visibility_source"]) == ("private", "path_default")
     assert (broken["visibility"], broken["label"]["visibility_source"]) == ("private", "forced")
     assert widget["visibility"] == "normal"
+
+
+def test_a_repository_note_counts_as_private_unless_its_page_is_normal_now(vault):
+    from src.corporate_memory.scope_moves import live_private, live_shared
+    from src.repositories import knowledge_repository_index_repo
+
+    def note(path, **extra):
+        return {"scope": "user:analyst1", "source_kind": "personal_repo", "source_ref": {"path": path}, **extra}
+
+    assert live_private(note("knowledge-base/projects/widget/widget.md")) is False
+    assert live_private(note("knowledge-base/people/sam.md")) is True
+    assert live_private(note("knowledge-base/topics/broken.md")) is True
+    assert live_private(note("knowledge-base/projects/gone.md")) is True
+    assert live_private(note("knowledge-base/projects/widget/widget.md", scope="user:analyst2")) is True
+    assert live_private({"scope": "user:analyst1", "source_kind": "personal_repo"}) is True
+    assert live_private(note("knowledge-base/projects/widget/widget.md", scope=None, owner_user_id="analyst1")) is False
+    assert live_private({"scope": "user:analyst1", "source_kind": None}) is False
+    assert live_shared(note("knowledge-base/topics/standup.md")) is True
+    assert live_shared(note("knowledge-base/projects/widget/widget.md")) is False
+    assert live_shared(note("knowledge-base/topics/standup.md", scope="user:analyst2")) is False
+    assert live_shared({"scope": "user:analyst1", "source_kind": "personal_repo"}) is False
+    with pytest.raises(ValueError):
+        knowledge_repository_index_repo().page_label(
+            reader=RepositoryReader.owner("analyst1"), path="knowledge-base/projects/widget/widget.md"
+        )
 
 
 def test_the_index_follows_head_after_a_push_and_a_server_commit(vault):
@@ -350,3 +387,62 @@ def test_every_index_read_takes_a_repository_reader():
         ):
             missing.append(name)
     assert not missing, f"an index read without a keyword-only RepositoryReader: {missing}"
+
+
+def test_an_agent_exchange_answer_and_the_agent_it_consults_never_read_the_repository(vault, monkeypatch):
+    from datetime import UTC, datetime
+
+    import sqlalchemy as sa
+
+    from app.chat import agent_jobs
+    from app.worker.kinds import _agent_response_origin
+    from src.agent_tasks.commands import dispatch_task
+    from src.db_pg import get_engine
+    from src.knowledge_repository import sandbox_route
+    from src.repositories import agent_tasks_pg, agents_repo, chat_session_repo
+    from src.source_access.session_origin import inherited_origin
+
+    monkeypatch.setattr(agent_jobs, "durable_runs_enabled", lambda: True)
+    agents_repo().create(id="answers", owner_user_id="analyst1", name="Answers", slug="answers", status="ready")
+    topic = _session("analyst@test.com", agent_id="answers")
+    with get_engine().begin() as conn:
+        task = agent_tasks_pg.create_on(
+            conn,
+            task_id="task_exchange_a6",
+            agent_id="answers",
+            owner_user_id="analyst1",
+            subject_id="agent-thread:thread-a6",
+            subject_label="Other's agent asks: what did Sam agree?",
+            topic_session_id=topic.id,
+            origin_prompt="What discount did Sam agree?",
+            state="queued",
+            now=datetime.now(UTC),
+        )
+    assert dispatch_task(task) == "dispatched"
+    with get_engine().connect() as conn:
+        payload = conn.execute(
+            sa.text("SELECT payload_json FROM jobs WHERE idempotency_key = 'agent-task:task_exchange_a6:1'")
+        ).scalar_one()
+    payload = payload if isinstance(payload, dict) else json.loads(payload)
+    answering = chat_session_repo().create_session(
+        user_email="analyst@test.com", surface=Surface.API, agent_id="answers", origin=_agent_response_origin(payload)
+    )
+    consulted = chat_session_repo().create_session(
+        user_email="analyst@test.com",
+        surface=Surface.API,
+        agent_id="answers",
+        origin=inherited_origin(answering.id),
+        delegated_from=answering.id,
+        delegation_depth=1,
+    )
+    control = _session("analyst@test.com", origin="schedule", agent_id="answers", surface=Surface.API)
+    assert _search(vault, _bearer(_session_token("analyst@test.com", control.id))).status_code == 200
+
+    for session in (answering, consulted):
+        response = _search(vault, _bearer(_session_token("analyst@test.com", session.id)), q="discount")
+        assert response.status_code == 403 and CANARY not in response.text, response.text
+        assert response.json()["detail"]["reason"] == "session_not_private"
+        with pytest.raises(sandbox_route.SandboxRefusal):
+            sandbox_route.resolve_owner(chat_session_repo().get_session(session.id))
+        after = chat_session_repo().get_session(session.id)
+        assert after.private_since is None and after.knowledge_repository_touched_at is None

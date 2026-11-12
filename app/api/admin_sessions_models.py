@@ -103,6 +103,7 @@ class SessionListResponse(BaseModel):
     limit: int
     offset: int
     next_offset: int | None = None
+    next_cursor: str | None = None
 
 
 class SessionSearchReport(BaseModel):

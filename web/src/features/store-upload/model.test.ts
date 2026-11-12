@@ -76,4 +76,22 @@ describe('reviewRejection', () => {
     )
     expect(reviewRejection(run({ llm_safe: false }))).toBe('AI review did not pass.')
   })
+
+  it('names the blocking gate and lets a bundle blocked only on size go to the admin queue', () => {
+    const gated = (blocked_by: string[]) =>
+      reviewRejection(
+        run({
+          llm_safe: false,
+          llm_findings: {
+            blocked_by,
+            findings: [{ explanation: 'Could not see the tail', unseen_content: true }],
+            content_quality: { issues: [{ issue: 'Vague', hint: 'Use when X' }] },
+          },
+        }),
+      )
+    expect(gated(['size'])).toBeNull()
+    expect(gated(['size', 'content_quality'])).toBe(
+      'Content-quality check failed: Vague — Use when X',
+    )
+  })
 })

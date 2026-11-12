@@ -2,6 +2,7 @@ import { Button } from '@keboola/design'
 import { ChevronDownIcon } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { AgentAvatar } from './AgentAvatar'
 import { KindTile } from './KindTile'
 import { ListRow } from './ListRow'
 import { OverflowMenu } from './OverflowMenu'
@@ -125,6 +126,38 @@ export const Large: Story = {
             Connect
           </Button>
         }
+      />
+    </div>
+  ),
+}
+
+export const Hero: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'One record that stands above the list it heads, such as the default agent on top of the Agents list, uses `size="hero"`: the mark, title and second line centred in a column, a 15px bold title and a muted 12px line. Hover, selected and focus are the row\'s own. Use it once per list, above the ordinary rows.',
+      },
+    },
+  },
+  render: () => (
+    <div style={{ maxWidth: 264, padding: '0 12px' }}>
+      <ListRow
+        size="hero"
+        href="#agnes"
+        mark={<AgentAvatar seed="agnes" kind="default" size={76} />}
+        title="Agnes"
+        sub="Your default agent"
+      />
+      <ListRow
+        href="#pipeline"
+        mark={<AgentAvatar seed="pipeline" size={28} />}
+        title="Pipeline Pal"
+      />
+      <ListRow
+        href="#invoices"
+        mark={<AgentAvatar seed="invoices" size={28} />}
+        title="Invoice Helper"
       />
     </div>
   ),
@@ -316,5 +349,45 @@ export const Rules: Story = {
         </li>
       ))}
     </ol>
+  ),
+}
+
+export const Unread: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          '`unread` puts the unread dot after the trailing mark, makes the title bold and the second line full ink, and adds "Unread" to the row\'s accessible name. It is a separate state from a status mark: a row can be unread, need you, both or neither. `onContextMenu` lets a right-click open the row\'s `action` menu.',
+      },
+    },
+  },
+  render: () => (
+    <Column>
+      <ListRow
+        href="#sales"
+        unread
+        mark={<AgentAvatar seed="sales" size={28} />}
+        title="Sales Watch"
+        sub="A weekly sales check should compare this week with last week"
+        clamp={1}
+      />
+      <ListRow
+        href="#pipeline"
+        mark={<AgentAvatar seed="pipeline" size={28} />}
+        title="Pipeline Monitor"
+        sub="The pipeline check ran."
+        trailing={<StatusMark tone="failed" label="Failed" compact />}
+        clamp={1}
+      />
+      <ListRow
+        href="#travel"
+        unread
+        mark={<AgentAvatar seed="travel" size={28} />}
+        title="Travel Agent"
+        sub="You: Suggest three weekend trips from Prague"
+        trailing={<StatusMark tone="needs-you" label="Needs you" compact />}
+        clamp={1}
+      />
+    </Column>
   ),
 }

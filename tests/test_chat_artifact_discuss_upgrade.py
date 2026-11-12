@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 import pytest
 from starlette.requests import Request
 
-from app.web.router import _upgrade_discuss_to_bound
+from app.web.route_helpers import upgrade_discuss_to_bound
 
 PUB = {"id": "art_1", "share_id": "shr_1", "chat_enabled": True, "title": "Doc"}
 
@@ -25,7 +25,7 @@ def askable(monkeypatch):
         "app.instance_config.artifacts_config", lambda: {"enabled": state["artifacts"], "host": "reader.example.com"}
     )
     monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: state["may_chat"])
-    monkeypatch.setattr("app.web.router._bound_artifact_chat_supported", lambda: state["pg"])
+    monkeypatch.setattr("app.web.route_helpers.bound_artifact_chat_supported", lambda: state["pg"])
     return state
 
 
@@ -41,7 +41,7 @@ def _upgrade(url: str):
             "app": SimpleNamespace(state=SimpleNamespace(chat_config=SimpleNamespace(enabled=True))),
         }
     )
-    return _upgrade_discuss_to_bound(request, {"id": "u1", "email": "u@example.com"})
+    return upgrade_discuss_to_bound(request, {"id": "u1", "email": "u@example.com"})
 
 
 def test_an_askable_artifact_is_upgraded_to_the_bound_conversation(askable):

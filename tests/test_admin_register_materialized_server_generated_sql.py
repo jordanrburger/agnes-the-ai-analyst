@@ -10,7 +10,6 @@ is a dict: `{"client": TestClient, "admin_token": str, ...}`.
 """
 from __future__ import annotations
 
-import pytest
 
 
 def _auth(token: str) -> dict:

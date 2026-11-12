@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from src.corporate_memory.check_expect import ExpectError, parse_expect
@@ -11,9 +11,12 @@ from src.corporate_memory.check_scoring import (
     ROLE_PROPOSAL,
     ROLE_RECHECK,
     ROLE_REGRESSION,
+    ArmResult,
     clears_margin,
     got_worse,
+    neighbour_worse,
 )
+from src.repositories.memory_checks_pg import SANDBOX_FULL, STOPPED_EARLY
 
 COUNTED = frozenset({"passed", "failed"})
 
@@ -30,14 +33,18 @@ PROBLEM_WORDS = {
     "lease_lost": "the check was interrupted",
 }
 UNKNOWN_PROBLEM = "something went wrong"
-SCORED_REASONS = frozenset({"no_lift", "regression", "recheck_passed", "recheck_failed", "recheck_flaky"})
+SCORED_REASONS = frozenset(
+    {"no_lift", "checks_redrafted", "unproven", "regression", "recheck_passed", "recheck_failed", "recheck_flaky"}
+)
 UNFINISHED_WORDS = {
     "no_checks": "no checks could be drafted",
     "error": "a run errored",
     "budget_exhausted": "the daily check budget was spent",
     "incomplete": "the run never finished",
     "stale": "the run never finished",
-    "audience_not_checkable": "checks cannot run as a group",
+    "audience_not_checkable": "it is shared with a group, and checks run only as everyone",
+    "domains_deleted": "every memory domain it names was deleted",
+    "no_domain": "it is in no memory domain",
     "directive_flagged": "it reads as an instruction",
 }
 UNKNOWN_UNFINISHED = "it did not finish"
@@ -58,7 +65,7 @@ def expectation_text(expectations: Mapping) -> tuple[str | None, list[str]]:
         expect = parse_expect(expectations)
     except ExpectError:
         return None, []
-    return expected_claim(expect), list(expect.must_not_contain)
+    return expected_claim(expect) or ("; ".join(expect.rubric) or None), list(expect.must_not_contain)
 
 
 def problem_text(reason: object) -> str:
@@ -78,7 +85,13 @@ def _example(counted: Sequence[Mapping], passes: int) -> tuple[str | None, bool 
 
 def summarise_run(run: Mapping, attempts: Sequence[Mapping]) -> ArmSummary:
     counted = sorted((a for a in attempts if a.get("status") in COUNTED), key=lambda a: a.get("ordinal") or 0)
-    errors = [a for a in attempts if a.get("status") not in COUNTED and a.get("status") != "running"]
+    errors = [
+        a
+        for a in attempts
+        if a.get("status") not in COUNTED
+        and a.get("status") != "running"
+        and (a.get("detail") or {}).get("reason") != SANDBOX_FULL
+    ]
     closed = run.get("verdict") is not None
     graded_passes = sum(1 for a in counted if a["status"] == "passed")
     answer, answer_right = _example(counted, graded_passes)
@@ -195,6 +208,8 @@ class EvaluationTally:
     with_item: ArmTotal | None
     without_item: ArmTotal | None
     worse: tuple[CheckComparison, ...]
+    stopped_early: bool
+    skipped: tuple[CheckComparison, ...] = ()
 
 
 def _total(runs: Sequence[Mapping]) -> ArmTotal:
@@ -212,14 +227,33 @@ def _compared(check_id: str, runs: Sequence[Mapping]) -> CheckComparison | None:
     return CheckComparison(check_id, str(runs[0]["role"]), _total(with_item), _total(without_item))
 
 
-def _worse(comparison: CheckComparison) -> bool:
+@dataclass(frozen=True)
+class FairBar:
+    margin: float
+    expected: int
+
+
+def _arm(comparison: CheckComparison, arm: str, total: ArmTotal, expected: int) -> ArmResult:
+    return ArmResult(comparison.check_id, comparison.role, arm, total.passes, total.attempts, 0, expected)
+
+
+def _worse(comparison: CheckComparison, fair: FairBar | None) -> bool:
     with_item, without_item = comparison.with_item, comparison.without_item
     if not with_item.attempts or not without_item.attempts:
         return False
+    if fair is not None and comparison.role == ROLE_REGRESSION:
+        return neighbour_worse(
+            _arm(comparison, ARM_BASELINE, without_item, fair.expected),
+            _arm(comparison, ARM_CANDIDATE, with_item, fair.expected),
+            margin=fair.margin,
+            fair=True,
+        )
     return got_worse(with_item.passes / with_item.attempts, without_item.passes / without_item.attempts)
 
 
-def tally_evaluation(runs: Sequence[Mapping]) -> EvaluationTally:
+def tally_evaluation(
+    runs: Sequence[Mapping], *, fair: FairBar | None = None, skip: Collection[str] = ()
+) -> EvaluationTally:
     closed = [r for r in runs if r.get("verdict") is not None and r.get("role") in (ROLE_PROPOSAL, ROLE_REGRESSION)]
     by_check: dict[str, list[Mapping]] = {}
     for run in closed:
@@ -230,5 +264,11 @@ def tally_evaluation(runs: Sequence[Mapping]) -> EvaluationTally:
     return EvaluationTally(
         with_item=_total([r for r in own if r["arm"] == ARM_CANDIDATE]) if countable else None,
         without_item=_total([r for r in own if r["arm"] == ARM_BASELINE]) if countable else None,
-        worse=tuple(c for c in comparisons if _worse(c)),
+        worse=tuple(c for c in comparisons if c.check_id not in skip and _worse(c, fair)),
+        skipped=tuple(c for c in comparisons if c.check_id in skip),
+        stopped_early=stopped_early(runs),
     )
+
+
+def stopped_early(runs: Sequence[Mapping]) -> bool:
+    return any((r.get("detail") or {}).get(STOPPED_EARLY) for r in runs)

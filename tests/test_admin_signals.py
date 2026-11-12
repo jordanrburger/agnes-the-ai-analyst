@@ -36,7 +36,7 @@ from app.web.admin_signals import (
 from app.web.page_registry import routes_document
 
 LIST_SEARCH_PARAMS = ("q", "f")
-ROUTER_SRC = Path("app/web/router.py").read_text(encoding="utf-8")
+ROUTER_SRC = Path("app/web/server_routes.py").read_text(encoding="utf-8")
 _ROUTE_RE = re.compile(r'@router\.get\("(/admin[^"]*)"')
 
 

@@ -1,5 +1,6 @@
 import { domainLabel, isUnknownDomain, type SharedWith } from './format'
 import type { Domain } from './types'
+import { pluralWord } from '../../patterns/pluralize'
 
 export interface Reach {
   text: string
@@ -30,7 +31,7 @@ function unsharedReason(
 ): string | null {
   if (shared.unshared_domains.length === 0) return null
   const names = namesOf(domains, shared.unshared_domains)
-  const verb = shared.unshared_domains.length === 1 ? "isn't" : "aren't"
+  const verb = pluralWord(shared.unshared_domains.length, "isn't", "aren't")
   const fact = `${names} ${verb} shared with any group`
   const shareable = shared.unshared_domains.filter((id) => !isUnknownDomain(domains, id))
   if (canOpenAccess || shareable.length === 0) return fact

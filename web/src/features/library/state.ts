@@ -6,7 +6,15 @@ import {
   type IndexGrouping,
   type IndexOrdering,
 } from '../../patterns'
-import { AGENTS_ALWAYS, AGENTS_OFF, AGENTS_ON, LEGACY_AGENTS_VALUES } from './facets'
+import {
+  AGENTS_ALWAYS,
+  AGENTS_OFF,
+  AGENTS_ON,
+  FLEA_MARKET,
+  LEGACY_AGENTS_VALUES,
+  TRUST_COMMUNITY,
+  TRUST_VERIFIED,
+} from './facets'
 import { accessLabel } from './sharing'
 import {
   IN_STACK,
@@ -74,6 +82,7 @@ export const FACET_PARAMS = [
   'offering',
   'doctype',
   'tag',
+  'trust',
   'mkt',
   'age',
   'share',
@@ -115,6 +124,15 @@ function legacyAgents(search: LibrarySearch): string[] {
   if (search.stack === IN_STACK || search.scope === 'mine') return IN_USE_VALUES
   return []
 }
+
+const LEGACY_TABS = new Map<string, [FacetParam, string]>([
+  ['verified', ['trust', TRUST_VERIFIED]],
+  ['community', ['trust', TRUST_COMMUNITY]],
+  ['flea', ['mkt', FLEA_MARKET]],
+])
+
+const legacyTab = (search: LibrarySearch) =>
+  search.tab === undefined ? undefined : LEGACY_TABS.get(search.tab)
 
 const text = (raw: unknown): string | undefined =>
   typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : undefined
@@ -186,6 +204,8 @@ export function nextSearch(next: LibrarySearch, dropArrival = false): LibrarySea
   const kept: Record<string, unknown> = { ...next }
   const implied = legacyAgents(next)
   if (implied.length > 0 && !next.avail) kept.avail = joinValues(implied)
+  const tab = legacyTab(next)
+  if (tab && !next[tab[0]]) kept[tab[0]] = joinValues([tab[1]])
   for (const key of LEGACY_ENTRY) delete kept[key]
   if (dropArrival) {
     delete kept.section
@@ -202,6 +222,7 @@ export const FACET_KEY_OF_PARAM: Record<FacetParam, string> = {
   offering: 'offering',
   doctype: 'doctype',
   tag: 'tag',
+  trust: 'trust',
   mkt: 'marketplace',
   age: 'added',
   share: 'sharing',
@@ -226,6 +247,9 @@ export function selectionOf(search: LibrarySearch): FacetSelection {
     selection.avail = selection.avail.map((value) => LEGACY_AGENTS_VALUES[value] ?? value)
   const implied = legacyAgents(search)
   if (implied.length > 0 && !selection.avail) selection.avail = implied
+  const tab = legacyTab(search)
+  if (tab && !selection[FACET_KEY_OF_PARAM[tab[0]]])
+    selection[FACET_KEY_OF_PARAM[tab[0]]] = [tab[1]]
   return selection
 }
 
@@ -233,6 +257,7 @@ export function withSelection(search: LibrarySearch, selection: FacetSelection):
   const next: LibrarySearch = { ...search }
   delete next.scope
   delete next.stack
+  delete next.tab
   for (const param of FACET_PARAMS) next[param] = undefined
   for (const [key, values] of Object.entries(selection)) {
     const param = PARAM_OF_FACET[key]
@@ -242,7 +267,12 @@ export function withSelection(search: LibrarySearch, selection: FacetSelection):
 }
 
 export function isNarrowed(search: LibrarySearch): boolean {
-  return Boolean(search.q || FACET_PARAMS.some((p) => search[p]) || legacyAgents(search).length > 0)
+  return Boolean(
+    search.q ||
+    FACET_PARAMS.some((p) => search[p]) ||
+    legacyAgents(search).length > 0 ||
+    legacyTab(search) !== undefined,
+  )
 }
 
 export function clearFilters(search: LibrarySearch): LibrarySearch {

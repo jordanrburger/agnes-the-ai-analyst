@@ -26,6 +26,7 @@ EXPECTED_BOT_SCOPES = {
     "app_mentions:read",
     "chat:write",
     "commands",
+    "files:write",
     "im:history",
     "im:write",
     "reactions:write",

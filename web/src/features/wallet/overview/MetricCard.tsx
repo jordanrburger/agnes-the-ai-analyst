@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Card } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { METRIC_DEFINITIONS, MetricLabel, type MetricId } from '../ui'
@@ -35,9 +36,9 @@ export function MetricCard({ metric, value, unknown, basis, drill, children }: M
             {basis}
           </span>
           {children}
-          <a href={drill.href} className="tw:mt-auto tw:text-sm">
+          <AppLink href={drill.href} className="tw:mt-auto tw:text-sm">
             {drill.label}
-          </a>
+          </AppLink>
         </section>
       </Card.Content>
     </Card>

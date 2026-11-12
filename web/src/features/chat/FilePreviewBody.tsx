@@ -1,6 +1,7 @@
 import { CodeBlock } from '../../patterns/CodeBlock'
 import { ResultTable } from '../../patterns/ResultTable'
 import type { FilePreview } from './api'
+import { TABLE_ROW_CAP, splitMarkdownTables } from './markdownTables'
 
 const columnLetters = (count: number) =>
   Array.from({ length: count }, (_, index) => String.fromCharCode(65 + (index % 26)))
@@ -102,7 +103,32 @@ export const FilePreviewBody = ({ data, name }: { data: FilePreview; name: strin
     )
   }
   if (data.kind === 'text') {
-    return <CodeBlock code={data.text ?? ''} label={`Contents of ${name}`} wrap />
+    const blocks = splitMarkdownTables(data.text ?? '')
+    if (!blocks.some((block) => block.kind === 'table'))
+      return <CodeBlock code={data.text ?? ''} label={`Contents of ${name}`} wrap />
+    return (
+      <div className="tw:flex tw:flex-col tw:gap-3">
+        {blocks.map((block, index) =>
+          block.kind === 'table' ? (
+            <ResultTable
+              key={index}
+              label={`Table ${index + 1} in ${name}`}
+              columns={block.head}
+              rows={block.rows}
+              caption={block.clipped ? `Showing the first ${TABLE_ROW_CAP} rows.` : undefined}
+              empty="This table has no rows."
+            />
+          ) : block.text.trim() ? (
+            <CodeBlock
+              key={index}
+              code={block.text.replace(/^\n+|\n+$/g, '')}
+              label={`Contents of ${name}`}
+              wrap
+            />
+          ) : null,
+        )}
+      </div>
+    )
   }
   return (
     <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">

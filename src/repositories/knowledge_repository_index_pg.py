@@ -10,12 +10,14 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.knowledge_repository.reader import RepositoryReader
+from src.knowledge_repository.privacy import scope_text
+from src.knowledge_repository.reader import SHARED, RepositoryReader
 
 _FTS_CONFIG = "simple"
 _MAX_TERMS = 8
 _CANDIDATE_CAP = 2000
 _EMBED_DIM = 384
+DAILY_ACTION_ITEMS_PATTERN = r"(^|/)action-items(/|-[0-9]{4}-[0-9]{2}-[0-9]{2}[^/]*$)"
 
 
 def _terms(query: str) -> list[str]:
@@ -26,8 +28,18 @@ def _like_prefix(prefix: str) -> str:
     return prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
+def _admitted(alias: str) -> str:
+    return f"jsonb_exists_any({alias}.label->'federation_scope', CAST(:principals AS text[]))"
+
+
 def _visible(alias: str, reader: RepositoryReader) -> str:
+    if reader.kind == SHARED:
+        return f" AND {alias}.visibility = 'normal' AND {_admitted(alias)}"
     return f" AND {alias}.visibility = 'normal'" if reader.normal_notes_only else ""
+
+
+def _visible_params(reader: RepositoryReader) -> dict[str, Any]:
+    return {"principals": list(reader.principals)} if reader.kind == SHARED else {}
 
 
 def _json(value: Any) -> Any:
@@ -152,10 +164,13 @@ class KnowledgeRepositoryIndexPgRepository:
         with self._engine.begin() as conn:
             self._delete_paths(conn, user_id, paths)
 
-    def clear(self, user_id: str) -> None:
-        with self._engine.begin() as conn:
-            for table in ("knowledge_repository_chunks", "knowledge_repository_links", "knowledge_repository_files"):
-                conn.execute(sa.text(f"DELETE FROM {table} WHERE user_id = :u"), {"u": user_id})
+    def clear(self, user_id: str, *, conn: Any = None) -> None:
+        if conn is None:
+            with self._engine.begin() as owned:
+                self.clear(user_id, conn=owned)
+            return
+        for table in ("knowledge_repository_chunks", "knowledge_repository_links", "knowledge_repository_files"):
+            conn.execute(sa.text(f"DELETE FROM {table} WHERE user_id = :u"), {"u": user_id})
 
     @staticmethod
     def _delete_paths(conn: Any, user_id: str, paths: list[str]) -> None:
@@ -174,12 +189,17 @@ class KnowledgeRepositoryIndexPgRepository:
         path_prefix: str | None = None,
         note_type: str | None = None,
     ) -> list[dict[str, Any]]:
-        user_id = reader.require_content()
+        user_id = reader.require_index_read()
         terms = _terms(query)
         if not terms:
             return []
         tsquery = " || ".join(f"plainto_tsquery('{_FTS_CONFIG}', :t{i})" for i in range(len(terms)))
-        params: dict[str, Any] = {"u": user_id, "cap": _CANDIDATE_CAP, **{f"t{i}": t for i, t in enumerate(terms)}}
+        params: dict[str, Any] = {
+            "u": user_id,
+            "cap": _CANDIDATE_CAP,
+            **_visible_params(reader),
+            **{f"t{i}": t for i, t in enumerate(terms)},
+        }
         filters = _visible("f", reader)
         if path_prefix:
             filters += " AND c.path LIKE :prefix ESCAPE '\\'"
@@ -207,7 +227,7 @@ class KnowledgeRepositoryIndexPgRepository:
         return [dict(row) for row in rows]
 
     def file(self, *, reader: RepositoryReader, path: str) -> dict[str, Any] | None:
-        user_id = reader.require_content()
+        user_id = reader.require_index_read()
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
@@ -216,7 +236,7 @@ class KnowledgeRepositoryIndexPgRepository:
                         "frontmatter, size_bytes, updated_at FROM knowledge_repository_files f "
                         f"WHERE f.user_id = :u AND f.path = :p{_visible('f', reader)}"
                     ),
-                    {"u": user_id, "p": path},
+                    {"u": user_id, "p": path, **_visible_params(reader)},
                 )
                 .mappings()
                 .first()
@@ -229,7 +249,7 @@ class KnowledgeRepositoryIndexPgRepository:
         return out
 
     def link_rows(self, *, reader: RepositoryReader, path: str, keys: list[str]) -> dict[str, list[dict[str, Any]]]:
-        user_id = reader.require_content()
+        user_id = reader.require_index_read()
         with self._engine.connect() as conn:
             outgoing = (
                 conn.execute(
@@ -239,7 +259,7 @@ class KnowledgeRepositoryIndexPgRepository:
                         f"WHERE l.user_id = :u AND l.from_path = :p{_visible('f', reader)} "
                         "ORDER BY l.to_path, l.link_text"
                     ),
-                    {"u": user_id, "p": path},
+                    {"u": user_id, "p": path, **_visible_params(reader)},
                 )
                 .mappings()
                 .all()
@@ -252,7 +272,7 @@ class KnowledgeRepositoryIndexPgRepository:
                         f"WHERE l.user_id = :u AND l.to_path = ANY(:k) AND l.from_path <> :p{_visible('f', reader)} "
                         "ORDER BY l.from_path, l.link_text"
                     ),
-                    {"u": user_id, "k": keys, "p": path},
+                    {"u": user_id, "k": keys, "p": path, **_visible_params(reader)},
                 )
                 .mappings()
                 .all()
@@ -260,16 +280,95 @@ class KnowledgeRepositoryIndexPgRepository:
         return {"outgoing": [dict(r) for r in outgoing], "incoming": [dict(r) for r in incoming]}
 
     def all_paths(self, *, reader: RepositoryReader) -> list[str]:
-        user_id = reader.require_content()
+        user_id = reader.require_index_read()
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     f"SELECT f.path FROM knowledge_repository_files f WHERE f.user_id = :u{_visible('f', reader)} "
                     "ORDER BY f.path"
                 ),
-                {"u": user_id},
+                {"u": user_id, **_visible_params(reader)},
             ).all()
         return [row.path for row in rows]
+
+    def shared_owner_ids(self, *, reader: RepositoryReader) -> list[str]:
+        me = reader.require_shared_directory()
+        if not reader.principals:
+            return []
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT f.user_id FROM knowledge_repository_files f "
+                    "WHERE f.federation_scope <> 'none' AND f.visibility = 'normal' AND f.user_id <> :me "
+                    f"AND {_admitted('f')} ORDER BY f.user_id"
+                ),
+                {"me": me, "principals": list(reader.principals)},
+            ).all()
+        return [row.user_id for row in rows]
+
+    def owners_with_stale_labels(self, *, reader: RepositoryReader, classifier_version: int, limit: int) -> list[str]:
+        reader.require_relabel_sweep()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT user_id FROM (SELECT DISTINCT user_id FROM knowledge_repository_files "
+                    "WHERE label->>'classifier_version' IS DISTINCT FROM :v) AS stale ORDER BY random() LIMIT :limit"
+                ),
+                {"v": str(classifier_version), "limit": limit},
+            ).all()
+        return [row.user_id for row in rows]
+
+    def has_stale_labels(self, *, reader: RepositoryReader, classifier_version: int) -> bool:
+        user_id = reader.require_indexer()
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM knowledge_repository_files WHERE user_id = :u "
+                    "AND label->>'classifier_version' IS DISTINCT FROM :v LIMIT 1"
+                ),
+                {"u": user_id, "v": str(classifier_version)},
+            ).first()
+        return row is not None
+
+    def capture_files(self, *, reader: RepositoryReader) -> list[dict[str, Any]]:
+        user_id = reader.require_capture()
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT path, blob_sha, commit_sha, kind, type, title, visibility, captured_blob_sha "
+                        "FROM knowledge_repository_files WHERE user_id = :u "
+                        "AND path !~ :daily ORDER BY path"
+                    ),
+                    {"u": user_id, "daily": DAILY_ACTION_ITEMS_PATTERN},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(row) for row in rows]
+
+    def page_label(self, *, reader: RepositoryReader, path: str, conn: Any = None) -> tuple[str, str | None] | None:
+        user_id = reader.require_privacy()
+        query = sa.text(
+            "SELECT visibility, label->>'federation_scope' FROM knowledge_repository_files "
+            "WHERE user_id = :u AND path = :p FOR SHARE"
+        )
+        if conn is None:
+            with self._engine.connect() as owned:
+                row = owned.execute(query, {"u": user_id, "p": path}).first()
+        else:
+            row = conn.execute(query, {"u": user_id, "p": path}).first()
+        return (str(row[0]), row[1]) if row is not None else None
+
+    def mark_captured(self, user_id: str, path: str, blob_sha: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE knowledge_repository_files SET captured_blob_sha = :b "
+                    "WHERE user_id = :u AND path = :p AND blob_sha = :b"
+                ),
+                {"u": user_id, "p": path, "b": blob_sha},
+            )
 
     def relabel(self, user_id: str, labels: dict[str, dict[str, Any]], commit_sha: str) -> None:
         if not labels:
@@ -285,7 +384,7 @@ class KnowledgeRepositoryIndexPgRepository:
                         "u": user_id,
                         "p": path,
                         "v": label["visibility"],
-                        "fs": label["federation_scope"],
+                        "fs": scope_text(label["federation_scope"]),
                         "label": json.dumps(label),
                         "c": commit_sha,
                     },

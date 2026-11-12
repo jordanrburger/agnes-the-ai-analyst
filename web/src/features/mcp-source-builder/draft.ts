@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema'
+import { DISPLAY_NAME_MAX, mcpDisplayNamesOn } from '../mcp-sources/displayName'
 
 export type McpDraft = components['schemas']['McpDraft']
 export type McpPatch = components['schemas']['McpPatch']
@@ -47,6 +48,8 @@ export function isValidName(name: string): boolean {
 
 export function toIdentifier(text: string): string {
   let out = text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
@@ -60,6 +63,19 @@ export function hostIdentifier(url: string): string {
   } catch {
     return ''
   }
+}
+
+function hostName(url: string): string {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return ''
+  }
+}
+
+export function filledName(name: string, url: string): string {
+  if (mcpDisplayNamesOn()) return name.trim() ? name : hostName(url) || name
+  return isValidName(name) ? name : hostIdentifier(url) || name
 }
 
 export function signsInPerUser(draft: McpDraft): boolean {
@@ -102,12 +118,23 @@ export function canCheck(draft: McpDraft): boolean {
   return hasEndpoint(draft)
 }
 
-export function saveBlocker(draft: McpDraft): string | null {
-  const name = draft.name.trim()
+function nameBlocker(name: string): string | null {
+  if (mcpDisplayNamesOn()) {
+    if (!name) return 'Add a name first.'
+    return name.length > DISPLAY_NAME_MAX
+      ? `Keep the name to ${DISPLAY_NAME_MAX} characters.`
+      : null
+  }
   if (!name) return 'Add a name first — letters, digits and underscores.'
   if (!isValidName(name)) {
     return `The name becomes a database identifier: letters, digits and underscores only, starting with a letter. Try "${toIdentifier(name) || 'acme_crm'}".`
   }
+  return null
+}
+
+export function saveBlocker(draft: McpDraft): string | null {
+  const blocked = nameBlocker(draft.name.trim())
+  if (blocked) return blocked
   if (signsInPerUser(draft)) {
     if (draft.transport === 'stdio') {
       return 'OAuth sign-in needs an HTTP or SSE endpoint — a stdio server cannot redirect a browser.'

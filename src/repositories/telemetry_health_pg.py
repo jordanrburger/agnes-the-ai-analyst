@@ -8,7 +8,9 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 HISTOGRAM_BUCKETS = 8
+PROCESSING_OUTCOMES = ("processed", "processing_undecodable", "processing_failed")
 PROJECTION_KIND = "client-session-projection"
+REPROJECTION_KIND = "client-session-reprojection"
 
 _WAIT_HISTOGRAM = tuple(f"wait_h{i}" for i in range(HISTOGRAM_BUCKETS))
 _INGEST_HISTOGRAM = tuple(f"ingest_h{i}" for i in range(HISTOGRAM_BUCKETS))
@@ -29,9 +31,11 @@ def _upsert_outcomes() -> sa.TextClause:
 
 _UPSERT_OUTCOMES = _upsert_outcomes()
 _UPSERT_REJECTED = sa.text(
-    "insert into otlp_rejected_token_minutes (minute, replica, token_id, user_id, reason, requests) "
-    "values (:minute, :replica, :token_id, :user_id, :reason, :requests) "
-    "on conflict (minute, replica, token_id, user_id, reason) do update set requests = excluded.requests"
+    "insert into otlp_rejected_token_minutes "
+    "(minute, replica, token_id, user_id, reason, scheme, user_agent, requests) "
+    "values (:minute, :replica, :token_id, :user_id, :reason, :scheme, :user_agent, :requests) "
+    "on conflict (minute, replica, token_id, user_id, reason, scheme, user_agent) "
+    "do update set requests = excluded.requests"
 )
 _UPSERT_LOCK_WAITS = sa.text(
     "insert into otlp_lock_wait_minutes (minute, replica, waiters_max, longest_ms_max) "
@@ -39,6 +43,17 @@ _UPSERT_LOCK_WAITS = sa.text(
     "on conflict (minute, replica) do update set "
     "waiters_max = greatest(otlp_lock_wait_minutes.waiters_max, excluded.waiters_max), "
     "longest_ms_max = greatest(otlp_lock_wait_minutes.longest_ms_max, excluded.longest_ms_max)"
+)
+_REJECTED_GROUPS = sa.text(
+    "with per_agent as (select token_id, user_id, reason, scheme, user_agent, sum(requests)::bigint as requests, "
+    "min(minute) as first_minute, max(minute) as last_minute from otlp_rejected_token_minutes "
+    "where minute >= :since and minute < :until group by token_id, user_id, reason, scheme, user_agent) "
+    "select token_id, user_id, reason, scheme, "
+    "(array_agg(user_agent order by requests desc, user_agent))[1] as user_agent, count(*)::int as user_agents, "
+    "sum(requests)::bigint as requests, min(first_minute) as first_minute, max(last_minute) as last_minute "
+    "from per_agent group by token_id, user_id, reason, scheme, "
+    "case when token_id = '' and user_id = '' then user_agent else '' end "
+    "order by requests desc, last_minute desc limit :limit"
 )
 _HISTOGRAM_SUMS = ", ".join(f"coalesce(sum({c}), 0) as {c}" for c in (*_WAIT_HISTOGRAM, *_INGEST_HISTOGRAM))
 
@@ -110,9 +125,10 @@ class TelemetryHealthPgRepository:
             rows = conn.execute(
                 sa.text(
                     "select signal, outcome, sum(requests)::bigint as requests from otlp_outcome_minutes "
-                    "where minute >= :since and minute < :until group by signal, outcome"
+                    "where minute >= :since and minute < :until and outcome <> all(:processing) "
+                    "group by signal, outcome"
                 ),
-                {"since": since, "until": until},
+                {"since": since, "until": until, "processing": list(PROCESSING_OUTCOMES)},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -122,9 +138,9 @@ class TelemetryHealthPgRepository:
                 sa.text(
                     "select to_timestamp(floor(extract(epoch from minute) / :step) * :step) as bucket, outcome, "
                     "sum(requests)::bigint as requests from otlp_outcome_minutes "
-                    "where minute >= :since and minute < :until group by 1, 2 order by 1"
+                    "where minute >= :since and minute < :until and outcome <> all(:processing) group by 1, 2 order by 1"
                 ),
-                {"since": since, "until": until, "step": step_seconds},
+                {"since": since, "until": until, "step": step_seconds, "processing": list(PROCESSING_OUTCOMES)},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -134,10 +150,10 @@ class TelemetryHealthPgRepository:
                 sa.text(
                     "select minute, replica, sum(requests)::bigint as requests, sum(busy_ms_sum)::bigint as busy_ms, "
                     "max(wait_ms_max) as wait_ms_max, max(ingest_ms_max) as ingest_ms_max "
-                    "from otlp_outcome_minutes where minute >= :since and minute < :until "
+                    "from otlp_outcome_minutes where minute >= :since and minute < :until and outcome <> all(:processing) "
                     "group by minute, replica order by minute"
                 ),
-                {"since": since, "until": until},
+                {"since": since, "until": until, "processing": list(PROCESSING_OUTCOMES)},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -148,9 +164,10 @@ class TelemetryHealthPgRepository:
                     sa.text(
                         "select coalesce(sum(wait_ms_sum), 0)::bigint as wait_ms_sum, "
                         "coalesce(sum(ingest_ms_sum), 0)::bigint as ingest_ms_sum, "
-                        f"{_HISTOGRAM_SUMS} from otlp_outcome_minutes where minute >= :since and minute < :until"
+                        f"{_HISTOGRAM_SUMS} from otlp_outcome_minutes where minute >= :since and minute < :until "
+                        "and outcome <> all(:processing)"
                     ),
-                    {"since": since, "until": until},
+                    {"since": since, "until": until, "processing": list(PROCESSING_OUTCOMES)},
                 )
                 .mappings()
                 .one()
@@ -166,31 +183,30 @@ class TelemetryHealthPgRepository:
         window = {"since": since, "until": until}
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text(
-                    "select token_id, user_id, reason, sum(requests)::bigint as requests, "
-                    "min(minute) as first_minute, max(minute) as last_minute from otlp_rejected_token_minutes "
-                    "where minute >= :since and minute < :until group by token_id, user_id, reason "
-                    "order by requests desc, last_minute desc limit :limit"
-                ),
+                _REJECTED_GROUPS,
                 {**window, "limit": limit},
             ).mappings()
             tokens = [dict(row) for row in rows]
             totals = (
                 conn.execute(
                     sa.text(
-                        "select coalesce(sum(requests) filter (where token_id <> '' or user_id <> ''), 0)::bigint "
-                        "as identified, coalesce(sum(requests) filter (where token_id = '' and user_id = ''), 0)::bigint "
-                        "as anonymous from otlp_rejected_token_minutes where minute >= :since and minute < :until"
+                        "select reason, sum(requests)::bigint as requests, coalesce(sum(requests) "
+                        "filter (where token_id <> '' or user_id <> ''), 0)::bigint as identified "
+                        "from otlp_rejected_token_minutes where minute >= :since and minute < :until "
+                        "group by reason order by requests desc, reason"
                     ),
                     window,
                 )
                 .mappings()
-                .one()
+                .all()
             )
+        by_reason = [{"reason": row["reason"], "requests": int(row["requests"])} for row in totals]
+        identified = sum(int(row["identified"]) for row in totals)
         return {
             "tokens": tokens,
-            "identified_requests": int(totals["identified"]),
-            "anonymous_requests": int(totals["anonymous"]),
+            "by_reason": by_reason,
+            "identified_requests": identified,
+            "anonymous_requests": sum(row["requests"] for row in by_reason) - identified,
         }
 
     def projection_jobs(self, since: datetime, until: datetime, now: datetime) -> dict[str, Any]:
@@ -215,9 +231,14 @@ class TelemetryHealthPgRepository:
                 ),
                 {"kind": PROJECTION_KIND, "since": since, "until": until},
             ).scalar_one()
+            reprojecting = conn.execute(
+                sa.text("select exists(select 1 from jobs where kind = :kind and status in ('queued', 'running'))"),
+                {"kind": REPROJECTION_KIND},
+            ).scalar_one()
         return {
             "queued": int(waiting["queued"]),
             "running": int(waiting["running"]),
             "oldest_due_at": waiting["oldest_due"],
             "failed_in_period": int(failed),
+            "reprojecting": reprojecting,
         }

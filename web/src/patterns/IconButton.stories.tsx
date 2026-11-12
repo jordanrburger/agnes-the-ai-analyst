@@ -22,6 +22,10 @@ export const WithText: Story = {
   args: { label: 'Show details and the deploy log', children: 'Details' },
 }
 
+export const TooltipOverridesLabel: Story = {
+  args: { label: 'More for Sales Watch', tooltip: 'More actions' },
+}
+
 export const Info: Story = {
   render: () => (
     <span>

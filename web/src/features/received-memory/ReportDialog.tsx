@@ -32,7 +32,14 @@ export function ReportDialog({ item, busy, onSubmit, onDismiss }: ReportDialogPr
           </Button>
           <Button
             type="button"
-            disabled={busy || note.trim() === '' || item === null}
+            disabled={busy}
+            disabledReason={
+              item === null
+                ? 'Nothing to report.'
+                : note.trim() === ''
+                  ? 'Say what is wrong.'
+                  : undefined
+            }
             onClick={() => item && onSubmit(item, note.trim())}
           >
             Send to a reviewer

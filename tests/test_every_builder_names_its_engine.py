@@ -24,7 +24,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SHELL = ROOT / "app" / "web" / "static" / "js" / "components" / "builder_shell.js"
 
 #: label -> the file that renders that builder's conversation pane.
 TURN_ENDPOINTS = {
@@ -34,21 +33,6 @@ TURN_ENDPOINTS = {
     "mcp": ROOT / "app" / "api" / "mcp_builder.py",
     "semantic_model": ROOT / "app" / "api" / "semantic_model_builder.py",
 }
-
-
-@pytest.fixture(scope="module")
-def shell() -> str:
-    return SHELL.read_text(encoding="utf-8")
-
-
-def test_the_shell_owns_the_notice(shell: str) -> None:
-    assert "function engineNotice(" in shell
-    assert "engineNotice: engineNotice," in shell, "not exported, so no page can use it"
-    assert "if (engine !== 'stub') return '';" in shell, (
-        "the notice must render for the stub and for nothing else — a badge on "
-        "a real turn is noise that trains people to ignore it"
-    )
-    assert "AGNES_BUILDER_STUB" in shell, "the notice has to name the flag that causes it"
 
 
 @pytest.mark.parametrize("label", sorted(TURN_ENDPOINTS))

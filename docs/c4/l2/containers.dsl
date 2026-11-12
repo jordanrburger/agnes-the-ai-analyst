@@ -1,4 +1,4 @@
-caddy = container "Caddy" "TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay closes the app's port 8000; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/*, /api/notifications/ws and /api/slack/* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads." "Caddy" {
+caddy = container "Caddy" "TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/*, /api/notifications/ws, /api/slack/* and /api/teams/messages to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads." "Caddy" {
     tags "Infrastructure"
 }
 
@@ -10,7 +10,7 @@ api = container "role: api" "REST routers, server-rendered pages and the MCP ser
     !include ../l3/api/components.dsl
 }
 
-gateway = container "role: gateway" "Live chat and agent sessions: one sandbox per conversation, the turn pump, streamed frames and the Slack and voice surfaces. ChatManager exists only where the role includes gateway." "Python, FastAPI, Uvicorn" {
+gateway = container "role: gateway" "Live chat and agent sessions: per-conversation executors, the turn pump, streamed frames and the Slack and voice surfaces. ChatManager exists only where the role includes gateway." "Python, FastAPI, Uvicorn" {
     !include ../l3/gateway/components.dsl
 }
 
@@ -27,6 +27,14 @@ migrate = container "Schema migrator" "One-shot container of the Postgres overla
 }
 
 stateApplier = container "DB backend state applier" "Host systemd timer, every 30 s, shipped in the image under scripts/ops: brings the Postgres side-car up or down to match the target flag and, for a backend-switch job an admin queued, stops the app, runs scripts.db_state_migrator in a one-off container (Alembic upgrade, backup, copy, row-count verify, instance.yaml flip) and recreates app and scheduler." "bash, systemd" {
+    tags "Infrastructure"
+}
+
+hostCollector = container "Host telemetry collector" "Opt-in OpenTelemetry Collector the customer-instance module installs as a host systemd service next to the Datadog agent (otel_collector_enabled): host, container, app, Postgres, HTTP/TLS-check and heartbeat metrics plus the compose containers' and host jobs' logs, masked before they leave the host, sent to the operator's OTLP backend." "OpenTelemetry Collector, systemd" {
+    tags "Infrastructure"
+}
+
+dbBackupJobs = container "Database backup jobs" "Host systemd timers shipped by the customer-instance module: a daily Postgres dump with a quick restore check, a scheduled full restore into a scratch database, and a 5-minute timer applying the schedules from instance.yaml; the full restore outcome stays in root-only /var/lib/agnes-db-backup on the boot disk" "Bash, systemd" {
     tags "Infrastructure"
 }
 
@@ -54,7 +62,15 @@ telegramBot = container "Telegram bot" "Long-poll bot under one telegram-poll le
     tags "Infrastructure"
 }
 
-sandbox = container "Chat sandbox" "One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider it runs the in-sandbox runner and relay on an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress." "Docker" {
+sandbox = container "Chat sandbox" "One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider its runner selects the Claude Code or Copilot SDK engine, keeps executor state on the session mount, and applies the same approval and question gates. An enabled unpinned Copilot turn can request a different Model Tier for its next call without replaying business tools; the broker chooses the permitted actual model. An optional fixed lightweight conversation contract uses a separate model ticket, retains native adaptive history and asks the broker for disabled physical thinking without inline tier changes. Fast conversations open scoped HTTP MCP on demand and register concrete discovered tools through the existing approval gate. The runner and relay use an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode, never to the cloud metadata server. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress." "Docker" {
+    tags "Ephemeral"
+}
+
+sandboxMetadataGuard = container "Sandbox metadata guard" "Short-lived container from the chat sandbox image, one per docker-provider sandbox start: runs as root with only NET_ADMIN inside the sandbox's network namespace, installs blackhole routes for the cloud metadata addresses over netlink, checks that they hold, then releases the sandbox's gate so its runner starts. The sandbox is removed when it fails." "Python" {
+    tags "Ephemeral"
+}
+
+fetchSqlRunner = container "Artifact fetch SQL runner" "Short-lived Python child process, one per artifact live-data run over MCP fetches: started by the api with a minimal environment, its own session and resource limits (address space, CPU to the deadline, no file writes), loads the fetched rows into a fresh in-memory DuckDB with external access off and its configuration locked, runs the artifact's SELECT queries one after another and exits; killed with its process group at the deadline. Fails closed when the limits cannot be applied." "Python, DuckDB" {
     tags "Ephemeral"
 }
 
@@ -62,11 +78,11 @@ kaiAgent = container "kai-agent engine" "External turn engine deployed next to A
     tags "Infrastructure"
 }
 
-dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/<slug> proxy; wakes on request and sleeps when idle. Its only route out is its egress proxy." "Docker" {
+dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/<slug> proxy; wakes on request and sleeps when idle. Its jobs run as one-off containers of the same image and isolation, on a schedule or by hand, with no ports. Its only route out is its egress proxy." "Docker" {
     tags "Ephemeral"
 }
 
-coordination = container "Coordination backend" "Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis and in-process implementations; Redis is what makes a role split and multi-replica chat possible. Job leases are not here: they live in the jobs table." "Redis | in-process" {
+coordination = container "Coordination backend" "Leases, pub/sub, streams, TTL keys and counters behind one contract. A default instance is one app process on the in-process implementation, with no Redis; in-process coordination is process-local. Redis is used only by the opt-in shapes whose processes must share it: the extraction worker lane and the mtier role-split profile, the one shipped shape with more than one web process. Job leases are not here: they live in the jobs table." "in-process | Redis" {
     tags "Infrastructure"
 }
 
@@ -82,7 +98,7 @@ analytics = container "Analytics plane" "legacy: a file rebuilt and swapped in a
     tags "Datastore"
 }
 
-stateDisk = container "Instance data disk" "DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, chat workspaces, uploaded sessions and CLAUDE.local.md, marketplace clones, Store entities, collection files, packaged knowledge and data-app repositories." "Filesystem" {
+stateDisk = container "Instance data disk" "DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, chat workspaces, uploaded sessions and CLAUDE.local.md, marketplace clones, Store entities, collection files, packaged knowledge data-app repositories and a private immutable CLI wheel cache." "Filesystem" {
     tags "Datastore"
 }
 

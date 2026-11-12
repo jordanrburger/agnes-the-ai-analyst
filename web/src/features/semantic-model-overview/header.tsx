@@ -2,6 +2,7 @@ import { Badge, Button, Link } from '@keboola/design'
 import { Note } from '../../patterns'
 import type { PendingAction, SemanticModelOverview } from './types'
 import { StatusMark } from '../../patterns/StatusMark'
+import { pluralize } from '../../patterns/pluralize'
 
 function detachedLabel(overview: SemanticModelOverview): string {
   if (overview.source_missing_since) return 'Detached · source no longer has this model'
@@ -19,7 +20,7 @@ export function modelBadges(overview: SemanticModelOverview) {
       {overview.status === 'invalid' && <StatusMark tone="failed" label="Invalid" />}
       {count > 0 && (
         <Badge variant="pill" color="amber-inverse">
-          {count} {count === 1 ? 'metric runs' : 'metrics run'} server-side only (warehouse dialect)
+          {pluralize(count, 'metric runs', 'metrics run')} server-side only (warehouse dialect)
         </Badge>
       )}
       {overview.sync_mode === 'detached' && (

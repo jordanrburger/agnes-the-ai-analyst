@@ -12,7 +12,6 @@ All fixtures are fully self-contained; no shared state between tests.
 from __future__ import annotations
 
 import pytest
-import duckdb
 
 from src.db import get_system_db, SYSTEM_ADMIN_GROUP
 
@@ -353,8 +352,8 @@ def co_api_revocable(e2e_env, shared_app, monkeypatch):
     tickets = []
     real_issue = chat_api._issue_ticket
 
-    def _spy_issue(session_id, email):
-        ticket = real_issue(session_id, email)
+    def _spy_issue(session_id, email, *, by_person=False):
+        ticket = real_issue(session_id, email, by_person=by_person)
         tickets.append((session_id, email))
         return ticket
 

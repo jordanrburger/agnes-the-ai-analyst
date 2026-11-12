@@ -35,7 +35,7 @@ export const HOME_SECTIONS: { key: HomeSection; label: string; description: stri
   { key: 'today', label: 'Today', description: 'Your meetings and agent runs for today' },
   { key: 'tasks', label: 'Tasks', description: 'Your open tasks from Linear' },
   { key: 'new', label: 'New for you', description: 'Unread updates from your Inbox' },
-  { key: 'pickup', label: 'Recent artifacts', description: 'Artifacts you worked on recently' },
+  { key: 'pickup', label: 'Your artifacts', description: 'Artifacts you made, last edited first' },
 ]
 
 const ARTIFACT_SECTIONS: ReadonlySet<HomeSection> = new Set(['numbers', 'pickup'])
@@ -77,7 +77,7 @@ export const LAYOUT_PRESETS: {
   {
     key: 'numbers',
     label: 'Numbers first',
-    description: 'Your numbers and recent artifacts on top, the day below',
+    description: 'Your numbers and your artifacts on top, the day below',
     order: ['numbers', 'pickup', 'needs', 'today', 'tasks', 'new'],
     widths: {
       numbers: 'full',

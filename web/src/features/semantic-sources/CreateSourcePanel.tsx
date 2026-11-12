@@ -150,126 +150,128 @@ export function CreateSourcePanel({
         </>
       }
     >
-      <div>
-        <Label htmlFor="new-name">Name</Label>
-        <TextInput
-          id="new-name"
-          value={name}
-          onValueChange={setName}
-          placeholder="e.g. Finance models"
-          autoComplete="off"
-        />
-      </div>
-
-      <div>
-        <Label htmlFor="new-kind">Kind</Label>
-        <Select
-          id="new-kind"
-          items={KIND_OPTIONS}
-          value={kind}
-          onValueChange={(value) => setKind(value as SemanticSourceKind)}
-        />
-      </div>
-
-      {kind === 'git' && (
-        <>
-          <div>
-            <Label htmlFor="new-repo-url">Repository URL</Label>
-            <TextInput
-              id="new-repo-url"
-              value={repoUrl}
-              onValueChange={setRepoUrl}
-              placeholder="https://example.com/semantics.git"
-              autoComplete="off"
-            />
-          </div>
-          <div>
-            <Label htmlFor="new-ref">
-              Ref <span>(default: main)</span>
-            </Label>
-            <TextInput
-              id="new-ref"
-              value={ref}
-              onValueChange={setRef}
-              placeholder="main"
-              autoComplete="off"
-            />
-          </div>
-          <div>
-            <Label htmlFor="new-glob">Glob</Label>
-            <TextInput
-              id="new-glob"
-              value={glob}
-              onValueChange={setGlob}
-              placeholder="semantic/**/*.yaml"
-              autoComplete="off"
-            />
-          </div>
-          {vaultToken && (
-            <FormGroup>
-              <Label htmlFor="new-token">
-                Access token <span>(optional, private repos)</span>
-              </Label>
-              <PasswordInput
-                id="new-token"
-                autoComplete="new-password"
-                value={token}
-                onValueChange={setToken}
-                placeholder="Paste the token"
-              />
-              <FormGroup.Help>Stored encrypted and never shown again.</FormGroup.Help>
-            </FormGroup>
-          )}
-          <div>
-            <Label htmlFor="new-token-env">
-              Token environment variable{' '}
-              <span>
-                {vaultToken
-                  ? '(advanced, used when no token is stored)'
-                  : '(optional, private repos)'}
-              </span>
-            </Label>
-            <TextInput
-              id="new-token-env"
-              value={tokenEnv}
-              onValueChange={setTokenEnv}
-              placeholder="e.g. FINANCE_GIT_TOKEN"
-              autoComplete="off"
-            />
-          </div>
-        </>
-      )}
-
-      {kind === 'upload' && (
-        <div>
-          <Label htmlFor="new-document">Ossie document (YAML)</Label>
-          <Textarea
-            id="new-document"
-            value={document}
-            onValueChange={setDocument}
+      <div className="tw:flex tw:flex-col tw:gap-4">
+        <FormGroup>
+          <Label htmlFor="new-name">Name</Label>
+          <TextInput
+            id="new-name"
+            value={name}
+            onValueChange={setName}
+            placeholder="e.g. Finance models"
             autoComplete="off"
-            placeholder={
-              'version: "0.2.0.dev0"\nsemantic_model:\n  - name: retail\n    datasets: [...]'
-            }
           />
-        </div>
-      )}
+        </FormGroup>
 
-      {kind === 'connection' && (
-        <div>
-          <Label htmlFor="new-adapter">Adapter</Label>
+        <FormGroup>
+          <Label htmlFor="new-kind">Kind</Label>
           <Select
-            id="new-adapter"
-            items={ADAPTER_OPTIONS}
-            value={adapter}
-            onValueChange={(value) => setAdapter(value as SemanticSourceAdapter)}
+            id="new-kind"
+            items={KIND_OPTIONS}
+            value={kind}
+            onValueChange={(value) => setKind(value as SemanticSourceKind)}
           />
-          <div>
-            Reads the instance&apos;s already-configured connection for that source type — no
-            separate credentials here.
-          </div>
-        </div>
-      )}
+        </FormGroup>
+
+        {kind === 'git' && (
+          <>
+            <FormGroup>
+              <Label htmlFor="new-repo-url">Repository URL</Label>
+              <TextInput
+                id="new-repo-url"
+                value={repoUrl}
+                onValueChange={setRepoUrl}
+                placeholder="https://example.com/semantics.git"
+                autoComplete="off"
+              />
+            </FormGroup>
+            <FormGroup>
+              <Label htmlFor="new-ref">
+                Ref <span>(default: main)</span>
+              </Label>
+              <TextInput
+                id="new-ref"
+                value={ref}
+                onValueChange={setRef}
+                placeholder="main"
+                autoComplete="off"
+              />
+            </FormGroup>
+            <FormGroup>
+              <Label htmlFor="new-glob">Glob</Label>
+              <TextInput
+                id="new-glob"
+                value={glob}
+                onValueChange={setGlob}
+                placeholder="semantic/**/*.yaml"
+                autoComplete="off"
+              />
+            </FormGroup>
+            {vaultToken && (
+              <FormGroup>
+                <Label htmlFor="new-token">
+                  Access token <span>(optional, private repos)</span>
+                </Label>
+                <PasswordInput
+                  id="new-token"
+                  autoComplete="new-password"
+                  value={token}
+                  onValueChange={setToken}
+                  placeholder="Paste the token"
+                />
+                <FormGroup.Help>Stored encrypted and never shown again.</FormGroup.Help>
+              </FormGroup>
+            )}
+            <FormGroup>
+              <Label htmlFor="new-token-env">
+                Token environment variable{' '}
+                <span>
+                  {vaultToken
+                    ? '(advanced, used when no token is stored)'
+                    : '(optional, private repos)'}
+                </span>
+              </Label>
+              <TextInput
+                id="new-token-env"
+                value={tokenEnv}
+                onValueChange={setTokenEnv}
+                placeholder="e.g. FINANCE_GIT_TOKEN"
+                autoComplete="off"
+              />
+            </FormGroup>
+          </>
+        )}
+
+        {kind === 'upload' && (
+          <FormGroup>
+            <Label htmlFor="new-document">Ossie document (YAML)</Label>
+            <Textarea
+              id="new-document"
+              value={document}
+              onValueChange={setDocument}
+              autoComplete="off"
+              placeholder={
+                'version: "0.2.0.dev0"\nsemantic_model:\n  - name: retail\n    datasets: [...]'
+              }
+            />
+          </FormGroup>
+        )}
+
+        {kind === 'connection' && (
+          <FormGroup>
+            <Label htmlFor="new-adapter">Adapter</Label>
+            <Select
+              id="new-adapter"
+              items={ADAPTER_OPTIONS}
+              value={adapter}
+              onValueChange={(value) => setAdapter(value as SemanticSourceAdapter)}
+            />
+            <FormGroup.Help>
+              Reads the instance&apos;s already-configured connection for that source type — no
+              separate credentials here.
+            </FormGroup.Help>
+          </FormGroup>
+        )}
+      </div>
     </SidePanel>
   )
 }

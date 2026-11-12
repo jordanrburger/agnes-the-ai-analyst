@@ -24,7 +24,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tests.helpers.access_page import access_page_source, with_module
 
 STATIC = Path("app/web/static")
 
@@ -44,27 +43,6 @@ class TestOneSharedComponent:
         assert r.status_code == 308
         assert r.headers["location"] == "/admin/access"
 
-    def test_access_page_loads_the_drawer(self, seeded_app):
-        c = seeded_app["client"]
-        body = with_module(c.get("/_legacy/admin/access", headers=_auth(seeded_app["admin_token"])).text)
-        assert "css/drawer.css" in body
-        assert "css/group_drawer.css" in body
-        assert "js/components/group_drawer.js" in body
-
-
-class TestAccessCanCreateInPlace:
-    """The audience that does not exist yet is the reason someone lands on
-    Access and leaves. The control has to be in the group list itself."""
-
-    def test_group_list_carries_a_create_control(self, seeded_app):
-        c = seeded_app["client"]
-        body = with_module(c.get("/_legacy/admin/access", headers=_auth(seeded_app["admin_token"])).text)
-        # The control is the list's own first row now, not a toolbar button
-        # with an id: `#ax-groups` is rewritten on every repaint, so it is
-        # addressed by attribute and bound by delegation.
-        assert "data-new-group" in body
-        assert "New group" in body
-
 
 class TestOverviewCarriesTheTier:
     def test_grants_report_their_requirement(self, seeded_app):
@@ -75,20 +53,23 @@ class TestOverviewCarriesTheTier:
         token = seeded_app["admin_token"]
         groups = c.get("/api/admin/groups", headers=_auth(token)).json()
         gid = groups[0]["id"]
+        pkg = c.post(
+            "/api/admin/data-packages", headers=_auth(token), json={"name": "Tier probe", "slug": "tier-probe"}
+        ).json()["id"]
         made = c.post(
             "/api/admin/grants",
             headers=_auth(token),
             json={
                 "group_id": gid,
                 "resource_type": "data_package",
-                "resource_id": "tier-probe",
+                "resource_id": pkg,
                 "requirement": "required",
             },
         )
         assert made.status_code == 201, made.text
 
         overview = c.get("/api/admin/access-overview", headers=_auth(token)).json()
-        row = next(g for g in overview["grants"] if g["resource_id"] == "tier-probe")
+        row = next(g for g in overview["grants"] if g["resource_id"] == pkg)
         assert row["requirement"] == "required"
 
 
@@ -111,44 +92,6 @@ class TestPeopleSearchIsOneImplementation:
 
     TEMPLATES = Path("app/web/templates")
 
-    def test_the_shared_lookup_hits_the_admin_search_endpoint(self):
-        js = (STATIC / "js" / "people_search.js").read_text(encoding="utf-8")
-        assert "window.AgnesPeopleSearch" in js
-        assert "/api/users" in js
-        assert "?search=" in js and "encodeURIComponent" in js
-        # Never a wrapped `{ users: [...] }` assumption without a bare-array
-        # fallback — `GET /api/users` returns a bare JSON array.
-        assert "Array.isArray" in js
-
-    def test_it_is_loaded_globally_before_it_is_used(self):
-        """Both callers live on pages that include `_app_scripts.html`; the
-        helper has to be registered there, not copy-pasted into either
-        template's own `<script src>` list."""
-        app_scripts = (self.TEMPLATES / "_app_scripts.html").read_text(encoding="utf-8")
-        assert "js/people_search.js" in app_scripts
-
-    def test_group_drawer_calls_the_shared_lookup_not_its_own_fetch(self):
-        js = (STATIC / "js" / "components" / "group_drawer.js").read_text(encoding="utf-8")
-        assert "window.AgnesPeopleSearch.search(" in js
-        # No second, hand-rolled build of the same URL — the exact
-        # divergence that let this field go stale while the detail pane's
-        # search kept working.
-        assert "'/api/users'" not in js
-        assert "?search=" not in js
-
-    def test_group_detail_search_calls_the_shared_lookup_not_its_own_fetch(self):
-        # The page, not the template: /admin/access's script is a static
-        # asset (`js/admin_access.js`), so a scan of the rendered template
-        # finds only the `<script src>` tag. `access_page_source()`
-        # concatenates both halves for exactly this reason — a string that
-        # moves between markup and script does not stop being checked.
-        src = access_page_source()
-        assert "window.AgnesPeopleSearch.search(" in src
-        # The ax-find "add someone" box's OWN runFind must not still build
-        # its own `/api/users?search=` URL — the shared helper is the only
-        # thing allowed to.
-        assert "USERS_LIST_API}?search=" not in src
-
 
 class TestPeopleSearchDistinguishesErrorFromEmpty:
     """A non-ok response from `GET /api/users` (403/500/501, a network
@@ -168,30 +111,3 @@ class TestPeopleSearchDistinguishesErrorFromEmpty:
     """
 
     TEMPLATES = Path("app/web/templates")
-
-    def test_the_shared_lookup_reports_error_on_non_ok(self):
-        js = (STATIC / "js" / "people_search.js").read_text(encoding="utf-8")
-        # Success resolves error: null; a non-ok response and a network
-        # failure both set a human-readable error string instead of
-        # silently returning the same empty array as a real zero-match.
-        assert "error: null" in js
-        assert "error:" in js and "r.status" in js
-        assert "network error" in js
-
-    def test_group_drawer_renders_the_failure_distinctly_from_no_match(self):
-        js = (STATIC / "js" / "components" / "group_drawer.js").read_text(encoding="utf-8")
-        assert "result.error" in js
-        assert "gdw-found__error" in js
-        # The no-match copy must still exist, and only outside the error
-        # branch — an error must not fall through to "No account matches".
-        assert "No account matches that." in js
-
-    def test_group_detail_search_renders_the_failure_distinctly_from_no_match(self):
-        # Both halves of the page: the error CSS lives in the template, the
-        # branch that uses it in the extracted script.
-        src = access_page_source()
-        assert "const { people, error } = await window.AgnesPeopleSearch.search(" in src
-        assert "ax-res__msg--error" in src
-        # The no-match / invite copy must still exist, and only reached
-        # when the lookup succeeded with zero results.
-        assert "No account for" in src or "No account matches" in src

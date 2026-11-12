@@ -51,6 +51,7 @@ export interface QueryLike<T> {
   more?: IndexMore
   narrowed?: boolean
   stale?: boolean
+  refetch?: () => unknown
 }
 
 interface IndexSearchBase {
@@ -86,12 +87,15 @@ export type IndexHeader = Omit<PageHeaderProps, 'title' | 'count'> & {
   count?: ReactNode | 'auto'
 }
 
-export type PageAction = { label: string; hint?: string; group?: string; icon?: ReactNode } & (
-  | { onClick: () => void }
-  | { href: string }
-)
+export type PageAction = {
+  label: string
+  hint?: string
+  group?: string
+  icon?: ReactNode
+  tourAnchor?: string
+} & ({ onClick: () => void } | { href: string })
 
-export type PrimaryAction = PageAction | { label: string; menu: PageAction[] }
+export type PrimaryAction = PageAction | { label: string; menu: PageAction[]; tourAnchor?: string }
 
 export interface SharedToolbar {
   search?: { label: string; placeholder?: string; value: string; onChange: (v: string) => void }
@@ -232,7 +236,7 @@ function ActionButton({
 }) {
   if ('href' in action) {
     return (
-      <Button asChild variant={variant}>
+      <Button asChild variant={variant} data-tour={action.tourAnchor}>
         <a href={action.href} title={action.hint}>
           {action.label}
         </a>
@@ -240,7 +244,13 @@ function ActionButton({
     )
   }
   return (
-    <Button type="button" variant={variant} title={action.hint} onClick={action.onClick}>
+    <Button
+      type="button"
+      variant={variant}
+      title={action.hint}
+      onClick={action.onClick}
+      data-tour={action.tourAnchor}
+    >
       {action.label}
     </Button>
   )
@@ -262,7 +272,7 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
-        <Button type="button" variant="primary">
+        <Button type="button" variant="primary" data-tour={action.tourAnchor}>
           {action.label}
           <ChevronDown aria-hidden size={16} />
         </Button>
@@ -402,7 +412,9 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
   const [editor, setEditor] = useState<ViewEditor>(null)
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const width = useElementWidth(frame)
-  const docked = Boolean(aside?.open) && !host && (frame === null || width >= ASIDE_DOCK_MIN)
+  const phone = useNarrow()
+  const docked =
+    Boolean(aside?.open) && !host && !phone && (frame === null || width >= ASIDE_DOCK_MIN)
   const legacy = aside && 'docked' in aside ? aside : undefined
   const onDockedChange = legacy?.onDockedChange
   useEffect(() => {

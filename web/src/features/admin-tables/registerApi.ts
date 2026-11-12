@@ -41,6 +41,14 @@ export function parseSchemas(raw: unknown): TreeSchema[] {
   })
 }
 
+function bigqueryOnly<T extends { source?: string | null }>(body: T): T {
+  if (body.source && body.source !== 'bigquery')
+    throw new Error(
+      `Discovery browses this instance's own data source, which is ${body.source}, not BigQuery.`,
+    )
+  return body
+}
+
 export function registerApi(api: ApiClient) {
   return {
     connectedSources: async (): Promise<string[]> =>
@@ -50,13 +58,14 @@ export function registerApi(api: ApiClient) {
     connections: (source_type: string): Promise<SourceConnection[]> =>
       unwrap(api.GET('/api/admin/source-connections', { params: { query: { source_type } } })),
     bigqueryDatasets: async (): Promise<string[]> =>
-      ((await unwrap(api.GET('/api/admin/discover-tables'))).datasets ?? []).map(
+      (bigqueryOnly(await unwrap(api.GET('/api/admin/discover-tables'))).datasets ?? []).map(
         (d) => d.dataset_id,
       ),
     bigqueryTables: async (dataset: string): Promise<TreeTable[]> =>
       (
-        (await unwrap(api.GET('/api/admin/discover-tables', { params: { query: { dataset } } })))
-          .tables ?? []
+        bigqueryOnly(
+          await unwrap(api.GET('/api/admin/discover-tables', { params: { query: { dataset } } })),
+        ).tables ?? []
       ).flatMap((t) => {
         const id = str(t.table_id)
         return id ? [{ name: id, tableType: str(t.table_type) || null }] : []

@@ -77,6 +77,8 @@ A query that an artifact uses is also re-run every day as its owner and compared
 
 You only see queries whose every table you can read. List them with `agnes certified-query list` and read one with `agnes certified-query show <slug>`; agents use the `certified_queries_list` and `certified_query_get` tools. Anyone who can read the tables can create a query with `agnes certified-query create`. An admin assigns the owner (`agnes certified-query owner`), and only the owner or an admin can edit, certify (`agnes certified-query certify`), revoke or delete it.
 
+A certified query's title must contain at least one visible character. Leading and trailing whitespace is removed when you create or edit the title.
+
 Placeholders are written `$name` and are declared with a type (`string`, `int`, `float`, `bool` or `date`) and optional allowed values or a range. A placeholder can stand only for a value: in a comparison, an IN list, a BETWEEN bound or a function argument, never for a table, column or sort order. Certifying runs the query as its owner, never as the admin who certifies, so the reference result is what the owner is allowed to see. The check compares column names and order, treats NULL as equal only to NULL, compares numeric columns as exact decimals within an optional tolerance, and compares rows in order only when the query ends in an ORDER BY. A tolerance on a result of several rows therefore needs an ORDER BY. A certification vouches for the query's result on the reference run, not for the quality of the underlying data.
 
 #### In the web app
@@ -99,10 +101,14 @@ An admin works the queue under **Certification requests** in the metric catalog,
 
 Open [New semantic model](/semantic-layer/new) to build a model with the agent. Describe what the model should answer and the agent fills in a draft beside the conversation: the datasets it reads and the metrics it defines. You can edit the draft by hand at any point, and nothing is saved until you press the button in the page header.
 
+A model cannot be named `new`, because [New semantic model](/semantic-layer/new) is the page for building one; saving a model with that name is refused, so give it another name.
+
 - **Admins publish.** **Publish** makes the model live at once. Right after it is published, **Link to a Data Package** attaches the model to a package, so everyone who gets that package also gets the model's definitions.
 - **Everyone else submits for review.** **Submit for review** files the model in the review queue, and an admin publishes it. When the review queue is turned off on your instance, the page says so and you can ask an admin to author the model for you.
 
 If you leave the page with an unsaved draft, {{ brand }} asks before discarding it.
+
+Admins can also start from the [semantic coverage report](/admin/semantic-layer?tab=coverage). Its **Add a metric**, **Add glossary terms** and **Author a model** actions open the same model builder, even when Studio is turned off. The builder writes datasets and metrics, but it does not bind a metric to a registered table or add glossary terms, so a model published from it does not close a **Metrics** or **Glossary** gap in the report.
 
 ### Glossary terms
 
@@ -123,7 +129,7 @@ If a term isn't defined anywhere, the agent should tell you so or ask what you m
 
 In the web chat, an answer that contains figures shows a **Sources** row listing the tables, metrics, glossary terms, documents and corporate-memory items it relied on. Click a source to see its details. A source that nothing in the answer actually ran on is marked as unverified. If the row says **none declared**, the answer named no source for its figures.
 
-Some answers also show an **Assumptions** row with the choices made along the way, such as treating "this year" as "up to today". An assumption marked **on own judgment** is one that nothing in your question, the definitions or the data decided. Read these before sharing a number.
+Some answers also show an **Assumptions** toggle next to the sources, with the choices made along the way, such as treating "this year" as "up to today". An assumption marked **on own judgment** is one that nothing in your question, the definitions or the data decided. Read these before sharing a number.
 
 ## When an answer looks wrong
 
@@ -145,7 +151,7 @@ When an admin has turned on metric governance, what concerns a metric with an ow
 
 - **See what waits on you** in the **Waiting on you** section at the top of the metric's page in the [metric catalog](/metric-catalog), shown only to you and to admins while something waits, or with `agnes metrics waiting <metric_id>`.
 - **Decide a proposed change** by opening it from that list: you can approve it, editing the new text if needed, or reject it, the same way an admin does. You see how much evidence there is, from how many people and when, and which kinds of signal it came from, but not the conversations themselves, which belong to other people. Admins see the full evidence.
-- **Deal with a fix to make**, a source gap that names your metric: open it from that list, make the fix in the data or the document it describes, then dismiss it with a note on what you did. It never becomes corporate memory.
+- **Deal with a fix to make**, a source gap that names your metric: open it from that list (a gap that came from a memory domain you can't read stays with the admins and isn't listed), make the fix in the data or the document it describes, then dismiss it with a note on what you did. It never becomes corporate memory.
 - **Resolve a report** once you have dealt with it: choose **Resolve** beside it and say what you did, or run `agnes metrics reports resolve <id> --note "<what you did>"`. Your note is kept on the report.
 
 A proposed change that applies only to one agent or group stays with the admins, and so does anything about a metric without an owner. Every decision is yours to make; nothing is approved automatically on your behalf.

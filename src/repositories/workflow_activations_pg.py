@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 import sqlalchemy as sa
@@ -15,6 +16,7 @@ from src.workflows.errors import (
     WorkflowPaused,
     new_id,
 )
+from src.repositories.workflow_authority_pg import confirm_instance_admin_in
 from src.workflows.locks import lock_workflow
 
 
@@ -42,6 +44,9 @@ class WorkflowActivationsPgRepository:
         pins: dict[str, Any],
         execution_snapshot: dict[str, Any],
         acknowledgements: list[Any],
+        note: str | None = None,
+        before_insert: Callable[[Any], None] | None = None,
+        instance_admin: bool = False,
     ) -> dict[str, Any]:
         activation_id = new_id("wfa")
         with self._engine.begin() as conn:
@@ -61,7 +66,9 @@ class WorkflowActivationsPgRepository:
                 raise ActivationConflict("no such workflow")
             if workflow["paused_at"] is not None:
                 raise WorkflowPaused("the workflow is paused")
-            if activated_by != workflow["owner_user_id"]:
+            if instance_admin:
+                confirm_instance_admin_in(conn, workflow["owner_user_id"], activated_by)
+            elif activated_by != workflow["owner_user_id"]:
                 raise NotEligible("only the workflow's owner activates it")
             if int(workflow["authority_epoch"]) != expected_epoch:
                 raise EpochMismatch("the authority epoch moved since the readiness check")
@@ -75,6 +82,7 @@ class WorkflowActivationsPgRepository:
                 ).first()
                 if still is None:
                     raise ActivationConflict("a consent this activation depends on has ended")
+            self._borrowed_consents_live(conn, pins)
             version = (
                 conn.execute(
                     sa.text("SELECT digest FROM workflow_versions WHERE artifact_id = :id AND version_number = :n"),
@@ -93,6 +101,9 @@ class WorkflowActivationsPgRepository:
             ).scalar()
             if expect_current != current:
                 raise ActivationConflict("the active activation changed since it was read")
+            if before_insert is not None:
+                before_insert(conn)
+                self._borrowed_consents_live(conn, pins)
             conn.execute(
                 sa.text(
                     "UPDATE workflow_activations SET state = 'superseded', retired_at = CURRENT_TIMESTAMP "
@@ -104,9 +115,9 @@ class WorkflowActivationsPgRepository:
                 conn.execute(
                     sa.text(
                         "INSERT INTO workflow_activations (id, artifact_id, version_number, definition_digest, "
-                        "owner_user_id, activated_by, authority_epoch, pins, execution_snapshot, acknowledgements) "
+                        "owner_user_id, activated_by, authority_epoch, pins, execution_snapshot, acknowledgements, note) "
                         "VALUES (:id, :artifact_id, :n, :digest, :owner, :by, :epoch, CAST(:pins AS jsonb), "
-                        "CAST(:snapshot AS jsonb), CAST(:acks AS jsonb))"
+                        "CAST(:snapshot AS jsonb), CAST(:acks AS jsonb), :note)"
                     ),
                     {
                         "id": activation_id,
@@ -119,6 +130,7 @@ class WorkflowActivationsPgRepository:
                         "pins": json.dumps(pins),
                         "snapshot": json.dumps(execution_snapshot),
                         "acks": json.dumps(acknowledgements),
+                        "note": note,
                     },
                 )
             except IntegrityError as exc:
@@ -126,6 +138,19 @@ class WorkflowActivationsPgRepository:
         created = self.get(activation_id)
         assert created is not None
         return created
+
+    @staticmethod
+    def _borrowed_consents_live(conn: Any, pins: dict[str, Any]) -> None:
+        for pinned in ((pins or {}).get("borrowed_agents") or {}).values():
+            still = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
+                    "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+                ),
+                {"id": pinned["consent_id"]},
+            ).first()
+            if still is None:
+                raise ActivationConflict("the person who lent an agent withdrew the consent or it expired")
 
     def get(self, activation_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -146,6 +171,20 @@ class WorkflowActivationsPgRepository:
                 .first()
             )
 
+    def latest_for_versions(self, artifact_id: str, version_numbers: list[int]) -> dict[int, dict[str, Any]]:
+        if not version_numbers:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT ON (version_number) id, version_number, activated_at, activated_by, note, state "
+                    "FROM workflow_activations WHERE artifact_id = :id AND version_number = ANY(:numbers) "
+                    "ORDER BY version_number, activated_at DESC, id DESC"
+                ),
+                {"id": artifact_id, "numbers": list(version_numbers)},
+            ).mappings()
+            return {int(r["version_number"]): dict(r) for r in rows}
+
     def list_for_artifact(self, artifact_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -154,7 +193,7 @@ class WorkflowActivationsPgRepository:
             ).mappings()
             return [dict(r) for r in rows]
 
-    def retire(self, activation_id: str, by_owner: str | None = None) -> bool:
+    def retire(self, activation_id: str, by_owner: str | None = None, *, instance_admin: bool = False) -> bool:
         with self._engine.begin() as conn:
             artifact_id = conn.execute(
                 sa.text("SELECT artifact_id FROM workflow_activations WHERE id = :id"), {"id": activation_id}
@@ -169,7 +208,9 @@ class WorkflowActivationsPgRepository:
                 owner = conn.execute(
                     sa.text("SELECT owner_user_id FROM workflows WHERE artifact_id = :id"), {"id": artifact_id}
                 ).scalar()
-                if owner != by_owner:
+                if instance_admin:
+                    confirm_instance_admin_in(conn, owner, by_owner)
+                elif owner != by_owner:
                     raise NotEligible("only the workflow's owner can do this")
             result = conn.execute(
                 sa.text(

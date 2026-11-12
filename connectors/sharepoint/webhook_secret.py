@@ -21,6 +21,10 @@ def vault_name(connection_id: str) -> str:
     return f"sharepoint/{connection_id}/webhook_secret"
 
 
+def deleted_marker_name(connection_id: str) -> str:
+    return f"sharepoint/{connection_id}/webhook_secret_deleted"
+
+
 def _vault_value(connection_id: str) -> str | None:
     try:
         value = system_secrets_repo().get(vault_name(connection_id))
@@ -48,13 +52,21 @@ def _clear_legacy(connection_id: str) -> None:
     source_connections_repo().config_patch(connection_id, {_LEGACY_CONFIG_KEY: None})
 
 
+def webhook_secret_deleted(connection_id: str) -> bool:
+    if webhook_secret(connection_id):
+        return False
+    return system_secrets_repo().get(deleted_marker_name(connection_id)) is not None
+
+
 def set_webhook_secret(connection_id: str, value: str) -> None:
     system_secrets_repo().upsert(vault_name(connection_id), value)
+    system_secrets_repo().delete(deleted_marker_name(connection_id))
     _clear_legacy(connection_id)
 
 
 def delete_webhook_secret(connection_id: str) -> None:
     system_secrets_repo().delete(vault_name(connection_id))
+    system_secrets_repo().upsert(deleted_marker_name(connection_id), "1")
     _clear_legacy(connection_id)
 
 

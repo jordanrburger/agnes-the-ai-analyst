@@ -1,0 +1,4 @@
+{
+  "file": "tests/db_pg/test_agent_job_protocol_pg.py",
+  "exception": "non_obvious_logic"
+}

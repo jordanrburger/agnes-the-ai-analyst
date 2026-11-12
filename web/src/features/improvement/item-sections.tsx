@@ -26,8 +26,22 @@ import { StatementBody } from './StatementBody'
 import { CONFLICTS_PATH, ITEMS_PATH, proposalPath } from './paths'
 import type { Domain, ItemDetail, Revision, Usage, UsageResponse } from './types'
 
+function failingNote(item: ItemDetail) {
+  if (!item.failing_proposal_id || item.status !== 'active') return null
+  return (
+    <Note
+      tone="warn"
+      heading="Its check stopped passing"
+      actions={[{ label: 'Open the proposal', href: proposalPath(item.failing_proposal_id) }]}
+    >
+      A proposal in Review asks someone to revise or retire this item. Agents still receive it as it
+      is.
+    </Note>
+  )
+}
+
 export function itemNotes(item: ItemDetail) {
-  if (!item.disputed || item.status !== 'active') return null
+  if (!item.disputed || item.status !== 'active') return failingNote(item)
   const conflict = disputingProposal(item.open_proposals)
   return (
     <Note

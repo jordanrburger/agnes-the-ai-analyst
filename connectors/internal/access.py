@@ -25,16 +25,25 @@ SQL-injection considerations:
 from __future__ import annotations
 
 import logging
+import math
 import re
+import sys
+import threading
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+import duckdb
+
 from src.duckdb_sql_lexer import duckdb_lex
+from src.issue_participants import participants_on
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, restricted_page_sql
+from src.observability.llm_error_reason import REASONS as LLM_ERROR_REASONS
+from src.query_deadline import arm_query_deadline, interrupted_reason, query_cancelled
+from src.request_memo import without_request_memo
 from src.result_rows import cursor_rows
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
-from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID as SESSION_ANALYSIS_REPORTER_ID
 from src.sql_ident import quote_ident
 from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
@@ -85,13 +94,22 @@ class InternalTable:
     # disambiguating, not decorative.
     column_descriptions: dict[str, str] = field(default_factory=dict)
     owner_only_rows: str | None = None
+    conversation_rows: str | None = None
+    conversation_readable: str | None = None
     transcript_derived_rows: str | None = None
     private_rows: str | None = None
     transcript_derived_columns: tuple[str, ...] = ()
     columns: tuple[str, ...] = ()
+    participant_rows: str | None = None
 
 
 _RESTRICTED_ISSUE_PAGES = restricted_page_sql((TRANSCRIPT_RIGHT, AUDIT_RIGHT))
+_PARTICIPANT = "<participant>"
+_PARTICIPANT_ISSUES = (
+    "(SELECT p.issue_id FROM issue_participants p JOIN issue_reports r ON r.id = p.issue_id "
+    f"WHERE p.user_id = '{_PARTICIPANT}' AND r.source_surface <> '{SESSION_ANALYSIS_SURFACE}' "
+    f"AND NOT COALESCE({restricted_page_sql((TRANSCRIPT_RIGHT, AUDIT_RIGHT), 'r.page_url')}, FALSE))"
+)
 
 
 def _personal_purpose_rows() -> str:
@@ -99,6 +117,20 @@ def _personal_purpose_rows() -> str:
 
     listed = ", ".join("'" + purpose.replace("'", "''") + "'" for purpose in sorted(PERSONAL_PURPOSES))
     return f"CAST(purpose AS VARCHAR) IN ({listed})"
+
+
+def _owner_only_purpose_rows() -> str:
+    from src.observability.llm_context import OWNER_ONLY_PURPOSES
+
+    listed = ", ".join("'" + purpose.replace("'", "''") + "'" for purpose in sorted(OWNER_ONLY_PURPOSES))
+    return f"CAST(purpose AS VARCHAR) IN ({listed})"
+
+
+def _owner_only_audit_rows() -> str:
+    from src.audit_events import OWNER_ONLY_ACTIONS
+
+    listed = ", ".join("'" + action.replace("'", "''") + "'" for action in sorted(OWNER_ONLY_ACTIONS))
+    return f"CAST(action AS VARCHAR) IN ({listed})"
 
 
 def _ops_table(name: str, display_name: str, summary: str, columns: dict[str, str]) -> InternalTable:
@@ -276,8 +308,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "instance — API calls, queries, syncs, admin operations. You see "
             "your own rows; everyone's rows need the audit log access right on "
             "a full-surface credential (an admin holds it unless the instance "
-            "reserves it to named people). Server-side only; query with `agnes query`."
+            "reserves it to named people), except the rows recording what went into "
+            "another person's own memory, which only that person sees. "
+            "Server-side only; query with `agnes query`."
         ),
+        owner_only_rows=_owner_only_audit_rows(),
         column_descriptions={
             "timestamp": "When the action happened.",
             "user_id": "Who performed it (users.id); the row-level filter keys on this.",
@@ -470,13 +505,16 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         filter_column="created_by",
         filter_kind="user_id",
         transcript_derived_rows=f"source_surface = '{SESSION_ANALYSIS_SURFACE}' OR {_RESTRICTED_ISSUE_PAGES}",
+        participant_rows=f"id IN {_PARTICIPANT_ISSUES}",
         display_name="My issue reports",
         description=(
             "Problems, wrong answers, missing things and questions reported through "
             "'Report a problem', `agnes issue report` or the report_issue tool. "
-            "Own rows only — a reporter sees the issues they filed; an admin sees all from the browser or `agnes init --as-admin`, "
-            "except the issues session analysis files automatically and reports filed from a transcript or "
-            "audit log page, which need the transcript access right. "
+            "Own rows only — a reporter sees the issues they filed, and, with participants on, the issues they take part "
+            "in as a participant (except the restricted ones below); an admin sees all from the browser or "
+            "`agnes init --as-admin`, "
+            "except the issues session analysis filed with conversation links (source_surface session_analysis) and "
+            "reports filed from a transcript or audit log page, which need the transcript access right. "
             "Inside a chat sandbox this table is empty by design — an agent's "
             "restricted identity matches no reporter; use the report_issue / "
             "list_my_issues tools there instead. "
@@ -519,8 +557,15 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "created_at": "When it was filed.",
             "updated_at": "Last change of any field.",
             "last_activity_at": "Last comment or status change — the column to sort by for 'what is new'.",
-            "resolved_at": "When an admin resolved it.",
-            "resolved_by": "Admin who resolved it.",
+            "resolved_at": "When it was resolved, on this instance or on the support tracker.",
+            "resolved_by": (
+                "Who resolved it on this instance. NULL when the support tracker resolved it: see external_resolved_by."
+            ),
+            "external_resolved_by": (
+                "Who resolved it on the support tracker, as the tracker names them: a person's name, "
+                "or 'Automation' for a tracker automation. NULL when the report is not resolved there "
+                "or the tracker did not say."
+            ),
             "resolution_note": "What the admin wrote when resolving.",
             "webhook_delivered_at": "When the operator webhook accepted the summary; NULL means not configured or delivery failed.",
         },
@@ -530,16 +575,20 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         source_table="issue_comments",
         filter_column="issue_owner_id",
         filter_kind="user_id",
+        participant_rows=f"issue_id IN {_PARTICIPANT_ISSUES}",
         transcript_derived_rows=(
-            f"issue_owner_id = '{SESSION_ANALYSIS_REPORTER_ID}' "
-            f"OR issue_id IN (SELECT id FROM issue_reports WHERE {_RESTRICTED_ISSUE_PAGES})"
+            f"issue_id IN (SELECT id FROM issue_reports WHERE source_surface = '{SESSION_ANALYSIS_SURFACE}' "
+            f"OR {_RESTRICTED_ISSUE_PAGES})"
         ),
         display_name="Comments on my issue reports",
         description=(
-            "Public replies on issue reports — by the reporter or an admin. Own rows only: "
+            "Public replies on issue reports — by the reporter, a participant, a responder or an admin. Own rows only: "
+            "a reporter sees every comment on the issues they filed, and a participant every comment on the issues they "
+            "take part in; an admin sees all from the browser or `agnes init --as-admin`, "
+            "except the comments on issues session analysis filed with conversation links (source_surface "
+            "session_analysis) and on issues filed from a transcript or audit log page, which need the transcript access "
+            "right. "
             "Empty inside a chat sandbox for the same reason as `agnes_issues`. "
-            "a reporter sees every comment on the issues they filed; an admin sees all from the browser or `agnes init --as-admin`, "
-            "except the comments on issues session analysis files automatically, which need the transcript access right. "
             "Server-side only (Postgres backend); not synced by agnes pull."
         ),
         column_descriptions={
@@ -549,9 +598,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "author_id": "Who wrote it (user id).",
             "author_email": "Who wrote it (email).",
             "author_kind": (
-                "reporter | admin | support. reporter filed the issue; admin is another user "
-                "of this instance; support wrote it on the external support tracker and it "
-                "was synced in (those rows have no author_id or author_email)."
+                "reporter | admin | participant | support. reporter filed the issue; admin is an "
+                "admin of this instance or a member of the group that responds to the issue; "
+                "participant is another person who takes part in the issue (a user of this instance, "
+                "or someone on the support tracker's ticket, whose rows have no author_id); support "
+                "wrote it on the external support tracker and it was synced in (those rows have no "
+                "author_id or author_email)."
             ),
             "body": "The comment text.",
             "created_at": "When it was written.",
@@ -573,10 +625,16 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "four token kinds, the USD cost as priced at write time and the "
             "ids that join it to a chat turn, a worker job or an exported "
             "trace. Your own rows only (an admin sees all from the browser or `agnes init --as-admin`, except the calls made "
-            "for another person's own memory, which only that person sees). "
+            "for another person's own memory, which only that person sees, and the call that captures a person's standing "
+            "instruction, which only that person and whoever may read that conversation see). "
             "Postgres-backed instances only. Server-side only; query with `agnes query`."
         ),
         owner_only_rows=_personal_purpose_rows(),
+        conversation_rows=_owner_only_purpose_rows(),
+        conversation_readable=(
+            "EXISTS (SELECT 1 FROM chat_sessions WHERE chat_sessions.id = llm_calls.session_id "
+            "AND chat_sessions.knowledge_repository_touched_at IS NULL)"
+        ),
         column_descriptions={
             "id": "Call id (uuid).",
             "created_at": "When the call ended (when the row was written).",
@@ -604,12 +662,14 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "latency_ms": "Call duration in milliseconds, when measured.",
             "status": "ok or error.",
             "error_type": "Error classification, when status=error.",
-            "http_status": "Upstream HTTP status code, when the call went through the broker.",
+            "error_reason": f"Why the call failed, from a closed list ({', '.join(LLM_ERROR_REASONS)}); never the provider's message. A failure with no message to read (a stream that broke after it started) is `other` unless the status says more. NULL when status is ok and on calls recorded before this column existed.",
+            "http_status": "Upstream HTTP status code, when the call went through the broker or the SDK exposed one.",
             "prompt_chars": "Character length of the prompt content, when captured.",
             "completion_chars": "Character length of the completion content, when captured.",
             "stop_reason": "Model's own stop/finish reason, when reported.",
             "stream_complete": "Whether a streamed completion reached its terminal event, when known.",
             "response_truncated": "True when this row's usage was recovered from bounded head/tail buffers after an oversized stream overflowed the full-body mirror — tokens and cost are still real, only the content summary was cut short.",
+            "route_hop": "How a model route reached this call: cascade (a malformed answer rerun on the route's stronger model) or fallback (the call moved to a fallback model after the route's model failed). NULL for a call on the route's own model, an unrouted call, and calls recorded before this column existed.",
         },
     ),
     InternalTable(
@@ -638,6 +698,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "cost_usd": "Summed USD cost as priced at write time.",
             "p50_ms": "Median call latency in milliseconds; NULL when no call in the bucket measured it.",
             "p95_ms": "95th percentile call latency in milliseconds; NULL when no call in the bucket measured it.",
+            "cache_read_tokens": "Summed prompt-cache READ tokens (input served from cache, billed far below input_tokens).",
+            "cache_creation_tokens": "Summed prompt-cache WRITE tokens (input written into the cache, billed above input_tokens).",
+            "provider": "Provider the bucket's calls went through; `mixed` when the bucket spans more than one.",
+            "batch_calls": "Calls in the bucket priced at a batch discount.",
+            "cache_cost_usd": "Estimated USD share of cost_usd that came from cache reads and writes, derived from each call's recorded rates.",
         },
     ),
     InternalTable(
@@ -811,11 +876,68 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "purpose": "Fine-grained call-site label.",
             "model": "Model the caller asked for.",
             "error_type": "Error classification; `other` replaces any value that is not a short label.",
-            "http_status": "Upstream HTTP status code, when the call went through the broker.",
+            "http_status": "Upstream HTTP status code, when the call went through the broker or the SDK exposed one.",
             "latency_ms": "Call duration in milliseconds, when measured.",
             "trace_id": "Exported span's trace id (hex), when OTLP export is on.",
             "span_id": "Exported span's own id (hex), when OTLP export is on.",
             "job_id": "Worker job id, when the call ran inside a background job.",
+            "error_reason": f"Why the call failed, from a closed list: {', '.join(LLM_ERROR_REASONS)}. Never the provider's message.",
+        },
+    ),
+    _ops_table(
+        "llm_error_links_recent",
+        "Ops: how each recent failed LLM call relates to its chat turn",
+        "One row per failed call of `llm_errors_recent` (the same 200 calls, same `id`): the chat turn and session "
+        "it ran in and how many calls of the same purpose that turn made, so a failure that a later call recovered "
+        "can be told from one that ended the turn. No account, prompt or response; calls made for a person's own "
+        "memory are left out.",
+        {
+            "id": "Call id (uuid); joins `llm_errors_recent.id`.",
+            "created_at": "When the call ended.",
+            "turn_id": "Chat turn the call ran in; empty for background work and for a call in a conversation marked private. Joins `turn_outcomes_recent.turn_id`.",
+            "session_id": "Chat session the call ran in; empty when there is none or the conversation is marked private.",
+            "calls_same_purpose_in_turn": "Calls of the same purpose the turn made, failures included; empty without a turn.",
+            "ok_after": "Of those, calls that succeeded after this failure; empty without a turn.",
+        },
+    ),
+    _ops_table(
+        "turn_outcomes_recent",
+        "Ops: recent chat turns with their outcome and cost",
+        "The 2000 most recent chat turns of the last 90 days, one row per turn, with how it ended and what its LLM "
+        "calls cost in total, retries included. Turns of a conversation marked private are left out, as are calls "
+        "made for a person's own memory. No account, prompt or answer.",
+        {
+            "turn_id": "Chat turn id; joins `llm_calls_recent.turn_id` and `llm_error_links_recent.turn_id`.",
+            "session_id": "Chat session the turn belongs to; joins `llm_calls_recent.session_id`.",
+            "started_at": "When the turn was reserved.",
+            "ended_at": "When the outcome was recorded; empty while the turn is open.",
+            "exec_state": "reserved, delivered, ambiguous, ended or quiesced.",
+            "outcome": "How the turn ended, as recorded; empty while it is open.",
+            "outcome_reason": "Why, from the recorded reason; `other` replaces any value that is not a short label.",
+            "duration_ms": "Milliseconds from reservation to the recorded outcome.",
+            "calls": "LLM calls attributed to the turn, failures included.",
+            "failed_calls": "Of those, calls that did not succeed.",
+            "unpriced_calls": "Of those, calls the ledger could not price, so `cost_usd` is a lower bound when above 0.",
+            "cost_usd": "Summed USD cost of the turn's calls.",
+        },
+    ),
+    _ops_table(
+        "turn_outcomes_daily",
+        "Ops: chat turns per day by how they ended",
+        "One row per UTC day of the last 90 days and outcome of a chat turn, with the turns, how many of them "
+        "had a failed LLM call, and what their calls cost in total, retries included. Totals do not depend on the "
+        "window of `turn_outcomes_recent`. Turns of a conversation marked private are left out, as are calls made "
+        "for a person's own memory. No account, prompt or answer.",
+        {
+            "day": "UTC day the turn was reserved.",
+            "outcome": "How the turn ended, as recorded: completed, failed, interrupted or not_answered; `n/a` while it is open.",
+            "outcome_reason": "Why, from the recorded reason; `other` replaces any value that is not a short label.",
+            "turns": "Turns with this day and outcome.",
+            "turns_with_failed_calls": "Of those, turns in which at least one LLM call did not succeed. A completed turn here recovered.",
+            "calls": "LLM calls attributed to those turns, failures included.",
+            "failed_calls": "Of those, calls that did not succeed.",
+            "unpriced_calls": "Of those, calls the ledger could not price, so `cost_usd` is a lower bound when above 0.",
+            "cost_usd": "Summed USD cost of those turns' calls.",
         },
     ),
     _ops_table(
@@ -841,6 +963,10 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "turn_id": "Chat turn id, when known.",
             "session_id": "Chat session id, when the call happened inside one.",
             "job_id": "Worker job id, when the call ran inside a background job.",
+            "cache_read_tokens": "Prompt-cache READ tokens (input served from cache, billed far below input_tokens).",
+            "cache_creation_tokens": "Prompt-cache WRITE tokens (input written into the cache, billed above input_tokens).",
+            "provider": "Provider the call went through.",
+            "batch": "Whether the call was priced at a batch discount.",
         },
     ),
     _ops_table(
@@ -979,6 +1105,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "check_status": "Latest memory-check result: verified or unverified; NULL when none.",
             "baseline_rate": "Share of check runs that passed without the proposal.",
             "candidate_rate": "Share of check runs that passed with the proposal.",
+            "check_evaluations": "How many memory-check evaluations have run for the proposal.",
+            "check_runs_per_arm": "Runs per arm of the latest evaluation; the sample size behind both rates.",
+            "check_attempts": "Check attempts the latest evaluation's runs made, both arms together.",
+            "check_cost_usd": "USD cost of the latest evaluation, drafting included, recorded when it finishes; NULL while it runs.",
+            "check_samples_baseline": "Check attempts behind baseline_rate: the sample size of the arm without the proposal.",
+            "check_samples_candidate": "Check attempts behind candidate_rate: the sample size of the arm with the proposal.",
         },
     ),
     _ops_table(
@@ -1024,6 +1156,22 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "kind": "Pipeline stage: session-facets, corporate-memory-improve, corporate-memory-check, corporate-memory-recheck.",
             "status": "queued, running, succeeded, failed, …",
             "runs": "Runs in the bucket.",
+        },
+    ),
+    _ops_table(
+        "memory_checks_daily",
+        "Ops: memory check evaluations per day",
+        "Memory-check evaluations of organisation-wide proposals and items per UTC day, trigger and status over the "
+        "last 90 days, with how many ended with both arms at 0 %, the attempts they made and what those cost. "
+        "Counts and cost only.",
+        {
+            "day": "UTC day the evaluation started.",
+            "trigger_kind": "What started it: proposal, manual or recheck.",
+            "status": "running, verified, unverified or abandoned.",
+            "evaluations": "Evaluations in the bucket.",
+            "no_signal": "Of those, evaluations whose baseline and candidate rate were both 0.",
+            "attempts": "Summed check attempts the evaluations' runs made.",
+            "cost_usd": "Summed USD cost of the finished evaluations, drafting included.",
         },
     ),
     _ops_table(
@@ -1192,6 +1340,7 @@ def build_filter_clause(
     *,
     withhold_transcript_derived: bool = False,
     shared: bool = False,
+    reads_transcripts: bool = False,
 ) -> str:
     """Return the WHERE clause for one internal table.
 
@@ -1218,11 +1367,27 @@ def build_filter_clause(
     """
     if table.filter_kind == "aggregate":
         return ""
+    from src.source_access.principal import is_view_as
+
+    hidden = [rows for rows in (table.owner_only_rows, table.conversation_rows) if rows is not None]
+    viewing_as = bool(hidden) and is_view_as(user)
     if is_admin:
         conditions = []
-        if table.owner_only_rows is not None:
-            own = _filter_value(user, table.filter_kind).replace("'", "''")
-            conditions.append(f"(NOT COALESCE({table.owner_only_rows}, FALSE) OR {table.filter_column} = '{own}')")
+        if viewing_as:
+            conditions.extend(f"NOT COALESCE({rows}, FALSE)" for rows in hidden)
+        else:
+            own = _filter_value(user, table.filter_kind).replace("'", "''") if hidden else ""
+            if table.owner_only_rows is not None:
+                conditions.append(f"(NOT COALESCE({table.owner_only_rows}, FALSE) OR {table.filter_column} = '{own}')")
+            if table.conversation_rows is not None:
+                readable = (
+                    f" OR COALESCE({table.conversation_readable}, FALSE)"
+                    if reads_transcripts and table.conversation_readable
+                    else ""
+                )
+                conditions.append(
+                    f"(NOT COALESCE({table.conversation_rows}, FALSE) OR {table.filter_column} = '{own}'{readable})"
+                )
         if withhold_transcript_derived and table.transcript_derived_rows is not None:
             conditions.append(f"NOT COALESCE({table.transcript_derived_rows}, FALSE)")
         return f"WHERE {' AND '.join(conditions)}" if conditions else ""
@@ -1236,8 +1401,12 @@ def build_filter_clause(
         own = f"({table.filter_column} = '{safe}' OR {table.legacy_username_column} = '{legacy}')"
     else:
         own = f"{table.filter_column} = '{safe}'"
+    if table.participant_rows is not None and participants_on():
+        own = f"({own} OR {table.participant_rows.replace(_PARTICIPANT, safe)})"
     if shared:
         return _shared_filter_clause(table, own)
+    if viewing_as:
+        return f"WHERE {own} AND " + " AND ".join(f"NOT COALESCE({rows}, FALSE)" for rows in hidden)
     return f"WHERE {own}"
 
 
@@ -1411,6 +1580,94 @@ def find_internal_refs(sql: str) -> list[str]:
 # raises rather than risking an OOM — the one accepted behavioural divergence
 # from DuckDB, and only at extreme scale.
 _PG_MATERIALIZE_ROW_CAP = 1_000_000
+_PG_QUERY_CANCELED_SQLSTATE = "57014"
+_PG_COPY_FETCH_ROWS = 200
+_PG_COPY_BATCH_ROWS = 20_000
+_PG_COPY_BATCH_BYTES = 64 * 1024 * 1024
+_INTERNAL_COPY_MEMORY_MB_DEFAULT = 768
+_INTERNAL_COPY_MAX_CONCURRENT_DEFAULT = 2
+_INTERNAL_COPY_MAX_QUEUED_DEFAULT = 8
+_INTERNAL_COPY_QUEUE_TIMEOUT_S_DEFAULT = 60.0
+_INTERNAL_COPY_WAIT_POLL_S = 1.0
+
+
+class InternalQueryBusy(Exception):
+    def __init__(self, retry_after_s: int) -> None:
+        super().__init__("too many queries over built-in tables are running; retry shortly")
+        self.retry_after_s = retry_after_s
+
+
+def _positive_query_setting(key: str, default, kind):
+    from app.instance_config import get_value
+
+    try:
+        raw = get_value("query", key, default=default)
+        if isinstance(raw, bool | bytes):
+            return default
+        value = kind(raw)
+        return value if math.isfinite(value) and value > 0 else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _raise_if_query_cancelled() -> None:
+    if query_cancelled():
+        raise duckdb.InterruptException(interrupted_reason())
+
+
+class _InternalCopySlots:
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._active = 0
+        self._waiting = 0
+
+    def acquire(self, query_timeout_s: float | None = None) -> None:
+        def limit() -> int:
+            with without_request_memo():
+                return _positive_query_setting("internal_max_concurrent", _INTERNAL_COPY_MAX_CONCURRENT_DEFAULT, int)
+
+        timeout_s = _positive_query_setting("internal_queue_timeout_s", _INTERNAL_COPY_QUEUE_TIMEOUT_S_DEFAULT, float)
+        retry_after_s = math.ceil(timeout_s)
+        if query_timeout_s and query_timeout_s > 0:
+            timeout_s = min(timeout_s, query_timeout_s)
+        with self._changed:
+            if self._active < limit():
+                self._active += 1
+                return
+            if self._waiting >= _positive_query_setting("internal_max_queued", _INTERNAL_COPY_MAX_QUEUED_DEFAULT, int):
+                raise InternalQueryBusy(retry_after_s)
+            self._waiting += 1
+            give_up_at = time.monotonic() + timeout_s
+            try:
+                while True:
+                    _raise_if_query_cancelled()
+                    remaining = give_up_at - time.monotonic()
+                    if remaining <= 0:
+                        raise InternalQueryBusy(retry_after_s)
+                    if self._active < limit():
+                        self._active += 1
+                        return
+                    self._changed.wait(min(remaining, _INTERNAL_COPY_WAIT_POLL_S))
+            finally:
+                self._waiting -= 1
+
+    def release(self) -> None:
+        with self._changed:
+            self._active -= 1
+            self._changed.notify()
+
+
+_internal_copy_slots = _InternalCopySlots()
+
+
+def _open_internal_copy_duckdb():
+    from src.db import _apply_memory_caps, _open_duckdb
+
+    memory_mb = _positive_query_setting("internal_memory_limit_mb", _INTERNAL_COPY_MEMORY_MB_DEFAULT, int)
+    conn = _open_duckdb(":memory:")
+    _apply_memory_caps(conn, f"{memory_mb}MB", label="internal-query")
+    conn.execute("SET preserve_insertion_order=true")
+    return conn
 
 
 def _select_list_with_json_as_text(
@@ -1476,8 +1733,196 @@ def _select_list_with_json_as_text(
     return ", ".join(parts)
 
 
+_PG_INTEGER_OIDS = frozenset({20, 21, 23})
+_DUCKDB_TYPE_BY_PG_OID = {
+    16: "BOOLEAN",
+    20: "BIGINT",
+    21: "BIGINT",
+    23: "BIGINT",
+    25: "VARCHAR",
+    700: "DOUBLE",
+    701: "DOUBLE",
+    1043: "VARCHAR",
+    1082: "DATE",
+    1114: "TIMESTAMP",
+    1184: "TIMESTAMP WITH TIME ZONE",
+}
+_DUCKDB_TYPE_OF_EMPTY_PG_COLUMN = {**_DUCKDB_TYPE_BY_PG_OID, 1009: "VARCHAR[]", 1700: "DOUBLE"}
+
+
+def _materialisation_cap_error(table: InternalTable) -> InternalAccessError:
+    return InternalAccessError(
+        f"{table.registry_id!r} holds more than {_PG_MATERIALIZE_ROW_CAP} rows readable by this caller, "
+        f"which is too many to query this way"
+    )
+
+
+def _raise_if_over_materialisation_cap(pg, table: InternalTable, where_clause: str) -> None:
+    source = f"{quote_ident(table.source_table)} {where_clause}"
+    rows = pg.exec_driver_sql(
+        f"SELECT count(*) FROM (SELECT 1 FROM {source} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}) AS capped"
+    ).scalar_one()
+    if rows > _PG_MATERIALIZE_ROW_CAP:
+        raise _materialisation_cap_error(table)
+
+
+def _internal_copy_error(exc: Exception) -> Exception:
+    if getattr(getattr(exc, "orig", None), "sqlstate", None) == _PG_QUERY_CANCELED_SQLSTATE:
+        return duckdb.InterruptException(interrupted_reason())
+    logger.warning("copy of built-in tables failed", exc_info=exc)
+    return InternalAccessError("the built-in table copy failed; retry the query")
+
+
+def _duckdb_type_of_copied_column(pg_oid: int, non_null: int, rows: int) -> str | None:
+    if not non_null:
+        return "INTEGER"
+    if pg_oid in _PG_INTEGER_OIDS and non_null < rows:
+        return "DOUBLE"
+    return _DUCKDB_TYPE_BY_PG_OID.get(pg_oid)
+
+
+def _create_empty_copy_from_pg(
+    pg, conn, table: InternalTable, columns: list[str], masks: Mapping[str, str], select_list: str, where_clause: str
+) -> bool:
+    if not columns:
+        return False
+    source = f"{quote_ident(table.source_table)} {where_clause}"
+    counts = ", ".join(
+        f"count(CASE WHEN {masks[name]} THEN {quote_ident(name)} END)"
+        if name in masks
+        else f"count({quote_ident(name)})"
+        for name in columns
+    )
+    rows, *non_null = pg.exec_driver_sql(
+        f"SELECT count(*), {counts} FROM (SELECT * FROM {source} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}) AS capped"
+    ).one()
+    if rows > _PG_MATERIALIZE_ROW_CAP:
+        raise _materialisation_cap_error(table)
+    if not rows:
+        return False
+    described = pg.exec_driver_sql(f"SELECT {select_list} FROM {source} LIMIT 0")
+    types = [
+        _duckdb_type_of_copied_column(column[1], count, rows)
+        for column, count in zip(described.cursor.description, non_null, strict=True)
+    ]
+    described.close()
+    if None in types:
+        return False
+    definitions = ", ".join(
+        f"{quote_ident(name)} {column_type}" for name, column_type in zip(columns, types, strict=True)
+    )
+    conn.execute(f"CREATE TABLE {quote_ident(_local_table(table))} ({definitions})")
+    return True
+
+
+def _held_bytes(value: Any) -> int:
+    if isinstance(value, list):
+        return sys.getsizeof(value) + sum(_held_bytes(item) for item in value)
+    return sys.getsizeof(value)
+
+
+def _copy_give_up_at(timeout_s: float | None) -> float | None:
+    return time.monotonic() + timeout_s if timeout_s and timeout_s > 0 else None
+
+
+def _raise_if_copy_stopped(give_up_at: float | None) -> None:
+    _raise_if_query_cancelled()
+    if give_up_at is not None and give_up_at <= time.monotonic():
+        raise duckdb.InterruptException(interrupted_reason())
+
+
+def _seconds_until(give_up_at: float | None) -> float | None:
+    if give_up_at is None:
+        return None
+    remaining = give_up_at - time.monotonic()
+    if remaining <= 0:
+        raise duckdb.InterruptException(interrupted_reason())
+    return remaining
+
+
+def _bound_pg_statements(pg, give_up_at: float | None) -> None:
+    remaining = _seconds_until(give_up_at)
+    if remaining is not None:
+        pg.exec_driver_sql(f"SET LOCAL statement_timeout = {max(1, int(remaining * 1000))}")
+
+
+def _execute_copy_statement(conn, statement: str, give_up_at: float | None) -> None:
+    _raise_if_query_cancelled()
+    deadline = arm_query_deadline(conn, _seconds_until(give_up_at))
+    try:
+        conn.execute(statement)
+    finally:
+        if deadline is not None:
+            deadline.cancel()
+
+
+def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: float | None = None) -> None:
+    import pandas as pd
+
+    target = quote_ident(_local_table(table))
+    batches: list[tuple[str, set[str]]] = []
+    copied = 0
+
+    def stage(rows: list) -> None:
+        frame = pd.DataFrame(rows)
+        batch = quote_ident(f"_pg_batch_{len(batches)}")
+        conn.register("_pg_src_df", frame)
+        _execute_copy_statement(conn, f"CREATE TABLE {batch} AS SELECT * FROM _pg_src_df", give_up_at)
+        conn.unregister("_pg_src_df")
+        batches.append((batch, {name for name in col_names if all(row[name] is None for row in rows)}))
+
+    with pg.exec_driver_sql(
+        query, execution_options={"stream_results": True, "max_row_buffer": _PG_COPY_FETCH_ROWS}
+    ) as result:
+        col_names = list(result.keys())
+        description = result.cursor.description
+        integer_cols = {column[0] for column in description if column[1] in _PG_INTEGER_OIDS}
+        pending: list = []
+        pending_bytes = 0
+        for row in result.mappings():
+            _raise_if_copy_stopped(give_up_at)
+            copied += 1
+            if copied > _PG_MATERIALIZE_ROW_CAP:
+                raise _materialisation_cap_error(table)
+            pending.append(row)
+            pending_bytes += sum(_held_bytes(value) for value in row.values())
+            if len(pending) >= _PG_COPY_BATCH_ROWS or pending_bytes >= _PG_COPY_BATCH_BYTES:
+                stage(pending)
+                pending = []
+                pending_bytes = 0
+        if pending:
+            stage(pending)
+    _raise_if_copy_stopped(give_up_at)
+    if not batches:
+        definitions = ", ".join(
+            f"{quote_ident(column[0])} {_DUCKDB_TYPE_OF_EMPTY_PG_COLUMN.get(column[1], 'VARCHAR')}"
+            for column in description
+        )
+        conn.execute(f"CREATE TABLE {target} ({definitions})")
+        return
+    always_null = set.intersection(*(nulls for _, nulls in batches))
+
+    def projected(name: str, nulls: set[str]) -> str:
+        if name not in nulls:
+            return quote_ident(name)
+        null_type = "DOUBLE" if name in integer_cols and name not in always_null else '"NULL"'
+        return f"CAST(NULL AS {null_type}) AS {quote_ident(name)}"
+
+    selects = [
+        f"SELECT {', '.join(projected(name, nulls) for name in col_names)} FROM {batch}" for batch, nulls in batches
+    ]
+    _execute_copy_statement(conn, f"CREATE TABLE {target} AS {' UNION ALL '.join(selects)}", give_up_at)
+    for batch, _ in batches:
+        conn.execute(f"DROP TABLE {batch}")
+
+
 def _materialized_internal_duckdb(
-    refs, where_clauses: Mapping[str, str], column_masks: Mapping[str, Mapping[str, str]] | None = None
+    refs,
+    where_clauses: Mapping[str, str],
+    column_masks: Mapping[str, Mapping[str, str]] | None = None,
+    *,
+    empty_copy: bool = False,
+    give_up_at: float | None = None,
 ):
     """Build a fresh in-memory DuckDB holding ONLY the referenced internal
     source tables, each populated with the caller's RBAC-filtered rows read
@@ -1491,60 +1936,82 @@ def _materialized_internal_duckdb(
     because the filter is applied during materialisation, a user CTE that
     shadows an ``agnes_*`` alias still reads only the caller's rows.
     """
-    import pandas as pd
+    from sqlalchemy.exc import SQLAlchemyError
 
-    from src.db import _open_duckdb
     from src.db_pg import get_engine
 
-    conn = _open_duckdb(":memory:")
+    def source_of(pg, table_id: str):
+        _bound_pg_statements(pg, give_up_at)
+        table = INTERNAL_TABLES_BY_ID[table_id]
+        phys_cols = [
+            r[0]
+            for r in pg.exec_driver_sql(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = current_schema() "
+                f"AND table_name = '{table.source_table}' "
+                "ORDER BY ordinal_position"
+            ).fetchall()
+        ]
+        masks = (column_masks or {}).get(table_id)
+        columns = _visible_columns(table, phys_cols)
+        return table, columns, masks, _select_list_with_json_as_text(table.source_table, columns, masks)
+
+    holds_slot = False
+    conn = None
+
+    def release() -> None:
+        try:
+            if conn is not None:
+                conn.close()
+        finally:
+            if holds_slot:
+                _internal_copy_slots.release()
+
     try:
         engine = get_engine()
-        with engine.connect() as pg:
-            for table_id in refs:
-                table = INTERNAL_TABLES_BY_ID[table_id]
-                where_clause = where_clauses[table_id]
-                # source_table values are trusted registry constants, never
-                # user input — safe to interpolate into the catalog lookup.
-                phys_cols = [
-                    r[0]
-                    for r in pg.exec_driver_sql(
-                        "SELECT column_name FROM information_schema.columns "
-                        "WHERE table_schema = current_schema() "
-                        f"AND table_name = '{table.source_table}' "
-                        "ORDER BY ordinal_position"
-                    ).fetchall()
-                ]
-                masks = (column_masks or {}).get(table_id)
-                select_list = _select_list_with_json_as_text(
-                    table.source_table, _visible_columns(table, phys_cols), masks
-                )
-                q = (
-                    f"SELECT {select_list} FROM {quote_ident(table.source_table)} "
-                    f"{where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}"
-                )
-                result = pg.exec_driver_sql(q)
-                col_names = list(result.keys())
-                fetched = result.mappings().all()
-                if len(fetched) > _PG_MATERIALIZE_ROW_CAP:
-                    raise InternalAccessError(
-                        f"internal query over {table.source_table!r} exceeds the "
-                        f"{_PG_MATERIALIZE_ROW_CAP}-row materialisation cap on Postgres; "
-                        f"add a more selective WHERE clause"
+        conn = _open_internal_copy_duckdb()
+        to_copy = list(refs)
+        if empty_copy:
+            with engine.connect() as pg:
+                to_copy = []
+                for table_id in refs:
+                    table, columns, masks, select_list = source_of(pg, table_id)
+                    if not _create_empty_copy_from_pg(
+                        pg, conn, table, columns, masks or {}, select_list, where_clauses[table_id]
+                    ):
+                        to_copy.append(table_id)
+        if to_copy:
+            _internal_copy_slots.acquire(_seconds_until(give_up_at))
+            holds_slot = True
+            with engine.connect() as pg:
+                if not empty_copy:
+                    for table_id in to_copy:
+                        _bound_pg_statements(pg, give_up_at)
+                        _raise_if_over_materialisation_cap(pg, INTERNAL_TABLES_BY_ID[table_id], where_clauses[table_id])
+                for table_id in to_copy:
+                    table, _, _, select_list = source_of(pg, table_id)
+                    _copy_rows_from_pg(
+                        pg,
+                        conn,
+                        table,
+                        f"SELECT {select_list} FROM {quote_ident(table.source_table)} "
+                        f"{where_clauses[table_id]} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}",
+                        give_up_at,
                     )
-                # Empty result → keep the column names so the user SQL's column
-                # references still resolve (COUNT/GROUP BY return empty).
-                src_df = pd.DataFrame(list(fetched)) if fetched else pd.DataFrame(columns=col_names)
-                conn.register("_pg_src_df", src_df)
-                conn.execute(f"CREATE TABLE {quote_ident(_local_table(table))} AS SELECT * FROM _pg_src_df")
-                conn.unregister("_pg_src_df")
-        return conn, conn.close
-    except Exception:
-        conn.close()
+    except (SQLAlchemyError, ValueError) as exc:
+        release()
+        raise _internal_copy_error(exc) from exc
+    except BaseException:
+        release()
         raise
+    return conn, release
 
 
 def _materialized_internal_duckdb_from_duckdb(
-    refs, where_clauses: Mapping[str, str], column_masks: Mapping[str, Mapping[str, str]] | None = None
+    refs,
+    where_clauses: Mapping[str, str],
+    column_masks: Mapping[str, Mapping[str, str]] | None = None,
+    give_up_at: float | None = None,
 ):
     """DuckDB-backend analog of :func:`_materialized_internal_duckdb`.
 
@@ -1567,43 +2034,65 @@ def _materialized_internal_duckdb_from_duckdb(
     ``execute_internal_query``'s docstring). Copying rows via the existing shared
     connection into an independent ``:memory:`` db sidesteps that entirely.
     """
-    from src.db import _open_duckdb, get_system_db
+    from src.db import get_system_db
 
-    src = get_system_db()
-    mem = _open_duckdb(":memory:")
+    _internal_copy_slots.acquire(_seconds_until(give_up_at))
+    mem = None
     try:
-        for table_id in refs:
-            table = INTERNAL_TABLES_BY_ID[table_id]
-            where_clause = where_clauses[table_id]
-            phys_cols = [
-                r[0]
-                for r in src.execute(
-                    "SELECT column_name FROM information_schema.columns WHERE table_name = ? ORDER BY ordinal_position",
-                    [table.source_table],
-                ).fetchall()
-            ]
-            masks = (column_masks or {}).get(table_id)
-            select_list = _select_list_with_json_as_text(table.source_table, _visible_columns(table, phys_cols), masks)
-            q = f"SELECT {select_list} FROM {table.source_table} {where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}"
-            src_df = src.execute(q).fetch_df()
-            if len(src_df) > _PG_MATERIALIZE_ROW_CAP:
-                raise InternalAccessError(
-                    f"internal query over {table.source_table!r} exceeds the "
-                    f"{_PG_MATERIALIZE_ROW_CAP}-row materialisation cap; "
-                    f"add a more selective WHERE clause"
+        src = get_system_db()
+        try:
+            mem = _open_internal_copy_duckdb()
+            for table_id in refs:
+                table = INTERNAL_TABLES_BY_ID[table_id]
+                where_clause = where_clauses[table_id]
+                phys_cols = [
+                    r[0]
+                    for r in src.execute(
+                        "SELECT column_name FROM information_schema.columns WHERE table_name = ? ORDER BY ordinal_position",
+                        [table.source_table],
+                    ).fetchall()
+                ]
+                masks = (column_masks or {}).get(table_id)
+                select_list = _select_list_with_json_as_text(
+                    table.source_table, _visible_columns(table, phys_cols), masks
                 )
-            mem.register("_src_df", src_df)
-            mem.execute(f"CREATE TABLE {quote_ident(_local_table(table))} AS SELECT * FROM _src_df")
-            mem.unregister("_src_df")
-        return mem, mem.close
-    except Exception:
-        mem.close()
+                q = f"SELECT {select_list} FROM {table.source_table} {where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}"
+                deadline = arm_query_deadline(src, _seconds_until(give_up_at))
+                try:
+                    fetched = src.execute(q)
+                    column_types = [(column[0], str(column[1])) for column in fetched.description]
+                    src_df = fetched.fetch_df()
+                finally:
+                    if deadline is not None:
+                        deadline.cancel()
+                if len(src_df) > _PG_MATERIALIZE_ROW_CAP:
+                    raise _materialisation_cap_error(table)
+                if src_df.empty:
+                    definitions = ", ".join(f"{quote_ident(name)} {column_type}" for name, column_type in column_types)
+                    mem.execute(f"CREATE TABLE {quote_ident(_local_table(table))} ({definitions})")
+                    continue
+                mem.register("_src_df", src_df)
+                _execute_copy_statement(
+                    mem, f"CREATE TABLE {quote_ident(_local_table(table))} AS SELECT * FROM _src_df", give_up_at
+                )
+                mem.unregister("_src_df")
+        finally:
+            src.close()
+    except BaseException:
+        try:
+            if mem is not None:
+                mem.close()
+        finally:
+            _internal_copy_slots.release()
         raise
-    finally:
-        # The shared-singleton cursor is only needed for the copy above; close
-        # it so a non-admin internal query doesn't leak one handle per call
-        # (the returned :memory: connection stays open for the caller).
-        src.close()
+
+    def close() -> None:
+        try:
+            mem.close()
+        finally:
+            _internal_copy_slots.release()
+
+    return mem, close
 
 
 def execute_internal_query(
@@ -1619,6 +2108,7 @@ def execute_internal_query(
     shared_tables: frozenset[str] = frozenset(),
     withhold_transcript_derived: bool = False,
     withhold_transcript_columns: bool = False,
+    reads_transcripts: bool = False,
     plan_only: bool = False,
 ) -> tuple[list[str], list[tuple], bool]:
     """Run a SELECT against per-request-scoped internal views.
@@ -1729,6 +2219,7 @@ def execute_internal_query(
             table_id in unscoped_tables,
             withhold_transcript_derived=withhold_transcript_derived,
             shared=table_id in shared_tables,
+            reads_transcripts=reads_transcripts,
         )
         for table_id in refs
     }
@@ -1749,8 +2240,11 @@ def execute_internal_query(
     body = terminate_subquery_body(sql)
     wrapped = f"{wrapper_prefix}{body}) AS _agnes_user_query"
 
+    give_up_at = _copy_give_up_at(timeout_s)
     if pg:
-        conn, _close = _materialized_internal_duckdb(refs, where_clauses, column_masks)
+        conn, _close = _materialized_internal_duckdb(
+            refs, where_clauses, column_masks, empty_copy=plan_only, give_up_at=give_up_at
+        )
     elif restricted:
         # DuckDB backend, non-admin: allowlist-by-construction. Materialise ONLY
         # the RBAC-filtered agnes_* source tables into a fresh :memory: DuckDB so
@@ -1758,14 +2252,18 @@ def execute_internal_query(
         # PRIMARY defense against the SQL-lexer desync class (dollar-quoted / E''
         # escape strings smuggling a base-table reference past the regex
         # denylist above, which is kept only as defense-in-depth).
-        conn, _close = _materialized_internal_duckdb_from_duckdb(refs, where_clauses, column_masks)
+        conn, _close = _materialized_internal_duckdb_from_duckdb(refs, where_clauses, column_masks, give_up_at)
     else:
         # DuckDB backend, admin: read directly against the shared system.duckdb
         # singleton (authorised to read raw rows; no row-cap materialisation).
-        # _close stays None so _cleanup never closes the shared connection.
         conn = get_system_db()
-        _close = None
-    cursor = conn.cursor()
+        _close = conn.close
+    try:
+        cursor = conn.cursor()
+    except BaseException:
+        if _close is not None:
+            _close()
+        raise
 
     def _cleanup() -> None:
         try:
@@ -1774,13 +2272,11 @@ def execute_internal_query(
             if _close is not None:
                 _close()
 
-    import duckdb
-
-    from src.query_deadline import arm_query_deadline
     from src.sql_error_context import error_without_prefix, explain
 
-    deadline = arm_query_deadline(cursor, timeout_s)
+    deadline = None
     try:
+        deadline = arm_query_deadline(cursor, _seconds_until(give_up_at))
         if plan_only:
             explain(cursor, wrapped)
             return [], [], False

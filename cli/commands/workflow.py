@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -9,6 +8,7 @@ from urllib.parse import quote
 import typer
 
 from cli.client import api_get, api_post
+from cli.lib.user_input import read_user_text_or_stdin, unreadable
 
 workflow_app = typer.Typer(help="Write, check and read workflows.", no_args_is_help=True)
 
@@ -16,9 +16,10 @@ _FILE = typer.Argument(..., metavar="FILE", help="A workflow as YAML or JSON; - 
 
 
 def _read(file: str) -> str:
-    if file == "-":
-        return sys.stdin.read()
-    return Path(file).read_text(encoding="utf-8")
+    try:
+        return read_user_text_or_stdin(file)
+    except OSError as exc:
+        unreadable(file, exc)
 
 
 def _body(file: str) -> dict[str, Any]:
@@ -58,9 +59,12 @@ def _issues(label: str, issues: list[dict]) -> None:
 
 
 @workflow_app.command("dsl", rich_help_panel="Write")
-def workflow_dsl(as_json: bool = typer.Option(False, "--json")):
+def workflow_dsl(
+    instance: bool = typer.Option(False, "--instance", help="Read it for an instance workflow (admins)."),
+    as_json: bool = typer.Option(False, "--json"),
+):
     """Show the workflow language and the actions a call step may use."""
-    resp = api_get("/api/workflows/dsl")
+    resp = api_get("/api/workflows/dsl", params={"instance": "true"} if instance else None)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -77,9 +81,16 @@ def workflow_dsl(as_json: bool = typer.Option(False, "--json")):
 
 
 @workflow_app.command("validate", rich_help_panel="Write")
-def workflow_validate(file: str = _FILE, as_json: bool = typer.Option(False, "--json")):
+def workflow_validate(
+    file: str = _FILE,
+    instance: bool = typer.Option(False, "--instance", help="Check it as an instance workflow (admins)."),
+    as_json: bool = typer.Option(False, "--json"),
+):
     """Check a workflow without saving it."""
-    resp = api_post("/api/workflows/validate", json=_body(file))
+    payload = _body(file)
+    if instance:
+        payload["instance"] = True
+    resp = api_post("/api/workflows/validate", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -117,7 +128,11 @@ def workflow_import_bpmn(
         _fail(resp)
     body = resp.json()
     if draft_out and body.get("yaml"):
-        Path(draft_out).write_text(body["yaml"], encoding="utf-8")
+        try:
+            Path(draft_out).write_text(body["yaml"], encoding="utf-8")
+        except OSError as exc:
+            typer.echo(f"Error: cannot write {draft_out}: {exc.strerror or exc}", err=True)
+            raise typer.Exit(1) from None
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
         return
@@ -223,12 +238,19 @@ def workflow_show(
 def workflow_create(
     file: str = _FILE,
     title: str | None = typer.Option(None, "--title", help="The artifact's title; the workflow name by default."),
+    instance: bool = typer.Option(
+        False,
+        "--instance",
+        help="Create an instance workflow: owned by Agnes, run by admins, it may only start its granted job (admins).",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Save a new workflow. Nothing is activated or run."""
     payload = _body(file)
     if title:
         payload["title"] = title
+    if instance:
+        payload["instance"] = True
     resp = api_post("/api/workflows", json=payload)
     if resp.status_code != 201:
         _fail(resp)
@@ -263,6 +285,27 @@ def workflow_update(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     typer.echo(f"Saved v{body['version_number']} of {body['artifact_id']} ({body['digest']})")
+    _issues("warning", body["warnings"])
+
+
+@workflow_app.command("restore", rich_help_panel="Write")
+def workflow_restore(
+    artifact_id: str = typer.Argument(
+        ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."
+    ),
+    version: int = typer.Argument(..., min=1, help="The version whose definition to save again."),
+    base_version: int = typer.Option(..., "--base-version", min=1, help="The head version you looked at."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Save an older version again as a new one (Editors); activation is unchanged."""
+    resp = api_post(f"/api/workflows/{artifact_id}/versions/{version}/restore", json={"base_version": base_version})
+    if resp.status_code != 201:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Saved v{body['version_number']} of {body['artifact_id']} from v{body['restored_from']}")
     _issues("warning", body["warnings"])
 
 

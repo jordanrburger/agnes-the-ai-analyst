@@ -68,6 +68,7 @@ class MCPSource(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("TRUE"), nullable=False)
     scope: Mapped[str | None] = mapped_column(String, server_default=text("'shared'"), nullable=True)
     connect_hint: Mapped[str | None] = mapped_column(String, nullable=True)
+    display_name: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("CURRENT_TIMESTAMP"),

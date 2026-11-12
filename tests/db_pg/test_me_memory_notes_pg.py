@@ -94,7 +94,7 @@ def test_remember_over_a_personal_token_writes_the_same_notebook_and_an_agent_to
     typo = um.remember_from_chat(
         f"Bearer {laptop['pat']}", content="Our fiscal year starts in July.", scope="organizatoin"
     )
-    assert typo == {"ok": False, "code": "invalid_scope"}
+    assert (typo["ok"], typo["code"]) == (False, "invalid_scope")
 
     agent_pat = _mint_pat(ADMIN, typ="agent_pat", agent_id=row["agent_id"])
     assert um.remember_from_chat(f"Bearer {agent_pat}", content="x") == {"ok": False, "code": "not_a_chat_session"}

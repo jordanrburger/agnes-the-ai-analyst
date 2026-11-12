@@ -1654,7 +1654,7 @@ def exchange_setup_token(
     access_token_repo().create(
         id=token_id,
         user_id=user_row["id"],
-        name="Agnes Cowork (auto-generated)",
+        name=f"Agnes Cowork (bundle {row['id'].replace('-', '')[:8]})",
         token_hash=pat_hash,
         prefix=prefix,
         expires_at=expires_at,

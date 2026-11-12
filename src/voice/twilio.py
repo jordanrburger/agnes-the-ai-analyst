@@ -9,12 +9,22 @@ from xml.sax.saxutils import escape, quoteattr
 
 import httpx
 
+from app.switches import switch_value
+
 TWILIO_API_BASE = "https://api.twilio.com/2010-04-01/Accounts"
 TWILIO_TIMEOUT_S = 10.0
 _CALL_SID = re.compile(r"CA[0-9a-fA-F]{32}")
 
 
 class TwilioError(Exception):
+    pass
+
+
+class TwilioRefused(TwilioError):
+    pass
+
+
+class TwilioUncertain(TwilioError):
     pass
 
 
@@ -33,9 +43,84 @@ def validate_signature(url: str, params: Mapping[str, str], signature: str, auth
 
 SAY_VOICES = {"cs-CZ": "Google.cs-CZ-Wavenet-B", "en-US": "Polly.Joanna-Neural"}
 SAY_RATE = "90%"
+CHIRP3_HD_PERSONAS = frozenset(
+    {
+        "Achernar",
+        "Achird",
+        "Algenib",
+        "Algieba",
+        "Alnilam",
+        "Aoede",
+        "Autonoe",
+        "Callirrhoe",
+        "Charon",
+        "Despina",
+        "Enceladus",
+        "Erinome",
+        "Fenrir",
+        "Gacrux",
+        "Iapetus",
+        "Kore",
+        "Laomedeia",
+        "Leda",
+        "Orus",
+        "Puck",
+        "Pulcherrima",
+        "Rasalgethi",
+        "Sadachbia",
+        "Sadaltager",
+        "Schedar",
+        "Sulafat",
+        "Umbriel",
+        "Vindemiatrix",
+        "Zephyr",
+        "Zubenelgenubi",
+    }
+)
+CHIRP3_HD_LOCALES = frozenset(
+    {
+        "ar-XA",
+        "cmn-CN",
+        "nl-NL",
+        "en-AU",
+        "en-GB",
+        "en-IN",
+        "en-US",
+        "fr-CA",
+        "fr-FR",
+        "de-DE",
+        "hi-IN",
+        "id-ID",
+        "it-IT",
+        "ja-JP",
+        "ko-KR",
+        "pl-PL",
+        "pt-BR",
+        "ru-RU",
+        "es-ES",
+        "es-US",
+        "ta-IN",
+        "th-TH",
+        "tr-TR",
+        "vi-VN",
+    }
+)
+_CHIRP3_HD_BY_KEY = {name.lower(): name for name in CHIRP3_HD_PERSONAS}
 
 
-def _say(text: str, language: str) -> str:
+def chirp3_hd_voice(voice_name: str | None, language: str) -> str | None:
+    if not voice_name or language not in CHIRP3_HD_LOCALES:
+        return None
+    if not switch_value("voice_say_voice_follow_agent"):
+        return None
+    persona = _CHIRP3_HD_BY_KEY.get(voice_name.strip().lower())
+    return f"Google.{language}-Chirp3-HD-{persona}" if persona else None
+
+
+def _say(text: str, language: str, voice_name: str | None = None) -> str:
+    chirp = chirp3_hd_voice(voice_name, language)
+    if chirp is not None:
+        return f"<Say voice={quoteattr(chirp)} language={quoteattr(language)}>{escape(text)}</Say>"
     voice = SAY_VOICES.get(language)
     if voice is None:
         return f"<Say language={quoteattr(language)}>{escape(text)}</Say>"
@@ -136,6 +221,58 @@ def twiml_connect_stream(stream_url: str, parameters: dict[str, str], fallback_t
     )
 
 
+def twiml_say_then_stream(
+    spoken: str | tuple[str, ...],
+    stream_url: str,
+    parameters: dict[str, str],
+    fallback_text: str,
+    language: str,
+    voice_name: str | None = None,
+) -> str:
+    texts = (spoken,) if isinstance(spoken, str) else spoken
+    says = "".join(_say(text, language, voice_name) for text in texts)
+    params = "".join(
+        f"<Parameter name={quoteattr(name)} value={quoteattr(value)}/>" for name, value in parameters.items()
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><Response>'
+        f"{says}<Connect><Stream url={quoteattr(stream_url)}>{params}</Stream></Connect>"
+        f"{_say(fallback_text, language)}<Hangup/></Response>"
+    )
+
+
+GATHER_SPEECH_TIMEOUT_S = 3
+HELLO_SPEECH_END_S = "1"
+
+
+ANSWER_SPEECH_TIMEOUT_S = 4
+
+
+def _gather_speech(action: str, language: str, timeout_s: int, speech_end: str = "auto") -> str:
+    attrs = {
+        "input": "speech",
+        "timeout": str(timeout_s),
+        "speechTimeout": speech_end,
+        "language": language,
+        "actionOnEmptyResult": "true",
+        "method": "POST",
+        "action": action,
+    }
+    rendered = " ".join(f"{name}={quoteattr(value)}" for name, value in attrs.items())
+    return f"<Gather {rendered}/>"
+
+
+def twiml_listen_first(action: str, language: str) -> str:
+    gather = _gather_speech(action, language, GATHER_SPEECH_TIMEOUT_S, HELLO_SPEECH_END_S)
+    return f'<?xml version="1.0" encoding="UTF-8"?><Response>{gather}</Response>'
+
+
+def twiml_say_then_listen(spoken: tuple[str, ...], action: str, language: str, voice_name: str | None = None) -> str:
+    says = "".join(_say(text, language, voice_name) for text in spoken)
+    gather = _gather_speech(action, language, ANSWER_SPEECH_TIMEOUT_S)
+    return f'<?xml version="1.0" encoding="UTF-8"?><Response>{says}{gather}</Response>'
+
+
 class TwilioClient:
     def __init__(self, account_sid: str, auth_token: str, *, transport: httpx.BaseTransport | None = None) -> None:
         self._account_sid = account_sid
@@ -150,14 +287,42 @@ class TwilioClient:
             transport=self._transport,
         )
 
-    def create_call(self, *, to: str, from_: str, twiml: str) -> str:
-        with self._client() as client:
-            resp = client.post("/Calls.json", data={"To": to, "From": from_, "Twiml": twiml})
+    def create_call(
+        self,
+        *,
+        to: str,
+        from_: str,
+        twiml: str,
+        status_callback: str | None = None,
+        timeout_s: int | None = None,
+        time_limit_s: int | None = None,
+    ) -> str:
+        data: dict[str, str | list[str]] = {"To": to, "From": from_, "Twiml": twiml}
+        if status_callback:
+            data["StatusCallback"] = status_callback
+            data["StatusCallbackMethod"] = "POST"
+            data["StatusCallbackEvent"] = ["initiated", "ringing", "answered", "completed"]
+        if timeout_s is not None:
+            data["Timeout"] = str(timeout_s)
+        if time_limit_s is not None:
+            data["TimeLimit"] = str(time_limit_s)
+        try:
+            with self._client() as client:
+                resp = client.post("/Calls.json", data=data)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            raise TwilioRefused("twilio_create_call_failed: not connected") from exc
+        except httpx.HTTPError as exc:
+            raise TwilioUncertain(f"twilio_create_call_unknown: {type(exc).__name__}") from exc
+        if 400 <= resp.status_code < 500:
+            raise TwilioRefused(f"twilio_create_call_failed: HTTP {resp.status_code}")
         if resp.status_code not in (200, 201):
-            raise TwilioError(f"twilio_create_call_failed: HTTP {resp.status_code}")
-        sid = resp.json().get("sid")
-        if not sid:
-            raise TwilioError("twilio_create_call_failed: no call sid")
+            raise TwilioUncertain(f"twilio_create_call_unknown: HTTP {resp.status_code}")
+        try:
+            sid = resp.json().get("sid")
+        except ValueError as exc:
+            raise TwilioUncertain("twilio_create_call_unknown: unreadable body") from exc
+        if not sid or not _CALL_SID.fullmatch(str(sid)):
+            raise TwilioUncertain("twilio_create_call_unknown: no call sid")
         return str(sid)
 
     def hangup(self, call_sid: str) -> bool:
@@ -168,3 +333,19 @@ class TwilioClient:
         if resp.status_code == 404:
             return True
         return resp.status_code in (200, 201)
+
+    def get_call(self, call_sid: str) -> dict[str, str | None]:
+        if not _CALL_SID.fullmatch(call_sid):
+            raise ValueError("invalid_twilio_call_sid")
+        with self._client() as client:
+            resp = client.get(f"/Calls/{call_sid}.json")
+        if resp.status_code != 200:
+            raise TwilioError(f"twilio_get_call_failed: HTTP {resp.status_code}")
+        body = resp.json()
+        return {
+            "CallSid": str(body.get("sid") or call_sid),
+            "CallStatus": str(body.get("status") or ""),
+            "CallDuration": str(body["duration"]) if body.get("duration") is not None else None,
+            "Price": str(body["price"]) if body.get("price") is not None else None,
+            "PriceUnit": str(body["price_unit"]) if body.get("price_unit") is not None else None,
+        }

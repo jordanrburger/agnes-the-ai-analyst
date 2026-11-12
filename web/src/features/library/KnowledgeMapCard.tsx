@@ -1,23 +1,44 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
+import { ChevronLeft, Link as LinkIcon, SparklesIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
   FactList,
   KnowledgeMap,
+  IconButton,
   KnowledgeMapExcerpt,
   KnowledgeMapExplorer,
+  knowledgeMapColor,
   ListRow,
+  ListSearch,
+  matchesAllTerms,
+  QUICK_FILTER_THRESHOLD,
+  readableFileName,
   SidePanelSection,
   StateView,
   type KnowledgeMapGroup,
   type KnowledgeMapLink,
   type KnowledgeMapNode,
   type KnowledgeMapPanel,
+  type KnowledgeMapView,
 } from '../../patterns'
+import { askAgnes } from '../../patterns/askHandoff'
+import { useMotionEnv } from '../../patterns/motion'
+import { copyText } from '../../patterns/useCopy'
 import {
+  claimsByDocument,
+  documentLabel,
+  entitySummary,
   excerptAround,
+  mergeMatches,
+  groupConnections,
+  refusedByViewAs,
+  retryKnowledgeRead,
+  pluralLabel,
+  relationNote,
+  sharedRelation,
   KNOWLEDGE_KEYS,
   knowledgeApi,
   relationLabel,
@@ -27,10 +48,13 @@ import {
   type GraphClaim,
   type GraphSubject,
   type KnowledgeClient,
+  type KnowledgeConnectionGroup,
   type KnowledgeNeighbourhood,
   type KnowledgeOverview,
+  type SourceRecord,
 } from './knowledge'
 import type { FacetParam } from './state'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const FACET_OF_TYPE: Record<string, FacetParam> = {
   client: 'client',
@@ -41,8 +65,6 @@ const FACET_OF_TYPE: Record<string, FacetParam> = {
 
 const COLLAPSED_KEY = 'library-knowledge-map-collapsed'
 const STALE_MS = 5 * 60_000
-
-const fmt = new Intl.NumberFormat()
 
 export interface KnowledgeFolder {
   name: string
@@ -73,12 +95,14 @@ export function useKnowledge(api: ApiClient, enabled: boolean, entityId: string 
     queryFn: client.overview,
     enabled,
     staleTime: STALE_MS,
+    retry: retryKnowledgeRead,
   })
   const neighbourhood = useQuery({
     queryKey: KNOWLEDGE_KEYS.entity(entityId ?? ''),
     queryFn: () => client.neighbourhood(entityId!),
     enabled: enabled && entityId !== undefined,
     staleTime: STALE_MS,
+    retry: retryKnowledgeRead,
   })
   const claims = useQuery({
     queryKey: KNOWLEDGE_KEYS.claims(entityId ?? ''),
@@ -92,7 +116,7 @@ export function useKnowledge(api: ApiClient, enabled: boolean, entityId: string 
 type Knowledge = ReturnType<typeof useKnowledge>
 
 const summary = (overview: KnowledgeOverview) =>
-  `${fmt.format(overview.total)} entities and ${fmt.format(overview.relationships)} relationships found in the documents you can read.`
+  `${formatNumber(overview.total)} entities and ${formatNumber(overview.relationships)} relationships found in the sources you can read.`
 
 const mapLabel = (brand: string, overview: KnowledgeOverview | undefined) =>
   overview
@@ -102,16 +126,32 @@ const mapLabel = (brand: string, overview: KnowledgeOverview | undefined) =>
         .join(', ')}`
     : `Loading the map of what ${brand} knows`
 
+const VIEW_AS_MAP =
+  "The map isn't available while viewing as someone else. Their own view of it isn't affected. Exit view-as to see yours."
+const VIEW_AS_SEARCH = "Search isn't available while viewing as someone else."
+const VIEW_AS_CONNECTIONS = "Connections aren't available while viewing as someone else."
+
+function mapState(overview: KnowledgeOverview | undefined, error: unknown) {
+  if (overview || !error) return {}
+  return refusedByViewAs(error)
+    ? { blocked: VIEW_AS_MAP }
+    : { failed: 'The map could not be loaded. Reload the page to try again.' }
+}
+
 export function KnowledgeMapCard({
   brand,
   overview,
-  failed,
+  error,
   onDive,
+  view,
+  onViewChange,
 }: {
   brand: string
   overview: KnowledgeOverview | undefined
-  failed: boolean
+  error: unknown
   onDive: (entityId: string | null) => void
+  view: KnowledgeMapView
+  onViewChange: (view: KnowledgeMapView) => void
 }) {
   const [collapsed, setCollapsed] = useState(readCollapsed)
   return (
@@ -120,11 +160,11 @@ export function KnowledgeMapCard({
       meta={
         overview
           ? `${summary(overview)} Pick one to dive in.`
-          : 'Entities and relationships found in the documents you can read.'
+          : 'Entities and relationships found in the sources you can read.'
       }
       label={mapLabel(brand, overview)}
-      loading={!overview && !failed}
-      failed={failed ? 'The map could not be loaded. Reload the page to try again.' : undefined}
+      loading={!overview && !error}
+      {...mapState(overview, error)}
       nodes={overview?.nodes ?? []}
       links={overview?.links ?? []}
       groups={overview?.groups ?? []}
@@ -138,6 +178,8 @@ export function KnowledgeMapCard({
         writeCollapsed(next)
       }}
       height={340}
+      view={view}
+      onViewChange={onViewChange}
     />
   )
 }
@@ -159,7 +201,79 @@ interface ExplorerArgs {
   onOpenClaim: (claimId: string | null) => void
   onShowInLibrary: (param: FacetParam, value: string) => void
   canShowInLibrary: (param: FacetParam, value: string) => boolean
+  onBack: (steps: number) => void
+  linkTo: (entityId: string) => string
   onClose: () => void
+  view: KnowledgeMapView
+  onViewChange: (view: KnowledgeMapView) => void
+}
+
+const SEARCH_DELAY_MS = 220
+
+interface TrailStep {
+  id: string
+  name: string
+}
+
+type TrailMove = { kind: 'push' } | { kind: 'back'; steps: number } | null
+
+function useTrail(entityId: string | undefined, name: string | undefined) {
+  const [trail, setTrail] = useState<TrailStep[]>([])
+  const move = useRef<TrailMove>(null)
+  const latestName = useRef(name)
+  useEffect(() => {
+    latestName.current = name
+  }, [name])
+  useEffect(() => {
+    const expected = move.current
+    const name = latestName.current
+    move.current = null
+    setTrail((previous) => {
+      if (!entityId) return []
+      const step = { id: entityId, name: name ?? '' }
+      if (expected?.kind === 'back')
+        return previous.slice(0, Math.max(1, previous.length - expected.steps))
+      if (expected?.kind !== 'push' && previous[previous.length - 2]?.id === entityId)
+        return previous.slice(0, -1)
+      if (previous[previous.length - 1]?.id === entityId) return previous
+      return [...previous, step]
+    })
+  }, [entityId])
+  useEffect(() => {
+    if (!entityId || !name) return
+    setTrail((previous) =>
+      previous.map((step, index) =>
+        index === previous.length - 1 && step.id === entityId && step.name !== name
+          ? { ...step, name }
+          : step,
+      ),
+    )
+  }, [entityId, name])
+  return {
+    trail,
+    expectPush: () => {
+      move.current = { kind: 'push' }
+    },
+    expectBack: (steps: number) => {
+      move.current = { kind: 'back', steps }
+    },
+  }
+}
+
+function useDebounced(value: string, delay: number) {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettled(value), delay)
+    return () => window.clearTimeout(timer)
+  }, [value, delay])
+  return settled
+}
+
+function copyLink(href: string, name: string) {
+  return copyText(href, {
+    copied: `Link to ${name} copied`,
+    failed: 'The link could not be copied. Copy it from the address bar instead.',
+  })
 }
 
 export function KnowledgeExplorer({
@@ -172,33 +286,114 @@ export function KnowledgeExplorer({
   onOpenClaim,
   onShowInLibrary,
   canShowInLibrary,
+  onBack,
+  linkTo,
   onClose,
+  view,
+  onViewChange,
 }: ExplorerArgs) {
   const overview = knowledge.overview.data
   const neighbourhood = knowledge.neighbourhood.data
   const subject = entityId
     ? (neighbourhood?.subjects.get(entityId) ?? overview?.subjects.get(entityId))
     : undefined
-  const claim = claimId ? knowledge.claims.data?.find((c) => c.id === claimId) : undefined
+  const claim = claimId ? knowledge.claims.data?.items.find((c) => c.id === claimId) : undefined
   const candidate = subject ? facetFilter(subject) : null
   const filter = candidate && canShowInLibrary(candidate.param, candidate.value) ? candidate : null
+  const name = subject ? subjectName(subject) : undefined
+  const { trail, expectPush, expectBack } = useTrail(entityId, name)
+  const previous = trail.length > 1 ? trail[trail.length - 2] : undefined
+  const select = (id: string | null) => {
+    if (id === (entityId ?? null)) return
+    if (id) expectPush()
+    onSelect(id)
+  }
+  const back = (steps: number) => {
+    expectBack(steps)
+    onBack(steps)
+  }
+
+  const [query, setQuery] = useState('')
+  const term = useDebounced(query.trim(), SEARCH_DELAY_MS)
+  const found = useQuery({
+    queryKey: KNOWLEDGE_KEYS.search(term),
+    queryFn: () => knowledge.client.search(term),
+    enabled: term.length >= 2,
+    staleTime: STALE_MS,
+    retry: retryKnowledgeRead,
+  })
+  const results = useMemo(() => {
+    const wanted = query.trim()
+    if (!wanted) return undefined
+    return mergeMatches(wanted, overview?.nodes ?? [], term === wanted ? (found.data ?? []) : [])
+  }, [query, term, found.data, overview])
+  const resultsNote = refusedByViewAs(found.error)
+    ? VIEW_AS_SEARCH
+    : found.isError
+      ? 'Search could not reach everything Agnes knows, so only what is on the map is shown. Try again in a moment.'
+      : undefined
 
   const panels: KnowledgeMapPanel[] = []
   if (entityId) {
     panels.push({
       key: 'entity',
-      title: subject ? subjectName(subject) : 'Entity',
+      title: name ?? 'Entity',
       subtitle: subject ? typeLabel(subject.type) : undefined,
-      onClose: () => onSelect(null),
-      actions: filter ? (
-        <Button
-          type="button"
-          variant="secondary"
-          size="small"
-          onClick={() => onShowInLibrary(filter.param, filter.value)}
+      onClose: () => select(null),
+      leading: previous ? (
+        <IconButton
+          variant="invisible"
+          size="icon-sm"
+          label={`Back to ${previous.name || 'the previous one'}`}
+          onClick={() => back(1)}
         >
-          Show in Library
-        </Button>
+          <ChevronLeft />
+        </IconButton>
+      ) : undefined,
+      above:
+        trail.length > 1 ? (
+          <ol className="knowledge-explorer__trail" aria-label="Where you came from">
+            {trail.slice(0, -1).map((step, index, shown) => (
+              <li key={`${index}:${step.id}`}>
+                <ButtonInline onClick={() => back(shown.length - index)}>
+                  {step.name || 'Previous'}
+                </ButtonInline>
+                {index < shown.length - 1 && <span aria-hidden="true">›</span>}
+              </li>
+            ))}
+          </ol>
+        ) : undefined,
+      toolbar: subject ? (
+        <div className="knowledge-explorer__toolbar">
+          <Button
+            type="button"
+            variant="primary"
+            size="small"
+            onClick={() => askAgnes(`What do we know about ${name}?`)}
+          >
+            <SparklesIcon aria-hidden size={14} />
+            Ask Agnes
+          </Button>
+          {filter && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => onShowInLibrary(filter.param, filter.value)}
+            >
+              Show in Library
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            onClick={() => void copyLink(linkTo(entityId), name ?? 'this')}
+          >
+            <LinkIcon aria-hidden size={14} />
+            Copy link
+          </Button>
+        </div>
       ) : undefined,
       content: (
         <EntityBody
@@ -207,13 +402,15 @@ export function KnowledgeExplorer({
           neighbourhood={neighbourhood}
           neighbourhoodPending={knowledge.neighbourhood.isPending}
           neighbourhoodFailed={knowledge.neighbourhood.isError}
-          claims={knowledge.claims.data}
+          neighbourhoodBlocked={refusedByViewAs(knowledge.neighbourhood.error)}
+          claims={knowledge.claims.data?.items}
+          claimsMore={knowledge.claims.data?.more ?? false}
           claimsPending={knowledge.claims.isPending}
           claimsFailed={knowledge.claims.isError}
           openClaimId={claimId ?? null}
           groups={overview?.groups ?? []}
           folderOf={folderOf}
-          onSelect={onSelect}
+          onSelect={select}
           onOpenClaim={onOpenClaim}
         />
       ),
@@ -226,7 +423,11 @@ export function KnowledgeExplorer({
       title: claim.document.name ?? claim.document.path ?? 'Document',
       subtitle: folder ? `In ${folder.name}` : undefined,
       onClose: () => onOpenClaim(null),
-      content: <DocumentBody client={knowledge.client} claim={claim} folder={folder} />,
+      content: claim.source_record ? (
+        <SourceRecordBody record={claim.source_record} quote={claim.quote} />
+      ) : (
+        <DocumentBody client={knowledge.client} claim={claim} folder={folder} />
+      ),
     })
   }
 
@@ -241,8 +442,16 @@ export function KnowledgeExplorer({
       links={overview?.links ?? []}
       groups={overview?.groups ?? []}
       selectedId={entityId ?? null}
-      onSelect={onSelect}
+      onSelect={select}
       panels={panels}
+      query={query}
+      onQueryChange={setQuery}
+      results={results}
+      resultsNote={resultsNote}
+      onAsk={(question) => askAgnes(question)}
+      view={view}
+      onViewChange={onViewChange}
+      {...mapState(overview, knowledge.overview.error)}
     />
   )
 }
@@ -253,11 +462,13 @@ function EntityBody({
   neighbourhood,
   neighbourhoodPending,
   neighbourhoodFailed,
+  neighbourhoodBlocked,
   claims,
+  claimsMore,
   claimsPending,
   claimsFailed,
   openClaimId,
-  groups,
+  groups: mapGroups,
   folderOf,
   onSelect,
   onOpenClaim,
@@ -267,7 +478,9 @@ function EntityBody({
   neighbourhood: KnowledgeNeighbourhood | undefined
   neighbourhoodPending: boolean
   neighbourhoodFailed: boolean
+  neighbourhoodBlocked: boolean
   claims: GraphClaim[] | undefined
+  claimsMore: boolean
   claimsPending: boolean
   claimsFailed: boolean
   openClaimId: string | null
@@ -276,50 +489,54 @@ function EntityBody({
   onSelect: (id: string | null) => void
   onOpenClaim: (claimId: string | null) => void
 }) {
-  const connections = useMemo(() => {
-    if (!neighbourhood) return []
-    return neighbourhood.edges
-      .filter((e) => e.src === entityId || e.dst === entityId)
-      .map((e) => {
-        const otherId = e.src === entityId ? e.dst : e.src
-        return { edge: e, other: neighbourhood.subjects.get(otherId) }
-      })
-      .filter((c): c is { edge: (typeof c)['edge']; other: GraphSubject } => c.other !== undefined)
-      .sort(
-        (a, b) =>
-          a.other.type.localeCompare(b.other.type) ||
-          subjectName(a.other).localeCompare(subjectName(b.other)),
-      )
-  }, [neighbourhood, entityId])
+  const keepDocuments = subject?.type === 'document'
+  const groups = useMemo(
+    () => (neighbourhood ? groupConnections(entityId, neighbourhood, keepDocuments) : []),
+    [neighbourhood, entityId, keepDocuments],
+  )
+  const sources = useMemo(() => (claims ? claimsByDocument(claims) : []), [claims])
 
   const mini = useMemo(() => {
     if (!neighbourhood) return { nodes: [] as KnowledgeMapNode[], links: [] as KnowledgeMapLink[] }
-    const nodes = [...neighbourhood.subjects.values()].map((s) => ({
+    const shown = [...neighbourhood.subjects.values()].filter(
+      (s) => s.id === entityId || keepDocuments || s.type !== 'document',
+    )
+    const ids = new Set(shown.map((s) => s.id))
+    const nodes = shown.map((s) => ({
       id: s.id,
       label: subjectName(s),
       group: s.type,
       weight: s.id === entityId ? 6 : 1 + (s.claim_count ?? 0) / 4,
     }))
     const links = neighbourhood.edges
-      .filter((e) => neighbourhood.subjects.has(e.src) && neighbourhood.subjects.has(e.dst))
+      .filter((e) => ids.has(e.src) && ids.has(e.dst))
       .map((e) => ({ source: e.src, target: e.dst, label: relationLabel(e.type) }))
     return { nodes, links }
-  }, [neighbourhood, entityId])
+  }, [neighbourhood, entityId, keepDocuments])
 
-  const facts = subject ? subjectFacts(subject) : []
+  const summaryText =
+    subject && !neighbourhoodPending && !claimsPending
+      ? entitySummary(subject, groups, claimsFailed ? null : sources.length, claimsMore)
+      : null
+
+  const facts =
+    subject && !neighbourhoodPending && !claimsPending
+      ? subjectFacts(subject, { inSummary: summaryText !== null })
+      : []
 
   if (neighbourhoodPending && !subject)
     return <StateView state="loading" message="Loading entity" />
 
   return (
     <>
+      {summaryText && <p className="knowledge-explorer__summary">{summaryText}</p>}
       {mini.nodes.length > 1 && (
         <KnowledgeMap
           bare
           label={`${subject ? subjectName(subject) : 'This entity'} and what it connects to`}
           nodes={mini.nodes}
           links={mini.links}
-          groups={groups}
+          groups={mapGroups}
           selectedId={entityId}
           onSelect={(id) => {
             if (id && id !== entityId) onSelect(id)
@@ -328,34 +545,54 @@ function EntityBody({
         />
       )}
       {facts.length > 0 && <FactList facts={facts} layout="columns" />}
-      <SidePanelSection
-        title={`Connected to ${connections.length > 0 ? connections.length : ''}`.trim()}
-      >
-        {neighbourhoodPending ? (
-          <StateView state="loading" message="Loading connections" />
-        ) : neighbourhoodFailed ? (
+      {neighbourhoodPending ? (
+        <StateView state="loading" message="Loading connections" />
+      ) : neighbourhoodBlocked ? (
+        <StateView state="blocked" message={VIEW_AS_CONNECTIONS} />
+      ) : neighbourhoodFailed ? (
+        <StateView
+          state="failed"
+          message="Its connections could not be loaded. Close and reopen to try again."
+        />
+      ) : groups.length === 0 ? (
+        <SidePanelSection title="Connections">
           <StateView
-            state="failed"
-            message="Its connections could not be loaded. Close and reopen to try again."
+            state="empty"
+            message={
+              neighbourhood?.capped
+                ? 'More is linked to it than the panel loads. Search the map to find a specific connection.'
+                : sources.length > 0
+                  ? 'Only the documents below mention it.'
+                  : 'Nothing you can read connects to it yet.'
+            }
           />
-        ) : connections.length === 0 ? (
-          <StateView state="empty" message="Nothing you can read connects to it yet." />
-        ) : (
-          <div>
-            {connections.map(({ edge, other }) => (
-              <ListRow
-                key={`${edge.type}:${other.id}`}
-                title={subjectName(other)}
-                sub={`${typeLabel(other.type)} · ${relationLabel(edge.type)}`}
-                onClick={() => onSelect(other.id)}
-              />
-            ))}
-          </div>
-        )}
-      </SidePanelSection>
+        </SidePanelSection>
+      ) : (
+        <>
+          {neighbourhood?.capped && (
+            <p className="knowledge-group__note">
+              More is linked than the panel loads. Search the map to find a specific one.
+            </p>
+          )}
+          {groups.map((group) => (
+            <ConnectionSection
+              key={`${entityId}:${group.type}`}
+              group={group}
+              subjectType={subject?.type ?? ''}
+              mapGroups={mapGroups}
+              capped={neighbourhood?.capped ?? false}
+              onSelect={onSelect}
+            />
+          ))}
+        </>
+      )}
       <SidePanelSection
         title="Where it comes from"
-        description="Each line is quoted from a document you can read. Open one to see it in context."
+        description={
+          claimsMore
+            ? `The first ${claims?.length ?? 0} quotes from sources you can read. Open one to see it in context.`
+            : 'Quoted from sources you can read. Open a quote to see it in context.'
+        }
       >
         {claimsPending ? (
           <StateView state="loading" message="Loading sources" />
@@ -364,25 +601,139 @@ function EntityBody({
             state="failed"
             message="The sources could not be loaded. Close and reopen to try again."
           />
-        ) : claims.length === 0 ? (
-          <StateView state="empty" message="No document you can read mentions it." />
+        ) : sources.length === 0 ? (
+          <StateView state="empty" message="No source you can read mentions it." />
         ) : (
-          <div>
-            {claims.map((claim) => (
-              <ListRow
-                key={claim.id}
-                title={`“${claim.quote}”`}
-                sub={[claim.document.name ?? claim.document.path, folderOf(claim.corpus_id)?.name]
-                  .filter(Boolean)
-                  .join(' · ')}
-                clamp={3}
-                selected={claim.id === openClaimId}
-                onClick={() => onOpenClaim(claim.id === openClaimId ? null : claim.id)}
-              />
-            ))}
+          <div className="knowledge-sources">
+            {sources.map((source) => {
+              const folder = folderOf(source.corpusId)?.name
+              const label = readableFileName(documentLabel(source.name))
+              return (
+                <section key={source.key} className="knowledge-source" aria-label={label}>
+                  <h4 className="knowledge-source__doc">
+                    <span className="knowledge-source__name">{label}</span>
+                    {folder && <span className="knowledge-source__folder">{folder}</span>}
+                  </h4>
+                  {source.claims.map((claim) => (
+                    <ListRow
+                      key={claim.id}
+                      title={`“${claim.quote}”`}
+                      clamp={3}
+                      selected={claim.id === openClaimId}
+                      onClick={() => onOpenClaim(claim.id === openClaimId ? null : claim.id)}
+                    />
+                  ))}
+                </section>
+              )
+            })}
           </div>
         )}
       </SidePanelSection>
+    </>
+  )
+}
+
+const ROWS_SHOWN = 6
+
+function ConnectionSection({
+  group,
+  subjectType,
+  mapGroups,
+  capped,
+  onSelect,
+}: {
+  group: KnowledgeConnectionGroup
+  subjectType: string
+  mapGroups: readonly KnowledgeMapGroup[]
+  capped: boolean
+  onSelect: (id: string | null) => void
+}) {
+  const [showAll, setShowAll] = useState(false)
+  const [filter, setFilter] = useState('')
+  const dark = useMotionEnv().dark
+  const count = group.connections.length
+  const shared = sharedRelation(group)
+  const note = relationNote(group, subjectType)
+  const filtering = count > QUICK_FILTER_THRESHOLD
+  const matching = filter.trim()
+    ? group.connections.filter((c) =>
+        matchesAllTerms([subjectName(c.other), c.role ?? '', ...c.relations], filter),
+      )
+    : group.connections
+  const shown = showAll || filter.trim() ? matching : matching.slice(0, ROWS_SHOWN)
+  const kind = pluralLabel(group.type, 2).toLowerCase()
+  const dot = knowledgeMapColor(mapGroups, group.type, dark)
+  const headingId = useId()
+  return (
+    <section className="knowledge-group" aria-labelledby={headingId}>
+      <div className="knowledge-group__head">
+        <h3 id={headingId} className="knowledge-group__title">
+          {count === 1 ? typeLabel(group.type) : pluralLabel(group.type, count)}
+          <span className="knowledge-group__count">{count}</span>
+        </h3>
+        {note && <p className="knowledge-group__note">{note}</p>}
+      </div>
+      {filtering && (
+        <ListSearch
+          count={count}
+          noun={{ one: typeLabel(group.type).toLowerCase(), other: kind }}
+          value={filter}
+          onChange={setFilter}
+        />
+      )}
+      {filter.trim() && matching.length === 0 && (
+        <p className="knowledge-group__note">
+          {capped
+            ? `None of the ${kind} loaded here match “${filter.trim()}”. More are linked than the panel loads, so search the map to find others.`
+            : `No ${kind} match “${filter.trim()}”.`}
+        </p>
+      )}
+
+      <div>
+        {shown.map((c) => (
+          <ListRow
+            key={c.other.id}
+            mark={
+              <span
+                className="knowledge-map__dot"
+                style={{ '--knowledge-map-dot': dot } as CSSProperties}
+                aria-hidden="true"
+              />
+            }
+            title={subjectName(c.other)}
+            sub={
+              [c.role, shared ? null : c.relations.join(', ')].filter(Boolean).join(' · ') ||
+              undefined
+            }
+            onClick={() => onSelect(c.other.id)}
+          />
+        ))}
+      </div>
+      {count > ROWS_SHOWN && !filter.trim() && (
+        <Button
+          type="button"
+          variant="inline"
+          size="small"
+          className="knowledge-group__more"
+          aria-expanded={showAll}
+          onClick={() => setShowAll(!showAll)}
+        >
+          {showAll ? 'Show fewer' : `Show all ${count}`}
+        </Button>
+      )}
+    </section>
+  )
+}
+
+function SourceRecordBody({ record, quote }: { record: SourceRecord; quote: string }) {
+  return (
+    <>
+      <KnowledgeMapExcerpt text={quote} quote={quote} />
+      {record.url && (
+        <Button asChild variant="secondary" size="small">
+          <AppLink href={record.url}>Open {record.kind}</AppLink>
+        </Button>
+      )}
     </>
   )
 }

@@ -39,10 +39,7 @@ NOT_EDITABLE: dict[tuple[str, ...], str] = {
     ("limits", "max_comments_per_hour"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_concurrent_streams"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_exports_per_hour"): "size or rate cap not yet exposed in the admin panel",
-    ("limits", "max_html_bytes"): "size or rate cap not yet exposed in the admin panel",
-    ("limits", "max_live_versions"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_reads_listed"): "size or rate cap not yet exposed in the admin panel",
-    ("limits", "max_versions_per_day"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_watch_channels_per_user"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_webhook_tests_per_hour"): "size or rate cap not yet exposed in the admin panel",
     ("limits", "max_webhooks_per_artifact"): "size or rate cap not yet exposed in the admin panel",
@@ -250,6 +247,9 @@ def test_declared_keys_are_accepted_by_the_save_validator() -> None:
         "limits": admin._ARTIFACTS_EDITABLE_LIMITS_KEYS,
         "reports": admin._ARTIFACTS_EDITABLE_REPORTS_KEYS,
         "follows": admin._ARTIFACTS_EDITABLE_FOLLOWS_KEYS,
+        "engagement": admin._ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS,
+        "live_cursors": admin._ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS,
+        "handover": admin._ARTIFACTS_EDITABLE_HANDOVER_KEYS,
     }
     missing = []
     for path in _declared_paths():

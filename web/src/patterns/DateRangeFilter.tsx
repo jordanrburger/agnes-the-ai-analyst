@@ -25,7 +25,7 @@ const DEFAULT_DATE_PRESETS: DatePreset[] = [
   { label: 'All time' },
 ]
 
-function parseDay(day: string): Date | undefined {
+export function parseDay(day: string): Date | undefined {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
   if (!match) return undefined
   return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
@@ -42,6 +42,11 @@ export function dayAfter(day: string): string {
   const date = parseDay(day)
   if (!date) return day
   return formatDay(new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1))
+}
+
+export function lastDays(days: number): DateRangeValue {
+  const range = daysAgo(days)
+  return { since: formatDay(range.from), until: formatDay(range.to) }
 }
 
 function daysAgo(days: number): DateRange {

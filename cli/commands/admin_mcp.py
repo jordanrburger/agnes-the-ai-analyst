@@ -28,6 +28,8 @@ from rich.console import Console
 from rich.table import Table
 
 from cli.client import api_delete, api_get, api_post, api_put
+from cli.lib.terminal_text import terminal_row
+from cli.lib.user_input import decode_user_text
 from cli.toolset_render import render_toolset
 from src.identifier_validation import is_safe_identifier
 from src.mcp_tool_shape import input_schema_problem
@@ -49,6 +51,13 @@ member_access_app = typer.Typer(
     )
 )
 source_app.add_typer(member_access_app, name="member-access", rich_help_panel=_SECTION_ACCESS)
+instructions_app = typer.Typer(
+    help=(
+        "Review the instructions a source's server sends, and approve them for the model.\n\n"
+        "Nothing a source sends reaches the model until an admin approves that exact text."
+    )
+)
+source_app.add_typer(instructions_app, name="instructions", rich_help_panel=_SECTION_ACCESS)
 
 
 _console = Console()
@@ -181,6 +190,7 @@ def _print_source_table(rows: list[dict]) -> None:
     table = Table(title=f"MCP sources ({len(rows)})")
     table.add_column("ID", style="cyan", no_wrap=True)
     table.add_column("NAME", style="bold")
+    table.add_column("DISPLAY NAME")
     table.add_column("TRANSPORT")
     table.add_column("ENDPOINT")
     table.add_column("AUTH")
@@ -206,15 +216,18 @@ def _print_source_table(rows: list[dict]) -> None:
         verdict = row.get("url_policy_verdict") or {}
         url_policy = str(verdict.get("verdict") or "")
         table.add_row(
-            str(row.get("id") or ""),
-            str(row.get("name") or ""),
-            str(row.get("transport") or ""),
-            str(endpoint),
-            str(auth),
-            url_policy,
-            "yes" if row.get("enabled", True) else "no",
-            _last_check_cell(row),
-            _creator_cell(row),
+            *terminal_row(
+                row.get("id"),
+                row.get("name"),
+                row.get("display_name") or "",
+                row.get("transport"),
+                endpoint,
+                auth,
+                url_policy,
+                "yes" if row.get("enabled", True) else "no",
+                _last_check_cell(row),
+                _creator_cell(row),
+            )
         )
     _console.print(table)
 
@@ -230,13 +243,15 @@ def _print_tool_table(rows: list[dict], *, title: str = "MCP tools") -> None:
     table.add_column("ENABLED")
     for row in rows:
         table.add_row(
-            str(row.get("tool_id") or row.get("id") or ""),
-            str(row.get("source_id") or row.get("source_name") or ""),
-            str(row.get("original_name") or ""),
-            str(row.get("exposed_name") or ""),
-            str(row.get("mode") or ""),
-            str(row.get("schedule") or ""),
-            "yes" if row.get("enabled", True) else "no",
+            *terminal_row(
+                row.get("tool_id") or row.get("id"),
+                row.get("source_id") or row.get("source_name"),
+                row.get("original_name"),
+                row.get("exposed_name"),
+                row.get("mode"),
+                row.get("schedule"),
+                "yes" if row.get("enabled", True) else "no",
+            )
         )
     _console.print(table)
 
@@ -276,10 +291,12 @@ def _print_discovered_tools(rows: list[dict]) -> None:
         if len(schema_summary) > 40:
             schema_summary = schema_summary[:37] + "..."
         table.add_row(
-            str(row.get("original_name") or row.get("name") or ""),
-            desc,
-            _mutating_label(row),
-            schema_summary,
+            *terminal_row(
+                row.get("original_name") or row.get("name"),
+                desc,
+                _mutating_label(row),
+                schema_summary,
+            )
         )
     _console.print(table)
 
@@ -296,11 +313,13 @@ def _print_proposals(rows: list[dict]) -> None:
         if len(rationale) > 50:
             rationale = rationale[:47] + "..."
         table.add_row(
-            str(row.get("original_name") or row.get("name") or ""),
-            str(row.get("suggested_mode") or row.get("mode") or ""),
-            str(row.get("suggested_exposed_name") or row.get("exposed_name") or ""),
-            str(row.get("schedule") or ""),
-            rationale,
+            *terminal_row(
+                row.get("original_name") or row.get("name"),
+                row.get("suggested_mode") or row.get("mode"),
+                row.get("suggested_exposed_name") or row.get("exposed_name"),
+                row.get("schedule"),
+                rationale,
+            )
         )
     _console.print(table)
 
@@ -312,9 +331,17 @@ def _print_proposals(rows: list[dict]) -> None:
 
 @source_app.command("add", rich_help_panel=_SECTION_SOURCES)
 def source_add(
-    name: str = typer.Argument(
-        ...,
-        help="Source name: letters, digits and underscores, not starting with a digit, max 64 chars (e.g. 'crm_internal')",
+    name: Optional[str] = typer.Argument(
+        None,
+        help=(
+            "Source technical name: letters, digits and underscores, not starting with a digit, max 64 chars "
+            "(e.g. 'crm_internal'). Optional with --display-name: the server makes it from the display name."
+        ),
+    ),
+    display_name: Optional[str] = typer.Option(
+        None,
+        "--display-name",
+        help="Name people see, free text up to 120 characters (e.g. 'Keboola CRM')",
     ),
     transport: str = typer.Option(
         ...,
@@ -367,7 +394,10 @@ def source_add(
     verbatim to the server. The actual secret value never leaves the agnes
     box — the CLI only passes the env-var name to dereference.
     """
-    if not is_safe_identifier(name.strip()):
+    if name is None and not (display_name or "").strip():
+        typer.echo("give the source identifier or --display-name", err=True)
+        raise typer.Exit(2)
+    if name is not None and not is_safe_identifier(name.strip()):
         typer.echo(
             "source name must be a safe SQL identifier — letters, digits and underscores, "
             "not starting with a digit, max 64 chars (the sync engine refuses to attach "
@@ -397,7 +427,11 @@ def source_add(
         typer.echo("--url is only valid for --transport=sse|http", err=True)
         raise typer.Exit(2)
 
-    payload: dict = {"name": name, "transport": transport}
+    payload: dict = {"transport": transport}
+    if name is not None:
+        payload["name"] = name
+    if display_name:
+        payload["display_name"] = display_name
     if command:
         payload["command"] = command
     if args:
@@ -419,7 +453,7 @@ def source_add(
         _fail(resp)
     body = resp.json() or {}
     src_id = body.get("id") or body.get("source_id") or "?"
-    typer.echo(f"Registered MCP source: {name} (id={src_id})")
+    typer.echo(f"Registered MCP source: {body.get('name') or name} (id={src_id})")
 
 
 @source_app.command("list", rich_help_panel=_SECTION_SOURCES)
@@ -457,6 +491,7 @@ def source_show(
         return
     typer.echo(f"MCP source: {body.get('name', '?')} (id={body.get('id', src_id)})")
     for key in (
+        "display_name",
         "transport",
         "command",
         "args",
@@ -608,6 +643,71 @@ def member_access_clear(
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo(f"Member access cleared for {name_or_id}; existing grants were kept")
+
+
+def _print_instructions(view: dict) -> None:
+    if not view.get("received"):
+        typer.echo("This source has not sent instructions since the feature was turned on; run `test` to connect.")
+        return
+    text = view.get("received_text") or ""
+    if not text:
+        typer.echo(f"The source sends no instructions (last connection {view.get('received_at')}).")
+    else:
+        size = f"{view.get('received_chars')} characters"
+        if view.get("truncated"):
+            size += f", kept the first {view.get('limit_chars')}"
+        typer.echo(f"Received {view.get('received_at')} ({size}), sha {view.get('received_sha')}:")
+        typer.echo(text)
+    if view.get("approved_is_current"):
+        typer.echo(f"Approved by {view.get('approved_by')} at {view.get('approved_at')}; delivered to the model.")
+    elif view.get("approved"):
+        typer.echo(
+            f"An earlier text approved by {view.get('approved_by')} at {view.get('approved_at')} is still delivered; "
+            "the text above is new and waits for approval."
+        )
+    else:
+        typer.echo("Not approved; the model does not receive it.")
+
+
+@instructions_app.command("show")
+def instructions_show(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+    as_json: bool = typer.Option(False, "--json", help="Print the raw JSON response"),
+):
+    """Show the instructions the source sent and whether the model receives them."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_get(f"/api/admin/mcp-sources/{src_id}/instructions")
+    if resp.status_code != 200:
+        _fail(resp)
+    if as_json:
+        typer.echo(json.dumps(resp.json(), indent=2))
+        return
+    _print_instructions(resp.json())
+
+
+@instructions_app.command("approve")
+def instructions_approve(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+    sha: str = typer.Option(..., "--sha", help="The received sha that `show` printed, naming the text you reviewed"),
+):
+    """Approve the text the source sent, so the model receives it."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_put(f"/api/admin/mcp-sources/{src_id}/instructions", json={"received_sha": sha})
+    if resp.status_code != 200:
+        _fail(resp)
+    _print_instructions(resp.json())
+
+
+@instructions_app.command("revoke")
+def instructions_revoke(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+):
+    """Stop delivering the source's instructions to the model."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_delete(f"/api/admin/mcp-sources/{src_id}/instructions")
+    if resp.status_code not in (200, 204):
+        _fail(resp)
+    typer.echo(f"The model no longer receives instructions from {name_or_id}")
 
 
 @tool_app.command("grant")
@@ -1051,6 +1151,14 @@ def source_register_suggested(
     typer.echo(f"Registered {registered} tool(s) on source {name_or_id}.")
 
 
+def _materialize_problems(body: dict) -> list[str]:
+    problems = [body["note"]] if body.get("note") else []
+    for entry in body.get("errors") or []:
+        if isinstance(entry, dict) and entry.get("code") != "empty_upstream":
+            problems.append(f"{entry.get('tool', '?')}: {entry.get('error') or entry.get('code')}")
+    return problems
+
+
 @source_app.command("materialize", rich_help_panel=_SECTION_TOOLS)
 def source_materialize(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
@@ -1076,8 +1184,16 @@ def source_materialize(
     if resp.status_code not in (200, 202):
         _fail(resp)
     body = resp.json() or {}
+    problems = _materialize_problems(body)
     if as_json:
         typer.echo(json.dumps(body, indent=2))
+    elif problems:
+        typer.echo(f"Materialize did not complete for {name_or_id}:", err=True)
+        for problem in problems:
+            typer.echo(f"  {problem}", err=True)
+    if problems:
+        raise typer.Exit(1)
+    if as_json:
         return
     typer.echo(f"Materialize triggered for {name_or_id}{f' (tool {tool_id})' if tool_id else ''}.")
     for key, val in body.items():
@@ -1124,7 +1240,7 @@ def _parse_input_schema(value: str) -> dict:
     text = value
     if value.startswith("@"):
         try:
-            text = Path(value[1:]).expanduser().read_text(encoding="utf-8")
+            text = decode_user_text(Path(value[1:]).expanduser())
         except (OSError, UnicodeError) as exc:
             typer.echo(f"--input-schema: cannot read {value[1:]!r}: {exc}", err=True)
             raise typer.Exit(2) from exc
@@ -1307,7 +1423,7 @@ def tool_update(
         payload["description"] = description
     if description_file is not None:
         try:
-            payload["description"] = description_file.expanduser().read_text(encoding="utf-8")
+            payload["description"] = decode_user_text(description_file.expanduser())
         except (OSError, UnicodeError) as exc:
             typer.echo(f"--description-file: cannot read {str(description_file)!r}: {exc}", err=True)
             raise typer.Exit(2) from exc

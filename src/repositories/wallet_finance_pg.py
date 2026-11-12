@@ -412,6 +412,7 @@ class MandateFilter:
     user_id: str | None = None
     agent_id: str | None = None
     mandate_id: str | None = None
+    mandate_ids: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -433,6 +434,9 @@ def _mandate_where(f: MandateFilter) -> tuple[list[str], dict[str, Any]]:
         if value is not None:
             clauses.append(f"{column} = :{name}")
             params[name] = value
+    if f.mandate_ids is not None:
+        clauses.append("sm.id = ANY(:mandate_ids)")
+        params["mandate_ids"] = list(f.mandate_ids)
     if f.status is not None and f.status not in get_args(MandateStatus):
         raise InvalidFinanceQuery(f"unknown mandate status: {f.status}")
     if f.status is not None:

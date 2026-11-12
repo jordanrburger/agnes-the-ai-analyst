@@ -1,0 +1,89 @@
+name: outdoor_gear_retail_operations
+node_types:
+  supplier:
+    description: A vendor company that supplies gear or materials to the company.
+    attrs:
+      location:
+        description: City or town where the supplier is based or runs its main workshop.
+      onboarding_date:
+        description: Date the supplier completed vendor onboarding.
+      payment_terms:
+        description: Payment terms in the signed supplier contract, e.g. net 45.
+      contract_date:
+        description: Date the supplier contract was signed or reviewed by Finance.
+  product:
+    description: A gear product sold by the company.
+    attrs:
+      launch_season:
+        description: Season and year the product first launched.
+      main_defect:
+        description: Main defect or return cause reported in incident reports.
+      review_date:
+        description: Date of the latest merchandising range review.
+  product_line:
+    description: A merchandising line that products are placed in, e.g. Summit, Trail,
+      Coastal.
+    attrs: {}
+  store:
+    description: A physical retail store.
+    attrs:
+      review_score:
+        description: Latest operations review score out of 5.
+      review_date:
+        description: Date of the latest operations review.
+  region:
+    description: A geographic region that stores belong to.
+    attrs: {}
+  campaign:
+    description: A marketing or sales campaign.
+    attrs:
+      discount_percent:
+        description: Percentage discount offered to shoppers during the campaign.
+      approval_date:
+        description: Date the campaign brief was approved or signed off.
+  person:
+    description: An employee of the company.
+    attrs:
+      department:
+        description: Department the person works in, e.g. Finance.
+edge_types:
+  supplies:
+    src: supplier
+    dst: product
+    description: The supplier supplies the product under a contract.
+  contract_owned_by:
+    src: supplier
+    dst: person
+    description: The person who owns the supplier's contract.
+  in_line:
+    src: product
+    dst: product_line
+    description: The product is placed in the product line.
+  incident_handled_by:
+    src: product
+    dst: person
+    description: The person who handles incident reports for the product.
+  store_in_region:
+    src: store
+    dst: region
+    description: The store belongs to the region.
+  store_led_by:
+    src: store
+    dst: person
+    description: The person who is operations lead for the store.
+  stocks:
+    src: store
+    dst: product
+    description: The store stocks or sets aside shelf space for the product.
+  campaign_features:
+    src: campaign
+    dst: product
+    description: The campaign's hero or promoted product.
+  campaign_led_by:
+    src: campaign
+    dst: person
+    description: The person who leads the campaign.
+  campaign_runs_in:
+    src: campaign
+    dst: store
+    description: The campaign runs in or is rolled out to the store.

@@ -390,7 +390,7 @@ describe('MarketplacesPage', () => {
         ]),
     })
     await screen.findByText('Acme Marketplace')
-    await vi.waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
+    await waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
     expect(screen.queryByText(/granted to no group/)).toBeNull()
   })
 
@@ -400,7 +400,7 @@ describe('MarketplacesPage', () => {
       'GET /api/admin/grants': () => json([]),
     })
     await screen.findByText('Acme Marketplace')
-    await vi.waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
+    await waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
     expect(screen.queryByText(/granted to no group/)).toBeNull()
   })
 
@@ -436,7 +436,7 @@ describe('MarketplacesPage', () => {
         json({ admin_disabled: false, marketplace_id: 'acme', plugin_name: 'my-plugin' }),
     })
     await screen.findByText('Acme Marketplace')
-    await vi.waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
+    await waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
     expect(screen.queryByText(/granted to no group/)).toBeNull()
     const grantReads = () => calls.filter((c) => c.path === '/api/admin/grants').length
     const before = grantReads()
@@ -449,6 +449,6 @@ describe('MarketplacesPage', () => {
     await userEvent.click(within(dialog).getByRole('checkbox'))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Disable plugin' }))
     await screen.findByText('Disabled my-plugin — revoked 1 grant')
-    await vi.waitFor(() => expect(grantReads()).toBeGreaterThan(before))
+    await waitFor(() => expect(grantReads()).toBeGreaterThan(before))
   })
 })

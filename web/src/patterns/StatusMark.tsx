@@ -1,9 +1,21 @@
-import { LoaderCircleIcon, OctagonAlertIcon, TriangleAlertIcon } from '@keboola/design/icons'
+import {
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleMinusIcon,
+  ClockIcon,
+  LoaderCircleIcon,
+  OctagonAlertIcon,
+  TriangleAlertIcon,
+} from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { SETTLED_TONES, STATUS_COLOR, STATUS_WORDS, type StatusTone } from './statusWords'
 import './StatusMark.css'
 
-function markFor(tone: StatusTone, px: number): ReactNode {
+function markFor(tone: StatusTone, px: number, glyph = false): ReactNode {
+  if (glyph) {
+    const quiet = quietGlyph(tone, px)
+    if (quiet) return quiet
+  }
   switch (tone) {
     case 'needs-you':
     case 'stuck':
@@ -21,6 +33,26 @@ function markFor(tone: StatusTone, px: number): ReactNode {
   }
 }
 
+function quietGlyph(tone: StatusTone, px: number): ReactNode {
+  switch (tone) {
+    case 'ready':
+    case 'nothing-new':
+      return <CircleCheckIcon aria-hidden size={px} className="status-mark__shape" />
+    case 'draft':
+    case 'scheduled':
+      return <CircleDashedIcon aria-hidden size={px} className="status-mark__shape" />
+    case 'paused':
+    case 'waiting':
+      return <ClockIcon aria-hidden size={px} className="status-mark__shape" />
+    case 'stopped':
+    case 'unpublished':
+    case 'unavailable':
+      return <CircleMinusIcon aria-hidden size={px} className="status-mark__shape" />
+    default:
+      return null
+  }
+}
+
 export interface StatusMarkProps {
   tone: StatusTone
   label?: string
@@ -28,6 +60,7 @@ export interface StatusMarkProps {
   quiet?: boolean
   compact?: boolean
   bare?: boolean
+  glyph?: boolean
   className?: string
 }
 
@@ -38,12 +71,13 @@ export function StatusMark({
   quiet = false,
   compact = false,
   bare = false,
+  glyph = false,
   className,
 }: StatusMarkProps) {
   if (quiet && SETTLED_TONES.has(tone)) return null
   const word = label ?? STATUS_WORDS[tone]
   const color = STATUS_COLOR[tone]
-  const mark = markFor(tone, size === 'md' && !compact && !bare ? 15 : 13)
+  const mark = markFor(tone, size === 'md' && !compact && !bare ? 15 : 13, glyph)
   const boxed = ['status-mark', 'status-mark--compact', className].filter(Boolean).join(' ')
   if (bare) {
     if (!mark) return null

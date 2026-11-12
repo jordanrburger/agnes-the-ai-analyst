@@ -44,6 +44,7 @@ from app.auth.super_admin import admin_reaches_private_content, reads_transcript
 from app.job_correlation import stamp_request_id
 from src.repositories import audit_repo, jobs_repo
 from src.repositories.agent_job_protocol_pg import DURABLE_AGENT_JOB_KIND
+from src.route_compare import JOB_KIND as ROUTE_COMPARE_JOB_KIND
 
 logger = logging.getLogger(__name__)
 
@@ -167,12 +168,25 @@ async def enqueue_job(
     """
     from app.worker.registry import CHAT_BOUND_JOB_KINDS, JOB_KINDS
 
+    from src.agents_managed import is_managed
+
+    if isinstance(payload.payload, dict) and is_managed(payload.payload.get("agent_id")):
+        raise HTTPException(status_code=400, detail="agent_managed: a managed copy of an agent cannot be started here")
+
     if payload.kind == DURABLE_AGENT_JOB_KIND:
         raise HTTPException(
             status_code=400,
             detail=(
                 f"{DURABLE_AGENT_JOB_KIND!r} jobs are created only with their run and binding; "
                 "start an agent run through POST /api/v1/agents/{slug}/responses instead"
+            ),
+        )
+    if payload.kind == ROUTE_COMPARE_JOB_KIND:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{ROUTE_COMPARE_JOB_KIND!r} jobs spend money and are queued only by a super admin's confirmed "
+                "POST /api/admin/telemetry/route-compare"
             ),
         )
     if payload.kind not in JOB_KINDS and payload.kind not in CHAT_BOUND_JOB_KINDS:

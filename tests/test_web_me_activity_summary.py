@@ -608,6 +608,26 @@ class TestMeActivityPageRendering:
         assert "A little friendly competition" not in resp.text
         assert "Better together" not in resp.text
 
+    def test_upload_only_says_whether_the_viewer_holds_a_telemetry_token(self, seeded_app, monkeypatch):
+        from app import switches
+        from src.repositories import access_token_repo
+
+        client, headers = seeded_app["client"], _auth(seeded_app["analyst_token"])
+
+        def read():
+            summary = client.get("/api/me/stats/summary", headers=headers).json()
+            me = client.get("/api/me", headers=headers).json()
+            return summary["upload_only"], me["telemetry"]["off_notice"]
+
+        assert read() == (None, False)
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_off_notice" or real(name))
+        assert read() == (True, True)
+        access_token_repo().create(
+            id="tel1", user_id="analyst1", name="telemetry", token_hash="h1", prefix="p1", scopes="telemetry"
+        )
+        assert read() == (False, True)
+
 
 class TestLeaderboardAudit:
     """`GET /api/me/stats/summary` declares `usage.leaderboard_view` and is in

@@ -285,8 +285,9 @@ class AgentQuestionsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT q.addressee_message_id, q.id, q.state, q.expires_at, q.answered_at, q.late_answer_at, "
-                        "(p.agent_id IS NOT NULL) AS paused "
+                        "(p.agent_id IS NOT NULL) AS paused, (a.owner_user_id = q.addressee_user_id) AS for_owner "
                         "FROM agent_questions q LEFT JOIN agent_pauses p ON p.agent_id = q.agent_id "
+                        "LEFT JOIN agents a ON a.id = q.agent_id "
                         "WHERE q.addressee_message_id = ANY(CAST(:ids AS text[])) AND q.addressee_user_id = :u"
                     ),
                     {"ids": ids, "u": addressee_user_id},

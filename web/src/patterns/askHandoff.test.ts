@@ -68,7 +68,12 @@ describe('reading the hand-off on /chat', () => {
   it('hands the Home question over once, with the item it is about', () => {
     const about = { kind: 'issue', key: 'A-1', title: 'Fix it' }
     stash(ASK_HANDOFF_KEY, { text: ' Why? ', files: 2, at: 1_000, about })
-    expect(takeHomeAsk(1_000 + HANDOFF_MAX_AGE_MS)).toEqual({ text: 'Why?', files: 2, about })
+    expect(takeHomeAsk(1_000 + HANDOFF_MAX_AGE_MS)).toEqual({
+      text: 'Why?',
+      files: 2,
+      about,
+      send: false,
+    })
     expect(sessionStorage.getItem(ASK_HANDOFF_KEY)).toBeNull()
     expect(takeHomeAsk(1_000)).toBeNull()
   })
@@ -78,7 +83,12 @@ describe('reading the hand-off on /chat', () => {
     expect(takeHomeAsk(1_001 + HANDOFF_MAX_AGE_MS)).toBeNull()
     expect(sessionStorage.getItem(ASK_HANDOFF_KEY)).toBeNull()
     stash(ASK_HANDOFF_KEY, { text: 'Why?', at: 1_000, about: { kind: 'email', title: 'x' } })
-    expect(takeHomeAsk(1_000)).toEqual({ text: 'Why?', files: 0, about: null })
+    expect(takeHomeAsk(1_000)).toEqual({ text: 'Why?', files: 0, about: null, send: false })
+  })
+
+  it('marks a question the Ask or search box asked as one to send', () => {
+    stash(ASK_HANDOFF_KEY, { text: 'Why?', files: 0, at: 1_000, send: true })
+    expect(takeHomeAsk(1_000)?.send).toBe(true)
   })
 
   it('reads a known tool once and refuses an unknown one', () => {

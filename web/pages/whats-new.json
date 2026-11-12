@@ -7,11 +7,7 @@
     "spa": true,
     "title": "What's new",
     "chrome": "app",
-    "admin": false,
-    "legacy": false
+    "admin": false
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

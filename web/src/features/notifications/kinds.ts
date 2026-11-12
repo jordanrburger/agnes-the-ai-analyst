@@ -1,4 +1,5 @@
 import type { KindGlyphName } from '../../patterns/KindGlyph'
+import { pluralWord } from '../../patterns/pluralize'
 
 export type KindTone = 'library' | 'plugin' | 'memory' | 'agent' | 'neutral'
 export type InboxGlyph = KindGlyphName | 'wallet'
@@ -33,9 +34,13 @@ const KINDS: Record<string, KindStyle> = {
   admin_queue: { label: 'Admin queue', glyph: 'fallback', tone: 'neutral' },
   artifact_access_request: { label: 'Access request', glyph: 'doc', tone: 'library' },
   artifact_access_request_declined: { label: 'Access request', glyph: 'doc', tone: 'library' },
+  connection_access_request: { label: 'Connection access', glyph: 'connection', tone: 'neutral' },
+  connection_access_decision: { label: 'Connection access', glyph: 'connection', tone: 'neutral' },
   artifact_expiry: { label: 'Expiry', glyph: 'doc', tone: 'library' },
   artifact_code_review: { label: 'Live data review', glyph: 'doc', tone: 'library' },
   artifact_mention: { label: 'Mention', glyph: 'doc', tone: 'library' },
+  artifact_ownership_offer: { label: 'Ownership offer', glyph: 'doc', tone: 'library' },
+  artifact_ownership_answered: { label: 'Offer answered', glyph: 'doc', tone: 'library' },
   artifact_share: { label: 'Shared with you', glyph: 'doc', tone: 'library' },
   artifact_watch: { label: 'Watch', glyph: 'doc', tone: 'library' },
   store_verification: { label: 'Store', glyph: 'plugins', tone: 'plugin' },
@@ -43,7 +48,17 @@ const KINDS: Record<string, KindStyle> = {
   corporate_memory_pending: { label: 'Corporate Memory', glyph: 'memory', tone: 'memory' },
   folder_reindex: { label: 'Folder reindex', glyph: 'library', tone: 'library' },
   sharepoint_crawl_overdue: { label: 'SharePoint crawl', glyph: 'library', tone: 'library' },
+  service_account_token_expiry: {
+    label: 'Service account token',
+    glyph: 'connection',
+    tone: 'neutral',
+  },
+  service_problem: { label: 'Service problem', glyph: 'connection', tone: 'neutral' },
   issue_support_reply: { label: 'Your report', glyph: 'flag', tone: 'neutral' },
+  issue_participant: { label: 'Participant', glyph: 'flag', tone: 'neutral' },
+  issue_awaiting_reply: { label: 'Waiting for your reply', glyph: 'flag', tone: 'neutral' },
+  issue_responder: { label: 'Assigned to your team', glyph: 'flag', tone: 'neutral' },
+  data_request_resolved: { label: 'Your data request', glyph: 'flag', tone: 'neutral' },
   agent_share_decision: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_declined: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_changed: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
@@ -56,6 +71,39 @@ const KINDS: Record<string, KindStyle> = {
   memory_capture: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
   memory_curator: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
   memory_curator_role: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
+  memory_sensitive_archive: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
+  decision_confirmation_requested: {
+    label: 'Decision waiting for your confirmation',
+    glyph: 'flag',
+    tone: 'neutral',
+  },
+  decision_rejected: { label: 'Decision not confirmed', glyph: 'flag', tone: 'neutral' },
+  decision_retired: { label: 'Decision retired', glyph: 'flag', tone: 'neutral' },
+  decision_linked: { label: 'Your decision answers a request', glyph: 'flag', tone: 'neutral' },
+  decision_request_routed: {
+    label: 'Decision request in your area',
+    glyph: 'question',
+    tone: 'neutral',
+  },
+  decision_request_draft: {
+    label: 'Your agent drafted a request',
+    glyph: 'question',
+    tone: 'neutral',
+  },
+  decision_request_resolved: {
+    label: 'Decision request answered',
+    glyph: 'question',
+    tone: 'neutral',
+  },
+  metric_owner: { label: 'Metric needs your attention', glyph: 'metric', tone: 'neutral' },
+  certification_request_resolved: {
+    label: 'Your certification request',
+    glyph: 'metric',
+    tone: 'neutral',
+  },
+  semantic_sync_prune_skipped: { label: 'Semantic layer sync', glyph: 'metric', tone: 'neutral' },
+  knowledge_report: { label: 'Reported in Brain', glyph: 'flag', tone: 'neutral' },
+  knowledge_report_resolved: { label: 'Your report was resolved', glyph: 'flag', tone: 'neutral' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {
@@ -68,6 +116,7 @@ const ADMIN_QUEUES: Record<string, KindStyle> = {
   semantic_findings: { label: 'Semantic finding', glyph: 'metric', tone: 'neutral' },
   semantic_reports: { label: 'Wrong-answer report', glyph: 'flag', tone: 'neutral' },
   certification_requests: { label: 'Certification request', glyph: 'metric', tone: 'neutral' },
+  data_requests: { label: 'Data request', glyph: 'flag', tone: 'neutral' },
   source_gaps: { label: 'Source gaps', glyph: 'memory', tone: 'memory' },
   open_questions: { label: 'Open questions', glyph: 'memory', tone: 'memory' },
   memory_review: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
@@ -95,6 +144,7 @@ export const QUEUE_GROUP_LABELS: Record<string, string> = {
   semantic_findings: 'Semantic findings',
   semantic_reports: 'Wrong-answer reports',
   certification_requests: 'Certification requests',
+  data_requests: 'Data requests',
   source_gaps: 'Source gaps',
   open_questions: 'Open questions',
   memory_review: 'Memory review',
@@ -111,12 +161,13 @@ const QUEUE_NOUNS: Record<string, [string, string]> = {
   semantic_findings: ['semantic finding', 'semantic findings'],
   semantic_reports: ['wrong-answer report', 'wrong-answer reports'],
   certification_requests: ['certification request', 'certification requests'],
+  data_requests: ['data request', 'data requests'],
 }
 
 export function olderLabel(queue: string, count: number | null): string {
   const [one, many] = QUEUE_NOUNS[queue] ?? ['item', 'items']
   if (count === null) return `Older ${many}`
-  return `${count} older ${count === 1 ? one : many}`
+  return `${count} older ${pluralWord(count, one, many)}`
 }
 
 export function isQueueKey(key: string): boolean {
@@ -135,8 +186,8 @@ export function isRolledUp(item: { kind: string; target_type?: string | null }):
   return item.kind === 'admin_queue' && ROLLED_UP_QUEUES.has(item.target_type ?? '')
 }
 
-export function rolledUpCount(item: { title: string }): number | null {
-  const match = /\d+/.exec(item.title)
+export function rolledUpCount(item: { title: string; body?: string | null }): number | null {
+  const match = /\d+/.exec(item.title) ?? /^\d+/.exec(item.body ?? '')
   return match ? Number(match[0]) : null
 }
 
@@ -187,6 +238,7 @@ export function kindStyle(kind: string, targetType?: string | null): KindStyle {
 const QUEUE_AREAS: [string, string][] = [
   ['/admin/store/lint', 'Store lint'],
   ['/admin/improvement/source-gaps', 'Source gaps'],
+  ['/admin/improvement/data-requests', 'Data requests'],
   ['/admin/improvement/questions', 'Open knowledge questions'],
   ['/admin/improvement', 'Improvement'],
   ['/admin/semantic-layer', 'Semantic layer'],
@@ -213,8 +265,22 @@ export function queueArea(url: string | null | undefined): string {
   return hit ? hit[1] : 'Admin queue'
 }
 
-export function kindLabel(item: { kind: string; target_type?: string | null }): string {
-  return kindStyle(item.kind, item.target_type).label
+export function namedQueueTitle(item: {
+  kind: string
+  target_type?: string | null
+  title?: string
+  body?: string | null
+}): string | null {
+  return isRolledUp(item) && item.body && item.title ? item.title : null
+}
+
+export function kindLabel(item: {
+  kind: string
+  target_type?: string | null
+  title?: string
+  body?: string | null
+}): string {
+  return namedQueueTitle(item) ?? kindStyle(item.kind, item.target_type).label
 }
 
 export function backlogCount(item: { title: string }): number | null {

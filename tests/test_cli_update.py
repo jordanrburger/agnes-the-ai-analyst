@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from contextlib import contextmanager
 
@@ -77,6 +78,21 @@ def test_run_step_records_nonzero_typer_exit():
     assert report == [{"stage": "demo", "status": "error", "detail": "exit_code=1"}]
 
 
+def test_run_step_names_the_cause_a_typer_exit_printed(capsys):
+    report: list[dict] = []
+
+    def fails():
+        typer.echo("warn: could not check for subscribed plugins", err=True)
+        typer.echo("HTTP 401: auth_failed\n  hint: Token expired", err=True)
+        raise typer.Exit(1)
+
+    upd._run_step("workspace", fails, report)
+    assert report == [
+        {"stage": "workspace", "status": "error", "detail": "exit_code=1: HTTP 401: auth_failed hint: Token expired"}
+    ]
+    assert "auth_failed" in capsys.readouterr().err
+
+
 # --- lock: single-runner --------------------------------------------------------
 
 
@@ -113,6 +129,17 @@ def test_marketplace_bootstraps_when_clone_missing(monkeypatch, tmp_path):
     upd._step_marketplace(report=report)
     assert calls == [(False, True)]
     assert report[0]["status"] == "bootstrapped"
+
+
+def test_the_cause_of_a_long_git_error_keeps_its_closing_line():
+    git_error = (
+        f"Cloning into '/home/user/{'deep/' * 40}marketplace'...\n"
+        "remote: blocked by edge allowlist\n"
+        "fatal: unable to access 'https://agnes.test/marketplace.git/': The requested URL returned error: 403"
+    )
+    tail = upd._StderrTail(io.StringIO())
+    tail.write(git_error)
+    assert tail.cause().endswith("marketplace.git/': The requested URL returned error: 403")
 
 
 def test_step_marketplace_quiet_swallows_refresh_stdout(monkeypatch, tmp_path, capsys):
@@ -167,8 +194,27 @@ def test_marketplace_reconciles_only_on_drift(monkeypatch, tmp_path):
     monkeypatch.setattr(rm, "refresh_marketplace", fake_refresh)
     report: list[dict] = []
     upd._step_marketplace(report=report)
-    assert seq == [(True, False), (False, False)]  # check, then full on drift
+    assert seq == [(True, False), (False, True)]
     assert report[0]["status"] == "reconciled"
+
+
+def test_marketplace_check_failure_names_the_cause(monkeypatch, tmp_path, capsys):
+    import cli.commands.refresh_marketplace as rm
+
+    (tmp_path / "clone" / "marketplace" / ".git").mkdir(parents=True)
+    use_clone(monkeypatch, tmp_path / "clone" / "marketplace")
+    monkeypatch.setattr(rm, "_verify_profile_marketplace", lambda: None)
+    fatal = "fatal: unable to access 'https://agnes.test/marketplace.git/': Could not resolve host: agnes.test"
+
+    def fake_refresh(*, check, bootstrap):
+        typer.echo(fatal + "\n", err=True)
+        raise typer.Exit(1)
+
+    monkeypatch.setattr(rm, "refresh_marketplace", fake_refresh)
+    report: list[dict] = []
+    upd._step_marketplace(report=report, quiet=True)
+    assert report == [{"stage": "marketplace", "status": "error", "detail": f"check exit=1: {fatal}"}]
+    assert fatal in capsys.readouterr().err
 
 
 def test_marketplace_skips_full_when_no_drift(monkeypatch, tmp_path):
@@ -211,6 +257,9 @@ def test_marketplace_reenables_plugins_when_settings_reset_no_drift(monkeypatch,
 
     monkeypatch.setattr(rm, "refresh_marketplace", fake_refresh)
     monkeypatch.setattr(rm, "_read_marketplace_plugin_versions", lambda: {"flea": "1.0", "finance-common": "2.0"})
+    monkeypatch.setattr(
+        rm, "_list_installed_agnes_plugins", lambda target="project": {"flea": "1.0", "finance-common": "2.0"}
+    )
 
     ws = tmp_path / "ws"
     (ws / ".claude").mkdir(parents=True)
@@ -288,11 +337,15 @@ def test_default_mode_converges_and_writes_report(monkeypatch, tmp_path):
 
     # Step 5: pull stub.
     import cli.lib.pull as pull
+    from cli import maintenance
 
-    monkeypatch.setattr(pull, "run_pull", lambda *a, **k: _FakePull())
+    retrying: list[bool] = []
+    monkeypatch.setattr(pull, "run_pull", lambda *a, **k: retrying.append(maintenance._blip_retries) or _FakePull())
 
     result = runner.invoke(update_app, ["--json"])
     assert result.exit_code == 0, result.output
+    assert retrying == [True]
+    assert maintenance._blip_retries is False
 
     # CLAUDE.md overwritten with server content; old content preserved in a .bak.
     assert (workspace / "CLAUDE.md").read_text(encoding="utf-8") == "NEW server content\n"
@@ -1141,6 +1194,7 @@ def test_marketplace_no_drift_prune_is_silent_under_quiet(monkeypatch, tmp_path,
 
     monkeypatch.setattr(rm, "refresh_marketplace", fake_refresh)
     monkeypatch.setattr(rm, "_read_marketplace_plugin_versions", lambda: {"flea": "1.0"})
+    monkeypatch.setattr(rm, "_list_installed_agnes_plugins", lambda target="project": {"flea": "1.0"})
 
     ws = tmp_path / "ws"
     (ws / ".claude").mkdir(parents=True)

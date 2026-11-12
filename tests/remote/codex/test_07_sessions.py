@@ -17,6 +17,7 @@ from tests.remote.codex._sessions import (
     calls_since,
     clean_uploads_after,
     column,
+    command_of,
     global_enable,
     ledger_counts,
     ledger_rows,
@@ -37,6 +38,21 @@ from tests.remote.codex._sessions import (
 )
 
 pytestmark = [pytest.mark.remote, pytest.mark.codex, pytest.mark.codex_area(7)]
+
+
+def _hook_started_update(driver, start: int) -> bool:
+    calls = driver.invocations()[start:]
+    hook_at = next(
+        (i for i, c in enumerate(calls) if command_of(c.get("args") or [])[:2] == ["hook", "session-start"]), None
+    )
+    if hook_at is None:
+        return False
+    return any(
+        command_of(c.get("args") or [])[:1] == ["update"]
+        and ("hook" in (c.get("parent") or "") or (c.get("args") or [])[:1] == ["--profile"])
+        for c in calls[hook_at + 1 :]
+    )
+
 
 PERSONA = "analyst_a"
 
@@ -84,7 +100,7 @@ def test_update_session_start_and_enable_upload_nothing(session_ws, client, remo
     enable = global_enable(driver)
     hook = driver.agnes("hook", "session-start", "--client", "codex", cwd=ws, timeout=120)
     hook_update = wait_for(
-        lambda: any("hook" in (c.get("parent") or "") for c in calls_since(driver, start, "update")),
+        lambda: _hook_started_update(driver, start),
         120,
         remote_config.poll_interval_s,
     )
@@ -238,9 +254,15 @@ def test_two_concurrent_sessions_upload_once_each_without_double_usage(session_w
     for run in runs:
         assert run.returncode == 0 and run.thread_id, _ok(run)
     keys = [session_key(r.thread_id) for r in runs]
-    by_hooks = wait_for(
-        lambda: all(k in ledger_counts(ws) for k in keys), remote_config.upload_poll_s, remote_config.poll_interval_s
-    )
+    missing: list[str] = list(keys)
+
+    def _all_uploaded() -> bool:
+        counts = ledger_counts(ws)
+        missing[:] = [k for k in keys if k not in counts]
+        return not missing
+
+    by_hooks = wait_for(_all_uploaded, remote_config.upload_poll_s, remote_config.poll_interval_s)
+    assert by_hooks, f"each concurrent session's SessionEnd hook must upload it; not uploaded: {missing}"
 
     rows = ledger_rows(ws)
     repeated = [pair for pair, n in Counter(rows).items() if pair[0] in keys and n > 1]
@@ -256,7 +278,6 @@ def test_two_concurrent_sessions_upload_once_each_without_double_usage(session_w
         usage={t: row_usage(row) for t, row in processed.items()},
         expected=expected,
     )
-    assert by_hooks, "each concurrent session's SessionEnd hook must upload it"
     assert not repeated, f"the same bytes were uploaded twice: {repeated}"
     for run in runs:
         assert names.count(session_file(run.thread_id)) == 1, f"{session_file(run.thread_id)} must be listed once"

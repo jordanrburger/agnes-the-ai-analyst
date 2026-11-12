@@ -3,35 +3,41 @@ import { plainDescription } from '../data-apps-index/columns'
 import type { DataAppRow } from '../data-apps-index/types'
 import type { Place, Sort } from './state'
 import type { ArtifactRowData } from './types'
+import type { TagCount } from './TagsField'
 
-export const PAGE = 'Page'
+export const PAGE = 'Artifact'
+export const SPACE = 'Space'
 export const APP = 'App'
-export const KINDS = [PAGE, APP] as const
+export const KINDS = [PAGE, SPACE, APP] as const
+export const LEGACY_KINDS: Record<string, string> = { Page: PAGE }
 export const NOT_PUBLISHED = 'Not published yet'
 export const HOSTED = 'Hosted'
 export const LINKED = 'Linked'
 export const HOSTING = [HOSTED, LINKED] as const
 export const APP_STATES = ['Running', 'Sleeping', 'Publishing', 'Stopped', 'Failed', NOT_PUBLISHED]
 export const KIND_HINTS = {
-  [PAGE]: 'Page: something to read, comment on and present.',
+  [PAGE]: 'Artifact: something to read, comment on and present.',
+  [SPACE]: 'Space: a set of artifacts with a path through them.',
   [APP]: 'App: a tool you use, like a planner, form or explorer.',
 } as const
 
 const APP_PREFIX = 'app:'
 const ACCESS = { private: 'only_owner', shared: 'selected', workspace: 'everyone' } as const
 
-export function kindOf(row: ArtifactRowData): typeof PAGE | typeof APP {
-  return row.app ? APP : PAGE
+export function kindOf(row: ArtifactRowData): typeof PAGE | typeof SPACE | typeof APP {
+  return row.app ? APP : row.is_space ? SPACE : PAGE
 }
 
 export function appDetailsHref(app: DataAppRow): string {
   return `/apps/detail/${encodeURIComponent(app.slug)}`
 }
 
-type AppLike = Pick<DataAppRow, 'kind' | 'state'>
+type AppLike = Pick<DataAppRow, 'kind' | 'state'> & { trashed_at?: string | null }
 
-export function canOpenApp(app: Pick<DataAppRow, 'reachable' | 'url'>): boolean {
-  return app.reachable === true && Boolean(app.url)
+export function canOpenApp(
+  app: Pick<DataAppRow, 'reachable' | 'url'> & { trashed_at?: string | null },
+): boolean {
+  return app.reachable === true && Boolean(app.url) && !app.trashed_at
 }
 
 export function isUnpublished(app: AppLike): boolean {
@@ -58,6 +64,7 @@ export function visibleAsAdmin(
 }
 
 export function appStatus(app: AppLike): { label: string; tone: StatusTone } | null {
+  if (app.trashed_at) return { label: 'In trash', tone: 'stopped' }
   if (app.kind === 'linked') return null
   if (app.state === 'error' || app.state === 'failed') return { label: 'Failed', tone: 'failed' }
   if (app.state === 'stopped') return { label: 'Stopped', tone: 'stopped' }
@@ -83,7 +90,9 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
     opens_total: app.opens_total ?? null,
     opens_unique: app.opens_unique ?? null,
     cover_url: app.cover_url ?? null,
+    ...(app.trashed_at ? { status: 'trashed' as const } : {}),
     access_label: app.visibility ? ACCESS[app.visibility] : null,
+    my_tags: app.my_labels ?? null,
     capabilities: { share: app.can_edit, edit: false, public_links: false, ask_agnes: false },
     app,
   }
@@ -131,7 +140,11 @@ export function mergeRows(
     ]
   }
   const time = (row: ArtifactRowData) =>
-    Date.parse((sort === 'created' ? row.created_at : row.updated_at) ?? '') || 0
+    Date.parse(
+      (sort === 'created'
+        ? (row.effective_created_at ?? row.created_at)
+        : (row.effective_updated_at ?? row.updated_at)) ?? '',
+    ) || 0
   const by =
     sort === 'title'
       ? (a: ArtifactRowData, b: ArtifactRowData) => (a.title ?? '').localeCompare(b.title ?? '')
@@ -139,4 +152,20 @@ export function mergeRows(
         ? (a: ArtifactRowData, b: ArtifactRowData) => (b.opens_total ?? -1) - (a.opens_total ?? -1)
         : (a: ArtifactRowData, b: ArtifactRowData) => time(b) - time(a)
   return [...pages, ...apps].sort(by)
+}
+
+export function mergeTagCounts(
+  pageTags: readonly TagCount[],
+  apps: readonly Pick<DataAppRow, 'my_labels'>[],
+): TagCount[] {
+  const counts = new Map<string, number>(pageTags.map((t) => [t.tag, t.count]))
+  for (const app of apps)
+    for (const tag of app.my_labels ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+  return [...counts]
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => a.tag.localeCompare(b.tag))
+}
+
+export function appLabelsOn(apps: readonly Pick<DataAppRow, 'my_labels'>[]): boolean {
+  return apps.some((app) => app.my_labels != null)
 }

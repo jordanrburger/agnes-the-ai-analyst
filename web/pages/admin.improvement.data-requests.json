@@ -1,0 +1,15 @@
+{
+  "path": "/admin/improvement/data-requests",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Data requests",
+    "chrome": "admin",
+    "guard": "cant_answer_reports",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {}
+}

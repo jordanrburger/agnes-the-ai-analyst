@@ -236,7 +236,7 @@ def _may_write_secret(connection: Dict[str, Any], user_email: str, *, slot_key: 
         return False
 
 
-def _ensure_group(project: kp.DiscoveredProject) -> Dict[str, Any]:
+def _ensure_group(project: kp.DiscoveredProject) -> Optional[Dict[str, Any]]:
     from src.repositories import user_groups_repo
 
     return user_groups_repo().ensure(
@@ -620,8 +620,9 @@ def _provision_one(
     # project.
     try:
         group = _ensure_group(project)
-        outcome.group_id = group["id"]
-        outcome.group_name = group["name"]
+        if group is not None:
+            outcome.group_id = group["id"]
+            outcome.group_name = group["name"]
     except Exception:
         # The desired membership set is now incomplete — the sync may still
         # ADD, but must not REMOVE against a partial picture (Devin Review
@@ -875,7 +876,8 @@ def provision_projects(
             if _find_connection(stack_url, project.id) is None:
                 continue
             group = _ensure_group(project)
-            summary.desired_group_ids.append(group["id"])
+            if group is not None:
+                summary.desired_group_ids.append(group["id"])
         except Exception:
             summary.membership_removals_safe = False  # incomplete desired set — see the dataclass note
             logger.warning(

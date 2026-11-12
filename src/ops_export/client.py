@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from src.ops_export import http
+from src.ops_export import http, settings
 
 RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 RETRY_DELAYS_S = (2.0, 4.0, 8.0)
@@ -43,6 +43,7 @@ class StorageClient:
         connection_host: str,
         import_host: str,
         token: str,
+        project_id: str = "",
         *,
         send: Callable[..., tuple[int, bytes]] = http.send,
         sleep: Callable[[float], None] = time.sleep,
@@ -50,7 +51,12 @@ class StorageClient:
     ) -> None:
         self._connection = f"https://{connection_host}"
         self._import = f"https://{import_host}"
-        self._token = token
+        if not settings.is_pat(token):
+            self._auth_headers = {"X-StorageApi-Token": token}
+        elif project_id:
+            self._auth_headers = {"Authorization": f"Bearer {token}", "X-KBC-ProjectId": project_id}
+        else:
+            raise ValueError("a personal access token needs a project id")
         self._send = send
         self._sleep = sleep
         self._retry_delays_s = tuple(retry_delays_s)
@@ -58,7 +64,7 @@ class StorageClient:
     def _request(
         self, step: str, method: str, url: str, content: bytes | None = None, content_type: str | None = None
     ) -> tuple[int, bytes]:
-        headers = {"X-StorageApi-Token": self._token, "Accept": "application/json"}
+        headers = {**self._auth_headers, "Accept": "application/json"}
         if content_type:
             headers["Content-Type"] = content_type
         attempts = len(self._retry_delays_s) + 1

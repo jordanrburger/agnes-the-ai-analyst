@@ -28,7 +28,9 @@ export const RenameTopicDialog = ({
           </Button>
           <Button
             type="button"
-            disabled={!next || next === title}
+            disabledReason={
+              !next ? 'Enter a name.' : next === title ? 'Enter a different name.' : undefined
+            }
             onClick={() => {
               onRename(next)
               onClose()

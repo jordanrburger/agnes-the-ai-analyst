@@ -1850,3 +1850,47 @@ def test_reassert_enabled_plugins_guarded_for_named_profile(
     recorder.script(("claude", "plugin", "marketplace", "list", "--json"), stdout="[]")
     assert _reassert_enabled_plugins() == {"enabled": [], "settings_pruned": []}
     assert not (workspace / ".claude" / "settings.json").exists()
+
+
+def test_failed_install_names_the_command_that_drops_the_plugin(
+    recorder, claude_in_path, with_clone, with_token, tmp_path, monkeypatch, capsys
+):
+    from src.marketplace_filter import BUNDLE_PLUGIN_NAME
+
+    names = ["eng", "ops", "deck-by-ann", "lint-by-bo", BUNDLE_PLUGIN_NAME, "ghost"]
+    _set_marketplace_manifest(with_clone, [{"name": n, "version": "1.0.0"} for n in names])
+    recorder.script(("claude", "plugin", "list", "--json"), stdout="[]")
+    recorder.script(("claude", "plugin", "install"), returncode=1, stderr="Plugin has an invalid manifest file")
+    lookups = []
+
+    def _my_stack(path, **kwargs):
+        lookups.append(path)
+        return {
+            "curated": [
+                {"marketplace_id": "mkt", "plugin_name": "eng", "manifest_name": "eng"},
+                {"marketplace_id": "mkt", "plugin_name": "ops", "manifest_name": "ops", "is_required": True},
+            ],
+            "store": [
+                {"entity_id": "8f2c", "invocation_name": "deck-by-ann", "type": "plugin"},
+                {"entity_id": "77aa", "invocation_name": "lint-by-bo", "type": "skill"},
+            ],
+        }
+
+    monkeypatch.setattr(rm_module, "api_get_json", _my_stack)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.chdir(ws)
+    events = {"installed": [], "updated": [], "enabled": [], "removed": []}
+
+    rm_module._reconcile_with_manifest(events=events)
+
+    err = capsys.readouterr().err
+    assert rm_module._STORE_BUNDLE_NAME == BUNDLE_PLUGIN_NAME
+    assert len(events["failed"]) == len(names)
+    assert lookups == ["/api/my-stack"]
+    assert "To drop eng from your stack: agnes marketplace remove mkt/eng" in err
+    assert "ops is required for you, so only an admin can take it out of your stack." in err
+    assert "To drop deck-by-ann from your stack: agnes marketplace remove 8f2c" in err
+    assert f"{BUNDLE_PLUGIN_NAME} combines your Store skills and agents." in err
+    assert "To drop one from your stack: lint-by-bo: agnes marketplace remove 77aa" in err
+    assert "To drop ghost from your stack: find its id with `agnes marketplace search`" in err

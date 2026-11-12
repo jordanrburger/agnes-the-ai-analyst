@@ -8,11 +8,7 @@
     "title": "Chats",
     "chrome": "app",
     "admin": false,
-    "guard": "chat",
-    "legacy": false
+    "guard": "chat"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

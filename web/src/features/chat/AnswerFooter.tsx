@@ -1,13 +1,15 @@
 import { AnswerActions, type AnswerVote } from '@keboola/design'
-import { FilePlus, Pin, Zap } from '@keboola/design/icons'
+import { FilePlus, Info, Pin, Zap } from '@keboola/design/icons'
 import { useState } from 'react'
-import { ChatAnswerActions, Timestamp } from '../../patterns'
+import { ChatAnswerActions, formatExact, Timestamp, useLookNext } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { apiErrorCode } from '../../api/errorMessages'
 import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
+import type { BadAnswer, SendBadAnswer } from './badAnswer'
+import { QuickFeedbackCard } from './QuickFeedbackCard'
 import { PIN_COPY, pinFailureCopy, type PinCandidate, type PinToHome } from './pinHome'
 
-export type SendFeedback = (turnId: string, vote: AnswerVote, comment?: string) => Promise<boolean>
+export type SendFeedback = (turnId: string, vote: AnswerVote, comment?: string) => Promise<void>
 
 export interface AnswerPin {
   candidate: PinCandidate
@@ -18,20 +20,33 @@ export const AnswerFooter = ({
   createdAt,
   copyText,
   question,
+  canMakeAgent = true,
   turnId,
   onFeedback,
   onAskAgain,
   pinToHome,
+  onRunDetails,
+  onBadAnswer,
+  canFix = false,
+  focusComposer,
 }: {
   createdAt?: string
   copyText: string
   question: string
+  canMakeAgent?: boolean
   turnId: string | undefined
   onFeedback: SendFeedback
   onAskAgain: (() => void) | undefined
   pinToHome: AnswerPin | undefined
+  onRunDetails?: () => void
+  onBadAnswer?: SendBadAnswer
+  canFix?: boolean
+  focusComposer?: () => void
 }) => {
+  const next = useLookNext()
   const [vote, setVote] = useState<AnswerVote | null>(null)
+  const [askingWhy, setAskingWhy] = useState(false)
+  const [sendingWhy, setSendingWhy] = useState(false)
   const [pinned, setPinned] = useState(false)
   const [pinning, setPinning] = useState(false)
   const pinNow = (target: AnswerPin) => {
@@ -57,15 +72,37 @@ export const AnswerFooter = ({
       toast.warning("Couldn't send feedback.")
       return
     }
-    void onFeedback(turnId, next).then((ok) => {
-      if (ok) setVote(next)
-    })
+    onFeedback(turnId, next).then(
+      () => {
+        setVote(next)
+        setAskingWhy(next === 'down' && onBadAnswer !== undefined)
+      },
+      () => undefined,
+    )
   }
-  return (
-    <ChatAnswerActions time={createdAt ? <Timestamp value={createdAt} /> : undefined}>
+  const sendWhy = (detail: BadAnswer) => {
+    if (!turnId || !onBadAnswer) return
+    setSendingWhy(true)
+    onBadAnswer(turnId, question, detail).then(
+      () => {
+        setSendingWhy(false)
+        setAskingWhy(false)
+        focusComposer?.()
+      },
+      () => setSendingWhy(false),
+    )
+  }
+  const actions = (
+    <ChatAnswerActions time={!next && createdAt ? <Timestamp value={createdAt} /> : undefined}>
       <AnswerActions
         copyText={copyText}
+        groupDivider={next || undefined}
+        timestamp={next && createdAt ? formatExact(createdAt) : undefined}
+        voteStyle={next ? 'quiet' : undefined}
         extraActions={[
+          ...(onRunDetails
+            ? [{ id: 'run-details', label: 'Run details', icon: <Info />, onSelect: onRunDetails }]
+            : []),
           ...(pinToHome
             ? [
                 {
@@ -88,6 +125,10 @@ export const AnswerFooter = ({
                     }
                   },
                 },
+              ]
+            : []),
+          ...(copyText && canMakeAgent
+            ? [
                 {
                   id: 'agent',
                   label: 'Make it an agent',
@@ -102,16 +143,35 @@ export const AnswerFooter = ({
             : []),
         ]}
         onCopy={() => toast.success('Message copied')}
+        onCopyError={() => toast.warning("Couldn't copy to clipboard")}
         vote={vote}
         onVote={rate}
         labels={{ up: 'Good answer', down: 'Bad answer' }}
-        onDownComment={(text) => {
-          if (turnId && text.trim()) void onFeedback(turnId, 'down', text.trim())
-        }}
+        onDownComment={
+          onBadAnswer
+            ? undefined
+            : (text) =>
+                turnId && text.trim() ? onFeedback(turnId, 'down', text.trim()) : undefined
+        }
         commentPlaceholder="What was wrong? (optional)"
         onRegenerate={onAskAgain}
         regenerateLabel="Ask the same question again"
       />
     </ChatAnswerActions>
+  )
+  if (!askingWhy) return actions
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      {actions}
+      <QuickFeedbackCard
+        sending={sendingWhy}
+        canFix={canFix}
+        onSend={sendWhy}
+        onClose={() => {
+          setAskingWhy(false)
+          focusComposer?.()
+        }}
+      />
+    </div>
   )
 }

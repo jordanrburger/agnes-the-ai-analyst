@@ -15,6 +15,7 @@ import { TokenFilterBar } from '../../features/tokens/TokenFilterBar'
 import { computeStatus, rowStatusClass } from '../../features/tokens/status'
 import { sortTokens } from '../../features/tokens/sort'
 import type { AdminToken, TokenSort, TokenStatusFilter } from '../../features/tokens/types'
+import { humanError } from '../../api/errorMessages'
 
 const SUBTITLE =
   'Personal access tokens across all users — for incident response and offboarding. ' +
@@ -63,7 +64,7 @@ function AdminTokensRoute() {
       setRevoking((current) => (current?.id === t.id ? null : current))
       return invalidate()
     },
-    onError: (e: Error) => toast('Failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Failed: ' + humanError(e), 'error'),
   })
 
   const all = tokens.data ?? []

@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   IndexBody,
   KpiTiles,
   ListSearch,
+  Note,
   StateView,
   matchesAllTerms,
   type Column,
@@ -13,13 +15,19 @@ import {
   formatAbsolute,
 } from '../../patterns'
 import type { AdoptionWindow } from '../admin-adoption/api'
-import { WINDOW_OPTIONS, formatCount, formatUsd } from '../admin-adoption/sections'
+import {
+  UPLOAD_ONLY_HINT,
+  WINDOW_OPTIONS,
+  formatCount,
+  formatUsd,
+} from '../admin-adoption/sections'
 import {
   adoptionUserApi,
   type AdoptionUserDay,
   type AdoptionUserDetail,
   type AdoptionUserKpis,
 } from './api'
+import { pluralWord } from '../../patterns/pluralize'
 
 const TOP = 10
 const SKILLS = { one: 'skill', other: 'skills' }
@@ -28,7 +36,7 @@ const TOOLS = { one: 'tool', other: 'tools' }
 function costFootnote(kpis: AdoptionUserKpis): string {
   const unpriced = kpis.cost_unpriced_sessions
   if (!unpriced) return 'those tokens, priced'
-  const sessions = `${formatCount(unpriced)} legacy session${unpriced === 1 ? '' : 's'}`
+  const sessions = `${formatCount(unpriced)} legacy ${pluralWord(unpriced, 'session')}`
   const tokens = kpis.cost_unpriced_tokens
     ? ` (${formatCount(kpis.cost_unpriced_tokens)} tokens)`
     : ''
@@ -173,6 +181,19 @@ export interface AdoptionUserContext {
   setSkillTerm: (term: string) => void
   toolTerm: string
   setToolTerm: (term: string) => void
+}
+
+export function adoptionUserNotes({ kpis }: AdoptionUserDetail): ReactNode {
+  if (!kpis.upload_only) return null
+  return (
+    <Note
+      tone="warn"
+      heading="These numbers count only uploaded sessions"
+      actions={[{ label: 'About session telemetry', href: '/documentation/session-telemetry' }]}
+    >
+      {UPLOAD_ONLY_HINT}
+    </Note>
+  )
 }
 
 export function adoptionUserSections(

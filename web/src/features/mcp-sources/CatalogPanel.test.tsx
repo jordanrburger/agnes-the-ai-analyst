@@ -249,10 +249,9 @@ describe('connecting a server that needs no credentials', () => {
     const { onClose, onChanged } = mount(client)
     await openForm('Fetch')
     expect(screen.getByText(/No credentials needed/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Fetch docs' })).toHaveAttribute(
-      'href',
-      'https://linear.app/docs',
-    )
+    expect(
+      screen.getByRole('link', { name: /^Fetch docs\s?\(opens in a new tab\)$/ }),
+    ).toHaveAttribute('href', 'https://linear.app/docs')
     await click('Connect')
 
     await screen.findByText('Fetch: choose tools')
@@ -404,10 +403,9 @@ describe('connecting a server that needs no credentials', () => {
     await screen.findByText('Fetch: choose tools')
     await click('Continue')
     expect(await screen.findByText(/No groups exist yet/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Open Access' })).toHaveAttribute(
-      'href',
-      '/admin/access',
-    )
+    expect(
+      screen.getByRole('link', { name: /^Open Access\s?\(opens in a new tab\)$/ }),
+    ).toHaveAttribute('href', '/admin/access')
   })
 
   it('stays on the form with the reason when the connection test fails, and retries from there', async () => {
@@ -720,7 +718,9 @@ describe('connecting a server that signs each person in with OAuth', () => {
       expect(
         screen.getByRole('button', { name: 'Redirect URL to give the app' }),
       ).toHaveTextContent('https://agnes.example/api/mcp/oauth/callback')
-      expect(screen.getByRole('link', { name: 'Linear docs' })).toBeInTheDocument()
+      expect(
+        screen.getByRole('link', { name: /^Linear docs\s?\(opens in a new tab\)$/ }),
+      ).toBeInTheDocument()
       expect(screen.queryByText(/OAuthDiscoveryError|PUT \//)).toBeNull()
       expect(screen.getByLabelText('Authorization endpoint')).toHaveValue(
         'https://as.example/authorize',
@@ -838,17 +838,18 @@ describe('connecting a server that signs each person in with OAuth', () => {
     const alert = await screen.findByText(/OAuth client could not be created/)
     expect(alert.textContent).not.toContain('..')
     expect(alert.textContent).toContain('Remove and close to delete the incomplete source')
-    expect(screen.getByRole('link', { name: 'Open Instance settings' })).toHaveAttribute(
-      'href',
-      '/admin/server-config',
-    )
+    expect(
+      screen.getByRole('link', { name: /^Open Instance settings\s?\(opens in a new tab\)$/ }),
+    ).toHaveAttribute('href', '/admin/server-config')
     expect(screen.queryByRole('button', { name: '← All servers' })).toBeNull()
 
     await click('Set up sign-in')
     await screen.findByText('Linear is set up')
     expect(client.create).toHaveBeenCalledTimes(1)
     expect(onClose).not.toHaveBeenCalled()
-    expect(screen.queryByRole('link', { name: 'Open Instance settings' })).toBeNull()
+    expect(
+      screen.queryByRole('link', { name: /^Open Instance settings\s?\(opens in a new tab\)$/ }),
+    ).toBeNull()
   })
 
   it('removes the unusable source when the failure is closed', async () => {

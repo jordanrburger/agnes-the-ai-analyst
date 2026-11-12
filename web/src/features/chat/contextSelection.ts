@@ -1,4 +1,5 @@
 import type { JsonValue } from '../../api/chatFrames'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type SelectionWire = Record<string, JsonValue>
 
@@ -25,8 +26,6 @@ const excerptOf = (value: string) => {
   return one.length > EXCERPT ? `${one.slice(0, EXCERPT - 1)}…` : one
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-
 const wordlessPick = (wire: SelectionWire) => {
   if (text(wire.image)) return 'chart image'
   if (isRecord(wire.chart) && wire.chart.kind) return 'chart element'
@@ -37,11 +36,11 @@ const wordlessRegion = (wire: SelectionWire) => {
   const images = strings(wire.images)
   const errors = strings(wire.image_errors)
   const queries = strings(wire.queries)
-  if (images.length > 0) return `region with ${plural(images.length, 'chart', 'charts')}`
+  if (images.length > 0) return `region with ${pluralize(images.length, 'chart', 'charts')}`
   if (queries.length === 0 && errors.length > 0) {
-    return `region with ${plural(errors.length, 'chart', 'charts')} (not captured)`
+    return `region with ${pluralize(errors.length, 'chart', 'charts')} (not captured)`
   }
-  return `region with ${plural(queries.length, 'query', 'queries')}`
+  return `region with ${pluralize(queries.length, 'query', 'queries')}`
 }
 
 const pickParts = (wire: SelectionWire) => {
@@ -65,12 +64,12 @@ const regionParts = (wire: SelectionWire) => {
   const parts = [oneLine(text(wire.text)) || wordlessRegion(wire)]
   if (queries.length > 0) {
     const more =
-      omitted > 0 ? ` (+${omitted} more ${omitted === 1 ? 'query' : 'queries'} omitted)` : ''
+      omitted > 0 ? ` (+${omitted} more ${pluralWord(omitted, 'query', 'queries')} omitted)` : ''
     parts.push(`queries: ${queries.join(', ')}${more}`)
   }
   if (shots.length > 0)
-    parts.push(`${plural(shots.length, 'chart image', 'chart images')} attached`)
-  if (missing.length > 0) parts.push(`${plural(missing.length, 'image', 'images')} unavailable`)
+    parts.push(`${pluralize(shots.length, 'chart image', 'chart images')} attached`)
+  if (missing.length > 0) parts.push(`${pluralize(missing.length, 'image', 'images')} unavailable`)
   return parts
 }
 

@@ -1,4 +1,4 @@
-import { Button, Label, Textarea } from '@keboola/design'
+import { FormGroup, Button, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -12,6 +12,7 @@ import { templatePageHref } from '../agents-list/templateModel'
 import { SHARE_QUERY_KEY, useAgentInventory } from './api'
 import { MemberNames } from './Members'
 import { TEMPLATE_GETS, askedText, sharedWithParts, type TemplateShareRequest } from './requests'
+import { humanError } from '../../api/errorMessages'
 
 export type { TemplateShareRequest } from './requests'
 
@@ -94,12 +95,14 @@ function useTemplateDecision(
     onError: (error: Error) => {
       if (error instanceof ApiError && (error.status === 404 || error.status === 409)) {
         toast(
-          error.status === 404 ? 'That request was already decided or withdrawn.' : error.message,
+          error.status === 404
+            ? 'That request was already decided or withdrawn.'
+            : humanError(error),
           'error',
         )
         return queryClient.invalidateQueries({ queryKey: SHARE_QUERY_KEY })
       }
-      toast(`Could not save the decision: ${error.message}. Nothing was changed.`, 'error')
+      toast(`Could not save the decision: ${humanError(error)} Nothing was changed.`, 'error')
     },
   })
 }
@@ -138,15 +141,17 @@ function DeclineDialog({
         </>
       }
     >
-      <Label htmlFor={reasonId}>Reason (optional)</Label>
-      <Textarea
-        id={reasonId}
-        minRows={2}
-        maxRows={4}
-        maxLength={500}
-        value={reason}
-        onValueChange={setReason}
-      />
+      <FormGroup>
+        <Label htmlFor={reasonId}>Reason (optional)</Label>
+        <Textarea
+          id={reasonId}
+          minRows={2}
+          maxRows={4}
+          maxLength={500}
+          value={reason}
+          onValueChange={setReason}
+        />
+      </FormGroup>
     </DialogShell>
   )
 }

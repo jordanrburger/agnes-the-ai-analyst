@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from src.ops_export import rows, settings
+from src.ops_export import product_events, rows, settings
 from src.ops_export.client import StorageClient, StorageError, TableMissing
 
 logger = logging.getLogger("src.ops_export")
@@ -87,11 +87,10 @@ def _gate_closed() -> str | None:
 
 def _window_days(table_state: dict[str, Any], now: datetime, cfg: dict[str, Any], override: int | None) -> int:
     last = table_state.get("last_success_at")
-    if not last:
-        catch_up = MAX_WINDOW_DAYS
-    else:
+    catch_up = cfg["window_days"]
+    if last:
         since = (now - datetime.fromisoformat(last)).days + 1
-        catch_up = max(cfg["window_days"], min(MAX_WINDOW_DAYS, since))
+        catch_up = max(catch_up, min(MAX_WINDOW_DAYS, since))
     return catch_up if override is None else min(MAX_WINDOW_DAYS, max(catch_up, override))
 
 
@@ -107,22 +106,42 @@ def _export_table(
     days_override: int | None,
     totals: RunTotals,
     checkpoint: Callable[[bool], None],
+    selected: frozenset[str],
 ) -> dict[str, Any]:
     table_id = f"{cfg['bucket']}.{table}"
     checkpoint(True)
     description = client.describe(table_id)
+    if table == product_events.TABLE:
+        return product_events.export(
+            client=client,
+            table_id=table_id,
+            description=description,
+            cfg=cfg,
+            now=now,
+            totals=totals,
+            checkpoint=checkpoint,
+        )
     kind = rows.table_kind(description.primary_key)
     today = now.date()
     since: date | None = None
+    read_since: date | None = None
+    read_column = "day"
+    window_start = today - timedelta(days=_window_days(previous, now, cfg, days_override) - 1)
     if kind == rows.DAILY:
-        since = today - timedelta(days=_window_days(previous, now, cfg, days_override) - 1)
+        since = window_start
+        read_since = window_start
     if table in rows.INSTANCE_TABLES:
         from src.ops_export.instance_tables import read_instance_table
 
-        view_columns, view_rows = read_instance_table(table)
+        view_columns, view_rows = read_instance_table(table, selected)
     else:
         view_columns = catalog[f"ops_{table}"]
-        view_rows = repo.read_view(f"ops_{table}", view_columns, since_day=since)
+        if rows.is_windowed_recent_table(table):
+            recent_column = rows.time_column(view_columns)
+            if recent_column is not None:
+                read_since = window_start
+                read_column = recent_column
+        view_rows = repo.read_view(f"ops_{table}", view_columns, since_day=read_since, since_column=read_column)
     replace = rows.is_replace_table(table)
     if since is not None or replace:
         filters = [("instance", "eq", cfg["instance_slug"])]
@@ -187,9 +206,11 @@ def _run_tables(
                 days_override=days_override,
                 totals=totals,
                 checkpoint=checkpoint,
+                selected=frozenset(tables),
             )
             outcome["last_success_at"] = now.isoformat()
-            totals.ok += 1
+            if table != rows.STATUS_TABLE:
+                totals.ok += 1
         except RunAborted:
             raise
         except TableMissing:
@@ -237,7 +258,12 @@ def _failed(
 
 
 def _tables(catalog: dict[str, list[dict[str, str]]], cfg: dict[str, Any]) -> tuple[list[str], int]:
-    names = [rows.view_table_name(v) for v in catalog] + list(rows.INSTANCE_TABLES)
+    from connectors.llm.routing import routing_enabled
+
+    instance_tables = [t for t in rows.INSTANCE_TABLES if t != rows.ROUTING_TABLE or routing_enabled()]
+    names = [rows.view_table_name(v) for v in catalog] + instance_tables
+    if product_events.carries_events():
+        names.append(product_events.TABLE)
     if cfg["include_recent"]:
         return names, 0
     kept = [n for n in names if not rows.is_recent_table(n)]
@@ -297,11 +323,18 @@ def tick(
     refusal: str | None
     try:
         connection_host, import_host = settings.storage_hosts(cfg["endpoint"])
-        refusal = None if settings.valid_bucket(cfg["bucket"]) and settings.valid_slug(slug) else "invalid_destination"
+        valid = (
+            settings.valid_bucket(cfg["bucket"])
+            and settings.valid_slug(slug)
+            and settings.valid_project_id(cfg["project_id"])
+        )
+        refusal = None if valid else "invalid_destination"
     except settings.EndpointRefused:
         refusal = "endpoint_refused"
     if refusal is None and state.get("provisioned_slug") != slug:
         refusal = "slug_mismatch"
+    if refusal is None and settings.is_pat(token) and not cfg["project_id"]:
+        refusal = "project_id_required"
     if refusal is not None:
         _emit(
             logging.ERROR,
@@ -391,7 +424,7 @@ def _run(
     repo.set_state(last_attempt_at=now)
     catalog = repo.ops_view_columns()
     tables, skipped_recent = _tables(catalog, cfg)
-    client = StorageClient(hosts[0], hosts[1], token)
+    client = StorageClient(hosts[0], hosts[1], token, cfg["project_id"])
     totals = _run_tables(
         tables,
         client=client,

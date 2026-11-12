@@ -1,4 +1,5 @@
-import { Avatar, ChatNotice, MessageBubble } from '@keboola/design'
+import { ChatNotice, MessageBubble } from '@keboola/design'
+import { PersonAvatar } from '../../../patterns/PersonAvatar'
 import { AgentAvatar } from '../../../patterns/AgentAvatar'
 import { AnswerMarkdown } from '../AnswerMarkdown'
 import type { ChannelMessage as Message } from './channelApi'
@@ -22,7 +23,7 @@ export const ChannelMessage = ({
   targets: ReadonlyMap<string, MentionKind>
 }) => {
   if (message.author_kind === 'system') {
-    return <ChatNotice tone="info">{systemText(message.body)}</ChatNotice>
+    return <ChatNotice tone="info">{systemText(message.body, message.subject_name)}</ChatNotice>
   }
   if (message.author_kind === 'agent') {
     return (
@@ -30,10 +31,10 @@ export const ChannelMessage = ({
         variant="assistant"
         createdAt={message.created_at}
         timestamp="visible"
-        author={agentName}
-        avatar={<AgentAvatar seed={agentId} size={24} />}
+        author={message.agent_name || agentName}
+        avatar={<AgentAvatar seed={message.agent_id || agentId} size={24} />}
       >
-        <AnswerMarkdown text={message.body} streaming={false} />
+        <AnswerMarkdown text={message.body} streaming={false} rawSvg />
       </MessageBubble>
     )
   }
@@ -46,7 +47,7 @@ export const ChannelMessage = ({
       timestamp="visible"
       author={author}
       avatar={
-        <Avatar
+        <PersonAvatar
           aria-hidden
           size={24}
           user={{

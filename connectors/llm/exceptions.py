@@ -107,3 +107,6 @@ class LLMRefusalError(LLMError):
 
     Typically triggered by safety filters or content policy violations.
     """
+
+
+TRANSIENT_LLM_ERRORS: tuple[type[LLMError], ...] = (LLMRateLimitError, LLMTimeoutError)

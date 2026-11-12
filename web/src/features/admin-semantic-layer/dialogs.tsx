@@ -44,7 +44,11 @@ export function TagDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={() => onSubmit(source, type, resource.trim())} disabled={!ready || busy}>
+          <Button
+            onClick={() => onSubmit(source, type, resource.trim())}
+            disabled={busy}
+            disabledReason={ready ? undefined : 'Pick a source and type, and enter a resource.'}
+          >
             Tag
           </Button>
         </>
@@ -128,7 +132,8 @@ export function MuteDialog({
                 until ? new Date(`${until}T23:59:59`).toISOString() : null,
               )
             }
-            disabled={!scope || busy}
+            disabled={busy}
+            disabledReason={scope ? undefined : 'Pick what to mute.'}
           >
             {scope ? `Mute ${scope}` : 'Mute'}
           </Button>
@@ -199,7 +204,11 @@ export function ResolveDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={() => onSubmit(note.trim())} disabled={!note.trim() || busy}>
+          <Button
+            onClick={() => onSubmit(note.trim())}
+            disabled={busy}
+            disabledReason={note.trim() ? undefined : 'Enter a resolution note.'}
+          >
             Resolve
           </Button>
         </>

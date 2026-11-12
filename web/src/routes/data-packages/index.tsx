@@ -62,10 +62,10 @@ function usePluginsEraDestination(): DestinationView {
     branded: bootstrap.instance.has_logo ?? false,
     instanceName: bootstrap.instance.name,
     destination: DESTINATION,
-    onSearch: (next) =>
+    onSearch: (next, options) =>
       void navigate({
         search: (previous: RouteSearch) => nextSearch(next(validateSearch(previous))),
-        replace: true,
+        replace: !options?.push,
         resetScroll: false,
       }),
   })

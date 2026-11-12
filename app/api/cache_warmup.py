@@ -63,13 +63,22 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+_warmup_tasks: set[asyncio.Task] = set()
+
+
+def _spawn_warmup(coro) -> None:
+    task = asyncio.create_task(coro)
+    _warmup_tasks.add(task)
+    task.add_done_callback(_warmup_tasks.discard)
+
+
 def maybe_schedule_startup_warmup() -> None:
     """Called from app/main.py FastAPI startup event."""
     if os.environ.get("AGNES_SKIP_CACHE_WARMUP") == "1":
         logger.info("cache warmup skipped (AGNES_SKIP_CACHE_WARMUP=1)")
         return
     try:
-        asyncio.create_task(_warm_catalog_caches_bg(trigger="startup"))
+        _spawn_warmup(_warm_catalog_caches_bg(trigger="startup"))
     except RuntimeError:
         logger.warning("no running event loop — startup warmup skipped")
 
@@ -299,7 +308,7 @@ async def warmup_run(user: dict = Depends(require_admin)):
         started_at=_now_iso(),
     )
     WARMUP_STATE = state
-    asyncio.create_task(_warm_catalog_caches_bg(state=state))
+    _spawn_warmup(_warm_catalog_caches_bg(state=state))
     return {"run_id": state.run_id, "status": "started"}
 
 

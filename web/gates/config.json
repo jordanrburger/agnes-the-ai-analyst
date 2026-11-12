@@ -2,11 +2,5 @@
   "viewport": {
     "width": 1280,
     "height": 800
-  },
-  "globalMasks": [
-    "#toast-stack",
-    ".site-footer__build",
-    ".version-badge",
-    "#railSetupChain .rail-i-count"
-  ]
+  }
 }

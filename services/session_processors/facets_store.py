@@ -10,9 +10,16 @@ from typing import Any
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
 from services.session_pipeline.runner import _DEFAULT_TIME_BUDGET_SECONDS, run_processor
 from services.session_processors.facets import FacetsProcessor, record_from_turns
-from src.repositories import client_sessions_repo, session_processor_state_repo, use_pg, users_repo
+from src.repositories import (
+    client_sessions_repo,
+    session_facets_repo,
+    session_processor_state_repo,
+    use_pg,
+    users_repo,
+)
 from src.service_accounts import is_system_identity
-from src.session_analysis.record import ConversationRecord
+from src.session_analysis.extract import rendered_prompt_hash
+from src.session_analysis.record import ConversationRecord, facets_prompt_version
 from src.session_telemetry.legacy_turns import legacy_turns
 
 logger = logging.getLogger(__name__)
@@ -20,12 +27,23 @@ logger = logging.getLogger(__name__)
 LEDGER_NAME = "facets-store"
 QUIET_PERIOD = timedelta(minutes=30)
 _FAILED_PREFIX = "failed:"
+_TEXT_MARK = "#t"
 _COUNTERS = ("scanned", "processed", "skipped", "capped", "errors", "items_extracted")
+_LOGGING_OFF_PLACEHOLDERS = frozenset({"<REDACTED>", "[REDACTED]"})
+_CLAIMED_BY_CLIENT = "client"
+
+
+def _logged(row: Mapping[str, Any]) -> Mapping[str, Any]:
+    content = row.get("content")
+    if not isinstance(content, str) or content.strip() not in _LOGGING_OFF_PLACEHOLDERS:
+        return row
+    attrs = {key: value for key, value in (row.get("attrs") or {}).items() if key != "command_name"}
+    return {**row, "content": None, "attrs": attrs}
 
 
 def record_from_store(session: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> ConversationRecord:
     turns = legacy_turns(
-        rows,
+        [_logged(row) for row in rows],
         client_session_id=session["client_session_id"],
         include_agents=False,
         client=session["client"],
@@ -35,6 +53,61 @@ def record_from_store(session: Mapping[str, Any], rows: Sequence[Mapping[str, An
 
 def _fingerprint(session: Mapping[str, Any]) -> str:
     return f"r{session['revision']}:{session['owner_user_id']}"
+
+
+def ledger_fingerprint(stored: str | None) -> tuple[int | None, str, str | None]:
+    head, _, rest = (stored or "").partition(":")
+    version, value = (int(head[1:]), rest) if head[:1] == "v" and head[1:].isdigit() else (None, stored or "")
+    fingerprint, mark, text = value.partition(_TEXT_MARK)
+    return version, fingerprint, text if mark else None
+
+
+def _renders_as(session: Mapping[str, Any], text: str, version: int) -> bool:
+    stored_version, fingerprint, stored_text = ledger_fingerprint(session.get("analysed_as"))
+    return (
+        stored_version is not None
+        and stored_version >= version
+        and stored_text == text
+        and fingerprint.startswith("r")
+        and fingerprint.partition(":")[2] == session["owner_user_id"]
+    )
+
+
+def _analyse_store(
+    processor: FacetsProcessor, session: Mapping[str, Any], store: Any, fingerprint: str
+) -> tuple[ProcessorResult, str]:
+    record = record_from_store(session, store.events(session["id"]))
+    text = rendered_prompt_hash(
+        record,
+        knowledge_signals=processor.knowledge_signals,
+        model=processor.model,
+        owner_source=session.get("owner_source"),
+    )
+    analysed_as = f"{fingerprint}{_TEXT_MARK}{text}"
+    facets = session_facets_repo()
+    stored = (
+        facets.rows_for_threads("analyst", [record.thread_id]).get(record.thread_id)
+        if _renders_as(session, text, processor.version)
+        and not store.private_session_of(session["owner_user_id"], [session["client_session_id"]])
+        else None
+    )
+    if stored is not None and stored["user_id"] == session["owner_user_id"]:
+        if record.conversation_end is not None:
+            facets.refresh_conversation(
+                source="analyst",
+                thread_id=record.thread_id,
+                conversation_start=record.conversation_start,
+                conversation_end=record.conversation_end,
+                total_tokens=record.total_tokens,
+                total_cost=record.total_cost,
+                expected_extracted_at=stored["extracted_at"],
+            )
+        return ProcessorResult(items_count=0, free=True), analysed_as
+    return processor.analyse(record, force=True, capture_memory=feeds_memory(session)), analysed_as
+
+
+def feeds_memory(session: Mapping[str, Any]) -> bool:
+    return session.get("owner_source") != _CLAIMED_BY_CLIENT
 
 
 def _empty_stats() -> dict[str, Any]:
@@ -78,7 +151,7 @@ def run_store_sessions(
             attempts += 1
             token = TICK_DEADLINE.set(deadline)
             try:
-                result = processor.analyse(record_from_store(session, store.events(session["id"])), force=True)
+                result, fingerprint = _analyse_store(processor, session, store, fingerprint)
             except Exception as exc:
                 logger.exception("facets: store session %s failed, leaving it for the next tick", session["id"])
                 stats["errors"] += 1
@@ -111,6 +184,13 @@ def run_store_sessions(
     return stats
 
 
+def store_backlog(*, knowledge_signals: bool, now: datetime | None = None) -> dict[str, Any]:
+    store = client_sessions_repo()
+    settled = (now or datetime.now(UTC)) - QUIET_PERIOD
+    version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    return store.analysis_backlog(settled, ledger=LEDGER_NAME, version=version)
+
+
 def _shares(cap: int | None, budget: float | None) -> tuple[int | None, float | None]:
     store_cap = None if cap is None else (cap + 1) // 2
     store_budget = None if budget is None else budget / 2
@@ -128,6 +208,9 @@ def run_facets_tick(
     started = time.monotonic()
     store_stats = _empty_stats()
     if use_pg():
+        from app.worker.kinds_session_facets import note_correct_refusal_cutover
+
+        note_correct_refusal_cutover()
         store_cap, store_budget = _shares(max_sessions_per_run, time_budget_seconds)
         deadline = None if store_budget is None else started + store_budget
         try:

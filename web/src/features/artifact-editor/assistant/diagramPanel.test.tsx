@@ -34,7 +34,12 @@ function mount(editor: Editor, assistDiagram: ReturnType<typeof vi.fn>) {
     getRevision: () => 1,
     insertDiagram: (position: number, figure: string) =>
       insertDiagram(editor, position, figure, editorExtensions),
-    api: { assistDiagram, assistOutcome: vi.fn(async () => undefined) },
+    api: {
+      assistDiagram,
+      assistOutcome: vi.fn(async () => undefined),
+      assistChat: vi.fn(async () => ({ generation: 0, turns: [] })),
+      clearAssistChat: vi.fn(async () => ({ generation: 1 })),
+    },
   } as unknown as EditorSlotContext
   return render(<AssistantPanel context={ctx} configured />)
 }
@@ -48,7 +53,7 @@ describe('the Diagram chip in the chat', () => {
     const editor = open()
     mount(editor, vi.fn())
     const chip = screen.getByRole('button', { name: 'Diagram' })
-    expect(chip).toBeDisabled()
+    expect(chip).toHaveAttribute('aria-disabled', 'true')
     await userEvent.type(screen.getByRole('textbox'), 'schema')
     expect(chip).toBeEnabled()
   })

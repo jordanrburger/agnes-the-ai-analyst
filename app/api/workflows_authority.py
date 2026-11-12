@@ -1,24 +1,31 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from app.api.workflows import people_info, require_workflows_enabled
+from app.api.workflows import people_info, require_workflows_surface
 from app.artifacts.access import effective_level, human_id
+from app.auth.access import is_admin_session, require_admin_all_surface
 from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
 from src.workflows import activation as activation_rules
 from src.workflows import consents as consent_rules
 from src.workflows import errors as E
 from src.workflows import handover as handover_rules
+from src.workflows import job_grants
 from src.workflows import operators
 from src.workflows.operators import Operator
 
-router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
+router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_surface)])
 safety_router = APIRouter(prefix="/api/workflows", tags=["workflows"])
+
+
+class WorkflowStepRefOut(BaseModel):
+    id: str
+    label: str
 
 
 class WorkflowCheckOut(BaseModel):
@@ -28,6 +35,32 @@ class WorkflowCheckOut(BaseModel):
     message: str
     path: str = ""
     subject: str | None = None
+    fix_text: str | None = Field(default=None, description="Plain text saying what to do about this check.")
+    fix_link: str | None = Field(
+        default=None,
+        description="An internal Agnes path where it can be done; only given to someone who may open that page.",
+    )
+    fix_url: str = Field(
+        default="",
+        description="fix_link as an absolute URL on this instance's public address; empty when the link is hidden "
+        "from the caller or the public address is not configured.",
+    )
+    fix_actor: str | None = Field(
+        default=None, description="Who has to act: owner, admin, operator, person:<name> or none."
+    )
+    steps: list[WorkflowStepRefOut] = Field(default_factory=list, description="The workflow steps this check affects.")
+
+
+class WorkflowStepChangeOut(BaseModel):
+    name: str
+    change: Literal["added", "removed", "changed"]
+
+
+class WorkflowChangesOut(BaseModel):
+    against_version: int | None = None
+    against_activation_id: str | None = None
+    steps: list[WorkflowStepChangeOut]
+    other: list[str]
 
 
 class WorkflowReadinessOut(BaseModel):
@@ -35,11 +68,31 @@ class WorkflowReadinessOut(BaseModel):
     version_number: int | None = None
     digest: str | None = None
     ready: bool
+    readiness_state: Literal["needs_attention", "active_ok", "ready_to_activate"] = Field(
+        description=(
+            "needs_attention: a check blocks activation. active_ok: this is the active version, "
+            "its authority is current, and all performed readiness checks pass with every disclosure already "
+            "acknowledged at activation. ready_to_activate: nothing blocks activating this version (disclosures "
+            "may still need confirming, or the activation needs renewing). Use this, not ready, to summarise."
+        )
+    )
     authority_epoch: int | None = None
+    current_activation_id: str | None = None
+    changes: WorkflowChangesOut | None = None
     checks: list[WorkflowCheckOut]
     disclosure: dict[str, Any]
     duration_ms: int
     probed_connections: int
+    blocking_count: int = Field(description="Checks that block activation, not counting disclosures to confirm.")
+    to_confirm_count: int = Field(
+        description="Disclosures not yet confirmed, explicitly or by the activation being checked; the activation dialog still asks."
+    )
+    probe_scope: Literal["local", "recent", "live"] = Field(
+        description=(
+            "live: at least one connection was asked in this check; recent: connections were judged from recent "
+            "answers only; local: connections were not checked."
+        )
+    )
 
 
 class WorkflowActivateBody(BaseModel):
@@ -49,6 +102,25 @@ class WorkflowActivateBody(BaseModel):
         max_length=50,
         description="pair_id of every disclosure the owner acknowledges, as listed by the readiness check.",
     )
+    note: str | None = Field(
+        default=None,
+        description="Why this version is being activated; at most 500 characters, visible to everyone who can open the workflow.",
+    )
+    expected_active_activation_id: str | None = Field(
+        default=None,
+        description=(
+            "The activation id the readiness check showed as active (null: nothing was active). "
+            "Omit it to skip the check; when it differs from the current one the request is refused with 409 active_changed."
+        ),
+    )
+
+    @field_validator("note")
+    @classmethod
+    def _note(cls, value: str | None) -> str | None:
+        try:
+            return activation_rules.normalize_note(value)
+        except activation_rules.InvalidNote as exc:
+            raise ValueError(exc.message) from exc
 
 
 class WorkflowActivationOut(BaseModel):
@@ -62,6 +134,7 @@ class WorkflowActivationOut(BaseModel):
     state: str
     acknowledgements: list[dict[str, Any]]
     activated_at: datetime
+    note: str | None = None
 
 
 class WorkflowPauseOut(BaseModel):
@@ -80,6 +153,29 @@ class WorkflowConsentBody(BaseModel):
     )
     expires_at: datetime | None = None
     succession_allowed: bool = False
+    disclosure_digest: str | None = Field(
+        default=None,
+        max_length=100,
+        description=(
+            "Only for connection 'agnes-mail' (sending email in your name): the digest of the data sources "
+            "that can reach the email, shown to you as the acknowledgement; the consent is refused when it "
+            "is not the current one."
+        ),
+    )
+    contract_fingerprint: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Only for connection 'agnes-mail': the fingerprint of the email action you reviewed.",
+    )
+    definition_version: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Only for connection 'agnes-mail': the workflow version you reviewed. With resources (the exact "
+            "recipients), the digest and the fingerprint it must equal what that version sends, or the "
+            "consent is refused."
+        ),
+    )
 
 
 class WorkflowConsentOut(BaseModel):
@@ -158,14 +254,82 @@ _STATUS: dict[type[Exception], int] = {
     consent_rules.ConsentConnectionUnavailable: 422,
     operators.InvalidDeputy: 422,
     activation_rules.FeatureOff: 404,
+    activation_rules.ActiveChanged: 409,
+    job_grants.GrantRefused: 409,
 }
 
 
-def _http(exc: E.WorkflowError) -> HTTPException:
+def _viewer(user: Any, artifact_id: str) -> dict[str, Any]:
+    from app.artifacts.access import at_least
+    from app.auth.super_admin import is_super_admin_session, super_admin_mode
+    from src.repositories import artifacts_repo
+
+    admin = is_admin_session(user)
+    artifact = artifacts_repo().get(artifact_id)
+    level = effective_level(user, artifact) if artifact else None
+    return {
+        "admin": admin,
+        "viewer_id": human_id(user),
+        "manage": level is not None and at_least(level, "manage"),
+        "settings": not super_admin_mode() or is_super_admin_session(user),
+    }
+
+
+TITLE_CAP = 80
+
+
+def _with_artifact_titles(public: dict[str, Any], user: Any) -> dict[str, Any]:
+    from copy import deepcopy
+
+    from src.repositories import artifacts_repo
+    from src.workflows.readiness import _describe_pair, disclosure_message
+
+    disclosure = deepcopy(public.get("disclosure") or {})
+    pairs = [
+        pair
+        for key in ("acknowledgements_required", "blocked")
+        for pair in disclosure.get(key, [])
+        if pair.get("destination", {}).get("kind") == "artifact" and pair.get("destination", {}).get("value")
+    ]
+    if not pairs:
+        return public
+    repo = artifacts_repo()
+    retitled: dict[str, str] = {}
+    for pair in pairs:
+        artifact = repo.get(str(pair["destination"]["value"]))
+        if artifact is None or effective_level(user, artifact) is None:
+            continue
+        title = " ".join(str(artifact.get("title") or "").split())[:TITLE_CAP]
+        if not title:
+            continue
+        pair["text"] = _describe_pair(pair, title)
+        retitled[pair["pair_id"]] = pair["text"]
+    if not retitled:
+        return public
+    checks = [
+        {**check, "message": disclosure_message(check["code"], retitled[check["subject"]])}
+        if check.get("code") in _DISCLOSURE_CODES and check.get("subject") in retitled
+        else check
+        for check in public["checks"]
+    ]
+    return {**public, "disclosure": disclosure, "checks": checks}
+
+
+_DISCLOSURE_CODES = frozenset({"disclosure_blocked", "disclosure_unacknowledged"})
+
+
+def _http(exc: E.WorkflowError, *, viewer: dict[str, Any] | None = None, user: Any = None) -> HTTPException:
     if isinstance(exc, activation_rules.NotReady):
+        readiness_out = exc.report.public(**(viewer or {}))
+        if user is not None:
+            readiness_out = _with_artifact_titles(readiness_out, user)
         return HTTPException(
             status_code=422,
-            detail={"error": "not_ready", "message": exc.message, "readiness": exc.report.public()},
+            detail={
+                "error": "not_ready",
+                "message": exc.message,
+                "readiness": readiness_out,
+            },
         )
     status = next((code for kind, code in _STATUS.items() if isinstance(exc, kind)), None)
     if status is None:
@@ -181,7 +345,7 @@ def _operator(user: Any, artifact_id: str, operation: str) -> Operator:
     if isinstance(user, PRINCIPAL_TYPES) and (artifact is None or effective_level(user, artifact) is None):
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     try:
-        return operators.resolve_operator(human_id(user), artifact_id, operation)
+        return operators.resolve_operator(human_id(user), artifact_id, operation, principal=user)
     except E.NotEligible as exc:
         if artifact is None or effective_level(user, artifact) is None:
             raise HTTPException(status_code=404, detail={"error": "not_found"}) from exc
@@ -211,14 +375,32 @@ def _reduced_readiness(report: dict) -> dict:
         "version_number": report["version_number"],
         "digest": None,
         "ready": report["ready"],
+        "readiness_state": report["readiness_state"],
         "authority_epoch": report["authority_epoch"],
+        "current_activation_id": None,
+        "changes": None,
         "checks": [
-            {"code": c["code"], "status": c["status"], "kind": c["kind"], "message": "", "path": "", "subject": None}
+            {
+                "code": c["code"],
+                "status": c["status"],
+                "kind": c["kind"],
+                "message": "",
+                "path": "",
+                "subject": None,
+                "fix_text": None,
+                "fix_link": None,
+                "fix_url": "",
+                "fix_actor": None,
+                "steps": [],
+            }
             for c in report["checks"]
         ],
         "disclosure": {"acknowledgements_required": [], "blocked": []},
         "duration_ms": report["duration_ms"],
         "probed_connections": report["probed_connections"],
+        "blocking_count": report["blocking_count"],
+        "to_confirm_count": report["to_confirm_count"],
+        "probe_scope": report["probe_scope"],
     }
 
 
@@ -243,8 +425,8 @@ def get_readiness(
         version_number=version,
         acknowledged=acknowledged or (),
         probe=probe and not reduced and _is_person_credential(request, user),
-    ).public()
-    return _reduced_readiness(report) if reduced else report
+    ).public(**_viewer(user, artifact_id))
+    return _reduced_readiness(report) if reduced else _with_artifact_titles(report, user)
 
 
 @router.post("/{artifact_id}/activation", response_model=WorkflowActivationOut)
@@ -253,7 +435,17 @@ def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(r
     owner = human_id(user)
     try:
         activation = activation_rules.activate(
-            user_id=owner, artifact_id=artifact_id, version_number=body.version, acknowledged=body.acknowledged
+            user_id=owner,
+            artifact_id=artifact_id,
+            version_number=body.version,
+            acknowledged=body.acknowledged,
+            note=body.note,
+            expected_active_activation_id=(
+                body.expected_active_activation_id
+                if "expected_active_activation_id" in body.model_fields_set
+                else activation_rules.NO_PRECONDITION
+            ),
+            principal=user,
         )
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
@@ -266,6 +458,8 @@ def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(r
             "digest": activation["definition_digest"],
             "authority_epoch": activation["authority_epoch"],
             "acknowledged": len(activation["acknowledgements"]),
+            "note_chars": len(activation["note"] or ""),
+            "by": _actor_role(activation["owner_user_id"], owner),
         },
     )
     return activation
@@ -276,7 +470,7 @@ def deactivate(artifact_id: str, user: Any = Depends(require_person_credential))
     """Retire the active activation (owner only). A saved version is kept as evidence."""
     owner = human_id(user)
     try:
-        result = activation_rules.deactivate(user_id=owner, artifact_id=artifact_id)
+        result = activation_rules.deactivate(user_id=owner, artifact_id=artifact_id, principal=user)
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
     log_safe(user_id=owner, action="workflow.deactivate", resource=artifact_id, params=result)
@@ -288,7 +482,7 @@ def pause(artifact_id: str, user: Any = Depends(require_person_credential)) -> d
     """Pause a workflow (the owner or an active deputy). Nothing is dispatched while it is paused."""
     person = human_id(user)
     try:
-        result = operators.pause(user_id=person, artifact_id=artifact_id)
+        result = operators.pause(user_id=person, artifact_id=artifact_id, principal=user)
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
     log_safe(user_id=person, action="workflow.pause", resource=artifact_id, params={"by": result["by"]})
@@ -300,11 +494,15 @@ def resume(artifact_id: str, user: Any = Depends(require_person_credential)) -> 
     """Resume a paused workflow (the owner; a deputy only after a pause the owner or a failure limit set)."""
     person = human_id(user)
     try:
-        result = operators.resume(user_id=person, artifact_id=artifact_id)
+        result = operators.resume(user_id=person, artifact_id=artifact_id, principal=user)
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
     log_safe(user_id=person, action="workflow.resume", resource=artifact_id, params={"by": result["by"]})
     return result
+
+
+def _actor_role(owner_user_id: str | None, actor_user_id: str) -> str:
+    return "owner" if owner_user_id == actor_user_id else "instance_admin"
 
 
 def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
@@ -314,7 +512,7 @@ def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
         artifact = artifacts_repo().get(artifact_id)
         if artifact is None or effective_level(user, artifact) is None:
             return HTTPException(status_code=404, detail={"error": "not_found"})
-    return _http(exc)
+    return _http(exc, viewer=_viewer(user, artifact_id), user=user)
 
 
 @router.get("/{artifact_id}/consents", response_model=WorkflowConsentListOut)
@@ -359,6 +557,9 @@ def grant_consent(artifact_id: str, body: WorkflowConsentBody, user: Any = Depen
             outputs=body.outputs,
             expires_at=body.expires_at,
             succession_allowed=body.succession_allowed,
+            disclosure_digest=body.disclosure_digest,
+            contract_fingerprint=body.contract_fingerprint,
+            definition_version=body.definition_version,
         )
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
@@ -469,6 +670,59 @@ def handover(artifact_id: str, body: WorkflowHandoverBody, user: Any = Depends(r
         params={"new_owner_user_id": body.new_owner_user_id},
     )
     return result
+
+
+class WorkflowJobGrantBody(BaseModel):
+    app: str = Field(min_length=1, max_length=200, description="The service app's slug.")
+    job: str = Field(min_length=1, max_length=200, description="The job's name in the app's jobs.json.")
+
+
+class WorkflowJobGrantOut(BaseModel):
+    artifact_id: str
+    app_id: str
+    app_slug: str
+    job_name: str
+    service_account_id: str
+    granted_by: str
+    granted_at: datetime
+
+
+@safety_router.put(
+    "/{artifact_id}/job-grant", response_model=WorkflowJobGrantOut, dependencies=[Depends(require_admin_all_surface)]
+)
+def grant_job(artifact_id: str, body: WorkflowJobGrantBody, user: Any = Depends(require_person_credential)) -> dict:
+    """Grant an instance workflow the one service app job it may start (admins). Replaces an earlier grant."""
+    admin = human_id(user)
+    try:
+        grant = job_grants.grant_job(
+            actor=user, actor_user_id=admin, artifact_id=artifact_id, app_slug=body.app, job_name=body.job
+        )
+    except E.WorkflowError as exc:
+        raise _fail(user, artifact_id, exc) from exc
+    log_safe(
+        user_id=admin,
+        action="workflow.job_grant",
+        resource=artifact_id,
+        params={"app_id": grant["app_id"], "job": grant["job_name"], "service_account_id": grant["service_account_id"]},
+    )
+    return grant
+
+
+@safety_router.delete(
+    "/{artifact_id}/job-grant",
+    status_code=204,
+    response_class=Response,
+    dependencies=[Depends(require_admin_all_surface)],
+)
+def revoke_job(artifact_id: str, user: Any = Depends(require_person_credential)) -> Response:
+    """Revoke the instance workflow's job grant (admins). New runs can no longer start the job."""
+    admin = human_id(user)
+    try:
+        revoked = job_grants.revoke_job(actor=user, artifact_id=artifact_id)
+    except E.WorkflowError as exc:
+        raise _fail(user, artifact_id, exc) from exc
+    log_safe(user_id=admin, action="workflow.job_revoke", resource=artifact_id, params={"revoked": revoked})
+    return Response(status_code=204)
 
 
 __all__ = ["router", "safety_router"]

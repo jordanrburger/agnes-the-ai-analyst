@@ -132,3 +132,30 @@ def test_the_pinned_connection_keeps_the_original_authority_as_host(monkeypatch,
         assert request.headers["Host"] == host_header
         assert request.extensions["sni_hostname"] == sni
     assert len(seen) == 2
+
+
+@pytest.mark.parametrize("address", ["100.64.0.1", "100.127.255.254"])
+def test_shared_address_space_passes_by_default_and_is_refused_when_a_global_address_is_required(monkeypatch, address):
+    _resolving_to(monkeypatch, address)
+    assert guard.resolve_safe("https://collector.example") == (True, "", address)
+    assert guard.resolve_safe("https://collector.example", require_global=True) == (
+        False,
+        f"address_not_global: {address}",
+        "",
+    )
+
+
+def test_require_global_accepts_a_public_address_and_the_transport_carries_the_option(monkeypatch):
+    _resolving_to(monkeypatch, "8.8.8.8")
+    assert guard.resolve_safe("https://collector.example", require_global=True) == (True, "", "8.8.8.8")
+    transport = guard.SSRFGuardTransport(https_only=True, require_global=True)
+    _resolving_to(monkeypatch, "100.64.0.1")
+    assert transport._resolve("https://collector.example")[0] is False
+
+
+@pytest.mark.parametrize("address", ["fec0::1", "feff::1"])
+def test_site_local_ipv6_is_refused_when_a_global_address_is_required(monkeypatch, address):
+    _resolving_to(monkeypatch, address)
+    ok, reason, _ = guard.resolve_safe("https://collector.example", require_global=True)
+    assert not ok and reason == f"address_not_global: {address}"
+    assert guard.resolve_safe("https://collector.example")[0] is True

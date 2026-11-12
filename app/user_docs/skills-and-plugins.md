@@ -28,22 +28,28 @@ of skills) and **Connections** to your other tools. Each row says what it
 does and has one button: **Add** puts a skill or plugin in your stack, and
 **Added** takes it out again; the row stays where it is either way. Items your
 admin requires say **Always on**. A mark after the name says where it comes
-from: **Verified** (published or checked by your organization), **You**, or
-the person who shared it. Verified ones are listed first. Data,
-files and memory stay in the [Library](/library). (Some instances keep skills and plugins on a
-separate Marketplace page instead, reached from the navigation.)
+from: **Organization** (published by your organization), **Verified** (checked by
+your organization), **You**, or the person who shared it. Organization and Verified
+ones are listed first. An item's page shows the same mark beside its name. Data,
+files and memory stay in the [Library](/library). (Some instances call this page
+Marketplace in the navigation; it is the same page, at [/marketplace](/marketplace).)
 Agent templates now live on the [Agents](/agents?from_template=1) page, in the New agent window.
 
 - Search by name or topic, or filter by kind.
 - Open **Filter** and choose **Agents use it**: **Not added** shows what you
   could add, **Added** and **Always on** what you already use.
+- Open **Filter** and choose **Trust**: **Verified** shows what your organization
+  published or checked, **Community** what colleagues shared. **Marketplace**
+  filters by where an item comes from; colleagues' items are under **Flea Market**.
 - Open a row to read what it does, its use cases and what it contains. A
   plugin's panel lists the skills it includes, each with what it does.
 - Use the row's **Add** button to put it in your stack. Removing
   it works the same way.
 
 Some plugins are marked required by your admins. Those are always in your
-stack and cannot be removed.
+stack and cannot be removed. When your admins have switched on *Plugins
+granted to Everyone reach agents*, a plugin granted to Everyone is always on
+too, whatever its tier.
 
 If you expected to find something and it is not listed, you may not have
 been granted access — ask your admin rather than assuming it does not exist.
@@ -82,6 +88,18 @@ opening its row shows them and marks the ones that can change data in that
 system. A tool marked **Writes not allowed** is one your agents cannot call
 until an admin allows writes for one of your groups.
 
+If you are an admin, you can call every connection's tools yourself, in your
+own chats too, but the agents you create cannot: an agent gets only the tools,
+and the permission to change data, granted to its owner's groups, in web chat,
+Slack, scheduled runs and the agent API alike. When an instance has **Show which
+connection tools agents get** turned on, a tool granted to none of your groups
+is marked **Not granted to your groups** (or **Writes not allowed** when only
+the permission to change data is missing), and the connection's row says how
+many of its tools agents you create get. Grant the tool to one of your groups
+in MCP sources to let them use it. With the same setting on, the agent is told
+about the missing tool when a conversation starts, so it says so instead of
+looking for it.
+
 You do not add or remove connections yourself. An admin decides which ones
 your groups get, so if one you expected is missing, ask your admin.
 
@@ -103,7 +121,9 @@ plugin instead, switch the type from the menu next to the Builder's title.
    should do ("how to pull last quarter's revenue by region") or attach a
    file, and it drafts the content, a description and a name. Everything it
    drafts stays editable.
-2. **Check it.** The builder runs an advisory check on the draft. A skill's
+2. **Check it.** The builder runs an advisory check on the draft; what each
+   finding means and how to fix it is in
+   [Skill review findings](/documentation/skill-guidelines). A skill's
    body has a minimum length; shorter drafts are refused when you save.
    For a skill or an agent template, **Preview** runs a real conversation
    with the draft loaded. When it asks you a question or needs your
@@ -120,12 +140,30 @@ plugin instead, switch the type from the menu next to the Builder's title.
    your item gets in the store has your username appended, and the builder
    shows it before you save.
 
+For a plugin, the full name, including `-by-` and your username, must fit
+within 64 characters. Uploads, previews and renames explain how many
+characters are available for the name you choose. A plugin whose name is
+already too long must be renamed before you upload a new version or set its
+access to everyone with `agnes store update --access everyone`. If your username alone leaves no room for a plugin name, you
+need an account with a shorter username.
+
 Publishing widely goes through review: usually an automated check that takes
 under a minute, and on some instances an admin's approval. Your skill is added
 for you as soon as it is approved; if you take it out later, a new version does
 not add it back. If the review
-does not pass, you are told why — fix the draft and save again. Worked
-examples of good submissions are at [Submission examples](/store/examples).
+does not pass, you are told why — fix the draft and save again. Where your
+admin has turned on the newer review, you are told which check stopped it:
+
+- **Security check**: the review found a risk, and a second, stronger review
+  agreed. Fix the findings and save again, or ask an admin to override.
+- **Content-quality check**: a description is too vague. Rewrite it (the
+  suggested rewrite is accepted next time) and save again.
+- **Too large to review in full**: the review could not read the whole
+  submission, so an admin reviews it. The size itself needs no fix; you get a
+  notification when the admin decides, and smaller submissions avoid the wait.
+
+Worked examples of good submissions are at
+[Submission examples](/store/examples).
 
 Changed your mind while an upload is still waiting for review? Open its page
 in Plugins and choose **Delete** from the page's menu. That withdraws the
@@ -133,6 +171,13 @@ upload. Once a review has flagged the upload, Delete stays locked.
 
 Already have a packaged plugin (a `.zip`)? Upload it at
 [/store/new](/store/new), or attach it in the Builder's plugin flow.
+Claude Code installs a plugin only when `agents` in its `plugin.json` lists
+agent files (`"./agents/reviewer.md"`) and `hooks` names hooks files; a folder
+there is refused, so the upload is too. List the files, or drop the key:
+Claude Code reads `agents/` and `hooks/hooks.json` by default.
+
+If `agnes update` reports that a plugin in your stack fails to install, it
+prints the `agnes marketplace remove` command that takes it out of your stack.
 
 A skill with supporting files — a `SKILL.md` and, say, a `reference/` folder
 beside it — is also uploaded as a `.zip`, because the Builder's skill flow

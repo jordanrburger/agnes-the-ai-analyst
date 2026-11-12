@@ -7,7 +7,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.auth.dependencies import get_current_user
 from src.audit_helpers import log_safe
 from src.session_telemetry import health
 
@@ -190,13 +189,23 @@ class RejectedToken(BaseModel):
     user_email: str | None
     reason: str
     reason_text: str
+    scheme: str | None
+    user_agent: str | None
+    user_agents: int
     requests: int
     first_seen_at: datetime
     last_seen_at: datetime
 
 
+class RejectedReason(BaseModel):
+    reason: str
+    reason_text: str
+    requests: int
+
+
 class RejectedTokens(BaseModel):
     tokens: list[RejectedToken]
+    by_reason: list[RejectedReason]
     identified_requests: int
     anonymous_requests: int
 
@@ -227,7 +236,7 @@ class TelemetryHealthResponse(BaseModel):
     blind_spots: list[BlindSpot]
 
 
-def require_telemetry_health(user: dict = Depends(get_current_user)) -> None:
+def require_telemetry_health(user: dict = Depends(require_admin)) -> None:
     if not health.enabled():
         raise HTTPException(status_code=404, detail={"code": "telemetry_health_disabled"})
 

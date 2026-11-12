@@ -29,6 +29,9 @@ export type WorseCheck = Schemas['MemoryWorseCheckOut']
 export type OpenQuestion = Schemas['OpenQuestionOut']
 export type OpenQuestionSample = Schemas['OpenQuestionSampleOut']
 export type OpenQuestionWording = Schemas['OpenQuestionWordingOut']
+export type SourceGap = Schemas['SourceGapOut']
+export type SourceGapStatus = SourceGap['status']
+export type SourceGapPage = Schemas['SourceGapListResponse']
 export type Domain = Schemas['MemoryDomainOut']
 export type ShareTarget = Schemas['ShareTargetResponse']
 export type Pipeline = Schemas['PipelineOut']
@@ -45,26 +48,14 @@ export type LevelImpact = NodeImpact & { level: NodeLevel }
 export type TopicFinding = Schemas['TopicFinding']
 export type TopicFindings = Schemas['TopicFindings']
 export type ProposalTopicFinding = Schemas['MemoryProposalTopicFindingOut']
+export type SkillProposal = Schemas['SkillProposalOut']
 
+export type ProposalListParams = NonNullable<
+  operations['list_memory_proposals_api_memory_proposals_get']['parameters']['query']
+>
 export type ProposalStatus = NonNullable<ProposalListParams['status']>
-export type ProposalAction = NonNullable<ProposalListParams['action']>
-
-export interface ProposalListParams {
-  status?:
-    | 'open'
-    | 'drafted'
-    | 'evaluating'
-    | 'unverified'
-    | 'verified'
-    | 'rejected'
-    | 'applied'
-    | 'merged'
-  target_kind?: 'memory' | 'semantic_model' | 'source_gap'
-  action?: 'create' | 'update' | 'retire' | 'resolve_conflict'
-  limit?: number
-  cursor?: string
-  q?: string
-}
+export type ProposalAction = NonNullable<ProposalListParams['action']>[number]
+export type ProposalCheck = NonNullable<ProposalListParams['check']>[number]
 
 export type ItemListParams = NonNullable<
   operations['list_memory_items_api_memory_items_get']['parameters']['query']

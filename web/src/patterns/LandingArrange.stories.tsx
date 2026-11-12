@@ -38,7 +38,9 @@ function Arranged({ editing }: { editing: boolean }) {
           key === 'needs' && !editing ? (
             <>
               <span className="landing-arrange__flag-label">Moved up today</span>
-              <span>Daily revenue report failed</span>
+              <span>
+                Needs you is above your usual order because your agent Daily revenue report failed.
+              </span>
             </>
           ) : undefined,
         node: (

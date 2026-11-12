@@ -1,8 +1,17 @@
 import type { StatusTone } from '../../patterns/statusWords'
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
-import { checkState, checkText, checkWaitText, isPending, type CheckSubject } from './check-state'
+import {
+  checkState,
+  checkText,
+  checkWaitText,
+  isPending,
+  skillChecked,
+  type CheckSubject,
+} from './check-state'
+import { itemPath } from './paths'
 import type { Domain, ProposalSummary } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
 
@@ -34,6 +43,7 @@ export const TARGET_LABELS: Record<string, string> = {
   memory: 'Memory',
   semantic_model: 'Semantic layer',
   source_gap: 'Source gap',
+  skill: 'Skill',
 }
 
 export const GAP_KIND_LABELS: Record<string, string> = {
@@ -55,6 +65,7 @@ export const SIGNAL_LABELS: Record<string, string> = {
   source_gap: 'Source gap',
   knowledge_missing: 'Missing knowledge',
   explicit_capture: 'Suggested',
+  promotion: 'Suggested for everyone',
   reviewer: 'Reviewer',
   legacy_item: 'Carried over',
   recheck: 'Re-check',
@@ -67,6 +78,7 @@ const EVIDENCE_VERBS: Record<string, string> = {
   source_gap: 'Source gap found',
   knowledge_missing: 'Knowledge missing',
   explicit_capture: 'Suggested',
+  promotion: 'Suggested for everyone',
   signal: 'Noted',
   reviewer: 'Added by a reviewer',
   legacy_item: 'Carried over',
@@ -132,9 +144,16 @@ const evidencePhrase = (kind: string, addedBy: readonly string[]): string =>
     ? `Added by ${listInWords(addedBy)}`
     : (EVIDENCE_VERBS[kind] ?? kind)
 
+export const EVIDENCE_WITHDRAWN = 'Its only evidence was withdrawn'
+
 export const whyText = (
-  proposal: EvidenceCounts & Pick<ProposalSummary, 'signal_kinds' | 'evidence_added_by'>,
+  proposal: EvidenceCounts &
+    Pick<ProposalSummary, 'signal_kinds' | 'evidence_added_by' | 'skill'> &
+    Partial<Pick<ProposalSummary, 'evidence_withdrawn_at'>>,
 ): string => {
+  if (proposal.evidence_withdrawn_at) return EVIDENCE_WITHDRAWN
+  if (proposal.skill)
+    return `Work keeps failing in ${proposal.skill.topic_name || 'a Conversation Topic'}`
   const kinds = Object.entries(proposal.signal_kinds ?? {})
     .sort(
       (a, b) =>
@@ -189,6 +208,65 @@ export interface NextStep {
   secondaryAction?: NextStepAction
 }
 
+export const SKILL_NOT_APPLIED =
+  'A skill proposal cannot be approved yet: checking and applying skills comes in a later release. Reject a draft that would not help; keep one that would.'
+
+const skillStep = (proposal: CheckSubject): NextStep => {
+  if (!skillChecked(proposal))
+    return {
+      label: 'Read the draft',
+      detail: SKILL_NOT_APPLIED,
+      action: { kind: 'reject', label: 'Reject' },
+    }
+  const check = checkState(proposal)
+  if (isPending(check))
+    return {
+      label: 'Wait for the checks',
+      detail: proposal.check_wait
+        ? checkWaitText(proposal.check_wait)
+        : 'The checks have not finished yet.',
+    }
+  if (check.kind === 'failed')
+    return {
+      label: 'Reject it',
+      detail: 'A check got worse with this skill, so it cannot be published.',
+      action: { kind: 'reject', label: 'Reject' },
+    }
+  if (check.kind === 'could_not_check')
+    return {
+      label: 'Run the checks again',
+      detail: `${checkText(check)}. A skill is published only after its checks finish.`,
+      action: { kind: 'requeue', label: 'Re-run checks' },
+    }
+  if (check.kind === 'no_gain')
+    return {
+      label: 'Decide: publish or reject',
+      detail:
+        'The checks showed no clear gain. Read the draft, then approve it to publish it to the Store or reject it.',
+    }
+  return {
+    label: 'Ready to approve',
+    detail: 'The checks passed. Read the draft and approve it to publish it to the Store.',
+  }
+}
+
+const recheckStep = (
+  proposal: Partial<Pick<ProposalSummary, 'failing_check' | 'target_id'>>,
+): NextStep => {
+  const failing = proposal.failing_check
+  const named = failing
+    ? `Its check “${failing.question}” stopped passing${failing.result ? ` (${failing.result})` : ''}. `
+    : 'Its check stopped passing. '
+  return {
+    label: 'Revise the statement or retire the item',
+    detail: `${named}Edit the statement and approve it, or open the item to retire it. Rejecting this keeps the item as it is until its next re-check.`,
+    action: proposal.target_id
+      ? { kind: 'link', label: 'Open the item', href: itemPath(proposal.target_id) }
+      : { kind: 'reject', label: 'Reject' },
+    secondaryAction: EDIT_STATEMENT,
+  }
+}
+
 export function nextStep(
   proposal: Pick<
     ProposalSummary,
@@ -200,11 +278,14 @@ export function nextStep(
     | 'target_kind'
     | 'check_wait'
   > &
-    Partial<Pick<ProposalSummary, 'effects' | 'action'>>,
+    Partial<
+      Pick<ProposalSummary, 'effects' | 'action' | 'needs_person' | 'failing_check' | 'target_id'>
+    >,
   domains: readonly Domain[],
   canOpenAccess = true,
 ): NextStep | null {
   if (!WAITING_STATUSES.includes(proposal.status)) return null
+  if (proposal.target_kind === 'skill') return skillStep(proposal)
   const shared = proposal.shared_with
   if (shared.kind === 'admins_only' && shared.unshared_domains.length > 0) {
     const known = shared.unshared_domains.filter((id) => !isUnknownDomain(domains, id))
@@ -250,6 +331,7 @@ export function nextStep(
       action: { kind: 'approve', label: 'Retire' },
     }
   const check = checkState(proposal)
+  if (proposal.needs_person === 'recheck_failed') return recheckStep(proposal)
   if (check.failed)
     return {
       label: 'Reject, or edit and re-check',
@@ -259,6 +341,13 @@ export function nextStep(
       secondaryAction: EDIT_STATEMENT,
     }
   if (check.kind === 'could_not_check') {
+    if (proposal.needs_person === 'revise_statement')
+      return {
+        label: 'Edit the statement, or reject',
+        detail: `${checkText(check)}. Write what the item should say now and approve it, or reject it to keep the item as it is.`,
+        action: { kind: 'reject', label: 'Reject' },
+        secondaryAction: EDIT_STATEMENT,
+      }
     if (proposal.evaluation?.reason === 'budget_exhausted' && proposal.check_wait)
       return {
         label: 'Wait for the checks, or decide now',
@@ -356,7 +445,7 @@ export const BULK_WARNING_PHRASES: Record<DecisionWarningCode, (count: number) =
   check_failed: (n) => `${n} failed their checks`,
   check_incomplete: (n) => `${n} could not be checked`,
   check_pending: (n) => `${n} have not finished checking`,
-  directive: (n) => `${n} ${n === 1 ? 'reads' : 'read'} as an instruction to an agent`,
+  directive: (n) => `${pluralize(n, 'reads', 'read')} as an instruction to an agent`,
   admins_only: (n) => `${n} will reach only admins`,
 }
 

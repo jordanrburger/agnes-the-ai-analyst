@@ -770,7 +770,9 @@ describe('AdminAgentsPage', () => {
           'GET /api/admin/agents/a3/sharing-history': () => json({ detail: 'nope' }, 500),
         })
         expect(
-          await within(panel).findByText(/Could not load the history: nope/),
+          await within(panel).findByText(
+            /Could not load the history: Something went wrong on the server/,
+          ),
         ).toBeInTheDocument()
         expect(within(panel).getAllByTestId('pending-request')).toHaveLength(2)
       })

@@ -1,11 +1,13 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
 import { IndexPage, IndexSection, SectionTabs } from '../../patterns'
 import { SYNC_COLUMNS, searchText, syncRowActions } from '../../features/sync/columns'
+import { CancelSyncAction } from '../../features/sync/CancelSyncAction'
 import { SyncNotice } from '../../features/sync/SyncNotice'
 import { TriggerSyncButton } from '../../features/sync/TriggerSyncButton'
 import { useSyncPage } from '../../features/sync/useSyncPage'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const SUBTITLE_PREFIX = 'Extraction status for every registered table, and the manual trigger. '
 
@@ -15,7 +17,7 @@ export const Route = createFileRoute('/admin/sync')({
 
 function AdminSyncRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const {
     rows,
     isPending,
@@ -28,6 +30,10 @@ function AdminSyncRoute() {
     triggering,
     downloadingIds,
     trigger,
+    cancelEnabled,
+    liveJob,
+    cancelling,
+    cancel,
   } = useSyncPage(api)
 
   return (
@@ -37,8 +43,20 @@ function AdminSyncRoute() {
         subtitle: (
           <>
             {SUBTITLE_PREFIX}
-            Registration lives at <a href="/admin/tables">Tables</a>.
+            Registration lives at <AppLink href="/admin/tables">Tables</AppLink>.
           </>
+        ),
+        secondaryAction:
+          cancelEnabled && liveJob ? (
+            <CancelSyncAction job={liveJob} cancelling={cancelling} onCancel={cancel} />
+          ) : undefined,
+        primaryAction: (
+          <TriggerSyncButton
+            triggering={triggering}
+            onTrigger={() => {
+              if (!triggering) void trigger()
+            }}
+          />
         ),
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/sync')} />}
@@ -54,14 +72,6 @@ function AdminSyncRoute() {
       sections={
         <IndexSection
           title="Tables"
-          actions={
-            <TriggerSyncButton
-              triggering={triggering}
-              onTrigger={() => {
-                if (!triggering) void trigger()
-              }}
-            />
-          }
           query={{ data: rows, isPending, isError, error }}
           toolbarLabel="Search tables"
           search={{

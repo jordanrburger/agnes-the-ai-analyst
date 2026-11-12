@@ -3,7 +3,7 @@
 As soon as the first user message is delivered to the runner, the manager
 calls :func:`generate_title` with it (the first ``assistant_message`` of a
 session re-arms the same call as a backstop, e.g. after a restart cancelled
-the in-flight task). We ask Haiku 4.5 for a 2–6 word title and write it back
+the in-flight task). We ask Haiku for a 2–6 word title and write it back
 to ``chat_sessions.title``. The result is broadcast as a ``session_renamed``
 frame so the sidebar + thread header update live.
 
@@ -68,7 +68,7 @@ logger = logging.getLogger(__name__)
 # Haiku is the right tier for this — fast, cheap, and the task is
 # trivial. The model id matches the one used by other Haiku call-sites
 # in the codebase (Corporate Memory batch extraction).
-_TITLE_MODEL = "claude-haiku-4-5-20251001"
+_TITLE_MODEL = "claude-haiku-5-5"
 _TITLE_MAX_TOKENS = 24
 _MESSAGE_CLIP_CHARS = 600
 _TITLE_MAX_CHARS = 60
@@ -336,6 +336,7 @@ def _generate_title_sync(
     auth_token: str | None = None,
     vertex: tuple[str, str] | None = None,
     session_id: str | None = None,
+    base_url: str | None = None,
 ) -> str | None:
     """Synchronous Haiku call. Returns the trimmed title or ``None``.
 
@@ -359,11 +360,12 @@ def _generate_title_sync(
         return None
     model = _TITLE_MODEL
     try:
+        from connectors.llm.routing import route_model
         from src.llm_client_select import LlmCredentials, build_messages_client
 
         client, model = build_messages_client(
-            _TITLE_MODEL,
-            LlmCredentials(api_key=api_key, auth_token=auth_token, vertex=vertex),
+            route_model("auto_title", default_tier="light"),
+            LlmCredentials(api_key=api_key, auth_token=auth_token, vertex=vertex, base_url=base_url),
             timeout=8.0,
         )
         from src.observability import llm_context, trace_generation
@@ -442,6 +444,22 @@ async def generate_title(
             _warn_no_credential(RuntimeError("chat.llm.provider=vertex but no vertex project/region resolvable"))
             return None
         return await asyncio.to_thread(_generate_title_sync, user_message, vertex=vertex, session_id=session_id)
+
+    if llm_provider == "gateway":
+        from app.chat.llm_gateway import ChatGatewayUnavailable, resolve
+
+        try:
+            gateway = await asyncio.to_thread(resolve)
+        except ChatGatewayUnavailable as exc:
+            logger.warning("auto-title model skipped: %s", exc)
+            return None
+        return await asyncio.to_thread(
+            _generate_title_sync,
+            user_message,
+            api_key=gateway.api_key,
+            base_url=gateway.base_url,
+            session_id=session_id,
+        )
 
     if llm_auth != "workload_identity":
         api_key = os.environ.get("ANTHROPIC_API_KEY")

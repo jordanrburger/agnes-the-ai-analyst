@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.agents_managed import assert_unmanaged
+
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -55,6 +57,7 @@ class AgentPausesPgRepository:
         return dict(row) if row is not None else None
 
     def pause(self, agent_id: str, by_user_id: str | None, *, now: datetime | None = None) -> dict[str, Any]:
+        assert_unmanaged(agent_id)
         at = now or datetime.now(UTC)
         with self._engine.begin() as conn:
             lock_agent_exclusive_on(conn, agent_id)
@@ -160,6 +163,7 @@ class AgentPausesPgRepository:
             )
 
     def resume(self, agent_id: str) -> bool:
+        assert_unmanaged(agent_id)
         from src.repositories.agent_questions_pg import shift_deadlines_on
 
         with self._engine.begin() as conn:

@@ -561,3 +561,19 @@ def test_relevance_floor_looks_past_glossary_rows_that_only_stem_match(monkeypat
     monkeypatch.setattr(unified, "_glossary_search", lambda query, limit=10: rows)
     hits = unified.unified_search("run", scope=collection_scope([]), tables=[])
     assert [h["id"] for h in hits if h["type"] == "glossary"] == ["g3"]
+
+
+def test_relevance_floor_glossary_cap_keeps_the_best_overlap_not_the_first_rows(monkeypatch):
+    from src.ingest import retrieval
+    from src.search import unified
+
+    rows = [
+        {"id": "g1", "term": "Revenue", "definition": "Money in."},
+        {"id": "g2", "term": "Churn", "definition": "Customers lost."},
+        {"id": "g3", "term": "Recurring revenue churn", "definition": "Lost recurring revenue."},
+    ]
+    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
+    monkeypatch.setattr(unified, "_chunk_search", lambda scope, query, k=10: [])
+    monkeypatch.setattr(unified, "_glossary_search", lambda query, limit=10: rows)
+    hits = unified.unified_search("recurring revenue churn", scope=collection_scope([]), tables=[])
+    assert [h["id"] for h in hits if h["type"] == "glossary"] == ["g3", "g1"]

@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, Button, SearchInput, Select } from '@keboola/design'
 import { useMemo } from 'react'
 import { StateView, StatusMark } from '../../patterns'
@@ -12,6 +13,7 @@ import {
 import { sourceStatusMark } from './columns'
 import { McpIcon } from './McpIcon'
 import type { CatalogEntry, MCPSource } from './types'
+import { humanError } from '../../api/errorMessages'
 
 export const CUSTOM_MCP_HREF = '/admin/mcp-sources/new?from=admin'
 
@@ -54,12 +56,12 @@ function ConnectedLink({ entry, source }: { entry: CatalogEntry; source: MCPSour
   const status = source ? sourceStatusMark(source) : { tone: 'ready' as const, label: 'Connected' }
   return (
     <Button asChild variant="invisible" size="small">
-      <a
+      <AppLink
         href={`/admin/mcp-sources/${encodeURIComponent(entry.connected_source_id ?? '')}`}
         aria-label={`${entry.name} is ${status.label.toLowerCase()}, open it`}
       >
         <StatusMark {...status} />
-      </a>
+      </AppLink>
     </Button>
   )
 }
@@ -135,7 +137,7 @@ export function CatalogBrowse({
     return (
       <StateView
         state="failed"
-        message={`Failed to load the catalog: ${error.message}`}
+        message={`Failed to load the catalog: ${humanError(error)}`}
         action={
           <Button type="button" variant="secondary" size="small" onClick={onRetry}>
             Try again

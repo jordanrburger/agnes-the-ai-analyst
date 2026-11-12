@@ -388,6 +388,21 @@ class TestStorePreviewFieldIssues:
 
 
 class TestStoreDocsUpload:
+    def test_rejected_doc_leaves_no_entity_dir(self, web_client, tmp_path):
+        _, cookies = _create_user(web_client, "baddoc@x.com")
+        r = web_client.post(
+            "/api/store/entities",
+            files=[
+                ("file", ("s.zip", _make_skill_zip("bad-doc"), "application/zip")),
+                ("docs", ("evil.exe", b"MZ", "application/octet-stream")),
+            ],
+            data={"type": "skill", "description": _OK_DESC},
+            cookies=cookies,
+        )
+        assert r.status_code == 415, r.text
+        store_root = tmp_path / "store"
+        assert not store_root.exists() or not any(store_root.iterdir())
+
     def test_create_with_docs(self, web_client, tmp_path):
         _, cookies = _create_user(web_client, "docs@x.com")
         r = web_client.post(
@@ -1757,16 +1772,10 @@ class TestStoreSecurityFixes:
         ]
         admin_cookies = {"access_token": admin_token}
 
-        page = web_client.get(f"/marketplace/flea/{eid}", cookies=admin_cookies)
-        assert page.status_code == 200, page.text
-        # Admin-non-owner sees the owner action ladder. `.owner-actions` was
-        # the blue-theme panel; under the default paper look the same ladder is
-        # `detail.store_menu` in the page header, and the button ids below are
-        # what both spellings share.
-        assert "detail-menu" in page.text or "owner-actions" in page.text
-        # v35: admin sees Archive (soft) + Hard delete buttons.
-        assert 'id="owner-archive-btn"' in page.text
-        assert 'id="owner-hard-delete-btn"' in page.text
+        viewer = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=admin_cookies)
+        assert viewer.status_code == 200, viewer.text
+        assert viewer.json()["is_admin"] is True
+        assert viewer.json()["is_owner"] is False
 
     def test_cross_owner_suffix_collision_rejected(self, web_client):
         """F5 — two emails can sanitize to the same username
@@ -2610,10 +2619,10 @@ class TestWebPages:
         eid = r.json()["id"]
         det = web_client.get(f"/marketplace/flea/{eid}", cookies=cookies)
         assert det.status_code == 200
-        # Humanized title sits in the hero h1 + browser title.
-        assert "Page Skill" in det.text
-        # Entity id (slug-equivalent for routing) survives in detail URL.
-        assert eid in det.text
+        assert 'id="agnes-spa"' in det.text
+        detail = web_client.get(f"/api/marketplace/flea/{eid}/detail", cookies=cookies)
+        assert detail.status_code == 200
+        assert detail.json()["display_name"] == "Page Skill"
 
 
 class TestMyStackOptout:

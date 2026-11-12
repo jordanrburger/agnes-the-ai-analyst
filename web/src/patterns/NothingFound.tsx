@@ -25,14 +25,24 @@ export function nothingFoundText({
   where,
   filtersLead,
   tail,
-}: Pick<NothingFoundProps, 'term' | 'filtered' | 'where' | 'filtersLead' | 'tail'>): string {
+}: Pick<NothingFoundProps, 'term' | 'filtered' | 'where' | 'filtersLead' | 'tail'>): ReactNode {
   const shown = term?.trim() ?? ''
-  const lead = shown
-    ? filtered
-      ? `Nothing matches “${shown}” with these filters`
-      : `Nothing matches “${shown}”`
-    : (filtersLead ?? 'Nothing matches these filters')
-  return `${lead}${where ? ` ${where}` : ''}.${tail ? ` ${tail}` : ''}`
+  const query = <bdi>{shown}</bdi>
+  const lead = shown ? (
+    filtered ? (
+      <>Nothing matches “{query}” with these filters</>
+    ) : (
+      <>Nothing matches “{query}”</>
+    )
+  ) : (
+    (filtersLead ?? 'Nothing matches these filters')
+  )
+  return (
+    <>
+      {lead}
+      {where ? ` ${where}` : ''}.{tail ? ` ${tail}` : ''}
+    </>
+  )
 }
 
 export function clearLabel(searched: boolean, filtered: boolean): string {

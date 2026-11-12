@@ -1,6 +1,8 @@
+import { AppLink } from '../../patterns/AppLink'
 import { ButtonInline } from '@keboola/design'
 import { StatusMark, Timestamp } from '../../patterns'
 import type { AdminAgentPendingShare, AdminAgentRow, SharePreview } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export function firstName(name: string | null | undefined): string {
   const first = (name ?? '').trim().split(/\s+/)[0]
@@ -44,7 +46,7 @@ export function PendingBlock({
         <span>
           {target.charAt(0).toUpperCase() + target.slice(1)}
           {typeof request.member_count === 'number'
-            ? ` · ${request.member_count} ${request.member_count === 1 ? 'person' : 'people'}`
+            ? ` · ${pluralize(request.member_count, 'person', 'people')}`
             : ''}
         </span>
         {row.status !== 'ready' && <StatusMark tone="draft" />}
@@ -59,12 +61,12 @@ export function PendingBlock({
         )}
       </small>
       <ButtonInline asChild variant="link">
-        <a
+        <AppLink
           href={`/admin/agents/requests#request-${request.request_id}`}
           aria-label={`Review request to share “${row.name}” with ${target}`}
         >
           Review request
-        </a>
+        </AppLink>
       </ButtonInline>
     </div>
   )

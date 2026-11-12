@@ -8,6 +8,8 @@ cloud-chat sandbox. The marketplace packager now drops those keys when serving.
 
 import json
 
+import pytest
+
 from app.marketplace_server.packager import _sanitize_served_plugin_json
 
 
@@ -52,12 +54,51 @@ def test_noop_when_all_dirs_populated(tmp_path):
     assert _sanitize_served_plugin_json(raw, pdir, "p") == raw
 
 
-def test_leaves_non_string_component_untouched(tmp_path):
-    manifest = {"name": "p", "version": "1", "description": "d", "agents": ["./a.md"]}
+def _agents_plugin(tmp_path, manifest):
     pdir = _plugin(tmp_path, manifest, with_skill=False, empty_agents=False)
+    (pdir / "agents" / "nested").mkdir(parents=True)
+    (pdir / "agents" / "x.md").write_text("---\nname: x\n---\n")
+    (pdir / "agents" / "nested" / "y.md").write_text("---\nname: y\n---\n")
+    (pdir / "agents" / "notes.txt").write_text("n")
+    (pdir / "hooks").mkdir()
+    (pdir / "hooks" / "hooks.json").write_text("{}")
+    (pdir / "extra").mkdir()
+    (pdir / "extra" / "hooks.json").write_text("{}")
+    return pdir
+
+
+def test_valid_explicit_component_lists_are_served_byte_for_byte(tmp_path):
+    manifest = {
+        "name": "p",
+        "version": "1",
+        "agents": ["./agents/x.md", "./agents/nested/y.md"],
+        "hooks": ["./hooks/hooks.json", {"hooks": {}}],
+    }
+    pdir = _agents_plugin(tmp_path, manifest)
     raw = (pdir / ".claude-plugin" / "plugin.json").read_bytes()
-    # Array form is a valid explicit list — not our concern; leave as-is.
     assert _sanitize_served_plugin_json(raw, pdir, "p") == raw
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "served"),
+    [
+        ("agents", "./agents", ["./agents/nested/y.md", "./agents/x.md"]),
+        (
+            "agents",
+            ["./agents", "agents/x.md", "./agents/notes.txt", "./missing.md", "../outside.md", 7],
+            ["./agents/nested/y.md", "./agents/x.md"],
+        ),
+        ("hooks", ["./hooks", "./extra", "./agents", {"hooks": {}}], ["./extra/hooks.json", {"hooks": {}}]),
+    ],
+)
+def test_component_paths_claude_code_refuses_are_served_as_files(tmp_path, key, value, served):
+    (tmp_path / "outside.md").write_text("x")
+    pdir = _agents_plugin(tmp_path, {"name": "p", "version": "1", key: value})
+    raw = (pdir / ".claude-plugin" / "plugin.json").read_bytes()
+
+    out = json.loads(_sanitize_served_plugin_json(raw, pdir, "p"))
+
+    assert out.get(key) == served
 
 
 def test_bad_json_returned_unchanged(tmp_path):
@@ -115,8 +156,6 @@ def test_unresolvable_plugin_dir_still_reconciles_name(tmp_path, monkeypatch):
 # plugin's own (rejected) declared `name` over the resolved `manifest_name`
 # still exports the plugin under a kebab-ified form of the name the gate
 # rejected, instead of the identity the other two channels settled on.
-
-import pytest
 
 from src.marketplace_filter import resolve_manifest_name
 
@@ -234,3 +273,22 @@ def test_packaging_changes_reach_clients_that_already_hold_a_copy(tmp_path, monk
     after = marketplace_filter.compute_etag([plugin])
 
     assert before != after, "packaging version does not reach the ETag — cached clients would keep the old bytes"
+
+
+@pytest.mark.parametrize("channel", ["zip", "git", "cowork"])
+def test_every_channel_serves_a_folder_of_agents_as_files(tmp_path, monkeypatch, channel):
+    plugin = _curated_plugin(tmp_path, "vendor-plugin")
+    pdir = plugin["plugin_dir"]
+    (pdir / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "vendor-plugin", "version": "1.0.0", "agents": "./agents"})
+    )
+    (pdir / "agents").mkdir()
+    (pdir / "agents" / "x.md").write_text("---\nname: x\n---\n")
+
+    if channel == "cowork":
+        served = _cowork_files(plugin)[".claude-plugin/plugin.json"]
+    else:
+        files = _zip_files([plugin]) if channel == "zip" else _git_files([plugin], monkeypatch)
+        served = files["plugins/test-vendor-plugin/.claude-plugin/plugin.json"]
+
+    assert json.loads(served)["agents"] == ["./agents/x.md"]

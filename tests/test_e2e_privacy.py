@@ -29,8 +29,12 @@ runner = CliRunner()
 
 
 class _FakeResp:
-    def __init__(self, status_code: int = 200) -> None:
+    def __init__(self, status_code: int = 200, body: dict | None = None) -> None:
         self.status_code = status_code
+        self._body = body or {"status": "ok"}
+
+    def json(self) -> dict:
+        return self._body
 
 
 class _FakeHealthResp:
@@ -56,7 +60,7 @@ def _stub_push(monkeypatch, workspace, files) -> None:
     monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "test-pat")
     monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(workspace))
-    monkeypatch.setattr("cli.commands.push.list_session_files", lambda _ws: list(files))
+    monkeypatch.setattr("cli.lib.upload_plan.list_session_files", lambda _ws: list(files))
     # `_server_accepts_gzip()`'s health-check probe calls `api_get` as a name
     # bound in push.py's own module scope — patching `get_server_url` above
     # does not sandbox it, so without this the probe makes a REAL network

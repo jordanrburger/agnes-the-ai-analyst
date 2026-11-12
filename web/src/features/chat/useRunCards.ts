@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { RunCardData, RunCardHandlers, RunCardItem } from '../agent-conversation/runCardModel'
+import type { TranscriptItem } from './model'
 import { toast } from '../../patterns/toast'
 import { errorCode, errorStatus, type chatApi } from './api'
 import {
@@ -10,9 +11,11 @@ import {
   RUN_WORKING_GIVE_UP_MS,
   RUN_WORKING_POLL_MS,
   entryHolding,
+  entryType,
   groupRuns,
   isStuck,
   momentMs,
+  postedRunId,
   replyHeadline,
   type RunEntry,
   type RunRow,
@@ -27,6 +30,7 @@ export interface RunCardView {
 
 export interface RunCards {
   views: RunCardView[]
+  detail: Pick<RunCardView, 'card' | 'handlers'> | null
   showRun: (runId: string) => void
 }
 
@@ -63,8 +67,14 @@ export const useRunCards = ({
   sessionId,
   live,
   admin,
+  transcript,
+  turnInFlight,
+  backgroundRuns = false,
+  detailRun = null,
+  reconcile,
   onAsk,
   onDetails,
+  onMissing,
   onOpenConversation,
 }: {
   client: ReturnType<typeof chatApi>
@@ -72,8 +82,14 @@ export const useRunCards = ({
   sessionId: string | null
   live: boolean
   admin: boolean
+  transcript: readonly TranscriptItem[]
+  turnInFlight: boolean
+  backgroundRuns?: boolean
+  detailRun?: RunRow | null
+  reconcile: (sessionId: string) => Promise<boolean>
   onAsk: (item: RunCardItem) => void
   onDetails: (runId: string) => void
+  onMissing: (runId: string) => void
   onOpenConversation: (sessionId: string) => void
 }): RunCards => {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
@@ -108,7 +124,39 @@ export const useRunCards = ({
     () => (agentRef && !query.error ? (query.data?.items ?? []) : []),
     [agentRef, query.data, query.error],
   )
-  const entries = useMemo(() => groupRuns(items), [items])
+  const entries = useMemo(() => groupRuns(items, transcript), [items, transcript])
+  const busy =
+    turnInFlight ||
+    transcript.some(
+      (item) =>
+        item.kind === 'message' &&
+        (item.message.streaming === true ||
+          (item.message.role === 'user' && item.message.status === 'sending')),
+    )
+
+  useEffect(() => {
+    if (
+      !agentRef ||
+      !sessionId ||
+      !live ||
+      (busy && !backgroundRuns) ||
+      !query.isSuccess ||
+      query.isFetching ||
+      document.visibilityState === 'hidden'
+    )
+      return
+    void reconcile(sessionId)
+  }, [
+    agentRef,
+    sessionId,
+    live,
+    busy,
+    backgroundRuns,
+    query.isSuccess,
+    query.isFetching,
+    query.dataUpdatedAt,
+    reconcile,
+  ])
 
   useEffect(() => {
     setExpanded(new Set())
@@ -129,11 +177,14 @@ export const useRunCards = ({
     })
     setStopping((current) => {
       const next = new Set(
-        [...current].filter((id) => items.some((i) => i.run_id === id && i.live)),
+        [...current].filter((id) => {
+          const item = detailRun?.run_id === id ? detailRun : items.find((i) => i.run_id === id)
+          return item === undefined || item.live
+        }),
       )
       return next.size === current.size ? current : next
     })
-  }, [items])
+  }, [items, detailRun])
 
   const toggle = useCallback((key: string) => {
     setExpanded((current) => {
@@ -193,47 +244,77 @@ export const useRunCards = ({
     [client, refetch, stopping],
   )
 
-  const showRun = useCallback((runId: string) => {
-    if (!runId) return
-    looked.current = null
-    setPendingRun(runId)
-  }, [])
+  const showRun = useCallback(
+    (runId: string) => {
+      if (!runId) return
+      if (!agentRef) {
+        onMissing(runId)
+        return
+      }
+      looked.current = null
+      setPulse(null)
+      setPendingRun(runId)
+    },
+    [agentRef, onMissing],
+  )
 
   useEffect(() => {
     if (!pendingRun) return
-    const timer = window.setTimeout(() => setPendingRun(null), RUN_PENDING_GIVE_UP_MS)
+    const timer = window.setTimeout(() => {
+      setPendingRun(null)
+      onMissing(pendingRun)
+    }, RUN_PENDING_GIVE_UP_MS)
     return () => window.clearTimeout(timer)
-  }, [pendingRun])
+  }, [pendingRun, onMissing])
 
   useEffect(() => {
-    if (!pendingRun || !agentRef || !query.isSuccess || query.isFetching) return
-    const entry = entryHolding(entries, pendingRun)
-    if (entry) {
-      setPendingRun(null)
-      if (entry.runIds.length > 1 && (entry.type === 'quiet' || entry.type === 'failed')) {
-        setExpanded((current) => new Set(current).add(entry.key))
-      }
-      setPulse(pendingRun)
-      const target = pendingRun
-      const frame = window.requestAnimationFrame(() => {
-        const nodes = document.querySelectorAll<HTMLElement>('[data-run-ids]')
-        const node = [...nodes].find((el) => (el.dataset.runIds ?? '').split(' ').includes(target))
-        node?.scrollIntoView({
-          block: 'center',
+    if (!pulse) return
+    let frame = 0
+    const scroll = () => {
+      const nodes = document.querySelectorAll<HTMLElement>('[data-run-ids]')
+      const node = [...nodes].find((el) => (el.dataset.runIds ?? '').split(' ').includes(pulse))
+      if (node) {
+        node.scrollIntoView({
+          block: 'start',
           behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
             ? 'auto'
             : 'smooth',
         })
-      })
-      const timer = window.setTimeout(() => setPulse(null), RUN_PULSE_MS)
-      return () => {
-        window.cancelAnimationFrame(frame)
-        window.clearTimeout(timer)
-      }
+      } else frame = window.requestAnimationFrame(scroll)
     }
+    frame = window.requestAnimationFrame(scroll)
+    const timer = window.setTimeout(() => setPulse(null), RUN_PULSE_MS)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+    }
+  }, [pulse])
+
+  useEffect(() => {
+    if (!pendingRun || !agentRef) return
+    const posted = transcript.some(
+      (item) => item.kind === 'message' && postedRunId(item.message) === pendingRun,
+    )
+    const entry = entryHolding(entries, pendingRun)
+    if (posted || (entry && query.isSuccess && !query.isFetching)) {
+      setPendingRun(null)
+      if (entry && entry.runIds.length > 1 && (entry.type === 'quiet' || entry.type === 'failed')) {
+        setExpanded((current) => new Set(current).add(entry.key))
+      }
+      setPulse(pendingRun)
+      return
+    }
+    if (pendingRun && agentRef && query.isError) {
+      setPendingRun(null)
+      onMissing(pendingRun)
+      return
+    }
+    if (!pendingRun || !agentRef || !query.isSuccess || query.isFetching) return
     const key = `${sessionId ?? ''}:${pendingRun}`
+    const missing = pendingRun
     if (looked.current === key) {
       setPendingRun(null)
+      onMissing(missing)
       return
     }
     looked.current = key
@@ -242,19 +323,36 @@ export const useRunCards = ({
         if (found.session_id !== sessionId) onOpenConversation(found.session_id)
         else void refetch()
       },
-      () => setPendingRun(null),
+      () => {
+        setPendingRun(null)
+        onMissing(missing)
+      },
     )
   }, [
     pendingRun,
     agentRef,
     query.isSuccess,
+    query.isError,
     query.isFetching,
     entries,
+    transcript,
     sessionId,
     client,
     onOpenConversation,
+    onMissing,
     refetch,
   ])
+
+  const handlers = useMemo<RunCardHandlers>(
+    () => ({
+      onAsk: (item) => onAsk({ ...item, headline: replyHeadline(item) }),
+      onDetails,
+      onRunAgain: (item) => void runAgain(item),
+      onStop: (item) => void stop(item),
+      onToggle: () => {},
+    }),
+    [onAsk, onDetails, runAgain, stop],
+  )
 
   const views = useMemo<RunCardView[]>(
     () =>
@@ -279,32 +377,30 @@ export const useRunCards = ({
               now,
             },
             handlers: {
-              onAsk: (item) => onAsk({ ...item, headline: replyHeadline(item) }),
-              onDetails,
-              onRunAgain: (item) => void runAgain(item),
-              onStop: (item) => void stop(item),
+              ...handlers,
               onToggle: () => toggle(entry.key),
             },
           },
         ]
       }),
-    [
-      entries,
-      items,
-      expanded,
-      working,
-      stopping,
-      pulse,
-      live,
-      admin,
-      now,
-      onAsk,
-      onDetails,
-      runAgain,
-      stop,
-      toggle,
-    ],
+    [entries, items, expanded, working, stopping, pulse, live, admin, now, handlers, toggle],
   )
 
-  return { views, showRun }
+  const detail = detailRun
+    ? {
+        card: {
+          type: entryType(detailRun),
+          items: [detailRun],
+          expanded: true,
+          working: !!(detailRun.schedule_id && working.has(detailRun.schedule_id)),
+          stopping: stopping.has(detailRun.run_id),
+          live,
+          admin,
+          now,
+        },
+        handlers,
+      }
+    : null
+
+  return { views, detail, showRun }
 }

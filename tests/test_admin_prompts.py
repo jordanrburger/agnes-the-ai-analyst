@@ -324,6 +324,18 @@ def test_put_then_get_roundtrip(admin_client):
     assert r.json()["content"] == content
 
 
+def test_put_accepts_the_shipped_workspace_template(admin_client):
+    from src.claude_md import _load_default_template
+
+    client, token = admin_client
+    r = client.put(
+        "/api/admin/prompts/workspace",
+        headers=_hdr(token),
+        json={"content": _load_default_template()},
+    )
+    assert r.status_code == 200, r.text
+
+
 def test_put_invalid_template_400(admin_client):
     client, token = admin_client
     r = client.put(

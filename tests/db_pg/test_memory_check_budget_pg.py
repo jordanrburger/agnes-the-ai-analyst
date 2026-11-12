@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -104,7 +104,7 @@ def test_spend_counts_only_todays_check_purposes(ledger, now):
             _row(
                 workload="corporate_memory",
                 purpose="memory_check_run",
-                created_at=midnight.replace(year=midnight.year - 1),
+                created_at=midnight - timedelta(days=365),
                 cost=7,
             ),
         ]

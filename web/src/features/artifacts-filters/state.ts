@@ -1,5 +1,7 @@
 import type { FacetSelection } from '../../patterns/facets'
-import type { ArtifactRowData, ListQuery } from './types'
+import { APP, LEGACY_KINDS, PAGE, SPACE } from './appRows'
+import type { ArtifactRowData, FacetQuery, ListQuery } from './types'
+import { searchFlag } from '../../searchParams'
 
 export type Scope = 'all' | 'mine' | 'shared' | 'instance'
 export type Sort = 'updated' | 'created' | 'title' | 'opens' | 'relevance'
@@ -32,10 +34,12 @@ export const FACET_KEYS = [
   'data',
   'owner',
   'agent',
+  'origin',
   'topic',
   'access',
   'edited',
   'comments',
+  'space',
 ] as const
 export type FacetKey = (typeof FACET_KEYS)[number]
 
@@ -84,11 +88,30 @@ export const SORT_LABELS: Record<Sort, string> = {
   relevance: 'Best match',
 }
 
+export const ORIGIN_LABELS: Readonly<Record<string, string>> = {
+  person: 'People',
+  agent: 'Agents',
+  confluence: 'Confluence',
+  notion: 'Notion',
+}
+
+export function originLabel(origin: string): string {
+  return ORIGIN_LABELS[origin] ?? origin.charAt(0).toUpperCase() + origin.slice(1)
+}
+
 export const ROW_LIMIT = 200
 export const YOU = 'You'
 export const LIVE_DATA = 'Live data'
 export const STATIC_DATA = 'Static'
 export const REPORT = 'Report'
+
+function canonicalKind(value: string): string {
+  const legacy = Object.keys(LEGACY_KINDS).find((key) => key.toLowerCase() === value.toLowerCase())
+  const named = legacy ? (LEGACY_KINDS[legacy] ?? value) : value
+  return (
+    [PAGE, SPACE, APP, REPORT].find((kind) => kind.toLowerCase() === named.toLowerCase()) ?? named
+  )
+}
 export const DRAFT = 'Draft'
 export const FINAL = 'Final'
 
@@ -102,10 +125,6 @@ function text(raw: unknown): string | undefined {
 
 function topicOf(raw: unknown): string | undefined {
   return text(raw)?.toLowerCase().split(/\s+/).join(' ')
-}
-
-function flag(raw: unknown): boolean {
-  return raw === true || raw === 'true' || raw === '1' || raw === 1
 }
 
 function splitEscaped(joined: string): string[] {
@@ -180,12 +199,13 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
             : raw.status === 'final'
               ? FINAL
               : undefined
-          : key === 'data' && flag(raw.live)
+          : key === 'data' && searchFlag(raw.live)
             ? LIVE_DATA
             : key === 'topic'
               ? topicOf(raw.keyword)
               : undefined
     if (legacy && !values.includes(legacy)) values.push(legacy)
+    if (key === 'kind') values.splice(0, values.length, ...new Set(values.map(canonicalKind)))
     const joined = joinValues(values)
     if (joined) out[key] = joined
   }
@@ -202,7 +222,7 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
   if (v) out.v = v
   const sel = text(raw.sel)
   if (sel) out.sel = sel
-  if (flag(raw.watching)) out.watching = true
+  if (searchFlag(raw.watching)) out.watching = true
   const sort = SORTS.find((s) => s === raw.sort)
   if (sort && (sort !== 'relevance' || out.q)) out.sort = sort
   if (out.status === 'trashed') {
@@ -293,11 +313,31 @@ export function listQuery(search: FiltersSearch): ListQuery {
   const tags = tagsOf(search)
   if (tags.length > 0 && search.tagmatch !== 'any') query.tag = tags[0]
   const kinds = splitValues(search.kind)
-  if (kinds.includes(REPORT) && !kinds.includes('Page')) query.report = true
+  if (kinds.length > 0 && kinds.every((kind) => kind === REPORT)) query.report = true
+  if (kinds.length > 0 && kinds.every((kind) => kind === SPACE)) query.is_space = true
   const topics = splitValues(search.topic)
   if (topics.length === 1 || (topics.length > 1 && search.topicmatch === 'all'))
     query.keyword = topics[0]
+  const origins = splitValues(search.origin)
+  if (origins.length === 1 && origins[0]) query.origin = origins[0]
+  const spaces = splitValues(search.space)
+  if (spaces.length === 1 && spaces[0]) query.space = spaces[0]
   return query
+}
+
+export function originFacetQuery(query: ListQuery): FacetQuery {
+  const facetQuery: FacetQuery = { ...query }
+  delete facetQuery.origin
+  delete (facetQuery as Partial<ListQuery>).limit
+  delete (facetQuery as Partial<ListQuery>).offset
+  delete (facetQuery as Partial<ListQuery>).sort
+  return facetQuery
+}
+
+export function spaceFacetQuery(query: ListQuery): FacetQuery {
+  const facetQuery = originFacetQuery(query)
+  if (query.origin) facetQuery.origin = query.origin
+  return facetQuery
 }
 
 export function clearFilters(search: FiltersSearch): FiltersSearch {

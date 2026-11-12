@@ -4,30 +4,38 @@ import { useCallback, useMemo, useState } from 'react'
 import { BulkBar, IndexPage, LoadMore, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import { BulkApproveDialog } from '../../../features/improvement/BulkApproveDialog'
-import { hasSemanticTarget } from '../../../features/improvement/bulk'
+import { hasSemanticTarget, hasSkillTarget } from '../../../features/improvement/bulk'
 import { ApproveProposalDialog } from '../../../features/improvement/ApproveProposalDialog'
 import { withItemsInvolved } from '../../../features/improvement/conflict-columns'
 import { DecisionResultDialog } from '../../../features/improvement/DecisionResultDialog'
 import { failed, PROPOSAL_NOT_OPEN } from '../../../features/improvement/decide'
+import { SKILL_NOT_APPLIED } from '../../../features/improvement/format'
 import { RejectDialog } from '../../../features/improvement/RejectDialog'
 import { UnsharedDomainsNote } from '../../../features/improvement/UnsharedDomainsNote'
 import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
 import {
+  fetchFilteredPage,
   fetchProposalsPage,
   firstCursors,
   mergePages,
+  reviewKinds,
   statusTotal,
 } from '../../../features/improvement/proposalList'
+import { reviewFacets } from '../../../features/improvement/review-facets'
+import { labelledFacetCounts } from '../../../features/improvement/reviewFilters'
 import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
+import { approveHeldBack } from '../../../features/improvement/approveHeldBack'
 import {
   fiveTabsOn,
   IMPROVEMENT_PATH,
   improvementTabs,
   isConflictFilter,
   REVIEW_GUIDE_MENU,
+  reviewCountsOn,
   topicFindingsOn,
   reviewRoles,
   reviewStatusOn,
+  teamHintOn,
 } from '../../../features/improvement/paths'
 import {
   decidedColumns,
@@ -40,7 +48,7 @@ import {
   waitingColumns,
 } from '../../../features/improvement/proposal-columns'
 import { waitingDisplay } from '../../../features/improvement/review-display'
-import { listSearch, useListState, viewHref } from '../../../features/improvement/listState'
+import { listSearch, useListState, viewHref } from '../../../patterns/listState'
 import {
   queuedProposalHref,
   type ReviewSearch,
@@ -63,17 +71,21 @@ const VIEW_STATUS: Record<ProposalView, 'open' | 'applied' | 'rejected'> = {
   rejected: 'rejected',
 }
 
+const SKILL_BULK_REASON =
+  'Approve a skill proposal from its own page, where you choose the groups that get it.'
+
 const SEMANTIC_BULK_REASON =
   'Semantic-layer edits need a written note each. Approve them one at a time.'
 
 const SUBTITLE =
   'What Agnes learned from conversations and proposes to change in corporate memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
 
+function validateSearch(raw: Record<string, unknown>): ReviewSearch {
+  return { ...listSearch(raw), ...viewSearch(raw) }
+}
+
 export const Route = createFileRoute('/admin/improvement/')({
-  validateSearch: (raw: Record<string, unknown>): ReviewSearch => ({
-    ...listSearch(raw),
-    ...viewSearch(raw),
-  }),
+  validateSearch,
   component: ReviewRoute,
 })
 
@@ -81,7 +93,8 @@ function ReviewRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const view = search.view ?? 'waiting'
   const update = useCallback(
     (patch: ReviewSearch) =>
@@ -96,14 +109,34 @@ function ReviewRoute() {
   const isAdmin = bootstrap.user.is_admin
   const roles = reviewRoles(bootstrap)
   const statusOn = reviewStatusOn(bootstrap)
+  const checksLead = bootstrap.switches?.learned_check_results === true
 
+  const serverFilters = reviewCountsOn(bootstrap)
+  const status = VIEW_STATUS[view]
+  const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
+  const awaitsDomainNames = serverFilters && (selection.domain?.length ?? 0) > 0 && !domains.data
   const proposals = useInfiniteQuery({
-    queryKey: ['improvement', 'proposals', 'review', roles, view, search.q ?? ''],
-    queryFn: ({ pageParam }) => fetchProposalsPage(client, VIEW_STATUS[view], pageParam, search.q),
+    queryKey: [
+      'improvement',
+      'proposals',
+      'review',
+      roles,
+      view,
+      search.q ?? '',
+      serverFilters ? selection : null,
+    ],
+    queryFn: ({ pageParam }) =>
+      serverFilters
+        ? fetchFilteredPage(client, roles, status, pageParam, {
+            selection,
+            domains: domains.data ?? [],
+            query: search.q,
+          })
+        : fetchProposalsPage(client, status, pageParam, search.q),
     initialPageParam: firstCursors(roles),
     getNextPageParam: (last) => last.next ?? undefined,
+    enabled: !awaitsDomainNames,
   })
-  const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
   const audiences = useQuery({ queryKey: ['improvement', 'audiences'], queryFn: client.audiences })
   const decisions = useProposalDecisions(client)
   const [dialog, setDialog] = useState<Dialog>(null)
@@ -115,14 +148,31 @@ function ReviewRoute() {
     const merged = mergePages(proposals.data.pages)
     return statusOn && !waiting ? merged.sort(decidedOrder) : merged
   }, [proposals.data, statusOn, waiting])
-  const counts = proposals.data?.pages[0]?.counts
+  const firstPage = proposals.data?.pages[0]
+  const counts = firstPage?.counts
+  const stateFacet = !statusOn ? 'check' : waiting ? 'status' : 'none'
+  const filteredHere = (selection.status?.length ?? 0) > 0
+  const total = serverFilters && !filteredHere ? firstPage?.total : undefined
+  const narrowed = Boolean(search.q) || Object.keys(selection).length > 0
   const linkFor = (row: ProposalSummary) => queuedProposalHref(row.id, search)
   const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
   const knownDomains = domains.data ?? []
   const columns = !statusOn
-    ? proposalColumns(isAdmin, knownDomains, linkFor, topicFindingsOn(bootstrap))
+    ? proposalColumns(
+        isAdmin,
+        knownDomains,
+        linkFor,
+        topicFindingsOn(bootstrap),
+        teamHintOn(bootstrap),
+      )
     : waiting
-      ? waitingColumns(isAdmin, knownDomains, linkFor, topicFindingsOn(bootstrap))
+      ? waitingColumns(
+          isAdmin,
+          knownDomains,
+          linkFor,
+          topicFindingsOn(bootstrap),
+          teamHintOn(bootstrap),
+        )
       : decidedColumns(isAdmin, knownDomains, linkFor)
   const conflictView = fiveTabsOn(bootstrap) && isConflictFilter(search.f)
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
@@ -186,11 +236,15 @@ function ReviewRoute() {
       }}
       facets={{
         label: 'Filter proposals',
-        list: proposalFacets(
-          knownDomains,
-          isAdmin,
-          !statusOn ? 'check' : waiting ? 'status' : 'none',
-        ),
+        list: serverFilters
+          ? reviewFacets(
+              knownDomains,
+              reviewKinds(roles),
+              status,
+              labelledFacetCounts(firstPage?.facetSources, knownDomains, status),
+              stateFacet,
+            )
+          : proposalFacets(knownDomains, isAdmin, stateFacet),
         selection,
         onChange: setSelection,
         noun: 'proposal',
@@ -201,6 +255,7 @@ function ReviewRoute() {
         isPending: proposals.isPending,
         isError: proposals.isError,
         error: proposals.error,
+        ...(total !== undefined ? { total, narrowed } : {}),
       }}
       body={{
         columns: conflictView ? withItemsInvolved(columns) : columns,
@@ -217,6 +272,7 @@ function ReviewRoute() {
                     onApprove={(proposal) => setDialog({ kind: 'approve-one', proposal })}
                     onReject={(proposal) => setDialog({ kind: 'reject-one', proposal })}
                     statusShown={statusOn}
+                    holdApprove={checksLead && approveHeldBack(row)}
                   />
                 ),
               },
@@ -239,14 +295,14 @@ function ReviewRoute() {
           failed: proposals.error ? 'Failed to load: ' + proposals.error.message : undefined,
         },
         footer:
-          counts && rows ? (
+          counts && rows && (!serverFilters || proposals.hasNextPage) ? (
             <LoadMore
               hasMore={proposals.hasNextPage}
               busy={proposals.isFetchingNextPage}
               onLoad={() => void proposals.fetchNextPage()}
               shown={{
                 count: rows.length,
-                noun: `of ${statusTotal(counts, VIEW_STATUS[view])} proposals`,
+                noun: `of ${total ?? statusTotal(counts, status)} proposals`,
               }}
             />
           ) : undefined,
@@ -261,8 +317,12 @@ function ReviewRoute() {
           actions={[
             {
               label: 'Approve',
-              disabled: hasSemanticTarget(chosen),
-              disabledReason: SEMANTIC_BULK_REASON,
+              disabled: hasSemanticTarget(chosen) || hasSkillTarget(chosen),
+              disabledReason: hasSkillTarget(chosen)
+                ? roles.skillApply
+                  ? SKILL_BULK_REASON
+                  : SKILL_NOT_APPLIED
+                : SEMANTIC_BULK_REASON,
               onClick: () => setDialog({ kind: 'approve-many', proposals: chosen }),
             },
             {
@@ -299,6 +359,7 @@ function ReviewRoute() {
         <RejectDialog
           open
           count={dialog.kind === 'reject-many' ? dialog.proposals.length : 1}
+          skill={dialog.kind === 'reject-one' && dialog.proposal.target_kind === 'skill'}
           busy={decisions.busy}
           progress={decisions.progress}
           onCancel={cancelDialog}

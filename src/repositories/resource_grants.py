@@ -38,7 +38,11 @@ from uuid import uuid4
 
 import duckdb
 
+from src.grant_access_levels import READ as READ_LEVEL
+from src.grant_access_levels import validate as validate_access_level
+from src.source_anchors import refuse_anchor_grant
 from src.repository_errors import RequiresPostgresBackend
+from src.service_accounts import refuse_service_account_right
 
 
 # Maps resource_type string to the per-type column name (schema v60 / PG
@@ -51,6 +55,22 @@ _PER_TYPE_COLUMN: Dict[str, str] = {
     "memory_item": "resource_id_memory_item",
     "recipe": "resource_id_recipe",
 }
+
+_EXISTENCE_TABLE: Dict[str, str] = {
+    "table": "table_registry",
+    "data_package": "data_packages",
+    "memory_domain": "memory_domains",
+    "memory_domain_curation": "memory_domains",
+    "decision_domain": "memory_domains",
+    "memory_item": "knowledge_items",
+    "recipe": "recipes",
+    "semantic_model": "semantic_models",
+}
+
+
+def _refuse_edit_level(resource_type: str, access_level: Optional[str]) -> None:
+    if validate_access_level(resource_type, access_level) not in (None, READ_LEVEL):
+        raise RequiresPostgresBackend("resource_grants.access_level")
 
 
 def _refuse_caller_conn(conn: Any) -> None:
@@ -173,6 +193,7 @@ class ResourceGrantsRepository:
         resource_type: str,
         resource_id: str,
         include_everyone: bool = True,
+        access_level: Optional[str] = None,
     ) -> bool:
         """Single-purpose existence check used by ``can_access``.
 
@@ -184,7 +205,7 @@ class ResourceGrantsRepository:
         UNIQUE (group_id, resource_type, resource_id) constraint.
         """
         del include_everyone
-        if not group_ids:
+        if not group_ids or access_level not in (None, READ_LEVEL):
             return False
         placeholders = ",".join(["?"] * len(group_ids))
         row = self.conn.execute(
@@ -206,6 +227,7 @@ class ResourceGrantsRepository:
         requirement: Optional[str] = None,
         source: Optional[str] = None,
         scope: Optional[str] = None,
+        access_level: Optional[str] = None,
         *,
         conn: Any = None,
     ) -> str:
@@ -232,8 +254,11 @@ class ResourceGrantsRepository:
         Raises ``duckdb.ConstraintException`` on duplicate
         (group_id, resource_type, resource_id) — caller surfaces as 409.
         """
+        refuse_anchor_grant(resource_type, resource_id)
         _refuse_caller_conn(conn)
+        refuse_service_account_right(group_id, resource_type=resource_type, scope=scope, conn=conn)
         del scope  # accepted and dropped — see docstring
+        _refuse_edit_level(resource_type, access_level)
         grant_id = str(uuid4())
         per_type_col = _PER_TYPE_COLUMN.get(resource_type)
         if requirement is None:
@@ -297,6 +322,13 @@ class ResourceGrantsRepository:
         )
         return prior
 
+    def update_access_level(self, grant_id: str, access_level: str) -> Optional[str]:
+        row = self.conn.execute("SELECT resource_type FROM resource_grants WHERE id = ?", [grant_id]).fetchone()
+        if row is None:
+            return None
+        _refuse_edit_level(row[0], access_level)
+        return READ_LEVEL
+
     def ensure_grant(
         self,
         group_id: str,
@@ -332,7 +364,9 @@ class ResourceGrantsRepository:
         one, so here it is refused rather than silently ignored — dropping it
         would quietly lose the atomicity the caller asked for.
         """
+        refuse_anchor_grant(resource_type, resource_id)
         _refuse_caller_conn(conn)
+        refuse_service_account_right(group_id, resource_type=resource_type, scope=scope, conn=conn)
         del scope  # accepted and dropped — see docstring
         grant_id = str(uuid4())
         per_type_col = _PER_TYPE_COLUMN.get(resource_type)
@@ -425,6 +459,16 @@ class ResourceGrantsRepository:
             [grant_id],
         ).fetchone()
         return res is not None
+
+    def missing_resource_ids(self, resource_type: str, resource_ids: List[str]) -> set[str]:
+        target = _EXISTENCE_TABLE.get(resource_type)
+        wanted = set(resource_ids)
+        if target is None or not wanted:
+            return set()
+        ids = sorted(wanted)
+        placeholders = ", ".join("?" for _ in ids)
+        rows = self.conn.execute(f"SELECT id FROM {target} WHERE id IN ({placeholders})", ids).fetchall()
+        return wanted - {row[0] for row in rows}
 
     def delete_by_resource(
         self,

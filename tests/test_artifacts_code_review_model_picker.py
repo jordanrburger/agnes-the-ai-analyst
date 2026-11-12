@@ -88,7 +88,7 @@ def _use(monkeypatch, factory):
     """Route ``_extractor`` through ``factory(model_or_None)``."""
     monkeypatch.setattr(
         "src.artifacts.code_review._extractor",
-        lambda cfg=None: factory((cfg or {}).get("model")),
+        lambda cfg=None, **_kwargs: factory((cfg or {}).get("model")),
     )
 
 

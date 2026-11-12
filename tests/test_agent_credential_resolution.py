@@ -196,7 +196,7 @@ class _Agents:
     def __init__(self, agents: dict):
         self.agents = agents
 
-    def get_by_id(self, aid):
+    def get_by_id(self, aid, include_managed=False):
         return self.agents.get(aid)
 
 

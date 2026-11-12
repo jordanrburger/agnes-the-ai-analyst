@@ -117,7 +117,11 @@ def token_provenance(marketplace_ids: list[str]) -> dict[str, dict[str, Any]]:
     try:
         from src.repositories import audit_repo, users_repo
 
-        rows = audit_repo().query_for_resources([f"marketplace:{i}" for i in marketplace_ids], limit=500)
+        rows = audit_repo().query_for_resources(
+            [f"marketplace:{i}" for i in marketplace_ids],
+            limit=500,
+            actions=["marketplace.create", "marketplace.update"],
+        )
         emails: dict[Any, str | None] = {}
         for r in rows:
             resource = r.get("resource") or ""
@@ -172,8 +176,8 @@ def describe_token(row: dict[str, Any], provenance: dict[str, Any] | None = None
     return ", ".join(parts)
 
 
-def token_warning(row: dict[str, Any]) -> str | None:
-    state = token_expiry(row)
+def token_warning(row: dict[str, Any], now: datetime | None = None) -> str | None:
+    state = token_expiry(row, now)
     if state["status"] == "expired":
         return f"marketplace token expired on {_short_day(state['expires_at'])}; the next sync will fail once the host rejects it"
     if state["status"] == "expiring":
@@ -1208,6 +1212,12 @@ def _record_synced_manifest_dir(repo: Any, spec: dict[str, Any], manifest_dir: s
         repo.set_synced_manifest_dir(spec["id"], manifest_dir)
 
 
+def _sweep_graph_records() -> None:
+    from src.record_route import sweep_skills_after_sync
+
+    sweep_skills_after_sync()
+
+
 def sync_one(marketplace_id: str) -> Dict[str, Any]:
     """Sync a single marketplace by id. Updates registry row with result.
 
@@ -1254,7 +1264,6 @@ def sync_one(marketplace_id: str) -> Dict[str, Any]:
             )
             result["token_warning"] = token_warning
             _invalidate_served_caches()
-            return result
         except (RuntimeError, ValueError) as e:
             repo.update_sync_status(
                 marketplace_id,
@@ -1262,6 +1271,8 @@ def sync_one(marketplace_id: str) -> Dict[str, Any]:
                 error=str(e),
             )
             raise
+    _sweep_graph_records()
+    return result
 
 
 def sync_marketplaces() -> Dict[str, Any]:
@@ -1323,6 +1334,7 @@ def sync_marketplaces() -> Dict[str, Any]:
 
     if synced:
         _invalidate_served_caches()
+        _sweep_graph_records()
 
     return {"synced": synced, "errors": errors, "warnings": warnings}
 
@@ -1335,6 +1347,7 @@ def sync_marketplaces() -> Dict[str, Any]:
 #: seeded by seed_builtin_marketplace() and is therefore excluded from the
 #: nightly git-sync path.
 BUILTIN_MARKETPLACE_SLUG = "agnes-builtin"
+STORE_MARKETPLACE_LABEL = "Flea Market"
 
 #: Path to the bundled content tree inside the wheel.
 _BUILTIN_CONTENT_DIR = Path(__file__).parent / "_builtin_marketplace"
@@ -1446,13 +1459,13 @@ def seed_builtin_marketplace() -> None:
             continue
         resource_id = f"{slug}/{plugin_name}"
 
-        def _find_grant() -> dict | None:
-            for row in grants_repo.list_all(resource_type="marketplace_plugin", group_id=group["id"]):
+        def _find_grant(group_id: str, resource_id: str) -> dict | None:
+            for row in grants_repo.list_all(resource_type="marketplace_plugin", group_id=group_id):
                 if row.get("resource_id") == resource_id:
                     return row
             return None
 
-        existed = _find_grant() is not None
+        existed = _find_grant(group["id"], resource_id) is not None
         grants_repo.ensure_grant(
             group_id=group["id"],
             resource_type="marketplace_plugin",
@@ -1461,7 +1474,7 @@ def seed_builtin_marketplace() -> None:
             scope=scope,
         )
         if plugin_name in _BUILTIN_REQUIRED and not existed:
-            created = _find_grant()
+            created = _find_grant(group["id"], resource_id)
             if created is not None:
                 grants_repo.update_requirement(created["id"], "required")
         logger.info(

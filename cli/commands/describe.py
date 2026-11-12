@@ -12,6 +12,7 @@ real analyst session following the CLAUDE.md "agent rails" workflow.
 import json as json_lib
 import typer
 from cli.query_hints import row_scope_note
+from cli.api_paths import encode_segment
 from cli.v2_client import api_get_json, V2ClientError
 
 
@@ -22,8 +23,8 @@ def describe(
 ):
     """Show schema + sample rows for a table."""
     try:
-        sch = api_get_json(f"/api/v2/schema/{table_id}")
-        sam = api_get_json(f"/api/v2/sample/{table_id}", n=n)
+        sch = api_get_json(f"/api/v2/schema/{encode_segment(table_id)}")
+        sam = api_get_json(f"/api/v2/sample/{encode_segment(table_id)}", n=n)
     except V2ClientError as e:
         if e.status_code == 404:
             typer.echo(

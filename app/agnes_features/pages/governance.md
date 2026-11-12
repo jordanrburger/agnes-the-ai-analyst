@@ -382,7 +382,7 @@ timeline.
 - User guide at `/documentation`: *Privacy and your data*, *Admin guide:
   people, groups and access*, *Admin guide: setting up your instance*,
   *Sending your Claude Code and Codex sessions*, *Notifications*,
-  *Troubleshooting and getting help* (reporting a problem).
+  *Troubleshooting and getting help*, *Reporting a problem*.
 - Every outbound destination: `docs/on-prem-deployment.md`, *Appendix A —
   What leaves your network*.
 - The instance's privacy statement: `/privacy`.

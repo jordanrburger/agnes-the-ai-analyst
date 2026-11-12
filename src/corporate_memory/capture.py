@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.usage import ANALYST_SOURCE
 
 import logging
 import time
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -16,8 +18,15 @@ from app.instance_config import get_memory_config
 from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
 from src.corporate_memory.agent_capture import capturing_agent, route_agent
-from src.corporate_memory.personal_capture import content_hash, personal_owner, route_personal
+from src.corporate_memory.personal_capture import (
+    NEAR_DUPLICATE_SCORE,
+    content_hash,
+    personal_owner,
+    route_personal,
+    same_numbers,
+)
 from src.corporate_memory.personal_signal_pass import run_personal_signal_pass
+from src.corporate_memory.retrieval import tokens
 from src.corporate_memory.signal_pass import (
     MemorySignalDraft,
     SignalDrop,
@@ -27,7 +36,7 @@ from src.corporate_memory.signal_pass import (
 from src.corporate_memory.signal_routing import OUTCOME_STORED, dropped, route_signal
 from src.corporate_memory.withdrawal import finish_superseded, reconcile_superseded
 from src.db_transient import is_transient_db_error
-from src.repositories import memory_signals_repo
+from src.repositories import client_sessions_repo, memory_signals_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import Facets
 from src.session_analysis.llm_model import extractor_model
@@ -46,6 +55,8 @@ MIN_SIGNAL_CALL_SECONDS = 5.0
 MAX_CAPTURE_ATTEMPTS = 3
 
 UNCAPTURED_GRACE = timedelta(minutes=30)
+
+MAX_PERSONAL_NOTES = 6
 
 FACET_VERSIONS = (SIGNALS_PROMPT_VERSION, PERSONAL_SIGNALS_PROMPT_VERSION)
 
@@ -90,14 +101,14 @@ def _offer_personal(
     deadline: float | None,
     owner: str | None,
 ) -> None:
-    if owner is None:
+    if owner is None or len(dispatch.personal) >= MAX_PERSONAL_NOTES:
         return
     remaining = _remaining(deadline)
     if remaining is not None and remaining < MIN_SIGNAL_CALL_SECONDS:
         logger.info("personal-capture: budget spent before %s/%s#%d", record.source, record.thread_id, ordinal)
         return
     try:
-        draft = run_personal_signal_pass(
+        drafts = run_personal_signal_pass(
             record, replace(ref, kind=PERSONAL_KIND), ordinal, extractor, owner_user_id=owner, timeout_s=remaining
         )
     except Exception:
@@ -109,8 +120,43 @@ def _offer_personal(
             exc_info=True,
         )
         return
-    if draft is not None:
-        dispatch.personal.append(draft)
+    for draft in drafts:
+        _keep_personal(dispatch.personal, draft, record)
+
+
+def _words(statement: str) -> set[str]:
+    return {word for word in tokens(statement) if word != "user" and not word.isdigit()}
+
+
+def _same_fact(left: str, right: str) -> bool:
+    a, b = _words(left), _words(right)
+    return bool(a and b) and len(a & b) / len(a | b) >= NEAR_DUPLICATE_SCORE
+
+
+def _said_at(record: ConversationRecord, quote: str) -> int:
+    wanted = " ".join(quote.split())
+    return max(
+        (
+            index
+            for index, message in enumerate(record.messages)
+            if message.role == "user" and not message.by_other_person and wanted in " ".join(message.content.split())
+        ),
+        default=-1,
+    )
+
+
+def _keep_personal(kept: list[MemorySignalDraft], draft: MemorySignalDraft, record: ConversationRecord) -> None:
+    for index, other in enumerate(kept):
+        if _same_fact(draft.statement, other.statement):
+            if same_numbers(draft.statement, other.statement):
+                wins = len(tokens(draft.statement)) > len(tokens(other.statement))
+            else:
+                wins = _said_at(record, draft.evidence_quote) > _said_at(record, other.evidence_quote)
+            if wins:
+                kept[index] = draft
+            return
+    if len(kept) < MAX_PERSONAL_NOTES:
+        kept.append(draft)
 
 
 def _place(
@@ -223,6 +269,16 @@ def _repo(repo_factory: Callable[[], Any] | None) -> Any:
         return None
 
 
+def analyst_mark_held(record: ConversationRecord) -> AbstractContextManager[bool]:
+    if record.source != ANALYST_SOURCE or not record.user_id:
+        return nullcontext(False)
+    try:
+        sessions = client_sessions_repo()
+    except RequiresPostgresBackend:
+        return nullcontext(False)
+    return sessions.private_mark_held(record.thread_id, record.user_id)
+
+
 class ReconcileFailed(Exception):
     pass
 
@@ -237,6 +293,7 @@ def store_signals(
     rows: list[dict[str, Any]],
     knowledge_signals: list[dict[str, Any]] | None = None,
     agent_rows: Sequence[dict[str, Any]] = (),
+    recapture: bool = False,
 ) -> bool:
     superseded: list[dict[str, Any]] = []
 
@@ -266,6 +323,7 @@ def store_signals(
         on_superseded=reconcile,
         knowledge_signals=knowledge_signals,
         agent_rows=agent_rows,
+        **({"same_end_recapture": True} if recapture else {}),
     )
     for result in superseded:
         outcome = finish_superseded(result)
@@ -305,6 +363,7 @@ def capture_signals(
     arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
+    recapture: bool = False,
 ) -> CaptureStatus:
     repo = _repo(repo_factory)
     if repo is None:
@@ -318,19 +377,24 @@ def capture_signals(
         )
     row_model = extractor_model(extractor) or model
     try:
-        stored = store_signals(
-            repo,
-            source=record.source,
-            thread_id=record.thread_id,
-            conversation_end=record.conversation_end,
-            prompt_version=prompt_version,
-            rows=[draft.to_row(record, model=row_model) for draft in dispatch.organisation],
-            knowledge_signals=dispatch.ledger,
-            agent_rows=[
-                {**draft.to_row(record, model=row_model), "content_hash": content_hash(draft.statement)}
-                for draft in dispatch.lessons
-            ],
-        )
+        with analyst_mark_held(record) as private:
+            if private:
+                logger.info("memory-signals: %s/%s is private, storing nothing", record.source, record.thread_id)
+                return CaptureStatus.STALE
+            stored = store_signals(
+                repo,
+                source=record.source,
+                thread_id=record.thread_id,
+                conversation_end=record.conversation_end,
+                prompt_version=prompt_version,
+                rows=[draft.to_row(record, model=row_model) for draft in dispatch.organisation],
+                knowledge_signals=dispatch.ledger,
+                agent_rows=[
+                    {**draft.to_row(record, model=row_model), "content_hash": content_hash(draft.statement)}
+                    for draft in dispatch.lessons
+                ],
+                recapture=recapture,
+            )
     except Exception as exc:
         logger.exception("memory-signals: could not store the signals of %s/%s", record.source, record.thread_id)
         return _record_incomplete(
@@ -370,16 +434,19 @@ def _store_personal(
 ) -> None:
     try:
         if personal:
-            repo.record_personal_signals(
-                source=record.source,
-                thread_id=record.thread_id,
-                conversation_end=record.conversation_end,
-                prompt_version=prompt_version,
-                rows=[
-                    {**draft.to_row(record, model=model), "content_hash": content_hash(draft.statement)}
-                    for draft in personal
-                ],
-            )
+            with analyst_mark_held(record) as private:
+                if private:
+                    return
+                repo.record_personal_signals(
+                    source=record.source,
+                    thread_id=record.thread_id,
+                    conversation_end=record.conversation_end,
+                    prompt_version=prompt_version,
+                    rows=[
+                        {**draft.to_row(record, model=model), "content_hash": content_hash(draft.statement)}
+                        for draft in personal
+                    ],
+                )
     except Exception:
         logger.exception("personal-capture: storing failed for %s/%s", record.source, record.thread_id)
         return
@@ -399,15 +466,18 @@ def _record_incomplete(
     failed: int,
     transient: bool = False,
 ) -> CaptureStatus:
-    status = repo.record_incomplete(
-        source=record.source,
-        thread_id=record.thread_id,
-        conversation_end=record.conversation_end,
-        prompt_version=prompt_version,
-        knowledge_signals=[ref.to_dict() for ref in refs if ref.kind != PERSONAL_KIND],
-        max_attempts=MAX_CAPTURE_ATTEMPTS,
-        count_attempt=failed > 0 and not transient,
-    )
+    with analyst_mark_held(record) as private:
+        if private:
+            return CaptureStatus.STALE
+        status = repo.record_incomplete(
+            source=record.source,
+            thread_id=record.thread_id,
+            conversation_end=record.conversation_end,
+            prompt_version=prompt_version,
+            knowledge_signals=[ref.to_dict() for ref in refs if ref.kind != PERSONAL_KIND],
+            max_attempts=MAX_CAPTURE_ATTEMPTS,
+            count_attempt=failed > 0 and not transient,
+        )
     logger.warning(
         "memory-signals: degraded run for %s/%s (%d skipped, %d failed%s); keeping the previously stored set, "
         "capture is %s",
@@ -530,6 +600,7 @@ def retry_capture(
     arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
+    recapture: bool = False,
 ) -> CaptureStatus:
     return capture_signals(
         record,
@@ -540,4 +611,5 @@ def retry_capture(
         arrived_at=arrived_at,
         deadline=deadline,
         repo_factory=repo_factory,
+        recapture=recapture,
     )

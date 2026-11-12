@@ -61,7 +61,7 @@ from mcp.server.auth.provider import (
     RegistrationError,
     TokenError,
 )
-from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+from mcp.shared.auth import InvalidScopeError, OAuthClientInformationFull, OAuthToken
 from pydantic import AnyUrl
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -69,7 +69,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from app.auth.mcp_redirect_policy import is_loopback_host as _is_loopback_host
 from app.auth.mcp_redirect_policy import mcp_redirect_uri_allowed, mcp_redirect_uri_allowed_by_allowlist
-from app.instance_config import get_mcp_oauth_redirect_uri_allowlist
+from app.instance_config import get_instance_brand, get_mcp_oauth_redirect_uri_allowlist
 
 # ---------------------------------------------------------------------------
 # RFC 8252 §7.3 — loopback redirect URI helpers
@@ -153,12 +153,12 @@ _CONSENT_OUTCOME_TTL = 600  # 10 minutes
 # therefore misleading: the consent screen said "read" and the client then
 # offered dozens of write/delete tools.
 _SCOPE_DESCRIPTIONS = {
-    "read": "Read what you can already see in Agnes — catalog, tables, query results, documents, memory",
+    "read": "Read what you can already see in {brand} — catalog, tables, query results, documents, memory",
 }
 _WRITE_CAPABILITY = (
-    "Act on your behalf through Agnes tools that create, update and delete — this connection is not read-only"
+    "Act on your behalf through {brand} tools that create, update and delete — this connection is not read-only"
 )
-_RBAC_CAPABILITY = "Never do more than your own Agnes permissions allow"
+_RBAC_CAPABILITY = "Never do more than your own {brand} permissions allow"
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +183,24 @@ AGENT_SESSION_SUBJECT_PREFIX = "agent-session:"
 # OAuth scopes of its own; its real authority is the caller's RBAC, applied per
 # self-call exactly as on every other Agnes surface.
 _PAT_SCOPES = ("read",)
+
+MCP_OAUTH_DEFAULT_SCOPES = ("read",)
+
+
+def _requested_or_default_scopes(client: OAuthClientInformationFull, requested: list[str] | None) -> list[str]:
+    if requested is not None:
+        return list(requested)
+    try:
+        return client.validate_scope(" ".join(MCP_OAUTH_DEFAULT_SCOPES)) or []
+    except InvalidScopeError as exc:
+        raise AuthorizeError(error="invalid_scope", error_description=exc.message) from exc
+
+
+def _default_scopes_for(client: OAuthClientInformationFull) -> list[str]:
+    try:
+        return client.validate_scope(" ".join(MCP_OAUTH_DEFAULT_SCOPES)) or []
+    except InvalidScopeError:
+        return []
 
 
 def _access_token_from_pat(token: str) -> AccessToken | None:
@@ -328,7 +346,29 @@ def _access_token_for_revocation(token: str) -> AccessToken | None:
     row = oauth_clients_repo().get_access_token(token)
     if row is None:
         return _access_token_from_pat(token)
-    return _live_access_token(token, row)
+    return AccessToken(
+        token=token,
+        client_id=row["client_id"],
+        scopes=row["scopes"],
+        expires_at=row.get("expires_at"),
+        subject=row.get("subject"),
+        resource=row.get("resource"),
+    )
+
+
+def _refresh_token_for_revocation(client_id: str, token: str) -> RefreshToken | None:
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_refresh_token(token)
+    if row is None or row["client_id"] != client_id:
+        return None
+    return RefreshToken(
+        token=token,
+        client_id=row["client_id"],
+        scopes=row["scopes"],
+        expires_at=row.get("expires_at"),
+        subject=row.get("subject"),
+    )
 
 
 def issued_access_token(token: str) -> AccessToken | None:
@@ -439,7 +479,7 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         oauth_clients_repo().save_auth_code(
             code=pending_token,
             client_id=client.client_id,
-            scopes=list(params.scopes or []),
+            scopes=_requested_or_default_scopes(client, params.scopes),
             code_challenge=params.code_challenge,
             redirect_uri=str(params.redirect_uri),
             redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
@@ -553,24 +593,17 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             extra_claims={"scope": "mcp-oauth"},
         )
 
-        oauth_clients_repo().save_access_token(
-            token=access_jwt,
-            client_id=client.client_id,
-            scopes=list(authorization_code.scopes),
-            expires_at=int(time.time()) + _ACCESS_TOKEN_TTL,
-            subject=subject,
-            resource=authorization_code.resource,
-        )
-
-        # Mint a refresh token so clients can renew without re-authorizing.
         refresh_token_str = secrets.token_urlsafe(48)
-        oauth_clients_repo().save_refresh_token(
-            token=refresh_token_str,
+        await run_in_threadpool(
+            oauth_clients_repo().save_token_pair,
             client_id=client.client_id,
-            scopes=list(authorization_code.scopes),
             subject=subject,
-            expires_at=int(time.time()) + _REFRESH_TOKEN_TTL,
+            scopes=list(authorization_code.scopes),
             resource=authorization_code.resource,
+            access_token=access_jwt,
+            access_expires_at=int(time.time()) + _ACCESS_TOKEN_TTL,
+            refresh_token=refresh_token_str,
+            refresh_expires_at=int(time.time()) + _REFRESH_TOKEN_TTL,
         )
 
         return OAuthToken(
@@ -607,7 +640,7 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             # silently no-op (audit M4 / Devin #863).
             token=refresh_token,
             client_id=row["client_id"],
-            scopes=row["scopes"],
+            scopes=row["scopes"] or _default_scopes_for(client),
             expires_at=row.get("expires_at"),
             subject=row.get("subject"),
         )
@@ -647,9 +680,6 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
                 error_description="refresh token is bound to a resource this server no longer serves",
             )
 
-        # Revoke old refresh token (rotation).
-        oauth_clients_repo().revoke_refresh_token(refresh_token.token)
-
         effective_scopes = scopes or list(refresh_token.scopes)
         jti = uuid.uuid4().hex
         access_jwt = create_access_token(
@@ -676,24 +706,21 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             # generic ``"web"`` default.
             extra_claims={"scope": "mcp-oauth"},
         )
-        oauth_clients_repo().save_access_token(
-            token=access_jwt,
-            client_id=client.client_id,
-            scopes=effective_scopes,
-            expires_at=int(time.time()) + _ACCESS_TOKEN_TTL,
-            subject=subject,
-            resource=resource,
-        )
-
         new_refresh = secrets.token_urlsafe(48)
-        oauth_clients_repo().save_refresh_token(
-            token=new_refresh,
+        rotated = await run_in_threadpool(
+            oauth_clients_repo().rotate_refresh_token,
+            old_token=refresh_token.token,
             client_id=client.client_id,
-            scopes=effective_scopes,
             subject=subject,
-            expires_at=int(time.time()) + _REFRESH_TOKEN_TTL,
+            scopes=effective_scopes,
             resource=resource,
+            access_token=access_jwt,
+            access_expires_at=int(time.time()) + _ACCESS_TOKEN_TTL,
+            refresh_token=new_refresh,
+            refresh_expires_at=int(time.time()) + _REFRESH_TOKEN_TTL,
         )
+        if not rotated:
+            raise TokenError(error="invalid_grant", error_description="refresh token is no longer valid")
 
         return OAuthToken(
             access_token=access_jwt,
@@ -726,6 +753,11 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
     async def load_access_token_for_revocation(self, token: str) -> AccessToken | None:
         return await run_in_threadpool(_access_token_for_revocation, token)
 
+    async def load_refresh_token_for_revocation(
+        self, client: OAuthClientInformationFull, token: str
+    ) -> RefreshToken | None:
+        return await run_in_threadpool(_refresh_token_for_revocation, client.client_id, token)
+
     # ------------------------------------------------------------------
     # Revocation
     # ------------------------------------------------------------------
@@ -737,10 +769,12 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         from src.repositories import oauth_clients_repo
 
         repo = oauth_clients_repo()
-        if isinstance(token, AccessToken):
-            repo.revoke_access_token(token.token)
+        if token.subject:
+            await run_in_threadpool(repo.revoke_client_grant, token.client_id, token.subject)
+        elif isinstance(token, AccessToken):
+            await run_in_threadpool(repo.revoke_access_token, token.token)
         else:
-            repo.revoke_refresh_token(token.token)
+            await run_in_threadpool(repo.revoke_refresh_token, token.token)
 
 
 # ---------------------------------------------------------------------------
@@ -1015,7 +1049,9 @@ def _row_to_client_info(row: dict) -> OAuthClientInformationFull:
     """Convert a repo row to an ``OAuthClientInformationFull`` instance."""
     from app.secrets import decrypt_client_secret
 
-    meta: dict = row.get("client_metadata") or {}
+    meta: dict = dict(row.get("client_metadata") or {})
+    if meta.get("scope") is None:
+        meta["scope"] = " ".join(MCP_OAUTH_DEFAULT_SCOPES)
     redirect_uris = row.get("redirect_uris") or []
     return OAuthClientInformationFull(
         client_id=row["client_id"],
@@ -1090,11 +1126,12 @@ def _finished_or_expired_response(pending: str) -> Response:
 
     if outcome is not None and (outcome.get("state") or "") == "allow":
         client_name = outcome.get("redirect_uri") or "the application"
+        brand = get_instance_brand()
         return HTMLResponse(
             _render_notice_page(
-                title="Connected to Agnes",
+                title=f"Connected to {brand}",
                 body=(
-                    f"Access to Agnes was granted to <span class='app-name'>{_esc(client_name)}</span>. "
+                    f"Access to {_esc(brand)} was granted to <span class='app-name'>{_esc(client_name)}</span>. "
                     "You can close this window and continue in the app."
                 ),
             )
@@ -1105,7 +1142,8 @@ def _finished_or_expired_response(pending: str) -> Response:
             _render_notice_page(
                 title="Access denied",
                 body=(
-                    f"<span class='app-name'>{_esc(client_name)}</span> was not given access to Agnes. "
+                    f"<span class='app-name'>{_esc(client_name)}</span> was not given access to "
+                    f"{_esc(get_instance_brand())}. "
                     "You can close this window. If you meant to allow it, start the connection "
                     "again from the app."
                 ),
@@ -1219,7 +1257,8 @@ def _render_notice_page(title: str, body: str) -> str:
     is escaped by the caller.
     """
     # "Connected to Agnes — Agnes" reads as a stutter in the tab strip.
-    tab_title = title if "Agnes" in title else f"{title} — Agnes"
+    brand = get_instance_brand()
+    tab_title = title if brand in title else f"{title} — {brand}"
     return _page_shell(
         tab_title,
         f"""    <h1>{_esc(title)}</h1>
@@ -1234,11 +1273,15 @@ def _access_summary(scopes: list[str]) -> list[str]:
     page exists because it under-described what the connection could do, and
     silently swallowing an unrecognised scope would be the same bug again.
     """
-    lines = [_SCOPE_DESCRIPTIONS.get(s) or f"Scope requested by the app: {s}" for s in scopes]
+    brand = get_instance_brand()
+    lines = [
+        _SCOPE_DESCRIPTIONS[s].format(brand=brand) if s in _SCOPE_DESCRIPTIONS else f"Scope requested by the app: {s}"
+        for s in scopes
+    ]
     if not lines:
-        lines.append(_SCOPE_DESCRIPTIONS["read"])
-    lines.append(_WRITE_CAPABILITY)
-    lines.append(_RBAC_CAPABILITY)
+        lines.append(_SCOPE_DESCRIPTIONS["read"].format(brand=brand))
+    lines.append(_WRITE_CAPABILITY.format(brand=brand))
+    lines.append(_RBAC_CAPABILITY.format(brand=brand))
     return lines
 
 
@@ -1276,21 +1319,23 @@ def _render_consent_page(
     else:
         redirect_target = f"{destination.scheme}:{destination.path}"
     esc_redirect_target = _esc(redirect_target)
+    brand = get_instance_brand()
+    esc_brand = html.escape(brand)
     capability_items = "".join(f"<li>{html.escape(line)}</li>" for line in _access_summary(list(scopes or [])))
     return _page_shell(
         # NB: the raw name — _page_shell escapes the title itself, and passing
         # the pre-escaped value double-escaped it in the browser tab.
-        f"Authorize {client_name or ''} — Agnes",
+        f"Authorize {client_name or ''} — {brand}",
         f"""    <h1>Authorize access</h1>
     <p class="sub">
       <span class="app-name">{esc_client}</span>
-      is asking to connect to Agnes as you. If you allow it, it will be able to:
+      is asking to connect to {esc_brand} as you. If you allow it, it will be able to:
     </p>
     <ul class="scope-list">
       {capability_items}
     </ul>
     <p class="note">
-      Agnes issues one connection for the whole MCP toolset, so the app sees both
+      {esc_brand} issues one connection for the whole MCP toolset, so the app sees both
       read and write tools. Access ends when you disconnect the app.
     </p>
     <p class="app-name">After you allow, you will be sent to: <strong>{esc_redirect_target}</strong></p>

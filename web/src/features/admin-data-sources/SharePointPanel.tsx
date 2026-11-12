@@ -13,9 +13,11 @@ import { useRef, useState, type ReactNode } from 'react'
 import {
   AppLink,
   EditableRows,
+  formatNumber,
   ResourceChip,
   type EditableColumn,
   Note,
+  type NoteItem,
   PanelSteps,
   SidePanelSection,
   StateView,
@@ -34,6 +36,8 @@ import {
   crawlFilterText,
   loadSpLevel,
   manualSitesOf,
+  parentScopeProposalOn,
+  parentScopeProposals,
   PEM_ACCEPT,
   pemCheck,
   anonymizationText,
@@ -44,10 +48,13 @@ import {
   treeErrorText,
   type SpCredential,
   type SpForm,
+  type ParentScopeProposal,
+  type SpLevel,
   type SpSearchMode,
 } from './sharepoint'
 import { ConnectionSaveError } from './snowflake'
 import type { SpScope, SpTreeItem } from './types'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type SharePointEntry = { kind: 'new' } | { kind: 'scope' | 'share'; connectionId: string }
 
@@ -285,6 +292,8 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
   const [relist, setRelist] = useState(false)
   const [shared, setShared] = useState<number | null>(null)
   const [uniqueSeen, setUniqueSeen] = useState<ReadonlySet<string>>(new Set())
+  const [levels, setLevels] = useState<ReadonlyMap<string, SpLevel>>(new Map())
+  const [notNow, setNotNow] = useState<ReadonlySet<string>>(new Set())
 
   const [wasOpen, setWasOpen] = useState(false)
   if (open !== wasOpen) {
@@ -305,6 +314,8 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
       setDates({})
       setShared(null)
       setUniqueSeen(new Set())
+      setLevels(new Map())
+      setNotNow(new Set())
     }
   }
 
@@ -390,6 +401,11 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         (n) => typeof n.meta === 'string' && n.meta.includes('Unique permissions'),
       )
       if (unique.length > 0) setUniqueSeen((seen) => new Set([...seen, ...unique.map((n) => n.id)]))
+      const parent = trail[trail.length - 1]
+      if (parent && drive)
+        setLevels((seen) =>
+          new Map(seen).set(parent.id, { trail, folders: nodes.filter((n) => n.selectable) }),
+        )
       return nodes
     } catch (error) {
       throw new Error(treeErrorText(error), { cause: error })
@@ -430,6 +446,88 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
       await refreshScopes()
     }
   }
+
+  const proposals =
+    parentScopeProposalOn() && !scopeBusy
+      ? parentScopeProposals(levels, scopeIds).filter((p) => !notNow.has(p.parent.node.id))
+      : []
+
+  const swapToParent = async (proposal: ParentScopeProposal) => {
+    if (!connectionId) return
+    const name = proposal.parent.node.name
+    setScopeBusy(true)
+    const parentId = proposal.parent.node.id
+    const driveId = proposal.parent.trail[1]?.id ?? drives.current.get(parentId)
+    const anonymize = proposal.picked.some(
+      (pick) => scopeList.find((s) => s.source_scope_id === pick.node.id)?.anonymize === true,
+    )
+    setScopeNote(null)
+    try {
+      await serially(() =>
+        client.spConfirmScope(
+          connectionId,
+          scopeBody(parentId, proposal.parent.path, undefined, {
+            anonymize,
+            ...(driveId ? { drive_id: driveId } : {}),
+          }),
+        ),
+      )
+    } catch (error) {
+      setScopeNote(
+        <Note tone="danger">{`Could not confirm ${name}, so nothing changed: ${detailOf(error)}`}</Note>,
+      )
+      setScopeBusy(false)
+      return
+    }
+    const kept: string[] = []
+    const left: string[] = []
+    for (const pick of proposal.picked) {
+      try {
+        const removed = await serially(() => client.spRemoveScope(connectionId, pick.node.id))
+        if (removed.collection_kept && removed.collection) kept.push(removed.collection.name)
+      } catch {
+        left.push(pick.node.name)
+      }
+    }
+    await refreshScopes()
+    setScopeBusy(false)
+    const items: NoteItem[] = []
+    if (left.length > 0)
+      items.push({
+        id: 'swap-left',
+        tone: 'danger',
+        title: `${name} is now a scope, but ${pluralize(left.length, 'subfolder scope')} could not be removed`,
+        detail: `Untick ${left.join(', ')} in the tree below, or they are crawled twice.`,
+      })
+    if (kept.length > 0)
+      items.push({
+        id: 'swap-kept',
+        tone: 'neutral',
+        title: `${pluralize(kept.length, 'collection')} still ${pluralWord(kept.length, 'holds', 'hold')} documents, so ${pluralWord(kept.length, 'it was', 'they were')} kept`,
+        detail: (
+          <>
+            {`${kept.join(', ')}. Delete ${pluralWord(kept.length, 'it', 'them')} from the `}
+            <AppLink href="/library">Library</AppLink> if nobody needs{' '}
+            {pluralWord(kept.length, 'it', 'them')}.
+          </>
+        ),
+      })
+    setScopeNote(items.length > 0 ? <Note items={items} /> : null)
+    if (left.length === 0) toast.success(`${name} is now the scope, in place of its subfolders.`)
+  }
+
+  const proposalItems: NoteItem[] = proposals.map((proposal) => {
+    const name = proposal.parent.node.name
+    return {
+      id: `parent-${proposal.parent.node.id}`,
+      tone: 'neutral' as const,
+      title: `Pick ${name} instead?`,
+      detail: `${formatNumber(proposal.picked.length)} of the ${pluralize(proposal.folders, 'folder')} in ${name} are scopes. A scope on ${name} covers all of them and folders created later. Keep the separate scopes only if they need different groups.`,
+      action: { label: `Use ${name} instead`, onClick: () => void swapToParent(proposal) },
+      onDismiss: () => setNotNow((seen) => new Set([...seen, proposal.parent.node.id])),
+      dismissLabel: 'Not now',
+    }
+  })
 
   const anonymize = async (scope: SpScope, on: boolean) => {
     if (!connectionId || !scope.source_scope_id) return
@@ -491,7 +589,9 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     )
   }
 
-  const unique = scopeList.filter((s) => uniqueSeen.has(s.source_scope_id ?? ''))
+  const unique = scopeList.filter(
+    (s) => s.access_mode !== 'mirrored' && uniqueSeen.has(s.source_scope_id ?? ''),
+  )
 
   const groupsFor = (scope: SpScope) =>
     chosenGroups[scope.source_scope_id ?? ''] ?? new Set(scope.group_ids)
@@ -522,7 +622,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     await refreshScopes()
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
     if (failed > 0)
-      return `${failed} ${failed === 1 ? 'scope' : 'scopes'} could not be shared. The rest were applied — try again for the rest.`
+      return `${pluralize(failed, 'scope')} could not be shared. The rest were applied — try again for the rest.`
     if (relist && widened.length > 0) {
       const relistError = await client
         .spExtract(connectionId, { resync: true })
@@ -586,6 +686,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
               detail:
                 'A site that defines a custom permission level without “Open Items” is not hidden either. SharePoint may report that level as read. The connection’s document-permissions panel lists such sites after the first walk.',
             },
+            ...proposalItems,
           ]}
         />
         {scopes.isPending ? (
@@ -696,7 +797,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
           </p>
           {unique.length > 0 && (
             <Note tone="warn">
-              {`${unique.length} of your scopes had unique permissions. People only see the documents SharePoint lets them open.`}
+              {`${unique.length} of your scopes ${pluralWord(unique.length, 'has its', 'have their')} own SharePoint permissions, which are not copied. Everyone you share a collection with can read all of its files, unless the instance uses the Document read model, where SharePoint decides per document.`}
             </Note>
           )}
           {widened.length > 0 && (
@@ -705,7 +806,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
               checked={relist}
               onCheckedChange={(on) => setRelist(on === true)}
             >
-              {`List ${widened.length === 1 ? 'this folder' : 'these folders'} again now so older documents are picked up (${widened.join(', ')})`}
+              {`List ${pluralWord(widened.length, 'this folder', 'these folders')} again now so older documents are picked up (${widened.join(', ')})`}
             </Checkbox>
           )}
           {scopeList.map((scope) => {
@@ -783,7 +884,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         body:
           shared !== null ? (
             <Note tone="neutral">
-              {`Sharing saved for ${shared} ${shared === 1 ? 'scope' : 'scopes'}. The next crawl indexes them into their collections.`}
+              {`Sharing saved for ${pluralize(shared, 'scope')}. The next crawl indexes them into their collections.`}
             </Note>
           ) : (
             <Note tone="neutral">Nothing to share yet.</Note>

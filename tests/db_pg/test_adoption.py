@@ -351,6 +351,37 @@ def test_adoption_top_users_enriched_from_users_table(seeded_app_both):
     assert rows["analyst"]["email"] == "analyst@test.com"
     assert rows["ghost"]["registered"] is False
     assert rows["ghost"]["name"] is None and rows["ghost"]["email"] is None
+    assert rows["analyst"]["upload_only"] is None
+
+
+def test_adoption_marks_people_without_a_telemetry_token(seeded_app_both, monkeypatch):
+    from app import switches
+    from src.repositories import access_token_repo, usage_repo
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_off_notice" or real(name))
+    usage_repo().upsert_summary(
+        _summary(session_file="analyst/s1.jsonl", username="analyst", user_id="analyst1", active_seconds=3600),
+        processor_version=1,
+    )
+    usage_repo().upsert_summary(
+        _summary(session_file="ghost/s2.jsonl", username="ghost", user_id=None, active_seconds=60),
+        processor_version=1,
+    )
+    client, admin = seeded_app_both["client"], _h(seeded_app_both["admin_token"])
+
+    def marks():
+        rows = client.get("/api/admin/adoption/top-users?window=7d", headers=admin).json()["rows"]
+        mine = client.get("/api/admin/adoption/users/analyst1/kpis?window=7d", headers=admin).json()
+        return {x["username"]: x["upload_only"] for x in rows}, mine["upload_only"]
+
+    assert marks() == ({"analyst": True, "ghost": None}, True)
+    access_token_repo().create(
+        id="tel1", user_id="analyst1", name="telemetry", token_hash="h1", prefix="p1", scopes="telemetry"
+    )
+    assert marks() == ({"analyst": False, "ghost": None}, False)
+    access_token_repo().revoke("tel1")
+    assert marks() == ({"analyst": True, "ghost": None}, True)
 
 
 def test_adoption_top_users_local_part_fallback(seeded_app_both):

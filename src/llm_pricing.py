@@ -33,6 +33,7 @@ from __future__ import annotations
 import difflib
 import functools
 import logging
+import math
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -57,6 +58,7 @@ class ModelPrice:
     cache_read_multiplier: float = CACHE_READ_MULTIPLIER
     long_prompt_tokens: int | None = None
     long_prompt_price: ModelPrice | None = None
+    prompt_cache: bool = True
 
     @property
     def cache_write_per_mtok(self) -> float:
@@ -116,12 +118,104 @@ def _external_price(model: str) -> ModelPrice | None:
     input_rate = float(base.input_price)
     if input_rate <= 0:
         return None
+    read_multiplier = float(read.input_price) / input_rate
     return ModelPrice(
         input_rate,
         float(base.output_price),
         cache_write_multiplier=float(write.input_price) / input_rate,
-        cache_read_multiplier=float(read.input_price) / input_rate,
+        cache_read_multiplier=read_multiplier,
+        prompt_cache=read_multiplier < 1,
     )
+
+
+ADMIN_PRICE_PREFIX = "admin:"
+ADMIN_PRICE_FORMAT = "input=<USD> output=<USD>, optionally cache_read=<USD> and cache_write=<USD>, per million tokens"
+_ADMIN_PRICE_NAMES = ("input", "output", "cache_read", "cache_write")
+
+
+@functools.lru_cache(maxsize=256)
+def parse_admin_price(text: str) -> ModelPrice:
+    rates: dict[str, float] = {}
+    for part in text.split():
+        name, sep, raw = part.partition("=")
+        if not sep or name not in _ADMIN_PRICE_NAMES:
+            raise ValueError(f"{part!r} is not a price; write {ADMIN_PRICE_FORMAT}")
+        if name in rates:
+            raise ValueError(f"{name} is given twice")
+        if "," in raw or "=" in raw:
+            raise ValueError(f"{part!r}: separate the prices with spaces")
+        try:
+            value = float(raw)
+        except ValueError:
+            raise ValueError(f"{name}={raw} is not a number") from None
+        if not math.isfinite(value):
+            raise ValueError(f"{name}={raw} is not a number")
+        if value < 0:
+            raise ValueError(f"{name}={raw} must be 0 or more")
+        rates[name] = value
+    missing = [name for name in ("input", "output") if name not in rates]
+    if missing:
+        raise ValueError(f"{' and '.join(missing)} missing; write {ADMIN_PRICE_FORMAT}")
+    input_rate = rates["input"]
+    if input_rate <= 0:
+        raise ValueError("input must be more than 0")
+    if "cache_read" not in rates:
+        if "cache_write" in rates:
+            raise ValueError("cache_write needs cache_read; without cache_read the model does not cache prompts")
+        return ModelPrice(
+            input_rate, rates["output"], cache_write_multiplier=1.0, cache_read_multiplier=1.0, prompt_cache=False
+        )
+    return ModelPrice(
+        input_rate,
+        rates["output"],
+        cache_write_multiplier=rates.get("cache_write", input_rate) / input_rate,
+        cache_read_multiplier=rates["cache_read"] / input_rate,
+    )
+
+
+def price_table_key(model: str) -> str | None:
+    key = model.strip().lower()
+    if key in PRICES:
+        return key
+    key = key.removeprefix("anthropic.")
+    return next((known for known in sorted(PRICES, key=len, reverse=True) if key.startswith(known)), None)
+
+
+@functools.lru_cache(maxsize=256)
+def _admin_price(model: str, text: str | None) -> ModelPrice | None:
+    if price_table_key(model) is not None:
+        logger.warning("ignoring ai.prices.%s: the model is already in the price table", model)
+        return None
+    if text is None:
+        logger.warning("ignoring ai.prices.%s: a price is text such as input=0.30 output=2.50", model)
+        return None
+    try:
+        return parse_admin_price(text)
+    except ValueError as exc:
+        logger.warning("ignoring ai.prices.%s: %s", model, exc)
+        return None
+
+
+def admin_prices() -> dict[str, ModelPrice]:
+    try:
+        from app.instance_config import get_value
+        from app.switches import switch_value
+
+        if not switch_value("llm_model_routing"):
+            return {}
+        configured = get_value("ai", "prices", default=None)
+    except Exception:
+        logger.warning("could not read ai.prices; pricing without admin-set prices", exc_info=True)
+        return {}
+    if not isinstance(configured, dict):
+        return {}
+    prices: dict[str, ModelPrice] = {}
+    for model, text in configured.items():
+        key = str(model).strip().lower()
+        price = _admin_price(key, text if isinstance(text, str) else None) if key else None
+        if price is not None:
+            prices[key] = price
+    return prices
 
 
 def _resolve(model: str | None) -> tuple[str | None, ModelPrice]:
@@ -130,16 +224,13 @@ def _resolve(model: str | None) -> tuple[str | None, ModelPrice]:
     price and the name of the row it came from can never disagree."""
     if not model:
         return None, DEFAULT_PRICE
+    table_key = price_table_key(model)
+    if table_key is not None:
+        return table_key, PRICES[table_key]
     key = model.strip().lower()
-    exact = PRICES.get(key)
-    if exact is not None:
-        return key, exact
-    # Vertex spells a dated snapshot `model@date`; strip the platform
-    # prefix Bedrock adds (`anthropic.claude-opus-5`) before matching.
-    key = key.removeprefix("anthropic.")
-    for known in sorted(PRICES, key=len, reverse=True):
-        if key.startswith(known):
-            return known, PRICES[known]
+    admin = admin_prices().get(key)
+    if admin is not None:
+        return ADMIN_PRICE_PREFIX + key, admin
     return None, DEFAULT_PRICE
 
 
@@ -206,7 +297,39 @@ def resolve_price_key(model: str | None, *, external_rates: bool = False) -> str
     return _priced(model, external_rates)[0]
 
 
-def cost_usd(
+def lowest_long_prompt_tokens() -> int | None:
+    return min((p.long_prompt_tokens for p in PRICES.values() if p.long_prompt_tokens is not None), default=None)
+
+
+def crosses_long_prompt(
+    model: str | None,
+    *,
+    input_tokens: int = 0,
+    cache_read_tokens: int = 0,
+    cache_creation_tokens: int = 0,
+    external_rates: bool = False,
+) -> bool:
+    threshold = resolve_price(model, external_rates=external_rates).long_prompt_tokens
+    return threshold is not None and input_tokens + cache_read_tokens + cache_creation_tokens > threshold
+
+
+def long_prompt_rates(model: str | None, *, long_prompt: bool, external_rates: bool = False) -> ModelPrice:
+    price = resolve_price(model, external_rates=external_rates)
+    return (price.long_prompt_price or price) if long_prompt else price
+
+
+def _cost_at(
+    p: ModelPrice, input_tokens: int, output_tokens: int, cache_read_tokens: int, cache_creation_tokens: int
+) -> float:
+    return (
+        input_tokens * p.input_per_mtok
+        + output_tokens * p.output_per_mtok
+        + cache_read_tokens * p.cache_read_per_mtok
+        + cache_creation_tokens * p.cache_write_per_mtok
+    ) / _MTOK
+
+
+def call_cost_usd(
     *,
     model: str | None,
     input_tokens: int = 0,
@@ -216,28 +339,42 @@ def cost_usd(
     batch: bool = False,
     external_rates: bool = False,
 ) -> float:
-    """USD cost of one call (or a summed set of calls) on ``model``.
+    crossed = crosses_long_prompt(
+        model,
+        input_tokens=input_tokens,
+        cache_read_tokens=cache_read_tokens,
+        cache_creation_tokens=cache_creation_tokens,
+        external_rates=external_rates,
+    )
+    tokens = (input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
+    cost = _cost_at(long_prompt_rates(model, long_prompt=crossed, external_rates=external_rates), *tokens)
+    return cost * BATCH_PRICE_MULTIPLIER if batch else cost
 
-    ``input_tokens`` is the UNCACHED input, matching the Anthropic usage
-    field of the same name — cached tokens are reported separately and
-    priced separately here, never double-counted.
 
-    ``batch=True`` prices the SAME token terms at :data:`BATCH_PRICE_
-    MULTIPLIER` instead of forking a second price table — a caller mixing
-    synchronous and Batches-API calls for one run (e.g. a fact-extraction
-    pass whose corrective retry fell back to a sync call) prices each
-    portion of its usage separately and sums the two costs.
-    """
-    p = resolve_price(model, external_rates=external_rates)
-    prompt_tokens = input_tokens + cache_read_tokens + cache_creation_tokens
-    if p.long_prompt_price is not None and p.long_prompt_tokens is not None and prompt_tokens > p.long_prompt_tokens:
-        p = p.long_prompt_price
-    cost = (
-        input_tokens * p.input_per_mtok
-        + output_tokens * p.output_per_mtok
-        + cache_read_tokens * p.cache_read_per_mtok
-        + cache_creation_tokens * p.cache_write_per_mtok
-    ) / 1_000_000
+def aggregate_cost_usd(
+    *,
+    model: str | None,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    cache_read_tokens: int = 0,
+    cache_creation_tokens: int = 0,
+    long_prompt_input_tokens: int = 0,
+    long_prompt_output_tokens: int = 0,
+    long_prompt_cache_read_tokens: int = 0,
+    long_prompt_cache_creation_tokens: int = 0,
+    batch: bool = False,
+    external_rates: bool = False,
+) -> float:
+    long_part = (
+        long_prompt_input_tokens,
+        long_prompt_output_tokens,
+        long_prompt_cache_read_tokens,
+        long_prompt_cache_creation_tokens,
+    )
+    total = (input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
+    price = resolve_price(model, external_rates=external_rates)
+    cost = _cost_at(price, *(t - lp for t, lp in zip(total, long_part, strict=True)))
+    cost += _cost_at(price.long_prompt_price or price, *long_part)
     return cost * BATCH_PRICE_MULTIPLIER if batch else cost
 
 

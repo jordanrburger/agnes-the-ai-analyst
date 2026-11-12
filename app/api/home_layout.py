@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.artifacts.access import human_id
@@ -14,10 +14,10 @@ from src.models.home_layouts import HOME_LAYOUT_MAX_BYTES
 from src.repositories import home_layouts_repo
 
 
-def _require_home_dashboard(user: Any = Depends(get_current_user)) -> None:
+def _require_home_dashboard(request: Request, user: Any = Depends(get_current_user)) -> None:
     from app.instance_config import get_home_dashboard_enabled
 
-    if not get_home_dashboard_enabled():
+    if not get_home_dashboard_enabled(request):
         raise HTTPException(status_code=404, detail={"error": "not_found"})
 
 

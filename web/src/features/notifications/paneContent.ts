@@ -38,7 +38,7 @@ function routeFor(routes: PaneRoute[], pathname: string): PaneRoute | undefined 
 
 export function paneContent(
   item: Pick<NotificationItem, 'kind' | 'url' | 'frame_url' | 'target_id'> &
-    Partial<Pick<NotificationItem, 'target_type'>>,
+    Partial<Pick<NotificationItem, 'target_type' | 'body'>>,
   routes: PaneRoute[],
   origin: string = window.location.origin,
 ): PaneContent {

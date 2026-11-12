@@ -34,13 +34,12 @@ from __future__ import annotations
 
 import json
 import os
-import sys
-from pathlib import Path
 from typing import Optional
 
 import typer
 
 from cli.client import api_delete, api_get, api_post, api_put
+from cli.lib.user_input import read_user_text_or_stdin
 from src.connection_specs import (
     connection_source_types,
     connection_spec,
@@ -160,7 +159,7 @@ def _resolve_add_config(
     raw = config
     if config_file:
         try:
-            raw = sys.stdin.read() if config_file == "-" else Path(config_file).read_text()
+            raw = read_user_text_or_stdin(config_file)
         except OSError as exc:
             typer.echo(f"Error: could not read {config_file}: {exc}", err=True)
             raise typer.Exit(1) from exc
@@ -276,7 +275,7 @@ def _read_add_credential(token_file: Optional[str], token_env: Optional[str]) ->
     if token_file is None:
         return None
     try:
-        raw = sys.stdin.read() if token_file == "-" else Path(token_file).read_text()
+        raw = read_user_text_or_stdin(token_file)
     except OSError as exc:
         typer.echo(f"Error: could not read {token_file}: {exc}", err=True)
         raise typer.Exit(1) from exc
@@ -607,7 +606,7 @@ def set_secret(
         return
     if from_file:
         try:
-            raw = sys.stdin.read() if from_file == "-" else Path(from_file).read_text()
+            raw = read_user_text_or_stdin(from_file)
         except OSError as exc:
             typer.echo(f"Error: could not read {from_file}: {exc}", err=True)
             raise typer.Exit(1) from exc

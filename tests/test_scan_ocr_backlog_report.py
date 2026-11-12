@@ -82,7 +82,7 @@ def test_estimate_prices_floor_and_ceiling_from_the_pricing_table():
         summary=summarize(entries, now=NOW),
         entries=entries,
         assumptions=a,
-        models={"haiku-class": "claude-haiku-4-5"},
+        models={"haiku-class": "claude-haiku-5-5"},
         now=NOW,
     )
 
@@ -90,8 +90,8 @@ def test_estimate_prices_floor_and_ceiling_from_the_pricing_table():
     assert pages["pages_full"] == 3 + 50 + 10 + 8 + 1
     assert pages["pages_preview"] == 3 + 5 + 5 + 5 + 1
     haiku = report["estimate"]["models"][0]
-    assert haiku["priced_as"] == "claude-haiku-4-5"
-    assert haiku["usd_per_page"] == round((2_600 * 1.0 + 1_000 * 5.0) / 1e6, 5)
+    assert haiku["priced_as"] == "claude-haiku-5-5"
+    assert haiku["usd_per_page"] == round((2_600 * 0.10 + 1_000 * 0.50) / 1e6, 5)
     assert haiku["backlog"]["full_ceiling_usd"] == round(72 * haiku["usd_per_page"], 2)
     assert haiku["backlog"]["triage_floor_usd"] < haiku["backlog"]["full_ceiling_usd"]
     assert pages["classify_calls"] == 3
@@ -104,7 +104,7 @@ def test_a_document_that_fits_in_the_preview_never_costs_more_on_the_floor_than_
         summary=summarize(entries, now=NOW),
         entries=entries,
         assumptions=Assumptions(),
-        models={"haiku-class": "claude-haiku-4-5"},
+        models={"haiku-class": "claude-haiku-5-5"},
         now=NOW,
     )
 
@@ -119,7 +119,7 @@ def test_redaction_hides_connection_names_and_the_rendering_still_reads():
         summary=summarize(entries, now=NOW),
         entries=entries,
         assumptions=Assumptions(),
-        models={"haiku-class": "claude-haiku-4-5"},
+        models={"haiku-class": "claude-haiku-5-5"},
         now=NOW,
     )
 

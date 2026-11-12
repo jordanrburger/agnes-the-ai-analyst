@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.scope import ALL, MemoryReader
 
 import re
 from collections.abc import Callable, Sequence
@@ -53,6 +53,7 @@ class Candidate:
     title: str
     statement: str
     domain_ids: tuple[str, ...] = ()
+    scope: str = ALL
 
     @property
     def text(self) -> str:
@@ -119,17 +120,22 @@ class CandidateIndex:
                 return [(c, _dot(query_vector[0], v)) for c, v in vectors], True
         return [(c, lexical_score(query, c.text)) for c in self._candidates], False
 
-    def rank_scored(self, query: str, k: int = MAX_CANDIDATES) -> tuple[list[tuple[Candidate, float]], bool]:
+    def rank_scored(
+        self, query: str, k: int = MAX_CANDIDATES, *, admits: Callable[[Candidate], bool] | None = None
+    ) -> tuple[list[tuple[Candidate, float]], bool]:
         pairs, embedded = self._scores(query)
         floor = MIN_EMBEDDING_SCORE if embedded else MIN_LEXICAL_SCORE
-        scored = sorted(((c, s) for c, s in pairs if s >= floor), key=lambda pair: (-pair[1], pair[0].id))
+        kept = ((c, s) for c, s in pairs if s >= floor and (admits is None or admits(c)))
+        scored = sorted(kept, key=lambda pair: (-pair[1], pair[0].id))
         return scored[:k], embedded
 
     def rank(self, query: str, k: int = MAX_CANDIDATES) -> list[tuple[Candidate, float]]:
         return self.rank_scored(query, k)[0]
 
-    def same_lesson(self, query: str) -> tuple[Candidate, float, bool] | None:
-        ranked, embedded = self.rank_scored(query, k=1)
+    def same_lesson(
+        self, query: str, *, admits: Callable[[Candidate], bool] | None = None
+    ) -> tuple[Candidate, float, bool] | None:
+        ranked, embedded = self.rank_scored(query, k=1, admits=admits)
         floor = SAME_LESSON_EMBEDDING if embedded else SAME_LESSON_LEXICAL
         return (*ranked[0], embedded) if ranked and ranked[0][1] >= floor else None
 
@@ -142,6 +148,7 @@ def _proposal_candidate(proposal: dict) -> Candidate:
         str(payload.get("title") or proposal["subject"]),
         str(payload.get("statement") or ""),
         tuple(payload.get("domain_ids") or []),
+        str(payload.get("scope") or ALL),
     )
 
 
@@ -150,7 +157,9 @@ def load_candidates() -> list[Candidate]:
     from src.repositories.improvement_proposals_pg import OPEN_STATUSES
 
     out = [
-        Candidate("item", i["id"], i["title"], i["statement"], tuple(i["domain_ids"]))
+        Candidate(
+            "item", i["id"], i["title"], i["statement"], tuple(i["domain_ids"]), str(i.get("scope") or ALL)
+        )
         for i in memory_items_repo().list_items(status="active", limit=None, reader=MemoryReader.organisation())
     ]
     for status in OPEN_STATUSES:

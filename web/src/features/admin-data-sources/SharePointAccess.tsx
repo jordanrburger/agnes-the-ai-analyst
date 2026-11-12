@@ -241,7 +241,7 @@ export function SharePointAccess({ source, client, connection }: Props) {
               type="button"
               variant="secondary"
               size="small"
-              disabled={!connection}
+              disabledReason={connection ? undefined : 'Connect SharePoint first.'}
               onClick={() => setDialog('map')}
             >
               Map site groups…
@@ -518,7 +518,13 @@ function SiteGroupMapDialog({
           <Button type="button" variant="invisible" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="button" variant="primary" disabled={busy || !groups.data} onClick={save}>
+          <Button
+            type="button"
+            variant="primary"
+            disabled={busy}
+            disabledReason={groups.data ? undefined : 'Waiting for the group list to load.'}
+            onClick={save}
+          >
             {busy ? 'Saving…' : 'Save'}
           </Button>
         </>

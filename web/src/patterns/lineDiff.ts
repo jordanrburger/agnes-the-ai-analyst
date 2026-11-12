@@ -5,6 +5,17 @@ export interface DiffLine {
   text: string
 }
 
+export const DIFF_ADDED_STYLE = {
+  background: 'var(--ds-accent-success-bg)',
+  color: 'var(--ds-accent-success-ink)',
+  textDecoration: 'none',
+}
+
+export const DIFF_REMOVED_STYLE = {
+  background: 'var(--ds-accent-danger-bg)',
+  color: 'var(--ds-accent-danger-ink)',
+}
+
 export const LINE_DIFF_LIMIT = 400
 export const WORD_DIFF_LIMIT = 1500
 

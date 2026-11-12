@@ -7,10 +7,15 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
+
 from src.repositories.workflow_engine_pg import CancelPending, settle_pending_in
+from src.workflows import contracts as contract_registry
 from src.workflows.dsl import BINDING_KINDS
 from src.workflows.engine import status as S
-from src.workflows.engine.evaluate import Scope, output_problems, resolve
+from src.workflows.run_record import record_finished_run
+from src.workflows.engine.evaluate import EvaluationError, Scope, output_problems, resolve
 from src.workflows.engine.executors import (
     ExecutorRegistry,
     StepBlocked,
@@ -23,7 +28,10 @@ from src.workflows.engine.executors import (
 )
 from src.workflows.engine.walk import Ctx, Walk
 from src.workflows.errors import (
+    FEATURE_DISABLED,
+    RUN_TIME_LIMIT,
     SWITCH_OFF_ERROR,
+    WORKFLOW_PAUSED,
     ActivationInactive,
     NestingTooDeep,
     RunCancelled,
@@ -32,6 +40,8 @@ from src.workflows.errors import (
 from src.workflows.fence import Fence, LeaseLost
 
 logger = logging.getLogger(__name__)
+
+RETRIED_BY_THE_SWEEP = (LeaseLost, OperationalError, InterfaceError, PoolTimeout, ConnectionError, TimeoutError)
 
 OPEN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
 TERMINAL_STATES = ("rejected", "failed", "cancelled", "succeeded")
@@ -57,6 +67,8 @@ class RunInfo:
     binding_values: dict[str, str]
     input_value: Any = None
     start_step: str | None = None
+    replay_tree: bool = False
+    replay_context: dict[str, Any] | None = None
     step_bodies: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
@@ -123,6 +135,38 @@ def _bodies(items: list[dict[str, Any]], out: dict[str, dict[str, Any]]) -> None
             loop = body.get("for")
             if isinstance(loop, dict) and isinstance(loop.get("do"), list):
                 _bodies(loop["do"], out)
+            block = body.get("rework")
+            if isinstance(block, dict) and isinstance(block.get("do"), list):
+                _bodies(block["do"], out)
+
+
+def _legacy_problem(bodies: dict[str, dict[str, Any]], visited: set[tuple[str, str]] | None = None) -> str | None:
+    from src.repositories import workflows_repo
+
+    seen = visited if visited is not None else set()
+    for name, body in bodies.items():
+        pinned = (body.get("workflow"), body.get("digest"))
+        if isinstance(pinned[0], str) and isinstance(pinned[1], str) and pinned not in seen:
+            seen.add((pinned[0], pinned[1]))
+            version = workflows_repo().get_version_by_digest(pinned[0], pinned[1])
+            if version is not None:
+                child_bodies: dict[str, dict[str, Any]] = {}
+                _bodies((version["definition"] or {}).get("do") or [], child_bodies)
+                found = _legacy_problem(child_bodies, seen)
+                if found is not None:
+                    return f"nested workflow {name}: {found}"
+        if (body.get("call") or body.get("action")) and body.get("checks"):
+            return (
+                f"step {name}: a call step does not run checks, so this definition cannot be trusted; "
+                "remove the checks from this step in the workflow designer"
+            )
+        loop = body.get("for")
+        if isinstance(loop, dict) and "in" in loop and "while" in loop:
+            return (
+                f"step {name}: this loop declares both 'in' and 'while' and only one can apply; "
+                "keep one of them in the workflow designer"
+            )
+    return None
 
 
 class Coordinator:
@@ -236,9 +280,9 @@ class Coordinator:
     def switch_on(self) -> bool:
         if self._switch is not None:
             return self._switch()
-        from app.instance_config import get_agent_workflows_enabled
+        from app.instance_config import get_agent_workflows_works
 
-        return get_agent_workflows_enabled()
+        return get_agent_workflows_works()
 
     def budget_port(self, run: dict[str, Any]) -> RunBudget:
         return RunBudget(self.budgets, run["root_run_id"], run["id"], self.fence)
@@ -281,7 +325,11 @@ class Coordinator:
         if row["version_digest"] != row["definition_digest"]:
             return S.failed("the saved definition no longer matches the activation's digest")
         if row["paused_at"] is not None:
-            return S.blocked(f"the workflow is paused ({row['paused_reason']})", self.after(S.BLOCKED_RECHECK_SECONDS))
+            return S.blocked(
+                f"the workflow is paused ({row['paused_reason']})",
+                self.after(S.BLOCKED_RECHECK_SECONDS),
+                WORKFLOW_PAUSED,
+            )
         if (
             row["activation_state"] != "active"
             or row["activation_epoch"] != row["current_epoch"]
@@ -289,15 +337,20 @@ class Coordinator:
         ):
             return S.failed("the activation was replaced or its authority changed")
         definition = row["definition"]
+        bodies: dict[str, dict[str, Any]] = {}
+        _bodies(definition.get("do") or [], bodies)
+        legacy = _legacy_problem(bodies)
+        if legacy is not None:
+            return S.failed(legacy)
         bindings: dict[str, dict[str, str]] = {}
         values: dict[str, str] = {}
         for name, spec in (definition.get("bindings") or {}).items():
             kind = next((k for k in spec if k in BINDING_KINDS), None)
             if kind is not None:
                 bindings[name] = {"kind": kind, "value": spec[kind]}
+                if kind == "agent" and isinstance(spec.get("owner"), str):
+                    bindings[name]["owner"] = spec["owner"]
                 values[name] = spec[kind]
-        bodies: dict[str, dict[str, Any]] = {}
-        _bodies(definition.get("do") or [], bodies)
         info = RunInfo(
             run=run,
             definition=definition,
@@ -308,17 +361,37 @@ class Coordinator:
             start_step=parse_start_step(run["trigger_key"]) if run["seeded_from_run_id"] else None,
             step_bodies=bodies,
         )
+        root = run if run["parent_run_id"] is None else self.engine.get_run(run["root_run_id"])
+        info.replay_context = root.get("replay_context") if root else None
+        info.replay_tree = info.replay_context is not None
         if run["parent_run_id"] is not None:
             marker = self.engine.ensure_step(run["root_run_id"], run["id"], INPUT_STEP, "", 0, 1, fence=self.fence)
             info.input_value = marker["output"]
+        else:
+            info.input_value = self.engine.root_input(run["id"])
         return info
 
     def tick(self, root_run_id: str) -> TickResult:
         try:
-            return self.run_tick(root_run_id)
+            try:
+                return self.run_tick(root_run_id)
+            except (CancelPending, *RETRIED_BY_THE_SWEEP):
+                raise
+            except Exception as exc:
+                logger.exception("workflow run %s: the tick raised, the run is failed", root_run_id)
+                return self.fail_unprocessable(root_run_id, exc)
         except CancelPending:
             self.finalize_cancel(root_run_id)
             return TickResult(True, None, "cancelled")
+
+    def fail_unprocessable(self, root_run_id: str, exc: Exception) -> TickResult:
+        run = self.engine.get_run(root_run_id)
+        if run is None:
+            return TickResult(True, None, "missing")
+        if run["state"] in TERMINAL_STATES:
+            return TickResult(True, None, run["state"])
+        reason = f"the engine could not process this run: {type(exc).__name__}: {str(exc)[:200]}"
+        return self.conclude(root_run_id, run, S.failed(reason))
 
     def run_tick(self, root_run_id: str) -> TickResult:
         run = self.engine.get_run(root_run_id)
@@ -336,6 +409,7 @@ class Coordinator:
                 OPEN_STATES,
                 "blocked",
                 error=SWITCH_OFF_ERROR,
+                error_code=FEATURE_DISABLED,
                 fence=self.fence,
             )
             return TickResult(False, self.after(S.SWITCH_OFF_RECHECK_SECONDS), "blocked")
@@ -363,19 +437,19 @@ class Coordinator:
             info.run = run
         exhausted = self.time_budget_problem(info)
         if exhausted:
-            return self.conclude(root_run_id, run, S.failed(exhausted))
+            return self.conclude(root_run_id, run, S.failed(exhausted, RUN_TIME_LIMIT))
         result = Walk(self, info).execute()
         return self.conclude(root_run_id, run, result)
 
     def time_budget_problem(self, info: RunInfo) -> str | None:
         minutes = (info.definition.get("budget") or {}).get("minutes")
-        started = info.run["started_at"]
-        if minutes and started and self.now() > started + timedelta(minutes=int(minutes)):
+        deadline = S.deadline_after(info.run["started_at"], minutes)
+        if deadline is not None and self.now() > deadline:
             return f"the run used its {minutes} minute budget"
         return None
 
     def access_problem(self, run: dict[str, Any]) -> str | None:
-        if run["seeded_from_run_id"] is None:
+        if run["seeded_from_run_id"] is None and run["trigger_kind"] != "replay":
             return None
         from app.artifacts.access import at_least, effective_level
         from src.repositories import artifacts_repo
@@ -407,6 +481,7 @@ class Coordinator:
             OPEN_STATES,
             target,
             error=result.reason if target in ("failed", "rejected", "blocked", "outcome_unknown") else None,
+            error_code=result.code if target in ("failed", "blocked") else None,
             clear_error=target in ("running", "waiting_for_approval"),
             fence=self.fence,
         )
@@ -419,6 +494,8 @@ class Coordinator:
             self.stop_open_work(root_run_id, result.kind)
             self.reconcile_agent_costs(root_run_id)
         applied = self.apply(root_run_id, root_run_id, result)
+        if applied and (result.kind in ("failed", "rejected") or result.finished):
+            record_finished_run(root_run_id)
         fresh = self.engine.get_run(root_run_id) or run
         if fresh["cancel_requested_at"] is not None and fresh["state"] not in TERMINAL_STATES:
             self.finalize_cancel(root_run_id)
@@ -431,7 +508,11 @@ class Coordinator:
             self.release_leftovers(root_run_id, confirmed=True)
             return TickResult(True, None, "succeeded" if applied or fresh["state"] == "succeeded" else fresh["state"])
         if result.kind == "unknown":
+            if applied:
+                self.count_failure(run["artifact_id"])
             return TickResult(True, None, "outcome_unknown")
+        if result.kind == "blocked" and applied and (run["state"], run.get("error_code")) != ("blocked", result.code):
+            self.count_failure(run["artifact_id"])
         wake = result.wake or self.after(S.POLL_HUMAN_SECONDS)
         return TickResult(False, wake, "blocked" if result.kind == "blocked" else "running")
 
@@ -442,7 +523,9 @@ class Coordinator:
         try:
             watcher.check_streak(artifact_id)
         except Exception:
-            logger.warning("the failure counter of workflow %s will be retried by the sweep", artifact_id, exc_info=True)
+            logger.warning(
+                "the failure counter of workflow %s will be retried by the sweep", artifact_id, exc_info=True
+            )
 
     def resolve_orphans(self, root_run_id: str) -> None:
         for attempt in self.engine.inflight_attempts(root_run_id):
@@ -470,9 +553,33 @@ class Coordinator:
                 else None,
             )
 
+    def async_action_executor(self, body: dict[str, Any]) -> Any:
+        name = body.get("call") or body.get("action")
+        if not isinstance(name, str) or contract_registry.in_flight_contract(name) is None:
+            return None
+        return self.registry.action_executor(name)
+
+    def cancel_async_action(self, info: RunInfo, name: str, body: dict[str, Any], sr: dict[str, Any]) -> bool:
+        executor = self.async_action_executor(body)
+        if executor is None:
+            return True
+        cancel = getattr(executor, "cancel", None)
+        if cancel is None:
+            return False
+        context = Walk(self, info).context(name, body, "call", Ctx(sr["branch"], sr["iteration"]), sr, {})
+        try:
+            return bool(cancel(context))
+        except LeaseLost:
+            raise
+        except Exception:
+            logger.warning("workflow step %s: the action could not be cancelled", sr["step_path"], exc_info=True)
+            return False
+
     def cancel_step(
         self, info: RunInfo, name: str, body: dict[str, Any], kind: str, sr: dict[str, Any], scope: Scope
     ) -> bool:
+        if kind == "call":
+            return self.cancel_async_action(info, name, body, sr)
         executor = self.registry.step_executor(kind) if kind in ("agent", "human") else None
         if executor is None:
             return kind not in ("agent", "human")
@@ -544,14 +651,21 @@ class Coordinator:
     def finalize_cancel(self, root_run_id: str) -> None:
         self.resolve_orphans(root_run_id)
         self.cleanup(root_run_id)
-        self.engine.finalize_cancel(root_run_id, fence=self.fence)
+        if root_run_id in self.engine.finalize_cancel(root_run_id, fence=self.fence):
+            record_finished_run(root_run_id)
 
     def cancel_open_step(self, step: dict[str, Any]) -> bool:
         try:
             info = self.load_for_cancel(step)
             body = info.step_bodies.get(step["step_path"]) if info else None
             kind = _kind_of(body or {})
-            if body is None or kind not in ("agent", "human"):
+            if body is None:
+                return True
+            if kind == "other":
+                if info is None:
+                    return False
+                return self.cancel_async_action(info, step["step_path"], body, step)
+            if kind not in ("agent", "human"):
                 return True
             executor = self.registry.step_executor(kind)
             if info is None or executor is None:
@@ -564,6 +678,48 @@ class Coordinator:
         except Exception:
             logger.warning("workflow step %s: the executor could not cancel it", step["step_path"], exc_info=True)
             return False
+
+    def open_step_stopped(self, step: dict[str, Any]) -> bool:
+        try:
+            info = self.load_for_cancel(step)
+            body = info.step_bodies.get(step["step_path"]) if info else None
+            kind = _kind_of(body or {})
+            if info is not None and body is not None and kind == "other":
+                action = self.async_action_executor(body)
+                confirm_action = getattr(action, "confirm_stopped", None)
+                if confirm_action is None:
+                    return True
+                context = Walk(self, info).context(
+                    step["step_path"], body, "call", Ctx(step["branch"], step["iteration"]), step, {}
+                )
+                return bool(confirm_action(context))
+            if info is None or body is None or kind not in ("agent", "human"):
+                return True
+            executor = self.registry.step_executor(kind)
+            confirm = getattr(executor, "confirm_stopped", None)
+            if confirm is None:
+                return True
+            context = Walk(self, info).context(
+                step["step_path"], body, kind, Ctx(step["branch"], step["iteration"]), step, {}
+            )
+            return bool(confirm(context))
+        except Exception:
+            logger.warning("workflow step %s: the stop could not be confirmed", step["step_path"], exc_info=True)
+            return False
+
+    def seed_decision(self, run: dict[str, Any], name: str, branch: str, iteration: int) -> dict[str, Any]:
+        source = self.engine.get_run(run["seeded_from_run_id"])
+        if source is None:
+            return {}
+        for step in self.engine.steps_for_root(source["root_run_id"]):
+            if (
+                step["run_id"] == source["id"]
+                and step["step_path"] == name
+                and step["branch"] == branch
+                and step["iteration"] == iteration
+            ):
+                return dict(step["decision"] or {})
+        return {}
 
     def load_for_cancel(self, step: dict[str, Any]) -> RunInfo | None:
         row = self.engine.definition_for(step["activation_id"])
@@ -591,6 +747,10 @@ class Coordinator:
                 "the nested workflow is not active at its pinned digest", self.after(S.BLOCKED_RECHECK_SECONDS)
             )
         try:
+            resolved_input = resolve(body.get("input") or {}, scope)
+        except EvaluationError as exc:
+            return walk.fail_step(sr, str(exc))
+        try:
             child, _ = self.runs.create_child_run(
                 parent_run_id=walk.run["id"],
                 parent_invocation_key=walk.full_key(sr),
@@ -606,7 +766,6 @@ class Coordinator:
         except ActivationInactive as exc:
             return S.blocked(exc.message, self.after(S.BLOCKED_RECHECK_SECONDS))
         root = walk.root_id
-        resolved_input = resolve(body.get("input") or {}, scope)
         marker = self.engine.ensure_step(root, child["id"], INPUT_STEP, "", 0, 1, fence=self.fence)
         if marker["finished_at"] is None:
             self.engine.finish_step(
@@ -633,6 +792,11 @@ class Coordinator:
                 problems = output_problems(body["output_schema"], outputs)
                 if problems:
                     return walk.fail_step(sr, "invalid output: " + "; ".join(problems[:3]))
+            probe = scope.child()
+            probe.steps[name] = {"output": outputs, "state": "succeeded"}
+            failed_checks = Walk.check_problems(body, probe)
+            if failed_checks:
+                return walk.fail_step(sr, "; ".join(failed_checks[:3]))
             walk.finish(sr, "succeeded", {"child_run_id": child["id"]}, outputs)
             walk.record_step(scope, name, "succeeded", outputs)
             return S.DONE
@@ -640,7 +804,12 @@ class Coordinator:
             walk.finish(
                 sr,
                 "failed",
-                {"child_run_id": child["id"], "error": result.reason, "rejected": result.kind == "rejected"},
+                {
+                    "child_run_id": child["id"],
+                    "error": result.reason,
+                    "error_code": result.code,
+                    "rejected": result.kind == "rejected",
+                },
             )
             return result
         return result

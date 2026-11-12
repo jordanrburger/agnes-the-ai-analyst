@@ -1,5 +1,8 @@
 import type { components } from '../../api/schema'
 import type { AdminTablesClient } from './api'
+import { SCHEDULE_REQUIRED } from './editForm'
+import { filtersProblem } from './whereFilters'
+import { pluralWord } from '../../patterns/pluralize'
 
 type RegisterRequest = components['schemas']['RegisterTableRequest']
 
@@ -91,13 +94,14 @@ export const SOURCES: Record<RegisterSource, SourceSpec> = {
     modes: [
       {
         value: 'whole',
-        title: 'Whole table (extension)',
-        description: 'The DuckDB Keboola extension pulls the full table each tick.',
+        title: 'Whole table (Storage API export)',
+        description: 'Keboola exports the full table to parquet each tick. Fast for large tables.',
       },
       {
         value: 'direct',
-        title: 'Direct extract (Storage API)',
-        description: 'Supports incremental, partitioned and row filters.',
+        title: 'Direct extract (extension)',
+        description:
+          'Supports incremental, partitioned and row filters. A plain full refresh reads through the DuckDB Keboola extension unless the Storage API export setting is on.',
       },
       {
         value: 'custom',
@@ -254,11 +258,12 @@ export function validateRegister(form: RegisterForm): string | null {
   if (form.source === 'keboola' && form.mode === 'custom' && form.tables.length > 1)
     return 'A filtered export registers one table. Pick a single table or another access mode.'
   if (shape.refresh && form.refresh === 'scheduled' && !form.schedule.trim())
-    return 'Enter a schedule (for example every 6h, daily 03:00) or choose another refresh mode.'
+    return SCHEDULE_REQUIRED
   if (shape.strategy && form.strategy === 'partitioned' && !form.partitionBy.trim())
     return 'A partition-by column is required for the partitioned strategy.'
   if (shape.filter && parseFilters(form.whereFilters) === null)
     return 'The row filter must be a JSON array of filters.'
+  if (shape.filter) return filtersProblem(form.whereFilters)
   return null
 }
 
@@ -398,6 +403,7 @@ export interface RegisterOutcome {
   tables: PickedTable[]
   registered: string[]
   failed: { table: PickedTable | undefined; reason: unknown }[]
+  warnings: string[]
   syncError: unknown
   synced: boolean
 }
@@ -416,6 +422,9 @@ export async function registerPicked(
     tables.map((t) => client.register(buildPayload(form, t))),
   )
   const registered = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value.id] : []))
+  const warnings = results.flatMap((r) =>
+    r.status === 'fulfilled' ? responseWarnings(r.value) : [],
+  )
   const syncError =
     sync && registered.length > 0
       ? await client.sync(registered).then(
@@ -431,9 +440,15 @@ export async function registerPicked(
     tables,
     registered,
     failed,
+    warnings,
     syncError,
     synced: sync && registered.length > 0,
   }
+}
+
+export function responseWarnings(body: unknown): string[] {
+  const warnings = (body as { warnings?: unknown } | null)?.warnings
+  return Array.isArray(warnings) ? warnings.filter((w): w is string => typeof w === 'string') : []
 }
 
 export function registerMessage({ source, tables, failed, syncError, synced }: RegisterOutcome): {
@@ -445,12 +460,12 @@ export function registerMessage({ source, tables, failed, syncError, synced }: R
     const what = done === 1 ? `“${tables[0]?.table ?? ''}”` : `${done} tables`
     if (syncError)
       return {
-        text: `Registered ${what}, but the first sync could not start: ${errorText(syncError)} Select ${done === 1 ? 'it' : 'them'} and choose Sync now.`,
+        text: `Registered ${what}, but the first sync could not start: ${errorText(syncError)} Select ${pluralWord(done, 'it', 'them')} and choose Sync now.`,
         tone: 'error',
       }
     return {
       text: synced
-        ? `Registered ${what}. ${done === 1 ? 'Its' : 'Their'} first sync has started.`
+        ? `Registered ${what}. ${pluralWord(done, 'Its', 'Their')} first sync has started.`
         : `Registered ${what}.`,
       tone: 'success',
     }

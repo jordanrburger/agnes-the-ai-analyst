@@ -8,6 +8,7 @@ from typing import Any
 
 from app.chat import agent_job_turns
 from src.agent_runs import completion_verified as is_verified_completion
+from src.agent_runs import turn_review
 from src.repositories.agent_job_protocol_pg import (
     DURABLE_AGENT_JOB_KIND,
     NOT_STARTED,
@@ -31,7 +32,7 @@ def job_channel(job_id: str) -> str:
     return f"agent-job:{job_id}"
 
 
-def durable_runs_enabled() -> bool:
+def durable_runs_enabled(config: Any = None) -> bool:
     try:
         from app.switches import switch_value
 
@@ -97,11 +98,22 @@ def deliveries_for(job: Mapping[str, Any], status: str) -> list[dict[str, Any]]:
     relay = relay_destination(dict(job), worker_status)
     if relay is not None:
         deliveries.append(relay)
+    from app.chat.copilot_background_runs import delivery_for
+
+    background = delivery_for(job["id"])
+    if background is not None:
+        deliveries.append(background)
     return deliveries
 
 
 def after_terminal(job_id: str) -> None:
     agent_job_turns.admission.release(job_id)
+    try:
+        from app.chat.copilot_background_runs import wake_result_delivery
+
+        wake_result_delivery(job_id)
+    except Exception:
+        logger.warning("agent job %s: background delivery wakeup failed (non-fatal)", job_id, exc_info=True)
     try:
         from app.services.agent_attention_notify import notify_for_job
 
@@ -142,8 +154,10 @@ def _run_terms(job: Mapping[str, Any], status: str, *, result: dict | None, erro
     return terms if terms is not None else (None, None)
 
 
-def _without_run_report(result: dict | None) -> dict | None:
-    answer = result.get("answer") if result else None
+def without_run_report(job: Mapping[str, Any], result: dict | None) -> dict | None:
+    if not result or (job.get("payload_json") or {}).get("origin") != "schedule":
+        return result
+    answer = result.get("answer")
     if not isinstance(answer, str):
         return result
     from app.chat.sources import strip_run_report_block
@@ -168,7 +182,7 @@ def finalize_job(
         job["id"],
         generation,
         status,
-        result=_without_run_report(result),
+        result=without_run_report(job, result),
         error=error,
         run_status=run_status,
         run_fields=run_fields,
@@ -237,6 +251,7 @@ def _run_result_from_outcome(binding: Mapping[str, Any], row: Mapping[str, Any])
         "error": {"kind": kind, "message": row.get("error_message") or kind} if failed else None,
         "unattended_denials": row.get("unattended_denials"),
         "unattended_denied_tool": row.get("unattended_denied_tool"),
+        "review": None if failed else turn_review(binding["chat_id"], binding["turn_id"]),
     }
 
 

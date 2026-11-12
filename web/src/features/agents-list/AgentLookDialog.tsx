@@ -130,7 +130,8 @@ export function AgentLookDialog({
           </Button>
           <Button
             onClick={() => onSave({ colour: look.colour, shape: look.shape })}
-            disabled={busy || !dirty}
+            disabled={busy}
+            disabledReason={dirty ? undefined : 'Pick a different colour or shape first.'}
           >
             Save look
           </Button>

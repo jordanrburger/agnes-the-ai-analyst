@@ -23,6 +23,12 @@ describe('DisplayMenu', () => {
     expect(screen.queryByRole('button', { name: 'Reset to default' })).not.toBeInTheDocument()
   })
 
+  it('names the dialog it opens', async () => {
+    render(<DisplayMenu layout={{ value: 'list', onChange: vi.fn() }} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Display' }))
+    expect(await screen.findByRole('dialog')).toHaveAccessibleName()
+  })
+
   it('switches layout', async () => {
     const onChange = vi.fn()
     render(<DisplayMenu layout={{ value: 'list', onChange }} />)

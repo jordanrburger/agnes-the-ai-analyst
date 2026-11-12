@@ -4,7 +4,7 @@ import logging
 from typing import Any, Literal, NoReturn
 
 import duckdb
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 
 from app.auth.access import has_explicit_grant, is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
@@ -255,6 +255,13 @@ def require_super_admin(
     return user
 
 
+def require_super_admin_not_agent_token(request: Request, user=Depends(require_super_admin)):
+    from app.auth.dependencies import refuse_agent_surface_credential
+
+    refuse_agent_surface_credential(request)
+    return user
+
+
 def require_transcript_access(
     user=Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -267,6 +274,12 @@ def require_audit_log_access(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     return _require_right(user, conn, ResourceType.AUDIT_LOG_ACCESS, AUDIT_LOG_ACCESS_REQUIRED)
+
+
+def audit_viewer_id(user: dict) -> str:
+    from src.source_access.principal import is_view_as
+
+    return "" if is_view_as(user) else str(user["id"])
 
 
 SUPER_ADMIN_GATES: tuple = (require_super_admin, require_transcript_access, require_audit_log_access)
@@ -284,6 +297,23 @@ def guard_protected_group(group: dict, actor: dict, conn: Any = None) -> None:
 def guard_protected_account(target_user_id: str, actor: dict, conn: Any = None) -> None:
     if is_protected_account(target_user_id, conn) and not _actor_is_super_admin(actor, conn):
         _refuse(SUPER_ADMIN_REQUIRED)
+
+
+def owner_is_deactivated(user_id: str) -> bool:
+    from src.repositories import users_repo
+
+    row = users_repo().get_by_id(str(user_id)) if user_id else None
+    return bool(row) and row.get("active") is False
+
+
+def guard_ownership_transfer(actor: dict, locked_owner_id: str, conn: Any = None) -> None:
+    guard_protected_account(locked_owner_id, actor, conn)
+    if admin_reaches_private_content(actor, conn) or owner_is_deactivated(locked_owner_id):
+        return
+    raise super_admin_refusal(
+        "With super admin mode on, only a super admin hands over an artifact of a person who is still active; "
+        "a content admin hands over a deactivated person's artifacts."
+    )
 
 
 def guard_listed_email(email: str, actor: dict, conn: Any = None) -> None:

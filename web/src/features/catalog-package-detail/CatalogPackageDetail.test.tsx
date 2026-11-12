@@ -70,6 +70,7 @@ const BASE_PACKAGE: DataPackageDetail = {
   deliverable: true,
   total_size_bytes: 3_400_000,
   badges: [],
+  definitions: [],
 }
 
 function pkg(overrides: Partial<DataPackageDetail> = {}): DataPackageDetail {
@@ -146,6 +147,39 @@ describe('CatalogPackageDetail — loading and error states', () => {
   it('renders failed for any other error status', async () => {
     mount(PATH, failWith(403))
     expect(await screen.findByText('Failed to load this package.')).toBeInTheDocument()
+  })
+})
+
+describe('CatalogPackageDetail — definitions', () => {
+  it('lists the definitions the package uses and opens each in Knowledge', async () => {
+    mount(
+      PATH,
+      ok(
+        pkg({
+          definitions: [
+            {
+              kind: 'metric',
+              id: 'revenue/arr',
+              name: 'ARR',
+              summary: 'Yearly value.',
+              certified: true,
+            },
+            { kind: 'term', id: 'churn', name: 'Churn', summary: 'Left.', certified: false },
+          ],
+        }),
+      ),
+    )
+    expect(await screen.findByText('Definitions used here')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'ARR' })).toHaveAttribute(
+      'href',
+      '/knowledge/definitions?sel=def%3Ametric%3Arevenue%2Farr',
+    )
+  })
+
+  it('shows nothing when the package has none', async () => {
+    mount(PATH, ok(pkg()))
+    await screen.findByText('Tables in this package')
+    expect(screen.queryByText('Definitions used here')).not.toBeInTheDocument()
   })
 })
 
@@ -333,7 +367,7 @@ describe('CatalogPackageDetail — Tables in this package', () => {
     mount(PATH, ok(pkg({ tables: [{ ...BASE_PACKAGE.tables[0]!, rows: 125000 }] })))
     const row = (await findTableLink('orders')).closest('tr') as HTMLElement
     expect(within(row).getByText('125,000')).toBeInTheDocument()
-    expect(within(row).getByText('3.4 MB')).toBeInTheDocument()
+    expect(within(row).getByText('3.2 MB')).toBeInTheDocument()
   })
 
   it('opens the table side panel when the row itself is clicked', async () => {
@@ -461,7 +495,7 @@ describe('CatalogPackageDetail — aside facts and owner', () => {
     ).toBeInTheDocument()
     const facts = screen.getByLabelText('At a glance')
     expect(within(facts).getByText('1')).toBeInTheDocument()
-    expect(within(facts).getByText('3.4 MB')).toBeInTheDocument()
+    expect(within(facts).getByText('3.2 MB')).toBeInTheDocument()
     expect(within(facts).getByText('Finance')).toBeInTheDocument()
     expect(within(facts).getByText('local')).toBeInTheDocument()
   })

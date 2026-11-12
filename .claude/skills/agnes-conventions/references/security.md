@@ -55,11 +55,8 @@ untrusted string) to `innerHTML` directly.
 - ❌ `el.innerHTML = marked.parse(x)`, or building HTML by interpolating
   untrusted values into a template string assigned to `innerHTML`.
 
-Three markdown renderers ship, on purpose. Chat surfaces use
-`renderMarkdownSafe` (the full dialect, sanitized after parsing). Session
-transcripts and artifact pages use `js/issue_markdown.js`, a smaller dialect
-that parses to an AST and builds nodes with `createElement` (no HTML string,
-so no blocklist to be incomplete). React pages use the design system's
+Two markdown renderers ship, on purpose. Chat surfaces use
+`renderMarkdownSafe` (the full dialect, sanitized after parsing). React pages use the design system's
 `Markdown` (react-markdown: React elements, raw HTML escaped, unsafe URL
 schemes dropped). The issue thread on `/me/issues` and `/admin/issues`, whose
 bodies include comments synced from a customer's own support tracker, renders
@@ -67,8 +64,7 @@ through `IssueMarkdown` (`web/src/features/issues/IssueMarkdown.tsx`): the
 design `Markdown` with a single newline as a line break, and diagram fences
 and `icon:` tokens kept as code.
 `web/src/features/issues/IssueMarkdown.test.tsx` pins that dialect. Do not add
-a fourth: extend one of these, keep `issue_markdown.js` free of `innerHTML`,
-and never add `rehype-raw` or `dangerouslySetInnerHTML` to the issue thread.
+a third: extend one of these, and never add `rehype-raw` or `dangerouslySetInnerHTML` to the issue thread.
 
 ## 4. Admin-authored templates — sandbox them (F4)
 

@@ -3,6 +3,7 @@ import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { SHARING_LABEL, TIER_LABEL } from '../../patterns'
 import type { AccessOverview, OverviewGrant, OverviewGroup } from './api'
 import { readableFileName } from '../../patterns/fileName'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface ManagedBy {
   label: string
@@ -55,6 +56,7 @@ const TIERED = new Set([
 
 const SCOPE_WITHHELD = new Set([
   'slack_channel',
+  'teams_channel',
   'table',
   'memory_domain',
   'memory_item',
@@ -78,6 +80,12 @@ const GLYPH: Record<string, KindGlyphName> = {
   artifact: 'doc',
   mcp_source: 'connection',
   decision_domain: 'bulb',
+  memory_domain_curation: 'memory',
+  data_app_authoring: 'app',
+  chat: 'chat',
+  slack_channel: 'chat',
+  teams_channel: 'chat',
+  wallet: 'wallet',
 }
 
 export const NOBODY = 'Nobody'
@@ -300,7 +308,7 @@ export function reachText(row: ResourceRow): string {
   if (row.holders.length === 0) return 'Granted to nobody'
   if (row.holders.some((h) => h.everyone)) return 'Everyone, and anyone who joins'
   const n = row.holders.length
-  return `${n} ${n === 1 ? 'group' : 'groups'}`
+  return pluralize(n, 'group')
 }
 
 function originOf(holder: Holder): string {

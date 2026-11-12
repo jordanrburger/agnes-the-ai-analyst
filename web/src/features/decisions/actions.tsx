@@ -12,7 +12,7 @@ export interface DecisionAction {
   title: string
   body: string
   tone: 'danger' | 'primary'
-  placement: 'primary' | 'secondary' | 'menu'
+  placement: 'primary' | 'menu'
   input?: { kind: 'text'; label: 'Note' | 'Reason' } | { kind: 'date'; label: 'Next review by' }
   done: string
   submit: (value: string) => Promise<Decision>
@@ -22,17 +22,17 @@ const ERROR_TEXT: Record<string, string> = {
   not_the_decider: 'Only the person this decision is recorded for can confirm it.',
   not_a_party: 'Only the decider or the person who recorded this decision can do that.',
   decision_rights_required:
-    'You do not hold decision rights for the chosen domain (organization-wide decisions need an admin).',
+    'You do not hold decision rights for the chosen area (organization-wide decisions need an admin).',
   not_pending: 'This decision is no longer waiting for confirmation.',
   not_active: 'This decision is no longer binding.',
   predecessor_not_active:
     'The decision this one replaces is no longer binding, so this one was not confirmed.',
   successor_exists: 'Another decision already replaces this one.',
   decision_not_found: 'This decision does not exist or you cannot see it.',
-  unknown_domain: 'That domain no longer exists. Pick another one.',
+  unknown_domain: 'That area no longer exists. Pick another one.',
   unknown_decider: 'No active person has that user id.',
   decider_lacks_decision_rights:
-    'The person you named does not hold decision rights for this decision’s domain.',
+    'The person you named does not hold decision rights for this decision’s area.',
 }
 
 const FALLBACK_ERROR = 'Could not complete that action.'
@@ -61,12 +61,13 @@ export function decisionActions(
   const acts: DecisionAction[] = []
   const pending = row.status === 'pending'
   if (pending && row.can_confirm) {
+    const named = row.decided_by_user_id === userId
     acts.push({
       label: 'Confirm',
       title: 'Confirm this decision?',
       body: 'Once confirmed, the decision is binding and every agent follows it.',
       tone: 'primary',
-      placement: 'primary',
+      placement: named ? 'primary' : 'menu',
       done: 'Decision confirmed. It is binding now.',
       submit: () => client.confirm(row.id),
     })
@@ -101,7 +102,7 @@ export function decisionActions(
       title: 'Reaffirm this decision?',
       body: 'It stays binding. Pick when it should be reviewed next, or leave the date empty for no review date.',
       tone: 'primary',
-      placement: 'secondary',
+      placement: 'menu',
       input: { kind: 'date', label: 'Next review by' },
       done: 'Decision reaffirmed.',
       submit: (date) => client.reaffirm(row.id, date || null),
@@ -122,7 +123,6 @@ export function decisionActions(
 
 export interface DecisionHeaderActions {
   primaryAction?: ReactNode
-  secondaryAction?: ReactNode
   menu?: OverflowMenuItem[]
   dialog: ReactNode
 }
@@ -131,6 +131,7 @@ export function useDecisionActions(
   client: DecisionsClient,
   row: Decision | undefined,
   userId: string | null,
+  size?: 'small',
 ): DecisionHeaderActions {
   const queryClient = useQueryClient()
   const [asking, setAsking] = useState<DecisionAction | null>(null)
@@ -148,7 +149,11 @@ export function useDecisionActions(
       close()
     },
     onError: (error: unknown) => toast.error(errorText(error)),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['decisions'] }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['decisions'] }),
+        queryClient.invalidateQueries({ queryKey: ['decision-requests'] }),
+      ]),
   })
 
   if (!row) return { dialog: null }
@@ -161,7 +166,8 @@ export function useDecisionActions(
   const button = (action: DecisionAction) => (
     <Button
       type="button"
-      variant={action.placement === 'primary' ? 'primary' : 'secondary'}
+      variant="primary"
+      size={size}
       disabled={mutation.isPending}
       onClick={() => open(action)}
     >
@@ -169,7 +175,6 @@ export function useDecisionActions(
     </Button>
   )
   const primary = actions.find((action) => action.placement === 'primary')
-  const secondary = actions.find((action) => action.placement === 'secondary')
   const menu: OverflowMenuItem[] = [
     ...(row.status === 'active' && row.can_manage
       ? [{ label: 'Supersede…', href: newDecisionPath(row.id) }]
@@ -228,7 +233,6 @@ export function useDecisionActions(
 
   return {
     primaryAction: primary ? button(primary) : undefined,
-    secondaryAction: secondary ? button(secondary) : undefined,
     menu: menu.length > 0 ? menu : undefined,
     dialog,
   }

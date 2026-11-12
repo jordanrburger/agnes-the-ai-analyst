@@ -26,6 +26,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post
 from cli.lib import auth_header as auth_header_lib
+from cli.lib.user_input import read_user_text
 
 _ME = "/api/me/artifact-watch-channels"
 
@@ -119,7 +120,7 @@ def channel_add(
         typer.echo("Error: give exactly one of --url or --agent", err=True)
         raise typer.Exit(2)
     if instruction_file is not None:
-        instruction = instruction_file.read_text(encoding="utf-8")
+        instruction = read_user_text(instruction_file)
     body: dict = {"name": name, "digest_minutes": digest_minutes}
     auth_header = auth_header_lib.header_from_options(header, header_stdin)
     if auth_header is not None:
@@ -145,6 +146,11 @@ def channel_add(
 def channel_update(
     channel: str = _CHANNEL,
     name: str | None = typer.Option(None, "--name"),
+    url: str | None = typer.Option(
+        None,
+        "--url",
+        help="URL channels: deliver to this receiver from now on; keeps the channel's id, watches and secret",
+    ),
     instruction: str | None = typer.Option(None, "--instruction"),
     instruction_file: Path | None = typer.Option(None, "--instruction-file", exists=True, dir_okay=False),
     deliver_to: str | None = typer.Option(None, "--deliver-to", help="agnes | telegram | slack"),
@@ -155,16 +161,20 @@ def channel_update(
     clear_header: bool = typer.Option(False, "--clear-header", help="Remove the channel's auth header"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Rename, retune, or switch a channel on or off.
+    """Rename, retune, re-point, or switch a channel on or off.
 
     Rename, retune or switch a channel on/off (switching on clears its failure streak).
+    --url moves a URL channel to a new receiver: every artifact it carries follows, and
+    the signing secret stays. A channel with an auth header needs --header, --header-stdin
+    or --clear-header with --url, because the header is bound to the URL.
     """
     if instruction_file is not None:
-        instruction = instruction_file.read_text(encoding="utf-8")
+        instruction = read_user_text(instruction_file)
     body: dict = {
         k: v
         for k, v in {
             "name": name,
+            "url": url,
             "instruction": instruction,
             "deliver_to": deliver_to,
             "digest_minutes": digest_minutes,
@@ -270,7 +280,9 @@ def watch_add(
     artifact_id: str = _ARTIFACT,
     channel: str = typer.Option(..., "--channel", help="Your channel's name or id"),
     events: str | None = typer.Option(
-        None, "--events", help="Comma-separated subset of version,comment (default: version)"
+        None,
+        "--events",
+        help="Comma-separated subset of version,comment,read,expiry (default: version); read and expiry only on an artifact you can manage",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):

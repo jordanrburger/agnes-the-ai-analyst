@@ -12,6 +12,7 @@ rule.
 | Registry | Holds | Filled by |
 |---|---|---|
 | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream` | Agnes app builds: channel tags (`stable`, `rapid`, `daily`, `standard`), `stable-YYYY.MM.N`, `vX.Y.Z`, branch builds (`dev`, `dev-YYYY.MM.N`, `dev-<slug>`, `dev-<prefix>-latest`), `sha-*`, and the `image-rich.yml` variants. Tags published before their workflow started mirroring them are not backfilled | `release.yml`, `image-rich.yml`, `promote-daily.yml` and `rollback.yml`, through Workload Identity Federation, while the five `AR_*` repository variables are set ([`RELEASING.md` → *Artifact Registry mirror*](RELEASING.md#artifact-registry-mirror)) |
+| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases/python` | The immutable multi-platform Python base used by the native chat sandbox | The fleet release owner publishes the distributed base; application `release.yml` verifies the exact index and Linux AMD64/ARM64 children read-only before publishing an app image that references it |
 | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases` | Everything a fleet release or platform runs (`agnes`, `kai-agent`, `kai-sandbox`, `data-app-python-js`, `caddy`, `postgres`) under immutable `<release id>` / `<platform id>` tags | The keboola/agnes-fleet release and platform manifests: the merge that adds a manifest copies, by digest, each image not yet published under its `<name>:<manifest id>` tag |
 | Keboola's own private Artifact Registry repositories (for example `keboola-prod-artifacts`) | Images other Keboola teams build (`kai-agent`, `kai-sandbox`, the data-app runtime `data-apps/data-app-python-js`) | Those teams' pipelines; the fleet cut reads them as sources and copies into `agnes-releases` |
 
@@ -53,6 +54,46 @@ registry it is pulled from, in this order of preference:
    pull request when the referenced tag or digest is missing there. Adding
    that workflow is part of the pull request that introduces the image.
 
+The native chat sandbox uses the private Python index pinned in its Dockerfile,
+distributed from `agnes-releases/python`. The current identical-digest copy and
+external-reader contract are recorded in
+[fleet PR 624](https://github.com/keboola/agnes-fleet/pull/624); granting external
+readers access to `agnes-upstream` is not the distribution path.
+
+With Artifact Registry authentication configured, application `release.yml`
+runs `scripts/ci/mirror_sandbox_base.py --verify-only`. It derives the canonical
+base registry from the Dockerfile independently of the application mirror target
+and verifies the immutable index and Linux AMD64/ARM64 images. It never copies
+into or obtains writer permission for `agnes-releases`. A future base bump must
+be published by the fleet release owner before its application reference merges;
+add the base to the manifest-owned publisher when changing its delivery rather
+than making app builds a second publisher. Missing content, authentication errors
+and ambiguous registry responses fail verification. There is no public fallback.
+
+A host building the sandbox must authenticate to the base registry as well as
+the application registry. For Artifact Registry, configure
+`gcloud auth configure-docker europe-west1-docker.pkg.dev` for the actual build
+identity and ensure it has read access. Configuring a Docker credential helper
+does not grant IAM permission. On a host with another private registry, use its
+normal Docker authentication and pass a SHA-256-pinned equivalent base as the
+third argument to `agnes-chat-sandbox-image.sh`:
+
+```bash
+/opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh \
+    "$AGNES_IMAGE_REPO:$AGNES_TAG" agnes-chat-sandbox:latest \
+    'registry.example.internal/base/python:3.13-slim@sha256:<64-hex-digest>'
+```
+
+For a source build the equivalent is
+`docker build --build-arg AGNES_SANDBOX_BASE_IMAGE=<private-image@sha256:digest> …`.
+This is a build input, not a new runtime configuration or credential source.
+The source-less helper includes it in the sandbox identity, so changing the base
+requires a rebuild. An operator supplies and authenticates the chosen private
+base, or builds elsewhere and distributes the completed sandbox. With no explicit
+base override, a bundled release uses its verified archive and manifest.
+Supplying the third argument builds the shipped context instead and no longer
+uses the sealed bundle's identity.
+
 The pull request description names which mechanism covers each image it adds
 or bumps.
 
@@ -77,7 +118,7 @@ description records the approval, and the copy follows this procedure:
 
 | Image | Source | Private copy | Approved by, date | Replaced by automation when |
 |---|---|---|---|---|
-| — | | | | |
+| `data-app-python-js:1.6.2_python-3.13_node-24` | `us-central1-docker.pkg.dev/keboola-prod-artifacts/data-apps/data-app-python-js@sha256:79c81b548c9d02f0e29f2cf57df42a9ab1701003340ad2e96ef397aedf67377f` | `europe-west1-docker.pkg.dev/kids-ai-data-analysis/agnes-sidecars/data-app-python-js:1.6.2_python-3.13_node-24@sha256:79c81b548c9d02f0e29f2cf57df42a9ab1701003340ad2e96ef397aedf67377f` | Renat Magadiev, 2026-11-05 | The runtime publisher mirrors new versions into this registry |
 
 ## References that still break the rule
 
@@ -90,7 +131,7 @@ Existing code is not precedent: these are migrations, not patterns to copy.
 | Instance defaults | `caddy:2-alpine`, `postgres:16-alpine` fallbacks | `docker-compose.yml`, `docker-compose.postgres.yml`, the customer-instance startup script | Docker Hub |
 | Instance defaults | `redis:7-alpine`, with no override variable | the customer-instance startup script (extraction lane) | Docker Hub |
 | Instance defaults | Data-app runtime `data-app-python-js:1.6.5_python-3.13_node-24` and `APPS_RUNNER_IMAGE_PREFIX` | `infra/modules/customer-instance/variables.tf`, `app/instance_config.py`, `app/api/data_apps.py`, `docker-compose.yml`, `config/instance.yaml.example` | `keboolapublic.azurecr.io` |
-| Build stages | `python:3.13-slim`, `node:22-alpine`, `ghcr.io/astral-sh/uv` | `Dockerfile`, `app/initial_workspace_default/docker-sandbox/Dockerfile`, `tests/e2e/Dockerfile.e2e` | Docker Hub, GHCR |
+| Build stages | `python:3.13-slim`, `node:22-alpine`, `ghcr.io/astral-sh/uv` | `Dockerfile`, `tests/e2e/Dockerfile.e2e` | Docker Hub, GHCR |
 | CI | Smoke and verification pulls of the built image | `.github/workflows/release.yml`, `.github/workflows/image-rich.yml` | GHCR |
 | CI | `python:3.13-slim` pulled and run directly (wheel install, Docker tests) | `.github/workflows/ci.yml` | Docker Hub |
 | CI | Authenticated Docker Hub pre-pull of every `FROM` and compose image | `.github/workflows/release.yml`, `.github/workflows/ci.yml` | Docker Hub |

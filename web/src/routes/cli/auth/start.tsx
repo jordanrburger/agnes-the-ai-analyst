@@ -106,6 +106,9 @@ function CliAuthStartRoute() {
         parsed.kind === 'outdated-client' ? (
           <StateView
             state="blocked"
+            size="page"
+            titleAs="h1"
+            title={clientCopy.title}
             message={
               <>
                 This sign-in came from an older Agnes CLI. Cancel it in the terminal (Ctrl-C), run{' '}
@@ -117,6 +120,9 @@ function CliAuthStartRoute() {
         ) : (
           <StateView
             state="failed"
+            size="page"
+            titleAs="h1"
+            title={clientCopy.title}
             message="This sign-in link is invalid. Run agnes auth login again from your terminal, or press Sign in again in the app."
           />
         )

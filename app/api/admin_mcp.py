@@ -34,7 +34,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
+import unicodedata
 import uuid
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -45,20 +48,21 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import exc as sa_exc
 
-from app.auth.access import require_admin
+from app.auth.access import require_admin, require_admin_not_agent_token
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import require_super_admin
-from app.cursor import MAX_INT4, MIN_INT4
+from app.cursor import MAX_INT4
 from app.resource_types import ResourceType
 from app.secrets_vault import (
     VaultKeyNotConfiguredError,
     can_store_secrets,
 )
+from app.switches import switch_value
 from connectors.mcp import classifier as mcp_classifier
 from connectors.mcp.google_oauth import uses_sign_in_client
 from src import mcp_source_health
 from src.audit_helpers import log_safe
-from src.identifier_validation import is_safe_identifier
+from src.identifier_validation import MAX_IDENTIFIER_CHARS, is_safe_identifier
 from src.mcp_tool_shape import input_schema_problem, is_write_shaped, required_arguments, tool_name
 from src.redaction import redact_secret
 
@@ -190,6 +194,7 @@ class MCPCatalogResponse(BaseModel):
 
 class MCPSourceCreated(BaseModel):
     id: str
+    name: str | None = None
 
 
 class IntrospectedTool(BaseModel):
@@ -229,8 +234,24 @@ class MCPToolCreated(BaseModel):
     tool_id: str
 
 
+_DISPLAY_NAME_MAX = 120
+_DERIVED_NAME_ATTEMPTS = 5
+
+
+def _clean_display_name(v: str | None) -> str | None:
+    if v is None:
+        return None
+    text = " ".join(v.split())
+    if not text:
+        raise ValueError("display_name must not be empty")
+    if len(text) > _DISPLAY_NAME_MAX:
+        raise ValueError(f"display_name must be at most {_DISPLAY_NAME_MAX} characters")
+    return text
+
+
 class CreateMCPSourceRequest(BaseModel):
-    name: str
+    name: str | None = None
+    display_name: str | None = None
     transport: str
     command: str | None = None
     args: list[str] | None = None
@@ -249,6 +270,11 @@ class CreateMCPSourceRequest(BaseModel):
             "Omitted on an OAuth source, Everyone gets it."
         ),
     )
+
+    @field_validator("display_name")
+    @classmethod
+    def _check_display_name(cls, v: str | None) -> str | None:
+        return _clean_display_name(v)
 
     @field_validator("transport")
     @classmethod
@@ -280,6 +306,7 @@ class UpdateMCPSourceRequest(BaseModel):
     """
 
     name: str | None = None
+    display_name: str | None = None
     transport: str | None = None
     command: str | None = None
     args: list[str] | None = None
@@ -290,6 +317,11 @@ class UpdateMCPSourceRequest(BaseModel):
     enabled: bool | None = None
     scope: str | None = None
     connect_hint: str | None = None
+
+    @field_validator("display_name")
+    @classmethod
+    def _check_display_name(cls, v: str | None) -> str | None:
+        return _clean_display_name(v)
 
     @field_validator("transport")
     @classmethod
@@ -401,7 +433,7 @@ class CreateToolRequest(BaseModel):
     description: str | None = None
     mutating: bool = False
     pii_fields: list[str] | None = None
-    rate_limit_pm: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
+    rate_limit_pm: int | None = Field(default=None, ge=0, le=MAX_INT4)
     schedule: str | None = None
     enabled: bool = True
 
@@ -428,7 +460,7 @@ class UpdateToolRequest(BaseModel):
     description: str | None = None
     mutating: bool | None = None
     pii_fields: list[str] | None = None
-    rate_limit_pm: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
+    rate_limit_pm: int | None = Field(default=None, ge=0, le=MAX_INT4)
     schedule: str | None = None
     enabled: bool | None = None
 
@@ -437,6 +469,13 @@ class UpdateToolRequest(BaseModel):
     def _check_source_id(cls, v: str | None) -> str:
         if v is None or not v.strip():
             raise ValueError("source_id must be a non-empty string when provided")
+        return v
+
+    @field_validator("original_name", "exposed_name", "mutating", "enabled")
+    @classmethod
+    def _check_not_null(cls, v: Any) -> Any:
+        if v is None:
+            raise ValueError("must not be null when provided")
         return v
 
     @field_validator("input_schema")
@@ -448,7 +487,7 @@ class UpdateToolRequest(BaseModel):
     @classmethod
     def _check_mode(cls, v: str | None) -> str | None:
         if v is None:
-            return None
+            raise ValueError("must not be null when provided")
         return _validate_mode(v)
 
 
@@ -670,6 +709,7 @@ class MCPSourceSummary(BaseModel):
 
     id: str
     name: str | None = None
+    display_name: str | None = None
     transport: str | None = None
     command: str | None = None
     args: list[str] = []
@@ -746,6 +786,7 @@ def _serialize_source(
     return {
         "id": row.get("id"),
         "name": row.get("name"),
+        "display_name": row.get("display_name"),
         "transport": row.get("transport"),
         "command": row.get("command"),
         "args": row.get("args") or [],
@@ -867,6 +908,26 @@ class MCPConnectResult(BaseModel):
     error: str = ""
 
 
+class MCPSourceInstructions(BaseModel):
+    """What an MCP Source's server sent as its instructions at the last connection that changed them, and which
+    text an admin approved for delivery to the model."""
+
+    available: bool = True
+    reason: str | None = None
+    received: bool = False
+    received_text: str = ""
+    received_sha: str | None = None
+    received_chars: int = 0
+    truncated: bool = False
+    received_at: str | None = None
+    approved: bool = False
+    approved_is_current: bool = False
+    approved_text: str | None = None
+    approved_at: str | None = None
+    approved_by: str | None = None
+    limit_chars: int = 0
+
+
 class MCPSourceDetail(MCPSourceSummary):
     """``get_mcp_source``'s shape: the summary plus tools, per-user coverage,
     the OAuth client registration and the source-level grants."""
@@ -877,6 +938,7 @@ class MCPSourceDetail(MCPSourceSummary):
     grants: list[str] = []
     partial_grants: list[str] = []
     connect_result: MCPConnectResult | None = None
+    instructions: MCPSourceInstructions | None = None
 
 
 class MCPToolProposal(BaseModel):
@@ -912,6 +974,7 @@ class LinkedProjectionSummary(BaseModel):
     updated: int = 0
     hidden: int = 0
     skipped: int = 0
+    slug_conflicts: int = 0
     columns: list[str] = []
     projection_map: dict[str, str] | None = None
 
@@ -996,6 +1059,7 @@ def _merge_source_patch(existing: dict[str, Any], patch: UpdateMCPSourceRequest)
         ),
         "scope": data.get("scope", existing.get("scope")),
         "connect_hint": data.get("connect_hint", existing.get("connect_hint")),
+        "display_name": data["display_name"] if "display_name" in data else existing.get("display_name"),
     }
     # Explicit-null semantics, and why they differ per field (asked on #1124):
     # null means CLEAR for the nullable columns (`url`, `command`, `args`,
@@ -1123,6 +1187,21 @@ def _require_safe_source_name(name: str) -> None:
                 f"else); got {name!r}"
             ),
         )
+
+
+def _identifier_from_display_name(display_name: str, taken: Callable[[str], bool]) -> str:
+    ascii_text = "".join(c for c in unicodedata.normalize("NFKD", display_name) if not unicodedata.combining(c))
+    base = re.sub(r"[^a-z0-9]+", "_", ascii_text.lower()).strip("_") or "mcp_source"
+    if base[0].isdigit():
+        base = f"mcp_{base}"
+    base = base[:MAX_IDENTIFIER_CHARS].rstrip("_")
+    candidate = base
+    suffix = 2
+    while taken(candidate):
+        tail = f"_{suffix}"
+        candidate = f"{base[: MAX_IDENTIFIER_CHARS - len(tail)].rstrip('_')}{tail}"
+        suffix += 1
+    return candidate
 
 
 async def _source_url_verdict(row: dict):
@@ -1268,10 +1347,13 @@ async def create_mcp_source(
         )
     )
     name = (payload.name or "").strip()
+    repo = mcp_sources_repo()
+    derived_from = payload.display_name if not name and switch_value("mcp_display_names") else None
+    if derived_from:
+        name = _identifier_from_display_name(derived_from, lambda n: repo.get_by_name(n) is not None)
     if not name:
         raise HTTPException(status_code=400, detail="name is required")
     _require_safe_source_name(name)
-    repo = mcp_sources_repo()
     if repo.get_by_name(name) is not None:
         raise HTTPException(status_code=409, detail="name_exists")
     # #1154 — see the same call in update_mcp_source. Runs before the row is
@@ -1281,27 +1363,31 @@ async def create_mcp_source(
     )
     member_access_groups = _resolve_member_access_groups(payload.member_access_group_ids)
     source_id = str(uuid.uuid4())
-    try:
-        repo.upsert(
-            id=source_id,
-            name=name,
-            transport=payload.transport,
-            command=payload.command,
-            args=payload.args,
-            env=payload.env,
-            url=payload.url,
-            auth_method=payload.auth_method,
-            auth_secret_env=payload.auth_secret_env,
-            enabled=payload.enabled,
-            scope=payload.scope or "shared",
-            connect_hint=payload.connect_hint,
-        )
-    except ValueError as exc:
-        # transport/command/url validation errors from the repo
-        raise HTTPException(status_code=400, detail=str(exc))
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        # Same duplicate name, same 409, either backend — see update_mcp_source.
-        raise HTTPException(status_code=409, detail="name_exists")
+    attempts = _DERIVED_NAME_ATTEMPTS if derived_from else 1
+    for attempt in range(attempts):
+        try:
+            repo.upsert(
+                id=source_id,
+                name=name,
+                transport=payload.transport,
+                command=payload.command,
+                args=payload.args,
+                env=payload.env,
+                url=payload.url,
+                auth_method=payload.auth_method,
+                auth_secret_env=payload.auth_secret_env,
+                enabled=payload.enabled,
+                scope=payload.scope or "shared",
+                connect_hint=payload.connect_hint,
+                display_name=payload.display_name,
+            )
+            break
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except (duckdb.ConstraintException, sa_exc.IntegrityError):
+            if not derived_from or attempt == attempts - 1:
+                raise HTTPException(status_code=409, detail="name_exists")
+            name = _identifier_from_display_name(derived_from, lambda n: repo.get_by_name(n) is not None)
     mcp_source_health.record_creator(source_id, "user", user["id"])
     # TCRD-236: a freshly registered source defaults to visible-to-everyone —
     # "works like today" — under the new ResourceType.MCP_SOURCE gate; an
@@ -1334,7 +1420,7 @@ async def create_mcp_source(
             **({"member_access_group_ids": shared_with} if shared_with is not None else {}),
         },
     )
-    return {"id": source_id}
+    return {"id": source_id, "name": name}
 
 
 @router.get("/mcp-catalog", response_model=MCPCatalogResponse)
@@ -1488,6 +1574,9 @@ async def get_mcp_source(
         every, some = set(), set()
     out["grants"] = sorted(every)
     out["partial_grants"] = sorted(some)
+    from src import mcp_source_instructions
+
+    out["instructions"] = mcp_source_instructions.admin_view(source_id)
     return out
 
 
@@ -1540,7 +1629,7 @@ async def update_mcp_source(
         # orchestrator's identifier check then rejects at attach time, the
         # exact silent failure this validation exists to prevent.
         merged["name"] = new_name
-    before = {k: existing.get(k) for k in ("name", "transport", "command", "url", "enabled")}
+    before = {k: existing.get(k) for k in ("name", "display_name", "transport", "command", "url", "enabled")}
     # Validate the MERGED row against the repo's own rules before anything is
     # written or purged. A partial update can flip auth_method to 'oauth' (or
     # transport/scope away from what oauth requires) without ever mentioning
@@ -1717,7 +1806,10 @@ async def update_mcp_source(
         raise HTTPException(status_code=409, detail="name_exists")
     mcp_source_health.reset_for(source_id, previous=existing)
     fresh = repo.get(source_id)
-    after = {k: (fresh or {}).get(k) for k in ("name", "transport", "command", "url", "enabled")}
+    from src import mcp_source_instructions
+
+    mcp_source_instructions.forget_if_repointed(source_id, existing, fresh)
+    after = {k: (fresh or {}).get(k) for k in ("name", "display_name", "transport", "command", "url", "enabled")}
     _audit(
         conn,
         user["id"],
@@ -2643,6 +2735,9 @@ async def test_mcp_source(
             result = {"ok": False, "tool_count": 0, "error": summary}
         result.update({"checked": True, "blocked_reason": None})
         await asyncio.to_thread(mcp_source_health.wait_for_pending)
+        from src import mcp_source_instructions
+
+        await asyncio.to_thread(mcp_source_instructions.wait_for_pending)
     result["last_check"] = mcp_source_health.health_fields([source_id])[source_id]["last_check"]
     _audit(
         conn,
@@ -2763,6 +2858,7 @@ async def materialize_mcp_source(
                 # The wizard needs both to explain a zero: how many rows it
                 # could not read, and which columns it had to choose from.
                 "skipped": proj.skipped,
+                "slug_conflicts": proj.slug_conflicts,
                 "columns": list(proj.columns),
                 "projection_map": projection_map,
             }
@@ -2845,8 +2941,9 @@ async def create_mcp_tool(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except duckdb.ConstraintException as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        logger.warning("mcp tool create rejected by a database constraint: %s", exc)
+        raise HTTPException(status_code=409, detail="mcp_tool_conflict") from exc
     from app.services.mcp_member_access import grant_new_tool
 
     grant_new_tool(payload.source_id, tool_id)
@@ -2932,8 +3029,9 @@ async def update_mcp_tool(
         repo.upsert(**merged)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except duckdb.ConstraintException as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        logger.warning("mcp tool update rejected by a database constraint: %s", exc)
+        raise HTTPException(status_code=409, detail="mcp_tool_conflict") from exc
     fresh = repo.get(tool_id)
     newly_live = (
         fresh is not None
@@ -3051,7 +3149,7 @@ async def delete_mcp_tool(
 async def add_mcp_source_grant(
     source_id: str,
     payload: AddGrantRequest,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Grant a user group every tool registered under one source.
@@ -3169,7 +3267,7 @@ async def add_mcp_source_grant(
 async def remove_mcp_source_grant(
     source_id: str,
     group_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Revoke a group's access to every tool of one source (idempotent).
@@ -3222,7 +3320,7 @@ class MCPToolGrantResult(BaseModel):
 async def add_mcp_tool_grant(
     tool_id: str,
     payload: AddGrantRequest,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Grant a user group access to the tool. Idempotent; re-POSTing an
@@ -3243,8 +3341,9 @@ async def add_mcp_tool_grant(
         raise HTTPException(status_code=404, detail="user_group_not_found")
     try:
         repo.add_grant(tool_id, group_id, allow_mutating=payload.allow_mutating)
-    except duckdb.ConstraintException as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        logger.warning("mcp tool grant rejected by a database constraint: %s", exc)
+        raise HTTPException(status_code=409, detail="mcp_tool_grant_conflict") from exc
     # Report the STORED flag, not the request's: with allow_mutating omitted
     # (None) an existing grant keeps whatever it had.
     stored = next(
@@ -3270,7 +3369,7 @@ async def add_mcp_tool_grant(
 async def remove_mcp_tool_grant(
     tool_id: str,
     group_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Revoke a group grant. Idempotent (DELETE missing row is a no-op)."""

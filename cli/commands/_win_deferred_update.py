@@ -41,17 +41,23 @@ Invocation (all args positional; rollback_wheel optional / may be empty):
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
 import json
+import ntpath
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
+from typing import Any, NamedTuple
 
 _WAIT_TIMEOUT_S = 120.0      # how long to wait for the agnes process to exit
 _MOVE_BUDGET_S = 300.0
+_STOP_WAIT_MS = 5000
 _INSTALL_BACKOFF_S = 2.0
 _INSTALL_BUDGET_S = 60.0
 _DEFERRED_RC = 3
@@ -154,17 +160,298 @@ def _images_in_use(venv: str) -> bool:
     return False
 
 
-def _move_aside(venv: str, aside: str) -> bool:
+class _Proc(NamedTuple):
+    pid: int
+    ppid: int
+    created: int | None
+    exe: str | None
+    cmdline: str | None
+
+
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_PROCESS_TERMINATE = 0x0001
+_SYNCHRONIZE = 0x00100000
+_TH32CS_SNAPPROCESS = 0x2
+_PROCESS_COMMAND_LINE_INFORMATION = 60
+_LAUNCHER_NAMES = ("agnes", "agnes.exe", "agnes.cmd")
+
+
+@functools.cache
+def _win_api() -> tuple[Any, Any]:
+    if sys.platform != "win32":
+        raise OSError("not Windows")
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = wintypes.HANDLE
+    for name, args, res in (
+        ("OpenProcess", (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD), handle),
+        ("CloseHandle", (handle,), wintypes.BOOL),
+        ("GetProcessTimes", (handle, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p),
+         wintypes.BOOL),
+        ("QueryFullProcessImageNameW", (handle, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)),
+         wintypes.BOOL),
+        ("WaitForSingleObject", (handle, wintypes.DWORD), wintypes.DWORD),
+        ("TerminateProcess", (handle, wintypes.UINT), wintypes.BOOL),
+        ("CreateToolhelp32Snapshot", (wintypes.DWORD, wintypes.DWORD), handle),
+        ("Process32FirstW", (handle, ctypes.c_void_p), wintypes.BOOL),
+        ("Process32NextW", (handle, ctypes.c_void_p), wintypes.BOOL),
+    ):
+        fn = getattr(k32, name)
+        fn.argtypes, fn.restype = args, res
+    ntdll = ctypes.WinDLL("ntdll")
+    ntdll.NtQueryInformationProcess.argtypes = (
+        handle, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong))
+    ntdll.NtQueryInformationProcess.restype = ctypes.c_long
+    return k32, ntdll
+
+
+def _created_at(k32: Any, h: Any) -> int | None:
+    import ctypes
+
+    times = [ctypes.c_ulonglong() for _ in range(4)]
+    if not k32.GetProcessTimes(h, *(ctypes.byref(t) for t in times)):
+        return None
+    return times[0].value
+
+
+def _image_path(k32: Any, h: Any) -> str | None:
+    import ctypes
+    from ctypes import wintypes
+
+    size = wintypes.DWORD(32768)
+    buf = ctypes.create_unicode_buffer(size.value)
+    return buf.value if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) else None
+
+
+def _command_line(ntdll: Any, h: Any) -> str | None:
+    import ctypes
+
+    size = ctypes.c_ulong(0)
+    ntdll.NtQueryInformationProcess(h, _PROCESS_COMMAND_LINE_INFORMATION, None, 0, ctypes.byref(size))
+    if not size.value:
+        return None
+    buf = ctypes.create_string_buffer(size.value)
+    if ntdll.NtQueryInformationProcess(h, _PROCESS_COMMAND_LINE_INFORMATION, buf, size.value, ctypes.byref(size)):
+        return None
+    length = ctypes.c_ushort.from_buffer(buf).value
+    pointer = ctypes.c_void_p.from_buffer(buf, ctypes.sizeof(ctypes.c_void_p)).value
+    return ctypes.wstring_at(pointer, length // 2) if pointer else ""
+
+
+def _snapshot(k32: Any) -> list[tuple[int, int]]:
+    import ctypes
+    from ctypes import wintypes
+
+    class _Entry(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_wchar * 260),
+        ]
+
+    snap = k32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
+    if snap in (None, ctypes.c_void_p(-1).value):
+        return []
+    pairs = []
+    try:
+        entry = _Entry()
+        entry.dwSize = ctypes.sizeof(_Entry)
+        ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            pairs.append((entry.th32ProcessID, entry.th32ParentProcessID))
+            ok = k32.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snap)
+    return pairs
+
+
+def _ancestry(pairs: dict[int, int], pid: int) -> set[int]:
+    chain = {pid}
+    while (parent := pairs.get(pid)) is not None and parent not in chain:
+        chain.add(parent)
+        pid = parent
+    return chain
+
+
+def _process_table(ancestors_of: int | None = None) -> dict[int, _Proc]:
+    if sys.platform != "win32":
+        return {}
+    try:
+        k32, ntdll = _win_api()
+        pairs = dict(_snapshot(k32))
+        wanted = _ancestry(pairs, ancestors_of) if ancestors_of is not None else pairs.keys()
+        table = {}
+        for pid, ppid in pairs.items():
+            if pid not in wanted:
+                continue
+            created = exe = cmdline = None
+            h = k32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid) if pid else None
+            if h:
+                try:
+                    created, exe, cmdline = _created_at(k32, h), _image_path(k32, h), _command_line(ntdll, h)
+                finally:
+                    k32.CloseHandle(h)
+            table[pid] = _Proc(pid, ppid, created, exe, cmdline)
+        return table
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _open_same(k32: Any, proc: _Proc, access: int) -> Any:
+    h = k32.OpenProcess(access | _PROCESS_QUERY_LIMITED_INFORMATION, False, proc.pid)
+    if not h:
+        return None
+    if proc.created is None or _created_at(k32, h) != proc.created:
+        k32.CloseHandle(h)
+        return None
+    return h
+
+
+def _exit_watch(proc: _Proc) -> Callable[[], bool] | None:
+    try:
+        k32, _ = _win_api()
+        h = _open_same(k32, proc, _SYNCHRONIZE)
+    except (OSError, AttributeError):
+        return None
+    if h is None:
+        return None
+    return lambda: k32.WaitForSingleObject(h, 0) == 0
+
+
+def _terminate(proc: _Proc) -> bool:
+    k32, _ = _win_api()
+    h = _open_same(k32, proc, _PROCESS_TERMINATE | _SYNCHRONIZE)
+    if h is None:
+        still = _open_same(k32, proc, 0)
+        if still is not None:
+            k32.CloseHandle(still)
+        return proc.created is not None and still is None
+    try:
+        k32.TerminateProcess(h, 1)
+        return k32.WaitForSingleObject(h, _STOP_WAIT_MS) == 0
+    finally:
+        k32.CloseHandle(h)
+
+
+def _server_launcher(proc: _Proc) -> str | None:
+    return _launcher_in(proc.cmdline) if proc.cmdline and "agnes" in proc.cmdline.lower() else None
+
+
+def _launcher_in(cmdline: str, depth: int = 0) -> str | None:
+    try:
+        raw = shlex.split(cmdline, posix=False)
+    except ValueError:
+        return None
+    tokens = [t.strip('"') for t in raw]
+    i = next((i for i, t in enumerate(tokens) if ntpath.basename(t).lower() in _LAUNCHER_NAMES), None)
+    if i is None:
+        quoted = [t for r, t in zip(raw, tokens) if r.startswith('"') and " " in t]
+        return next((x for t in quoted if depth < 2 and (x := _launcher_in(t, depth + 1))), None)
+    rest, args = tokens[i + 1:], []
+    while rest:
+        arg = rest.pop(0)
+        if arg == "--profile" and rest:
+            rest.pop(0)
+        elif not arg.startswith("--profile="):
+            args.append(arg)
+    return tokens[i] if args in (["mcp"], ["mcp", "serve"]) else None
+
+
+def _started_after(child: _Proc, parent: _Proc) -> bool:
+    return child.created is None or parent.created is None or parent.created <= child.created
+
+
+def _session_host(table: dict[int, _Proc], proc: _Proc) -> _Proc | None:
+    seen = {proc.pid}
+    while True:
+        parent = table.get(proc.ppid)
+        if parent is None or parent.pid in seen or not _started_after(proc, parent):
+            return None
+        if _server_launcher(parent) is None:
+            return parent
+        seen.add(parent.pid)
+        proc = parent
+
+
+def _servers(table: dict[int, _Proc], venv: str, launcher: str | None) -> tuple[list[list[_Proc]], list[list[_Proc]]]:
+    root = ntpath.normcase(ntpath.join(venv, ""))
+    own = {ntpath.normcase(launcher)} if launcher else set()
+    launchers = {pid: x for pid, p in table.items() if (x := _server_launcher(p)) is not None}
+    members = {pid: table[pid] for pid in launchers}
+    chains: dict[int, list[_Proc]] = {}
+    for proc in members.values():
+        top, seen = proc, {proc.pid}
+        while (up := members.get(top.ppid)) is not None and up.pid not in seen and _started_after(top, up):
+            seen.add(up.pid)
+            top = up
+        chains.setdefault(top.pid, []).append(proc)
+    live: list[list[_Proc]] = []
+    orphaned: list[list[_Proc]] = []
+    for top_pid, chain in chains.items():
+        paths = [ntpath.normcase(x) for p in chain for x in (p.exe, launchers[p.pid]) if x]
+        if not any(x.startswith(root) or x in own for x in paths):
+            continue
+        chain.sort(key=lambda p: p.created or 0, reverse=True)
+        (live if _session_host(table, members[top_pid]) is not None else orphaned).append(chain)
+    return live, orphaned
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _stop_orphaned_servers(venv: str, launcher: str | None, config_dir: str) -> int:
+    try:
+        _, orphaned = _servers(_process_table(), venv, launcher)
+        stopped = 0
+        for chain in orphaned:
+            results = [_terminate(p) for p in chain]
+            stopped += all(results)
+    except Exception as e:  # noqa: BLE001
+        _log(config_dir, f"could not stop left-over agnes mcp servers: {type(e).__name__}: {e}")
+        return 0
+    if stopped:
+        _log(config_dir, f"stopped {_plural(stopped, 'agnes mcp server')} left running by closed sessions")
+    return stopped
+
+
+def _held_reason(venv: str, launcher: str | None, stopped: int) -> str:
+    try:
+        table = _process_table()
+        live, orphaned = _servers(table, venv, launcher)
+        sessions = {host.pid for chain in live if (host := _session_host(table, chain[-1])) is not None}
+    except Exception:  # noqa: BLE001
+        live, orphaned, sessions = [], [], set()
+    if live:
+        held = f"held by {_plural(len(sessions) or len(live), 'open session')}"
+    elif orphaned:
+        held = f"held by {_plural(len(orphaned), 'left-over agnes mcp server')} that could not be stopped"
+    else:
+        held = "held by another program"
+    return held + (f"; stopped {stopped} left over" if stopped else "")
+
+
+def _move_aside(venv: str, aside: str, config_dir: str) -> tuple[bool, str]:
     deadline = time.monotonic() + max(0.0, _MOVE_BUDGET_S)
+    launcher: str | None = None
+    stopped = 0
     while True:
         if not _images_in_use(venv):
             try:
                 os.rename(venv, aside)
-                return True
+                return True, ""
             except OSError:
                 pass
+        launcher = launcher or _launcher_path()
+        swept = _stop_orphaned_servers(venv, launcher, config_dir)
+        stopped += swept
+        if swept:
+            continue
         if time.monotonic() >= deadline:
-            return False
+            return False, _held_reason(venv, launcher, stopped)
         time.sleep(_INSTALL_BACKOFF_S + (time.monotonic() % 0.7))
 
 
@@ -393,6 +680,7 @@ def _write_status(config_dir: str, *, success: bool, reason: str | None = None) 
     entry["last_outcome"] = "success" if success else "failure"
     entry["consecutive_failures"] = 0 if success else prior_failures + 1
     entry.pop("last_failure_reason", None)
+    entry.pop("deferred_reason", None)
     if not success and reason:
         entry["last_failure_reason"] = reason[:200]
     if success:
@@ -408,11 +696,14 @@ def _write_status(config_dir: str, *, success: bool, reason: str | None = None) 
     _save_status(p, entry)
 
 
-def _write_deferred(config_dir: str, expected_version: str) -> None:
+def _write_deferred(config_dir: str, expected_version: str, reason: str = "") -> None:
     p = _status_path(config_dir)
     entry = _read_status(p)
     entry["last_attempt_ts"] = time.time()
     entry["last_outcome"] = "deferred"
+    entry.pop("deferred_reason", None)
+    if reason:
+        entry["deferred_reason"] = reason[:200]
     if entry.get("last_upgrade_to") == expected_version and not entry.get("changelog_hint_shown"):
         for key in ("last_upgrade_from", "last_upgrade_to", "changelog_hint_shown"):
             entry.pop(key, None)
@@ -517,10 +808,11 @@ def _relocate(staged_wheel: str, expected_version: str, config_dir: str,
               state_dir: str, python: str) -> int:
     venv = _venv_dir()
     aside = f"{venv}.old-{os.getpid()}" if venv and os.path.isdir(venv) else None
-    if venv and aside and not _move_aside(venv, aside):
-        _log(config_dir, f"relocate: the agnes install at {venv} is in use; left it untouched, "
+    moved, held = _move_aside(venv, aside, config_dir) if venv and aside else (True, "")
+    if not moved:
+        _log(config_dir, f"relocate: the agnes install at {venv} is in use ({held}); left it untouched, "
                          "staged wheel kept for the next session")
-        _write_deferred(config_dir, expected_version)
+        _write_deferred(config_dir, expected_version, held)
         return _DEFERRED_RC
     launcher = _launcher_path()
     backup = f"{launcher}.relocate-backup" if launcher else None
@@ -574,10 +866,11 @@ def _swap(staged_wheel: str, expected_version: str, config_dir: str,
         return _DEFERRED_RC
     aside = f"{venv}.old-{os.getpid()}"
     python = _venv_base_python(venv)
-    if not _move_aside(venv, aside):
-        _log(config_dir, f"deferred: venv in use after ~{int(_MOVE_BUDGET_S)}s; "
+    moved, held = _move_aside(venv, aside, config_dir)
+    if not moved:
+        _log(config_dir, f"deferred: venv in use after ~{int(_MOVE_BUDGET_S)}s ({held}); "
                          "left it untouched, staged wheel kept for the next session")
-        _write_deferred(config_dir, expected_version)
+        _write_deferred(config_dir, expected_version, held)
         return _DEFERRED_RC
 
     rc, detail = _uv_install(staged_wheel, python=python, config_dir=config_dir)

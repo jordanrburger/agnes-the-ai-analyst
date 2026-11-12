@@ -2,6 +2,7 @@ import { dayAndClock, sinceWord } from '../../patterns'
 import type { ResourceChipProps } from '../../patterns'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { STUCK_AFTER_MS } from '../agent-schedules/attention'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface RunCardFile {
   name: string
@@ -51,6 +52,14 @@ export interface RunCardItem {
   cancel_requested?: boolean
   files?: RunCardFile[]
   error?: { code?: string | null; text?: string | null; fix?: RunCardFix | null } | null
+  background_updates?: {
+    update_id: string
+    run_id: string
+    state: 'requested' | 'delivered' | 'rejected' | 'unconfirmed'
+    phase: 'queued' | 'initial' | 'running'
+    reason?: string | null
+    child_turn_id?: string | null
+  }[]
 }
 
 export type RunCardType =
@@ -91,7 +100,11 @@ export function whenText(item: RunCardItem, now: number): string {
 }
 
 export function sourceText(item: RunCardItem, now: number): string {
-  return [item.run_now ? 'Manual run' : 'Scheduled run', item.schedule_name, whenText(item, now)]
+  return [
+    item.schedule_id ? (item.run_now ? 'Manual run' : 'Scheduled run') : 'Run',
+    item.schedule_name,
+    whenText(item, now),
+  ]
     .filter(Boolean)
     .join(' · ')
 }
@@ -109,7 +122,7 @@ export function quietText(items: RunCardItem[], now: number): string {
   }
   const on = days.every((d) => d === 'today' || d === 'yesterday') ? '' : 'on '
   const count = items.length
-  return `${STATUS_WORDS['nothing-new']} · ${count} ${count === 1 ? 'check' : 'checks'} ${on}${joinNatural(days)}`
+  return `${STATUS_WORDS['nothing-new']} · ${pluralize(count, 'check')} ${on}${joinNatural(days)}`
 }
 
 export function failedWord(items: RunCardItem[], now: number): string {
@@ -119,6 +132,7 @@ export function failedWord(items: RunCardItem[], now: number): string {
 }
 
 export function liveStuck(item: RunCardItem, now: number): boolean {
+  if (item.status === 'queued') return false
   const started = item.started_at ? Date.parse(item.started_at) : NaN
   return !Number.isNaN(started) && now - started > STUCK_AFTER_MS
 }

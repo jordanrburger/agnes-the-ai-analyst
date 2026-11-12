@@ -1,4 +1,5 @@
-import { Link, Markdown } from '@keboola/design'
+import { Link } from '@keboola/design'
+import { Markdown } from '../../patterns/markdown'
 import type { FactClaimsView } from './factsScope'
 import { TOOL_MARKDOWN_COMPONENTS } from './toolMarkdown'
 

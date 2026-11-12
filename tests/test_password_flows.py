@@ -8,6 +8,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
+
+_LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
 
 
 @pytest.fixture
@@ -136,14 +139,11 @@ class TestResetRequest:
 
     def test_empty_email_reasks_instead_of_lying(self, app_client, fresh_db):
         """Empty submission: nothing could have been sent, so 'Check your
-        email' would be false. Re-render the request form and ask for the
-        address — an empty email reveals nothing, so anti-enumeration does
-        not apply here."""
+        email' would be false. Ask for the address instead — an empty email
+        reveals nothing, so anti-enumeration does not apply here."""
         resp = app_client.post("/auth/password/reset", data={"email": ""})
-        assert resp.status_code == 200
-        assert "Check your email" not in resp.text
-        assert 'name="email"' in resp.text
-        assert 'action="/auth/password/reset"' in resp.text
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Enter your email address."
 
 
 # ---- POST /auth/password/reset/confirm ----
@@ -167,6 +167,7 @@ class TestResetConfirm:
                 "password": "brand-new-pwd",
                 "confirm_password": "brand-new-pwd",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 302
         assert not resp.headers["location"].startswith("/login")
@@ -185,8 +186,9 @@ class TestResetConfirm:
                 "password": "abcdefgh",
                 "confirm_password": "abcdefgh",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 400
         assert "Invalid or expired" in resp.text
 
     def test_expired_token_rejected(self, app_client, fresh_db):
@@ -199,8 +201,9 @@ class TestResetConfirm:
                 "password": "abcdefgh",
                 "confirm_password": "abcdefgh",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 400
         assert "expired" in resp.text.lower()
 
     def test_password_mismatch(self, app_client, fresh_db):
@@ -213,8 +216,9 @@ class TestResetConfirm:
                 "password": "onething",
                 "confirm_password": "another1",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 400
         assert "do not match" in resp.text
 
     def test_password_too_short(self, app_client, fresh_db):
@@ -227,8 +231,9 @@ class TestResetConfirm:
                 "password": "short",
                 "confirm_password": "short",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 400
         assert "at least 8" in resp.text
 
     def test_concurrent_reset_only_one_wins(self, app_client, fresh_db):
@@ -263,6 +268,7 @@ class TestResetConfirm:
                     "password": payload_password,
                     "confirm_password": payload_password,
                 },
+                headers=LINK_PAGE_CSRF_HEADERS,
             )
             results.append((resp.status_code, resp.text))
 
@@ -274,10 +280,8 @@ class TestResetConfirm:
             for f in as_completed(futures):
                 f.result()
 
-        # Exactly one 302 (winner — redirected to login) and one 200
-        # (loser — got the reset form back with the standard error).
         redirects = [r for r in results if r[0] == 302]
-        rejects = [r for r in results if r[0] == 200]
+        rejects = [r for r in results if r[0] == 400]
         assert len(redirects) == 1, f"Expected exactly 1 winner, got {len(redirects)} (results: {results})"
         assert len(rejects) == 1, f"Expected exactly 1 loser, got {len(rejects)} (results: {results})"
         assert "Invalid or expired" in rejects[0][1]
@@ -370,11 +374,10 @@ class TestSetupConfirm:
                 "confirm_password": "new-password-x",
                 "name": "Seth One",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 302
-        # A user who has not completed onboarding lands on /how-it-works#connect (the agent picker),
-        # not the configured home route — see app.auth._common.resolve_post_login_redirect.
-        assert resp.headers["location"] == "/how-it-works#connect"
+        assert resp.headers["location"] == "/home#connect"
         assert "access_token" in resp.cookies or "access_token" in resp.headers.get("set-cookie", "")
         u = _get_user("s1@test.com")
         assert u["setup_token"] is None
@@ -423,6 +426,7 @@ class TestSetupConfirm:
                     "password": password,
                     "confirm_password": password,
                 },
+                headers=LINK_PAGE_CSRF_HEADERS,
             )
             results.append((resp.status_code, resp.text))
             if resp.status_code == 302:
@@ -434,7 +438,7 @@ class TestSetupConfirm:
                 f.result()
 
         redirects = [r for r in results if r[0] == 302]
-        rejects = [r for r in results if r[0] == 200]
+        rejects = [r for r in results if r[0] == 400]
         assert len(redirects) == 1, results
         assert len(rejects) == 1, results
         assert "Invalid or expired" in rejects[0][1]
@@ -485,9 +489,10 @@ class TestSetupConfirm:
             "password": "first-password-x",
             "confirm_password": "first-password-x",
         }
-        assert app_client.post("/auth/password/setup/confirm", data=payload).status_code == 302
-        second = app_client.post("/auth/password/setup/confirm", data=payload)
-        assert second.status_code == 200
+        first = app_client.post("/auth/password/setup/confirm", data=payload, headers=LINK_PAGE_CSRF_HEADERS)
+        assert first.status_code == 302
+        second = app_client.post("/auth/password/setup/confirm", data=payload, headers=LINK_PAGE_CSRF_HEADERS)
+        assert second.status_code == 400
         assert "Invalid or expired" in second.text
 
     def test_expired_setup_token(self, app_client, fresh_db):
@@ -502,8 +507,9 @@ class TestSetupConfirm:
                 "password": "abcdefgh",
                 "confirm_password": "abcdefgh",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 400
         assert "expired" in resp.text.lower()
 
     def test_wrong_token(self, app_client, fresh_db):
@@ -516,8 +522,9 @@ class TestSetupConfirm:
                 "password": "abcdefgh",
                 "confirm_password": "abcdefgh",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 400
         assert "Invalid" in resp.text
 
 
@@ -766,7 +773,8 @@ class TestCredentialFollowsTheRowNotTheTieBreak:
         self._two_variants_password_on_newer()
         r = app_client.post(
             "/auth/password/login/web",
-            data={"email": "ada@example.com", "password": "correct-horse-battery"},
+            data={"email": "ada@example.com", "password": "correct-horse-battery", "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
             follow_redirects=False,
         )
         assert r.status_code == 302
@@ -827,6 +835,7 @@ class TestCredentialFollowsTheRowNotTheTieBreak:
                 "name": "Cleo",
             },
             follow_redirects=False,
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert r.status_code in (302, 303), r.text
 
@@ -982,6 +991,129 @@ class TestADeactivatedIdentityShadowsEveryVariant:
                 "confirm_password": "brand-new-password",
             },
             follow_redirects=False,
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
-        assert r.status_code == 200, r.text
+        assert r.status_code == 400, r.text
         assert "Invalid or expired reset link" in r.text, r.text[:400]
+
+
+@pytest.mark.parametrize(
+    ("providers", "email"),
+    [
+        ("google,password", "invited@corp.example"),
+        ("google", "outside@elsewhere.example"),
+    ],
+)
+def test_invite_for_an_external_door_mints_no_setup_token(seeded_app, monkeypatch, providers, email):
+    from src.repositories import users_repo
+
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.setenv("AGNES_AUTH_PROVIDERS", providers)
+    monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_ID", "client-id")
+    monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_SECRET", "client-secret")
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    configured = client.post(
+        "/api/admin/server-config",
+        headers=headers,
+        json={"sections": {"auth": {"allowed_domain": "corp.example"}}, "confirm_danger": True},
+    )
+    assert configured.status_code == 200
+
+    resp = client.post("/api/users", headers=headers, json={"email": email, "name": "Invited", "send_invite": True})
+
+    assert resp.status_code == 201
+    assert resp.json()["invite_url"].endswith("/login")
+    assert not users_repo().get_by_email_ci(email).get("setup_token")
+
+
+def test_allowed_domain_cannot_self_serve_a_password_but_a_holder_and_an_admin_link_can(seeded_app, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    from app.auth.token_hash import hash_token
+    from src.repositories import users_repo
+
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.setenv("AGNES_AUTH_PROVIDERS", "google,password,email")
+    monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_ID", "client-id")
+    monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_SECRET", "client-secret")
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    configured = client.post(
+        "/api/admin/server-config",
+        headers=headers,
+        json={"sections": {"auth": {"allowed_domain": "corp.example"}}, "confirm_danger": True},
+    )
+    assert configured.status_code == 200
+    repo = users_repo()
+    repo.create(id="no-password", email="no-password@corp.example", name="N")
+    repo.create(id="holder", email="holder@corp.example", name="H", password_hash="existing-hash")
+    old_invite = "old-invite-token"
+    repo.update(id="no-password", setup_token=hash_token(old_invite), setup_token_created=datetime.now(timezone.utc))
+
+    requested = client.post(
+        "/auth/password/setup/request", data={"email": "no-password@corp.example"}, follow_redirects=False
+    )
+    assert (requested.status_code, requested.headers["location"]) == (303, "/auth/google/login")
+    assert repo.get_by_id("no-password")["setup_token"] == hash_token(old_invite)
+
+    no_password_reset = client.post(
+        "/auth/password/reset", data={"email": "no-password@corp.example"}, follow_redirects=False
+    )
+    unknown_reset = client.post("/auth/password/reset", data={"email": "ghost@corp.example"}, follow_redirects=False)
+    assert no_password_reset.status_code == unknown_reset.status_code == 200
+    assert no_password_reset.text == unknown_reset.text
+    assert not repo.get_by_id("no-password").get("reset_token")
+
+    magic_link_token = "magic-link-token"
+    repo.update(
+        id="no-password", reset_token=hash_token(magic_link_token), reset_token_created=datetime.now(timezone.utc)
+    )
+    client.post(
+        "/auth/password/reset/confirm",
+        data={
+            "email": "no-password@corp.example",
+            "token": magic_link_token,
+            "password": "correct-horse-battery-9",
+            "confirm_password": "correct-horse-battery-9",
+        },
+        follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
+    )
+    assert not repo.get_by_id("no-password").get("password_hash")
+
+    redeemed = client.post(
+        "/auth/password/setup/confirm",
+        data={
+            "email": "no-password@corp.example",
+            "token": old_invite,
+            "password": "correct-horse-battery-9",
+            "confirm_password": "correct-horse-battery-9",
+        },
+        follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
+    )
+    assert (redeemed.status_code, redeemed.headers["location"]) == (303, "/auth/google/login")
+    assert not repo.get_by_id("no-password").get("password_hash")
+
+    client.post("/auth/password/reset", data={"email": "holder@corp.example"}, follow_redirects=False)
+    assert repo.get_by_id("holder").get("reset_token")
+
+    admin_link = client.post("/api/users/no-password/reset-password", headers=headers)
+    assert admin_link.status_code == 200
+    token = parse_qs(urlsplit(admin_link.json()["reset_url"]).query)["token"][0]
+    as_magic_link = client.post("/auth/email/verify", json={"email": "no-password@corp.example", "token": token})
+    assert as_magic_link.status_code == 401
+    confirmed = client.post(
+        "/auth/password/reset/confirm",
+        data={
+            "email": "no-password@corp.example",
+            "token": token,
+            "password": "correct-horse-battery-9",
+            "confirm_password": "correct-horse-battery-9",
+        },
+        follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
+    )
+    assert confirmed.status_code in (200, 302)
+    assert repo.get_by_id("no-password").get("password_hash")

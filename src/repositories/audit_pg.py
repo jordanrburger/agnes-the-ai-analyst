@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.audit_events import OWNER_ONLY_ACTIONS
 from src.audit_context import (
     apply_broker_replay_attribution,
     apply_view_as_attribution,
@@ -231,6 +232,7 @@ class AuditPgRepository:
         q: Optional[str] = None,
         source: Optional[str] = None,
         include_self_reads: bool = True,
+        viewer_id: Optional[str] = None,
     ) -> Tuple[List[str], Dict[str, Any]]:
         where: List[str] = []
         params: Dict[str, Any] = {}
@@ -278,6 +280,10 @@ class AuditPgRepository:
             # Mirror of the DuckDB sibling: the Activity Center hides its
             # own read-audit noise by default (2026-07-28 consistency spec).
             where.append("action != 'activity.read'")
+        if viewer_id is not None:
+            where.append("(NOT COALESCE(action, '') = ANY(:owner_only_actions) OR user_id = :viewer_id)")
+            params["owner_only_actions"] = sorted(OWNER_ONLY_ACTIONS)
+            params["viewer_id"] = viewer_id
         if q:
             # Free-text scan over the JSON params blob. Mirror the DuckDB
             # impl's 7-day cap when caller hasn't passed `since`.
@@ -308,6 +314,7 @@ class AuditPgRepository:
         q: Optional[str] = None,
         source: Optional[str] = None,
         include_self_reads: bool = True,
+        viewer_id: Optional[str] = None,
         cursor: Optional[Tuple[datetime, str]] = None,
         limit: int = 100,
     ) -> Tuple[List[Dict[str, Any]], Optional[Tuple[datetime, str]]]:
@@ -326,6 +333,7 @@ class AuditPgRepository:
             q=q,
             source=source,
             include_self_reads=include_self_reads,
+            viewer_id=viewer_id,
         )
         if cursor is not None:
             ts, cid = cursor
@@ -376,6 +384,7 @@ class AuditPgRepository:
         q: Optional[str] = None,
         source: Optional[str] = None,
         include_self_reads: bool = True,
+        viewer_id: Optional[str] = None,
         cursor: Optional[Tuple[datetime, str]] = None,
         limit: int = 100,
     ) -> Tuple[List[Dict[str, Any]], Optional[Tuple[datetime, str]]]:
@@ -400,6 +409,7 @@ class AuditPgRepository:
             q=q,
             source=source,
             include_self_reads=include_self_reads,
+            viewer_id=viewer_id,
         )
         if trail is not None:
             where.append("trail = :trail")
@@ -455,6 +465,7 @@ class AuditPgRepository:
         self,
         resources: List[str],
         limit: int = 100,
+        actions: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         if not resources:
             return []
@@ -464,7 +475,15 @@ class AuditPgRepository:
             k = f"resource_{i}"
             in_keys.append(f":{k}")
             params[k] = r
-        sql = f"SELECT * FROM audit_log WHERE resource IN ({','.join(in_keys)}) ORDER BY timestamp DESC LIMIT :limit"
+        action_clause = ""
+        if actions:
+            action_keys: List[str] = []
+            for i, a in enumerate(actions):
+                k = f"action_{i}"
+                action_keys.append(f":{k}")
+                params[k] = a
+            action_clause = f" AND action IN ({','.join(action_keys)})"
+        sql = f"SELECT * FROM audit_log WHERE resource IN ({','.join(in_keys)}){action_clause} ORDER BY timestamp DESC LIMIT :limit"
         with self._engine.connect() as conn:
             result = conn.execute(sa.text(sql), params)
             return [dict(r._mapping) for r in result]
@@ -472,11 +491,12 @@ class AuditPgRepository:
     # -----------------------------------------------------------------
     # aggregates — counts, governance feed, observability facets/KPIs
     # -----------------------------------------------------------------
-    def count_for_user(self, user_id: str) -> int:
+    def count_for_user(self, user_id: str, *, viewer_id: Optional[str] = None) -> int:
+        where, params = self._filters_where(user_id=user_id, viewer_id=viewer_id)
         with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text("SELECT COUNT(*) FROM audit_log WHERE user_id = :user_id"),
-                {"user_id": user_id},
+                sa.text("SELECT COUNT(*) FROM audit_log WHERE " + " AND ".join(where)),
+                params,
             ).fetchone()
         return int(row[0]) if row and row[0] is not None else 0
 
@@ -608,8 +628,25 @@ class AuditPgRepository:
     def prune_older_than(self, days: int) -> int:
         """Mirrors ``AuditRepository.prune_older_than``."""
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO llm_call_intents (call_id, session_id, turn_id, policy_source, created_at) "
+                    "SELECT DISTINCT ON (a.params->>'call_id') a.params->>'call_id', s.id, "
+                    "a.params->>'turn_id', a.params->>'policy_source', a.timestamp "
+                    "FROM audit_log a JOIN chat_sessions s ON s.id = a.params->>'session_id' "
+                    "WHERE a.timestamp < CURRENT_TIMESTAMP - (:days * interval '1 day') "
+                    "AND a.action = 'copilot.model_selected' AND a.resource = 'chat:' || s.id "
+                    "AND a.params->>'schema_version' = '1' "
+                    "AND a.params->>'policy_source' IN ('auto', 'fixed') "
+                    "AND length(a.params->>'call_id') BETWEEN 1 AND 128 "
+                    "AND length(a.params->>'turn_id') BETWEEN 1 AND 128 "
+                    "ORDER BY a.params->>'call_id', a.timestamp, a.id ON CONFLICT (call_id) DO NOTHING"
+                ),
+                {"days": int(days)},
+            )
             res = conn.execute(
-                sa.text(f"DELETE FROM audit_log WHERE timestamp < (CURRENT_TIMESTAMP - INTERVAL '{int(days)} days')")
+                sa.text("DELETE FROM audit_log WHERE timestamp < CURRENT_TIMESTAMP - (:days * interval '1 day')"),
+                {"days": int(days)},
             )
             return int(getattr(res, "rowcount", 0) or 0)
 
@@ -646,9 +683,10 @@ class AuditPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
-                    "SELECT COUNT(DISTINCT user_id) FROM audit_log WHERE timestamp >= :since AND user_id IS NOT NULL"
+                    "SELECT COUNT(DISTINCT user_id) FROM audit_log WHERE timestamp >= :since AND user_id IS NOT NULL "
+                    "AND NOT action = ANY(:owner_only)"
                 ),
-                {"since": since},
+                {"since": since, "owner_only": sorted(OWNER_ONLY_ACTIONS)},
             ).first()
         return int(row[0] or 0) if row else 0
 
@@ -678,7 +716,8 @@ class AuditPgRepository:
                               COUNT(*) FILTER (WHERE result = 'success') AS calls,
                               COUNT(*) FILTER (WHERE COALESCE(result, '') <> 'success') AS failed,
                               COALESCE(SUM(CAST(params ->> 'bytes_scanned' AS BIGINT)), 0) AS bytes_scanned,
-                              COALESCE(SUM(CAST(params ->> 'bytes_billed' AS BIGINT)), 0) AS bytes_billed
+                              COALESCE(SUM(CAST(params ->> 'bytes_billed' AS BIGINT)), 0) AS bytes_billed,
+                              COALESCE(SUM(CAST(params ->> 'duration_ms' AS BIGINT)), 0) AS duration_ms
                          FROM audit_log
                         WHERE action IN ('query.remote', 'query.local', 'query.internal')
                           AND params ->> 'data_app_slug' = :slug
@@ -695,6 +734,7 @@ class AuditPgRepository:
                 "failed": int(r[3]),
                 "bytes_scanned": int(r[4]),
                 "bytes_billed": int(r[5]),
+                "duration_ms": int(r[6]),
             }
             for r in rows
         ]

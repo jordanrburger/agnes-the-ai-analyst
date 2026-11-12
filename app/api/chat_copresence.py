@@ -24,6 +24,7 @@ from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat.agent_conversations import refuse_agent_thread
 from app.chat.artifact_chat import is_artifact_bound
+from app.chat.workflow_designer import is_designer_session
 from app.chat.session_principal_guard import deny_principal
 from app.resource_types import ResourceType
 from app.serialization import encode_datetime
@@ -185,7 +186,7 @@ def invite(
     if s0 is None or s0.user_email != user["email"]:
         raise HTTPException(403, "only the owner can invite")
     refuse_agent_thread(s0)
-    if is_artifact_bound(s0):
+    if is_artifact_bound(s0) or is_designer_session(s0):
         # An `artifact-companion` transcript — and an artifact-bound Discuss
         # conversation's (#2983) — is private to the reader who
         # opened it (Ask Agnes phase 2, B10): no invite and no co-session
@@ -205,6 +206,11 @@ def invite(
     # closed — so a case-variant invite would look like it worked and then 403
     # the invitee on every single operation.
     invitee_email = inv_row["email"]
+    if inv_user_id == user["id"]:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invitee_is_you", "message": "You can't invite yourself to your own chat."},
+        )
     if not can_access(inv_user_id, ResourceType.CHAT.value, "chat", conn):
         raise HTTPException(403, "invitee lacks chat access")
     session_audience.mark_shared(session_id, user["id"])
@@ -265,7 +271,9 @@ def join_ticket(
     session_audience.refuse_if_private(session_id, user["id"])
     from app.api.chat import _issue_ticket
 
-    ticket = _issue_ticket(session_id, user["email"])
+    from app.auth.critical_actions import is_person_credential
+
+    ticket = _issue_ticket(session_id, user["email"], by_person=is_person_credential(request, user))
     from app.chat.audit import write_audit
 
     write_audit(

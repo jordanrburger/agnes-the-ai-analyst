@@ -44,3 +44,12 @@ def test_an_unmodelled_table_or_another_signal_kind_stays_a_memory_signal():
 
 def test_an_invalid_model_covers_nothing():
     assert not belongs_to_semantic_layer(_gap("orders"), _coverage(status="invalid"))
+
+
+def test_a_qualified_field_does_not_count_as_a_metric_named_after_its_table():
+    from src.corporate_memory.source_gaps import defined_term_names, defined_terms_named
+
+    terms = defined_term_names([], [{"id": "shop/orders", "name": "orders", "display_name": "Orders"}])
+    assert defined_terms_named(["orders.revenue"], terms) == []
+    assert defined_terms_named(["Orders metric"], terms) == ["Orders metric"]
+

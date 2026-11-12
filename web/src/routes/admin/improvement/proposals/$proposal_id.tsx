@@ -6,6 +6,7 @@ import { DetailPage, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { ApproveProposalDialog } from '../../../../features/improvement/ApproveProposalDialog'
 import { approvedText } from '../../../../features/improvement/effects'
+import { approveHeldBack, heldBackSentence } from '../../../../features/improvement/approveHeldBack'
 import { EditStatementDialog } from '../../../../features/improvement/EditStatementDialog'
 import { MergeDialog } from '../../../../features/improvement/MergeDialog'
 import { allWaiting, mergeMessage, mergeTargets } from '../../../../features/improvement/merge'
@@ -16,16 +17,22 @@ import {
   PROPOSAL_NOT_OPEN,
   PROPOSAL_NOT_REEVALUABLE,
   refreshAfterDecision,
+  skillApplyMessage,
   STATEMENT_CHANGED,
   TARGET_NOT_ACTIVE,
 } from '../../../../features/improvement/decide'
 import { RejectDialog } from '../../../../features/improvement/RejectDialog'
+import { SkillPublishDialog } from '../../../../features/improvement/SkillPublishDialog'
 import {
   itemPath,
   proposalPath,
+  reviewCountsOn,
   reviewRoles,
   reviewStatusOn,
+  teamHintOn,
 } from '../../../../features/improvement/paths'
+import { reviewKinds } from '../../../../features/improvement/proposalList'
+import { reviewFacets } from '../../../../features/improvement/review-facets'
 import { proposalFacets } from '../../../../features/improvement/proposal-columns'
 import {
   type ProposalHandlers,
@@ -38,6 +45,7 @@ import {
 import { PromoteDialog } from '../../../../features/improvement/PromoteDialog'
 import { RetargetDialog } from '../../../../features/improvement/RetargetDialog'
 import { RetiredTargetNote } from '../../../../features/improvement/RetiredTargetNote'
+import { SameItemNote } from '../../../../features/improvement/SameItemNote'
 import {
   approvalAddsNewItem,
   retiredTargetApproveLabel,
@@ -49,7 +57,7 @@ import {
   type ReviewSearch,
   viewSearch,
 } from '../../../../features/improvement/reviewQueue'
-import { listSearch } from '../../../../features/improvement/listState'
+import { listSearch } from '../../../../patterns/listState'
 import type {
   Decision,
   DecisionBody,
@@ -76,6 +84,10 @@ const decisionMessage = (
   body: DecisionBody,
   gap: boolean,
 ): string => {
+  const applied = decision.proposal.skill?.applied
+  if (applied?.destination === 'store')
+    return 'Submitted to the Store. It reaches people once its review passes.'
+  if (applied) return 'Approved. Hand the skill to the marketplace maintainers.'
   if (decision.proposal.status === 'applied') return approvedText(before ?? decision.proposal, body)
   return gap ? 'Dismissed.' : 'Rejected.'
 }
@@ -107,6 +119,7 @@ function ProposalRoute() {
   })
   const isAdmin = bootstrap.user.is_admin
   const statusOn = reviewStatusOn(bootstrap)
+  const checksLead = bootstrap.switches?.learned_check_results === true
   const reviewHref = reviewListHref(search)
 
   const nextInFilter = async (current: Proposal) => {
@@ -115,12 +128,12 @@ function ProposalRoute() {
       queryKey: ['improvement', 'domains'],
       queryFn: client.domains,
     })
-    return nextWaitingProposal(
-      client,
-      reviewRoles(bootstrap),
-      { search, facets: proposalFacets(known, isAdmin, statusOn ? 'status' : 'check') },
-      current,
-    )
+    const roles = reviewRoles(bootstrap)
+    const stateFacet = statusOn ? 'status' : 'check'
+    const facets = reviewCountsOn(bootstrap)
+      ? reviewFacets(known, reviewKinds(roles), 'open', undefined, stateFacet)
+      : proposalFacets(known, isAdmin, stateFacet)
+    return nextWaitingProposal(client, roles, { search, facets }, current)
   }
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['improvement'] })
@@ -157,6 +170,12 @@ function ProposalRoute() {
       void refresh()
       return
     }
+    const skillMessage = skillApplyMessage(errorCode(error))
+    if (skillMessage) {
+      toast(skillMessage, 'error')
+      void refresh()
+      return
+    }
     toast(`${what}: ${errorCode(error)}`, 'error')
   }
 
@@ -182,6 +201,7 @@ function ProposalRoute() {
           : {},
       )
       void refreshAfterDecision(queryClient)
+      void client.refreshRail()
       if (gap || !proposal.data) return
       void navigate({
         href: next
@@ -258,6 +278,7 @@ function ProposalRoute() {
 
   const handlers: ProposalHandlers = {
     isAdmin,
+    skillApply: reviewRoles(bootstrap).skillApply,
     curatedDomainIds: reviewRoles(bootstrap).curatedDomainIds,
     cosign: (domainId) => {
       if (!cosign.isPending) cosign.mutate(domainId)
@@ -266,6 +287,7 @@ function ProposalRoute() {
     approveLabel: proposal.data
       ? retiredTargetApproveLabel(proposal.data, current.data ?? null)
       : undefined,
+    holdApprove: checksLead && proposal.data ? approveHeldBack(proposal.data) : false,
     approve: () => setDialog('approve'),
     reject: () => setDialog('reject'),
     requeue: () => {
@@ -284,6 +306,7 @@ function ProposalRoute() {
       notes={(p) => (
         <>
           <RetiredTargetNote proposal={p} current={current.data ?? null} />
+          <SameItemNote proposal={p} current={current.data ?? null} />
           {proposalNotes(p, domains.data ?? [], handlers)}
         </>
       )}
@@ -292,17 +315,27 @@ function ProposalRoute() {
           client,
           current: current.data ?? null,
           isAdmin,
+          skillApply: handlers.skillApply,
           readable: statusOn,
         })
       }
-      aside={(p) => proposalAside(p, domains.data ?? [])}
+      aside={(p) => proposalAside(p, domains.data ?? [], teamHintOn(bootstrap))}
       loading="Loading proposal"
       failed={<StateView state="failed" message="Failed to load this proposal." />}
       notFound={<StateView state="not_found" message="This proposal no longer exists." />}
     >
       {proposal.data && (
         <>
-          {dialog === 'approve' && (
+          {dialog === 'approve' && proposal.data.skill && (
+            <SkillPublishDialog
+              skill={proposal.data.skill}
+              audiences={audiences.data ?? []}
+              busy={decide.isPending}
+              onCancel={() => setDialog(null)}
+              onApprove={(body) => decide.mutate(body)}
+            />
+          )}
+          {dialog === 'approve' && !proposal.data.skill && (
             <ApproveProposalDialog
               open
               proposal={proposal.data}
@@ -310,6 +343,9 @@ function ProposalRoute() {
               audiences={audiences.data ?? []}
               busy={decide.isPending}
               asNewItem={approvalAddsNewItem(proposal.data, current.data ?? null)}
+              {...(handlers.holdApprove
+                ? { title: 'Approve anyway', lead: heldBackSentence(proposal.data) }
+                : {})}
               reach={client.reach}
               onCancel={() => setDialog(null)}
               onApprove={(body) => decide.mutate(body)}
@@ -358,6 +394,7 @@ function ProposalRoute() {
       <RejectDialog
         open={dialog === 'reject'}
         gap={gap}
+        skill={proposal.data?.target_kind === 'skill'}
         busy={decide.isPending}
         onCancel={() => setDialog(null)}
         onConfirm={(note) => decide.mutate({ decision: 'reject', note })}

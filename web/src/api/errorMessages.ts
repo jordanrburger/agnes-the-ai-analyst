@@ -1,4 +1,5 @@
-import { ApiError } from './errors'
+import { ApiError, rawDetail } from './errors'
+import { formatBytes as bytesText } from '../patterns/numberFormat'
 
 type Info = Record<string, unknown>
 type Message = string | ((info: Info) => string)
@@ -9,16 +10,7 @@ const RELOAD = 'Reload the page and try again.'
 
 function formatBytes(value: unknown): string {
   const bytes = Number(value)
-  if (!Number.isFinite(bytes) || bytes <= 0) return ''
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
-  let size = bytes
-  let unit = 0
-  while (size >= 1024 && unit < units.length - 1) {
-    size /= 1024
-    unit += 1
-  }
-  const digits = unit === 0 || size >= 10 ? 0 : 1
-  return `${size.toFixed(digits)} ${units[unit]}`
+  return Number.isFinite(bytes) && bytes > 0 ? bytesText(bytes) : ''
 }
 
 function reservedName(info: Info): string {
@@ -240,7 +232,7 @@ export function apiErrorCode(error: unknown): string | undefined {
   return inspect(error).code
 }
 
-function statusMessage(status: number): string {
+export function statusMessage(status: number): string {
   if (status === 401) return 'Your session has expired. Sign in again and retry.'
   if (status === 403) return 'You do not have permission to do that. Ask the owner or an admin.'
   if (status === 404) return 'That no longer exists. Reload the page to see what is current.'
@@ -253,6 +245,25 @@ function statusMessage(status: number): string {
 }
 
 const NETWORK_FAILURE = `Could not reach the server. Check your connection. ${RELOAD}`
+
+function refusedTitleHint(detail: unknown): unknown {
+  if (!detail || typeof detail !== 'object') return undefined
+  const { kind, hint } = detail as Info
+  return kind === 'invalid_title' ? hint : undefined
+}
+
+export function validationMessage(source: unknown): string | undefined {
+  const value = source instanceof ApiError ? source.detail : source
+  const detail = Array.isArray(value) ? value : (rawDetail(value) ?? value)
+  const first: unknown = Array.isArray(detail) ? detail[0] : undefined
+  const msg =
+    first && typeof first === 'object' ? (first as { msg?: unknown }).msg : refusedTitleHint(detail)
+  if (typeof msg !== 'string') return undefined
+  const text = msg.replace(/^Value error, /, '').trim()
+  if (!text) return undefined
+  const sentence = text.charAt(0).toUpperCase() + text.slice(1)
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`
+}
 
 export function humanError(error: unknown): string {
   if (!(error instanceof Error)) return `Something went wrong. ${RELOAD}`
@@ -267,11 +278,38 @@ export function humanError(error: unknown): string {
   }
   if (text.startsWith('idle_timeout_s must be between'))
     return MESSAGES.idle_timeout_range as string
-  if (Array.isArray(error.detail)) {
-    const first = error.detail[0] as { msg?: unknown } | undefined
-    if (typeof first?.msg === 'string') return first.msg
-  }
+  const validation = validationMessage(error)
+  if (validation) return validation
   if (!code && text && !text.startsWith('HTTP ') && !text.startsWith('{') && /\s/.test(text))
     return text
+  if (typeof info.hint === 'string' && info.hint) return info.hint
   return statusMessage(error.status)
+}
+
+export interface PlacedErrors {
+  at: (field: string) => string | undefined
+  rest: string | undefined
+}
+
+export function placeErrors(
+  error: unknown,
+  fields: Readonly<Record<string, readonly string[]>>,
+): PlacedErrors {
+  if (!error) return { at: () => undefined, rest: undefined }
+  const listed = error instanceof ApiError ? error.fieldErrors : []
+  const code = apiErrorCode(error)
+  const coded = Object.keys(fields).find(
+    (field) => code !== undefined && fields[field]?.includes(code),
+  )
+  const at = (field: string): string | undefined => {
+    if (coded === field) return humanError(error)
+    const messages = listed
+      .filter((item) => item.field === field)
+      .flatMap((item) => validationMessage([{ msg: item.message }]) ?? [])
+    return messages.length > 0 ? messages.join(' ') : undefined
+  }
+  const placed =
+    (coded !== undefined || listed.length > 0) &&
+    listed.every((item) => Object.hasOwn(fields, item.field))
+  return { at, rest: placed ? undefined : humanError(error) }
 }

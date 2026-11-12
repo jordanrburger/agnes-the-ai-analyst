@@ -114,7 +114,7 @@ def resolve_attachments(user: Any, refs: list[str]) -> list[AttachedArtifact]:
     by artifact (first ref wins), or :class:`AttachmentRefused`
     (``artifact_not_found``) the moment one is not readable — the message
     is refused whole rather than sent with a silently dropped document."""
-    from app.artifacts.access import agent_read_level, artifacts_enabled, at_least, resolve_agent_artifact
+    from app.artifacts.access import artifacts_enabled, at_least, resolve_agent_artifact, sandbox_read_level
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if refs and not artifacts_enabled():
@@ -129,7 +129,7 @@ def resolve_attachments(user: Any, refs: list[str]) -> list[AttachedArtifact]:
     seen: set[str] = set()
     for ref in refs:
         pub = resolve_agent_artifact(ref)
-        level = agent_read_level(user, pub, ref) if pub else None
+        level = sandbox_read_level(user, pub, ref) if pub else None
         if pub is None or level is None or not at_least(level, "read"):
             raise AttachmentRefused("artifact_not_found")
         head = pub.get("head_version")

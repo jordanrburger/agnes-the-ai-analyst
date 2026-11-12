@@ -1,4 +1,5 @@
 import json as _json
+from datetime import UTC, datetime
 from typing import Optional
 
 import typer
@@ -6,7 +7,7 @@ import typer
 from cli.client import api_get, api_post
 
 session_analysis_app = typer.Typer(
-    help="Session analysis: the Conversation Taxonomy (admin only).", no_args_is_help=True
+    help="Session analysis: its status and the Conversation Taxonomy (admin only).", no_args_is_help=True
 )
 
 taxonomy_app = typer.Typer(
@@ -16,7 +17,9 @@ session_analysis_app.add_typer(taxonomy_app, name="taxonomy")
 
 _ROOT = "/api/admin/session-analysis/taxonomy"
 _LIST_HINT = "Run `agnes admin session-analysis taxonomy list` to see node ids."
-_EVENT_KINDS = ("created", "renamed", "moved", "merged", "split", "dormant", "reactivated", "retired")
+_MIN_RATE_COUNT = 10
+_EVENT_KINDS = ("created", "renamed", "description_changed", "moved", "merged", "split", "dormant", "reactivated", "retired")
+_EVENT_KINDS_LIST = ", ".join(_EVENT_KINDS)
 
 
 def _plain(value: object) -> str:
@@ -60,23 +63,117 @@ def _resolve(ref: str) -> str:
     raise typer.Exit(1)
 
 
+def _window_count(node: dict) -> int:
+    return int((node.get("health") or {}).get("conversations") or 0)
+
+
 def _label(node: dict) -> str:
     status = "" if node.get("status") == "active" else f" [{node.get('status')}]"
     pinned = " (pinned)" if node.get("name_pinned") else ""
     name = _plain(node.get("name")) or "(unnamed)"
-    health = node.get("health") or {}
-    rate = health.get("success_rate")
-    success = f", {rate:.0%} succeeded" if rate is not None else ""
-    return f"{node['id'][:8]}  {name}{pinned}{status}  {node.get('conversations', 0)} conversations{success}"
+    health = node.get("health")
+    if health is None:
+        return f"{node['id'][:8]}  {name}{pinned}{status}  {node.get('conversations', 0)} all time"
+    count = _window_count(node)
+    succeeded = int(health.get("succeeded") or 0)
+    success = f", {succeeded} succeeded" if count else ""
+    if count >= _MIN_RATE_COUNT:
+        success = f", {succeeded / count:.0%} succeeded"
+    return (
+        f"{node['id'][:8]}  {name}{pinned}{status}  {count} conversation{'' if count == 1 else 's'}{success}"
+        f"  ({node.get('conversations', 0)} all time)"
+    )
 
 
 def _rate(value: float | None) -> str:
     return "—" if value is None else f"{value:.0%}"
 
 
+def _waiting_since(stamp: str) -> str:
+    waited = datetime.now(UTC) - datetime.fromisoformat(stamp)
+    hours = int(waited.total_seconds() // 3600)
+    if hours >= 48:
+        return f"{hours // 24} days"
+    if hours >= 1:
+        return f"{hours} h"
+    return f"{max(int(waited.total_seconds() // 60), 0)} min"
+
+
+@session_analysis_app.command("correct-refusals")
+def correct_refusals(
+    store: bool = typer.Option(False, "--store", help="Store the marks. Without it nothing is written."),
+    limit: int = typer.Option(50, "--limit", min=1, max=500, help="How many unchecked failed conversations to read."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Check failed conversations for a Correct Refusal.
+
+    A Correct Refusal is a failed conversation in which the assistant rightly withheld what was asked.
+    Each conversation costs one small AI call on its stored summary. By default this is a dry run that
+    reports the labels, tokens and cost and writes nothing; `--store` saves the marks.
+    """
+    resp = api_post(
+        "/api/admin/session-analysis/correct-refusal-checks",
+        params={"dry_run": "false" if store else "true", "limit": limit},
+        timeout=600.0,
+    )
+    if resp.status_code != 200:
+        typer.echo(f"Error {resp.status_code}: {resp.text}", err=True)
+        raise typer.Exit(1)
+    body = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(body, indent=2))
+        return
+    flagged = sum(1 for row in body["results"] if row["correct_refusal"])
+    mode = "Dry run, nothing stored" if body["dry_run"] else f"Stored {body['marked']} mark(s)"
+    typer.echo(
+        f"{mode}. Read {body['checked']} conversation(s) on {body['model'] or 'unknown model'}: "
+        f"{flagged} Correct Refusal(s). {body['calls']} call(s), {body['failed_calls']} failed, "
+        f"{body['input_tokens']} input and {body['output_tokens']} output token(s), ${body['cost_usd']:.4f}."
+    )
+
+
+@session_analysis_app.command("status")
+def status(as_json: bool = typer.Option(False, "--json")):
+    """Show whether session analysis runs, its schedule and how many sessions wait.
+
+    Waiting counts sessions in the session store that have been quiet for 30
+    minutes and are not yet analysed at their latest revision. Server-only:
+    the schedule, the analysed rows and the queue live on the server, so there
+    is no local copy and no --scope. Text output ends with `source: server`.
+    """
+    resp = api_get("/api/admin/session-analysis/status")
+    if resp.status_code != 200:
+        _fail(resp, "read the session analysis status")
+    data = resp.json()
+    if as_json:
+        _echo_json(data)
+        return
+    if not data.get("enabled"):
+        typer.echo("Session analysis is off.")
+    else:
+        typer.echo(f"Corpora: {', '.join(data.get('corpora') or []) or '-'}")
+        typer.echo(f"Model: {_plain(data.get('model'))}")
+        typer.echo(
+            f"Runs every {_plain(data.get('interval_label') or '-')}, up to "
+            f"{data.get('max_conversations_per_run') or '-'} conversations per run"
+        )
+        typer.echo(f"Analysed: {data.get('analyzed_count', 0)}")
+        waiting = data.get("waiting_count")
+        if waiting is None:
+            typer.echo("Waiting: unknown")
+        elif waiting and data.get("oldest_waiting_at"):
+            typer.echo(f"Waiting: {waiting}, the oldest for {_waiting_since(data['oldest_waiting_at'])}")
+        else:
+            typer.echo(f"Waiting: {waiting}")
+        typer.echo(f"Last run: {_plain(data.get('last_analyst_run') or 'never')}")
+    typer.echo("source: server")
+
+
 @taxonomy_app.command("list")
 def taxonomy_list(
-    days: int = typer.Option(30, "--days", min=1, max=365, help="Window for each node's success rate."),
+    days: int = typer.Option(
+        30, "--days", min=1, max=365, help="Window for each node's conversations and success rate."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show the taxonomy as a tree: Themes, their Categories, and their Topics."""
@@ -96,18 +193,18 @@ def taxonomy_list(
     def walk(node: dict, depth: int) -> None:
         shown.add(node["id"])
         typer.echo("  " * depth + _label(node))
-        for child in sorted(children.get(node["id"], []), key=lambda n: -int(n.get("conversations") or 0)):
+        for child in sorted(children.get(node["id"], []), key=lambda n: -_window_count(n)):
             walk(child, depth + 1)
 
     for level in ("theme", "category", "topic"):
         roots = [n for n in nodes if n["level"] == level and n.get("parent_id") not in known and n["id"] not in shown]
         if roots and level != "theme":
             typer.echo(f"Without a parent ({level}s):")
-        for node in sorted(roots, key=lambda n: -int(n.get("conversations") or 0)):
+        for node in sorted(roots, key=lambda n: -_window_count(n)):
             walk(node, 1 if level != "theme" else 0)
     placement = data.get("placement") or {}
     typer.echo(
-        f"Placed: {placement.get('placed', 0)}  Unplaced: {placement.get('unplaced', 0)}"
+        f"All time: Placed: {placement.get('placed', 0)}  Unplaced: {placement.get('unplaced', 0)}"
         f"  Probe & test: {placement.get('probe', 0)}"
     )
 
@@ -138,8 +235,10 @@ def taxonomy_show(
     impact = current.get("impact")
     if impact:
         typer.echo(
-            f"Memory impact: {impact['attributed']} used an item, {_rate(impact['attributed_success_rate'])} succeeded;"
-            f" {impact['unattributed']} in the same Topics used none, {_rate(impact['unattributed_success_rate'])} succeeded"
+            f"Success with and without a memory item: {impact['attributed']} reached by an item,"
+            f" {_rate(impact['attributed_success_rate'])} succeeded;"
+            f" {impact['unattributed']} in the same Topics reached by none, {_rate(impact['unattributed_success_rate'])} succeeded"
+            " (not a measure of effect: who an item reaches isn't random)"
         )
     for child in data.get("children") or []:
         typer.echo(f"  {_label(child)}")
@@ -157,7 +256,7 @@ def taxonomy_show(
 def taxonomy_events(
     since: Optional[str] = typer.Option(None, "--since", help="Only events on or after this day (YYYY-MM-DD)."),
     until: Optional[str] = typer.Option(None, "--until", help="Only events before this day (YYYY-MM-DD)."),
-    kind: Optional[list[str]] = typer.Option(None, "--kind", help=f"Repeatable: {', '.join(_EVENT_KINDS)}."),
+    kind: Optional[list[str]] = typer.Option(None, "--kind", help=f"Repeatable: {_EVENT_KINDS_LIST}."),
     node: Optional[str] = typer.Option(None, "--node", help="Only events naming this node (id or prefix)."),
     limit: int = typer.Option(200, "--limit", min=1, max=1000),
     as_json: bool = typer.Option(False, "--json"),
@@ -291,12 +390,15 @@ def taxonomy_refit(as_json: bool = typer.Option(False, "--json")):
 
 
 findings_app = typer.Typer(
-    help="Topic Findings: Conversation Topics and Categories that need attention.", no_args_is_help=True
+    help="Topic Findings: Conversation Topics, Categories and agents that need attention.", no_args_is_help=True
 )
 session_analysis_app.add_typer(findings_app, name="findings")
 
-_FINDING_KINDS = ("low_success", "recurring_missing_knowledge", "repeated_teaching")
+_FINDING_KINDS = ("low_success", "recurring_missing_knowledge", "repeated_teaching", "agent_low_success")
+_FINDING_LEVELS = ("topic", "category", "agent")
 _FINDING_STATUSES = ("open", "acted", "dismissed", "resolved")
+_FINDING_KINDS_LIST = ", ".join(_FINDING_KINDS)
+_FINDING_STATUSES_LIST = ", ".join(_FINDING_STATUSES)
 _FINDING_LIST_HINT = "Run `agnes admin session-analysis findings list` to see finding ids."
 
 
@@ -307,14 +409,25 @@ def _check_choices(values: list[str] | None, allowed: tuple[str, ...], what: str
             raise typer.Exit(2)
 
 
+def _qualification_summary(finding: dict) -> str | None:
+    qualification = finding.get("qualification")
+    if not qualification:
+        return None
+    if qualification.get("qualifies"):
+        return "qualifies for an Instruction Proposal"
+    failed = [rule for rule, ok in (qualification.get("rules") or {}).items() if not ok]
+    waiting = qualification.get("waiting_on") or []
+    detail = f"; waiting on {', '.join(p[:8] for p in waiting)}" if waiting else ""
+    return f"does not qualify yet: {', '.join(failed)}{detail}"
+
+
 def _finding_summary(finding: dict) -> str:
     metrics = finding.get("metrics") or {}
     kind = finding.get("kind")
-    if kind == "low_success":
+    if kind in ("low_success", "agent_low_success"):
         rate, instance = metrics.get("success_rate"), metrics.get("instance_success_rate")
-        detail = (
-            f"{rate:.0%} succeeded vs {instance:.0%} instance-wide" if rate is not None and instance is not None else ""
-        )
+        where = "the rest of the instance on the same Topics" if kind == "agent_low_success" else "instance-wide"
+        detail = f"{rate:.0%} succeeded vs {instance:.0%} {where}" if rate is not None and instance is not None else ""
     elif kind == "recurring_missing_knowledge":
         detail = (
             f"{metrics.get('knowledge_missing', 0)} knowledge_missing signals from {metrics.get('users', 0)} people"
@@ -328,19 +441,20 @@ def _finding_summary(finding: dict) -> str:
 @findings_app.command("list")
 def findings_list(
     status: list[str] | None = typer.Option(
-        None, "--status", help=f"Repeatable: {', '.join(_FINDING_STATUSES)}. Default: open and acted."
+        None, "--status", help=f"Repeatable: {_FINDING_STATUSES_LIST}. Default: open and acted."
     ),
-    kind: list[str] | None = typer.Option(None, "--kind", help=f"Repeatable: {', '.join(_FINDING_KINDS)}."),
-    level: str | None = typer.Option(None, "--level", help="topic or category."),
+    kind: list[str] | None = typer.Option(None, "--kind", help=f"Repeatable: {_FINDING_KINDS_LIST}."),
+    level: str | None = typer.Option(None, "--level", help="topic, category or agent."),
     node: str | None = typer.Option(None, "--node", help="Only findings on this node (id or prefix)."),
+    agent: str | None = typer.Option(None, "--agent", help="Only findings about this agent (id)."),
     limit: int = typer.Option(200, "--limit", min=1, max=1000),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List Topic Findings, newest first, with the sample conversations behind each."""
     _check_choices(status, _FINDING_STATUSES, "status")
     _check_choices(kind, _FINDING_KINDS, "kind")
-    if level is not None and level not in ("topic", "category"):
-        typer.echo(f"Unknown level {level!r}: expected topic or category", err=True)
+    if level is not None and level not in _FINDING_LEVELS:
+        typer.echo(f"Unknown level {level!r}: expected {', '.join(_FINDING_LEVELS)}", err=True)
         raise typer.Exit(2)
     params: dict = {"limit": limit, "status": status or ["open", "acted"]}
     if kind:
@@ -349,6 +463,8 @@ def findings_list(
         params["level"] = level
     if node:
         params["node_id"] = _resolve(node)
+    if agent:
+        params["agent_id"] = agent
     resp = api_get(f"{_ROOT}/findings", params=params)
     if resp.status_code != 200:
         _fail(resp, "list Topic Findings")
@@ -363,11 +479,19 @@ def findings_list(
     if not findings:
         typer.echo("No Topic Findings match.")
     for finding in findings:
-        name = _plain(finding.get("node_name")) or "(unnamed)"
+        subject = finding.get("node_id") or finding.get("agent_id") or ""
+        name = _plain(finding.get("node_name") or finding.get("agent_name")) or "(unnamed)"
         typer.echo(
             f"{finding['id'][:8]}  {finding['kind']:<27} {finding['status']:<9} "
-            f"{finding['level']} {finding['node_id'][:8]} {name}  {_plain(_finding_summary(finding))}"
+            f"{finding['level']} {subject[:8]} {name}  {_plain(_finding_summary(finding))}"
         )
+        routing = finding.get("routing")
+        if routing:
+            proposal = f" proposal {_plain(finding['proposal_id'])}" if finding.get("proposal_id") else ""
+            typer.echo(f"    routed to {_plain(routing.get('route'))}{proposal}: {_plain(routing.get('reason'))}")
+        qualification = _qualification_summary(finding)
+        if qualification:
+            typer.echo(f"    {qualification}")
         for key in finding.get("evidence") or []:
             typer.echo(f"    {_plain(key)}")
 
@@ -404,4 +528,8 @@ def findings_dismiss(
     if as_json:
         _echo_json(data)
         return
-    typer.echo(f"Dismissed: {data['id'][:8]} {data['kind']} on {_plain(data.get('node_name')) or data['node_id'][:8]}")
+    subject = (
+        _plain(data.get("node_name") or data.get("agent_name"))
+        or (data.get("node_id") or data.get("agent_id") or "")[:8]
+    )
+    typer.echo(f"Dismissed: {data['id'][:8]} {data['kind']} on {subject}")

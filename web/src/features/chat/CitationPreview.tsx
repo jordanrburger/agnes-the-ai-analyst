@@ -4,9 +4,10 @@ import { StateView } from '../../patterns'
 import { SidePanelSection } from '../../patterns/SidePanel'
 import type { FilePreview } from './api'
 import type { PreviewTarget } from './sessionFiles'
+import { sessionFetch } from '../../api/sessionExpiry'
 
 const loadPreview = async (url: string): Promise<FilePreview> => {
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     credentials: 'same-origin',
     headers: { Accept: 'application/json' },
   })

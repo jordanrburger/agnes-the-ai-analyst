@@ -32,5 +32,5 @@ def _request(query: str) -> Request:
 def test_apps_list_opens_artifacts_filtered_to_apps(merged, artifacts_on, query, expected, monkeypatch):
     monkeypatch.setattr("app.web.spa.get_artifacts_apps_merged_enabled", lambda: merged)
     monkeypatch.setattr("app.web.spa._artifacts_available", lambda: artifacts_on)
-    monkeypatch.setattr("app.web.spa._data_apps_nav_enabled", lambda: True)
+    monkeypatch.setattr("app.web.spa.data_apps_nav_enabled", lambda: True)
     assert REDIRECTS["apps_into_artifacts"](_request(query), None) == expected

@@ -36,7 +36,6 @@ const NATIVE_ELEMENT_CEILING: Record<string, TagCounts> = {
   'src/features/artifacts-filters/DesignSystems.tsx': { a: 3 },
   'src/features/artifacts-filters/Menus.tsx': { a: 2 },
   'src/features/artifacts-filters/NewArtifactDialog.tsx': { a: 1 },
-  'src/features/artifacts-filters/WatchChannelDialog.tsx': { a: 3 },
   'src/features/catalog-package-detail/HeaderActions.tsx': { a: 1 },
   'src/features/catalog-package-detail/sections.tsx': { a: 3 },
   'src/features/catalog-recipe-detail/HeaderActions.tsx': { a: 1 },

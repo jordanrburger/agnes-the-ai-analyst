@@ -129,12 +129,38 @@ def annotations_of(obj: dict) -> list[dict]:
     return found
 
 
+def _is_applied_caveat(annotation: dict, applied: set[str]) -> bool:
+    return (
+        isinstance(annotation.get("id"), str)
+        and annotation["id"] in applied
+        and annotation.get("op") == "append_caveat"
+        and bool(annotation.get("text"))
+    )
+
+
 def caveats_of(obj: dict, applied_ids: Collection[str]) -> list[str]:
+    applied = set(applied_ids)
+    return [str(a["text"]) for a in annotations_of(obj) if _is_applied_caveat(a, applied)]
+
+
+def _addresses_metric(annotation: dict, metric_name: str) -> bool:
+    try:
+        address = parse_address(str(annotation.get("address") or ""))
+    except AddressError:
+        return False
+    return (
+        len(address.segments) == 1
+        and address.segments[0][0] == "metric"
+        and address.segments[0][1].casefold() == metric_name.casefold()
+    )
+
+
+def model_metric_caveats(model: dict, metric_name: str, applied_ids: Collection[str]) -> list[str]:
     applied = set(applied_ids)
     return [
         str(a["text"])
-        for a in annotations_of(obj)
-        if isinstance(a.get("id"), str) and a["id"] in applied and a.get("op") == "append_caveat" and a.get("text")
+        for a in annotations_of(model)
+        if _is_applied_caveat(a, applied) and _addresses_metric(a, metric_name)
     ]
 
 

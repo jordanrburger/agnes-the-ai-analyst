@@ -92,7 +92,8 @@ function PairForm({ client, seeds, candidates, onOpenChange, onCreated }: PairDi
           <Button
             type="button"
             variant="primary"
-            disabled={busy || chosen.length < 2}
+            disabled={busy}
+            disabledReason={chosen.length < 2 ? 'Pick at least two items.' : undefined}
             onClick={() => void submit()}
           >
             {busy ? 'Creating…' : 'Create folder'}

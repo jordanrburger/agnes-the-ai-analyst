@@ -5,6 +5,39 @@ first, see [`../ARCHITECTURE.md`](../ARCHITECTURE.md#visual-overview) — the la
 platform diagram, the analyst loop, and query routing, in
 [`diagrams/`](diagrams/).
 
+## Runtime shape
+
+An Agnes instance serves the web, the API and chat from **one app process**
+(`AGNES_ROLE=all`, one uvicorn worker), behind Caddy when the proxy runs
+(the `tls` profile; otherwise on port 8000 directly), with the **in-memory
+coordination backend and no Redis**. That is the shape to design for.
+Other containers (`scheduler`, the optional `telegram-bot`) are separate
+processes but serve no web traffic; a live notification the Telegram bot
+publishes reaches the app's WebSocket only when coordination is `redis`.
+
+The shipped configurations add Redis in two opt-in shapes only:
+
+| Shape | What runs | Web/API processes behind the proxy |
+|---|---|---|
+| Default | `app` (+ `scheduler`, sidecars) | one |
+| Extraction worker lane (`extraction_worker_enabled` in `infra/modules/customer-instance/`, which also provisions Redis; by hand, `--profile extraction-worker` in `docker-compose.yml` plus a Redis you run) | `app` plus one or more `extraction-worker` containers in the `worker` role that run extraction jobs and serve only internal health checks, and Redis so they share leases, counters and pub/sub with `app` | still one: with the shipped upstream defaults the proxy sends every request to `app` |
+| Role-split profile `mtier` (`docker-compose.mtier.yml`, `deploy/caddy/Caddyfile.mtier`, `scripts/dev/mtier-smoke.sh`) | `api1`, `api2`, one `gateway`, one `worker`, Redis | two `api` processes plus the single `gateway`; the only shipped shape with more than one |
+
+Other topologies — a hand-built role split that points `AGNES_API_UPSTREAM`
+/ `AGNES_GATEWAY_UPSTREAM` at separate services, `UVICORN_WORKERS > 1`, Redis
+on one process — pass the startup guards when their prerequisites hold, but
+nothing in this repository ships them.
+
+Text in this document about replicas, takeover or "across processes" applies
+to those opt-in shapes, and cross-gateway forwarding applies only when more
+than one gateway process runs, which no shipped shape does. A feature needs
+cross-process fan-out (pub/sub, forwarding) only when a producer and a
+consumer can run in different processes: job code the extraction worker
+runs, or a feature that must also work in the role-split profile. A route
+that must always reach one process goes in the `@gateway` path matcher of
+both `Caddyfile` and `deploy/caddy/Caddyfile.mtier`: in the default shape
+that is `app`, in the profile its single `gateway`.
+
 ## Top-Level Module Map
 
 ```
@@ -252,16 +285,17 @@ dispatch on the configured [analytics backend](#analytics-data-plane-legacy-vs-d
 
 ### rebuild() — legacy backend
 
-1. Open a **temporary** DuckDB file (`analytics.duckdb.tmp`).
-2. Scan `/data/extracts/*/extract.duckdb` (sorted, skips non-directories and missing files).
-3. Validate each directory name as a safe SQL identifier (`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`).
-4. For each source: `ATTACH '{db_file}' AS {source_name} (READ_ONLY)`.
-5. Handle `_remote_attach` — install extension, read token from env, ATTACH external source.
+1. Sweep `collection_*` extracts: drop `_meta` rows whose parquet is gone, and remove a source left with no rows and no files once its collection is deleted. Both backends do this (`ducklake` only for the rebuilt source on a per-source rebuild). Every edit to a collection extract, this cleanup and the `_meta` row and view a tabular upload, reingest or replace writes alike, replaces the file with an edited copy (`src/extract_edit.py`, the helper data app tables use too; the caller holds `rebuild_mutex`), because DuckDB refuses to open a file for writing while any reader has it attached, in the same process (`Unique file handle conflict`) or another one (`Could not set lock`). A WAL left by an interrupted in-place write is replayed into the copy, and the copy replaces both.
+2. Open a **temporary** DuckDB file (`analytics.duckdb.tmp`).
+3. Scan `/data/extracts/*/extract.duckdb` (sorted, skips non-directories and missing files).
+4. Validate each directory name as a safe SQL identifier (`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`).
+5. For each source: `ATTACH '{db_file}' AS {source_name} (READ_ONLY)`.
+6. Handle `_remote_attach` — install extension, read token from env, ATTACH external source.
    Skipped for a source with no registered `query_mode='remote'` row (see above).
-6. Read `_meta`, validate each `table_name` identifier, create `CREATE OR REPLACE VIEW`.
-7. Update `sync_state` in `system.duckdb` (mtime-based hash, no full file read).
-8. `CHECKPOINT` and close the temp connection.
-9. **Atomic swap**: `shutil.move(tmp_path, target_path)` — replaces `analytics.duckdb` in-place.
+7. Read `_meta`, validate each `table_name` identifier, create `CREATE OR REPLACE VIEW`.
+8. Update `sync_state` in `system.duckdb` (full content MD5 of each parquet).
+9. `CHECKPOINT` and close the temp connection.
+10. **Atomic swap**: `shutil.move(tmp_path, target_path)` — replaces `analytics.duckdb` in-place.
 
 ### rebuild_source(source_name) — legacy backend
 
@@ -660,7 +694,7 @@ validates the JWT and loads the user from `users` in `system.duckdb`.
 |----------|---------------|------|
 | `google.py` | `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` set | Google OAuth 2.0 / OIDC (Authlib). Domain restriction via `auth.allowed_domain` in `instance.yaml`. Workspace group memberships are pulled at sign-in (`source='google_sync'`; setup: [`auth-groups.md`](auth-groups.md)). Callback issues JWT cookie. |
 | `microsoft.py` | `MICROSOFT_TENANT_ID` + `MICROSOFT_CLIENT_ID` + `MICROSOFT_CLIENT_SECRET` set, **and** the tenant is a directory GUID / verified domain | Microsoft Entra ID OIDC (Authlib), single-tenant only — `common`/`organizations`/`consumers` are refused and leave the provider unavailable. Optional Graph group sync (`GET /me/transitiveMemberOf/microsoft.graph.group`, `source='microsoft_sync'`), off by default (`auth.microsoft.group_sync_enabled`); without it users land in `Everyone`. Setup + trust model: [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md). |
-| `email.py` | `SMTP_HOST` set | Magic link: `POST /auth/email/send-link` generates a token stored in `users.setup_token`; `POST /auth/email/verify` exchanges it for a JWT. SMTP relay is the only mail transport (SendGrid & co. via their relay host). |
+| `email.py` | `SMTP_HOST` set | Magic link: `POST /auth/email/send-link` generates a token stored in `users.reset_token`; the emailed link opens `GET /auth/email/verify`, a page that creates no session, and its **Sign In** posts `POST /auth/email/verify/confirm` with the `web_csrf` pair to set the session cookie; `POST /auth/email/verify` exchanges a token for a JWT for programmatic clients. SMTP relay is the only mail transport (SendGrid & co. via their relay host). |
 | `keboola.py` | Keboola OAuth client + stack URL configured, bound to a project (or a multi-project discovery mode) | Keboola OAuth against the stack; the access token is verified at `/tokens/verify`, and project membership, not `allowed_domain`, is the trust boundary. Separately, `app/auth/keboola_header.py` accepts an `X-StorageApi-Token` header as API auth for existing users only, behind the `keboola_token_header` switch (`auth.keboola.allow_token_header`, off by default). |
 | `sso.py` | Postgres backend + an enabled `sso_config` row with a client secret and an email-domain allowlist | Runtime-configured external Entra ID OIDC login (`/api/admin/sso/*`), read live from the database. |
 | `password.py` | Always registered | Email + password with hashed credentials. `POST /auth/password/login` is the programmatic route: the CLI and the desktop client exchange credentials for a bearer JWT there. |
@@ -716,52 +750,39 @@ All routes are FastAPI `APIRouter` instances registered in `app/main.py`.
 `POST /auth/token`, `POST /auth/logout`,
 `GET /auth/google/login`, `GET /auth/google/callback`,
 `POST /auth/email/send-link`, `POST /auth/email/verify`,
+`POST /auth/email/verify/confirm`,
 `POST /auth/password/login`
 
 ### Web UI (`app/web/`)
 
-HTML dashboard routes served by Jinja2 templates (`app/web/templates/`), registered last
-in `app/main.py` (catch-all). Route handlers live in `app/web/router.py` and return
-`templates.TemplateResponse(request, "<name>.html", ctx)`.
+Every page is React (decision D66). One catch-all `GET` (`spa_catch_all` in
+`app/web/spa.py`, installed by `install_shell_catch_all` ahead of the final
+`_catch_all_404` in `app/web/server_routes.py`) matches the path against the
+`route` records in `web/pages/` and renders the SPA document:
+`spa_document.html` for the app and admin chrome, `spa_document_bare.html` for
+the bare chrome (sign-in and other public pages). A path that another server
+route would claim gets the same handler registered ahead of it, unless that
+route renders the shell itself (`_serves_its_own_shell`, today `/admin/chat`).
+The server keeps only what the document needs before the client starts:
+whether the route is public or session-only, a signed-out caller on a
+non-public route sent to `/login?next=…`, the admin `requires` gate of an
+admin route (`_requires_refusal`, 403 before the document is served), its
+server redirect, its title and chrome, and the bootstrap JSON. Guards, other
+access checks and missing-entity 404s belong to the API the page calls (D52); the
+React router, rail and admin navigation take it from there with no document
+reload. A first document load is labelled with the matched route's path in the
+HTTP metrics (`PAGE_TEMPLATE_SCOPE_KEY`, `path_template_of` in
+`app/observability/metrics.py`).
 
-**Base-template hierarchy (the design-system page shell — #367 / #482).** Every page
-`{% extends %}` one of three bases:
-
-- **`base_ds.html` — the canonical base.** Loads the stylesheets in the required
-  order (`style-custom` → `design-tokens` → `components` → `stack_card` → the
-  attribute-scoped `rail`/`paper-skin` sheets), sets
-  `<html data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail">`
-  + the favicon, renders the production nav (`_app_rail.html` — the only chrome;
-  the topnav chrome (`_app_header.html`) was retired in Wave 0, 2026-08 —
-  `get_ui_layout()` always returns `"rail"`, and a configured
-  `instance.ui_layout` / `AGNES_UI_LAYOUT` is ignored with a startup warning),
-  the canonical `.container` shell, the operator
-  `custom_scripts` placements (`head_start` / `head_end` / `body_end`), and the global JS
-  (`_app_scripts.html` — undo toast, modal-Esc, command palette, admin shortcuts). It
-  **auto-imports `_components.html` as `ds`**, so pages call `{{ ds.button(…) }}` without
-  importing. Body extension point: `{% block content %}`. Blocks: `title`, `head_extra`,
-  `body_attrs`, `container_modifier`, `hero`, `flash`, `content`, `extra_scripts`,
-  `scripts` (plus `layout` to opt out of the `.container` wrap entirely, e.g. full-width
-  pages like `dashboard`).
-- **`base_page.html` — content-page shell (extends `base_ds`).** Adds the standard chrome:
-  an automatic gradient hero (`_page_hero.html`, rendered from top-level
-  `page_hero_eyebrow` / `page_hero_title` / `page_hero_subtitle` vars) + `{% block toolbar %}`
-  + `{% block page %}`. Use it for pages that have a hero (and optional toolbar).
-- **`base.html` — legacy.** Only bespoke/unmigrated pages still extend it: the
-  catalog/marketplace `*_detail` card-hero pages and the `_message` partial are
-  intentionally kept; any others are migration-tail follow-ups. **Do not build new pages
-  on `base.html`.**
-
-Shared partials: `_page_hero.html` (canonical hero), `_components.html` (the `ds.*` macro
-library — buttons, panels, tabs, …), `_app_rail.html` (nav), `_app_scripts.html` (global
-JS). Component CSS lives in `app/web/static/` (`style-custom.css` + `css/*.css`); all colours
-come from `--ds-*` tokens in `css/design-tokens.css`.
-
-Anti-drift is enforced by `tests/test_design_system_contract.py`: leaf templates may **not**
-reintroduce a `.container:has()` width opt-out or a bare `:root {}` token block, must use the
-canonical primitives (not deprecated class aliases), and must reference `var(--ds-primary)`
-rather than `var(--primary)`. The build recipe is under **Extending the Platform → New Web
-Page**.
+The document's Jinja context comes from `app/web/router.py` (`_chrome_ctx`,
+`_build_context`) and its partials under `app/web/templates/`
+(`_app_scripts.html`, `_shared_globals.html`, `_app_rail_react.html`,
+`_app_rail_overlays.html`, `_issue_dialog.html`, `_footer.html`, `_theme.html`,
+`_theme_resolve.html`, `_view_as_banner.html`, `_identity_watch.html`, …). The
+only other template is `data_app_waking.html`, the data-app proxy's holding
+page. Shared CSS lives in `app/web/static/` (`style-custom.css` + `css/*.css`);
+colours come from the `--ds-*` tokens in `css/design-tokens.css`, which React
+reads too. `tests/test_design_system_contract.py` guards those stylesheets.
 
 ---
 
@@ -779,12 +800,12 @@ Docker Compose service.
 | `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
 | `kai_engine_stub` | `kai-stub` | Always-on (dev only) | Local stand-in for the chat engine so the chat UI can be exercised without real credentials. |
 | `slack_bot` | in-process | Started by the FastAPI app | Slack chat surface (Socket Mode client, events, interactivity, identity binding) — a library package imported by `app/main.py`, not a separate compose service. |
-| `teams_bot` | library only | — | Bot Framework request-signature verification (`services/teams_bot/sigverify.py`); no Teams route is wired in `app/` yet. |
+| `teams_bot` | in-process | Served by the FastAPI app | Microsoft Teams bot, behind the `teams_bot` switch: Bot Framework request-signature verification (`sigverify.py`), the `teams.*` settings (`config.py`) and the vault-held app password (`secrets.py`, set through `/api/admin/teams-secrets`), and the Teams Account Link (`binding.py`: one-time hashed codes and the Postgres-only `teams_identities` / `teams_binding_codes` tables, confirmed through `/api/teams/bind` and the `/teams/bind` page), and the messaging endpoint `/api/teams/messages` (`events.py`: Bot Framework token plus `serviceurl` claim check, ack-then-async; 1:1 chats, plus @mentions in a channel or group chat enabled by a `teams_channel` grant, on a `teams_thread` session mapped in the Postgres-only `teams_threads` table; `sender.py`: client-credentials token, replies only to the Teams connector host). It sends an unlinked person a binding link; a linked person's 1:1 message runs a chat turn on a `teams_dm` session (one active session per person; `new` archives it): `events.py` opens or reuses it and sends the message, and `sink.py` (`TeamsSinkBridge`) posts the answer back to the Teams chat, in chunks, with a typing indicator. On another gateway the message carries a `reply_origin` (`app/chat/reply_origins.py`) so the owner builds the same sink. |
 | `session_pipeline` / `session_processors` | (driven by scheduler / worker) | per job | Shared session-ingestion runner + per-corpus processors (verification, facets, …) behind `POST /api/admin/run-session-processor`. |
 
-**Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot, and `app/services/agent_attention_notify.py`, which tells a schedule's owner — payload `kind: "agent_schedule_attention"` with `title`, `message` and `url` — the first time that schedule's unattended run fails, asks a question or has a tool call refused, never on a repeat or for a run someone watched; live delivery only, it adds no Inbox item because run alerts are shown on the Agents page) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis`.
+**Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot, and `app/services/agent_attention_notify.py`, which tells a schedule's owner — payload `kind: "agent_schedule_attention"` with `title`, `message` and `url` — the first time that schedule's unattended run fails, asks a question or has a tool call refused, never on a repeat or for a run someone watched; live delivery only, it adds no Inbox item because run alerts are shown on the Agents page) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis` (opt-in shapes only; in the default one-process shape publish and subscribe meet in the same process for producers inside `app`, while the Telegram bot, a separate container, reaches the WebSocket only with `redis` — see [Runtime shape](#runtime-shape)).
 
-**Multi-replica chat HA** (wave-2F): `ChatManager` state — previously a
+**Multi-replica chat HA** (wave-2F; needs more than one gateway process, which no shipped shape runs — the default's one gateway is the `app` process and the `mtier` profile has one `gateway`, so the forwarding below does not happen there): `ChatManager` state — previously a
 single process's in-memory dicts — is now coordination-backed so chat can
 run on any number of `Role.GATEWAY` replicas once `coordination.backend:
 redis`. A **routing lease** (`app/chat/routing.py`, key `chat:{chat_id}`)
@@ -860,6 +881,180 @@ groups match its audience and who is granted one of its memory domains. See
 [`corporate-memory-v2.md`](corporate-memory-v2.md) → *Delivery (M3)*.
 
 ---
+
+## Source anchors: graph evidence beyond documents
+
+A graph Claim needs a `corpus_file_id`, and every read path decides visibility from
+it. A Claim whose source is a Source Record (an artifact, a table, a metric, a skill or a memory item so far) keeps
+those columns by citing a **source anchor**: a `corpus_files` row with no chunks and
+no blob, in a hidden `anchor_<kind>` collection, with the object's id in
+`corpus_file_sources.source_stable_id`. `sha256` holds a hash of the source's fields.
+`anchor` is a word for code; users and admins see **Source Record**. Switch:
+`graph_source_anchors`. Writer: `source_anchors_repo()`, PG-only.
+
+**Read rule (`src/source_anchors.py`, `ReadScope`).** The source decides on every read:
+
+- `SourceAnchorGate` calls each kind's reader and maps the answer to anchor file ids.
+  `ReadScope` then admits a Claim in an anchor collection only through those ids, or
+  through the whole collection when the reader answers "all". `@prepares_source_anchors`
+  runs this before any public `GraphPgRepository` method that takes a `scope` opens a
+  connection, with no connection held while readers run.
+- A reader that raises, or a kind with no reader, returns nothing. The writer refuses a
+  kind with no reader.
+- Anchor collections are removed from every readable set and refuse grants, so a grant
+  to Everyone cannot skip the check. `file_corpora` lookups and `/api/collections/{id}`
+  routes do not see them, including for admins.
+- Names follow the file through `node_alias_file_sources`, never the collection.
+- A table anchor says only "may read this table". Access policies do not reach the graph, so no row value may be written on a table anchor: a row filter or column mask would have nothing to apply to. `add_claim` enforces it for every path that writes a Claim: on `anchor_table` a Claim must be a node Claim with no attributes, whose quote equals `table_registry.name` read in the same transaction. Internal tables get no anchor.
+- A metric is readable when every table it names resolves and is readable, as on the metric API, so a metric naming no table is readable by everyone. Only its display name enters the graph.
+- A skill follows its own rule, not a catalogue. A plugin's skill is readable when the plugin is in the caller's served set (`served_plugin_keys`, the set `resolve_allowed_plugins` serves), which has no admin shortcut. A Store skill follows `store_audience` (`app/store_audience.py`), the rule `GET /api/store/entities` lists by. A restricted principal gets the plugins of its live intersection, and only approved Store items in it. The source id is the skill's path under `/marketplace/`: `curated/<marketplace>/<plugin>/skill/<name>` or `flea/<entity id>`.
+- A memory item is readable when `select_items(audience_for(caller))` returns it, the same answer as delivery, so a person who dismissed an item stops seeing its Claims. Only scopes with `Scope.organisational` enter. The writer refuses any other item, or one that is not active, on every path: `ensure_source_anchor`, `write_record` and `add_claim`. The item's own Claim quotes its statement, equal to the current revision, so a person who may read the item reads there whatever the statement names.
+- An admin keeps `unrestricted`, the fast paths and the admin surface shortcuts
+  (`admin_surface_open`: correcting a subject, the corrections export, ingest reports)
+  only while every anchor collection that exists answers "all". A credential that is
+  narrowed (`surface='stack'`) or paused never gets "all" from the artifact reader.
+- Without them, an admin who reads every collection keeps four abilities, each by the subject's own
+  evidence (`src/sharepoint_access/admin_surface.py`). Correcting a subject needs a readable Claim of its
+  own, so a subject behind a refusing kind answers 404, as an unknown id does. The corrections list and
+  the `PUT` response keep only the names `alias_visible` admits (`readable_natural_keys`), and an edge
+  endpoint it refuses becomes `None`; the stored snapshot stays whole, and a correction whose subject no
+  longer exists stays out. Ingest reports stay whole for document collections. SharePoint scope counts
+  follow `document_evidence_open`. Any other admin gets no names and `unavailable` counts.
+- A `revealed` correction shows attributes but never the name of a source the reader
+  cannot open: anchor-only aliases stay hidden, and `collection_graph_summary` blanks the
+  document name in a conflict entry when the caller cannot read that document. Document
+  aliases on a revealed subject stay visible, as spec §4 and its S9 test pin.
+- Over `MAX_READABLE_ANCHORS` (10,000, the size the array form was timed at) a caller's
+  anchored Claims are hidden and a warning is logged.
+
+**Off states.** While no anchor collection exists, graph reads are byte-for-byte what
+they were, plus one check for an anchor collection before the read. Once one exists,
+with the switch off, or `sharepoint.read_model: document` with
+`graph_source_anchors_document_mode` off, anchored Claims are hidden from everyone and
+none can be written. With it on, document mode reads them through the same arm:
+`fact_claim_visible` gains an anchored branch next to the ACL-membership and audience
+branches, names follow `node_alias_file_sources` per anchor file, and unpinned `edges`
+take the type-first plan (`graph_type_first_edges`), which ticket 13 of the company-graph
+map timed.
+
+**Record Route (`src/record_route.py`).** The `graph-record-reconcile` job runs hourly on
+Postgres, does nothing unless `graph_record_route` and `graph_source_anchors` are both on,
+and calls no model. For each kind it reads the source's own table, hashes the fields its
+Claims come from (the name, the update time and the outgoing relationships) and compares that with the
+anchor: same hash, nothing; different, the anchor's Claims and name are replaced in one
+transaction through `add_claim`; source gone, the anchor is deleted; no anchor, one is
+created. `sweep_orphans` runs after any change. Relationship types are the constant
+`CORE_EDGE_TYPES` (`artifact uses table`, `artifact uses metric`, `metric computed_from
+table`, and `skill` or `memory` `mentions table`, `metric` or `organisation`), and the writer refuses anything else. An edge Claim's quote is always its source's
+own name, never the other end's, and the other end's name only comes from its own anchor,
+so a reader of a shared artifact who cannot read the table sees the relationship with an
+opaque id. An artifact whose head queries can't be resolved keeps what it had and counts as an
+error, so a failing lookup can't remove its links.
+
+**Skills and memory (`graph_record_skills_memory`).** Their own switch, because
+`graph_record_route` on an instance would otherwise bring new kinds with no decision. Off, the
+sweep skips both kinds, the writer refuses them, the readers answer nothing and any anchors stay
+stored but hidden. These readers never answer "all", so while either kind has an anchor an admin has no
+`unrestricted` and no `admin_surface_open`. An admin who reads every collection keeps the rollups for document
+evidence (`document_evidence_open`): a subject with a Claim in a document collection, or in the collection of a kind
+that answers "all", is readable by them. Library collection counts and `collection_graph_summary` read the rollups
+(`rollups_answer_for`, never for a refusing kind's collection). The type map, facets and per-collection counts split
+candidates (`node_evidence_split`, `edge_evidence_split`): those with such a membership row pass as they are, and only
+subjects whose every membership row sits in a refusing kind's collection take the checked rule, row by row. Paged
+`edges` reads keep the checked path, which stops at the page. In `all_evidence` mode a subject with a Claim the admin
+can't read is hidden, so every read takes the checked path there while a kind refuses, and on a large graph that can
+pass the time limit. An anchor collection with no files does not count. `POST /api/admin/graph/records/remove` removes a kind's anchors, rollup rows and collection,
+refuses while the switch is on, and is safe to rerun. The sweep reads
+`SKILL.md` only, not a skill's other files, and `type=skill` Store items only, not the skills
+inside a Store plugin. A disabled plugin keeps its anchors, hidden by the reader, so enabling it
+restores them. A plugin folder or Store folder that is missing or unreadable, or a `SKILL.md` over
+`MAX_SKILL_BYTES` (1 MB, because each table and metric name is searched across the text), keeps what it
+had and counts as an error. A marketplace sync runs the sweep for `skill` after it finishes; a failure or a
+running sweep leaves it to the hourly one. An item is written by the sweep once it is active, and nothing
+is written at capture. Retiring an item hides it at once, through the reader. `retire_item` and `decide` then
+delete its anchor after their commit; a decision request that resolves a conflict decides inside its own
+transaction, so that anchor waits for the next sweep.
+
+`src/record_mentions.py` finds `mentions` by exact, case-sensitive name, with no LLM call. A
+name of five or more characters holding an underscore, a digit or a space matches as a whole word. Any
+other table name matches only as `` `name` `` or `name.column`, and any other metric name only as
+`` `name` ``, because ordinary words such as `order` and `issues` are also table names. A memory item's
+`entities` match exactly, or as `table.column`, with no such limit. Measured on a sample of 91 real
+skills and items against 142 tables and 246 metrics, judged by hand: matching every name exactly gave
+142 links, 92 of them false; this rule gave 58, 1 of them false. It misses a common word used in
+prose, such as "the Jira organizations table".
+
+**Organisations from an Entity List (`graph_record_organisations`).** An admin names one registered table in
+`graph.organisation_list_table`, with `organisation_list_id_column` and `organisation_list_name_column`, read on
+every call. Each row is one `organisation` node, keyed `organisation:id:<row id>`, so two rows with one name stay
+two nodes; a second node with a taken name is labelled with its anchor's random id, never the row id. The sweep
+reads only those two columns, through `policied_relation` and `get_analytics_db_readonly` (`src/organisation_list.py`),
+and the anchor's only Claim quotes the row's name: `add_claim` refuses anything else on `anchor_organisation`,
+including an attribute or an edge Claim, and still refuses any row text on `anchor_table`. Its reader answers all
+or nothing: "all" when the switch is on, the caller may read the list table (`get_accessible_tables`, the table
+reader's rule), the table has no `access_policy_sql` and isn't internal, and nothing otherwise or on any error.
+Answering as one collection keeps a list of any size clear of `MAX_READABLE_ANCHORS`. The same three conditions are
+checked when the setting is saved (`422 organisation_list_<reason>`), by the writer on every anchor and by the sweep:
+while a policy is attached the reader hides every list-made name at once and the next sweep deletes every anchor,
+past the delete share (`list_refused`); so does an internal table. Only those two pass the guard: a list that is
+unregistered or no longer named hides at once too, but its anchors go only within the usual share, and a list that
+can't be read stops the kind with nothing deleted. Until then a node a readable skill or memory item mentions stays reachable
+as an unnamed endpoint, as a table's does. A citation opens the list table's catalog page, never a row, and the hash includes the table, so naming another
+list with the same ids repoints the citations and keeps the nodes.
+
+A skill's or memory item's text, and a memory item's `entities`, link to a row only when exactly one row matches
+at `exact_core` (`src/facts/resolution.py`'s legal-form and stopword tokens dropped, with a dotted form such as `a.s.`,
+`s.r.o.` or `S.A.` counted as its token). Two or more rows link to
+neither, and the mention is counted in the kind's `ambiguous` and listed by
+`GET /api/admin/graph/organisations/review`, which writes nothing and answers for the caller: it needs the list
+table, and shows only the names and mentioning sources they may read. Prose matches only a whole name: every word as
+the row capitalises it, no capitalised word joined before or after, and a one-word name only with a capitalised
+or dotted legal form after it ("Quillfeather, Inc.", "Quillfeather a.s.") or an inner capital ("TessaLoop"). A name whose core is under four
+characters is never matched. Measured read-only on the internal instance's CRM account list (6,990 rows, 115 cores
+shared by two or more rows, covering 235 rows), judged by hand. Against 26 memory items and 50 marketplace skills,
+matching every core gave 96 links, about two-thirds of them ordinary words that are also account names; this rule
+gave 8, all right, and no ambiguous mention. Against a larger sample, 30 memory items and 91 skills, it gave 33 links to
+13 accounts: 32 named the right company and 1 was a namesake, reached through a memory item's `entities`, with 4
+ambiguous mentions. Of the 32, 28 named a tool, vendor or competitor the list also holds as an account, and 4 a
+customer, so a list that keeps vendors produces mostly vendor links. It misses a one-word name written plainly, such as
+a customer's bare brand name. Organisations from other evidence (Claim Extraction) are never merged by the sweep, because
+correcting the row couldn't undo it: the review lists one matching exactly one row as an entry for
+`POST /api/admin/graph/merges/apply`, one matching several under `ambiguous`, and one matching none as a name
+seen but not on the list.
+
+Guards, because a sweep deletes: existence comes from the source's table and never a
+reader; an error reading a kind stops that kind and deletes nothing; a run deleting more
+than `MAX_DELETE_SHARE` of a kind's anchors (or `MIN_DELETE_ALLOWANCE`, if larger) stops
+and reports. `POST /api/admin/graph/records/reconcile` runs a sweep by hand and alone can
+pass `allow_large_delete`, for one named kind; the job ignores its payload, because
+`POST /api/jobs` takes any payload from any admin credential. The route refuses a chat or
+MCP connector token. Unshare and trash write nothing. Artifact purge, table unregistration,
+metric deletion and memory retirement (see above for one exception) delete the anchor and its names after their own commit, with any
+switch state, and never fail the source's operation.
+
+The core ontology is that constant and is not a semantic model: it carries no
+`ontology_node_type:` marker, so `render_ontology` and the extraction fingerprint never see
+it. Node keys are stable ids (`<kind>:id:<id>`) and never appear as a label; a title is only
+an alias, and two objects with one title keep two nodes, the second named `title [id]` (an organisation's
+second is named after its anchor's random id, so a list row id never shows). Each
+name also gets a hidden `<kind>:<slug>:~` alias, because name search matches slugs, so a title
+with a space or a three-letter metric name can be found.
+
+**Citations.** A readable anchored Claim carries `source_record: {kind, id, url, label:
+"record"}`, where `url` is the source's own page (`/artifacts/<id>`, `/catalog/t/<id>`,
+`/metric-catalog/<id>`), which applies its own rule when opened. The writer sets the URL.
+A metric's `url` is null while metric governance is off, because the metric catalog page
+does not exist then.
+It is absent when the Claim is not readable, including on a `revealed` subject. A file card
+gives an anchored Claim no collection slug, and the Library evidence panel shows the quote
+and a link instead of a preview.
+
+**Read cost.** While anchored Claims are live, type-only search finds readable candidates with
+a join rather than the correlated evidence test, which degrades to one scan per candidate once
+the planner stops hashing it. Any other state keeps the old SQL.
+
+**Still open.** Skills and memory. How a chat answer words a citation is left to the agent,
+which gets the fields above.
 
 ## Hosted Data Apps
 
@@ -954,6 +1149,85 @@ app (the new
 or MCP `data_app_set_data_identity`. A draft inherits its parent app's data identity when it is created and follows later changes to it. Full rationale:
 [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
 
+**Jobs** (`agnes-config/jobs.json`, rollout switch `data_app_jobs`, Postgres-only
+tables `data_app_jobs` and `data_app_job_runs` from Alembic `0523_data_app_jobs`,
+`data_app_jobs_repo`, `app/services/data_app_jobs.py`): a prod deploy of an
+internal-repo app reads the file at the deployed sha next to `tables.json`
+(`apply_jobs_file`) and replaces the app's job rows with the ones it declares,
+also while the switch is off; an invalid file is a note in the deploy answer and
+leaves no job, and a rollback re-reads the file at the sha it rolls back to.
+Definitions are rows of their own table rather than a column of `data_apps`, so
+the feature stays Postgres-only without a DuckDB sibling, and a job keeps its
+`defined_at`, the anchor of its schedule before its first run, across deploys
+that leave its schedule alone. The scheduler row `data-app-jobs-due` runs every
+minute on every Postgres instance, whatever the switch says, and enqueues the
+worker kind of the same name under a fixed idempotency key, so a tick still
+running dedupes the next. Each tick reaps first: an exited container's run is
+recorded (`succeeded` for exit 0, `timed_out` for 124, `failed` otherwise) with
+its exit code, last line and the last 64 KiB of output, and the container is
+removed with its config directory; a container still running two minutes past
+`timeout_s` is stopped and recorded `timed_out`; one the runner no longer has,
+once the runner's `up` budget has passed, is `lost`; and a job container with
+no running row is removed. Only while the switch is on does it then start every
+job whose schedule is due since its last run, or since `defined_at`, on a prod
+app that is deployed and `running`, `sleeping` or `deploying`. With the switch
+off the tick still reaps the runs already running, so they are recorded,
+stopped at their time limit and removed with their tokens; a manual start
+answers `409 data_app_jobs_disabled`. A manual start is also refused with
+`409 data_app_not_running` while the app is stopped or failed. The worker never
+waits on a container: the minute tick is the poll, so no worker slot is held for
+a job's lifetime and a restarted worker loses nothing. The run row is written
+before the container exists, under a partial unique index that admits one
+`running` run per job (`409 data_app_job_running`).
+A run's container (`POST /apps/{slug}/jobs/{run_id}/up` on the apps-runner, with
+`status`, `logs`, `stop` and `rm`) is `agnes-dataapp-<slug>_job-<run_id>`,
+labelled with the app, the job and the run, so `GET /apps` reports it as
+`kind: job`. The runner sets the isolation itself whatever the spec asks: the
+internal app network (created internal, refused when it exists and is not), every
+capability dropped, no new privileges, a bounded pids limit, memory under the same
+host memory admission as the web container, no ports, no restart policy, no
+health check, an init process, `config.json` mounted read-only at `/data` from
+`apps/.jobs/<run_id>`, and the app's cache volume. Its entrypoint
+(`src/data_apps/spec.py::build_job_spec`) is `timeout --kill-after=30 <timeout_s>`
+around the runtime image's own steps (`export_secrets`, `hooks/bootstrap-app.sh`,
+which clones `agnes-live`, then the app's `keboola-config/setup.sh`) and
+`exec sh -c "$AGNES_JOB_COMMAND"` in `/app`, so the time limit holds while no
+worker runs. Each run gets its own `AGNES_TOKEN` and git credential, minted at
+start like the web container's (`mint_job_credentials`): for an app bound to a
+service account they belong to the account; any other app's run gets the owner's,
+and a viewer-mode app's job has no viewer
+and reads as the owner, like the web container's own calls. The run's
+`AGNES_TOKEN` carries the token scopes `data-app:<slug>` plus the job rights
+(`users.job_scopes`) of the bound service account (none for an owner-run app)
+and a `job_run` claim with the run id. Its token scopes are its whole reach:
+the hosted-app data surface and this app's own tables and files routes, plus
+the routes its job rights name, never another app's. `resolve_token_to_user`
+refuses it as soon as its run row is no longer `running`, looked up on every
+request; the web container's runtime token has no token scopes and is checked
+as before. Audit rows that the `/api/own-groups` writes and `PUT
+/api/service-problems` write with a job run token carry `data_app_slug` and
+`job_run_id`. The run's two tokens are named
+`data-app-job:<slug>` and `data-app-git:<slug> (job <run_id>)`, live `timeout_s`
+plus ten minutes, and their ids are stored on the run row. They are deleted when
+the run is recorded, when the start fails, when the app is stopped or deleted, on
+owner transfer, when the app's identity changes (bind, unbind, rebind) and when
+its service account is deactivated; a run is marked finished only once its
+tokens are deleted, so a failed delete is retried on the next tick. Each start
+writes the audit event `data_app.job_run` with the job, the run, who or what
+started it, the deployment id, the deployed sha, the data identity and, for a
+bound app, the service account id. For an app bound to a service account, a
+`failed`, `timed_out` or `lost` last finished run of a job is a service problem
+(source `job:<slug>`, one problem per job) in every admin's inbox; the job's next
+good run, removing the job, unbinding the app or deleting it closes it. An
+unbound app's jobs report nothing to admins. The service-account detail
+(`GET /api/admin/service-accounts/{id}`) lists the apps bound to the account
+with each job's last run. Egress goes through the data-apps egress proxy
+like the web container's. The proxy cannot tell which app a connection comes
+from: it reads only the request line and the target, never a
+`Proxy-Authorization` header or the peer address, and the data-apps instance
+runs with a static `EGRESS_ALLOW_HOSTS=*`, so a per-app host list is not enforced
+and the instance-wide allowlist is the bound.
+
 With a BigQuery table in `passthrough` enforcement mode, a viewer-identity
 app's reads of it run inside Agnes under the viewer's own delegated Google
 credential (`connectors/bigquery/delegated.py`); the credential never reaches the
@@ -1026,7 +1300,21 @@ the browser also sends it to `<slug>.<subdomain_base>`, where
 the viewer. The proxy keeps an app's HTTP responses from touching that cookie
 (#5582): it drops an app `Set-Cookie` that names an Agnes cookie (`access_token`,
 `web_csrf`, `agnes_*`, `adp_preview*`), drops one whose `Domain` is not the
-app's own host, and drops `Clear-Site-Data`. It cannot stop the app's own
+app's own host, and drops `Clear-Site-Data`. On the main host (path-prefix
+serving at `/apps/<slug>/`) it also drops a `Set-Cookie` for Starlette's
+`session` cookie (OAuth state and `login_next`), one whose `Path` lies outside
+`/apps/<slug>/` or that carries a `Domain`, one whose last `Path` is missing,
+empty, relative or longer than 1024 bytes after trimming spaces and tabs (browsers
+ignore such a `Path`) when the request URL does not literally start with
+`/apps/<slug>/` (a percent-encoded `/apps%2F<slug>%2F...` gives it a default
+path of `/`), and the origin-wide
+`Service-Worker-Allowed`, `Strict-Transport-Security`, `NEL`, `Report-To`,
+`Reporting-Endpoints`, `Set-Login`, `Alt-Svc`, `Accept-CH`, `Critical-CH`,
+`Origin-Agent-Cluster`, `Sec-Session-Registration` and
+`Secure-Session-Registration` headers, so an app's HTTP responses cannot set
+cookies for, register a service worker over, or change browser policy for the
+rest of the Agnes origin. On its own subdomain an app keeps its own `session`
+cookie. It cannot stop the app's own
 script. JavaScript on the app host can write
 `document.cookie = "access_token=<value>; domain=<D>; path=/"` for a parent
 domain `D` other than the real cookie's own. A write for the real cookie's own
@@ -1178,6 +1466,7 @@ per app:
 ${DATA_DIR}/extracts/data_app_<app_id>/
 ├── extract.duckdb                        # _meta row + inner view per table
 ├── .locks/<view>.lock                    # fcntl advisory lock, one per table
+├── .locks/extract.duckdb.lock            # serializes writes to extract.duckdb
 └── data/<view>/
     ├── _schema.parquet                   # 0-row typed part, rewritten on column add
     ├── 20260909T101500123456Z-3f9c2a1b.parquet   # one part per append request
@@ -1196,9 +1485,28 @@ view name budget is 64 characters (`src/identifier_validation.py`); a
 declaration that would exceed it is refused (`422 table_id_too_long`,
 reporting the remaining budget) rather than silently truncated.
 
+Every write to `extract.duckdb` (declare, evolve, delete, the `_meta` stats
+refresh) goes to a private copy that is renamed over the original, never to
+the file in place: DuckDB refuses a read-write open of a file that another
+connection in the same process has attached ("Unique file handle conflict"),
+and the per-request query readers, the view rebuild and the DuckLake ingest
+all hold it attached or open while they run. A reader keeps the file it
+attached, and the next attach sees the whole new file, never a view without
+its `_meta` row. A direct read-only open made while another connection in the
+process still has the old file open gets DuckDB's cached instance of the old
+file; the rebuild the write owes runs later and reads the new one. The copy
+holds only `_meta` and the inner views, and writes to one app's file take turns
+on `.locks/extract.duckdb.lock`, including the `_meta` stats refresh after every
+append.
+
 A declare writes the schema part and the `extract.duckdb` `_meta` row/inner
-view synchronously, then triggers one `SyncOrchestrator().rebuild_source()`
-so the new master view exists immediately. An append publishes its parquet
+view, the registry row and the declaration under the per-app lock, and answers
+without refreshing the master views: the refresh it owes goes to a
+`data-app-tables-rebuild` job (HEAVY lane), which runs `rebuild_source()` (a
+full `rebuild()` after a delete) once the analytics rebuild lock is free, so a
+declaration never waits behind a scheduled sync or another app's rebuild. Until
+the job lands the table takes appends but its master view does not exist yet
+(`"rebuild": "pending"` on the declare and `GET` responses). An append publishes its parquet
 part and then bumps the declaration's counters in Postgres; if that second
 step fails the part is withdrawn again (under the table lock) so the failed
 request leaves nothing behind, and a client-chosen `idempotency_key` makes a
@@ -1212,15 +1520,17 @@ refresh is best-effort (a same-process RW open of `extract.duckdb` can
 transiently collide with the read path's own attach; the nightly compaction
 sweep is the authoritative refresh). On the **DuckLake** analytics backend,
 which is copy-ingest rather than ATTACH, an append instead schedules a
-debounced per-source `rebuild_source()` (at most once per 60 s per source) —
-so a just-appended row can lag briefly before it is queryable there. Every
-rebuild the platform still *owes* (a declare/append/delete whose refresh
-failed, or a debounce timer a worker restart discarded) is also recorded as a
-marker file under `extracts/.data_app_rebuild_pending/<source>`: the next
-append or declaration on that source and the nightly compaction sweep pick the
-marker up and clear it once a rebuild succeeds, and the declare/delete
-responses and audit rows report `"rebuild": "pending"` rather than a silent
-success.
+debounced per-source `rebuild_source()` (at most once per 60 s per source, on
+a timer thread, never in the request), so a just-appended row can lag
+briefly before it is queryable there. Every rebuild the platform still *owes*
+is recorded as a marker file under `extracts/.data_app_rebuild_pending/<source>`:
+a declare/delete stamps a fresh token before its writes and again after them
+(a delete's marks it full), an append writes a plain `append` marker. A rebuild clears
+the marker only if it still holds the token read before the rebuild started, so
+a change stamped while a rebuild runs stays owed. The marker survives a worker
+restart; the queued job, the next append or declaration on that source and the
+nightly compaction sweep pick it up, and the declare/delete responses and audit
+rows report `"rebuild": "pending"` rather than a silent success.
 Declaring too many tables, too many columns, too large a request, or too
 much total data all fail with a typed error (`tables_quota_exceeded`,
 `too_many_columns`, `request_too_large`, …) rather than silently degrading.
@@ -1243,7 +1553,7 @@ operator resolves it, rather than merging the duplicates for good). Declarations
 compaction serialize on per-app/per-table `fcntl` advisory locks under
 `<source>/.locks/`, which are **host-local**: the assumption is one shared
 `DATA_DIR` per host (the compose topology, the same assumption the Jira
-connector's month-file locks make). A role-split deployment whose API
+connector's month-file locks make). A role-split deployment (the `mtier` profile) whose API
 replicas write the same `DATA_DIR` from different hosts must not enable
 app-owned tables until that lock is moved onto the coordination lease
 (`try_acquire_op_lease`); the Postgres `UNIQUE(app_id, table_name)` on
@@ -1385,6 +1695,24 @@ and log any error, so a bookkeeping failure never fails or changes a deploy.
 History is pruned to `data_apps.deployments_keep` (default 50, read on each
 insert) in the same transaction as the insert, and removed with the app.
 
+### Owner alerts
+
+Behind the `data_app_owner_alerts` switch, the owner of a hosted app (and only the owner) is told about
+production deploys and app errors. `_finish_deployment` (`app/api/data_apps.py`), the single writer of a deployment
+result, calls `src/data_apps/alerts.py::emit_deploy_result`; every error-state write goes through
+`alerts.mark_error`, which sets the state and emits `app_error` unless a recorded deployment already reports the
+failure (a context variable set by `recorded_deployment` and `run_recorded_deploy`). `emit` never raises, re-reads
+the owner and the active flag at send time, and records one `data_app_alert_events` row per event under a unique
+dedupe key; a repeat of the same error reason, a failed wake or a repeat of the same deploy failure inside
+`data_apps.alerts.cooldown_minutes` is stored as `suppressed`; a suppressed failed deploy still reaches the bell (while the bell is on for the app), every other
+destination records `suppressed`. Destinations are per app: the bell, the owner's linked Telegram chat, Slack channels (posted with
+`services/slack_bot/sender.py::post_channel_message_checked`, which returns Slack's answer) and signed webhooks.
+A webhook is delivered by the `data-app-alert-deliver` job through the pinned-IP transport of
+`app/chat/webhook_delivery.py` (https only, public addresses, re-validated before each send), with three attempts a
+minute apart; its signing key and full address are sealed together with the vault key, and the table keeps only the host (`https://host/…`). Every delivery lands in `data_app_alert_deliveries`
+(last 50 per app). A Slack channel or webhook belongs to the app's owner when it is added (an admin adding one for someone else records that owner; the audit entry names the admin) and is used only while that person is still the owner. On an ownership transfer the webhooks are switched off and the Telegram and Slack destinations are
+cleared. The tables are Postgres-only.
+
 ### Secrets and runtime settings
 
 A hosted app's secrets live in the one Fernet-encrypted `data_apps.secrets_enc`
@@ -1404,7 +1732,7 @@ sets one.
 
 `PATCH /{slug}` carries the post-create settings, planned by
 `_plan_runtime_settings` before any write. `idle_timeout_s` and `sleep_mode` are
-read live by the reaper and the wake path; `files_cache_ttl_s` is read live by
+read live by the reaper and the wake path; `criticality` (1 to 3, default 3, Postgres-only, revision `0509`) is read live by the autoscaling pass (`src/data_apps/autoscaling_run.py`, scheduled when the `data_app_autoscaling` switch is on) and decides how readily it grows the app; `files_cache_ttl_s` is read live by
 the app's own `/_files/*` route (`src/data_apps/files.py::serving_headers`)
 to set `Cache-Control` and is Postgres-only (A3, revision `0336`) like `size`
 below, so a DuckDB app-state backend refuses the write typed `501` and a row
@@ -1458,7 +1786,10 @@ apart so a 30-minute agent turn never holds up scheduled maintenance), and extra
 one of the four that isn't hardcoded — parallelism ACROSS connections
 (the per-connection idempotency key still caps one in-flight job per
 connection), not sharding within one.
-Each lane slot repeats `claim_next()` → runs the kind's
+Each lane slot repeats `claim_next()` (highest `priority` first, then the
+oldest `created_at`; most kinds enqueue at 0, background continuations at -1,
+SharePoint permission path refreshes and memory check requests at 10, and an
+artifact's security check, which a reader is waiting for, at 20) → runs the kind's
 handler on the worker's own thread pool (`agnes-worker-*` threads, one per
 slot, never the event loop's default executor that lease renewal and health
 probes share) while a heartbeat extends the lease →
@@ -1471,8 +1802,10 @@ them.
 
 **Which lanes a process spawns** is controlled by `AGNES_WORKER_LANES`
 (`app/worker/runtime.py::selected_lanes()`) — comma-separated lane names,
-unset defaulting to heavy+light+agent (the extraction lane is opt-in; see
-below). A process that lists lanes explicitly and omits `agent` never runs
+unset defaulting to heavy+light+agent+ingest (the extraction lane is opt-in; see
+below). The `ingest` lane (8 slots) runs no jobs: it drains the telemetry inbox
+(`otlp_inbox`) with its own capacity, so session telemetry processing never
+queues behind the light lane (`app/worker/otlp_inbox_drain.py`). A process that lists lanes explicitly and omits `agent` never runs
 `agent_response` jobs. Mirrors `AGNES_ROLE`'s
 env-var convention, including failing loudly on an unknown token.
 
@@ -1542,9 +1875,10 @@ as any other role-split process; see
 [`DEPLOYMENT.md#multi-process`](DEPLOYMENT.md#multi-process)). Flipping
 `sharepoint.enabled` and starting the profile is not sufficient on its
 own — `app/startup_guards.py::validate_deployment` refuses to boot
-otherwise.
+otherwise. The web stays one process in this shape: the proxy sends no
+request to the `extraction-worker` container.
 
-**Cross-process rebuild lease**: `SyncOrchestrator`'s `_rebuild_lock` is
+**Cross-process rebuild lease** (extraction worker lane and role-split profile): `SyncOrchestrator`'s `_rebuild_lock` is
 an in-process `threading.Lock` — invisible across processes. In a
 role-split topology (a dedicated `api` process handling
 `/api/sync/trigger` + the Jira webhook, and a separate `worker` process
@@ -1570,7 +1904,7 @@ why: [`jobs-classification.md`](jobs-classification.md).
 
 `app/coordination/` provides a `CoordinationBackend` abstraction (`base.py`)
 with two implementations — `MemoryCoordinationBackend` (in-process dict +
-lock, the default) and `RedisCoordinationBackend` (redis-py) — selected by
+lock, the default and what a one-process instance runs) and `RedisCoordinationBackend` (redis-py, only for the extraction worker lane and the role-split profile — see [Runtime shape](#runtime-shape)) — selected by
 `app.coordination.factory.coordination()`, a process-wide singleton keyed
 off `coordination.backend` (`instance.yaml`) / `AGNES_COORDINATION_BACKEND`
 (env) and `redis.url` / `AGNES_REDIS_URL`. The interface is four primitive
@@ -1725,7 +2059,7 @@ load-bearing.
 
 | Concern | Where | Contract |
 |---|---|---|
-| Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. The same call reads a Collections upload (`src/ingest/text_extract.py`), so a format one path can read, both can |
+| Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. Office formats of a Collections upload go through the same call (`src/ingest/text_extract.py`); an uploaded PDF is read there by Docling or pypdf, and one with no text layer reaches `scan_ocr.transcribe_upload_scan` from `src/ingest/runner.py` only with the `library_upload_scan_ocr` switch and `extraction.scan_ocr.enabled` on |
 | Anonymize | `src/anonymization*.py` | markdown → redacted markdown, fail-closed; per-scope flag decided by the caller |
 | Ingest | `POST /api/collections/{id}/files` internals, `corpus_files` repos | collection + stable_id + markdown; source-neutral idempotence |
 | Facts extraction | `connectors/sharepoint/facts_extraction.py`, `facts_prompt.py` | reads ingested markdown from collections; no source types anywhere |
@@ -1790,38 +2124,6 @@ keyed on `connection_id` alone.
 
 ### New Web Page
 
-A new page is React: see [`frontend-spa.md`](frontend-spa.md) and the pattern
-catalogue [`web/src/patterns/README.md`](../web/src/patterns/README.md). No new
-Jinja page is added. The recipe below is how the existing Jinja pages are
-built, for changes to a page that has no React head yet.
-
-Jinja pages use the design-system page shell (see **Web UI** above):
-
-1. Add a route in `app/web/router.py` returning
-   `templates.TemplateResponse(request, "<name>.html", ctx)`.
-2. Create `app/web/templates/<name>.html`:
-   - **Extend `base_page.html`** if the page has a gradient hero (and optional toolbar),
-     otherwise **`base_ds.html`**. **Never `base.html`** — it is legacy.
-   - On `base_page`: declare the hero with top-level
-     `{% set page_hero_eyebrow / page_hero_title / page_hero_subtitle %}` (it renders
-     automatically — do **not** `{% include "_page_hero.html" %}` yourself), put action
-     buttons in `{% block toolbar %}`, and the page body in `{% block page %}`.
-   - On `base_ds`: put the body in `{% block content %}`.
-   - Page-specific CSS goes in `{% block head_extra %}` (a `<style>` block) — never an
-     inline `<style>` in the body. Prefer the `--ds-*` tokens + existing component classes;
-     raw `#rrggbb` literals and `var(--primary)` are rejected by the contract test.
-   - Call `{{ ds.button(…) }}` / `{% call ds.panel(…) %}…{% endcall %}` directly — `ds` is
-     auto-imported by `base_ds`; **do not** add `{% import "_components.html" as ds %}`.
-   - Wider shell? `{% block container_modifier %}container--wide{% endblock %}`. Do **not**
-     add a `.container:has(.x){max-width}` opt-out or a bare `:root {}` block — both fail
-     `tests/test_design_system_contract.py`.
-   - Nav, theme (`data-theme`), favicon, operator `custom_scripts`, and the global JS are
-     already provided by the base — don't reimplement them.
-3. Verify: `pytest tests/test_design_system_contract.py tests/test_web_ui.py -q`, then
-   render-check the route (status 200; the hero renders exactly once; the canonical
-   `.container` is present; no `.container:has(` and no `class="page-shell"` in the output).
-
-Reference adopters: `profile.html` (on `base_page`) and `memory_domain_detail.html` (on
-`base_ds`). Note: the legacy `.X-page { max-width }` inner-width wrappers some migrated
-pages still carry are intentional *content* widths inside the page-width `.container` (`--width-page`, 1400px), not a
-pattern to copy for new pages.
+Every page is React: see [`frontend-spa.md`](frontend-spa.md) and the pattern
+catalogue [`web/src/patterns/README.md`](../web/src/patterns/README.md). There
+is no Jinja page to add or extend (decision D66).

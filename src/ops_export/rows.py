@@ -12,12 +12,26 @@ NO_KEY = "n/a"
 TEXT_TYPES = frozenset({"text", "character varying", "character"})
 RECENT_SUFFIXES = ("_recent", "_active")
 REPLACE_SUFFIX = "_active"
+WINDOWED_RECENT_SUFFIX = "_recent"
+TIME_COLUMNS = ("created_at", "started_at", "timestamp", "updated_at")
 
 SNAPSHOT = "snapshot"
 DAILY = "daily"
 LIST = "list"
 
-INSTANCE_TABLES = ("instance_version", "instance_health")
+STATUS_TABLE = "export_status"
+ROUTING_TABLE = "llm_routes"
+
+INSTANCE_TABLES = (
+    "instance_version",
+    "instance_health",
+    "memory_impact",
+    "memory_impact_nodes",
+    "llm_routes",
+    "change_events_daily",
+    "change_events_recent",
+    STATUS_TABLE,
+)
 
 
 def table_kind(primary_key: Sequence[str]) -> str:
@@ -34,6 +48,15 @@ def is_recent_table(table: str) -> bool:
 
 def is_replace_table(table: str) -> bool:
     return table.endswith(REPLACE_SUFFIX)
+
+
+def is_windowed_recent_table(table: str) -> bool:
+    return table.endswith(WINDOWED_RECENT_SUFFIX)
+
+
+def time_column(columns: Sequence[Mapping[str, str]]) -> str | None:
+    names = {column["name"] for column in columns}
+    return next((name for name in TIME_COLUMNS if name in names), None)
 
 
 def view_table_name(view: str) -> str:

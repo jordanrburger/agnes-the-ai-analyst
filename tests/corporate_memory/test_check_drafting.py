@@ -3,7 +3,15 @@ from __future__ import annotations
 import pytest
 
 from src.corporate_memory.candidates import candidate_item_id
-from src.corporate_memory.check_drafting import build_draft_prompt, draft_checks, parse_drafts, system_prompt
+from src.corporate_memory.check_drafting import (
+    GIVEAWAY_RULE,
+    build_draft_prompt,
+    draft_checks,
+    gives_answer_away,
+    parse_drafts,
+    parse_revisions,
+    system_prompt,
+)
 
 PROPOSAL = {
     "id": "prop_1", "action": "create", "target_id": None, "subject": "definition of bench",
@@ -150,3 +158,50 @@ def test_drafting_is_booked_to_the_check_draft_purpose():
 
     _draft(Recording())
     assert seen["labels"] == ("corporate_memory", "memory_check_draft", "prop_1")
+
+
+def test_a_revision_rewrites_only_the_claim_of_a_listed_check():
+    update = {**PROPOSAL, "action": "update", "target_id": "mi_1"}
+    listed = {"id": "mchk_old", "title": "Bench", "question": "Who counts as on bench?",
+              "expectations": {"must_contain": ["zero billable hours"], "must_not_contain": [], "tables": [],
+                               "metrics": [], "expected_source": {"memory_item": "mi_1"}}}
+    payload = {"checks": [], "revised": [
+        {"check": 1, "must_state": "Bench means the is_bench flag is set.", "must_not_contain": []},
+        {"check": 2, "must_state": "Not a listed check.", "must_not_contain": []},
+    ]}
+    [revised] = parse_revisions(payload, [listed])
+    assert (revised.replaces, revised.question) == ("mchk_old", "Who counts as on bench?")
+    assert revised.expectations["must_state"] == "Bench means the is_bench flag is set."
+    assert revised.expectations["must_contain"] == []
+    assert revised.expectations["expected_source"] == {"memory_item": "mi_1"}
+    prompt = build_draft_prompt(update, {}, [listed])
+    assert prompt.index("BEGIN DATA") < prompt.index("Who counts as on bench?") < prompt.index("END DATA")
+
+
+@pytest.mark.parametrize(
+    ("question", "must_state", "gives_away"),
+    [
+        ("Is bench the is_bench flag in staffing.assignments?", "Bench is the is_bench flag in staffing.assignments.", True),
+        ("Do contract renewals fall on the 1st?", "1st", True),
+        ("On which day of the month do contract renewal dates fall?", "Contract renewal dates always fall on the 1st.", False),
+        ("How many consultants are on bench this month?", "Bench means the is_bench flag is set.", False),
+    ],
+)
+def test_a_question_that_contains_most_of_its_answer_may_give_it_away(question, must_state, gives_away):
+    assert gives_answer_away(question, must_state) is gives_away
+
+
+def test_fair_scoring_asks_for_questions_that_do_not_give_the_answer_away_and_keeps_every_draft():
+    calls = []
+
+    class Recording:
+        def extract_json(self, **kwargs):
+            calls.append(kwargs)
+            return _payload(question="Is bench the is_bench flag being set?")
+
+    drafted = draft_checks(
+        PROPOSAL, Recording(), current={}, known_tables=set(), known_metrics=set(), timeout_s=5, fair=True
+    )
+    assert len(drafted) == 1 and len(calls) == 1
+    assert GIVEAWAY_RULE in calls[0]["system"]
+    assert GIVEAWAY_RULE not in system_prompt()

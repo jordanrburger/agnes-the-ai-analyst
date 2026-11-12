@@ -275,13 +275,7 @@ class JobsPgRepository:
                     # never retry the insert (retrying would just re-lose to
                     # the same false guard, or worse, race the new holder).
                     return None
-                # Lost the INSERT race: another transaction holds a
-                # queued/running row for this key (NULL keys never
-                # conflict — the partial index excludes them — so this
-                # only happens when idempotency_key is not None). Look up
-                # the winner's row to return it unchanged.
-                assert idempotency_key is not None
-                row = select_live_job_by_key(conn, idempotency_key)
+                row = select_live_job_by_key(conn, idempotency_key) if idempotency_key is not None else None
                 if row is not None:
                     deduped = True
                     break
@@ -298,8 +292,8 @@ class JobsPgRepository:
                 if attempt > max_fallback_retries:
                     raise RuntimeError(
                         f"enqueue: exhausted {max_fallback_retries} fallback retries for "
-                        f"idempotency_key={idempotency_key!r} — repeated concurrent churn "
-                        "on this key prevented both insert and lookup from succeeding"
+                        f"kind={kind!r} idempotency_key={idempotency_key!r} — repeated concurrent "
+                        "churn prevented both insert and lookup from succeeding"
                     )
                 row = _try_insert(conn)
                 # If this retry succeeds, `row` is a fresh insert (RETURNING
@@ -673,17 +667,23 @@ class JobsPgRepository:
             ).first()
         return mutated is not None
 
-    def defer(self, job_id: str, lease_token: str, run_after: datetime) -> bool:
+    def defer(self, job_id: str, lease_token: str, run_after: datetime, *, payload: dict | None = None) -> bool:
         with self._engine.begin() as conn:
             mutated = conn.execute(
                 sa.text(
                     """UPDATE jobs
                        SET status = 'queued', run_after = :run_after, attempts = GREATEST(attempts - 1, 0),
-                           lease_expires_at = NULL, leased_by = NULL, lease_token = NULL
+                           lease_expires_at = NULL, leased_by = NULL, lease_token = NULL,
+                           payload_json = COALESCE(:payload_json, payload_json)
                        WHERE id = :id AND lease_token = :lease_token AND status = 'running'
                        RETURNING id"""
                 ),
-                {"run_after": run_after, "id": job_id, "lease_token": lease_token},
+                {
+                    "run_after": run_after,
+                    "id": job_id,
+                    "lease_token": lease_token,
+                    "payload_json": None if payload is None else json.dumps(payload),
+                },
             ).first()
         return mutated is not None
 

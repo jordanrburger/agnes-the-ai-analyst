@@ -99,7 +99,16 @@ privileges. Watch it alongside the log volume on the first VM.
 
 Every container (`logs_config.container_collect_all: true`), including
 `postgres`, `kai-agent`, the dispatcher, `redis` and the one-shot `migrate` and
-`extract` containers.
+`extract` containers, with one exception: the chat sandboxes (`agnes-chatsbx-*`)
+are excluded through `container_exclude_logs`.
+
+A sandbox's stdout is not a log. It is the runner's protocol stream to the app,
+and its frames carry assistant text, tool arguments and tool results, which
+routinely hold customer data. Excluding the container is the one control that
+holds for frame types added later, and it drops the sandbox's stderr with it.
+Both stay readable on the VM with `docker logs` for as long as the container
+exists. The exclusion goes in the agent and never in the log driver, because the
+app replays a sandbox's early frames through Docker's logs.
 
 Deliberately not an allowlist. `docker-compose.gcp-logging.yml`'s header records
 what an allowlist does over time: its service list was written once and then
@@ -158,8 +167,10 @@ userinfo (`scheme://user:pass@`), `Authorization` / `X-Api-Key` /
 `tests/test_datadog_log_collection.py` — a rule that fails to match is a leak, a
 rule that over-matches is silent data loss.
 
-What the pipeline does **not** carry: prompts and completions are never logged,
-only their sizes ([`observability.md`](observability.md)); response bodies are
+What the pipeline does **not** carry: chat content, because the app's own log
+lines record only the sizes of prompts and completions
+([`observability.md`](observability.md)) and the sandboxes that stream the
+content are excluded (see *Scope*); response bodies are
 off in every `http_check`; and `container_env_as_tags` stays `{}` because this
 stack passes secrets through the environment and a tag is not maskable.
 
@@ -172,8 +183,8 @@ integration-level log config completely overrides the global
 `processing_rules` for that container, i.e. it un-redacts it. A test guards
 this.
 
-Nothing here can mask what nobody anticipated. Every log line added from now on
-is a line that leaves the host.
+Nothing here can mask what nobody anticipated. Every log line added to a
+collected container from now on is a line that leaves the host.
 
 **And leaves the cloud.** Cloud Logging keeps entries inside the deployment's own
 GCP project; Datadog is a third-party SaaS, in whatever region `datadog_site`
@@ -248,7 +259,9 @@ sudo datadog-agent stream-logs
 An empty `LogPath` in step 1 is the one failure that matters: it means the
 overlay is still armed and the agent is reading a dual-logging cache instead.
 
-In Datadog: confirm the status reflects the app's `severity`, that a line's
+In Datadog: run a chat turn and confirm that `service:agnes-chat-sandbox` returns
+nothing for this host after the recreate. Confirm the status reflects the app's
+`severity`, that a line's
 timestamp matches its `time` attribute (the Date Remapper landed), and that
 `compose_service` is present — that is the tag the container metrics already
 group by, so logs and metrics join on it.

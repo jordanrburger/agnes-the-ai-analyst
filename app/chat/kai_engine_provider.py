@@ -131,7 +131,7 @@ from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
 from app.chat.turn_usage import last_call_prompt_tokens
 from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
-from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED
+from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED, completion_verified
 
 logger = logging.getLogger(__name__)
 
@@ -261,8 +261,26 @@ _POSTING_TOOLS = frozenset(
         "task_continue",
         "agent_task_list",
         "ask_contact",
+        "task_wait",
+        "my_schedules_list",
+        "my_schedule_set",
+        "my_schedule_delete",
+        "my_task_start",
+        "my_settings_get",
+        "my_settings_update",
+        "my_settings_undo",
         "remember_standing_instruction",
         "agent_schedule_propose",
+        "channel_reply_propose",
+        "channel_reply_send",
+        "channel_thread_wait",
+        "agent_schedule_list",
+        "create_agent_from_conversation",
+        "agent_settings_update",
+        "agent_settings_undo",
+        "agent_settings_get",
+        "agent_secret_offer",
+        "hand_off_to_agent",
     )
 )
 
@@ -890,7 +908,7 @@ class KaiEngineHandle:
             request_id = str(frame.get("request_id", ""))
             decision = str(frame.get("decision", ""))
             if request_id:
-                self._spawn_side_task(self._post_approval(request_id, decision))
+                self._spawn_side_task(self._post_approval(request_id, decision, change=str(frame.get("change") or "")))
         elif kind == "question_answer":
             self._dispatch_question_answer(frame)
         # ticket_push (native egress credentials) has no engine meaning — the
@@ -1348,8 +1366,21 @@ class KaiEngineHandle:
             logger.warning("kai engine handle: stop failed for %s", self._chat_id, exc_info=True)
             return False
 
+    def _approval_body(self, request_id: str, approved: bool, change: str) -> dict[str, Any]:
+        state = self._turn_state
+        plan = state is not None and state.tool_names.get(request_id, "") == _PLAN_EXIT_TOOL
+        if approved or not plan or not change.strip():
+            return {"toolUseId": request_id, "approved": approved}
+        return {"toolUseId": request_id, "approved": False, "reason": runner.plan_change_message(change.strip())}
+
     async def _post_approval(
-        self, request_id: str, decision: str, *, silent: bool = False, remembered: bool = False
+        self,
+        request_id: str,
+        decision: str,
+        *,
+        silent: bool = False,
+        remembered: bool = False,
+        change: str = "",
     ) -> None:
         """Retire the card for a web approval decision, then forward it.
 
@@ -1456,7 +1487,7 @@ class KaiEngineHandle:
             resp = await self._client.post(
                 f"{self._base_url}/api/chat/{self._engine_key}/approval",
                 headers={"Authorization": f"Bearer {token}"},
-                json={"toolUseId": request_id, "approved": approved},
+                json=self._approval_body(request_id, approved, change),
             )
             resp.raise_for_status()
         except Exception:
@@ -1921,8 +1952,7 @@ class KaiEngineHandle:
             logger.warning("kai engine: run budget lookup after a pause failed for %s", self._chat_id, exc_info=True)
             return False
 
-    @staticmethod
-    def _engine_error_message(resp: httpx.Response) -> str:
+    def _engine_error_message(self, resp: httpx.Response) -> str:
         if resp.status_code == _CONFLICT_STATUS:
             # The raw body is a vendor dict down to its exceptionId: all true,
             # none of it the answer. A conflict that survived the stop-and-
@@ -1932,12 +1962,11 @@ class KaiEngineHandle:
                 "The engine is still working on the previous message in this chat. "
                 "Wait for that answer to finish, or start a new chat session."
             )
-        try:
-            detail = resp.json()
-            message = detail.get("message") or detail.get("error") or resp.text
-        except Exception:  # noqa: BLE001 - non-JSON error body
-            message = resp.text
-        return f"engine refused the turn ({resp.status_code}): {str(message)[:500]}"
+        logger.warning("kai engine refused the turn for %s (%s): %s", self._chat_id, resp.status_code, resp.text[:500])
+        return (
+            f"The chat engine could not accept this message (HTTP {resp.status_code}). "
+            "If it happens again, start a new chat session."
+        )
 
     def _emit_turn_failure(
         self,
@@ -2050,6 +2079,12 @@ class KaiEngineHandle:
                 expiry.cancel()
         state.question_expiries.clear()
         content = state.text()
+        facts = state.end_facts(stop_requested=self._stop_requested)
+        stopped = (
+            self._turn_stop is not None
+            and facts["local_cause"] == "cancel_requested"
+            and completion_verified(completion)
+        )
         paused = (
             state.paused_for_spend and not state.run_budget_spent and state.local_cause not in _BUDGET_REFUSAL_MESSAGES
         )
@@ -2061,6 +2096,10 @@ class KaiEngineHandle:
                     "interrupted_reason": TURN_PAUSED_KIND,
                     "interrupted_message": TURN_PAUSED_MESSAGE,
                 }
+            )
+        elif stopped:
+            self.stdout.feed_frame(
+                {"type": "assistant_message", "content": content, "interrupted_reason": "stopped_by_user"}
             )
         elif content or state.tool_names:
             # tokens/model deliberately absent: the engine does not surface
@@ -2094,7 +2133,7 @@ class KaiEngineHandle:
                     "final": True,
                     "compactions": state.compactions,
                     "compaction_prompt_tokens": state.compaction_prompt_tokens,
-                    "facts": state.end_facts(stop_requested=self._stop_requested),
+                    "facts": facts,
                 }
             )
         self.stdout.feed_frame({"type": "done", "completion": completion})

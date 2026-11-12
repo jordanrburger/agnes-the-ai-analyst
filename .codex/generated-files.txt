@@ -9,7 +9,6 @@ d0076da566e32b423dbc59c0fe20de372ee75f6090313e80c6a809326f136425  .agents/skills
 07b97d77849f3339d6a93b182742f5937c0c6daf646121403c097f4b26ae4705  .agents/skills/configuration/SKILL.md
 eaf99db27a7e6799b239bcf034fba71bfc54396b706f723746c9b6c18194249f  .agents/skills/connectors/SKILL.md
 a535080675369b6ade18514efed650c9f857fecf91ccab22e4ce540c44e1226a  .agents/skills/frontend-decisions/SKILL.md
-5f81282eb803a7ee0dc16370aa5a9590a5a27a4f39c537d9cc0df8ea6aaabd9b  .agents/skills/frontend-mirrors/SKILL.md
 229ca95433ac89397a8ff29e25795b96981c49281259bc5d875562b6d81c80b7  .agents/skills/frontend-patterns/SKILL.md
 80608125e13256142ae25f707fc267082bc7a4ef7ddb0bb16397a4eaff1605d1  .agents/skills/hosted-data-apps/SKILL.md
 c4d2d21de9e630cfe45f4f1c80c769b87aacd0920502f0c7ccf4657fcf6d69f7  .agents/skills/llm-cost-accounting/SKILL.md

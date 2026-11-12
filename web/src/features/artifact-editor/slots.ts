@@ -3,9 +3,11 @@ import type { ReactNode } from 'react'
 import type { EditorApi } from './api'
 import type { EditorMode } from './frontMatter'
 import type { EditorSnapshot } from './snapshot'
+import type { Node as PmNode } from '@tiptap/pm/model'
+import type { EditOperation } from './assistant/blockEdit'
 import type { ApplyResult, RangeChange } from './transaction'
 
-export type EditorReadiness = 'ready' | 'saving' | 'conflict' | 'rebasing' | 'recovering'
+export type EditorReadiness = 'ready' | 'saving' | 'conflict' | 'rebasing' | 'recovering' | 'locked'
 
 export interface PanelTab {
   value: string
@@ -38,4 +40,6 @@ export interface EditorSlotContext {
   getMode?: () => EditorMode
   insertDiagram: (position: number, figureHtml: string) => ApplyResult
   insertMarkdown: (position: number, markdown: string) => ApplyResult
+  applyEdit: (operations: EditOperation[], expected: PmNode) => ApplyResult
+  editHolds: (candidate: PmNode) => boolean
 }

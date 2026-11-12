@@ -15,9 +15,9 @@ export function LoginSplit({ features, children }: { features: ReactNode; childr
         </div>
       }
     >
-      <AuthLayout.Content>
+      <div className="tw:flex tw:min-h-0 tw:w-full tw:flex-1 tw:flex-col tw:gap-6">
         <LoginCard>{children}</LoginCard>
-      </AuthLayout.Content>
+      </div>
     </AuthLayout>
   )
 }
@@ -44,7 +44,7 @@ export function LoginCard({ children }: { children: ReactNode }) {
 export function LoginHeading({ title, description }: { title: string; description: ReactNode }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
-      <h2 className="tw:text-xl tw:font-semibold">{title}</h2>
+      <h1 className="tw:text-xl tw:font-semibold">{title}</h1>
       <p className="tw:text-muted-foreground">{description}</p>
     </div>
   )
@@ -52,9 +52,9 @@ export function LoginHeading({ title, description }: { title: string; descriptio
 
 export function FeaturesTitle({ children }: { children: ReactNode }) {
   return (
-    <h1 className="tw:mb-3 tw:text-inherit tw:text-3xl tw:leading-tight tw:font-semibold">
+    <p className="tw:mb-3 tw:text-inherit tw:text-3xl tw:leading-tight tw:font-semibold">
       {children}
-    </h1>
+    </p>
   )
 }
 

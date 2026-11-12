@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Optional, List, Dict, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import duckdb
 
@@ -325,6 +325,8 @@ class TableRegistryRepository:
     def _decode_row(row_dict: Dict[str, Any]) -> Dict[str, Any]:
         """Apply JSON-decoding to fields stored as canonical VARCHAR."""
         row_dict.setdefault("enforcement_mode", None)
+        for key in ("retired_at", "replaced_by", "retired_note"):
+            row_dict.setdefault(key, None)
         if "primary_key" in row_dict:
             row_dict["primary_key"] = _decode_primary_key(row_dict["primary_key"])
         if "where_filters" in row_dict:
@@ -582,6 +584,17 @@ class TableRegistryRepository:
         _invalidate_remote_attach_cache()
         return ids
 
+    def reassign_collection_tables(self, table_ids: List[str], from_corpus_id: str, to_corpus_id: str) -> List[str]:
+        if not table_ids:
+            return []
+        where = f"source_type = 'collection' AND bucket = ? AND id IN ({','.join('?' for _ in table_ids)})"
+        params = [from_corpus_id, *table_ids]
+        matching = [r[0] for r in self.conn.execute(f"SELECT id FROM table_registry WHERE {where}", params).fetchall()]
+        self.conn.execute(f"UPDATE table_registry SET bucket = ? WHERE {where}", [to_corpus_id, *params])
+        if matching:
+            _invalidate_remote_attach_cache()
+        return matching
+
     def set_description(self, table_id: str, description: str) -> None:
         """Set only the ``description`` column, leaving every other field
         untouched (unlike ``register()``'s full upsert). Used by the LLM
@@ -643,6 +656,18 @@ class TableRegistryRepository:
         from src.repository_errors import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("BigQuery per-table enforcement mode")
+
+    def set_retirement(
+        self, table_id: str, retired_at: datetime | None, replaced_by: str | None, note: str | None
+    ) -> None:
+        if retired_at is None:
+            return
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("Retiring a table")
+
+    def list_retired(self) -> list[dict[str, Any]]:
+        return []
 
     def set_policy_mapping(self, table_id: str, value: bool) -> None:
         """Mark (or unmark) a table as referenceable from another table's

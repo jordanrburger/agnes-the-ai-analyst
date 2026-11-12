@@ -59,6 +59,7 @@ class StepContext:
     agent_run_id: str | None = None
     deadline_at: datetime | None = None
     credential_subject_user_id: str | None = None
+    fence: Any = None
 
     @property
     def dry_run(self) -> bool:
@@ -77,6 +78,7 @@ class StepFailed:
     error: str
     retryable: bool = False
     agent_run_id: str | None = None
+    error_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +92,7 @@ class StepWaiting:
 @dataclass(frozen=True)
 class StepBlocked:
     reason: str
+    error_code: str | None = None
 
 
 StepOutcome = StepDone | StepFailed | StepWaiting | StepBlocked
@@ -106,6 +109,7 @@ class AuthorityVerdict:
     credential_subject_user_id: str | None = None
     consent_id: str | None = None
     limits: Mapping[str, Any] = field(default_factory=dict)
+    code: str | None = None
 
 
 @runtime_checkable
@@ -121,6 +125,9 @@ class StepExecutor(Protocol):
 class ApprovalSpec:
     policy: Literal["agent", "person"]
     approver_binding: str | None = None
+    escalate_person: bool = False
+    escalate_binding: str | None = None
+    offer_escalation: bool = False
 
 
 @dataclass(frozen=True)
@@ -136,6 +143,13 @@ class EffectPlan:
     approvals: tuple[ApprovalSpec, ...] = ()
     evidence: Mapping[str, Any] | None = None
     policy: Mapping[str, Any] | None = None
+    recovery_output: Mapping[str, Any] | None = None
+
+    def recovered(self, output: Mapping[str, Any]) -> dict[str, Any]:
+        merged = dict(output)
+        for key, value in (self.recovery_output or {}).items():
+            merged.setdefault(key, value)
+        return merged
 
 
 @dataclass(frozen=True)
@@ -154,6 +168,26 @@ class SendResult:
     response_digest: str | None = None
     error: str | None = None
     cost_usd: Decimal | None = None
+    permanent: bool = False
+    error_code: str | None = None
+
+
+@dataclass(frozen=True)
+class AsyncObservation:
+    status: Literal["pending", "done", "failed"]
+    output: Mapping[str, Any] | None = None
+    error: str | None = None
+    resume_at: datetime | None = None
+    detail: Mapping[str, Any] | None = None
+    error_code: str | None = None
+
+
+class AsyncActionExecutor(Protocol):
+    def observe(self, ctx: StepContext, plan: EffectPlan) -> AsyncObservation: ...
+
+    def cancel(self, ctx: StepContext) -> bool: ...
+
+    def confirm_stopped(self, ctx: StepContext) -> bool: ...
 
 
 @runtime_checkable

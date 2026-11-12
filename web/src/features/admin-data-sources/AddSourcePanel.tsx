@@ -111,8 +111,19 @@ import {
   type TablePick,
 } from './tablePicks'
 import type { DataSource, RegisterTableBody, RegisteredTable, RegistryRow } from './types'
+import { responseWarnings } from '../admin-tables/register'
+import { toast } from '../../patterns/toast'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
-type Family = 'keboola' | 'bigquery' | 'snowflake' | 'databricks' | 'sharepoint' | 'csv' | 'jira'
+type Family =
+  | 'keboola'
+  | 'bigquery'
+  | 'snowflake'
+  | 'databricks'
+  | 'sharepoint'
+  | 'claude_enterprise'
+  | 'csv'
+  | 'jira'
 type Choice = Family | `project:${string}`
 
 const FAMILIES: readonly Family[] = [
@@ -121,6 +132,7 @@ const FAMILIES: readonly Family[] = [
   'snowflake',
   'databricks',
   'sharepoint',
+  'claude_enterprise',
   'csv',
   'jira',
 ]
@@ -171,6 +183,8 @@ export interface AddSourcePanelProps {
   uploadsShared: boolean
   fromPackageBuilder: boolean
   onSharePoint: () => void
+  onClaudeEnterprise: () => void
+  claudeEnterprise: boolean
 }
 
 interface RegisterItem {
@@ -218,7 +232,7 @@ function bundleLabel(plan: Plan | null): string {
   const added = plan?.existing.length ?? 0
   if (made === 0 && added === 0) return 'Continue'
   const parts = [
-    made > 0 ? `Create ${made === 1 ? '1 package' : `${made} packages`}` : '',
+    made > 0 ? `Create ${pluralize(made, 'package')}` : '',
     added > 0 ? `${made > 0 ? 'add' : 'Add'} to ${added} existing` : '',
   ].filter(Boolean)
   return `${parts.join(' · ')} & continue`
@@ -227,7 +241,7 @@ function bundleLabel(plan: Plan | null): string {
 function tablesCount(source: DataSource | undefined): string {
   const n = source?.tables?.count ?? 0
   if (n === 0) return 'No tables yet'
-  return `${n} ${n === 1 ? 'table' : 'tables'}`
+  return pluralize(n, 'table')
 }
 
 function GuideCsv({ brand, uploadsShared }: { brand: string; uploadsShared: boolean }) {
@@ -365,6 +379,8 @@ export function AddSourcePanel({
   uploadsShared,
   fromPackageBuilder,
   onSharePoint,
+  onClaudeEnterprise,
+  claudeEnterprise,
 }: AddSourcePanelProps) {
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<Choice>(initial)
@@ -684,6 +700,7 @@ export function AddSourcePanel({
                 'No working connection is configured for this source yet. Set one up before anything syncs.')
               : null
         if (unbuilt) outcome.unqueryable.push({ name: item.name, error: unbuilt })
+        for (const warning of responseWarnings(row)) toast(warning, 'warning')
         fresh.push(row.id)
         settle(item, row.id)
       } catch (error) {
@@ -770,7 +787,7 @@ export function AddSourcePanel({
       (taken) =>
         takenText(
           taken,
-          `Register ${taken.length === 1 ? 'it' : 'them'} from Tables with another name, or remove the row.`,
+          `Register ${pluralWord(taken.length, 'it', 'them')} from Tables with another name, or remove the row.`,
         ),
     )
   }
@@ -796,7 +813,7 @@ export function AddSourcePanel({
       (taken) =>
         takenText(
           taken,
-          `Register ${taken.length === 1 ? 'it' : 'them'} from Tables with another name, or leave ${taken.length === 1 ? 'it' : 'them'} out.`,
+          `Register ${pluralWord(taken.length, 'it', 'them')} from Tables with another name, or leave ${pluralWord(taken.length, 'it', 'them')} out.`,
         ),
     )
   }
@@ -823,7 +840,7 @@ export function AddSourcePanel({
       (taken) =>
         takenText(
           taken,
-          `Register ${taken.length === 1 ? 'it' : 'them'} from Tables with another name, or remove the row.`,
+          `Register ${pluralWord(taken.length, 'it', 'them')} from Tables with another name, or remove the row.`,
         ),
     )
   }
@@ -1112,6 +1129,23 @@ export function AddSourcePanel({
         </p>
       ),
     },
+    ...(claudeEnterprise
+      ? [
+          {
+            value: 'claude_enterprise' as Choice,
+            title: 'Claude Enterprise',
+            description: 'Token usage and activity per person',
+            leading: <LogoOrMonogram name="Claude Enterprise" seed="claude_enterprise" size={24} />,
+            detail: (
+              <p>
+                Reads usage from the Claude Enterprise Analytics API, never prompt content. Continue
+                to connect the key and create a data package where each person sees only their own
+                rows.
+              </p>
+            ),
+          },
+        ]
+      : []),
     {
       value: 'csv' as Choice,
       title: 'CSV / files',
@@ -1155,13 +1189,15 @@ export function AddSourcePanel({
           <Note tone="neutral">
             {browsable.length === 0
               ? `${tokenless === 1 ? 'A Keboola project is' : `${tokenless} Keboola projects are`} registered but no token is stored, so their tables cannot be listed. Add a token on the source first.`
-              : `${tokenless} other Keboola ${tokenless === 1 ? 'project still needs' : 'projects still need'} a token.`}
+              : `${tokenless} other Keboola ${pluralWord(tokenless, 'project still needs', 'projects still need')} a token.`}
           </Note>
         )}
       </>
     ),
     ...(choice === 'csv' ? { submitLabel: 'Upload a file' } : {}),
-    ...(choice === 'sharepoint' ? { submitLabel: 'Continue' } : {}),
+    ...(choice === 'sharepoint' || choice === 'claude_enterprise'
+      ? { submitLabel: 'Continue' }
+      : {}),
   }
 
   const connectStep: PanelStep = {
@@ -1283,7 +1319,7 @@ export function AddSourcePanel({
               ? hasEarlier
                 ? 'Continue'
                 : 'Register & continue'
-              : `Register ${newCount === 1 ? '1 table' : `${newCount} tables`} & continue`,
+              : `Register ${pluralize(newCount, 'table')} & continue`,
           busyLabel: 'Registering…',
           validate: register,
           alternative: {
@@ -1496,7 +1532,7 @@ export function AddSourcePanel({
         : 'Finish'
     : choice === 'csv'
       ? 'Upload a file'
-      : choice === 'sharepoint'
+      : choice === 'sharepoint' || choice === 'claude_enterprise'
         ? 'Continue'
         : 'Close'
 
@@ -1509,6 +1545,7 @@ export function AddSourcePanel({
     if (tableFlow) return share()
     if (choice === 'csv') window.location.assign('/library?upload=1')
     if (choice === 'sharepoint') onSharePoint()
+    if (choice === 'claude_enterprise') onClaudeEnterprise()
     return null
   }
 

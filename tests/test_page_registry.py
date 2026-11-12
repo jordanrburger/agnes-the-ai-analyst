@@ -10,7 +10,6 @@ from app.web.page_registry import (
     fragment_name,
     gate_document,
     load_fragments,
-    mirrors_document,
     routes_document,
     write_fragment,
     write_gate_document,
@@ -61,8 +60,7 @@ def test_a_missing_directory_is_an_empty_registry(tmp_path):
 
 
 def test_documents_project_each_record_kind(tmp_path):
-    _write(tmp_path, {"path": "/a", "route": {"spa": True}, "gate": {"masks": []}, "mirror": {"route": "/a"}})
-    _write(tmp_path, {"path": "/b", "staged": {"route": "/b"}})
+    _write(tmp_path, {"path": "/a", "route": {"spa": True}, "gate": {"masks": []}})
     config = tmp_path.parent / f"{tmp_path.name}-config.json"
     config.write_text(json.dumps({"viewport": {"width": 1, "height": 1}}))
     assert routes_document(tmp_path) == {"routes": [{"path": "/a", "spa": True}]}
@@ -70,7 +68,6 @@ def test_documents_project_each_record_kind(tmp_path):
         "viewport": {"width": 1, "height": 1},
         "pages": [{"path": "/a", "masks": []}],
     }
-    assert mirrors_document(tmp_path) == {"mirrors": [{"route": "/a"}], "staged": [{"route": "/b"}]}
 
 
 def test_writing_the_gate_document_round_trips_and_drops_empty_fragments(tmp_path):
@@ -144,11 +141,13 @@ def test_status_table_groups_pages_by_state():
             {"path": "/b", "route": {"spa": True}, "status": {"state": "flipped"}},
             {"path": "/a", "route": {"spa": False}, "status": {"state": "jinja"}},
             {"path": "/c", "route": {"spa": False}, "status": {"state": "blocked", "pr": 7, "blocked": "Why?"}},
+            {"path": "/d", "route": {"spa": False}, "status": {"state": "server"}},
             {"path": "/untracked", "gate": {}},
         ]
     )
     rows = [line for line in table.splitlines() if line.startswith("| `")]
-    assert [row.split("`")[1] for row in rows] == ["/c", "/a", "/b"]
+    assert [row.split("`")[1] for row in rows] == ["/c", "/a", "/b", "/d"]
     assert "#7" in rows[0] and "Why?" in rows[0]
     assert "/untracked" not in table
     assert "flipped: 1" in table
+    assert "server: 1" in table

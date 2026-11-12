@@ -347,7 +347,6 @@ def create_identity(
         json_body={
             "name": f"loadtest-{slug}",
             "expires_in_days": token_ttl_days,
-            "scope": "loadtest",
         },
     )
     if mint_status == 403:
@@ -413,9 +412,11 @@ def create_user_identity(
     pacer.wait()
     admin_set = secrets.token_urlsafe(32)
     api.expect("POST", f"/api/users/{user_id}/set-password", json_body={"password": admin_set}, ok=(204,))
+    csrf = secrets.token_urlsafe(32)
     signed_in = httpx.post(
         f"{api.base_url}/auth/password/login/web",
-        data={"email": email, "password": admin_set},
+        data={"email": email, "password": admin_set, "csrf_token": csrf},
+        headers={"Cookie": f"web_csrf={csrf}"},
         timeout=30.0,
         follow_redirects=False,
     )
@@ -428,6 +429,7 @@ def create_user_identity(
     confirm = httpx.post(
         f"{api.base_url}/auth/password/reset/confirm",
         data={"email": email, "token": reset_token, "password": password, "confirm_password": password},
+        headers={"Cookie": f"web_csrf={csrf}", "X-CSRF-Token": csrf},
         timeout=30.0,
         follow_redirects=False,
     )
@@ -446,7 +448,7 @@ def create_user_identity(
         mint_status, mint_body = as_user.request(
             "POST",
             "/auth/tokens",
-            json_body={"name": f"loadtest-{slug}", "expires_in_days": token_ttl_days, "scope": "loadtest"},
+            json_body={"name": f"loadtest-{slug}", "expires_in_days": token_ttl_days},
         )
     if mint_status != 201:
         raise SystemExit(f"mint PAT for {email} -> {mint_status}: {json.dumps(mint_body)[:300]}")

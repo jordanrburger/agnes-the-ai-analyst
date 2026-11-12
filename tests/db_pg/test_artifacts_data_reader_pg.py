@@ -76,7 +76,7 @@ class FakeJobs:
     def __init__(self) -> None:
         self.rows: list[dict] = []
 
-    def enqueue(self, kind: str, payload: dict, *, idempotency_key: str | None = None) -> dict:
+    def enqueue(self, kind: str, payload: dict, *, priority: int = 0, idempotency_key: str | None = None) -> dict:
         row = {"id": f"job_{len(self.rows) + 1}", "kind": kind, "payload": payload, "status": "queued", "error": None}
         self.rows.append(row)
         return row
@@ -390,6 +390,22 @@ def test_a_viewer_refresh_runs_as_the_reader_and_is_never_stored(client, stack, 
 
     served = client.get(f"/p/{share}/data/revenue", headers=_auth(stack)).json()
     assert served["rows"] == [[1]]
+
+    from app.auth.jwt import create_access_token
+    from src.source_access.refusals import SourceAccessRefusal
+
+    def refuse(*_args, **_kwargs):
+        raise SourceAccessRefusal("credential_missing", connection="bigquery", user_id=OWNER)
+
+    monkeypatch.setattr(stack["runner"], "run", refuse)
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
+    api = TestClient(client.app).get(
+        f"/api/artifacts/{stack['artifact']['id']}/data/revenue",
+        headers={"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"},
+    )
+    assert api.status_code == 200, api.text
+    assert api.json()["error"] == "credential_missing"
+    assert api.json()["error_connection"] == {"key": "bigquery", "label": "Google (BigQuery)"}
 
 
 def test_a_viewer_version_by_an_unapproved_author_is_held_even_when_reviewed(client, stack, monkeypatch):

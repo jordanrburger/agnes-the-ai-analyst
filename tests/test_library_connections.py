@@ -8,6 +8,7 @@ pytest.importorskip("mcp", reason="mcp SDK not installed")
 
 from src.repositories import mcp_sources_repo, tool_registry_repo, user_group_members_repo, user_groups_repo
 from src.repositories.tool_registry import PASSTHROUGH
+from tests._page_refusal import refused_with
 
 SHARED = "src_lib_shared"
 PERSONAL = "src_lib_personal"
@@ -212,12 +213,21 @@ def test_show_lists_the_tools_without_their_schemas(seeded_app):
     assert detail["scope"] == "shared"
     assert detail["state"] is None
     assert detail["tools"] == [
-        {"name": "tracker_create_task", "description": "Create a task.", "mutating": True, "allowed": False},
+        {
+            "name": "tracker_create_task",
+            "description": "Create a task.",
+            "mutating": True,
+            "allowed": False,
+            "agents_allowed": False,
+            "agents_refusal": None,
+        },
         {
             "name": "tracker_list_tasks",
             "description": "List the tasks in a project.",
             "mutating": False,
             "allowed": True,
+            "agents_allowed": True,
+            "agents_refusal": None,
         },
     ]
 
@@ -235,7 +245,14 @@ def test_a_source_whose_only_tools_need_a_write_grant_is_listed_once_writes_are_
     assert row["description"] == "1 tool · Shared connection"
     shown = seeded_app["client"].get(f"/api/library/mcp_source/{WRITE_ONLY}", headers=headers)
     assert shown.json()["detail"]["tools"] == [
-        {"name": "ledger_post_entry", "description": "Post a ledger entry.", "mutating": True, "allowed": True}
+        {
+            "name": "ledger_post_entry",
+            "description": "Post a ledger entry.",
+            "mutating": True,
+            "allowed": True,
+            "agents_allowed": True,
+            "agents_refusal": None,
+        }
     ]
 
 
@@ -293,9 +310,7 @@ def test_a_failed_read_is_reported_and_the_rest_still_loads(seeded_app, monkeypa
 
 
 def _source_api(seeded_app, source_id: str, token_key: str):
-    return seeded_app["client"].get(
-        f"/api/mcp/passthrough/sources/{source_id}", headers=_auth(seeded_app[token_key])
-    )
+    return seeded_app["client"].get(f"/api/mcp/passthrough/sources/{source_id}", headers=_auth(seeded_app[token_key]))
 
 
 def test_connection_detail_lists_the_tools(seeded_app):
@@ -326,13 +341,52 @@ def test_connection_detail_reports_sign_in_state_for_a_personal_source(seeded_ap
 
 def test_connection_page_is_not_found_for_an_unreachable_source(seeded_app):
     _seed()
-    r = seeded_app["client"].get(f"/connections/{HIDDEN}", headers=_auth(seeded_app["analyst_token"]))
-    assert r.status_code == 404
-
-
-def test_the_spa_shell_is_not_found_for_an_unreachable_source(seeded_app):
-    _seed()
-    r = seeded_app["client"].get(
-        f"/connections/{HIDDEN}", headers={**_auth(seeded_app["analyst_token"]), "Accept": "text/html"}
+    assert (
+        refused_with(seeded_app["client"], f"/connections/{HIDDEN}", headers=_auth(seeded_app["analyst_token"])) == 404
     )
-    assert r.status_code == 404
+
+
+@pytest.mark.parametrize("engine", ["kai", "docker"])
+def test_an_admin_is_told_their_agents_get_no_tool_granted_to_none_of_their_groups(seeded_app, monkeypatch, engine):
+    from app import switches
+    from app.web import vocabulary
+    from src.agent_tool_preflight import resolve_agent_toolset
+    from src.repositories import agents_repo
+
+    _seed()
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "connection_agent_tool_grants" else real(name)
+    )
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id="admin1",
+        name="Admin Agent",
+        slug=f"admin-agent-{uuid.uuid4().hex[:8]}",
+        plugins_mode="all",
+        connections_mode="all",
+        tables_mode="all",
+        memory_mode="all",
+    )
+    toolset = resolve_agent_toolset(
+        agents_repo().get_by_id(agent_id),
+        evaluated_user_id="admin1",
+        surface="interactive",
+        viewer="owner",
+        engine=engine,
+    )
+    assert toolset.check == "ok", toolset
+    session = {t.name: (t.status, t.code) for t in toolset.tools if t.source_id == SHARED}
+    assert session == {
+        "tracker_list_tasks": ("unavailable", "no_grant"),
+        "tracker_create_task": ("unavailable", "no_grant"),
+    }
+
+    row = _connection_rows(_listing(seeded_app, token_key="admin_token"))[SHARED]
+    assert row["access"]["label"] == vocabulary.NOT_GRANTED
+    shown = _source_api(seeded_app, SHARED, "admin_token").json()
+    assert {t["name"]: (t["allowed"], t["agents_allowed"], t["agents_refusal"]) for t in shown["tools"]} == {
+        "tracker_list_tasks": (True, False, "no_grant"),
+        "tracker_create_task": (True, False, "no_grant"),
+    }

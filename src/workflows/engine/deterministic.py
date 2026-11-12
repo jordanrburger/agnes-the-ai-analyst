@@ -61,7 +61,8 @@ class Scripted:
 
     def plan(self, ctx: StepContext) -> EffectPlan:
         self.calls.append(("plan", ctx.step_name, ctx.attempt))
-        contract = contract_registry.get_contract(ctx.body.get("call") or ctx.body.get("action") or "")
+        name = ctx.body.get("call") or ctx.body.get("action") or ""
+        contract = contract_registry.get_contract(name) or contract_registry.in_flight_contract(name)
         assert contract is not None
         payload = dict(ctx.resolved.get("input") or {})
         return EffectPlan(
@@ -97,11 +98,13 @@ class Scripted:
 @dataclass
 class ScriptedGate:
     states: dict[str, ApprovalState] = field(default_factory=dict)
+    by_iteration: dict[tuple[str, int], ApprovalState] = field(default_factory=dict)
 
     def evaluate(self, ctx: StepContext, invocation: Mapping[str, Any], plan: EffectPlan) -> ApprovalState:
         if not plan.approvals:
             return ApprovalState("not_required")
-        return self.states.get(ctx.step_name, ApprovalState("pending"))
+        keyed = self.by_iteration.get((ctx.step_name, ctx.iteration))
+        return keyed or self.states.get(ctx.step_name, ApprovalState("pending"))
 
 
 def scripted_registry(executor: Scripted, gate: ScriptedGate | None = None) -> ExecutorRegistry:

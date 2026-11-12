@@ -153,15 +153,6 @@ def test_iw_sync_schedule_default_when_absent_or_null(monkeypatch):
     assert "initial-workspace" in {j[0] for j in build_jobs()}
 
 
-def test_scheduler_audit_actions_include_initial_workspace_sync():
-    """The /admin/activity scheduler filter must surface the nightly IW sync
-    audit rows (#622 Slice 3 PR-B review — _do_sync writes these actions)."""
-    from app.web.router import SCHEDULER_AUDIT_ACTIONS
-
-    assert "initial_workspace.sync" in SCHEDULER_AUDIT_ACTIONS
-    assert "initial_workspace.sync_failed" in SCHEDULER_AUDIT_ACTIONS
-
-
 @pytest.mark.parametrize("good", ["daily 03:30", "every 30m", "every 6h", "daily 03:00,15:00"])
 def test_is_valid_schedule_accepts_known_grammar(good):
     from src.scheduler import is_valid_schedule

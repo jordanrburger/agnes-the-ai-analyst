@@ -189,6 +189,10 @@ class UnsupportedDocument(Exception):
     """Raised when no available extractor can read the document."""
 
 
+class ScannedPdf(UnsupportedDocument):
+    pass
+
+
 def _ext_of(path: str, file_type: str | None) -> str:
     if file_type and "/" not in file_type:
         return file_type.lower().lstrip(".")
@@ -643,7 +647,7 @@ def extract_text(path: str, file_type: str | None = None) -> ExtractResult:
     """
     ext = _ext_of(path, file_type)
 
-    if ext in _OFFICE_EXTS:
+    if ext in _OFFICE_EXTS or ext == "vsdx":
         return _extract_office(path, ext)
 
     doc = _try_docling(path)
@@ -681,10 +685,9 @@ def extract_text(path: str, file_type: str | None = None) -> ExtractResult:
         if text is None:
             raise UnsupportedDocument("PDF text extraction needs the 'docling' extra or pypdf; neither is available")
         if not text.strip():
-            raise UnsupportedDocument(
+            raise ScannedPdf(
                 "this PDF has no extractable text: it looks like a scan (page images only). The file was "
-                "stored. Reading scanned pages needs OCR, which is off unless an admin enables "
-                "extraction.scan_ocr.enabled."
+                "stored. Add a text layer with OCR (most scanners and PDF tools can) and upload it again."
             )
         return ExtractResult(full_text=text)
 

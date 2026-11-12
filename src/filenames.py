@@ -19,3 +19,7 @@ def fit_filename(name: str, max_bytes: int = NAME_MAX_BYTES) -> str:
     suffix = bounded_suffix(name)
     stem = name[: len(name) - len(suffix)]
     return truncate_utf8(stem, max_bytes - len(suffix.encode("utf-8"))) + suffix
+
+
+def has_control_chars(name: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in name)

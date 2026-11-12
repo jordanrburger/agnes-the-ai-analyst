@@ -9,6 +9,7 @@ import re as _re
 import shutil as _shutil
 import sys
 import time as _time
+import uuid
 import weakref
 from collections.abc import Sequence
 from pathlib import Path
@@ -32,14 +33,6 @@ del _blas_env_var
 # but the directory still has to exist for the JSON state files.
 import tempfile as _tf
 
-# Per-xdist-worker isolation: the on-disk system.duckdb takes an exclusive
-# file lock, so two workers sharing one DATA_DIR race on every
-# get_system_db() open (sporadic "Could not set lock" failures whose
-# incidence depends on test scheduling). The xdist controller imports this
-# conftest first and its DATA_DIR is INHERITED by worker processes, so the
-# worker suffix must be applied even when DATA_DIR is already set — but only
-# when it points at our shared default, never at an operator-provided path.
-#
 # Per-CHECKOUT isolation on top of that: the worker suffix alone is not
 # enough once a second git worktree runs its own suite concurrently, because
 # `gw0` in worktree A and `gw0` in worktree B resolve to the SAME
@@ -54,8 +47,11 @@ _default_data_dir = os.path.join(_tf.gettempdir(), f".agnes-test-data-{_checkout
 _xdist_worker = os.environ.get("PYTEST_XDIST_WORKER", "")
 if "DATA_DIR" not in os.environ:
     os.environ["DATA_DIR"] = _default_data_dir
-if _xdist_worker and os.path.normpath(os.environ["DATA_DIR"]) == _default_data_dir:
-    os.environ["DATA_DIR"] = os.path.join(_default_data_dir, _xdist_worker)
+for _isolated_var in ("DATA_DIR", "STATE_DIR") if _xdist_worker else ():
+    _isolated_marker = f"AGNES_TEST_WORKER_{_isolated_var}"
+    if os.environ.get(_isolated_var) and os.environ.get(_isolated_marker) != os.environ[_isolated_var]:
+        os.environ[_isolated_var] = os.path.join(os.path.normpath(os.environ[_isolated_var]), _xdist_worker)
+        os.environ[_isolated_marker] = os.environ[_isolated_var]
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "notifications"), exist_ok=True)
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "state"), exist_ok=True)
 os.environ["UV_TOOL_DIR"] = os.path.join(os.environ["DATA_DIR"], "uv-tools")
@@ -598,6 +594,12 @@ def _restore_cli_process_env():
             os.environ[name] = value
 
 
+@pytest.fixture(autouse=True)
+def _isolated_user_private_list(monkeypatch, tmp_path_factory):
+    target = tmp_path_factory.getbasetemp() / "user-private-lists" / uuid.uuid4().hex / "agnes-sessions-private.txt"
+    monkeypatch.setattr("cli.lib.private_list.user_private_list_path", lambda: target)
+
+
 _PROCESS_SILENCED_LOGGERS = ("openai", "httpx", "httpcore")
 
 
@@ -732,6 +734,9 @@ def _reset_module_caches():
         _vc._table_rows_cache.clear()
     except (ImportError, AttributeError):
         pass
+    from src import table_retirement
+
+    table_retirement.invalidate()
     # Schema TTL cache — keyed on table_id (plus the policy identity for a
     # policied table) with a 1h TTL, so two suites registering the SAME id
     # with different columns hand each other the wrong schema. Surfaced when
@@ -1445,12 +1450,18 @@ def grant_table_via_package(
     just asserted "table visible after grant" stays correct without
     needing an explicit subscribe step.
     """
+    from src.repositories import (
+        data_packages_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
     from src.repositories.data_packages import DataPackagesRepository
     from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.user_groups import UserGroupsRepository
 
-    groups = UserGroupsRepository(conn)
+    groups = user_groups_repo() if conn is None else UserGroupsRepository(conn)
     grp = groups.get_by_name(group_name)
     if not grp:
         grp = groups.create(
@@ -1458,7 +1469,7 @@ def grant_table_via_package(
             description="test",
             created_by="test",
         )
-    members = UserGroupMembersRepository(conn)
+    members = user_group_members_repo() if conn is None else UserGroupMembersRepository(conn)
     if not members.has_membership(user_id, grp["id"]):
         members.add_member(
             user_id,
@@ -1467,7 +1478,7 @@ def grant_table_via_package(
             added_by="test",
         )
 
-    pkgs = DataPackagesRepository(conn)
+    pkgs = data_packages_repo() if conn is None else DataPackagesRepository(conn)
     pkg_slug = f"_test-pkg-{table_id.lower()}"[:63]
     existing = pkgs.get_by_slug(pkg_slug) if hasattr(pkgs, "get_by_slug") else None
     if existing:
@@ -1483,7 +1494,7 @@ def grant_table_via_package(
         )
     pkgs.add_table(pkg_id, table_id, added_by="test")
 
-    grants = ResourceGrantsRepository(conn)
+    grants = resource_grants_repo() if conn is None else ResourceGrantsRepository(conn)
     if not grants.has_grant([grp["id"]], "data_package", pkg_id):
         grants.create(
             group_id=grp["id"],
@@ -1572,3 +1583,18 @@ def pytest_runtest_makereport(item, call):
     outcome = yield
     rep = outcome.get_result()
     setattr(item, f"rep_{rep.when}", rep)
+
+
+@pytest.fixture
+def isolated_data_app_debounce(monkeypatch):
+    import threading
+
+    from src.data_apps import tables_service
+
+    for name in ("_last_rebuild_at", "_pending_rebuild", "_rebuild_failures", "_appended_tables"):
+        monkeypatch.setattr(tables_service, name, {})
+    yield
+    for thread in threading.enumerate():
+        if isinstance(thread, threading.Timer) and thread.function is tables_service._run_deferred_rebuild:
+            thread.cancel()
+            thread.join(timeout=5)

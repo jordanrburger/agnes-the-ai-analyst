@@ -18,26 +18,36 @@ export const ThreadHeader = ({
   agent,
   artifactBound,
   shared,
+  unavailableTools,
   memoryOff,
   presence,
   menu,
   secondaryAction,
+  panelToggle,
   onOpenAgent,
+  titleOpensAgent = false,
   showChip = true,
+  status,
 }: {
   title: string
   agent: ThreadAgent
   artifactBound: boolean
   shared: SharedLine | null
+  unavailableTools?: string | null
   memoryOff: boolean
   presence?: ReactNode
   menu: OverflowMenuItem[]
   secondaryAction?: ReactNode
+  panelToggle?: ReactNode
   onOpenAgent?: (() => void) | null
+  titleOpensAgent?: boolean
   showChip?: boolean
+  status?: ReactNode
 }) => (
   <ChatThreadHeader
     title={title}
+    onTitleClick={titleOpensAgent ? (onOpenAgent ?? undefined) : undefined}
+    openTitleLabel={`Open the ${agent.label} agent panel`}
     chip={
       !showChip ? undefined : artifactBound ? (
         <Tooltip tooltip={ARTIFACT_BOUND_HINT}>
@@ -67,10 +77,19 @@ export const ThreadHeader = ({
         <>
           {`${shared.text} · `}
           <AppLink href={shared.href}>About</AppLink>
+          {unavailableTools && (
+            <>
+              {' · '}
+              <AppLink href={shared.href}>{unavailableTools}</AppLink>
+            </>
+          )}
         </>
-      ) : undefined
+      ) : (
+        (status ?? undefined)
+      )
     }
     actions={secondaryAction}
     menu={menu}
+    panelToggle={panelToggle}
   />
 )

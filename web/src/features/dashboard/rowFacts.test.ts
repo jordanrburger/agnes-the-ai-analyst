@@ -27,6 +27,7 @@ const task = (over: Partial<Task> = {}): Task => ({
   id: 't',
   title: 'Ship Home readers',
   status: 'todo',
+  stage: 'todo',
   action,
   source,
   ...over,

@@ -66,6 +66,15 @@ def test_with_agent_conversations_on_only_the_main_conversation_counts(env, monk
     assert r.json()["detail"]["code"] == "conversation_not_found"
 
 
+def test_with_agent_conversations_on_a_plain_web_chat_is_listed_as_an_earlier_conversation(env, monkeypatch):
+    monkeypatch.setattr("app.chat.agent_conversations.conversations_enabled", lambda: True)
+    orphan = _start(env["repo"], TEST_USER["email"], env["agent_id"])
+    env["repo"].create_session(user_email=TEST_USER["email"], surface=_web(), agent_id=env["agent_id"])
+    listed = env["client"].get("/api/chat/agents/helper/conversations").json()
+    assert listed["live_session_id"] is None
+    assert [(i["id"], i["live"]) for i in listed["items"]] == [(orphan, False)]
+
+
 def test_message_bearing_session_wins_over_newer_empty_one(env):
     repo = env["repo"]
     old = repo.create_session(user_email=TEST_USER["email"], surface=_web(), agent_id=env["agent_id"])

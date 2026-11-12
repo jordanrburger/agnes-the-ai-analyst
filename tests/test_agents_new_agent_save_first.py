@@ -1,35 +1,28 @@
 from __future__ import annotations
 
 import json
-import re
 
 
-def test_the_page_carries_the_template_prefill(seeded_app):
-    client = seeded_app["client"]
-    headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
-    resp = client.get("/agents/build?template=builtin:account-brief", headers=headers)
-    assert resp.status_code == 200
-    m = re.search(r'<script type="application/json" id="ag-template-prefill">(.*?)</script>', resp.text)
-    assert m
-    data = json.loads(m.group(1))
+def _context(seeded_app, **params):
+    resp = seeded_app["client"].get(
+        "/api/v1/agent-builder/page-context",
+        params=params,
+        headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def test_the_page_context_carries_the_template_prefill(seeded_app):
+    data = _context(seeded_app, template="builtin:account-brief")["template_prefill"]
     assert data["id"] == "builtin:account-brief"
     assert data["fields"]["name"] == "Account brief"
     assert data["fields"]["role"]
 
 
 def test_an_unknown_template_reaches_the_page_as_a_reason(seeded_app):
-    client = seeded_app["client"]
-    headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
-    resp = client.get("/agents/build?template=builtin:no-such-template", headers=headers)
-    m = re.search(r'<script type="application/json" id="ag-template-prefill">(.*?)</script>', resp.text)
-    assert m
-    assert json.loads(m.group(1)) == {"id": "builtin:no-such-template", "error": "it is not available to you."}
-
-
-def _page_json(resp, element_id: str):
-    m = re.search(rf'<script type="application/json" id="{element_id}">(.*?)</script>', resp.text)
-    assert m, element_id
-    return json.loads(m.group(1))
+    data = _context(seeded_app, template="builtin:no-such-template")["template_prefill"]
+    assert data == {"id": "builtin:no-such-template", "fields": None, "error": "it is not available to you."}
 
 
 def test_the_template_prefill_carries_its_schedule_and_the_data_it_cannot_find(seeded_app):
@@ -38,10 +31,7 @@ def test_the_template_prefill_carries_its_schedule_and_the_data_it_cannot_find(s
     data_packages_repo().create(
         name="CRM", slug="prefill-gap-crm", description=None, icon=None, color=None, created_by="test"
     )
-    client = seeded_app["client"]
-    headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
-    resp = client.get("/agents/build?template=builtin:pipeline-hygiene-review", headers=headers)
-    fields = _page_json(resp, "ag-template-prefill")["fields"]
+    fields = _context(seeded_app, template="builtin:pipeline-hygiene-review")["template_prefill"]["fields"]
     assert fields["suggested_schedule"]["cadence"] == "cron 0 7 * * 1"
     assert fields["suggested_schedule"]["prompt"]
     assert fields["data_gaps"] == [
@@ -60,12 +50,14 @@ def test_the_page_names_attached_data_the_owner_can_no_longer_see(seeded_app):
         name="Old", slug="attached-deleted-pkg", description=None, icon=None, color=None, created_by="test"
     )
     data_packages_repo().delete(deleted)
-    client = seeded_app["client"]
-    headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
-    created = client.post("/api/v1/agents", json={"name": "Lost sources"}, headers=headers)
+    created = seeded_app["client"].post(
+        "/api/v1/agents",
+        json={"name": "Lost sources"},
+        headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+    )
     assert created.status_code == 201, created.text
     agents_repo().update(created.json()["id"], knowledge=json.dumps([hidden, deleted]))
 
-    names = _page_json(client.get("/agents/build", headers=headers), "ag-attached-names")
+    names = _context(seeded_app)["attached_names"]
     assert names.get(hidden) == "Pipeline"
     assert deleted not in names

@@ -16,6 +16,7 @@ import {
   managingPerson,
   sharingText,
 } from './model'
+import { pluralize } from '../../../patterns/pluralize'
 
 const MUTED = 'tw:text-muted-foreground'
 const STACK = 'tw:flex tw:flex-col tw:gap-1'
@@ -82,7 +83,7 @@ function Calls({ a }: { a: FinanceAccess }) {
   const u = a.usage
   return (
     <div className={STACK}>
-      <span>{u.total === 1 ? '1 call' : `${u.total} calls`}</span>
+      <span>{pluralize(u.total, 'call')}</span>
       {u.total > 0 && (
         <span className={MUTED}>
           {u.ok} succeeded, {callsFailed(u)} did not

@@ -21,6 +21,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--chat-id")
     parser.add_argument("--archive", type=Path, help="Complete workspace tar collected from the stopped source sandbox")
     parser.add_argument(
+        "--expected-engine-key",
+        help="Refuse unless the conversation is still in the Kai engine period its archive was captured from",
+    )
+    parser.add_argument(
         "--source-quiesced",
         action="store_true",
         help="Confirm all chat producers and source sandbox writers are stopped",
@@ -83,6 +87,8 @@ def main(argv: list[str] | None = None) -> int:
             raise WorkspaceTransferError("Conversation does not exist")
         from app.coordination.factory import coordination
 
+        if args.expected_engine_key is not None and engine_chat_key(session.id) != args.expected_engine_key:
+            raise WorkspaceTransferError("Conversation changed Kai engine period since its export or acceptance")
         if coordination().lease_owner(f"chat:{session.id}") is not None:
             raise WorkspaceTransferError(
                 "Conversation still has a live gateway owner; stop writers before preparing it"

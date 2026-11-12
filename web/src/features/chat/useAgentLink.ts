@@ -23,8 +23,25 @@ export const agentLinkOutcome = (
 }
 
 export interface MainConversationClient {
-  mainConversation: (ref: string) => Promise<{ session_id: string }>
+  rail: () => Promise<readonly { session_id: string; agent_id: string; agent_slug: string }[]>
+  agents: () => Promise<readonly PickerAgent[]>
   ensureMainConversation: (ref: string) => Promise<{ session_id: string }>
+}
+
+export const findMainConversation = async (
+  client: Omit<MainConversationClient, 'ensureMainConversation'>,
+  ref: string,
+  agents?: readonly PickerAgent[],
+): Promise<string | null> => {
+  const rows = await client.rail()
+  const direct = rows.find((row) => row.agent_id === ref)
+  if (direct) return direct.session_id
+  if (!rows.some((row) => row.agent_slug === ref)) return null
+  const known = agents ?? (await client.agents())
+  const agent =
+    known.find((a) => a.id === ref) ?? known.find((a) => a.mine === true && a.slug === ref)
+  if (!agent) return null
+  return rows.find((row) => row.agent_id === agent.id)?.session_id ?? null
 }
 
 export const openMainConversation = async (
@@ -32,11 +49,11 @@ export const openMainConversation = async (
   ref: string,
 ): Promise<string | null> => {
   try {
-    return (await client.mainConversation(ref)).session_id
+    return (
+      (await findMainConversation(client, ref)) ??
+      (await client.ensureMainConversation(ref)).session_id
+    )
   } catch (error) {
-    if (errorStatus(error) === 404 && errorCode(error) === 'conversation_not_found') {
-      return (await client.ensureMainConversation(ref)).session_id
-    }
     if (errorStatus(error) === 409 && errorCode(error) === 'agent_conversations_disabled') {
       return null
     }
@@ -76,7 +93,7 @@ export const useAgentLink = ({
   const done = useRef(false)
   useEffect(() => {
     if (!agentRef || done.current) return
-    if (!conversations && !settled) return
+    if (!settled) return
     done.current = true
     const fallback = () => {
       const outcome = agentLinkOutcome(agentRef, agents, false, question)
@@ -87,7 +104,8 @@ export const useAgentLink = ({
       if (outcome.kind === 'pick') pick(outcome.id, outcome.key)
       if (question) seedHere(question)
     }
-    if (!conversations) {
+    const named = agents?.find((a) => a.id === agentRef) ?? agents?.find((a) => a.slug === agentRef)
+    if (!conversations || named?.is_default === true) {
       clear()
       fallback()
       return

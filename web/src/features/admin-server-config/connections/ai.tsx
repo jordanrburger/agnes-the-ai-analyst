@@ -8,16 +8,27 @@ import {
   text,
   TrackedConnectionCard,
   valueOf,
+  type CardOverrides,
   type ConnectionModule,
 } from './shared'
+import { NamedProviderConnections } from './namedProviders'
 
-function AiKeyConnection({ data, client }: { data: SettingsResponse; client: ServerConfigApi }) {
+export function AiKeyConnection({
+  data,
+  client,
+  overrides,
+}: {
+  data: SettingsResponse
+  client: ServerConfigApi
+  overrides?: CardOverrides
+}) {
   const queryClient = useQueryClient()
   const saved = useQuery({ queryKey: AI_KEY_QUERY_KEY, queryFn: client.aiKeySaved })
   const setting = data.settings.find((s) => s.key === 'ai.api_key')
   const provider = text(valueOf(data, 'ai.provider')) || 'anthropic'
   if (!setting) return null
-  if (saved.data === undefined) return <Loading failed={saved.isError} what="the AI key" />
+  if (saved.data === undefined)
+    return <Loading failed={saved.isError} what="the AI key" onRetry={() => void saved.refetch()} />
   const usesGoogle = provider === 'vertex'
   const onPage = saved.data
   const fromServer = !!setting.secret_set
@@ -35,8 +46,14 @@ function AiKeyConnection({ data, client }: { data: SettingsResponse; client: Ser
       id={settingAnchor('ai.api_key')}
       ready={stored || usesGoogle}
       config={fingerprint(onPage, fromServer, provider, text(valueOf(data, 'ai.model')))}
-      title="AI key"
-      about="The key that lets Agnes use the AI company for summaries, analysis and checks. It's billed to your account. Chat has its own key."
+      title={overrides?.title ?? 'AI key'}
+      about={
+        overrides?.about ??
+        "The key that lets Agnes use the AI company for summaries, analysis and checks. It's billed to your account. Chat has its own key."
+      }
+      facts={overrides?.facts}
+      actions={overrides?.actions}
+      footer={overrides?.footer}
       status={status}
       note={
         usesGoogle ? (
@@ -86,6 +103,11 @@ export const aiModules: ConnectionModule[] = [
   {
     area: 'ai',
     replaces: [],
-    render: ({ data, client }) => <AiKeyConnection data={data} client={client} />,
+    render: ({ data, client }) => (
+      <>
+        <AiKeyConnection data={data} client={client} />
+        <NamedProviderConnections data={data} client={client} />
+      </>
+    ),
   },
 ]

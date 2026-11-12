@@ -45,7 +45,7 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "set_missing_embeddings",
     )
 )
-_CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora",))
+_CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora", "subfolders"))
 _CORPUS_CHUNKS_COLLECTION_ONLY = _Methods(
     (
         "count_for_corpora",
@@ -63,6 +63,7 @@ _CORPUS_FILE_SOURCES_UNSCOPED = _Methods(
         "pending_extraction_candidates",
         "resolve",
         "resolve_doc_labels",
+        "source_modified_at_for",
     )
 )
 
@@ -73,6 +74,11 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/sharepoint_access/acl_facets.py",
             "src/repositories/sp_origin_pg.py",
             "src/repositories/graph_alias_provenance_pg.py",
+            "src/repositories/graph_merge_pg.py",
+            "src/facts/merge_plan.py",
+            "scripts/facts_merge_plan.py",
+            "src/repositories/source_anchors_pg.py",
+            "src/source_anchors.py",
             "src/models/",
             "src/ingest/runner.py",
             "src/ingest/bundle.py",
@@ -83,6 +89,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "migrations/",
             "tests/",
             "scripts/syncmap_read_guards.py",
+            "scripts/facts_quality_report.py",
         ),
         "functions": (
             *_pairs(
@@ -93,8 +100,6 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "GraphPgRepository._delete_file_evidence",
                 "GraphPgRepository.reassign_file_corpus",
                 "GraphPgRepository.ingest_batch",
-                "GraphPgRepository.merge_nodes",
-                "GraphPgRepository.split_node",
                 "GraphPgRepository.sweep_orphans",
                 "GraphPgRepository._resolve_alias",
                 "GraphPgRepository._propose_duplicate_candidates",
@@ -113,6 +118,8 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "GraphPgRepository.facet_top_values_for_collections",
                 "_latest_date_attribute_conflicts_sql",
             ),
+            *_pairs("src/repositories/file_corpora_pg.py", "FileCorporaPgRepository.retire_if_empty"),
+            *_pairs("src/repositories/file_corpora.py", "FileCorporaRepository.retire_if_empty"),
             *_pairs(
                 "src/repositories/corpus_files_pg.py",
                 *_CORPUS_FILES_UNSCOPED.format("CorpusFilesPgRepository"),

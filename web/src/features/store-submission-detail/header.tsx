@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { Timestamp, type DetailHeader } from '../../patterns'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
@@ -129,9 +130,9 @@ function headerFacts(d: StoreSubmissionDetailResponse): DetailHeader['facts'] {
   facts.push({
     label: 'Submitter',
     value: (
-      <a href={`/admin/store/submissions?submitter=${encodeURIComponent(sub.submitter_id)}`}>
+      <AppLink href={`/admin/store/submissions?submitter=${encodeURIComponent(sub.submitter_id)}`}>
         {sub.submitter_email || sub.submitter_id}
-      </a>
+      </AppLink>
     ),
   })
   if (sub.updated_at) {

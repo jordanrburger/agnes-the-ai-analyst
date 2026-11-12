@@ -1,3 +1,4 @@
+import '../../randomUuidPolyfill'
 import '../../styles.css'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'

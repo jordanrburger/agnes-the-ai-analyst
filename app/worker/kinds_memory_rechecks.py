@@ -42,4 +42,8 @@ def run_corporate_memory_rechecks(payload: dict) -> dict:
         deadline=time.monotonic() + RECHECK_TICK_BUDGET_SECONDS,
         extractor=_build_extractor(),
     )
+    if stats.get("checked") or stats.get("stale_retire_proposals"):
+        from app.services.admin_queue_notify import refresh_waiting_counts
+
+        refresh_waiting_counts()
     return {"status": "ok", **stats}

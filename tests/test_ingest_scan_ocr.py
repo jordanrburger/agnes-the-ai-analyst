@@ -302,6 +302,34 @@ def test_a_400_pauses_the_run_after_one_attempt_never_retried(tmp_path, monkeypa
     assert disabled == {"disabled_reason": "http_400", "provider_error": "invalid_request_error: unsupported model"}
 
 
+
+def test_upload_scan_neither_obeys_nor_sets_the_run_pause(tmp_path, monkeypatch):
+    refusing = _FakeClient(_ProviderError(400, "invalid_request_error: unsupported model"))
+    settings = _enable(monkeypatch, refusing)
+    _fixed_provider(monkeypatch)
+    ScanTranscriber(settings, client=refusing).transcribe(_scan_pdf(tmp_path, pages=1))
+    assert scan_ocr.run_disabled() is not None
+
+    answering = _FakeClient("upload page text")
+    monkeypatch.setattr(scan_ocr, "build_client", lambda model, timeout_s: (answering, model))
+    answered = []
+    monkeypatch.setattr(scan_ocr, "_note_provider_answered", answered.append)
+    assert scan_ocr.transcribe_upload_scan(_scan_pdf(tmp_path, pages=1, name="up.pdf")) == "upload page text"
+    assert answered == []
+
+    scan_ocr.reset_run_usage()
+    monkeypatch.setattr(scan_ocr, "build_client", lambda model, timeout_s: (refusing, model))
+    with pytest.raises(ScanOcrUnavailable, match="http_400"):
+        scan_ocr.transcribe_upload_scan(_scan_pdf(tmp_path, pages=1, name="up2.pdf"))
+    assert scan_ocr.run_disabled() is None
+    assert scan_ocr.run_usage()["calls"] == 0
+
+
+def test_upload_scan_with_blank_pages_returns_no_text(tmp_path, monkeypatch):
+    _enable(monkeypatch, _FakeClient(""), triage_enabled=True, preview_pages=1, min_pages=1)
+    _fixed_provider(monkeypatch)
+    assert scan_ocr.transcribe_upload_scan(_scan_pdf(tmp_path, pages=3)) == ""
+
 _CONTENT_FILTER_400 = (
     "Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', "
     "'message': 'Output blocked by content filtering policy'}}"

@@ -454,6 +454,7 @@ def test_the_answered_hook_fires_for_a_completed_turn_and_not_for_cancelled_fail
             turn_last_assistant=None,
             turn_sender_email=None,
             turn_opened_at=None,
+            turn_first_token_ms=None,
             turn_error_kind=None,
         )
 

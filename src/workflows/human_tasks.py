@@ -40,9 +40,9 @@ def _now() -> datetime:
 
 
 def _switch_on() -> bool:
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
 
-    return get_agent_workflows_enabled()
+    return get_agent_workflows_works()
 
 
 def task_text(ctx: StepContext) -> str | None:
@@ -151,6 +151,12 @@ class HumanStepExecutor:
             notify_assignee(ctx, task)
             return StepWaiting("human", detail={"task_id": task["id"], "expires_at": task["expires_at"].isoformat()})
         return StepFailed(error=f"the task was {state} before anyone answered it")
+
+    def confirm_stopped(self, ctx: StepContext) -> bool:
+        from src.repositories import workflow_human_tasks_repo
+
+        task = workflow_human_tasks_repo().for_step(ctx.step_run_id)
+        return task is None or task["state"] != "open"
 
     def cancel(self, ctx: StepContext) -> None:
         from src.repositories import workflow_human_tasks_repo

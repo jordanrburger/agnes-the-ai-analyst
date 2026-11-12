@@ -1,3 +1,4 @@
+import '../../randomUuidPolyfill'
 import '../../styles.css'
 import './decision-panel.css'
 import { StrictMode } from 'react'

@@ -47,7 +47,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import yaml
 from cachetools import TTLCache
 
-from app.marketplace_server.packager import _write_zip_entry
+from app.marketplace_server.packager import _write_zip_entry, reconcile_component_paths
 from src import marketplace_filter
 from src.store_guardrails._frontmatter import match_frontmatter
 
@@ -63,7 +63,7 @@ class CoworkZipError(Exception):
 # v5: `transform_plugin_json` now derives `name` from `manifest_name` (the
 #     resolved, gated identity) instead of the source file's own declared
 #     `name`, matching the ZIP and git channels — see `resolve_manifest_name`.
-COWORK_FORMAT_VERSION = "5"
+COWORK_FORMAT_VERSION = "6"
 
 # Cowork's validator rejects a SKILL.md / plugin.json ``description`` longer
 # than 1024 characters.
@@ -332,6 +332,8 @@ def _transform_file(rel_parts: tuple, raw_bytes: bytes, plugin: dict) -> bytes:
             data = json.loads(raw_bytes.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             data = {}
+        if isinstance(data, dict) and plugin.get("plugin_dir") is not None:
+            reconcile_component_paths(data, plugin["plugin_dir"])
         transformed = transform_plugin_json(data, manifest_name=plugin["manifest_name"], raw=plugin.get("raw") or {})
         return (json.dumps(transformed, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 

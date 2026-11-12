@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import type { Column } from '../../patterns'
 import type { LintFinding } from './types'
 
@@ -35,9 +36,9 @@ export const LINT_FINDING_COLUMNS: Column<LintFinding>[] = [
         <div className="lint-rule">{f.rule_id}</div>
         <div className="lint-msg">{f.message}</div>
         {f.doc_url && (
-          <a className="lint-doc" href={f.doc_url}>
+          <AppLink className="lint-doc" href={f.doc_url}>
             Guideline →
-          </a>
+          </AppLink>
         )}
       </div>
     ),
@@ -49,7 +50,7 @@ export const LINT_ACTIONS_COLUMN = { headClassName: 'num lint-th' }
 export function lintFindingRowActions(
   f: LintFinding,
   onDismiss: (f: LintFinding) => void,
-  disabled: boolean,
+  pending: boolean,
   dismissed = false,
 ) {
   return (
@@ -58,7 +59,8 @@ export function lintFindingRowActions(
       type="button"
       data-entity={f.entity_id}
       data-rule={f.rule_id}
-      disabled={disabled || dismissed}
+      disabled={pending || dismissed}
+      title={dismissed ? 'Already dismissed' : undefined}
       onClick={() => onDismiss(f)}
     >
       {dismissed ? 'Dismissed' : 'Dismiss'}

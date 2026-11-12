@@ -1,6 +1,7 @@
 import { Checkbox } from '@keboola/design'
 import { LongList, StateView, matchesAllTerms } from '../../patterns'
 import type { ScopeOptions, ScopePick, ScopeType } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 interface Choice {
   type: ScopeType
@@ -37,7 +38,7 @@ function groupsOf(options: ScopeOptions): Group[] {
         type: 'data_package',
         id: p.id,
         name: p.name,
-        hint: `${p.table_count} ${p.table_count === 1 ? 'table' : 'tables'}`,
+        hint: pluralize(p.table_count, 'table'),
       })),
     },
     {
