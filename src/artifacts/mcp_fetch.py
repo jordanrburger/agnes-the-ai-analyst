@@ -247,15 +247,19 @@ def _at(value: Any, path: str) -> Any:
     return current
 
 
-def _page_rows(spec: _Spec, data: Any) -> Any:
+def _page_rows(spec: _Spec, data: Any) -> tuple[Any, bool]:
     rows = _at(data, spec.rows_path)
     if not spec.missing_rows_are_empty or isinstance(rows, list):
-        return rows
+        return rows, False
     head, _, leaf = spec.rows_path.rpartition(".")
     parent = _at(data, head) if head else data
     if isinstance(parent, dict) and parent.get(leaf) is None:
-        return []
-    return rows
+        return [], True
+    return rows, False
+
+
+def _absent(data: Any, path: Any) -> bool:
+    return isinstance(path, str) and bool(path) and _at(data, path) is _MISSING
 
 
 def _has_binary(value: Any) -> bool:
@@ -757,7 +761,7 @@ async def _fetch_one(
                 )
                 pages += 1
                 fetch_bytes += size
-                page_rows = _page_rows(spec, data)
+                page_rows, empty_answer = _page_rows(spec, data)
                 if not isinstance(page_rows, list):
                     raise FetchSpecError(
                         "fetch_not_tabular", f"fetch {spec.name}: {spec.rows_path!r} is not a list in the answer"
@@ -779,8 +783,14 @@ async def _fetch_one(
                         "fetch_too_large",
                         f"fetch {spec.name} returned more than {state.limits.max_rows} rows",
                     )
-                if spec.incomplete_path and _flag(spec, data, spec.incomplete_path):
+                if (
+                    spec.incomplete_path
+                    and not (empty_answer and _absent(data, spec.incomplete_path))
+                    and _flag(spec, data, spec.incomplete_path)
+                ):
                     complete, reason = False, "upstream_incomplete"
+                if empty_answer and "cursor_arg" in paging and _absent(data, paging.get("has_more_path")):
+                    break
                 more, arguments = _next_page(spec, paging, data, page_rows, arguments, seen_cursors)
                 if not more:
                     break

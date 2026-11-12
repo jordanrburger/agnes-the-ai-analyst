@@ -311,6 +311,66 @@ def test_an_empty_search_page_ends_page_paging_and_keeps_the_upstream_incomplete
     assert len(upstream.calls) == 1
 
 
+@pytest.mark.parametrize(
+    ("flag", "outcome"),
+    [
+        (None, ("ok", True, None)),
+        (False, ("ok", True, None)),
+        (True, ("ok", False, "upstream_incomplete")),
+        ("yes", ("invalid", None, "fetch_shape_changed")),
+    ],
+)
+def test_an_empty_answer_reads_its_incomplete_flag_only_when_present(flag, outcome):
+    fetch = _fetch(incomplete_path="incomplete_results", missing_rows_are_empty=True)
+    answer = {"total_count": 0} if flag is None else {"total_count": 0, "incomplete_results": flag}
+    result = _run([fetch], Upstream(_ok(answer))).fetches["issues"]
+    kind, complete, reason = outcome
+    assert (result.kind, result.reason) == (kind, reason)
+    if kind == "ok":
+        assert (result.rows, result.complete) == ((), complete)
+
+
+def _cursor_fetch(missing_rows_are_empty: bool = True) -> dict:
+    return _fetch(
+        paging={"cursor_arg": "after", "next_cursor_path": "next", "has_more_path": "more"},
+        max_pages=5,
+        missing_rows_are_empty=missing_rows_are_empty,
+    )
+
+
+def test_an_empty_answer_without_has_more_ends_cursor_paging_and_keeps_earlier_pages():
+    upstream = Upstream(_ok({"items": [{"id": 1}], "more": True, "next": "c1"}), _ok({}))
+    result = _run([_cursor_fetch()], upstream).fetches["issues"]
+    assert (result.kind, result.complete, result.pages) == ("ok", True, 2)
+    assert [row[0] for row in result.rows] == [1]
+    assert len(upstream.calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("second", "kind", "reason"),
+    [
+        ({"more": False}, "ok", None),
+        ({"more": True}, "invalid", "fetch_paging_loop"),
+        ({"more": "no"}, "invalid", "fetch_shape_changed"),
+    ],
+)
+def test_a_present_has_more_on_an_empty_answer_still_applies(second, kind, reason):
+    upstream = Upstream(_ok({"items": [{"id": 1}], "more": True, "next": "c1"}), _ok(second))
+    result = _run([_cursor_fetch()], upstream).fetches["issues"]
+    assert (result.kind, result.reason) == (kind, reason)
+
+
+@pytest.mark.parametrize(
+    ("missing_rows_are_empty", "second"),
+    [(True, {"items": []}), (False, {"items": []}), (False, {})],
+)
+def test_a_missing_has_more_still_fails_unless_the_rows_list_was_absent_and_allowed(missing_rows_are_empty, second):
+    upstream = Upstream(_ok({"items": [{"id": 1}], "more": True, "next": "c1"}), _ok(second))
+    result = _run([_cursor_fetch(missing_rows_are_empty)], upstream).fetches["issues"]
+    assert result.kind == "invalid"
+    assert result.reason == ("fetch_shape_changed" if second else "fetch_not_tabular")
+
+
 def test_a_non_list_at_rows_path_is_not_tabular():
     result = _run([_fetch()], Upstream(_ok({"items": {"id": 1}}))).fetches["issues"]
     assert (result.kind, result.reason) == ("invalid", "fetch_not_tabular")

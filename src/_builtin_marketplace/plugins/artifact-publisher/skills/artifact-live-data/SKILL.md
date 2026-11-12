@@ -511,8 +511,9 @@ that answer pick:
   [...]}`). Required; it must point at a list.
 - `missing_rows_are_empty: true` — only when the tool leaves the list out
   (or sends null) on an empty answer, as GitHub search does with `items`;
-  then no match is zero rows instead of `fetch_not_tabular`. Leave it out
-  for tools that always send the list, so a renamed key still fails.
+  then no match is zero rows instead of `fetch_not_tabular`. With it on, a
+  renamed list key also reads as zero rows, so leave it out for tools that
+  always send the list.
 - `columns` — only what the page shows: `{name, path, type, required?}`
   where `path` is a dotted path inside one row (`user.login`) and `type` is
   `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` or `JSON`.
