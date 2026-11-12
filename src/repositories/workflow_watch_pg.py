@@ -123,10 +123,13 @@ class WorkflowWatchPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT w.artifact_id FROM workflows w CROSS JOIN LATERAL (SELECT r.state FROM workflow_runs r "
-                    "WHERE r.artifact_id = w.artifact_id AND r.parent_run_id IS NULL AND r.mode = 'live' "
-                    "ORDER BY r.created_at DESC LIMIT 1) latest WHERE w.owner_user_id = :owner "
-                    "AND latest.state IN ('failed', 'blocked', 'outcome_unknown') "
+                    "SELECT w.artifact_id FROM workflows w WHERE w.owner_user_id = :owner AND EXISTS ("
+                    "SELECT 1 FROM workflow_runs r WHERE r.artifact_id = w.artifact_id AND r.parent_run_id IS NULL "
+                    "AND r.mode = 'live' AND r.state IN ('failed', 'blocked', 'outcome_unknown') "
+                    "AND r.error_at > COALESCE(w.failure_streak_reset_at, '-infinity'::timestamptz) "
+                    "AND r.error_at > COALESCE((SELECT MAX(s.finished_at) FROM workflow_runs s "
+                    "WHERE s.artifact_id = w.artifact_id AND s.parent_run_id IS NULL AND s.mode = 'live' "
+                    "AND s.state = 'succeeded'), '-infinity'::timestamptz)) "
                     "UNION SELECT split_part(n.target_id, ':', 2) FROM notifications n "
                     "WHERE n.kind = 'service_problem' AND n.resolved_at IS NULL "
                     "AND split_part(n.target_id, ':', 1) = ANY(CAST(:sources AS VARCHAR[])) "
@@ -175,7 +178,8 @@ class WorkflowWatchPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT id, state, error, error_code, error_at FROM workflow_runs WHERE artifact_id = :id "
-                        "AND parent_run_id IS NULL AND mode = 'live' ORDER BY created_at DESC LIMIT 1"
+                        "AND parent_run_id IS NULL AND mode = 'live' AND error_at IS NOT NULL "
+                        "AND state IN ('failed', 'blocked', 'outcome_unknown') ORDER BY error_at DESC LIMIT 1"
                     ),
                     {"id": artifact_id},
                 )
@@ -197,13 +201,9 @@ class WorkflowWatchPgRepository:
                 "paused_now": False,
             }
             reset = workflow["failure_streak_reset_at"]
-            if latest is None:
-                return state
-            if latest["state"] == "succeeded":
+            if succeeded_at is not None and (latest is None or succeeded_at > latest["error_at"]):
                 return {**state, "event": "success"}
-            if latest["state"] not in ("failed", "blocked", "outcome_unknown") or latest["error_at"] is None:
-                return state
-            if reset is not None and latest["error_at"] <= reset:
+            if latest is None or (reset is not None and latest["error_at"] <= reset):
                 return state
             state.update(event=latest["state"], code=latest["error_code"], error=latest["error"], run_id=latest["id"])
             if latest["state"] != "outcome_unknown" and workflow["paused_at"] is None and pauses(latest["error_code"]):

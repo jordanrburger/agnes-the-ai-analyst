@@ -1094,6 +1094,7 @@ def test_an_uncoded_failure_pauses_an_instance_workflow_even_when_the_inline_che
     monkeypatch.setattr(watcher, "check_streak", lambda artifact_id: (_ for _ in ()).throw(RuntimeError("down")))
     _count_runs(activation, 1)
     assert _paused(artifact_id) is None
+    _root(activation, trigger_key=uuid.uuid4().hex)
     monkeypatch.setattr(watcher, "check_streak", original)
     assert watcher.sweep(datetime.now(UTC))["paused"] == 1
     assert _paused(artifact_id) == "failure_threshold"
@@ -1108,3 +1109,13 @@ def test_trashing_an_instance_workflow_closes_its_alerts(svc, pg_engine):
         conn.execute(sa.text("UPDATE artifacts SET status = 'trashed' WHERE id = :a"), {"a": artifact_id})
     watcher.sweep(datetime.now(UTC))
     assert _alerts(pg_engine) == []
+
+
+def test_an_older_run_that_succeeds_after_a_newer_failure_closes_the_alert(svc, pg_engine):
+    artifact_id, activation = _instance(svc, pg_engine)
+    slow = _root(activation, trigger_key=uuid.uuid4().hex)
+    _count_runs(activation, 1, Scripted(steps={"assess": [StepFailed("503", error_code="job_failed")]}))
+    assert len(_alerts(pg_engine)) == 1
+    assert _drive(slow, Scripted(outputs={"assess": {"ok": True}})).state == "succeeded"
+    watcher.sweep(datetime.now(UTC))
+    assert _alerts(pg_engine) == [] and _paused(artifact_id) is None
