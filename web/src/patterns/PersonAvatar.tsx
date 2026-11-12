@@ -45,13 +45,18 @@ export function personColor(user: PersonAvatarUser): IdentityColor {
   return identityFor(personSeed(user), AGENT_COLORS)
 }
 
+let initialsSwitch: boolean | undefined
+
 export function initialsAvatarsOn(): boolean {
   if (typeof document === 'undefined') return false
-  try {
-    return readBootstrap().switches?.person_initials_avatars === true
-  } catch {
-    return false
+  if (initialsSwitch === undefined) {
+    try {
+      initialsSwitch = readBootstrap().switches?.person_initials_avatars === true
+    } catch {
+      initialsSwitch = false
+    }
   }
+  return initialsSwitch
 }
 
 async function gravatarUrl(email: string, size: number): Promise<string | null> {
