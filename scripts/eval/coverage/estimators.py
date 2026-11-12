@@ -36,13 +36,55 @@ class Estimate:
         }
 
 
-def wilson(p: float, n: float, z: float = Z95) -> tuple[float, float]:
+def _beta_fraction(a: float, b: float, x: float) -> float:
+    tiny = 1e-300
+    c, d = 1.0, 1 - (a + b) * x / (a + 1)
+    d = 1 / (d if abs(d) > tiny else tiny)
+    h = d
+    for m in range(1, 500):
+        for numerator in (
+            m * (b - m) * x / ((a - 1 + 2 * m) * (a + 2 * m)),
+            -(a + m) * (a + b + m) * x / ((a + 2 * m) * (a + 1 + 2 * m)),
+        ):
+            d = 1 + numerator * d
+            d = 1 / (d if abs(d) > tiny else tiny)
+            c = 1 + numerator / c
+            c = c if abs(c) > tiny else tiny
+            h *= d * c
+        if abs(d * c - 1) < 1e-10:
+            break
+    return h
+
+
+def beta_cdf(x: float, a: float, b: float) -> float:
+    if x <= 0:
+        return 0.0
+    if x >= 1:
+        return 1.0
+    front = math.exp(math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log1p(-x))
+    if x < (a + 1) / (a + b + 2):
+        return front * _beta_fraction(a, b, x) / a
+    return 1 - front * _beta_fraction(b, a, 1 - x) / b
+
+
+def beta_quantile(p: float, a: float, b: float) -> float:
+    low, high = 0.0, 1.0
+    for _ in range(50):
+        mid = (low + high) / 2
+        if beta_cdf(mid, a, b) < p:
+            low = mid
+        else:
+            high = mid
+    return (low + high) / 2
+
+
+def korn_graubard(p: float, n: float, alpha: float = 0.05) -> tuple[float, float]:
     if n <= 0:
         return 0.0, 1.0
-    c = z * z / n
-    mid = (p + c / 2) / (1 + c)
-    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + c)
-    return max(0.0, mid - half), min(1.0, mid + half)
+    x = p * n
+    low = 0.0 if x <= 0 else beta_quantile(alpha / 2, x, n - x + 1)
+    high = 1.0 if x >= n else beta_quantile(1 - alpha / 2, x + 1, n - x)
+    return low, high
 
 
 def ratio_estimate(
@@ -72,7 +114,7 @@ def ratio_estimate(
     se = math.sqrt(variance) / den
     n_eff = ratio * (1 - ratio) / (se * se) if se > 0 else stated
     n_eff = min(max(n_eff, 1.0), stated)
-    low, high = wilson(ratio, n_eff, z)
+    low, high = korn_graubard(ratio, n_eff)
     return Estimate(ratio, se, n_eff, low, high, stated)
 
 

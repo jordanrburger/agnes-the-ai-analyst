@@ -31,6 +31,7 @@ from scripts.eval.coverage.design import (
     make_design,
     proportional,
     read_design,
+    without_documents,
     write_design,
 )
 from scripts.eval.coverage.estimators import false_merge_bound, two_phase
@@ -151,14 +152,23 @@ def cmd_estimate(args: argparse.Namespace) -> int:
     if args.labels:
         labels = read_labels(args.labels)
         missing = sorted(set(design.documents()) - set(labels))
-        if missing:
+        if missing and args.drop_unlabelled:
+            design = without_documents(design, missing)
+            print(
+                f"estimate: left {len(missing)} unlabelled documents out of the population: {missing}", file=sys.stderr
+            )
+        elif missing:
             raise LabelRefused(
                 f"{len(missing)} sampled documents have no usable labels, e.g. {missing[:3]}; "
                 "an unlabelled document would count as stating nothing"
             )
         stated = label_facts(labels)
         units = {r.name: build_units(stated, build.extracted, docs, r.readable(audience_of)) for r in readers}
-        body: dict[str, Any] = {"source": [str(p) for p in args.labels], "estimates": _estimates(units, design, truth)}
+        body: dict[str, Any] = {
+            "source": [str(p) for p in args.labels],
+            "left_out": missing,
+            "estimates": _estimates(units, design, truth),
+        }
         if args.second_labels:
             body["two_phase"] = _two_phase(design, labels, read_labels(args.second_labels), build, args.seed)
     else:
@@ -481,6 +491,7 @@ def _parser() -> argparse.ArgumentParser:
     estimate.add_argument("--second-labels", type=Path, action="append", default=None)
     estimate.add_argument("--readers", type=_readers, default=None)
     estimate.add_argument("--seed", type=int, default=7)
+    estimate.add_argument("--drop-unlabelled", action="store_true")
     estimate.set_defaults(run=cmd_estimate)
 
     label = with_lock(

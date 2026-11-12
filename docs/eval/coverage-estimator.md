@@ -45,11 +45,15 @@ A fact stated in two documents counts twice. On Test B that statement recall is 
 
    `--submit` sends the requests as one Message Batch. It needs `--batch`, `--max-usd` and `--api-key-env`, and refuses
    when the worst case is over the cap, so the cap holds however long the replies are. `label-collect --out <dir>` fetches
-   the results once the batch has ended. A document whose reply did not parse, or stopped at `max_tokens`, is reported
-   and left out, and `estimate` then refuses the design until it is labelled.
+   the results once the batch has ended. A document is reported and left out when a reply did not parse, stopped at
+   `max_tokens`, or labels fewer than half the table rows its part holds (rows the labeller lists as skipped drafts count
+   as accounted for). `estimate` then refuses the design until it is labelled; `label --retry-unusable <dir>` (repeatable)
+   sends only the documents no run has labelled yet, and `estimate --drop-unlabelled` leaves them out of the population,
+   saying which.
 
-3. **Estimate.** The combined ratio estimator weights each stratum by N_h/n_h. The interval is the linearised standard
-   error turned into a Wilson interval at the effective n, n_eff = R̂(1−R̂)/SE².
+3. **Estimate.** The combined ratio estimator weights each stratum by N_h/n_h. The interval is Korn–Graubard: a
+   Clopper–Pearson interval at the effective n, n_eff = R̂(1−R̂)/SE², from the linearised standard error. A Wilson
+   interval at the same n under-covered rates near 1 (0.83–0.93 for "entity exists", whose truth is 0.9999).
 
    ```bash
    .venv/bin/python -m scripts.eval.coverage estimate --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --design <results>/plan445.json --labels <results>/label-opus
@@ -57,7 +61,10 @@ A fact stated in two documents counts twice. On Test B that statement recall is 
 
    Without `--labels` the estimate uses Test B's truth for the sampled documents. `--readers admin,<email>` picks the
    readers; the default is admin plus one real user per group pattern of the company. Entities that the labels name
-   in different ways are unified when they share a type and a name form, so a mention is not lost as ambiguous.
+   in different ways are unified when they share a type and a name form, so a mention is not lost as ambiguous. A graph
+   type that the stated facts never use is matched to the stated type its ids name: when at least 10 of its ids, and 80%
+   of its matches, point to one type. On Test B that maps the build's `person` to truth's `staff`; without it every
+   person counts as missed.
 
 4. **Correct for the labeller (two phase).** A second, independent labeller (a person, or a model of another family with
    another prompt) labels a random share of the sampled documents. `estimate --second-labels <dir>` measures the first
@@ -116,15 +123,51 @@ replicates):
 the pair-check estimate is unbiased within 0.03 points at true rates of 0–5.3%, and the one-sided 95% bound holds in
 93–100% of draws. The 93% cell (10 merges, 1,500 checks) is noise at a rate where the exact coverage is 0.950.
 
-## The paid labeller-error test
+## The paid labeller-error test (run 12 Nov 2026)
 
-The estimator assumes the labeller finds what the document states. Whether a model labeller does, and above all whether it
-misses what the extractor misses, is the open question; the two-phase correction covers it in production, and Test B can
-measure it directly against truth.
+The estimator assumes the labeller finds what the document states, and above all that it does not miss what the
+extractor misses. Test B measures that directly against truth. Jordan approved one arm: Opus 5.5 in batch over the
+445-document design, cap $25. The extractor is Haiku 5.5, so the labeller differs from it in model and prompt.
 
-Run the labeller over the 445-document design and score it against truth. It measures the labeller's recall and
-precision per fact type, its miss rate on facts the Haiku extractor found and on those it missed, the odds ratio of the
-two, and what it lists as unrepresentable (Test B's store-review `rating` and `sales` facts have no ontology slot).
+**Spend: $20.13 of the $25 cap.**
+- The first submission was refused request by request (Opus 5.5 takes adaptive thinking, not a fixed budget) and cost
+  nothing.
+- The main batch (463 requests, `--effort low`) cost $11.27.
+- Two retries of unusable documents cost $1.08 (12 documents, `--min-max-tokens 16000`) and $7.78 (9 documents,
+  `--effort medium --part-rows 60`).
+- The optional Sonnet arm was not run.
+
+**The labeller, over the 438 documents it labelled (2,896 truth facts):**
+- Recall is 0.948. It found every fact of 23 of the 26 fact types.
+- The misses are `rating` and `sales` (57 facts, no ontology slot) and `yearly_cost` (95 of 233). The labeller listed 56
+  unrepresentable statements in store reviews, so the ontology gap is visible.
+- The `yearly_cost` misses are a prompt bug, now fixed: the first prompt said a fact is a relationship or a value, never
+  both, so the labeller hung the cost on the `supplies` relationship only in its quote. Re-labelling those documents
+  with the fixed prompt costs about $4 and has not been run.
+- The labeller missed 3.5% of the facts the extractor found and 35.6% of those it missed (odds ratio 15.4), which on its
+  own is the dangerous case. But the facts both missed are exactly the 57 ontology-gap facts. Outside them, the labeller
+  found all 103 facts the extractor missed.
+- Precision against truth is 0.49, because the labeller also states 3,196 true statements truth does not list: document
+  date, owner and status, material variant, SKU, fiscal year and others.
+
+**Long tables defeat the model labeller.** Seven price lists of 108–642 rows were never labelled.
+- At low effort, whole 120-row parts came back with the document header and none of the table. Each cost about $0.013
+  and ended normally, so only the row census caught them.
+- At medium effort, every 60-row part spent its 16,000 tokens and was cut off.
+- These are the take-all documents. For table-stated facts there, the deterministic table parser from card 1 is the
+  census to use, not a model.
+
+**The estimate from the labels** (`--drop-unlabelled`, the 438 labelled documents) reads fact recall 0.72 against a true
+0.93, and the split rate 0.12 against 0.32. The gap is not labeller error:
+- Of the 2,757 label statements that correspond to truth facts, the graph matches 95.6% and truth says 96.3%. Matching
+  loses 21 statements (0.8%), such as "Galanis, Wren" for "Wren Galanis".
+- The 3,196 statements truth does not list match the graph only 59% of the time, for example document metadata 37% and
+  product category 0%. Nothing has validated that matching. Document metadata, for one, is keyed by title in the labels
+  and by file id in the graph.
+- A label-based recall can be quoted only over the statement types whose label-to-graph matching has been checked on a
+  labelled sample. On Test B that is the 26 types truth enumerates.
+
+Commands, as run:
 
 ```bash
 .venv/bin/python -m scripts.eval.coverage label --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --design ~/agnes-reports/test-b/coverage/plan445.json --model claude-opus-5-5 --batch --max-usd 25 --submit --api-key-env ANTHROPIC_API_KEY --out ~/agnes-reports/test-b/coverage/label-opus
@@ -135,18 +178,12 @@ two, and what it lists as unrepresentable (Test B's store-review `rating` and `s
 ```
 
 ```bash
-.venv/bin/python -m scripts.eval.coverage label-score --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --labels ~/agnes-reports/test-b/coverage/label-opus
+.venv/bin/python -m scripts.eval.coverage label-score --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --labels ~/agnes-reports/test-b/coverage/label-opus --labels ~/agnes-reports/test-b/coverage/label-opus-retry --labels ~/agnes-reports/test-b/coverage/label-opus-retry2
 ```
 
 ```bash
-.venv/bin/python -m scripts.eval.coverage estimate --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --design ~/agnes-reports/test-b/coverage/plan445.json --labels ~/agnes-reports/test-b/coverage/label-opus
+.venv/bin/python -m scripts.eval.coverage estimate --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --design ~/agnes-reports/test-b/coverage/plan445.json --labels ~/agnes-reports/test-b/coverage/label-opus --labels ~/agnes-reports/test-b/coverage/label-opus-retry --labels ~/agnes-reports/test-b/coverage/label-opus-retry2 --drop-unlabelled
 ```
-
-445 documents in 463 requests (three long price lists split into parts): 1.29M input tokens and about 1.52M output
-tokens, allowing 1,500 thinking tokens per request (adaptive thinking at `--effort low`; Opus 5.5 refuses a fixed
-thinking budget). Opus 5.5 batch: **$17.80 expected, $21.93 worst case, cap $25**.
-An optional Sonnet 5.5 arm costs $8.90 expected, $10.97 worst case, cap $12. The estimate assumes no prompt caching, so
-the bill is likely lower. Only `label --submit` is paid; collecting, scoring and estimating are free.
 
 Before spending, the label path was checked with perfect labels built from truth for the same 445 documents: every rate
 estimated from them equals the truth-based estimate, and `label-score` gives labeller recall and precision 1.0 over 5,542

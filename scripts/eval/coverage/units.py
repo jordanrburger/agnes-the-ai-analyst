@@ -12,6 +12,8 @@ SPLIT_METRIC = "split"
 METRICS = (*RECALL_METRICS, SPLIT_METRIC)
 
 Readable = Callable[[str], bool]
+ALIAS_MIN_HITS = 10
+ALIAS_MIN_SHARE = 0.8
 
 
 @dataclass(frozen=True)
@@ -51,21 +53,52 @@ def graph_ids(row: Mapping[str, Any]) -> set[str]:
     }
 
 
-def graph_mentions(
-    extracted: Iterable[Mapping[str, Any]], forms: Mapping[str, frozenset[str]], readable: Readable = everyone
-) -> dict[tuple[str, str], frozenset[str]]:
+def _by_slug(forms: Mapping[str, frozenset[str]]) -> dict[tuple[str, str], set[str]]:
     by_slug: dict[tuple[str, str], set[str]] = defaultdict(set)
     for entity, names in forms.items():
         for name in names:
             by_slug[(entity.split(":", 1)[0], name)].add(entity)
-    out: dict[tuple[str, str], frozenset[str]] = {}
+    return by_slug
+
+
+def type_aliases(extracted: Iterable[Mapping[str, Any]], forms: Mapping[str, frozenset[str]]) -> dict[str, str]:
+    known = {entity.split(":", 1)[0] for entity in forms}
+    by_slug = _by_slug(forms)
+    types_of_slug: dict[str, set[str]] = defaultdict(set)
+    for kind, slug in by_slug:
+        types_of_slug[slug].add(kind)
+    hits: dict[str, Counter[str]] = defaultdict(Counter)
     for row in extracted:
+        for gid in graph_ids(row):
+            kind, _, slug = gid.partition(":")
+            if kind not in known:
+                for target in types_of_slug.get(slug, ()):
+                    hits[kind][target] += 1
+    out = {}
+    for kind, counts in hits.items():
+        target, top = counts.most_common(1)[0]
+        if top >= ALIAS_MIN_HITS and top >= ALIAS_MIN_SHARE * sum(counts.values()):
+            out[kind] = target
+    return out
+
+
+def graph_mentions(
+    extracted: Iterable[Mapping[str, Any]],
+    forms: Mapping[str, frozenset[str]],
+    readable: Readable = everyone,
+    aliases: Mapping[str, str] | None = None,
+) -> dict[tuple[str, str], frozenset[str]]:
+    rows = list(extracted)
+    by_slug = _by_slug(forms)
+    alias = type_aliases(rows, forms) if aliases is None else aliases
+    out: dict[tuple[str, str], frozenset[str]] = {}
+    for row in rows:
         doc = str(row.get("doc_id"))
         if not readable(doc):
             continue
         for gid in graph_ids(row):
             kind, _, slug = gid.partition(":")
-            entities = by_slug.get((kind, slug))
+            entities = by_slug.get((alias.get(kind, kind), slug))
             if entities:
                 out[(doc, gid)] = frozenset(entities)
     return out
@@ -96,7 +129,7 @@ def build_units(
     items = emitted_facts(visible_rows)
     index = _index(items)
     forms = entity_forms(stated)
-    mentions = graph_mentions(visible_rows, forms)
+    mentions = graph_mentions(visible_rows, forms, aliases=type_aliases(extracted, forms))
     found_mentions = {(doc, entity) for (doc, _), entities in mentions.items() for entity in entities}
     exists = {entity for _, entity in found_mentions}
     counts: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(lambda: [0.0, 0.0]))

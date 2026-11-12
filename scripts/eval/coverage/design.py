@@ -98,6 +98,16 @@ def make_design(frame: Frame, allocation: Allocation, seed: int, rule: TakeAllRu
     return Design(frame, dict(allocation), draw(frame, allocation, np.random.default_rng(seed)), seed, rule.as_dict())
 
 
+def without_documents(design: Design, documents: Sequence[str]) -> Design:
+    drop = set(documents)
+    frame = {stratum: [d for d in docs if d not in drop] for stratum, docs in design.frame.items()}
+    sample = {stratum: [d for d in docs if d not in drop] for stratum, docs in design.sample.items()}
+    frame = {stratum: docs for stratum, docs in frame.items() if docs}
+    sample = {stratum: docs for stratum, docs in sample.items() if docs}
+    allocation = {stratum: len(docs) for stratum, docs in sample.items()}
+    return Design(frame, allocation, sample, design.seed, design.rule)
+
+
 def write_design(design: Design, path: Path, **identity: Any) -> None:
     body = {
         **identity,
