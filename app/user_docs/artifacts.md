@@ -732,7 +732,7 @@ People outside {{ brand }} can read a public link but cannot comment.
 Only the owner can share, make the link public, set a password or
 **rotate the link** (issue a new address and retire the old one). People you
 add directly can be notified — by email, or in their linked Slack or
-Telegram — when your instance has those set up.
+Telegram, or in Google Chat — when your instance has those set up.
 
 ### Cover image and link previews
 
@@ -1897,7 +1897,8 @@ copies any of the four. In the command line the Knowledge map is
 - Once you follow something, {{ brand }} gives you a **personal agent** (see
   [Agents](/documentation/agents)). It reads the changes on what you follow and
   sends you a message in {{ brand }} only when one matters to you; an
-  important one also reaches Slack or Telegram if you have linked them. A
+  important one also reaches Slack or Telegram if you have linked them, and
+  Google Chat where your instance has set it up. A
   mention or a share reaches you once: through your agent's message, or the
   usual notice when the agent has not written about it within about five
   minutes. It can

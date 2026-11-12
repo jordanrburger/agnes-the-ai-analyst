@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, PrimaryKeyConstraint, String
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, PrimaryKeyConstraint, String
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -22,6 +22,7 @@ class UserPreference(Base):
     artifact_comment_emails: Mapped[str | None] = mapped_column(String, nullable=True)
     approval_level: Mapped[str | None] = mapped_column(String, nullable=True)
     artifact_live_cursors: Mapped[str | None] = mapped_column(String, nullable=True)
+    google_chat_notifications: Mapped[bool] = mapped_column(Boolean, server_default=sql_text("true"), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=sql_text("CURRENT_TIMESTAMP"), nullable=False
     )

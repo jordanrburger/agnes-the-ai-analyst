@@ -135,6 +135,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "user_phone_pins": ["user_id"],
     "voice_dtmf_failures": ["call_sid", "kind", "seq"],
     "teams_identities": ["user_id"],
+    "google_chat_bindings": ["user_id"],
     "teams_binding_codes": ["tenant_id", "aad_object_id"],
     "teams_threads": ["chat_id"],
     "agent_instruction_artifacts": ["agent_id"],
