@@ -363,7 +363,7 @@ export function useRecentlyOpened(
       <ConfirmAction
         open={forgetting !== null}
         title={forgetting ? `Remove “${rowTitle(forgetting)}” from your history?` : ''}
-        body="You no longer have access to this artifact, so it cannot come back to this list. The artifact itself is not touched."
+        body="You no longer have access to this artifact, so you cannot open it to bring it back to this list. The artifact itself is not touched."
         confirmLabel="Remove"
         busy={false}
         onCancel={() => setForgetting(null)}
