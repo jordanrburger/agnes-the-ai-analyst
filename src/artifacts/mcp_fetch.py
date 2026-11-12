@@ -50,7 +50,9 @@ _LIMIT_DEFAULTS = {
     "max_fetch_rows": 10000,
     "max_fetch_calls_per_day": 20000,
     "viewer_query_concurrency_per_reader": 4,
+    "max_fetch_page_concurrency": 4,
 }
+MAX_PAGE_CONCURRENCY = 10
 
 
 class AdmissionRequired(RuntimeError):
@@ -79,6 +81,7 @@ class FetchLimits:
     max_rows: int = _LIMIT_DEFAULTS["max_fetch_rows"]
     max_calls_per_day: int = _LIMIT_DEFAULTS["max_fetch_calls_per_day"]
     concurrency: int = _LIMIT_DEFAULTS["viewer_query_concurrency_per_reader"]
+    page_concurrency: int = _LIMIT_DEFAULTS["max_fetch_page_concurrency"]
 
 
 def fetch_limits(limits: dict[str, Any] | None = None) -> FetchLimits:
@@ -100,6 +103,7 @@ def fetch_limits(limits: dict[str, Any] | None = None) -> FetchLimits:
         max_rows=value("max_fetch_rows"),
         max_calls_per_day=value("max_fetch_calls_per_day"),
         concurrency=max(1, value("viewer_query_concurrency_per_reader")),
+        page_concurrency=min(MAX_PAGE_CONCURRENCY, max(1, value("max_fetch_page_concurrency"))),
     )
 
 
@@ -411,6 +415,9 @@ def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
                 )
             if paging.get("page_arg") == per_page_arg:
                 raise FetchSpecError("fetch_spec_invalid", "page_arg and per_page_arg must name different arguments")
+            total_path = paging.get("total_path")
+            if total_path is not None and (not isinstance(total_path, str) or not total_path):
+                raise FetchSpecError("fetch_spec_invalid", "paging total_path must be a non-empty dotted path")
         else:
             raise FetchSpecError("fetch_spec_invalid", "paging needs cursor_arg or page_arg")
     max_pages = fetch.get("max_pages", 1 if paging is None else limits.max_pages)
@@ -566,6 +573,8 @@ class _RunState:
     pool: ThreadPoolExecutor
     clock: Clock = time.monotonic
     run_bytes: int = 0
+    page_slots: asyncio.Semaphore | None = None
+    sessions: Any = None
 
     def expired(self) -> bool:
         return self.clock() >= self.deadline
@@ -633,6 +642,11 @@ async def _admit(state: _RunState, admit: AdmitFn, fetch: dict[str, Any]) -> Non
         raise
 
 
+@dataclass
+class _Tally:
+    bytes: int = 0
+
+
 async def _page(
     spec: _Spec,
     fetch: dict[str, Any],
@@ -640,13 +654,13 @@ async def _page(
     arguments: dict[str, Any],
     ctx: Any,
     state: _RunState,
-    fetch_bytes: int,
+    tally: _Tally,
     *,
     artifact_id: str,
     call: CallFn,
     budget: BudgetFn,
     admit: AdmitFn,
-) -> tuple[Any, int]:
+) -> Any:
     _check_deadline(state)
     await _admit(state, admit, fetch)
     _check_deadline(state)
@@ -654,17 +668,20 @@ async def _page(
     def reserve() -> Awaitable[PassthroughOutcome | None]:
         return reserve_before_dispatch(state, budget, artifact_id)
 
-    page_cap = min(
-        state.limits.max_fetch_bytes,
-        max(0, state.limits.max_fetch_bytes - fetch_bytes),
-        max(0, state.limits.max_run_bytes - state.run_bytes),
-    )
-    outcome = await call(
-        tool_id,
-        arguments,
-        replace(ctx, max_response_bytes=page_cap, executor=state.pool),
-        before_dispatch=reserve,
-    )
+    slots = state.page_slots or asyncio.Semaphore(1)
+    async with slots:
+        _check_deadline(state)
+        page_cap = min(
+            state.limits.max_fetch_bytes,
+            max(0, state.limits.max_fetch_bytes - tally.bytes),
+            max(0, state.limits.max_run_bytes - state.run_bytes),
+        )
+        outcome = await call(
+            tool_id,
+            arguments,
+            replace(ctx, max_response_bytes=page_cap, executor=state.pool, sessions=state.sessions),
+            before_dispatch=reserve,
+        )
     _check_deadline(state)
     if outcome.kind != OK:
         raise _Failure(
@@ -677,10 +694,37 @@ async def _page(
     size = int(getattr(outcome, "response_bytes", 0) or len((outcome.text or "").encode("utf-8")))
     if size > page_cap:
         raise _Failure(TOO_LARGE, "response_too_large", f"fetch {spec.name}: a page was {size} bytes, over the limit")
+    tally.bytes += size
     state.run_bytes += size
+    if tally.bytes > state.limits.max_fetch_bytes:
+        raise _Failure(
+            TOO_LARGE, "response_too_large", f"the pages of fetch {spec.name} returned more data than allowed"
+        )
     if state.run_bytes > state.limits.max_run_bytes:
         raise _Failure(TOO_LARGE, "run_too_large", "the fetches of this run returned more data than allowed")
-    return outcome.data, size
+    return outcome.data
+
+
+def _last_hinted_page(spec: _Spec, paging: dict[str, Any], data: Any, start: int, per_page: int) -> int | None:
+    path = paging.get("total_path")
+    if not isinstance(path, str) or not path:
+        return None
+    total = _at(data, path)
+    if total is _MISSING:
+        return None
+    if isinstance(total, bool) or not isinstance(total, int) or total < 0:
+        raise FetchSpecError(
+            "fetch_shape_changed", f"fetch {spec.name}: {path!r} is not a non-negative whole number in the answer"
+        )
+    return start + -(-total // per_page) - 1
+
+
+async def _settle_ahead(ahead: dict[int, asyncio.Task]) -> None:
+    for task in ahead.values():
+        task.cancel()
+    if ahead:
+        await asyncio.gather(*ahead.values(), return_exceptions=True)
+    ahead.clear()
 
 
 def _cursor_value(value: Any) -> str | int | None:
@@ -723,7 +767,8 @@ async def _fetch_one(
         return FetchResult(name, INVALID, declared, reason=getattr(exc, "code", "fetch_spec_invalid"), message=str(exc))
     columns = tuple((c.name, c.type) for c in spec.columns)
     pages = 0
-    fetch_bytes = 0
+    tally = _Tally()
+    ahead: dict[int, asyncio.Task] = {}
     try:
         async with semaphore:
             tool_id = await _sync(state, resolve_tool, spec.source, spec.tool)
@@ -744,23 +789,42 @@ async def _fetch_one(
                 if isinstance(page_number, bool) or not isinstance(page_number, int):
                     raise FetchSpecError("fetch_spec_invalid", "paging start must be an integer")
                 arguments[paging["page_arg"]] = page_number
+            page_args = dict(arguments)
+            first_page = page_number
+            last_allowed = None if page_number is None else page_number + spec.max_pages - 1
+            last_hinted: int | None = None
+            window = state.limits.page_concurrency
+            page = functools.partial(
+                _page,
+                spec,
+                fetch,
+                tool_id,
+                ctx=ctx,
+                state=state,
+                tally=tally,
+                artifact_id=_artifact_id(attribution),
+                call=call,
+                budget=budget,
+                admit=admit,
+            )
+
+            def launch(number: int) -> asyncio.Task:
+                return asyncio.create_task(page({**page_args, paging["page_arg"]: number}))
+
             raw_count = 0
             while True:
-                data, size = await _page(
-                    spec,
-                    fetch,
-                    tool_id,
-                    arguments,
-                    ctx,
-                    state,
-                    fetch_bytes,
-                    artifact_id=_artifact_id(attribution),
-                    call=call,
-                    budget=budget,
-                    admit=admit,
-                )
+                if page_number is None or last_allowed is None:
+                    data = await page(arguments)
+                else:
+                    horizon = page_number
+                    if last_hinted is not None:
+                        horizon = max(page_number, min(last_hinted, page_number + window - 1, last_allowed))
+                    for number in range(page_number, horizon + 1):
+                        if number not in ahead:
+                            ahead[number] = launch(number)
+                    data = await ahead[page_number]
+                    del ahead[page_number]
                 pages += 1
-                fetch_bytes += size
                 page_rows, empty_answer = _page_rows(spec, data)
                 if not isinstance(page_rows, list):
                     raise FetchSpecError(
@@ -797,6 +861,12 @@ async def _fetch_one(
                 if pages >= spec.max_pages:
                     complete, reason = False, "page_cap"
                     break
+                if page_number is not None and first_page is not None:
+                    if page_number == first_page:
+                        last_hinted = _last_hinted_page(
+                            spec, paging, data, first_page, int(page_args[paging["per_page_arg"]])
+                        )
+                    page_number += 1
             _check_deadline(state)
     except FetchSpecError as exc:
         return FetchResult(name, INVALID, columns, reason=exc.code, message=str(exc), pages=pages, digest=digest)
@@ -808,7 +878,7 @@ async def _fetch_one(
             reason=exc.reason,
             message=exc.message,
             pages=pages,
-            bytes=fetch_bytes,
+            bytes=tally.bytes,
             digest=digest,
             source_id=exc.source_id,
             retry_after=exc.retry_after,
@@ -821,7 +891,7 @@ async def _fetch_one(
             reason="workers_busy",
             message=str(exc),
             pages=pages,
-            bytes=fetch_bytes,
+            bytes=tally.bytes,
             digest=digest,
         )
     except Exception:
@@ -833,9 +903,11 @@ async def _fetch_one(
             reason="internal_error",
             message="Agnes could not run this fetch right now. Try again shortly.",
             pages=pages,
-            bytes=fetch_bytes,
+            bytes=tally.bytes,
             digest=digest,
         )
+    finally:
+        await _settle_ahead(ahead)
     return FetchResult(
         name,
         OK,
@@ -844,7 +916,7 @@ async def _fetch_one(
         complete=complete,
         reason=reason,
         pages=pages,
-        bytes=fetch_bytes,
+        bytes=tally.bytes,
         digest=digest,
     )
 
@@ -890,6 +962,12 @@ def _artifact_id(attribution: Any) -> str:
     return str(getattr(attribution, "artifact_id", None) or "")
 
 
+def _run_sessions() -> Any:
+    from connectors.mcp.run_sessions import RunSessions
+
+    return RunSessions()
+
+
 def _spawn(fetches: list[dict[str, Any]], principal: Any, **kwargs: Any) -> list[asyncio.Task]:
     return [asyncio.create_task(_fetch_one(fetch, principal, **kwargs)) for fetch in fetches]
 
@@ -910,6 +988,7 @@ async def run_fetches(
     clock: Clock = time.monotonic,
     resolve_tool: Callable[[str, str], str | None] | None = None,
     context_factory: Callable[[Any, Any], Any] | None = None,
+    sessions: Any = None,
 ) -> FetchRun:
     if admit is None:
         raise AdmissionRequired("run_fetches needs an admission check; it never runs fetches unchecked")
@@ -919,7 +998,14 @@ async def run_fetches(
         raise FetchSpecError("fetch_names_invalid", "every fetch needs its own non-empty name")
     bounds = limits if isinstance(limits, FetchLimits) else fetch_limits(limits)
     pool = _RunPool(bounds.concurrency, worker_slots or _GLOBAL_SLOTS, slot_wait_s)
-    state = _RunState(limits=bounds, deadline=deadline, pool=pool, clock=clock)
+    state = _RunState(
+        limits=bounds,
+        deadline=deadline,
+        pool=pool,
+        clock=clock,
+        page_slots=asyncio.Semaphore(bounds.page_concurrency),
+        sessions=sessions if sessions is not None else _run_sessions(),
+    )
     semaphore = asyncio.Semaphore(bounds.concurrency)
     if budget is None:
 
@@ -949,9 +1035,14 @@ async def run_fetches(
         unfinished = [task for task in tasks if not task.done()]
         for task in unfinished:
             task.cancel()
-        if unfinished:
-            await asyncio.gather(*unfinished, return_exceptions=True)
-        pool.shutdown(wait=False, cancel_futures=True)
+        try:
+            if unfinished:
+                await asyncio.gather(*unfinished, return_exceptions=True)
+        finally:
+            try:
+                await state.sessions.aclose()
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
     results: dict[str, FetchResult] = {}
     for fetch, name, task in zip(fetches, names, tasks):
         if task.cancelled():
