@@ -6527,8 +6527,13 @@ host, all of them for **signed-in readers only**:
 - `GET /p/{share_id}/fetch-progress` — how far the caller's own MCP fetch
   run has got (`viewer` mode with fetches): `{state: "idle"}` or `{state:
   "running", phase, started_at, fetches: [{name, source, pages_received,
-  pages_expected, state}]}`. Any refusal (held version, unsupported session,
-  switch off, lost access) answers `idle`. See `docs/artifacts.md` →
+  pages_expected, state}]}`. A held version, a report that is not in
+  `viewer` mode or has no fetches, the switch turned off or lost access to a
+  tool answer `200 {state: "idle"}` with no counts. A missing or expired data
+  token, a public snapshot token or a wrong host is refused before the handler
+  (`401`/`403`, as on the data routes), and a person session the data routes
+  would refuse answers the same error they do. A hidden page does not poll.
+  See `docs/artifacts.md` →
   *Live data from MCP tools*.
 - `GET /p/{share_id}/numbers[?result=<result_id>]` — the trusted inspection page for verified
   numbers (with `result`, one filtered run instead of the published snapshots) (HTML written by Agnes, no author content). Needs a signed-in reader

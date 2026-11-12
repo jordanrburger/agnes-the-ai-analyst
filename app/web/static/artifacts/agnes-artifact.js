@@ -519,6 +519,7 @@
     function poll() {
       waiting = null;
       if (settled || disconnected) { return; }
+      if (document.hidden) { schedule(); return; }
       call("", { method: "GET", url: progressUrl }).then(function (body) {
         if (settled) { return; }
         if (body && body.state === "running") {
