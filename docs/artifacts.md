@@ -494,7 +494,8 @@ to `allow` restores its public link as it was. `GET /api/artifacts` rows carry
 | publish a version, pin head, delete a version | – | – | – | yes | yes | yes |
 | settings, password (public links only), visibility, rotate link, purge | – | – | – | some* | yes | yes |
 | share (give a group a role) | – | – | – | – | yes | yes |
-| transfer ownership | – | – | – | – | – | yes |
+| transfer ownership: offer it (the other person must accept) | – | – | – | – | yes | – |
+| transfer ownership: directly, without acceptance | – | – | – | – | – | yes |
 
 \* Editors can change non-content settings (the two comment toggles, reader
 menu, title, draft/final) and trash; only the owner (or Admin) can restore
@@ -543,6 +544,107 @@ case-insensitive; `read` just shares the group, anything else is `422
 invalid_level`). The server reconciles `artifact_grants` to exactly that
 end state, so removing a group also clears any Commenter/Editor role it
 held. The group picker offers the groups the caller may share into.
+
+### Access end dates
+
+One way into an artifact can carry an **access end date**: its public link,
+the Everyone audience, one group, or one person it is shared with. Table
+`artifact_access_ends` (Postgres, one row per target) holds the dates; the
+grant tables are not changed. This is not "Valid until" (`expires_at`), which
+says how long the content stays valid.
+
+Enforcement is read-time only. A date that has passed on the database clock
+(`clock_timestamp()`, never the transaction-start `now()`) makes its target
+grant nothing on every read path, with no worker involved, so a late or
+stopped job can never extend access. No job ever changes a grant, the
+visibility or the audience: an ended share stays listed, marked ended, until
+its owner removes it or sets a new date.
+
+- **Public link.** When it ends the artifact behaves as not public: anonymous
+  readers and signed-in readers without a grant lose access, grants keep
+  working. A stored `instance_audience: everyone` stays dormant while the
+  visibility is `public`, as before, and does not wake up when the link ends.
+- **Everyone.** One date governs both stored forms (the audience setting and
+  the `everyone`-scoped grant), including an `everyone`-scoped grant that also
+  matches one of the caller's groups.
+- **Group.** One date governs both layers: the plain read grant and the
+  Commenter or Editor level.
+- **Person.** The date governs the direct share.
+- **Other ways stay open.** Ending one way does not end a person's other ways
+  in (another group, a direct share, Everyone, the public link), so the pages
+  say "this access ends", never "this person loses access".
+- **The owner** is never affected. Admin reach follows its existing rules
+  (narrowed credentials, super-admin mode, restricted principals), with no
+  new shortcut.
+
+What "stops" means: new access stops at the date. A request authorized before
+it may finish. Content already delivered (downloads, chat history, sent
+notifications, a cover cached up to five minutes earlier) is not withdrawn;
+while any end date is set on an artifact its cover is served `private,
+no-store`. A watch agent's answer is not relayed if its recipient can no longer
+read every artifact the run was given. During a mixed-version deploy an old
+process ignores the dates; that is accepted.
+
+#### Setting and removing a date (REST)
+
+Three existing writes carry the dates; no new route.
+
+- `PUT /api/sharing/artifact/{id}`: `users: [{email, level, ends_at}]` for a
+  person, and `group_ends_at: {"<group id>" | "everyone": "<instant>" | null}`
+  for a group or the Everyone audience.
+- `PUT /api/artifacts/{id}/visibility`: `ends_at` for the public link.
+- `PATCH /api/artifacts/{id}`: `everyone_ends_at` for the Everyone audience
+  (owner or Admin only; an Editor gets `403 insufficient_level`).
+
+Left out means untouched; an explicit `null` removes the date; an instant sets
+or replaces it. An instant is ISO 8601 with an offset (`2026-12-31T23:59:59+01:00`);
+a date alone or a time without an offset is `422 invalid_access_end`. It must
+be in the future on the database clock (`422 access_end_in_past`), and the
+target must hold stored access once the write lands (`422
+access_end_without_access`: share with the group or person first, in the same
+request is fine). Sending back the date you read, an ended one included, is a
+no-op rather than an error.
+
+Every date is written in the same transaction as the grant change, under the
+artifact's reach lock, and re-authorizes the caller under that lock: the owner
+or an Admin by the existing rules, with no extra Admin shortcut.
+
+A date change is a sharing change: it moves `share_generation` and appears in
+the audit row of the write (`artifact.share.update`, `artifact.visibility.update`
+or `artifact.settings.update`) as `end_changes` with the old and new instant per
+target. Re-sending the same instant changes nothing and keeps the schedule.
+When an ended date is replaced or removed, `artifact.access.ended` is
+recorded for it first, once, so the interval stays in the trail.
+
+A date is removed only when its target no longer exists: the group on both
+layers, the Everyone audience in both forms, the public link when the artifact
+stops being public, the person's direct share. Changing a role, or removing one
+layer of a group, keeps it. Other writers of grants (access-request approval,
+admin operations, ownership transfer, import) never touch dates. Deleting a
+person or a group deletes their dates.
+
+**Widening is judged over the whole resulting target.** No date counts as
+unlimited and an ended date as inactive. Making an ended target live again,
+moving a date later and removing a date all widen access, so they face the
+same checks as adding that target: a group outside the caller's own groups is
+`403 group_not_shareable`, and a `shared` live-data account must still cover
+the resulting audience (`409 audience_exceeded`). Shortening a date is never
+refused on those grounds, but a request that shortens one date and raises
+another role or extends another date is judged for the part that widens. Re-sending
+an ended grant without a date keeps it ended; only an explicit date or `null`
+revives it.
+
+**Editors and the Everyone audience.** While the Everyone audience carries a
+date, an Editor who is neither owner nor Admin cannot change
+`instance_audience` (`403 access_end_owner_only`), because switching it off and
+on again would bring an ended audience back. Sending the value it already has
+is fine.
+
+Reads report the dates: the sharing state lists `ends_at` and `ended` per
+person and per group (`group_ends`, with `everyone` for the Everyone
+audience), and the artifact carries `public_link_ends_at`, `everyone_ends_at`
+and their `_ended` flags. The artifacts list's access label and the access
+summary count only targets that have not ended.
 
 ### Focused settings and live lifecycle
 
@@ -656,6 +758,52 @@ queue without a push notification.
 Surfaces: the owner panel on the artifact page (`#access-requests`),
 `agnes artifact access-requests`, and the MCP tools `artifact_access_requests`
 and `artifact_access_request_decide`.
+
+### Ownership offers
+
+An owner hands an artifact to another person without an Admin: they offer it,
+and it changes hands only when that person accepts
+(`POST /api/artifacts/{id}/ownership-transfer`, `agnes artifact transfer`, the
+MCP tools `artifact_transfer_offer|cancel|accept|decline` and
+`artifact_transfers`). Until the answer nothing changes, and the owner can
+cancel. There is no expiry.
+
+Rules: only the owner offers, with a person credential (an agent, a restricted
+token or a view-as session is refused, and an Admin does not offer on someone
+else's behalf; the Admin's direct transfer is the other route). The person must
+be an active person account on the instance and need not be able to open the
+artifact; the offer discloses only the artifact's id and title, the offering
+person, their message and the date, delivered to the Inbox, by email and by
+chat. A workflow is refused (`use_workflow_handover`) because its handover also
+moves approvals, triggers and tasks. One offer is open per artifact
+(`transfer_pending`); an owner makes at most 50 offers a day and a person is
+sent at most 20 external messages a day.
+
+The offer, accept, decline and cancel actions work by the offer's id; only the
+offered person accepts or declines and only the owner who made it cancels, and
+anyone else gets `404`. Each is idempotent for the same person.
+
+On accept (one transaction, behind the artifact's reach lock and a row lock on
+the artifact): the new owner's own direct grant goes, the previous owner gets a
+direct Editor (`manage`) grant even when a group already gives them Editor,
+`share_generation` moves, every other pending offer closes and agent content
+grants made by the previous owner are deleted. The audience rule is checked for
+the new reach (everyone with a direct grant, minus the new owner, plus the
+previous owner); if it fails the offer stays pending, the offered person is told
+only that the owner has to change who the live data reaches (no names), and the
+owner gets one Inbox notice.
+
+An offer closes by itself when the artifact is binned (a restore does not
+re-arm it), when either person is deactivated (reactivating does not re-arm
+it), when ownership changes another way, or when the artifact becomes a
+workflow. Acceptance is of the artifact as it is at that moment: titles,
+content and sharing can change while an offer is pending.
+
+What does not move: the pinned chat agent, report actions and their agents, other
+people's watches and webhooks, Space membership of other artifacts, queued
+refresh jobs (they keep their original requester) and the publishing agent's
+implicit owner access (it ends). Version authors and review state stay as they
+are.
 
 ## Live data
 
@@ -1809,6 +1957,78 @@ Failures during a run surface as the result's `last_error` and
 `sql_isolation_unavailable`). The `artifact_data` answer lists the
 manifest's `fetches` (name, source, tool, rows_path, columns, paging,
 max_pages) while the switch is on; the Data panel shows the same list.
+
+### Ownership: handing over a deactivated person's artifacts
+
+Deactivating a person leaves their artifacts with them. `GET /api/admin/
+artifacts/deactivated-owners` lists who still owns some (trashed and importing
+artifacts are not counted), `GET /api/admin/artifacts/owned-by/{user_id}` lists
+one person's, and `POST /api/admin/artifacts/reassign` moves them to another
+active owner (`agnes admin artifacts reassign`, `agnes admin deactivate
+--reassign-artifacts-to`, the `admin_artifacts_*` MCP tools). Any admin may do
+it; with super admin mode on, a content admin hands over only the artifacts of
+a deactivated owner (to anyone, themselves included, with full details), is
+refused for an active owner's (`403 super_admin_required`, checked under the
+lock) and for a protected account's, and sees no title for an active owner's
+artifact they cannot read.
+
+Each artifact is moved by the single-transfer core (`transfer_ownership_locked`)
+under its own reach lock and its own transaction; there is no batch
+transaction and no lock is held across artifacts. A request moves at most 100
+artifacts, stops starting new ones after `artifacts.handover.request_budget_s`
+seconds (default 20, at most 60, read per call; one artifact waiting on a contested lock can
+still take as long as a single transfer), and reports the per-artifact outcome
+with HTTP `200` even when some failed. Without `artifact_ids` the request
+drains: the next up to 100 the source still owns after the `after` cursor, so a
+failing head never starves later artifacts; a drain retried after a lost
+response selects only what is still owned. With explicit ids a retry reports the
+moved ones as `already_owned`: no write, no second `share_generation` bump, no
+second audit row, no second workflow handover. `already_owned` states the
+current owner, not that this operation moved it. The summary row
+`artifact.ownership.bulk_reassign` and each `artifact.ownership.transfer` row
+are written through `log_safe`, which is best effort: a crash between the commit
+and the audit write loses that row.
+
+What moves and what does not:
+
+- **Moves:** `owner_user_id`; the new owner's own direct share is dropped
+  (ownership supersedes it); the expiry reminder agent is cleared;
+  `share_generation` is bumped so data tokens minted under the old owner stop.
+- **Never changes (ART-1, ART-2):** the data mode, the data identity and the
+  versions. A move neither widens what the page reads under another person's
+  grants nor attributes code to someone who did not write it, and it never
+  republishes. A `viewer` version whose author is no longer an approved
+  live-data author stays held until an approved author publishes a new version,
+  which gets its own security review. A `shared` artifact whose backing account
+  is inactive stays held until someone with manage rights picks another account
+  in data settings; a `shared` artifact whose account does not cover the new
+  owner's reach is refused with `audience_exceeded` and its gap.
+- **Workflows** are paused, their authority epoch advances, open approvals and
+  tasks are voided, consents lapse, deputies are removed, and the event webhook
+  and trigger configuration is dropped; the result of each moved artifact
+  carries what the lifecycle did as `workflow_handover`. Ordinary artifact
+  webhooks are not touched.
+- **Agent content grants** the old owner gave become ineffective (they only
+  apply while granted by the current owner); the new owner grants them again.
+- **Watches** stay tied to the person who set them up. **Spaces:** a member is
+  checked individually, so a Space whose members the new owner cannot open
+  stays hard to curate. A personal Home pin may lose its owner-only data (a database-only check of the pin's provenance that may over-report; no warning helper reads the object store).
+
+With super admin mode on, an artifact of an active owner that the caller cannot read is reported by id
+only (`details_hidden: true`: no title, status, data mode, warnings, lifecycle
+counts or audience gap), counted in `hidden_count`, and left out of
+`warning_counts`; the same holds for the single transfer's error body.
+
+An owner reactivated in the very instant an artifact is written is not caught:
+user updates take no reach lock, so an admin allowed a moment earlier completes
+that one move; the next artifact's locked check refuses.
+
+Every result and every list row carries `warnings`. For a reassign they are
+computed from the state read under the reach lock before anything is written
+(so the agent content grants are judged against the old owner), for every artifact the lock was taken on, whatever its outcome; a
+failure computing them leaves the outcome as it was and returns `[]`. One
+request always attempts at least one artifact, so a drain makes progress even
+when the budget is already spent.
 
 ## The artifacts list
 
@@ -4837,7 +5057,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
 | Knowledge map | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
 | Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
-| Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
+| Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
 `artifact_refresh` enqueues a `shared` refresh; `artifact_data_settings`
@@ -6641,6 +6861,10 @@ agnes content-system import-examples                       # admin: publish the 
 
 agnes admin artifacts usage [--json]
 agnes admin artifacts transfer <id> --to <user-id>
+agnes admin artifacts deactivated-owners [--json]
+agnes admin artifacts owned-by <user> [--json]
+agnes admin artifacts reassign --from <user> --to <user> [--artifact <id> ...] [--json]
+agnes admin deactivate <user> --reassign-artifacts-to <user>
 agnes admin artifacts code-review <id> --approve|--revoke --reason "…" [--version N]
 agnes admin artifacts gc
 ```
@@ -6789,6 +7013,14 @@ in `src/artifacts/viewer_authors.py`.
   levels deep, inside one artifact, and never under the homepage; a trashed page's parent is
   only a memory of where it was. The shared checks live in `src/artifacts/page_tree.py`.
   *Check:* `tests/db_pg/test_artifact_page_tree_pg.py`.
+
+- **ART-8 — An ended access target grants nothing on any read path; enforcement
+  is read-time, no worker revokes.** Every check that lets someone in through the
+  public link, Everyone, a group or a direct share (the list and search
+  queries, the level checks, the reader host's anonymous gates, the agent and
+  Space paths, the workflow authority check, the watch relay) applies the end
+  date of that target on the database clock. *Check:*
+  `tests/db_pg/test_artifact_access_ends_pg.py`.
 
 ## Security model
 
