@@ -192,6 +192,8 @@ function DocSheet({
 
 function PlaceholderPreview({ row, next }: { row: ArtifactRowData; next: boolean }) {
   if (next) return <DocSheet row={row} state="placeholder" />
+  const generated = (row as ArtifactRowData & CoverFields).cover_url
+  if (generated) return <CoverImage url={generated} title={row.title} next={false} />
   return (
     <div
       aria-hidden
