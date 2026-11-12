@@ -11,6 +11,11 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+BUDGET_RETRY_QUESTION = (
+    "The background task ran out of its spending limit for one run, so it did not finish. "
+    "Do you want me to run it again here, in this conversation, as a normal run instead of in the background?"
+)
+
 
 class BackgroundRunRefused(RuntimeError):
     def __init__(self, code: str) -> None:
@@ -785,7 +790,7 @@ class CopilotBackgroundRunsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT j.status,j.payload_json,r.status AS run_status FROM jobs j JOIN agent_runs r ON r.id=:r AND r.job_id=j.id WHERE j.id=:j"
+                        "SELECT j.status,j.payload_json,r.status AS run_status,r.error_code FROM jobs j JOIN agent_runs r ON r.id=:r AND r.job_id=j.id WHERE j.id=:j"
                     ),
                     {"j": job_id, "r": binding["run_id"]},
                 )
@@ -801,6 +806,8 @@ class CopilotBackgroundRunsPgRepository:
                 if isinstance(answer, str) and answer.strip()
                 else "The background task was stopped."
                 if row["run_status"] == "cancelled"
+                else BUDGET_RETRY_QUESTION
+                if row["error_code"] == "run_budget_exhausted"
                 else "The background task ended without a verified result. Open the run details for its status."
             )
             content = content[:60000]
