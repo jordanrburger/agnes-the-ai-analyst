@@ -279,6 +279,7 @@ class ReaderContext:
     asset_binding: dict | None = None
     opened_at: datetime | None = None
     speculative: bool = False
+    current_version: int | None = None
 
     @property
     def share_id(self) -> str:
@@ -1028,6 +1029,7 @@ def resolve_reader_context(
 
     return ReaderContext(
         artifact=as_seen_at(artifact, credentials.level),
+        current_version=artifact.get("head_version"),
         actor=credentials.actor,
         level=credentials.level,
         unlocked=unlocked,

@@ -3506,6 +3506,7 @@ def _embed_code_context(
     if not ask_mode:
         return ReaderContext(
             artifact=as_seen_at(artifact, level),
+            current_version=artifact.get("head_version"),
             actor={"id": human_id(user), "level": level},
             level=level,
             read_only=True,
@@ -3514,6 +3515,7 @@ def _embed_code_context(
     return (
         ReaderContext(
             artifact=as_seen_at(artifact, level),
+            current_version=artifact.get("head_version"),
             actor={"id": human_id(user), "level": level},
             level=level,
             read_only=True,
@@ -3589,7 +3591,7 @@ def source(v: int | None = None, ctx: ReaderContext = _READ) -> Response:
     if v is not None:
         # ``?v=N`` must name a live version.
         _require_version_visibility(ctx, v)
-    result = _service().read_source(ctx.artifact_id, v)
+    result = _service().read_source(ctx.artifact_id, v if v is not None else ctx.artifact.get("head_version"))
     if result is None:
         raise NotFound("this version has no retained source")
     content_type, body = result
@@ -3622,7 +3624,8 @@ def export_markdown(request: Request, v: int | None = None, ctx: ReaderContext =
         _require_version_visibility(ctx, v)
     actor = ctx.actor or {}
     client_key = str(actor.get("id") or trusted_client_ip(request) or "anonymous")
-    filename, content_type, body, kind = _service().export_markdown(ctx.artifact_id, v, client_key=client_key)
+    number = v if v is not None else ctx.artifact.get("head_version")
+    filename, content_type, body, kind = _service().export_markdown(ctx.artifact_id, number, client_key=client_key)
     if kind == "original":
         from src.artifacts import page_links
 
@@ -3684,7 +3687,7 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
     from src.repositories import artifacts_repo
 
     rows = artifacts_repo().list_versions(ctx.artifact_id)
-    head = ctx.artifact.get("head_version")
+    head = ctx.current_version if ctx.current_version is not None else ctx.artifact.get("head_version")
     names = _author_names(ctx.artifact_id, rows)
     by_number = {r["number"]: r for r in rows}
     payload = [_version_payload(row, head, names=names, by_number=by_number) for row in rows]
@@ -3706,7 +3709,7 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
             {
                 "share_id": ctx.share_id,
                 "head_version": head,
-                "reader_version": reader_version_if_behind(ctx.artifact),
+                "reader_version": reader_version_if_behind({**ctx.artifact, "head_version": head}),
                 "head_mode": ctx.artifact["head_mode"],
                 "status": ctx.artifact["status"],
                 # Only an Editor publishes; everyone else comments.

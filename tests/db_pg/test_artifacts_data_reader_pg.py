@@ -546,6 +546,8 @@ def test_readers_stay_on_the_approved_version_while_the_current_one_is_held(clie
     _decide(stack, 2, "approve")
     assert client.get(f"/p/{share}/data/revenue", headers=token).status_code == 200
     assert cr.status(stack["repo"].get(pub["id"]), repo=stack["repo"])["readers_message"] is None
+    assert _decide(stack, 1, "revoke")["readers_message"] is None
+    _decide(stack, 1, "approve")
     revoked = _decide(stack, 2, "revoke")
     assert revoked["reader_version"] == 1 and revoked["readers_message"] == "Readers now see version 1."
 
@@ -590,3 +592,21 @@ def test_reader_calls_request_the_current_check_and_ignore_approvals_under_an_ol
             {"id": stack["artifact"]["id"]},
         )
     assert reader_version(stack["repo"].get(stack["artifact"]["id"])) == 2
+
+
+def test_a_reader_gets_the_reader_versions_page_and_source_and_the_split_in_the_history(client, stack, monkeypatch):
+    from app.artifacts.reader_auth import VIEWER_COOKIE
+    from src.artifacts.secrets import mint_viewer_cookie
+
+    share = stack["artifact"]["share_id"]
+    _viewer_with_approved_v1(stack, monkeypatch)
+    _publish(stack, NEW_QUERIES)
+    client.cookies.set(f"__Host-{VIEWER_COOKIE}", mint_viewer_cookie(READER, HOST), domain=HOST)
+
+    page = client.get(f"/p/{share}")
+    assert page.status_code == 200, page.text
+    assert "<p>hi</p>" in page.text and "SELECT 2" not in page.text
+    source = client.get(f"/p/{share}/source")
+    assert source.status_code == 200 and "SELECT 2" not in source.text
+    history = client.get(f"/p/{share}/versions").json()
+    assert (history["head_version"], history["reader_version"]) == (2, 1)

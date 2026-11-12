@@ -593,6 +593,7 @@ def admin_decide(
         raise ArtifactError("invalid_content", 400, "decision must be approve or revoke")
     version = _live_version(artifact, number, repo)
     state = "approved" if decision == "approve" else "needs_admin"
+    readers_before = reader_version(artifact, repo)
     before = repo.override_code_review(
         str(artifact["id"]),
         int(version["number"]),
@@ -612,8 +613,11 @@ def admin_decide(
         _resolve_holds(str(artifact["id"]), int(version["number"]), "Reviewed again", keep=state)
         _announce_hold(artifact, int(version["number"]), state)
     result = {"previous_state": before.get("code_review_state"), **status(artifact, int(version["number"]), repo=repo)}
-    readers = reader_version(artifact, repo)
-    if state != "approved" and readers is not None and readers != int(version["number"]):
+    from src.request_memo import without_request_memo
+
+    with without_request_memo():
+        readers = reader_version(artifact, repo)
+    if state != "approved" and readers is not None and readers != readers_before:
         held = _reader_data_held(artifact, readers, repo)
         result["readers_message"] = READERS_NOW_HELD.format(n=readers) if held else READERS_NOW.format(n=readers)
     return result
