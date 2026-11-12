@@ -698,30 +698,6 @@ export const ChatPage = ({
     </>
   ) : null
   const readOnly = session.state.readOnly || topicClosed || earlier
-  const modelChoice = useModelChoice({
-    client,
-    chatId,
-    row,
-    agentModel:
-      (
-        agents.data?.find((a) => a.id === agentPick.id) ??
-        embeddedProfile ??
-        agents.data?.find((a) => a.is_default === true)
-      )?.model ?? null,
-    lastAnswerAt: lastAnswerAt(
-      session.state.items.flatMap((item) => (item.kind === 'message' ? [item.message] : [])),
-      row?.last_message_at,
-    ),
-    streaming: session.state.turnInFlight,
-    off:
-      readOnly ||
-      paused ||
-      agentsPending ||
-      (chatId === null && embeddedAgent !== null && agentConversations),
-  })
-  useEffect(() => {
-    modelRef.current = modelChoice
-  })
 
   const lastAssistant = useRef<string | null>(null)
   const assistantIds = session.state.items.flatMap((item) =>
@@ -968,6 +944,26 @@ export const ChatPage = ({
       draft.claim(id)
       onCreated(id)
     },
+  })
+  const modelChoice = useModelChoice({
+    client,
+    chatId,
+    row,
+    agentModel:
+      (
+        agents.data?.find((a) => a.id === agentPick.id) ??
+        embeddedProfile ??
+        agents.data?.find((a) => a.is_default === true)
+      )?.model ?? null,
+    lastAnswerAt: lastAnswerAt(
+      session.state.items.flatMap((item) => (item.kind === 'message' ? [item.message] : [])),
+      row?.last_message_at,
+    ),
+    streaming: session.state.turnInFlight,
+    off: readOnly || paused || agentsPending || lookingForMain,
+  })
+  useEffect(() => {
+    modelRef.current = modelChoice
   })
 
   const paneAgentId = panelInParent
