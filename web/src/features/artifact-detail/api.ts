@@ -205,6 +205,9 @@ export const artifactDetailApi = (api: ApiClient) => ({
         params: { path: { artifact_id: id, member_id: memberId } },
       }),
     ),
+  opened: async (id: string): Promise<void> => {
+    await unwrap(api.POST('/api/artifacts/{artifact_id}/opened', path(id)))
+  },
   detail: (id: string): Promise<ArtifactDetail> =>
     unwrap(api.GET('/api/artifacts/{artifact_id}', path(id))),
   context: (id: string, page?: string): Promise<PageContext> =>

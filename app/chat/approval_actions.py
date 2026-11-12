@@ -1145,6 +1145,29 @@ def _follow_remove(ctx: _Ctx) -> None:
     ctx.target()
 
 
+def _recent_remove(ctx: _Ctx) -> None:
+    ctx.get("artifact_id")
+    ctx.strong("remove one artifact from your Recently opened history")
+
+
+def _recent_clear(ctx: _Ctx) -> None:
+    ctx.strong("clear your whole Recently opened history")
+    ctx.warn("This cannot be undone.")
+
+
+def _recent_settings(ctx: _Ctx) -> None:
+    days = ctx.get("retention_days")
+    reset = ctx.get("reset")
+    if reset is True:
+        ctx.strong("keep your Recently opened history for the instance's limit")
+    elif isinstance(days, int) and not isinstance(days, bool):
+        ctx.strong("change how long your Recently opened history is kept")
+        ctx.fact("Keep for", f"{days} days")
+        ctx.note("Entries older than that are deleted at once.")
+    else:
+        ctx.strong("read how long your Recently opened history is kept")
+
+
 def _rule_set(ctx: _Ctx) -> None:
     text = ctx.get("text")
     ctx.strong("propose this standing rule to your personal agent")
@@ -1935,6 +1958,9 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_follow_add": ("Follow an artifact", _follow_add),
     "personal_agent_settings_update": ("Change your personal agent settings", _personal_agent_settings_update),
     "artifact_follow_remove": ("Stop following an artifact", _follow_remove),
+    "artifact_recent_remove": ("Remove from Recently opened", _recent_remove),
+    "artifact_recent_clear": ("Clear Recently opened", _recent_clear),
+    "artifact_recent_settings": ("Change how long Recently opened is kept", _recent_settings),
     "personal_agent_rule_set": ("Propose a rule for your personal agent", _rule_set),
     "personal_agent_rule_remove": ("Propose removing a rule from your personal agent", _rule_remove),
     "personal_agent_report_missed": ("Report a missed change to your personal agent", _missed_report),

@@ -10,7 +10,8 @@
     "0531_workflow_run_error_code",
     "0532_drop_required_identity",
     "0533_workflow_job_grants",
-    "0534_google_chat"
+    "0534_google_chat",
+    "0535_artifact_recent_opens"
   ],
-  "stamp": "0535_graph_match_keys"
+  "stamp": "0536_graph_match_keys"
 }

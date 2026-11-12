@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0534_google_chat"
+    "0534_google_chat",
+    "0535_artifact_recent_opens"
   ],
-  "stamp": "0536_graph_match_key_sources"
+  "stamp": "0537_graph_match_key_sources"
 }
