@@ -258,19 +258,22 @@ def _same(a: Any, b: Any) -> bool:
     return (a in empty and b in empty) or a == b
 
 
-def compute_pending_restart(
-    rows: list[dict[str, Any]],
-    started_at: datetime,
-    acks: bool = False,
-    running: dict[str, Any] | None = None,
-) -> list[PendingRestart]:
+def _applied_by_start(at: datetime, section: str, started_at: datetime, acks: bool) -> bool:
     from app.api import admin
     from app.startup_guards import is_multi_process
 
+    targets = set(admin._SECTION_RESTART_TARGETS.get(section, ("api",)))
+    covered = targets <= {"api"} or (not is_multi_process() and targets <= {"api", "gateway", "worker"})
+    return at <= started_at and (not acks or covered)
+
+
+def compute_pending_restart(
+    rows: list[dict[str, Any]], started_at: datetime, acks: bool = False
+) -> list[PendingRestart]:
+    from app.api import admin
+
     def applied_by_start(at: datetime, section: str) -> bool:
-        targets = set(admin._SECTION_RESTART_TARGETS.get(section, ("api",)))
-        covered = targets <= {"api"} or (not is_multi_process() and targets <= {"api", "gateway", "worker"})
-        return at <= started_at and (not acks or covered)
+        return _applied_by_start(at, section, started_at, acks)
 
     found: dict[str, tuple[datetime, Any, str]] = {}
     latest: dict[str, Any] = {}
@@ -308,8 +311,6 @@ def compute_pending_restart(
             continue
         if _acked_restart(section, at):
             continue
-        if running is not None and key in live:
-            running[key] = live[key]
         pending.append(
             PendingRestart(
                 key=key,
@@ -339,14 +340,24 @@ def _restart_rows() -> tuple[list[dict[str, Any]], datetime]:
     return rows, started_at
 
 
-def chat_provider_before_restart() -> str | None:
+def chat_main_awaits_restart() -> bool:
+    from app.chat.llm_main import PROVIDER
     from src.repositories import use_pg
 
     rows, started_at = _restart_rows()
-    running: dict[str, Any] = {}
-    compute_pending_restart(rows, started_at, acks=use_pg(), running=running)
-    value = running.get("chat.llm.provider")
-    return value.strip().lower() if isinstance(value, str) else None
+    acks = use_pg()
+    for row in rows:
+        at = _aware(row.get("timestamp"))
+        if at is None or row.get("action") != _CONFIG_UPDATE:
+            continue
+        for item in _diff_items(row):
+            if item["path"] != "chat.llm.provider":
+                continue
+            if _applied_by_start(at, "chat", started_at, acks) or _acked_restart("chat", at):
+                return False
+            if PROVIDER in (item.get("before"), item.get("after")):
+                return True
+    return False
 
 
 def _restart_state() -> RestartState:

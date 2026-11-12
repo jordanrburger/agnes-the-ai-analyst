@@ -1137,13 +1137,13 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
 
 
 def _chat_still_runs_on_main() -> bool:
-    from app.api.server_config_overview import chat_provider_before_restart
-    from app.chat.llm_main import PROVIDER, running_route
+    from app.api.server_config_overview import chat_main_awaits_restart
+    from app.chat.llm_main import running_route
 
     running = running_route()
-    if running is not None and running.follows_main:
-        return True
-    return chat_provider_before_restart() == PROVIDER
+    if running is not None:
+        return running.follows_main
+    return chat_main_awaits_restart()
 
 
 def _validate_chat_main(before: dict, prospective: dict) -> None:
@@ -1171,7 +1171,7 @@ def _validate_chat_main(before: dict, prospective: dict) -> None:
         raise _ai_routing_refusal(
             SWITCH_OFF,
             f"features.{SWITCH}",
-            "Chat still runs on the main provider until Agnes restarts, and that needs this switch on. Restart "
+            "Chat may still run on the main provider until Agnes restarts, and that needs this switch on. Restart "
             "Agnes first, then turn it off.",
         )
     if not following:
