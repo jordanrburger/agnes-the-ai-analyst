@@ -143,6 +143,7 @@ export function ownAgents(): Promise<{ id: string; name: string }[]> {
 
 const WAKE_POLL_MS = 3000
 const SCREENS_POLL_MS = 15000
+const STATUS_POLL_MS = 15000
 
 export function useComputer(id: string | undefined) {
   const client = useQueryClient()
@@ -170,7 +171,7 @@ export function useComputer(id: string | undefined) {
           (data.status === 'running' && data.ready !== null && !data.ready))
       )
         return WAKE_POLL_MS
-      return data?.status === 'running' && data.screens != null ? SCREENS_POLL_MS : false
+      return data?.status === 'running' && data.screens != null ? SCREENS_POLL_MS : STATUS_POLL_MS
     },
   })
 }
