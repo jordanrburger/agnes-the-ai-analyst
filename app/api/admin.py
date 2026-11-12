@@ -1136,15 +1136,85 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
         )
 
 
+def _chat_may_still_run_on_main() -> bool:
+    from app.api.server_config_overview import _restart_state
+    from app.chat.llm_main import CHAT_PROVIDER_KEY, running_route
+
+    running = running_route()
+    if running is not None and running.follows_main:
+        return True
+    return any(change.key == CHAT_PROVIDER_KEY for change in _restart_state().pending)
+
+
+def _validate_chat_main(before: dict, prospective: dict) -> None:
+    from app.chat.llm_main import (
+        NOT_CLAUDE,
+        PROVIDER,
+        SWITCH,
+        SWITCH_OFF,
+        WORKLOAD_IDENTITY,
+        dispatcher_set,
+        main_kind,
+        refusal,
+        refusal_message,
+    )
+    from app.instance_config import coerce_flag_value
+    from app.switches import switch_value
+
+    before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
+    following = _chat_llm_provider(after_llm) == PROVIDER
+    raw_features = prospective.get("features")
+    features = raw_features if isinstance(raw_features, dict) else {}
+    was_on = bool(switch_value(SWITCH))
+    stays_on = coerce_flag_value(features[SWITCH], False) if SWITCH in features else was_on
+    if was_on and not stays_on and not following and _chat_may_still_run_on_main():
+        raise _ai_routing_refusal(
+            SWITCH_OFF,
+            f"features.{SWITCH}",
+            "A change of chat's provider still waits for a restart, so chat may still run on the main provider, "
+            "which needs this switch on. Restart Agnes first, then turn it off.",
+        )
+    if not following:
+        return
+    before_kind, after_kind = main_kind(_ai_block(before)), main_kind(_ai_block(prospective))
+    introducing = _chat_llm_provider(before_llm) != PROVIDER
+    if not stays_on and introducing:
+        raise _ai_routing_refusal(SWITCH_OFF, "chat.llm.provider", refusal_message(SWITCH_OFF, after_kind))
+    if not stays_on and was_on:
+        raise _ai_routing_refusal(
+            SWITCH_OFF,
+            f"features.{SWITCH}",
+            "Chat uses the main provider, which needs this switch on. Give chat its own provider first, restart "
+            "Agnes, then turn it off.",
+        )
+    if before_llm == after_llm and before_kind == after_kind:
+        return
+    code = refusal(after_kind, llm_auth=str(after_llm.get("auth") or "api_key"), dispatcher=dispatcher_set())
+    if not code:
+        return
+    if code == NOT_CLAUDE and not introducing and before_kind != after_kind:
+        field = "ai.provider"
+    elif code == WORKLOAD_IDENTITY:
+        field = "chat.llm.auth"
+    else:
+        field = "chat.llm.provider"
+    raise _ai_routing_refusal(code, field, refusal_message(code, after_kind))
+
+
 def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bool) -> list[dict[str, str]]:
     from app.chat.llm_gateway import PROVIDER, configured_base_url
+    from app.chat.llm_main import PROVIDER as MAIN
     from connectors.llm.providers import named_providers, provider_identity, subprocessor_label
 
     before_ai = _ai_block(before)
     llm = _chat_llm_block(before)
+    main_identity = provider_identity(
+        str(before_ai.get("provider") or "anthropic").strip().lower(), before_ai.get("base_url")
+    )
+    chat_kind = _chat_llm_provider(llm)
     in_use = {
-        provider_identity(str(before_ai.get("provider") or "anthropic").strip().lower(), before_ai.get("base_url")),
-        provider_identity(_chat_llm_provider(llm), configured_base_url(llm)),
+        main_identity,
+        main_identity if chat_kind == MAIN else provider_identity(chat_kind, configured_base_url(llm)),
     }
     in_use.update(provider.identity for provider in named_providers(before_ai).values())
     known = {subprocessor_label(identity) for identity in in_use}
@@ -5504,14 +5574,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "fields": {
                 "provider": {
                     "kind": "select",
-                    "options": ["anthropic", "vertex", "gateway"],
+                    "options": ["anthropic", "vertex", "gateway", "main"],
                     "default": "anthropic",
                     "hint": (
                         "anthropic (default): the Anthropic API with the chat key. vertex: Claude on Google Vertex AI, "
                         "with chat.llm.vertex.project_id and region set in instance.yaml. gateway: an "
                         "Anthropic-compatible LLM gateway the instance's owner runs, at chat.llm.gateway.base_url, with "
-                        "the gateway's own key; needs the chat_llm_gateway switch on. Read when Agnes starts, so a "
-                        "change applies after a restart."
+                        "the gateway's own key; needs the chat_llm_gateway switch on. main: the main AI provider "
+                        "(ai.provider, anthropic or vertex) with its key or its ai.vertex project and region; setting "
+                        "it needs the ai_settings_redesign switch on. Read when Agnes starts, so a change applies "
+                        "after a restart."
                     ),
                 },
                 "gateway": {
@@ -9301,6 +9373,43 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Exact counts, sums, averages and medians over what each caller can read, through REST, the CLI and the "
                 "graph_aggregate tool. OFF: all three answer as if they don't exist. Refused while "
                 "sharepoint.read_model is document."
+            ),
+        },
+        "document_status": {
+            "kind": "bool",
+            "default": _flag_default("graph", "document_status", False),
+            "hint": (
+                "Facts from a draft document are marked provisional: reads show it, a final value wins over a "
+                "provisional one, and exact answers leave provisional values out and say how many. OFF: reads ignore "
+                "document status."
+            ),
+        },
+        "document_status_attributes": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Attributes of a document's own node that hold its status, tried in order, when the source reports "
+                "none. Empty means document_status, doc_status, status. Read on every ingest."
+            ),
+        },
+        "document_status_routes": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Where a document's status may come from: source, node, status_line, heading, filename. Drop a route "
+                "that marks finals by mistake; each ingest and extraction pass counts the documents each route "
+                "marked in document_status_routes. Empty means all five. Read on every ingest."
+            ),
+        },
+        "provisional_document_statuses": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Words that make a document status provisional, matched as whole words in any case, so `DRAFT, not "
+                "approved` is provisional. Empty means draft, proposed, superseded. Read on every graph read."
             ),
         },
         "aggregate_max_concurrent": {
@@ -14232,6 +14341,7 @@ def update_server_config(
         )
         _validate_ai_providers(before, prospective)
         _validate_chat_gateway(before, prospective)
+        _validate_chat_main(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
             before, prospective, acknowledged=request.acknowledge_subprocessor
         )
