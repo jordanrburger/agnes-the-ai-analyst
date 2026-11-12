@@ -89,11 +89,11 @@ def _deliver(row: dict) -> list[str]:
     from app.notifications import inbox_envelope, publish_notification
     from app.worker.kinds_artifact_expiry import _send_people
     from src.artifacts import usage_telemetry
-    from src.notification_wording import row_body, short_date, thing_name
+    from src.notification_wording import row_body, thing_name
     from src.repositories import artifacts_repo, notifications_inbox_repo, users_repo
 
     artifact = artifacts_repo().get(row["artifact_id"])
-    if artifact is None:
+    if artifact is None or artifact.get("status") == "trashed":
         return []
     owner = users_repo().get_by_id(artifact.get("owner_user_id") or "")
     if owner is None or owner.get("active") is False:
@@ -108,7 +108,7 @@ def _deliver(row: dict) -> list[str]:
     payload = {
         "kind": INBOX_KIND,
         "title": thing_name(title, "Untitled"),
-        "body": row_body("Access ends", phrase, short_date(ends_at)),
+        "body": row_body("Access ends", phrase, _utc_text(ends_at)),
         "url": f"/artifacts/{artifact['id']}#pd-access",
         "event_key": f"{INBOX_KIND}:{row['schedule_id']}",
         "target_type": "artifact",

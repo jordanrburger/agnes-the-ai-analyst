@@ -141,6 +141,17 @@ def test_the_reminder_goes_once_inside_the_window_with_title_target_and_date(wor
     assert "https://agnes.example.com/artifacts/a1#pd-access" in text
     assert sent["email"][0]["to"] == "own1@test.com"
     assert _row(world, "a1", "everyone")["reminded_at"] is not None
+    body = sent["inbox"][0][1]["body"]
+    assert EVERYONE_TEXT in body and "UTC" in body
+
+
+def test_a_trashed_artifact_gets_no_reminder(world, sent):
+    _artifact(world, "a1")
+    with world.begin() as conn:
+        conn.execute(sa.text("UPDATE artifacts SET status = 'trashed' WHERE id = 'a1'"))
+    _end("a1", "everyone", minutes=60)
+    _tick()
+    assert sent["email"] == [] and sent["telegram"] == [] and sent["inbox"] == []
 
 
 def test_no_reminder_for_a_passed_end_or_one_outside_the_window_or_when_off(world, sent, monkeypatch):
