@@ -1,13 +1,12 @@
-import { Badge } from '@keboola/design'
+import { AppLink } from '../../patterns/AppLink'
 import { RowActions, Timestamp, type Column } from '../../patterns'
 import type { TableRegistryRow } from './types'
+import { StatusMark } from '../../patterns/StatusMark'
+import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
+import { formatBytes, formatNumber } from '../../patterns/numberFormat'
 
 export function fmtSize(bytes: number | null | undefined): string {
-  if (bytes == null || bytes === 0) return '—'
-  if (bytes < 1024) return bytes + ' B'
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
-  if (bytes < 1024 * 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' MB'
-  return (bytes / 1024 / 1024 / 1024).toFixed(2) + ' GB'
+  return bytes == null || bytes === 0 ? '—' : formatBytes(bytes)
 }
 
 const REFRESH_MODE_LABEL: Record<string, string> = {
@@ -27,13 +26,11 @@ export function searchText(row: TableRegistryRow): string[] {
   return [row.id, row.source_type || '', row.bucket || '']
 }
 
-type StatusColor = 'green-inverse' | 'red' | 'orange-inverse' | 'blue-inverse' | 'gray-inverse'
-
-const STATUS_COLOR: Record<string, StatusColor> = {
-  ok: 'green-inverse',
-  error: 'red',
-  running: 'orange-inverse',
-  skipped: 'blue-inverse',
+function syncStatus(status: string): { tone: StatusTone; label: string } {
+  if (status === 'error') return { tone: 'failed', label: 'Failed' }
+  if (status === 'running') return { tone: 'running', label: 'Running' }
+  if (status === 'skipped') return { tone: 'nothing-new', label: 'Skipped' }
+  return { tone: 'draft', label: sentenceWord(status || 'unknown') }
 }
 
 export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
@@ -41,12 +38,12 @@ export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
     id: 'table',
     header: 'Table',
     cell: (row) => (
-      <a
+      <AppLink
         href="/admin/tables"
         className="tw:font-semibold tw:text-foreground tw:no-underline tw:hover:underline"
       >
         {row.id}
-      </a>
+      </AppLink>
     ),
   },
   {
@@ -62,11 +59,12 @@ export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
   {
     id: 'status',
     header: 'Status',
-    cell: (row) => (
-      <Badge variant="pill" color={STATUS_COLOR[row.last_sync_status] ?? 'gray-inverse'}>
-        {row.last_sync_status}
-      </Badge>
-    ),
+    cell: (row) =>
+      row.last_sync_status === 'ok' ? (
+        <span className="tw:text-muted-foreground">Synced</span>
+      ) : (
+        <StatusMark {...syncStatus(row.last_sync_status)} />
+      ),
   },
   {
     id: 'refresh',
@@ -96,7 +94,7 @@ export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
   {
     id: 'rows',
     header: 'Rows',
-    cell: (row) => (row.rows != null ? Number(row.rows).toLocaleString() : '—'),
+    cell: (row) => (row.rows != null ? formatNumber(Number(row.rows)) : '—'),
   },
   {
     id: 'size',

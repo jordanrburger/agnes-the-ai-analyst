@@ -1,4 +1,5 @@
-import { AuthLayout, Button, Link } from '@keboola/design'
+import { AppLink } from '../../patterns/AppLink'
+import { Alert, AuthLayout, Button, Link } from '@keboola/design'
 import { useState } from 'react'
 import { UrlTabs } from '../../patterns'
 import { GoogleIcon } from './GoogleIcon'
@@ -9,15 +10,23 @@ export interface PasswordLoginPageProps {
   instanceName: string
   next: string
   googleUrl: string | null
+  error: string | null
+  csrfToken: string
 }
 
 type EmailProps = { email: string; onEmailChange: (email: string) => void }
 
-export function PasswordLoginPage({ instanceName, next, googleUrl }: PasswordLoginPageProps) {
+export function PasswordLoginPage({
+  instanceName,
+  next,
+  googleUrl,
+  error,
+  csrfToken,
+}: PasswordLoginPageProps) {
   const [email, setEmail] = useState('')
   return (
     <AuthLayout>
-      <AuthLayout.Content>
+      <div className="tw:flex tw:min-h-0 tw:w-full tw:flex-1 tw:flex-col tw:gap-6">
         <LoginCard>
           {googleUrl ? (
             <LoginHeading
@@ -30,15 +39,28 @@ export function PasswordLoginPage({ instanceName, next, googleUrl }: PasswordLog
               description={`Sign in to ${instanceName || 'your workspace'}.`}
             />
           )}
+          {error ? (
+            <Alert variant="error" role="alert" className="tw:text-left">
+              {error}
+            </Alert>
+          ) : null}
           <UrlTabs
             label="Sign in or sign up"
             source={{ param: 'tab' }}
             defaultTab="signin"
+            resetParams={['error']}
             tabs={[
               {
                 id: 'signin',
                 title: 'Sign In',
-                content: <SignInForm next={next} email={email} onEmailChange={setEmail} />,
+                content: (
+                  <SignInForm
+                    next={next}
+                    csrfToken={csrfToken}
+                    email={email}
+                    onEmailChange={setEmail}
+                  />
+                ),
               },
               {
                 id: 'signup',
@@ -51,25 +73,30 @@ export function PasswordLoginPage({ instanceName, next, googleUrl }: PasswordLog
             <>
               <Divider />
               <Button asChild block variant="secondary">
-                <a href={googleUrl}>
+                <AppLink href={googleUrl}>
                   <GoogleIcon />
                   Internal user? Sign in with Google
-                </a>
+                </AppLink>
               </Button>
             </>
           ) : null}
         </LoginCard>
-      </AuthLayout.Content>
+      </div>
     </AuthLayout>
   )
 }
 
-function SignInForm({ next, email, onEmailChange }: EmailProps & { next: string }) {
+function SignInForm({
+  next,
+  csrfToken,
+  email,
+  onEmailChange,
+}: EmailProps & { next: string; csrfToken: string }) {
   const { form, formProps } = useNativeForm({
     action: '/auth/password/login/web',
     label: 'Sign in',
     defaultValues: { email, password: '' },
-    values: { next },
+    values: { next, csrf_token: csrfToken },
   })
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">

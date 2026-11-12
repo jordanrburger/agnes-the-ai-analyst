@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -20,6 +21,7 @@ import {
   verificationRequestRowActions,
 } from '../../../features/store-moderation/columns'
 import type { ShareRequestItem } from '../../../features/store-moderation/types'
+import { humanError } from '../../../api/errorMessages'
 
 export const Route = createFileRoute('/admin/store/')({ component: StoreModerationRoute })
 
@@ -32,7 +34,7 @@ interface HubLink {
 }
 
 const HUB_COLUMNS: Column<HubLink>[] = [
-  { id: 'title', header: 'Area', cell: (link) => <a href={link.href}>{link.title}</a> },
+  { id: 'title', header: 'Area', cell: (link) => <AppLink href={link.href}>{link.title}</AppLink> },
   { id: 'description', header: 'Description', cell: (link) => link.description },
 ]
 
@@ -87,7 +89,7 @@ function StoreModerationRoute() {
       toast('Share approved', 'success')
       return invalidateShareRequests()
     },
-    onError: (e: Error) => toast('Could not approve this share: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not approve this share: ' + humanError(e), 'error'),
   })
   const reject = useMutation({
     onMutate: (r: ShareRequestItem) => beginWrite(rejectTarget(r.id)),
@@ -97,7 +99,7 @@ function StoreModerationRoute() {
       toast('Share rejected', 'success')
       return invalidateShareRequests()
     },
-    onError: (e: Error) => toast('Could not reject this share: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not reject this share: ' + humanError(e), 'error'),
   })
 
   const shareRequestsUnavailable =

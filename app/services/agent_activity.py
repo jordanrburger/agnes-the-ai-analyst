@@ -36,14 +36,25 @@ from typing import Any
 from app.chat.agent_display import initials
 from app.chat.agent_run_cards import run_fix
 from app.services.per_user_connections import connection_fix_href
-from src.agent_runs import ACTIVE_STATUSES, STUCK_AFTER, asks_owner, needs_attention
+from src.agent_runs import (
+    ACTIVE_STATUSES,
+    STUCK_AFTER,
+    TASK_STILL_WAITING,
+    asks_owner,
+    end_reason,
+    needs_attention,
+    yielded_to_wait,
+)
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
     agent_schedules_repo,
     agents_repo,
 )
+from src.request_memo import memoized
 from src.scheduler import describe_schedule, next_due_at
+
+TASK_WAITING = "task_waiting"
 
 logger = logging.getLogger(__name__)
 
@@ -117,23 +128,26 @@ def owner_agents(owner_user_id: str) -> list[dict[str, Any]]:
     return out
 
 
+def _successes(runs: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "last_success": _run(runs[0] if runs else None),
+        "previous_success": _run(runs[1] if len(runs) > 1 else None),
+    }
+
+
 def owner_schedules(
     owner_user_id: str,
     *,
     now: datetime | None = None,
     connections: list[dict[str, Any]] | None = None,
     only_agent_id: str | None = None,
+    with_last_success: bool = False,
 ) -> OwnerSchedules:
-    """Assemble the activity view's rows for one owner.
-
-    One query for the schedules (joined to their agents in the repository) and
-    one per schedule for its newest run. That second read is per-row on
-    purpose: an owner's schedule count is small and bounded by a per-agent cap
-    of 20, and the alternative — a window function over ``agent_runs`` — has no
-    DuckDB-side meaning on an instance where the table does not exist at all.
-    """
+    """Assemble the activity view's rows for one owner."""
     now = now or datetime.now(UTC)
-    rows = agent_schedules_repo().list_for_owner(owner_user_id)
+    rows = memoized(
+        ("agent_schedules_for_owner", owner_user_id), lambda: agent_schedules_repo().list_for_owner(owner_user_id)
+    )
     # One agent's rows only (the builder's schedule list): the per-row reads
     # below then cost that agent's schedules, not the owner's whole stack.
     # The owner-level counts are single grouped queries either way.
@@ -158,6 +172,7 @@ def owner_schedules(
     lapsed = [c for c in lapsed if c["affected"]]
 
     latest: dict[str, dict[str, Any]] = {}
+    succeeded: dict[str, list[dict[str, Any]]] = {}
     # EVERY run still asking for this owner, not only each schedule's newest.
     # The rail badge counts all of them, and a page that marked only rows
     # whose LAST run failed sent the reader here for a "1" they could not
@@ -181,10 +196,9 @@ def owner_schedules(
     runs_available = True
     try:
         repo = agent_runs_repo()
-        for row in rows:
-            found = repo.latest_for_trigger("schedule", row["id"])
-            if found is not None:
-                latest[row["id"]] = found
+        latest = _with_task_waits(repo.latest_for_triggers("schedule", [row["id"] for row in rows]))
+        if with_last_success:
+            succeeded = repo.recent_succeeded_for_triggers("schedule", [row["id"] for row in rows])
         for run in repo.list_attention_for_owner(owner_user_id, limit=_ATTENTION_LIMIT):
             # The repository already narrows to runs a row here can carry; the
             # membership check only guards against a schedule deleted between
@@ -228,6 +242,7 @@ def owner_schedules(
                     attention_span=spans.get(r["id"]),
                     stuck=r["id"] in stuck,
                 )
+                | (_successes(succeeded.get(r["id"], [])) if with_last_success else {})
                 for r in rows
             ),
             key=_order,
@@ -537,7 +552,25 @@ def _run(run: dict[str, Any] | None) -> dict[str, Any] | None:
     out["needs_attention"] = needs_attention(run)
     out["asks_owner"] = asks_owner(run)
     out["fix"] = run_fix(run)
+    out["end_reason"] = TASK_WAITING if end_reason(run) == TASK_WAITING else None
     return out
+
+
+def _with_task_waits(runs: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    waited = [str(run["id"]) for run in runs.values() if yielded_to_wait(run)]
+    if not waited:
+        return runs
+    from src.repositories import agent_tasks_repo
+
+    try:
+        waiting = agent_tasks_repo().still_waiting_runs(waited)
+    except Exception:
+        logger.warning("agent activity: could not read which waiting tasks still wait", exc_info=True)
+        return runs
+    return {
+        ref: {**run, TASK_STILL_WAITING: str(run["id"]) in waiting} if str(run["id"]) in waited else run
+        for ref, run in runs.items()
+    }
 
 
 def _attention_summary(count: int, asking: Any, span: tuple[Any, Any] | None) -> dict[str, Any] | None:

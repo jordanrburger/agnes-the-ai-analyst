@@ -96,7 +96,9 @@ def submissions_retry(
     """Re-queue the LLM review of a submission (admin only).
 
     Eligible: review_error, blocked_llm, pending_llm, unpublished. Refused with
-    409 review_in_flight while a review is already running.
+    409 review_in_flight while a review is already running, and with 409
+    review_would_serve_blocked_bundle when the blocked verdict is what keeps a
+    Private item's live bundle from being served.
     """
     try:
         body = api_post_json(f"/api/admin/store/submissions/{submission_id}/retry", {})
@@ -118,8 +120,9 @@ def submissions_override(
 ):
     """Force-publish a blocked submission (admin only).
 
-    An override always publishes the submission and notifies the submitter;
-    there is no way to override without publishing.
+    An override publishes the submission and notifies the submitter; there is
+    no way to override without publishing. An item its owner kept Private is
+    approved but stays Private.
     """
     try:
         body = api_post_json(
@@ -279,7 +282,7 @@ def pull_bundle(
 def store_info(
     json_out: bool = typer.Option(False, "--json"),
 ):
-    """Summary of the Store: total entities, breakdown by type, total size.
+    """Summary of the Store Items visible to you: count, breakdown by type, total size.
 
     Assembled client-side from a paginated /entities sweep so it stays
     in sync with what `pull` would emit.
@@ -318,7 +321,8 @@ def store_info(
     if json_out:
         typer.echo(json.dumps(summary, indent=2))
         return
-    typer.echo(f"Store: {total_entities} entit, {total_size:,} bytes total")
+    noun = "Store Item" if total_entities == 1 else "Store Items"
+    typer.echo(f"{total_entities} {noun} visible to you, {total_size:,} bytes total")
     for t in sorted(by_type):
         typer.echo(f"  {t:8s} {by_type[t]}")
 

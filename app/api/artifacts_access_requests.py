@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts import _translate
 from app.auth.dependencies import require_person_credential
+from app.cursor import MAX_OFFSET
+from app.switches import switch_value
 from src.artifacts import access_request_notify, access_requests
 from src.artifacts.errors import ArtifactError
 from src.artifacts.service import service
@@ -48,6 +50,10 @@ class AccessRequestItem(BaseModel):
     decided_at: datetime | None = None
 
 
+class AccessRequestDetail(AccessRequestItem):
+    granted_level: str | None = None
+
+
 class AccessRequestList(BaseModel):
     items: list[AccessRequestItem]
 
@@ -57,10 +63,25 @@ class AccessRequestRef(BaseModel):
     created_at: datetime
 
 
+class AccessRequestContext(BaseModel):
+    owner_name: str | None = Field(
+        default=None, description="The owner's display name; null when it is missing or looks like an email."
+    )
+    recipient: Literal["owner", "admins"] = Field(
+        description="Who can answer the request: the owner, or the instance administrators when the owner cannot."
+    )
+    updated_at: datetime | None = Field(default=None, description="When the artifact was last updated.")
+
+
 class AccessRequestMine(BaseModel):
     state: Literal["form", "pending", "declined", "has_access"]
     request: AccessRequestRef | None = None
     reader_url: str | None = None
+    context: AccessRequestContext | None = Field(
+        default=None,
+        description="Owner, recipient and last update of the artifact; null while the rollout switch "
+        "`artifact_access_request_context` is off and when state is `has_access`.",
+    )
 
 
 class AccessRequestDecided(BaseModel):
@@ -127,7 +148,7 @@ def list_access_requests(
     artifact_id: str | None = Query(default=None, description="Only requests for this artifact."),
     status: RequestStatus = Query(default="pending"),
     limit: int = Query(default=100, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     user: dict = Depends(require_person_credential),
 ) -> dict:
     """Access requests for artifacts the caller owns; an Admin sees every
@@ -152,15 +173,17 @@ def my_access_request_state(
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     try:
-        state, request = access_requests.request_page_state(share_id, user)
+        state, request, artifact = access_requests.request_page_state(share_id, user)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     ref = {"id": request["id"], "created_at": request["created_at"]} if request else None
     reader_url = None
+    context = None
     if state is access_requests.RequestState.HAS_ACCESS:
-        artifact = access_requests.resolve_link(share_id)
-        reader_url = service().reader_urls(artifact).get("url") if artifact else None
-    return {"state": state.value, "request": ref, "reader_url": reader_url}
+        reader_url = service().reader_urls(artifact).get("url")
+    elif switch_value("artifact_access_request_context"):
+        context = access_requests.page_context(artifact)
+    return {"state": state.value, "request": ref, "reader_url": reader_url, "context": context}
 
 
 def _decided(row: dict, user: Any, action: str) -> dict:
@@ -168,13 +191,37 @@ def _decided(row: dict, user: Any, action: str) -> dict:
         user_id=str(user["id"]),
         action=action,
         resource=row["artifact_id"],
-        params={"request_id": row["id"], "status": row["status"]},
+        params={"request_id": row["id"], "status": row["status"], "granted_level": row.get("granted_level")},
     )
     return row
 
 
+@router.get("/{request_id}", response_model=AccessRequestDetail)
+def get_access_request(
+    request_id: str,
+    response: Response,
+    user: dict = Depends(require_person_credential),
+) -> dict:
+    """One access request, for its artifact's owner or an Admin: the page an
+    owner's request email links to. Any status, so a request answered
+    elsewhere says so. `404 not_found` for anyone else and while the rollout
+    switch `artifact_quick_share` is off."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    try:
+        row = access_requests.get_for_decider(request_id, user)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    return {**_item(row), "granted_level": row.get("granted_level")}
+
+
 class AccessRequestDecision(BaseModel):
     decision: Literal["approve", "decline"]
+    level: str | None = Field(
+        default=None,
+        description='The role an approval grants: "reader", "commenter" or "editor" (or "read", "contribute", '
+        '"manage"). Omitted: Reader. A role other than Reader needs the rollout switch `artifact_quick_share`.',
+    )
 
 
 @router.post("/{request_id}/decision", response_model=AccessRequestDecided)
@@ -186,15 +233,17 @@ def decide_access_request(
 ) -> dict:
     """Approve or decline the request (owner or Admin).
 
-    `approve` grants the requester Reader access: it adds one grant and keeps
-    every other. `decline` tells the requester once, neutrally, with no
+    `approve` grants the requester the role in `level` (Reader when omitted):
+    it adds one grant and keeps every other. `422 invalid_level` for an
+    unknown role, `422 level_not_available` for a role other than Reader
+    while `artifact_quick_share` is off. `decline` tells the requester once, neutrally, with no
     reviewer identity. `404 not_found` for anyone who may not decide, `409
     request_closed` when the request was already answered or is no longer
     open, `409 audience_exceeded` when the artifact's audience rule forbids
     the grant."""
     try:
         if body.decision == "approve":
-            row = access_requests.approve(request_id, user)
+            row = access_requests.approve(request_id, user, access_requests.approval_level(body.level))
         else:
             row = access_requests.decline(request_id, user, notify=False)
     except ArtifactError as exc:

@@ -9,7 +9,7 @@ type Op = 'append_caveat' | 'replace_text'
 
 export interface PromoteDialogProps {
   open: boolean
-  proposal: ProposalSummary
+  proposal: Pick<ProposalSummary, 'statement' | 'domain_ids'>
   domains: Domain[]
   busy: boolean
   onCancel: () => void
@@ -67,7 +67,11 @@ export function PromoteDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={busy || !ready}>
+          <Button
+            onClick={submit}
+            disabled={busy}
+            disabledReason={ready ? undefined : 'Fill in the text to promote.'}
+          >
             {busy ? 'Promoting…' : 'Promote'}
           </Button>
         </>

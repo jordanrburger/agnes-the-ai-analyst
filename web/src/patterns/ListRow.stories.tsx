@@ -2,6 +2,8 @@ import { Button } from '@keboola/design'
 import { ChevronDownIcon } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { AgentAvatar } from './AgentAvatar'
+import { KindTile } from './KindTile'
 import { ListRow } from './ListRow'
 import { OverflowMenu } from './OverflowMenu'
 import { StatusMark } from './StatusMark'
@@ -76,6 +78,88 @@ export const Selected: Story = {
       <ListRow selected title="Close-day ledger check" meta="1:02 PM" />
       <ListRow title="Churn watch" meta="Mon" />
     </Column>
+  ),
+}
+
+export const Large: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A list of resources or messages (the Inbox, Your day on Home) uses `size="large"`: the 32px kind tile or a 40px avatar, a 14px semibold title and a 14px second line, centred like the Library and Agents rows. `muted` lets a read item go quiet.',
+      },
+    },
+  },
+  render: () => (
+    <div style={{ maxWidth: 440, padding: '0 12px' }}>
+      <ListRow
+        size="large"
+        mark={<KindTile kind="doc" tone="library" />}
+        title="Data warehouse cost breakdown"
+        sub="Wants access · Nora Lind"
+        meta="6 days ago"
+      />
+      <ListRow
+        size="large"
+        selected
+        mark={<KindTile kind="plugins" />}
+        title="Campaign ROI readout"
+        sub="Review couldn’t run · Olga Petrova"
+        meta="5 days ago"
+        trailing={<StatusMark tone="needs-you" compact />}
+      />
+      <ListRow
+        size="large"
+        muted
+        mark={<KindTile kind="agent" dimmed />}
+        title="EMEA revenue reconciliation"
+        sub="Approved"
+        meta="Oct 13"
+      />
+      <ListRow
+        size="large"
+        mark={<KindTile kind="table" />}
+        title="Connect Linear"
+        sub="See your open tasks here."
+        action={
+          <Button variant="secondary" size="small">
+            Connect
+          </Button>
+        }
+      />
+    </div>
+  ),
+}
+
+export const Hero: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'One record that stands above the list it heads, such as the default agent on top of the Agents list, uses `size="hero"`: the mark, title and second line centred in a column, a 15px bold title and a muted 12px line. Hover, selected and focus are the row\'s own. Use it once per list, above the ordinary rows.',
+      },
+    },
+  },
+  render: () => (
+    <div style={{ maxWidth: 264, padding: '0 12px' }}>
+      <ListRow
+        size="hero"
+        href="#agnes"
+        mark={<AgentAvatar seed="agnes" kind="default" size={76} />}
+        title="Agnes"
+        sub="Your default agent"
+      />
+      <ListRow
+        href="#pipeline"
+        mark={<AgentAvatar seed="pipeline" size={28} />}
+        title="Pipeline Pal"
+      />
+      <ListRow
+        href="#invoices"
+        mark={<AgentAvatar seed="invoices" size={28} />}
+        title="Invoice Helper"
+      />
+    </div>
   ),
 }
 
@@ -265,5 +349,45 @@ export const Rules: Story = {
         </li>
       ))}
     </ol>
+  ),
+}
+
+export const Unread: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          '`unread` puts the unread dot after the trailing mark, makes the title bold and the second line full ink, and adds "Unread" to the row\'s accessible name. It is a separate state from a status mark: a row can be unread, need you, both or neither. `onContextMenu` lets a right-click open the row\'s `action` menu.',
+      },
+    },
+  },
+  render: () => (
+    <Column>
+      <ListRow
+        href="#sales"
+        unread
+        mark={<AgentAvatar seed="sales" size={28} />}
+        title="Sales Watch"
+        sub="A weekly sales check should compare this week with last week"
+        clamp={1}
+      />
+      <ListRow
+        href="#pipeline"
+        mark={<AgentAvatar seed="pipeline" size={28} />}
+        title="Pipeline Monitor"
+        sub="The pipeline check ran."
+        trailing={<StatusMark tone="failed" label="Failed" compact />}
+        clamp={1}
+      />
+      <ListRow
+        href="#travel"
+        unread
+        mark={<AgentAvatar seed="travel" size={28} />}
+        title="Travel Agent"
+        sub="You: Suggest three weekend trips from Prague"
+        trailing={<StatusMark tone="needs-you" label="Needs you" compact />}
+        clamp={1}
+      />
+    </Column>
   ),
 }

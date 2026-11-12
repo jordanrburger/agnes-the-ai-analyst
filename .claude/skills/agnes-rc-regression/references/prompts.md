@@ -20,6 +20,8 @@ Setup
 
 Credentials and secrets
 - Admin: `curl -s -H @$RUN/rc.auth ...` only to URLs under $AGNES_RC_URL and never with -L (no redirect may carry the header elsewhere), or `set -a; . $RUN/rc.env; set +a` inside the same command for Python reading AGNES_RC_TOKEN (gives AGNES_RC_URL, AGNES_RC_TOKEN). Never put a token on a command line, in a URL or in a script argument; no `set -x`, no helper that echoes its command. The admin PAT is a CLI-minted, stack-scoped credential: use it for API calls, never for UI login, and do not read "0 tables in /api/v2/catalog" through it as a product bug.
+- The CLI token store is only ever fed a persona PAT from the state file of the instance it talks to ($RUN/state.json for the RC, $RUN/state.baseline-instance.json for the baseline), never AGNES_RC_TOKEN or anything from $RUN/rc.env or $RUN/baseline.env.
+- Commands that print a credential never print to the transcript: `agnes mcp headers`, `POST /api/chat/status/ticket`. Pipe their output straight into the command that uses it, or report only whether a field is present (`jq -e 'has("ws_ticket")' >/dev/null && echo present`); never save it outside the approved stores below.
 - Personas: read a field from $RUN/state.json with jq into a shell variable inside the same command (keys .personas.<key>.{email,user_id,password,session_token,pat,pat_id,is_admin}; uiadmin is a local password admin for browser work).
 - NEVER print, echo, log or save a token, password, cookie or Authorization header, except into the approved mode-0600 credential stores: $RUN/rc.token.json, $RUN/baseline.token.json, $RUN/rc.env, $RUN/baseline.env, $RUN/rc.auth, $RUN/baseline.auth, $RUN/state.json, $RUN/state.baseline-instance.json, your own persona header files $RUN/<N>/*.auth, and the CLI's own token store inside $RUN/<N>/ (every CLI call runs from its workspace in a clean environment: `mkdir -p $RUN/<N>/workspace && cd $RUN/<N>/workspace && env -i PATH="$RUN/venvs/cli/bin:$PATH" LANG="${LANG:-C.UTF-8}" HOME=$RUN/<N>/home AGNES_CONFIG_DIR=$RUN/<N>/home/.config/agnes AGNES_LOCAL_DIR=$RUN/<N>/workspace AGNES_SERVER=$AGNES_RC_URL AGNES_NO_UPDATE_CHECK=1 $RUN/venvs/cli/bin/agnes ...`, so no exported server, token, marketplace URL, workspace or client directory of the operator can redirect it, it never writes to the operator's own profiles or workspace, and cleanup finds its store). A command that reinstalls the CLI (`self-upgrade`, `self-update`, `update`, `onboard` in an initialized workspace) never runs from the shared $RUN/venvs/cli; it runs from a disposable venv of your own with the same wheel installed. Select response fields with jq. No curl -v / -i on auth endpoints.
 - If a secret reaches your output anyway, stop and say so on the first line of your final reply.
@@ -30,7 +32,7 @@ Scope
 - Everything you create is named rcqa-<run_id>-<N>-... (keep the run id in every name, including collection slugs); users use @example.com and send_invite=false.
 - Do not touch seeded personas, groups, packages or grants. Do not rotate the admin PAT. No restarts.
 - Only the flag charter (C7, and its second pass C7b) may change feature flags, and restores them from $RUN/baseline/server-config.before.json.
-- No blind write sweeps: never send POST/PUT/PATCH/DELETE to a list of routes by script. Send a write only after reading its handler in $RUN/src and only to your own objects. Never call an instance-wide maintenance endpoint (reprocess, rebuild, purge, reindex, sync-trigger, restart, or a reset or publish that acts on the whole instance). A reset or publish of your own object is allowed: C3 resets the passwords of its own throwaway users, a lifecycle may publish its own draft.
+- No blind write sweeps: never send POST/PUT/PATCH/DELETE to a list of routes by script. Send a write only after reading its handler in $RUN/src and only to your own objects. Never call an instance-wide maintenance endpoint (reprocess, rebuild, purge, reindex, sync-trigger, restart, or a reset or publish that acts on the whole instance). Named ones: `POST /api/v1/agents/run-due`, `agnes admin sync`, the setup first-sync, `POST /api/admin/processes/restart`; and no desktop or installer download above the 20 MB result limit. A reset or publish of your own object is allowed: C3 resets the passwords of its own throwaway users, a lifecycle may publish its own draft.
 - Size limits for probes: request bodies at most 1 MiB, id lists at most 100 items, result sizes at most 20 MB. Something that degrades the whole instance (a handler that blocks the event loop) is proven at the smallest size that shows it, measured as /api/health latency, never by taking the instance down.
 - LLM chat: the fewest turns that prove the point (C4 at most 25, any other agent at most 5).
 - LLM model: NEVER select, pin or switch the model for chat, agents, memory checks or titles. Model checks (list, pricing, pinned/effective display) are READ-ONLY; a check that needs a switch is blocked: model switch not allowed.
@@ -71,7 +73,7 @@ Finish
 **C1 Route and page sweep**
 ```
 Charter focus C1: open every page (all web/pages/*.json routes, plus the `mirror.legacy_route` twin of each record that declares one; a page without a mirror has no twin) as uiadmin AND as each non-admin persona and anon.
-For each: HTTP status, console errors, failed network calls, broken layout at 1280 px and 375 px, empty states, links that 404. When a page's status, final URL or refusal looks wrong, compare it with the baseline for the same persona (GET only).
+For each: HTTP status, console errors, failed network calls, broken layout at 1280 px and 768 px (phone widths are out of scope), empty states, links that 404. When a page's status, final URL or refusal looks wrong, compare it with the baseline for the same persona (GET only).
 With each feature flag that is OFF: guarded pages must redirect or 404 consistently and must not render data; nav items for disabled features must be absent.
 Check the bootstrap data embedded in pages (<script id="agnes-bootstrap">, its routes list) and report which disabled or admin-only paths it exposes to non-admins.
 ```
@@ -167,7 +169,7 @@ Empty, maximal and malformed inputs on the new write endpoints, on your own obje
 
 **W2B Accessibility, compatibility, usability**
 ```
-Focus W2B: axe-core (WCAG 2.2 AA) on the React pages and key Jinja pages as uiadmin and analyst_a; keyboard-only paths through login, chat send, library item, admin access; Chromium, WebKit and Firefox at 1280 px and 375 px; a short heuristic pass on the new pages. Read-only browsing, at most 2 chat turns. Report third-party requests a page makes (fonts, avatars, analytics) with what they carry.
+Focus W2B: axe-core (WCAG 2.2 AA) on the React pages and key Jinja pages as uiadmin and analyst_a; keyboard-only paths through login, chat send, library item, admin access; Chromium, WebKit and Firefox at 1280 px and 768 px (phone widths are out of scope); a short heuristic pass on the new pages. Read-only browsing, at most 2 chat turns. Report third-party requests a page makes (fonts, avatars, analytics) with what they carry.
 ```
 
 **W2C Performance**

@@ -166,7 +166,7 @@ Rules:
   partial one, and never correct one. A plausible wrong endpoint is worse than
   no endpoint.
 - NEVER put a secret in a field or in your reply. `auth_secret_env` is the NAME
-  of an environment variable (like ACME_MCP_TOKEN), never the token itself. If
+  of an environment variable (like DATABRICKS_TOKEN), never the token itself. If
   the admin pastes a token, tell them to put it in the vault field instead and
   give you the variable name.
 - You cannot see the server's tools until it has been introspected, and you
@@ -365,18 +365,23 @@ def _stub_turn(message: str, draft: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _llm_turn(
-    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
-) -> Dict[str, Any]:
+def _build_extractor() -> Any:
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
-    from src.observability.llm_context import llm_context
+    from connectors.llm import create_routed_extractor
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
-    extractor = create_extractor_from_env_or_config((instance_config or {}).get("ai"))
+    return create_routed_extractor("builder", purpose="mcp_builder_turn", ai_config=(instance_config or {}).get("ai"))
+
+
+def _llm_turn(
+    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
+) -> Dict[str, Any]:
+    from src.observability.llm_context import llm_context
+
+    extractor = _build_extractor()
     with llm_context(workload="builder", purpose="mcp_builder_turn", user_id=user_id, subject_id=subject_id):
         return extractor.extract_json(
             prompt=prompt,

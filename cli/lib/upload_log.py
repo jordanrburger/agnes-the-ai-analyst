@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 
 _UPLOADED_FILENAME = "agnes-sessions-uploaded.txt"
@@ -36,6 +36,7 @@ _PRIVATE_SKIPPED_FILENAME = "agnes-sessions-private-skipped.txt"
 _FAILED_FILENAME = "agnes-sessions-failed.txt"
 _RETRACTED_FILENAME = "agnes-sessions-retracted.txt"
 _PRIVATE_SENT_FILENAME = "agnes-sessions-private-sent.txt"
+_PRIVATE_FAILED_FILENAME = "agnes-sessions-private-failed.txt"
 
 
 def _claude_dir(workspace: Path) -> Path:
@@ -68,6 +69,10 @@ def retracted_log_path(workspace: Path) -> Path:
 
 def private_sent_log_path(workspace: Path) -> Path:
     return _claude_dir(workspace) / _PRIVATE_SENT_FILENAME
+
+
+def private_failed_log_path(workspace: Path) -> Path:
+    return _claude_dir(workspace) / _PRIVATE_FAILED_FILENAME
 
 
 def _iso(when: datetime | None) -> str:
@@ -246,6 +251,29 @@ def mark_private_sent(workspace: Path, session_id: str, when: datetime | None = 
 
 def read_private_sent(workspace: Path) -> set[str]:
     return _read_session_ids(private_sent_log_path(workspace), index=1)
+
+
+def mark_private_failed(workspace: Path, session_id: str, when: datetime | None = None) -> None:
+    with open(private_failed_log_path(workspace), "a", encoding="utf-8") as f:
+        f.write(f"{_iso(when)}\t{session_id}\n")
+
+
+def read_private_failures(workspace: Path) -> dict[str, list[datetime]]:
+    try:
+        text = private_failed_log_path(workspace).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    failures: dict[str, list[datetime]] = {}
+    for raw in text.splitlines():
+        parts = raw.split("\t")
+        if len(parts) < 2 or not parts[1].strip():
+            continue
+        try:
+            when = datetime.fromisoformat(parts[0].strip())
+        except ValueError:
+            continue
+        failures.setdefault(parts[1].strip(), []).append(when if when.tzinfo else when.replace(tzinfo=UTC))
+    return failures
 
 
 def read_retracted(workspace: Path) -> set[str]:

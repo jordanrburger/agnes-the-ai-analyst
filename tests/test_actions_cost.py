@@ -14,6 +14,7 @@ from scripts.ci.actions_cost import (
     run_rate,
     runner_rate,
     slack_payload,
+    suite_minutes_summary,
 )
 
 NOW = datetime(2026, 10, 12, tzinfo=UTC)
@@ -43,6 +44,12 @@ def test_runner_rate_follows_the_labels():
         "labels": ["macos-14"],
     }
     assert job_cost(job).dollars == 11 * 0.062
+    arc = job_cost({**job, "labels": ["agnes-ci-4gb-1cpu"], "runner_group_name": "Default"})
+    assert (arc.dollars, arc.minutes, arc.self_hosted) == (0.0, 11, True)
+    queued = job_cost({**job, "labels": ["agnes-ci-4gb-1cpu"]})
+    assert queued.self_hosted and queued.dollars == 0.0
+    hosted = job_cost({**job, "labels": ["ubuntu-latest"], "runner_group_name": "GitHub Actions"})
+    assert (hosted.dollars, hosted.self_hosted) == (11 * 0.006, False)
 
 
 def test_run_rate_scales_the_window_to_thirty_days():
@@ -129,3 +136,32 @@ def test_slack_message_is_red_over_budget_and_withheld_details_drop_job_names():
     withheld = slack_payload(report, green="#2EB67D", red="#E01E5A", max_drivers=5, withhold_details=True)
     assert withheld["attachments"][0]["color"] == "#2EB67D"
     assert "CI / test-pg" not in str(withheld)
+
+
+def test_test_minutes_split_by_event_and_count_only_the_declared_test_jobs():
+    def run(run_id: int, event: str, branch: str = "") -> Run:
+        return Run(run_id, "CI", ".github/workflows/ci.yml", event, "success", 1, NOW, NOW, NOW, branch)
+
+    runs = [
+        run(1, "pull_request"),
+        run(2, "merge_group"),
+        run(3, "push", "main"),
+        run(4, "push", "feature/x"),
+        run(6, "workflow_dispatch", "main"),
+        Run(5, "Other", ".github/workflows/other.yml", "pull_request", "success", 1, NOW, NOW, NOW),
+    ]
+    jobs = {
+        1: [JobCost("test-shard (1)", 10, 0.006), JobCost("test-pg (2)", 5, 0.006), JobCost("ruff", 3, 0.006)],
+        2: [JobCost("test-shard (1)", 20, 0.006), JobCost("Web unit tests (shard 1/3)", 4, 0.006)],
+        3: [JobCost("test-pg (1)", 7, 0.006)],
+        4: [JobCost("test-pg (1)", 9, 0.006)],
+        5: [JobCost("test-shard (1)", 50, 0.006)],
+        6: [JobCost("test-shard (1)", 3, 0.006)],
+    }
+    agg = aggregate(runs, jobs, {}, set())
+    summary = suite_minutes_summary(agg, runs, 2)
+    assert summary["minutes"] == {"pr": 15, "merge_queue": 24, "post_merge": 10, "total": 49}
+    assert summary["runs"] == {"pr": 1, "merge_queue": 1, "post_merge": 2}
+    assert summary["runs_counted_exactly"] == summary["runs"]
+    assert summary["per_merged_pr"]["total"] == 24.5
+    assert suite_minutes_summary(agg, runs, None)["per_merged_pr"]["total"] is None

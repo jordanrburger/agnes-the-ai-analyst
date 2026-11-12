@@ -512,3 +512,33 @@ def test_a_template_everyone_can_use_lists_no_group_still_waiting():
     assert private["access"] == "private"
     view.pending["t3"] = {"g_fin"}
     assert view.fields({"id": "t3", "visibility_status": "hidden"})["waiting_for"] == ["Finance"]
+
+
+def test_review_flagged_template_is_reported_and_owner_cannot_delete(seeded_app):
+    from src.repositories import store_submissions_repo
+
+    token = seeded_app["analyst_token"]
+    agent = _make_agent(seeded_app, token)
+    item = _save(seeded_app, token, agent["id"])
+    client = seeded_app["client"]
+
+    def own():
+        sections = client.get("/api/v1/agent-templates", headers=_auth(token)).json()["sections"]
+        mine = next(s for s in sections if s["key"] == "mine")["templates"]
+        return next(t for t in mine if t["id"] == item["id"])
+
+    assert own()["review_blocked"] is False
+    store_submissions_repo().create(
+        submitter_id="analyst1",
+        submitter_email=None,
+        type="agent",
+        name="x",
+        version="v2",
+        status="blocked_llm",
+        entity_id=item["id"],
+    )
+    assert own()["review_blocked"] is True
+    assert own()["pending_review"] is False
+    r = client.delete(f"/api/v1/agent-templates/{item['id']}", headers=_auth(token))
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "quarantined_owner_cannot_delete"

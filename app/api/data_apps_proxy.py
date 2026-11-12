@@ -49,6 +49,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
@@ -60,6 +61,7 @@ from app.api.data_apps import (
     _PREVIEW_COOKIE_NAME,
     REACHABLE_STATES,
     OwnerNotFoundError,
+    ServiceAccountUnavailableError,
     _can_view,
     _feature_gate,
     credential_due,
@@ -72,15 +74,17 @@ from app.api.data_apps import (
     same_origin_serving_allowed,
     try_acquire_op_lease,
 )
-from app.auth.data_app_viewer import VIEWER_HEADER_PREFIX, build_viewer_headers, viewer_via
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.data_app_viewer import VIEWER_HEADER_PREFIX, build_viewer_headers, viewer_credential_claims, viewer_via
+from app.auth.dependencies import _get_db, get_current_user, request_credential_token
 from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, resolve_token_to_user
+from app.auth.public_url import cookie_secure
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_binding import request_chat_session_id
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
+from src.data_apps import alerts as app_alerts
 from src.data_apps import files, files_service, files_store, usage
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
 from src.repositories import data_apps_repo
@@ -177,12 +181,57 @@ _HOP_BY_HOP = {
 # the `access_token` session cookie (same reasoning, plus it may now carry
 # `Domain=.<parent>` in subdomain mode — see `session_cookie_domain()` — so
 # it would otherwise ride straight into a container we don't control).
-# Deliberately a separate set from `_HOP_BY_HOP` (different RFC, different
-# rationale: hop-by-hop is a *protocol* concept, this is *security*) even
-# though both end up filtered the same way on the request side. Response
-# headers are never checked against this set — a data app setting its OWN
-# `Set-Cookie` on the way back is legitimate and none of this proxy's business.
 _CREDENTIAL_HEADERS = {"authorization", "cookie"}
+
+_AGNES_COOKIE_NAMES = frozenset({"access_token", "web_csrf"})
+_AGNES_MAIN_HOST_COOKIE_NAMES = _AGNES_COOKIE_NAMES | {"session"}
+_AGNES_COOKIE_PREFIXES = ("agnes_", "adp_preview", "__host-adp_preview")
+_MAX_COOKIE_ATTRIBUTE_BYTES = 1024
+_MAIN_HOST_DROPPED_RESPONSE_HEADERS = frozenset(
+    {
+        "service-worker-allowed",
+        "strict-transport-security",
+        "nel",
+        "report-to",
+        "reporting-endpoints",
+        "set-login",
+        "alt-svc",
+        "accept-ch",
+        "critical-ch",
+        "origin-agent-cluster",
+        "sec-session-registration",
+        "secure-session-registration",
+    }
+)
+
+
+def _is_agnes_cookie(name: str, *, main_host: bool) -> bool:
+    name = name.strip().lower()
+    names = _AGNES_MAIN_HOST_COOKIE_NAMES if main_host else _AGNES_COOKIE_NAMES
+    return name in names or name.startswith(_AGNES_COOKIE_PREFIXES)
+
+
+def _cookie_leaves_app_host(
+    set_cookie: str, host: str, app_path: str | None = None, default_path_in_app: bool = True
+) -> bool:
+    pair, *attributes = set_cookie.split(";")
+    name = pair.strip().lstrip("=").strip().split("=", 1)[0]
+    if _is_agnes_cookie(name, main_host=app_path is not None):
+        return True
+    explicit_path = False
+    for attribute in attributes:
+        key, _, value = attribute.partition("=")
+        key = key.strip(" \t").lower()
+        domain = value.strip().lstrip(".").lower()
+        if key == "domain" and domain and (app_path is not None or domain != host):
+            return True
+        path = value.strip(" \t")
+        if app_path is not None and key == "path":
+            if path.startswith("/") and path != app_path and not path.startswith(f"{app_path}/"):
+                return True
+            explicit_path = path.startswith("/") and len(path.encode()) <= _MAX_COOKIE_ATTRIBUTE_BYTES
+    return app_path is not None and not explicit_path and not default_path_in_app
+
 
 # Every inbound header in the `x-agnes-viewer*` family is stripped too, by
 # lowercase PREFIX (`VIEWER_HEADER_PREFIX`), before the proxy adds its own
@@ -231,10 +280,10 @@ def _get_row_or_404(slug: str) -> dict:
     return row
 
 
-def _resolve_proxy_caller(request: Request, slug: str, conn: object | None) -> tuple[dict | None, bool]:
+def _resolve_proxy_caller(request: Request, slug: str, conn: object | None) -> tuple[dict | None, bool, dict[str, Any]]:
     """Resolve who's allowed to view ``/apps/<slug>/...``.
 
-    Returns ``(user, via_preview)``. A ``data-app-preview:<slug>`` scoped
+    A ``data-app-preview:<slug>`` scoped
     token (cookie named ``preview_cookie_name(slug)``, or ``Authorization:
     Bearer``) is tried FIRST, before the normal session-cookie/PAT chain —
     deliberately, not as a fallback: the in-chat preview iframe of a
@@ -265,15 +314,13 @@ def _resolve_proxy_caller(request: Request, slug: str, conn: object | None) -> t
     """
     auth_header = request.headers.get("authorization")
 
-    # Every syntactically-present preview-shaped credential: bearer first,
-    # then the per-app cookie (`preview_cookie_name`), then the bare legacy
-    # cookie name (still accepted so a preview already open across an
-    # upgrade keeps working for the rest of its 30-minute TTL). Merely
-    # carrying a candidate grants nothing — the scope pin below decides.
     candidates = []
     if auth_header and auth_header.startswith("Bearer "):
         candidates.append(auth_header.removeprefix("Bearer "))
-    cookie_token = request.cookies.get(preview_cookie_name(slug)) or request.cookies.get(_PREVIEW_COOKIE_NAME)
+    if cookie_secure(request) or request.url.scheme == "wss":
+        cookie_token = request.cookies.get(preview_cookie_name(slug, secure=True))
+    else:
+        cookie_token = request.cookies.get(preview_cookie_name(slug)) or request.cookies.get(_PREVIEW_COOKIE_NAME)
     if cookie_token:
         candidates.append(cookie_token)
 
@@ -286,13 +333,14 @@ def _resolve_proxy_caller(request: Request, slug: str, conn: object | None) -> t
             continue
         user, _reason = resolve_token_to_user(conn, token, request, allow_data_app_preview_scope=True)
         if user:
-            return user, True
+            return user, True, viewer_credential_claims(payload, token)
 
     try:
         user = get_current_user(request=request, authorization=auth_header, conn=conn)
-        return user, False
     except HTTPException:
-        return None, False
+        return None, False, {}
+    authenticated_payload = getattr(request.state, "token_payload", None) or {}
+    return user, False, viewer_credential_claims(authenticated_payload, request_credential_token(request))
 
 
 def _touch(app_row: dict) -> None:
@@ -353,14 +401,21 @@ async def _run_wake_fn(fn, row: dict, slug: str, holder: str) -> None:
 
     try:
         await run_in_threadpool(_call)
+    except ServiceAccountUnavailableError:
+        await run_in_threadpool(
+            lambda: app_alerts.mark_error(repo, row["id"], "service_account_unavailable", reported_by_deploy=True)
+        )
     except OwnerNotFoundError:
-        repo.set_state(row["id"], "error", "owner_not_found")
+        await run_in_threadpool(
+            lambda: app_alerts.mark_error(repo, row["id"], "owner_not_found", reported_by_deploy=True)
+        )
     except (RunnerUnavailable, RunnerError) as exc:
         detail = getattr(exc, "detail", None) or str(exc)
-        repo.set_state(row["id"], "error", detail)
+        await run_in_threadpool(lambda: app_alerts.mark_error(repo, row["id"], detail, reported_by_deploy=True))
     except Exception as exc:
         logger.exception("wake redeploy failed for data app %s", row.get("slug"))
-        repo.set_state(row["id"], "error", str(exc))
+        failure = str(exc)
+        await run_in_threadpool(lambda: app_alerts.mark_error(repo, row["id"], failure, reported_by_deploy=True))
 
 
 async def _spawn_wake(fn, row: dict, slug: str, holder: str) -> None:
@@ -452,7 +507,7 @@ async def _trigger_wake(app_row: dict) -> None:
                     _runner().resume(slug)
                 except (RunnerUnavailable, RunnerError) as exc:
                     detail = getattr(exc, "detail", None) or str(exc)
-                    repo.set_state(app_row["id"], "error", detail)
+                    app_alerts.mark_error(repo, app_row["id"], detail, reason_code="resume_failed")
                     return
                 repo.set_state(app_row["id"], "running")
             finally:
@@ -608,7 +663,7 @@ def _waking_response(request: Request, slug: str, accepts_json: bool, *, grace_s
     """
     if accepts_json:
         return JSONResponse({"status": "waking"}, status_code=503)
-    from app.web.router import templates
+    from app.web.shell_templates import templates
 
     return templates.TemplateResponse(
         request,
@@ -716,7 +771,7 @@ def _error_response(row: dict) -> Response:
     )
 
 
-async def _proxy(request: Request, slug: str, path: str, viewer_headers: Optional[dict[str, str]] = None) -> Response:
+async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[str, str] | None = None) -> Response:
     """Stream-proxy one request to ``agnes-dataapp-<slug>``'s runtime
     container. ``viewer_headers`` (``build_viewer_headers``) are added after
     the caller's own `x-agnes-viewer*` headers have been stripped.
@@ -771,12 +826,21 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: Optiona
         await resp.aclose()
         await client.aclose()
 
-    return StreamingResponse(
+    app_path = None if request.scope.get("agnes_data_app_subdomain") else f"/apps/{slug}"
+    dropped = {"set-cookie", "clear-site-data"} | (_MAIN_HOST_DROPPED_RESPONSE_HEADERS if app_path else set())
+    response = StreamingResponse(
         resp.aiter_raw(),
         status_code=resp.status_code,
-        headers={k: v for k, v in resp.headers.items() if k.lower() not in _HOP_BY_HOP},
+        headers={k: v for k, v in resp.headers.items() if k.lower() not in _HOP_BY_HOP and k.lower() not in dropped},
         background=BackgroundTask(_close),
     )
+    host = (request.url.hostname or "").lower()
+    raw_path = request.scope.get("raw_path") or request.scope["path"].encode()
+    default_path_in_app = app_path is None or raw_path.startswith(f"{app_path}/".encode())
+    for set_cookie in resp.headers.get_list("set-cookie"):
+        if not _cookie_leaves_app_host(set_cookie, host, app_path, default_path_in_app):
+            response.headers.append("set-cookie", set_cookie)
+    return response
 
 
 async def _stream_object(stream) -> AsyncIterator[bytes]:
@@ -816,12 +880,42 @@ async def _serve_app_file(request: Request, row: dict, file_path: str) -> Respon
     return StreamingResponse(_stream_object(stream), headers=headers)
 
 
-def _record_open_if_tracked(request: Request, row: dict, user: dict, via_preview: bool, response: Response) -> None:
+def _record_open_if_tracked(
+    request: Request, row: dict, user: dict, via_preview: bool, response: Response, path: str
+) -> None:
     if via_preview or row.get("is_draft") or response.status_code >= 400:
         return
-    if not usage.tracking_enabled(row) or not usage.is_document_navigation(request.method, request.headers):
+    if not usage.is_document_navigation(request.method, request.headers):
         return
-    asyncio.get_running_loop().run_in_executor(None, usage.record_open, row, user["id"])
+    from app.auth.view_as import active_ticket
+
+    if active_ticket() is not None:
+        return
+    named = usage.tracking_enabled(row)
+    if not named and not usage.counts_every_open():
+        return
+    loop = asyncio.get_running_loop()
+    loop.run_in_executor(None, usage.record_open, row, user["id"], named)
+    if usage.path_usage_enabled():
+        loop.run_in_executor(None, usage.record_path_open, row, user["id"], path, named)
+
+
+async def _audit_access(slug: str, user: dict) -> None:
+    from app.auth.view_as import active_ticket
+    from app.data_apps_subdomain import _SEEN_WINDOW_MINUTES, _should_audit_access
+
+    ticket = active_ticket()
+    if not _should_audit_access(ticket.viewer_user_id if ticket else user["id"], slug):
+        return
+    from src.audit_helpers import log_safe
+
+    await run_in_threadpool(
+        log_safe,
+        user_id=user["id"],
+        action="data_app.access",
+        resource=f"data_app:{slug}",
+        params={"window_minutes": _SEEN_WINDOW_MINUTES},
+    )
 
 
 @router.get("/apps/{slug}")
@@ -903,7 +997,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     # (get_current_user + resolve_token_to_user), which would otherwise
     # serialize every proxied request behind one blocking lookup (503s under
     # load on Postgres) — same run_in_threadpool discipline as the runner calls.
-    user, via_preview = await run_in_threadpool(_resolve_proxy_caller, request, slug, conn)
+    user, via_preview, credential_claims = await run_in_threadpool(_resolve_proxy_caller, request, slug, conn)
     if user is None:
         raise HTTPException(status_code=401, detail=MISSING_AUTH_HEADER_DETAIL)
     if not via_preview and not _can_view(user, row):
@@ -918,6 +1012,8 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     if refused is not None:
         return refused
 
+    await _audit_access(slug, user)
+
     if path == files.FILES_URL_SEGMENT or path.startswith(f"{files.FILES_URL_SEGMENT}/"):
         return await _serve_app_file(request, row, path[len(files.FILES_URL_SEGMENT) + 1 :])
 
@@ -931,11 +1027,16 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
         # from the container — a holding page carries no identity. Off the
         # event loop: the group lookup behind the assertion is a DB read.
         viewer_headers = await run_in_threadpool(
-            build_viewer_headers, row, user, viewer_via(user, via_preview), request_chat_session_id(request, user)
+            build_viewer_headers,
+            row,
+            user,
+            viewer_via(user, via_preview),
+            request_chat_session_id(request, user),
+            credential_claims,
         )
         try:
             response = await _proxy(request, slug, path, viewer_headers)
-            _record_open_if_tracked(request, row, user, via_preview, response)
+            _record_open_if_tracked(request, row, user, via_preview, response, path)
             return response
         except (httpx.ConnectError, httpx.ConnectTimeout):
             # A refused connection is not proof the app is broken, and this
@@ -983,7 +1084,11 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
                 return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
             if container is not None:
                 detail = "container not listening" if container == "running" else f"container {container}"
-                data_apps_repo().set_state(row["id"], "error", detail)
+                await run_in_threadpool(
+                    lambda: app_alerts.mark_error(
+                        data_apps_repo(), row["id"], detail, reason_code="container_unreachable"
+                    )
+                )
             raise HTTPException(status_code=502, detail="container_unreachable")
 
     if state == "sleeping":
@@ -1008,7 +1113,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     return _not_running_response(slug, state, accepts_json)
 
 
-def _ws_resolve_caller(websocket: WebSocket, slug: str) -> tuple[dict | None, bool]:
+def _ws_resolve_caller(websocket: WebSocket, slug: str) -> tuple[dict | None, bool, dict[str, Any]]:
     """Resolve the caller for a WS handshake through the exact same
     resolution as the HTTP proxy (:func:`_resolve_proxy_caller`) — preview
     token first with the same slug-scoping, then the normal
@@ -1038,7 +1143,7 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
         await websocket.close(code=4404, reason="data_apps_disabled")
         return
 
-    user, via_preview = _ws_resolve_caller(websocket, slug)
+    user, via_preview, credential_claims = _ws_resolve_caller(websocket, slug)
     if user is None:
         await websocket.close(code=4403, reason="forbidden")
         return
@@ -1074,7 +1179,12 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
     # handshake that is actually going upstream.
     try:
         viewer_headers = await run_in_threadpool(
-            build_viewer_headers, row, user, viewer_via(user, via_preview), request_chat_session_id(websocket, user)
+            build_viewer_headers,
+            row,
+            user,
+            viewer_via(user, via_preview),
+            request_chat_session_id(websocket, user),
+            credential_claims,
         )
     except SourceAccessRefusal as refusal:
         await websocket.close(code=4403, reason=refusal.reason)

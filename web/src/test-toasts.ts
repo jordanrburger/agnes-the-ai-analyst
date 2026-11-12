@@ -10,10 +10,18 @@ function toastElements(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>('[data-slot="toast-title"]'))
 }
 
+function toastKind(root: Element | null): string {
+  const variant = root?.getAttribute('data-variant') ?? ''
+  if (variant !== 'default') return variant
+  if (root?.querySelector('.toast-icon--success')) return 'success'
+  if (root?.querySelector('.toast-icon--info')) return 'info'
+  return variant
+}
+
 export function shownToasts(): ShownToast[] {
   return toastElements().map((title) => ({
     text: title.textContent ?? '',
-    kind: title.closest('[data-variant]')?.getAttribute('data-variant') ?? '',
+    kind: toastKind(title.closest('[data-variant]')),
   }))
 }
 

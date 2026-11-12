@@ -29,8 +29,3 @@ def test_no_shipped_web_file_links_to_the_private_repository():
         "Shipped web files link to the private repository (404 for customers). "
         "Point at an in-app page or built-in skill page, or inline the help:\n  " + "\n  ".join(offenders)
     )
-
-
-def test_jira_wizard_step_names_the_real_webhook_route():
-    wizard = (_WEB / "templates" / "_add_data_wizard.html").read_text(encoding="utf-8")
-    assert "/webhooks/jira" in wizard

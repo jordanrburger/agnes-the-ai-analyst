@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, ButtonInline } from '@keboola/design'
 import {
   OverflowMenu,
@@ -16,9 +17,12 @@ import {
   type SharingLevel,
 } from '../../patterns/sharing'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { glassEnabled } from '../../patterns/glass/glassLooks'
+import { adminAvatarState } from './avatarState'
 import { NEEDS_OWNER_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
 import { statusFromFacts, statusWordsFor } from '../agents-list/model'
 import type { AdminAgentRow } from './types'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const OWNER_FACET: Record<AdminAgentRow['owner_state'], string> = {
   active: 'Active',
@@ -39,10 +43,6 @@ export function agentSharingLevel(row: AdminAgentRow): SharingLevel | null {
   if (!row.shares_known) return null
   if (row.shares.some((s) => s.is_everyone)) return 'everyone'
   return row.shares.length > 0 ? 'groups' : 'private'
-}
-
-function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`
 }
 
 export function isLeftBehind(row: AdminAgentRow): boolean {
@@ -166,7 +166,19 @@ function AgentCell({
   const status = adminRunStatus(row)
   return (
     <div className="tw:flex tw:items-center tw:gap-3">
-      <AgentAvatar seed={row.id} kind={row.is_default ? 'default' : 'named'} size={28} />
+      <AgentAvatar
+        seed={row.id}
+        kind={
+          row.is_default
+            ? 'default'
+            : glassEnabled() && row.owner_state === 'deactivated'
+              ? 'gone'
+              : 'named'
+        }
+        size={28}
+        state={glassEnabled() ? adminAvatarState(row) : undefined}
+        look={row.avatar}
+      />
       <div className="tw:min-w-0">
         <div>
           <ButtonInline
@@ -191,13 +203,9 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
   if (row.owner_state === 'unknown') {
     return (
       <>
-        <Badge
-          variant="pill"
-          color="gray-inverse"
-          title="The users table could not be read, so nothing can be said about this owner right now — reload to try again"
-        >
-          Owner unknown
-        </Badge>
+        <span title="The users table could not be read, so nothing can be said about this owner right now — reload to try again">
+          <StatusMark tone="unavailable" label="Owner unknown" />
+        </span>
         <div>
           <small>{row.owner_id}</small>
         </div>
@@ -207,14 +215,9 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
   if (row.owner_state === 'missing') {
     return (
       <>
-        <Badge
-          variant="pill"
-          color="red"
-          className="tw:bg-error-100 tw:text-error-700"
-          title="The owner's account no longer exists; nothing can authenticate as it"
-        >
-          Account gone
-        </Badge>
+        <span title="The owner's account no longer exists; nothing can authenticate as it">
+          <StatusMark tone="failed" label="Account gone" />
+        </span>
         <div>
           <small>{row.owner_id}</small>
         </div>
@@ -223,15 +226,13 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
   }
   return (
     <>
-      <a href={`/admin/users/${encodeURIComponent(row.owner_id ?? '')}`}>{row.owner_name}</a>{' '}
+      <AppLink href={`/admin/users/${encodeURIComponent(row.owner_id ?? '')}`}>
+        {row.owner_name}
+      </AppLink>{' '}
       {row.owner_state === 'deactivated' && (
-        <Badge
-          variant="pill"
-          color="orange-inverse"
-          title="Deactivated account — its agents, tokens and shares stay until an admin acts"
-        >
-          Deactivated
-        </Badge>
+        <span title="Deactivated account — its agents, tokens and shares stay until an admin acts">
+          <StatusMark tone="stopped" label="Deactivated" />
+        </span>
       )}
       {row.owner_state === 'system' && (
         <Badge
@@ -272,14 +273,14 @@ function listWords(parts: string[]): string {
 function attachedParts(reach: AdminAgentRow['reach']): string[] {
   const data = (reach.packages ?? 0) + (reach.collections ?? 0)
   const typed = [
-    data ? plural(data, 'data source', 'data sources') : '',
-    reach.memory_domains ? plural(reach.memory_domains, 'memory domain', 'memory domains') : '',
-    reach.skills ? plural(reach.skills, 'skill', 'skills') : '',
-    reach.connections ? plural(reach.connections, 'connection', 'connections') : '',
+    data ? pluralize(data, 'data source', 'data sources') : '',
+    reach.memory_domains ? pluralize(reach.memory_domains, 'memory domain', 'memory domains') : '',
+    reach.skills ? pluralize(reach.skills, 'skill', 'skills') : '',
+    reach.connections ? pluralize(reach.connections, 'connection', 'connections') : '',
   ].filter(Boolean)
   if (typed.length) return typed
   const total = reach.knowledge + reach.plugins
-  return total ? [plural(total, 'item', 'items')] : []
+  return total ? [pluralize(total, 'item', 'items')] : []
 }
 
 type ReachBranch = 'all' | 'attached' | 'areas' | 'none'
@@ -344,14 +345,12 @@ function SharePendingChip({ row }: { row: AdminAgentRow }) {
   const n = row.pending_shares.length
   return (
     <div className="tw:mt-1">
-      <a
+      <AppLink
         href={`/admin/agents/requests#request-${first.request_id}`}
-        title={`${n} ${n === 1 ? 'request' : 'requests'} to share this agent ${n === 1 ? 'is' : 'are'} waiting on the Requests tab`}
+        title={`${pluralize(n, 'request')} to share this agent with ${row.pending_shares.map((p) => p.group).join(', ')} ${pluralWord(n, 'is', 'are')} waiting on the Requests tab`}
       >
-        <Badge variant="pill" color="orange-inverse">
-          {`${SHARING_PENDING}: ${row.pending_shares.map((p) => p.group).join(', ')}`}
-        </Badge>
-      </a>
+        <StatusMark tone="needs-you" label={SHARING_PENDING} />
+      </AppLink>
     </div>
   )
 }
@@ -377,13 +376,13 @@ function WhoCell({ row }: { row: AdminAgentRow }) {
   const names = row.shares.map((s) => s.group ?? '')
   return (
     <>
-      <a href="/admin/access" title={names.join(', ')}>
+      <AppLink href="/admin/access" title={names.join(', ')}>
         {level === 'everyone'
           ? SHARING_LABEL.everyone
           : row.shares.length === 1
             ? names[0]
             : `${row.shares.length} groups`}
-      </a>{' '}
+      </AppLink>{' '}
       {row.owner_state === 'deactivated' && (
         <small title="A shared agent depends on its owner's account; with the owner deactivated every session on it is refused until the account is reactivated or the agent is deleted">
           {' · paused while the owner is deactivated'}
@@ -401,12 +400,12 @@ function TokensCell({ row }: { row: AdminAgentRow }) {
   if (row.live_tokens > 0) {
     const query = row.owner_email ? `?user=${encodeURIComponent(row.owner_email)}` : ''
     return (
-      <a
+      <AppLink
         href={`/admin/tokens${query}`}
         title="Live agent tokens — open the owner's tokens on the Tokens tab"
       >
         {row.live_tokens}
-      </a>
+      </AppLink>
     )
   }
   return <small>0</small>
@@ -515,17 +514,17 @@ export function agentRowClassName(row: AdminAgentRow, targetId: string): string 
 }
 
 export function headCount(total: number, owners: number): string {
-  return `${plural(total, 'agent', 'agents')} · ${plural(owners, 'owner', 'owners')}`
+  return `${pluralize(total, 'agent', 'agents')} · ${pluralize(owners, 'owner', 'owners')}`
 }
 
 export function leaverText(count: number, tokens: number) {
   return (
     <>
-      <strong>{plural(count, 'agent belongs', 'agents belong')} to people who have left</strong> —
-      deactivating an account does not touch its agents. Transfer each one to someone else or delete
-      it from its row menu.{' '}
+      <strong>{pluralize(count, 'agent belongs', 'agents belong')} to people who have left</strong>{' '}
+      — deactivating an account does not touch its agents. Transfer each one to someone else or
+      delete it from its row menu.{' '}
       {tokens > 0
-        ? `${plural(tokens, 'agent token', 'agent tokens')} minted for them ${tokens === 1 ? 'is' : 'are'} still live. They are refused while the account is deactivated and would work again the day it is reactivated — revoke them here to close that.`
+        ? `${pluralize(tokens, 'agent token', 'agent tokens')} minted for them ${pluralWord(tokens, 'is', 'are')} still live. They are refused while the account is deactivated and would work again the day it is reactivated — revoke them here to close that.`
         : 'None of them holds a live token.'}
     </>
   )

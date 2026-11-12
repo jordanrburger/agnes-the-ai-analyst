@@ -3,6 +3,7 @@ import type { AgentSchedulesApi } from '../agent-schedules/api'
 import { scheduleAsks, scheduleFails } from '../agent-schedules/attention'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 export const UNDO_MS = 8000
 
@@ -30,7 +31,7 @@ type ToastFn = (
 export function syncAgentsBadge(count: number) {
   const link = document.getElementById('nav-agents')
   if (!link) return
-  const spoken = count === 1 ? '1 schedule needs you' : `${count} schedules need you`
+  const spoken = pluralize(count, 'schedule needs you', 'schedules need you')
   let badge = link.querySelector<HTMLElement>('.rail-i-attn')
   if (count <= 0) {
     badge?.remove()

@@ -67,8 +67,7 @@ def test_starter_has_each_slot_once_and_every_variable():
     assert s.count(TITLE_SLOT) == 1 and s.count(BODY_SLOT) == 1
     for var in ("--color-bg", "--color-fg", "--font-sans", "--radius-md"):
         assert var + ":" in s
-    assert '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter&amp;display=swap">' in s
-    assert '<link rel="preconnect" href="https://fonts.googleapis.com">' in s
+    assert "fonts.googleapis.com" not in s
     assert "body{background:var(--ds-background);color:var(--ds-text);font-family:var(--ds-font-body)}" in s
     assert ".kpi{color:var(--color-fg)}" in s
     assert "<!--" not in s  # no commented component library

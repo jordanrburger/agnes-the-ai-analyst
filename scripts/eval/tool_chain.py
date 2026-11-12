@@ -44,6 +44,7 @@ __all__ = [
     "CompletionRate",
     "MalformedTranscript",
     "ToolCall",
+    "bare_name",
     "chain_completion_rate",
     "extract_tool_calls",
     "grade_chain",
@@ -113,7 +114,7 @@ class ChainResult:
     sequence: tuple[str, ...]
 
 
-def _bare(name: str) -> str:
+def bare_name(name: str) -> str:
     """The tool's own name, with any MCP server namespace stripped.
 
     A live transcript carries `mcp__<server>__<tool>`, not the bare name the
@@ -155,11 +156,11 @@ def _first_match(calls: Sequence[ToolCall], step: ChainStep, *, cursor: int, inl
     """
     best: int | None = None
     for i in range(cursor, len(calls)):
-        if _bare(calls[i].name) in step.tools:
+        if bare_name(calls[i].name) in step.tools:
             best = i
             break
     for i in range(inline_from, len(calls)):
-        if _bare(calls[i].name) in step.inline_tools and _truthy_inline(calls[i], step.inline_arguments):
+        if bare_name(calls[i].name) in step.inline_tools and _truthy_inline(calls[i], step.inline_arguments):
             if best is None or i < best:
                 best = i
             break
@@ -184,7 +185,7 @@ def grade_chain(calls: Sequence[ToolCall], spec: ChainSpec) -> ChainResult:
     nothing the answer grader was not already measuring.
     """
     sequence = tuple(c.name for c in calls)
-    entry_ordinals = [c.ordinal for c in calls if _bare(c.name) in spec.entry]
+    entry_ordinals = [c.ordinal for c in calls if bare_name(c.name) in spec.entry]
     if not entry_ordinals:
         return ChainResult(
             spec=spec.name,

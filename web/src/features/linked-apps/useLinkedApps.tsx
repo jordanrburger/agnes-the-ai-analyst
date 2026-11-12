@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { Note, StateView, builderErrorText, type BuilderShellContent } from '../../patterns'
 import { BuilderSection } from '../../patterns/BuilderShell'
+import { usePluginsDestination } from '../library-classic/switch'
 import { linkedAppsApi } from './api'
 import { AppsSection } from './AppsSection'
 import { GroupPicker } from './GroupPicker'
@@ -12,6 +13,7 @@ import { toServer } from './lister'
 import { readApps, type FetchState } from './model'
 import { Preview } from './Preview'
 import { ServerSection } from './ServerSection'
+import { pluralize } from '../../patterns/pluralize'
 
 function blockedReason(
   serverId: string | null,
@@ -45,6 +47,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
   })
   const groups = useQuery({ queryKey: ['linked-apps', 'groups'], queryFn: () => client.groups() })
 
+  const appsPage = usePluginsDestination()
   const [serverId, setServerId] = useState<string | null>(initialSource ?? null)
   const [seenSource, setSeenSource] = useState(initialSource)
   const [fetch, setFetch] = useState<FetchState>({ kind: 'idle' })
@@ -165,7 +168,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
       setPublishing(false)
       return
     }
-    window.location.assign('/library?section=data_app')
+    window.location.assign(appsPage ? '/apps' : '/library?section=data_app')
   }
 
   const reason = blockedReason(serverId, busy, fetch, onApps.length, pickedGroups.length)
@@ -203,7 +206,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
         failed={servers.isError}
         onRetry={() => void servers.refetch()}
         chosenId={serverId}
-        disabled={publishing}
+        pending={publishing}
         onChoose={choose}
       />
       <AppsSection
@@ -221,18 +224,19 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
         mapSaving={mapSaving}
         mapError={mapError}
         onSaveMap={() => void saveMap()}
-        disabled={publishing}
+        pending={publishing}
+        appsPage={appsPage}
       />
       <BuilderSection
         number={3}
         title="Access"
-        summary={
-          chosenGroups.size > 0
-            ? `${chosenGroups.size} ${chosenGroups.size === 1 ? 'group' : 'groups'}`
-            : 'nobody'
-        }
+        summary={chosenGroups.size > 0 ? pluralize(chosenGroups.size, 'group') : 'nobody'}
       >
-        <p className="tw:m-0">Everyone in a granted group sees these apps in their Library.</p>
+        <p className="tw:m-0">
+          {appsPage
+            ? 'Everyone in a granted group sees these apps on their Apps page.'
+            : 'Everyone in a granted group sees these apps in their Library.'}
+        </p>
         {groupsBody()}
       </BuilderSection>
       {publishError && <Note tone="warn">{publishError}</Note>}
@@ -244,7 +248,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
     configLabel: 'Configuration',
     configHint: 'which server, which apps, and who gets them',
     preview: {
-      label: 'In the Library',
+      label: appsPage ? 'On the Apps page' : 'In the Library',
       hint: 'what the groups you chose will see',
       children: (
         <Preview
@@ -253,6 +257,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
           draining={draining}
           chosen={chosenApps}
           groups={pickedGroups}
+          appsPage={appsPage}
         />
       ),
     },
@@ -263,10 +268,11 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
       {reason && <span className="tw:text-xs tw:text-muted-foreground">{reason}</span>}
       <Button
         variant="primary"
-        disabled={reason !== null || publishing}
+        disabled={publishing}
+        disabledReason={reason ?? undefined}
         onClick={() => void publish()}
       >
-        {publishing ? 'Publishing…' : 'Publish to the Library'}
+        {publishing ? 'Publishing…' : appsPage ? 'Publish to Apps' : 'Publish to the Library'}
       </Button>
     </span>
   )

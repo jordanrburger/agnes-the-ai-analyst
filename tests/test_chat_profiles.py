@@ -110,3 +110,9 @@ def test_the_artifact_personas_cite_by_title_and_link_never_by_bare_id():
             assert "`title (vN)`" in text, f"{slug}: the no-link fallback must be title + version"
             assert "never" in text and "bare id" in text, f"{slug}: does not forbid the bare id"
             assert "`title`" in text and "`url`" in text, f"{slug}: does not name the result fields"
+
+
+def test_builder_prompt_scripts_the_connection_request():
+    prompt = get_profile("agent-builder").claude_md
+    assert "cannot attach connections from this chat" in prompt
+    assert 'Capabilities, then "Add a plugin, skill or connection"' in prompt

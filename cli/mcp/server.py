@@ -45,7 +45,7 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote
 
 import httpx
@@ -53,6 +53,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from cli import issue_status_filter
+from cli.api_paths import encode_segment
 from cli.client import AgnesTransportError, RedirectHardStop, api_get, api_post
 from cli.config import get_server_url, get_token
 from cli.lib.client_session import search_session_params
@@ -79,6 +80,7 @@ from cli.v2_client import (
     api_put_bytes,
     api_put_json,
 )
+from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
 from src.data_apps.sha_confirm import require_matching_sha
 from src.mcp_tooling import (
@@ -175,6 +177,7 @@ def _dry_run_query(sql: str, scope: str) -> dict:
 
 def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> dict:
     from src.duckdb_conn import _open_duckdb
+    from src.sql_error_context import error_without_prefix
     from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
     db_path = workspace / "user" / "duckdb" / "analytics.duckdb"
@@ -183,7 +186,8 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
 
     with _open_duckdb(str(db_path), read_only=True) as conn:
         body = terminate_subquery_body(strip_one_trailing_semicolon(sql))
-        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {int(limit)}"
+        prefix = "SELECT * FROM (\n"
+        wrapped = f"{prefix}{body}) AS _q LIMIT {int(limit)}"
         try:
             result = conn.execute(wrapped)
             columns = [d[0] for d in result.description]
@@ -192,7 +196,10 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
             miss = classify_local_failure(exc)
             if miss is not None:
                 raise miss from exc
-            raise
+            unwrapped = error_without_prefix(exc, prefix, body)
+            if unwrapped is exc:
+                raise
+            raise unwrapped from exc
 
     return ensure_output_size(
         {
@@ -383,7 +390,8 @@ def collections_search(query: str, k: int = 10, collection_id: str = "", path_pr
     server's ``search_query_too_broad`` detail in that case.
 
     The response also carries ``truncated_source`` — ``body`` (passages
-    matched more than one request can rank: your query really is broad),
+    matched more than one request can rank, or the word-by-word search ran out
+    of time: your query really is broad),
     ``filename`` (only file NAMES overflowed, which says nothing about
     the query) or ``both``. Branch on that field, not on the prose.
 
@@ -407,7 +415,7 @@ def collections_search(query: str, k: int = 10, collection_id: str = "", path_pr
 
     A refused search (``search_query_too_broad``) carries a ``reason``:
     ``no_usable_term`` means rephrase with a real word; ``capped_no_match``
-    means the candidate limit filled before anything matched, so the search
+    means the candidate or time limit was reached before anything matched, so the search
     read only PART of the documents in scope — that is not evidence the
     document is absent, and the fix is a narrower scope
     (``path_prefix``/``collection_id``) or a more distinctive term, not a
@@ -588,7 +596,7 @@ def schema(table_id: str) -> dict:
     casting errors and helps pick the right SQL dialect.
     """
     try:
-        return api_get_json(f"/api/v2/schema/{table_id}")
+        return api_get_json(f"/api/v2/schema/{encode_segment(table_id)}")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"schema({table_id})", exc)) from exc
 
@@ -614,8 +622,8 @@ def describe(table_id: str, rows: int = 5) -> dict:
     """
     rows = min(max(1, rows), 50)
     try:
-        sch = api_get_json(f"/api/v2/schema/{table_id}")
-        sam = api_get_json(f"/api/v2/sample/{table_id}", n=rows)
+        sch = api_get_json(f"/api/v2/schema/{encode_segment(table_id)}")
+        sam = api_get_json(f"/api/v2/sample/{encode_segment(table_id)}", n=rows)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"describe({table_id})", exc)) from exc
     return ensure_output_size(
@@ -629,7 +637,7 @@ def describe(table_id: str, rows: int = 5) -> dict:
 def query(
     sql: str, limit: int = 1000, scope: Literal["auto", "local", "server"] = "server", dry_run: bool = False
 ) -> dict:
-    """Execute a SQL query against Agnes data.
+    """Execute a SQL query against Agnes data. Statements run on DuckDB, so write DuckDB SQL (``CASE WHEN``, not ``IIF``); a statement that reads only remote BigQuery or Databricks tables uses that engine's dialect instead (``sql_flavor`` in the catalog).
 
     ``scope="server"`` (default) always runs server-side. ``scope="auto"``
     runs on the local DuckDB when the tables are synced and falls back to
@@ -1087,14 +1095,24 @@ def report_issue(
     body: str | None = None,
     page_url: str | None = None,
     context: dict | None = None,
+    screenshot_file: str | None = None,
 ) -> dict:
     """Report a problem to this Agnes instance.
 
     Same tool as the server's `report_issue`; the report goes to the same queue.
+    In a chat, `screenshot_file` names an image in this conversation's workspace
+    (`uploads/<name>` or `outputs/<name>`) to attach as the report's screenshot;
+    the server reads it itself, so never base64 it.
     """
     payload = {
         k: v
-        for k, v in {"title": title, "body": body, "page_url": page_url, "context": context}.items()
+        for k, v in {
+            "title": title,
+            "body": body,
+            "page_url": page_url,
+            "context": context,
+            "screenshot_file": screenshot_file,
+        }.items()
         if v is not None
     }
     try:
@@ -1108,8 +1126,8 @@ def list_my_issues(status: str = issue_status_filter.DEFAULT, limit: int = 50) -
     """List your own issue reports.
 
     status: active (not resolved, the default) | open | awaiting_customer |
-    resolved | all. ``awaiting_customer`` is set by the support tracker and
-    means the reporter is the one being waited on.
+    resolved | all. ``awaiting_customer`` is set by the support tracker or
+    staff and means the reporter is the one being waited on.
 
     Same tool as the server's `list_my_issues`.
     """
@@ -1146,13 +1164,18 @@ def get_issue(issue_id: str) -> dict:
 
 
 @tool(read_only=False)
-def issue_comment(issue_id: str, body: str) -> dict:
+def issue_comment(issue_id: str, body: str, attachment_file: str | None = None) -> dict:
     """Add a comment to an issue report you filed (or, as admin, any report).
 
-    Same tool as the server's `issue_comment`.
+    Same tool as the server's `issue_comment`. In a chat, `attachment_file`
+    names a file in this conversation's workspace (`uploads/<name>` or
+    `outputs/<name>`) to attach to the comment.
     """
+    payload: dict[str, Any] = {"body": body}
+    if attachment_file is not None:
+        payload["attachment_file"] = attachment_file
     try:
-        return api_post_json(f"/api/issues/{_issue_ref(issue_id)}/comments", {"body": body}, headers=_ISSUE_HEADERS)
+        return api_post_json(f"/api/issues/{_issue_ref(issue_id)}/comments", payload, headers=_ISSUE_HEADERS)
     except V2ClientError as exc:
         raise ValueError(_mcp_error("issue_comment", exc)) from exc
 
@@ -1185,7 +1208,13 @@ def _is_data_apps_disabled(exc: V2ClientError) -> bool:
 
 
 @tool(read_only=True)
-def data_apps_list(kind: Literal["", "hosted", "linked"] = "", query: str = "") -> dict:
+def data_apps_list(
+    kind: Literal["", "hosted", "linked"] = "",
+    query: str = "",
+    view: Literal["mine", "shared", "all", "instance"] = "all",
+    label: str = "",
+    trashed: bool = False,
+) -> dict:
     """List data apps you can see (RBAC-filtered).
 
     Visible to any authenticated user: apps you own, apps a group you're in has
@@ -1201,13 +1230,27 @@ def data_apps_list(kind: Literal["", "hosted", "linked"] = "", query: str = "") 
         query: Optional words to find in an app's name, slug, description or
               owner (case and accent insensitive, every word must match);
               empty lists all.
+        view: ``"all"`` (default: everything you can see; for an admin
+              every app, with ``visible_as_admin`` on the ones only
+              an admin sees), ``"mine"`` (you own or collaborate on),
+              ``"shared"`` (reachable through a grant only) or
+              ``"instance"`` (every app, admins only; same as ``all`` for an admin).
+        label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
+        trashed: List the apps in trash instead (yours; an admin sees all); each carries ``trashed_at``.
 
-    Mirrors ``GET /api/data-apps[?kind=&q=]`` and ``agnes app list [SEARCH] [--linked]``.
+    Mirrors ``GET /api/data-apps[?kind=&q=&view=&label=&trashed=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--label] [--scope]``.
     Returns a friendly ``data_apps_disabled`` payload (not an error) if data
     apps are disabled on this instance, like the render-directive tools below.
     """
     try:
-        return api_get_json("/api/data-apps", **({"kind": kind} if kind else {}), **({"q": query} if query else {}))
+        return api_get_json(
+            "/api/data-apps",
+            **({"kind": kind} if kind else {}),
+            **({"q": query} if query else {}),
+            **({"view": view} if view != "all" else {}),
+            **({"label": label} if label else {}),
+            **({"trashed": "true"} if trashed else {}),
+        )
     except V2ClientError as exc:
         if _is_data_apps_disabled(exc):
             return _data_apps_disabled_payload()
@@ -1429,10 +1472,11 @@ def data_app_logs(slug: str, tail: int = 200) -> dict:
 def data_app_usage(slug: str, days: int = 30) -> dict:
     """Show how often a hosted data app was opened and by whom - owner/Admin only.
 
-    Usage is recorded only while the app's ``usage_tracking`` setting is on
-    (``data_app_set_settings``); an app with tracking off reports zeros. An open
-    is one signed-in person loading the app's page, counted at most once per
-    person per 15 minutes.
+    Opens are counted for every app while the instance's ``open_counts`` switch
+    is on, otherwise only while the app's ``usage_tracking`` setting is on
+    (``data_app_set_settings``); ``viewers`` lists only opens recorded with
+    tracking on. An open is one signed-in person loading the app's page, counted
+    at most once per person per 15 minutes.
 
     Args:
         slug: The app's slug.
@@ -1440,13 +1484,41 @@ def data_app_usage(slug: str, days: int = 30) -> dict:
 
     Returns ``{slug, usage_tracking, days, summary: {opens, unique_viewers,
     last_opened_at}, daily: [{day, opens, unique_viewers}], viewers: [{name,
-    email, opens, last_opened_at}]}``. Mirrors ``GET /api/data-apps/{slug}/usage``
-    and ``agnes app usage``.
+    email, opens, last_opened_at}]}``; while the instance's ``open_counts``
+    switch is on it also has ``paths: [{path, opens, unique_viewers, share,
+    last_opened_at}]``, the app's pages by opens. Mirrors
+    ``GET /api/data-apps/{slug}/usage`` and ``agnes app usage``.
     """
     try:
         return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/usage", days=days)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_usage({slug})", exc)) from exc
+
+
+@tool(read_only=True)
+def data_app_query_cost(slug: str, period: str = "last_7_days") -> dict:
+    """Show what a hosted data app's queries cost - owner, collaborator or Admin only.
+
+    Available only after an admin turns on "Track query cost per data app" in Server
+    settings; until then it answers ``query_cost_disabled``. Counts the queries the app
+    sent, the data they scanned and BigQuery billed, how long they ran (total, per day and per person; only BigQuery reports billed bytes) and who was using the app.
+
+    Args:
+        slug: The app's slug.
+        period: ``today``, ``yesterday``, ``last_7_days`` (default), ``last_30_days`` or
+            ``last_90_days``.
+
+    Returns ``{slug, period, since, until, data_identity, summary: {queries,
+    failed, bytes_scanned, bytes_billed, people, duration_ms}, daily: [{day, queries,
+    bytes_billed, duration_ms}], by_user: [{name, email, queries, bytes_scanned,
+    bytes_billed, duration_ms, share}]}``. An app with ``data_identity`` ``owner`` runs
+    its queries as its owner, so ``by_user`` holds one person for new queries. Mirrors
+    ``GET /api/data-apps/{slug}/query-cost`` and ``agnes app query-cost``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/query-cost", period=period)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_query_cost({slug})", exc)) from exc
 
 
 @tool(read_only=False, idempotent=True)
@@ -1644,20 +1716,204 @@ def data_app_collaborator_remove(slug: str, users: list[str] | None = None, grou
         raise ValueError(_mcp_error(f"data_app_collaborator_remove({slug})", exc)) from exc
 
 
-@tool(read_only=False, idempotent=True)
-def data_app_set_data_identity(
-    slug: str, data_identity: Literal["owner", "viewer"], confirm_broad_share: bool = False
+@tool(read_only=False, title="Update My Data App Labels")
+def data_app_label(
+    slug: str,
+    add: list[str] | None = None,
+    remove: list[str] | None = None,
+    labels: list[str] | None = None,
 ) -> dict:
+    """Set YOUR private labels (My labels) on a data app you can view — only you see them.
+
+    Labels are shared with Artifacts: the same label on an app and on a page is the same
+    label. A label is trimmed and lower-cased, 1-40 characters, at most 20 per app. Viewing the app is
+    enough; you do not need to be able to change it.
+
+    Args:
+        slug: The app's slug (from ``data_apps_list``).
+        add:    Labels to add to your current set.
+        remove: Labels to remove from your current set.
+        labels: Replace your whole set with exactly these (``add``/``remove`` then apply on top). Pass
+                ``[]`` to clear.
+
+    Returns ``{"slug", "labels": [...]}`` — your resulting label set. Filter by one with
+    ``data_apps_list(label=...)``. Mirrors ``PUT /api/data-apps/{slug}/labels`` and ``agnes app label``.
+    Answers ``data_app_labels_disabled`` while the ``data_app_labels`` rollout switch is off.
+    """
+    payload: dict = {"add": add or [], "remove": remove or []}
+    if labels is not None:
+        payload["labels"] = labels
+    try:
+        return api_put_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/labels", payload)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_label({slug})", exc)) from exc
+
+
+def _alert_channel_id(channel: str) -> str:
+    from src.data_apps.alerts import InvalidSlackChannel, parse_slack_channel
+
+    try:
+        return parse_slack_channel(channel)
+    except InvalidSlackChannel as exc:
+        raise ValueError(str(exc)) from exc
+
+
+@tool(read_only=True, title="Read App Alerts")
+def data_app_alerts(slug: str) -> dict:
+    """Show where a data app's alerts go — app owner or Admin only.
+
+    Alerts tell the app's owner about deploys and errors. Returns ``{"slug", "settings": {"events", "bell",
+    "telegram", "telegram_status"}, "slack_channels": [...], "webhooks": [...], "webhook_limit"}``; a webhook's
+    signing secret is never returned. Mirrors ``GET /api/data-apps/{slug}/alerts`` and ``agnes app alerts``.
+    Answers ``data_app_owner_alerts_disabled`` while the ``data_app_owner_alerts`` rollout switch is off."""
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/alerts")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_alerts({slug})", exc)) from exc
+
+
+@tool(read_only=False, title="Set App Alerts")
+def data_app_alerts_set(
+    slug: str, events: list[str] | None = None, bell: bool | None = None, telegram: bool | None = None
+) -> dict:
+    """Choose which events alert the owner of a data app and where they go — app owner or Admin only.
+
+    Args:
+        slug: The app's slug.
+        events: Any of ``deploy_succeeded``, ``deploy_failed``, ``app_error`` (all three are on by default).
+        bell: Send to the Agnes bell (on by default).
+        telegram: Send to the owner's own linked Telegram chat; refused with a hint when it is not linked.
+
+    Returns the same shape as ``data_app_alerts``. Mirrors ``PUT /api/data-apps/{slug}/alerts`` and
+    ``agnes app alerts set``. Answers ``data_app_owner_alerts_disabled`` while the rollout switch is off."""
+    payload: dict[str, Any] = {}
+    if events is not None:
+        payload["events"] = events
+    if bell is not None:
+        payload["bell"] = bell
+    if telegram is not None:
+        payload["telegram"] = telegram
+    try:
+        return api_put_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/alerts", payload)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_alerts_set({slug})", exc)) from exc
+
+
+@tool(read_only=False, title="Add App Alert Slack Channel")
+def data_app_alert_slack_channel_add(slug: str, channel: str) -> dict:
+    """Add a Slack channel to a data app's alerts — app owner or Admin only.
+
+    Args:
+        slug: The app's slug.
+        channel: The Slack channel ID (it starts with C or G) or a link to the channel. A channel name cannot be used.
+
+    Nothing is posted when you add a channel. Invite the Agnes bot to the channel, then run ``data_app_alerts_test``
+    to check it. Returns ``{"channel_id", "created"}``. Mirrors ``POST /api/data-apps/{slug}/alerts/slack-channels``
+    and ``agnes app alerts slack add``."""
+    payload: dict[str, Any] = {"channel": channel}
+    try:
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/alerts/slack-channels", payload)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_alert_slack_channel_add({slug})", exc)) from exc
+
+
+@tool(read_only=False, destructive=True, idempotent=True, title="Remove App Alert Slack Channel")
+def data_app_alert_slack_channel_remove(slug: str, channel: str) -> dict:
+    """Remove a Slack channel from a data app's alerts — app owner or Admin only.
+
+    Args:
+        slug: The app's slug.
+        channel: The Slack channel ID or a link to the channel.
+
+    Returns ``{"removed": true}``. Mirrors ``DELETE /api/data-apps/{slug}/alerts/slack-channels/{channel_id}`` and
+    ``agnes app alerts slack remove``."""
+    channel_id = _alert_channel_id(channel)
+    try:
+        api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}/alerts/slack-channels/{quote(channel_id, safe='')}")
+        return {"removed": True}
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_alert_slack_channel_remove({slug})", exc)) from exc
+
+
+@tool(read_only=False, title="Add App Alert Webhook")
+def data_app_alert_webhook_add(slug: str, url: str, events: list[str] | None = None) -> dict:
+    """Add a signed webhook to a data app's alerts — app owner or Admin only.
+
+    Args:
+        slug: The app's slug.
+        url: An HTTPS address that is reachable from the internet.
+        events: Any of ``deploy_succeeded``, ``deploy_failed``, ``app_error`` (all three by default).
+
+    Returns the webhook with its ``secret``, which is shown once and never returned again. Each request carries an
+    ``x-agnes-signature: sha256=<HMAC-SHA256 of the raw body with the secret>`` header; the body has no email address
+    and no error text. Mirrors ``POST /api/data-apps/{slug}/alerts/webhooks`` and ``agnes app alerts webhook add``."""
+    payload: dict[str, Any] = {"url": url, **({"events": events} if events is not None else {})}
+    try:
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/alerts/webhooks", payload)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_alert_webhook_add({slug})", exc)) from exc
+
+
+@tool(read_only=False, destructive=True, idempotent=True, title="Remove App Alert Webhook")
+def data_app_alert_webhook_remove(slug: str, webhook_id: str) -> dict:
+    """Remove a webhook from a data app's alerts — app owner or Admin only.
+
+    Args:
+        slug: The app's slug.
+        webhook_id: The webhook id from ``data_app_alerts``.
+
+    Returns ``{"removed": true}``. Mirrors ``DELETE /api/data-apps/{slug}/alerts/webhooks/{webhook_id}`` and
+    ``agnes app alerts webhook remove``."""
+    try:
+        api_delete(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/alerts/webhooks/{_app_segment(webhook_id, 'webhook_id')}"
+        )
+        return {"removed": True}
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_alert_webhook_remove({slug})", exc)) from exc
+
+
+@tool(read_only=False, title="Send App Test Alert")
+def data_app_alerts_test(slug: str) -> dict:
+    """Send one test alert to every place a data app's alerts go — app owner or Admin only.
+
+    Returns ``{"slug", "results": [{"channel", "target", "status", "error"}]}``. A Slack channel the Agnes bot is not
+    in fails with the reason Slack gave and a reminder to invite the bot. Limited per app per hour. Mirrors
+    ``POST /api/data-apps/{slug}/alerts/test`` and ``agnes app alerts test``."""
+    try:
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/alerts/test", {})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_alerts_test({slug})", exc)) from exc
+
+
+@tool(read_only=True, title="Read App Alert Delivery Log")
+def data_app_alerts_deliveries(slug: str) -> dict:
+    """Show the delivery log of a data app's alerts: the last 50 deliveries with event, channel, status and error —
+    app owner or Admin only.
+
+    Returns ``{"slug", "data": [...], "has_more", "next_cursor"}``. Mirrors ``GET /api/data-apps/{slug}/alerts/deliveries`` and
+    ``agnes app alerts log``."""
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/alerts/deliveries")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_alerts_deliveries({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_set_data_identity(slug: str, data_identity: str, confirm_broad_share: bool = False) -> dict:
     """Set which identity a hosted data app's own data calls run as — app owner or Admin only.
 
     ``"owner"`` (today's default) runs the app's server-side data calls as its
     creator; ``"viewer"`` narrows that to the caller currently loading the
     app, so a shared app's data access follows the viewer rather than always
     the creator. Redeploys the app when it's already running.
+    ``"service_account:<id or slug>"`` (an admin only, while service apps are
+    switched on) binds the app to that service account, so it reads with the
+    account's grants; an owner or collaborator gets ``403 data_identity_admin_only``.
 
     Args:
         slug:                The app's slug.
-        data_identity:       ``"owner"`` or ``"viewer"``.
+        data_identity:       ``"owner"``, ``"viewer"`` or ``"service_account:<id or slug>"``.
         confirm_broad_share: Required (``True``) if setting ``"owner"`` would
                               leave an ALREADY broadly-shared app with data
                               packages declared — raises a
@@ -1760,7 +2016,10 @@ def data_app_table_declare(
         primary_key: Optional list of column names.
         description: Optional table description; pass "" to clear a stored one, omit to keep it.
 
-    Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``.
+    Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``;
+    ``"pending"``: appends work now, queries see the table once its view refresh finishes. When the
+    server is slow to answer, the stored table is read back instead: ``{"view", "table_registry_id",
+    "rebuild", "read_back": true}``.
     Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and
     ``agnes app tables declare``.
     """
@@ -1771,12 +2030,23 @@ def data_app_table_declare(
     # the same absent-vs-empty contract as the REST body and the service.
     if description is not None:
         payload["description"] = description
+    path = f"/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}"
     try:
-        return api_put_json(
-            f"/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}", payload
-        )
+        return api_put_json(path, payload)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_table_declare({slug}, {table})", exc)) from exc
+    except httpx.ReadTimeout:
+        landed = data_app_tables.wait_for_declaration(lambda: _read_data_app_table(path), payload)
+        if landed is None:
+            raise
+        return landed
+
+
+def _read_data_app_table(path: str) -> dict | None:
+    try:
+        return api_get_json(path)
+    except (V2ClientError, httpx.HTTPError):
+        return None
 
 
 @tool(read_only=False)
@@ -1929,6 +2199,7 @@ def data_app_set_settings(
     idle_timeout_s: int | None = None,
     sleep_mode: Literal["recreate", "pause"] | None = None,
     files_cache_ttl_s: int | None = None,
+    criticality: Literal[1, 2, 3] | None = None,
     size: Literal["xsmall", "small", "medium", "large"] | None = None,
     env: dict[str, str] | None = None,
     unset_env: list[str] | None = None,
@@ -1954,11 +2225,13 @@ def data_app_set_settings(
         files_cache_ttl_s: Seconds browsers may cache files served from this
                            app's Files feature (0-86400; 0 disables caching).
                            Postgres app-state only.
+        criticality:       ``1`` (most critical), ``2`` or ``3`` (default): how readily the autoscaling
+                           agent grows this app's backend. Postgres app-state only.
         size:              Size class: ``xsmall``, ``small``, ``medium`` or ``large`` (Admin only).
         env:               ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
         unset_env:         Names to remove.
-        usage_tracking:    ``True`` records who opens the app and how often (off by default,
-                           read with ``data_app_usage``); ``False`` stops recording.
+        usage_tracking:    ``True`` records who opens the app (off by default, read with
+                           ``data_app_usage``); ``False`` stops recording who opens it.
 
     Returns the updated app dict plus ``redeploy_required`` and
     ``redeploy_required_fields``. Mirrors ``PATCH /api/data-apps/{slug}`` and
@@ -1970,6 +2243,7 @@ def data_app_set_settings(
             "idle_timeout_s": idle_timeout_s,
             "sleep_mode": sleep_mode,
             "files_cache_ttl_s": files_cache_ttl_s,
+            "criticality": criticality,
             "size": size,
             "env": env,
             "unset_env": unset_env,
@@ -2037,7 +2311,7 @@ def data_app_readiness(slug: str) -> dict:
         raise ValueError(_mcp_error(f"data_app_readiness({slug})", exc)) from exc
 
 
-@tool(read_only=False, idempotent=True)
+@tool(read_only=False, destructive=True, idempotent=True)
 def data_app_stop(slug: str) -> dict:
     """Stop a running hosted app and revoke its service token - owner/Admin only.
 
@@ -2056,26 +2330,74 @@ def data_app_stop(slug: str) -> dict:
         raise ValueError(_mcp_error(f"data_app_stop({slug})", exc)) from exc
 
 
+@tool(read_only=False, destructive=True, idempotent=True)
+def data_app_trash(slug: str) -> dict:
+    """Move a hosted or linked app to trash - owner/Admin only.
+
+    The app is moved to trash and its container is stopped. Its source code stays in the background and its slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. Its drafts are deleted. You can restore it from the trash.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"slug", "trashed_at"}``. Mirrors ``POST /api/data-apps/{slug}/trash`` and ``agnes app trash``.
+    Answers ``data_app_trash_disabled`` while Move to trash is off on this instance.
+    """
+    try:
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/trash", {})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_trash({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_restore(slug: str) -> dict:
+    """Restore an app from trash - owner/Admin only.
+
+    The app comes back with its code, settings, collaborators and sharing, stopped until it is deployed.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"slug", "trashed_at": null}``. Mirrors ``POST /api/data-apps/{slug}/restore`` and ``agnes app restore``.
+    """
+    try:
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/restore", {})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_restore({slug})", exc)) from exc
+
+
 @tool(read_only=False, destructive=True)
-def data_app_delete(slug: str, confirm_slug: str) -> dict:
-    """Permanently delete a hosted app - IRREVERSIBLE - owner/Admin only.
+def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False, delete_tables: bool = False) -> dict:
+    """Permanently delete a hosted or linked app - IRREVERSIBLE - owner/Admin only.
 
     Stops the container, revokes its credentials, deletes its drafts, files and
-    secrets and removes the registry row. Its git repository stays on disk and
-    its app-owned tables stay in the catalog. There is no undo, so ``confirm_slug``
-    must repeat ``slug`` exactly; ask the user before calling.
+    secrets, the git repository Agnes hosts for it with its whole history and
+    its sharing, and removes the registry row; the tables the app collected stay in the catalog for an
+    admin or are deleted with it, as set below. A linked app only loses its registry row and
+    collaborators: the groups that can open it are kept and get it back only if
+    an MCP server lists it again under the same slug; an app linked again by
+    hand starts shared with nobody. There is no undo, so ``confirm_slug`` must repeat
+    ``slug`` exactly; ask the user before calling.
 
     Args:
         slug:         The app's slug.
         confirm_slug: The same slug again, as an explicit confirmation.
+        delete_tables: Also delete the tables the app collected.
+        keep_tables:  Keep the tables the app collected. With neither set, the instance decides: they stay in the
+                      catalog while Move to trash is on and are deleted while it is off.
 
-    Returns ``{"status": "deleted"}``. Mirrors ``DELETE /api/data-apps/{slug}``
-    and ``agnes app delete``.
+    Returns ``{"status": "deleted"}``. Mirrors ``DELETE /api/data-apps/{slug}[?delete_tables=]``
+    and ``agnes app delete [--delete-tables|--keep-tables]``.
     """
     if confirm_slug != slug:
         raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
     try:
-        api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}")
+        path = f"/api/data-apps/{_app_segment(slug, 'slug')}"
+        if delete_tables and keep_tables:
+            raise ValueError("data_app_delete refused: pass only one of delete_tables and keep_tables")
+        if delete_tables or keep_tables:
+            api_delete(path, params={"delete_tables": "true" if delete_tables else "false"})
+        else:
+            api_delete(path)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_delete({slug})", exc)) from exc
     return {"status": "deleted"}
@@ -2206,6 +2528,81 @@ def data_app_deployment_unapprove(slug: str, deployment_id: str) -> dict:
         )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_deployment_unapprove({slug}, {deployment_id})", exc)) from exc
+
+
+@tool(read_only=True)
+def data_app_jobs_list(slug: str) -> dict:
+    """List a hosted app's jobs, the commands its deployed jobs file runs on a schedule, each with its last run.
+
+    Owner, Collaborator or Admin. The jobs come from the deployed ``agnes-config/jobs.json``, so a deploy or a
+    rollback replaces them; ``enabled`` is false while the App jobs switch is off and nothing runs.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"data": [{"name", "command", "schedule", "schedule_words", "timeout_s", "deployment_id",
+    "defined_at", "next_run_at", "last_run"}], "has_more", "next_cursor", "enabled"}``; ``last_run`` carries the
+    fields of ``data_app_job_runs``. Mirrors ``GET /api/data-apps/{slug}/jobs`` and ``agnes app jobs list``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/jobs")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_jobs_list({slug})", exc)) from exc
+
+
+@tool(read_only=False, open_world=True)
+def data_app_job_run(slug: str, job: str) -> dict:
+    """Start one run of a hosted app's job now, in a one-off container from the app's deployed code.
+
+    Owner, Collaborator or Admin. The run starts outside the job's schedule and runs whatever the job's command
+    does, as the app's data identity. Refused with ``409 data_app_job_running`` while a run of the job is
+    running and ``409 data_app_jobs_disabled`` while the App jobs switch is off.
+
+    Args:
+        slug: The app's slug.
+        job:  The job's name from ``data_app_jobs_list``.
+
+    Returns the run, ``{"id", "job", "status": "running", "started_at", ...}``; read it back with
+    ``data_app_job_runs`` and its ``run_id``, which shows it finished within about a minute of its container
+    exiting. Mirrors ``POST /api/data-apps/{slug}/jobs/{name}/runs`` and ``agnes app jobs run``.
+    """
+    try:
+        return api_post_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs",
+            {},
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_job_run({slug}, {job})", exc)) from exc
+
+
+@tool(read_only=True)
+def data_app_job_runs(slug: str, job: str, run_id: str | None = None, limit: int | None = None) -> dict:
+    """List a hosted app job's recent runs, or read one run with the end of what it printed.
+
+    Owner, Collaborator or Admin. The last 50 runs of each job are kept.
+
+    Args:
+        slug:   The app's slug.
+        job:    The job's name from ``data_app_jobs_list``.
+        run_id: One run's id; returns that run with ``log_tail`` (the last 64 KiB it printed) and
+                ``container_name`` instead of the list.
+        limit:  Max runs listed, newest first (default 20, max 50).
+
+    Returns ``{"data": [{"id", "job", "status", "started_at", "finished_at", "exit_code", "summary",
+    "triggered_by", "triggered_by_email", "deployment_id", "timeout_s"}], "has_more", "next_cursor"}``; status
+    is ``running``, ``succeeded``, ``failed``, ``timed_out`` or ``lost``. Mirrors
+    ``GET /api/data-apps/{slug}/jobs/{name}/runs[/{run_id}]`` and ``agnes app jobs runs`` / ``show``.
+    """
+    base = f"/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs"
+    params: dict = {}
+    if limit is not None:
+        params["limit"] = limit
+    try:
+        if run_id is not None:
+            return api_get_json(f"{base}/{_app_segment(run_id, 'run_id')}")
+        return api_get_json(base, **params)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_job_runs({slug}, {job})", exc)) from exc
 
 
 @tool(read_only=False, idempotent=True)
@@ -2567,7 +2964,9 @@ def run() -> None:
     import os
 
     from cli import maintenance
+    from cli.mcp import parent_watchdog
 
+    parent_watchdog.start()
     maintenance.disable_wait()
     builtin_tool_names = list(_registered_tools())
     try:
@@ -2582,11 +2981,20 @@ def run() -> None:
         import sys as _sys
 
         print(f"[agnes mcp] dynamic passthrough registration skipped: {exc}", file=_sys.stderr)
+    try:
+        from cli.mcp._dynamic_passthrough import add_source_instructions
+
+        add_source_instructions(mcp)
+    except Exception as exc:
+        import sys as _sys
+
+        print(f"[agnes mcp] MCP Source instructions skipped: {exc}", file=_sys.stderr)
     if os.environ.get("AGNES_ACTION_MODE", "").strip() == "1":
         registered = _registered_tools()
         for name in builtin_tool_names:
             registered.pop(name, None)
-    install_client_record(mcp)
+    else:
+        install_client_record(mcp)
     mcp.run()
 
 

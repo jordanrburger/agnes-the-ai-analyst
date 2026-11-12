@@ -36,4 +36,9 @@ describe('nextStep for an unshared domain', () => {
     expect(step?.label).toContain('Finance')
     expect(step?.detail).not.toContain('md_gone')
   })
+
+  it('withholds the Access link from a viewer who cannot open Access', () => {
+    expect(nextStep(proposal(['md_fin']), domains, true)?.href).toBeDefined()
+    expect(nextStep(proposal(['md_fin']), domains, false)?.href).toBeUndefined()
+  })
 })

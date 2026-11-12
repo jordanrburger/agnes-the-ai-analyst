@@ -10,6 +10,7 @@ import { createAppRouter } from '../../router'
 const PAGE = '/metric-catalog/revenue/mrr'
 const DETAIL = 'GET /api/metrics/revenue%2Fmrr'
 const PREVIEW = 'GET /api/metric-approvals/revenue%2Fmrr/preview'
+const PREVIEW_DRAFT = 'POST /api/metric-approvals/revenue%2Fmrr/preview'
 const APPROVE = 'PUT /api/metric-approvals/revenue%2Fmrr'
 const WAITING = 'GET /api/metric-catalog/revenue%2Fmrr/waiting'
 const RESOLUTION = 'POST /api/semantic-feedback/fb1/resolution'
@@ -125,12 +126,14 @@ async function reviewAndAcknowledge() {
 
 describe('Metric detail', () => {
   it('shows how many time values cannot be converted once a cast is chosen', async () => {
-    handlers.set(PREVIEW, (req) =>
-      json({
+    handlers.set(PREVIEW, () => json(previewBody('metric-hash-1', 'SELECT 1')))
+    handlers.set(PREVIEW_DRAFT, async (req) => {
+      const draft = (await req.json()) as { time_column_cast?: string | null }
+      return json({
         ...previewBody('metric-hash-1', 'SELECT 1'),
-        invalid_time_count: new URL(req.url).searchParams.get('time_column_cast') ? 7 : null,
-      }),
-    )
+        invalid_time_count: draft.time_column_cast ? 7 : null,
+      })
+    })
     mount()
     await screen.findByRole('button', { name: 'Approve' })
     expect(screen.queryByRole('status')).toBeNull()
@@ -195,7 +198,7 @@ describe('Metric detail', () => {
     expect(await screen.findByText(/The metric changed while you were reviewing it/)).toBeVisible()
     expect(await screen.findByText(/the canonical SQL changed/)).toBeVisible()
     expect(puts()).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByText('day').closest('button')).toHaveAttribute('aria-pressed', 'true')
   })
 
@@ -217,7 +220,7 @@ describe('Metric detail', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
 
     expect(await screen.findByText(/reloading it failed/)).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByText('day').closest('button')).toHaveAttribute('aria-pressed', 'true')
   })
 
@@ -263,7 +266,7 @@ describe('Metric detail', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Resolve' }))
 
     await waitFor(() =>
-      expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+      expect(calls.find((c) => `${c.method} ${c.path}` === RESOLUTION)?.body).toEqual({
         resolution_note: 'Fixed the filter',
       }),
     )

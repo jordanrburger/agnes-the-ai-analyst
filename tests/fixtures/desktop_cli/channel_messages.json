@@ -1,0 +1,23 @@
+{
+  "source": "server",
+  "data": [
+    {
+      "id": "msg_<hex>",
+      "thread_id": "<thread_id>",
+      "seq": 1,
+      "author_kind": "person",
+      "author_user_id": "admin1",
+      "author_name": "Admin",
+      "body": "Hello team",
+      "mentions_agent": false,
+      "turn_id": null,
+      "created_at": "<timestamp>"
+    }
+  ],
+  "has_more": false,
+  "next_after_seq": null,
+  "last_seq": 1,
+  "read_seq": 1,
+  "thread_closed": false,
+  "turn": null
+}

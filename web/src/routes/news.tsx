@@ -1,3 +1,4 @@
+import { AppLink } from '../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
@@ -33,7 +34,7 @@ function NewsRoute() {
             bootstrap.user.is_admin ? (
               <>
                 No news yet. An admin hasn't published a news update on this instance yet. Head to{' '}
-                <a href="/admin/news">/admin/news</a> to write the first one.
+                <AppLink href="/admin/news">/admin/news</AppLink> to write the first one.
               </>
             ) : (
               "No news yet. An admin hasn't published a news update on this instance yet. Check back soon."

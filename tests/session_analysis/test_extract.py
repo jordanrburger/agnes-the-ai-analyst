@@ -177,6 +177,7 @@ def test_to_row_keys_are_stable():
         "tool_count_by_name",
         "tool_error_count",
         "tool_error_count_by_name",
+        "failure_signatures",
         "last_message_role",
         "assistant_responded_after_last_tool",
         "final_assistant_message_complete",
@@ -285,6 +286,23 @@ def test_extractor_model_reads_the_resolved_model():
 
     assert extractor_model(PublicAttr()) == "public-wins"
     assert extractor_model(object()) == ""
+
+
+def test_facets_name_the_model_a_fallback_answered_on():
+    from connectors.llm.exceptions import LLMRateLimitError
+    from connectors.llm.fallback import FallbackExtractor
+
+    class Hop(FakeExtractor):
+        def __init__(self, model, **kwargs):
+            super().__init__(**kwargs)
+            self._model = model
+
+        def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None, **_):
+            return super().extract_json(prompt, max_tokens, json_schema, schema_name, system, timeout_s=timeout_s)
+
+    route = Hop("route-model", error=LLMRateLimitError("429"))
+    extractor = FallbackExtractor(route, [("spare-model", lambda: Hop("spare-model"))])
+    assert extract_facets(_record(), extractor, model="route-model").model == "spare-model"
 
 
 def test_a_probe_is_stored_without_an_llm_call():

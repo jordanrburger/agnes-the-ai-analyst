@@ -1,5 +1,6 @@
 import type { DisplayChoice, Facet } from '../../patterns'
 import type { RegistryRow, TableRow, TablesOverview } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export const NO_PACKAGE = 'In no package'
 
@@ -8,10 +9,12 @@ export const MODE_LABELS: Record<string, string> = {
   remote: 'Live query',
   materialized: 'Saved query',
   internal: 'Internal',
+  server_only: 'Server only',
 }
 
 export function modeLabel(row: RegistryRow): string {
   if (row.source_type === 'internal') return 'Internal'
+  if (row.server_only === true) return 'Server only'
   const mode = row.query_mode ?? 'local'
   return MODE_LABELS[mode] ?? mode
 }
@@ -53,7 +56,7 @@ export function reachText(t: TableRow): { text: string; alarm: boolean } {
   if (!d || d.packages.length === 0) return { text: 'Nobody', alarm: false }
   if (d.people === -1) return { text: 'Everyone', alarm: false }
   if (d.people === 0) return { text: 'Nobody', alarm: true }
-  const count = `${d.people} ${d.people === 1 ? 'person' : 'people'}`
+  const count = pluralize(d.people, 'person', 'people')
   return { text: d.packages.length > 1 ? `at least ${count}` : count, alarm: false }
 }
 
@@ -148,8 +151,4 @@ export function refreshNudgeRows(rows: TableRow[]): TableRow[] {
 
 export function policyEligible(row: RegistryRow): boolean {
   return row.query_mode === 'remote' || row.server_only === true
-}
-
-export function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`
 }

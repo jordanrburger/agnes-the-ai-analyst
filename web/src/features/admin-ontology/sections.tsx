@@ -39,8 +39,6 @@ export interface SectionRows {
   sample: SampleRow[]
 }
 
-const COST_PER_DOCUMENT = 0.05
-
 export const YAML_FILE_ACCEPT = {
   'application/yaml': ['.yaml', '.yml'],
   'text/yaml': ['.yaml', '.yml'],
@@ -79,7 +77,7 @@ export function textToAttrs(
     const [rawName, rawType] = part.split(':')
     const name = rawName?.trim()
     if (!name) continue
-    attrs[name] = { ...(before[name] ?? {}), type: rawType?.trim() || 'string' }
+    attrs[name] = { ...before[name], type: rawType?.trim() || 'string' }
   }
   return attrs
 }
@@ -520,7 +518,6 @@ function freezeSection(deps: SectionDeps): FormPageSection {
     (sum, id) => sum + (deps.files.get(id)?.total ?? 0),
     0,
   )
-  const cost = (scoped * COST_PER_DOCUMENT).toFixed(2)
   return {
     id: 'freeze-summary',
     title: 'Freeze summary',
@@ -538,10 +535,10 @@ function freezeSection(deps: SectionDeps): FormPageSection {
           ]}
         />
         <Note tone="neutral">
-          Attribute = free — picked up on the next document processed, nothing is re-read. New type
-          = re-extraction over {scoped} document(s) in the sample's collections ≈ ${cost}{' '}
-          (placeholder estimate — ${COST_PER_DOCUMENT.toFixed(2)}/document, not tied to actual LLM
-          pricing).
+          Saving never re-reads anything by itself. New and changed documents use this ontology, so
+          an attribute or a new type reaches them on the next pass. Existing documents change only
+          when an admin starts a re-read on the source, which shows the document count and estimated
+          cost first.
         </Note>
       </>
     ),
@@ -581,15 +578,18 @@ export function SaveToSemanticLayerButton({ onSave }: { onSave: () => Promise<un
 
 export function draftStatus(draft: Draft, pending: PendingState): PageHeaderStatus {
   if (pending === 'imported') {
-    return { label: 'Imported — press Save to publish', color: 'orange-inverse' }
+    return { label: 'Imported — press Save to publish', tone: 'needs-you' }
   }
   if (pending === 'edited') {
-    return { label: 'Draft edited — press Save to publish', color: 'orange-inverse' }
+    return { label: 'Draft edited — press Save to publish', tone: 'needs-you' }
   }
   return draft.saved_model_slug
-    ? { label: `Saved as "${draft.saved_model_slug}"`, color: 'green-inverse' }
-    : { label: 'Draft — not saved yet', color: 'gray' }
+    ? { label: `Saved as "${draft.saved_model_slug}"`, tone: 'ready' }
+    : { label: 'Draft — not saved yet', tone: 'draft' }
 }
+
+export const GRAPH_OFF_MESSAGE =
+  'The ontology builder is part of the fact-graph feature, which is off on this instance (graph.enabled). Ask an admin to enable it in instance.yaml or via AGNES_GRAPH_ENABLED=1.'
 
 export function failureMessage(error: unknown): {
   blocked: boolean
@@ -600,8 +600,7 @@ export function failureMessage(error: unknown): {
     return {
       blocked: true,
       database: false,
-      message:
-        'The ontology builder is part of the fact-graph feature, which is off on this instance (graph.enabled). Ask an admin to enable it in instance.yaml or via AGNES_GRAPH_ENABLED=1.',
+      message: GRAPH_OFF_MESSAGE,
     }
   }
   if (error instanceof ApiError && error.status === 501) {

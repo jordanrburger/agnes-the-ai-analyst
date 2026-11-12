@@ -270,10 +270,10 @@ def _resolve_readable(user: Any, ref: str) -> dict[str, Any]:
     """The artifact ``ref`` names, if ``user`` may read it — 404 otherwise,
     the same rule and the same non-leak as the discuss context and the
     agent read routes (``resolve_agent_artifact`` + ``agent_read_level``)."""
-    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
+    from app.artifacts.access import at_least, resolve_agent_artifact, sandbox_read_level
 
     pub = resolve_agent_artifact(ref)
-    level = agent_read_level(user, pub, ref) if pub else None
+    level = sandbox_read_level(user, pub, ref) if pub else None
     if pub is None or level is None or not at_least(level, "read"):
         raise CompanionRefused("artifact_not_found", 404)
     return pub

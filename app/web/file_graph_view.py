@@ -37,6 +37,7 @@ _LEDGER_STATE: dict[str, tuple[str, str]] = {
     "skipped-no-text": ("skipped", "Skipped — there is no readable text in this file."),
     "skipped-garbled-text": ("skipped", "Skipped — the text in this file couldn't be read reliably."),
     "skipped-too-large-tabular": ("skipped", "Skipped — this spreadsheet is too large to extract from."),
+    "skipped-excluded": ("skipped", "Skipped — an admin keeps this folder out of the knowledge graph."),
     "failed": ("failed", "Extraction failed for this file."),
     # `_mark_retry` downgrades a `done` entry to one of these and the next
     # pass re-extracts it; after too many attempts it becomes `failed`.
@@ -163,7 +164,7 @@ def build_view(summary: dict[str, Any], *, status: dict[str, Any]) -> dict[str, 
                                     f"/f/{quote(str(d['file_id']), safe='')}"
                                 )
                                 if d.get("collection_slug") and d.get("file_id")
-                                else None,
+                                else d.get("source_url"),
                             }
                             for d in other.get("documents") or []
                         ],

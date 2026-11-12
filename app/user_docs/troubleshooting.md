@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting and getting help
-summary: Fixes for the most common problems (missing data, wrong-looking answers, expired tokens, sync issues) and how to report a problem.
+summary: Fixes for the most common problems (missing data, wrong-looking answers, expired tokens, sync issues) and how to get help.
 section: Help and privacy
 order: 20
 ---
@@ -69,22 +69,39 @@ admin. Until then you can still browse the [Library](/library), and on most
 instances you can
 [connect your own AI tool](/documentation/connect-your-tools).
 
-## The CLI says my token expired or I'm not logged in
+## A graph command or tool says the knowledge graph is switched off
 
-CLI login tokens last 90 days. When one expires:
+If a graph command or MCP tool reports `graph_disabled`, the knowledge graph
+is switched off for your instance. The error's hint names `graph.enabled`;
+ask an administrator to enable that setting if your organization wants to
+use the knowledge graph. Signing in again or changing your groups won't
+enable it. Graph tools are not offered to connected AI tools while it is off.
+
+## The CLI says my token expired, was revoked, or I'm not logged in
+
+CLI login tokens last 90 days. When one expires, or the CLI says your token
+was revoked, your session was revoked, your credential is invalid or expired,
+the server does not recognize your token, or the server refused your
+credential:
 
 ```bash
 agnes auth login        # sign in again in your browser
 agnes auth status       # check who you are and when the token expires
 ```
 
-You can also repeat step 1 on [How it works](/how-it-works#cli). In a
+You can also repeat step 1 of **Set up your tools** on [Home](/home#cli). In a
 Claude Code workspace, {{ brand }} warns you at the start of a session when
 your token is about to expire.
 
 Your tokens are listed under **Personal access tokens** on your
 [Settings](/settings/api), where you can create new ones and revoke old
-ones.
+ones. Revoking a token also ends the tokens the command line created with it,
+even though the list still shows them: the token `agnes init --as-admin`
+saved, which replaces the one `agnes init` signed in with, and the telemetry
+token from `agnes telemetry enable`. So while you use an
+`agnes init --as-admin` workspace, keep the token `agnes init` signed in with.
+After revoking it, run `agnes auth login`, then `agnes init --as-admin` and
+`agnes telemetry enable` again.
 
 If the sign-in page in your browser says the sign-in came from an older Agnes
 CLI, press Ctrl-C in the terminal, run `agnes self-upgrade`, then
@@ -105,7 +122,15 @@ installed CLI version takes effect the next time you run `agnes` or start a
 Claude Code session.
 
 If `agnes` isn't found at all, add `~/.local/bin` to your `PATH` or reinstall
-it using [How it works](/how-it-works#cli).
+it using **Set up your tools** on [Home](/home#cli).
+
+On Windows a new CLI version can only be installed while nothing runs from the
+installed one, and every open Claude session runs `agnes mcp` from it. When the
+update has to wait, the status line says so, for example
+`CLI 2026.44.0 -> 2026.45.0 (deferred: held by 2 open sessions)`. It is
+retried at the next session start. To install it now, quit Claude, run
+`agnes update` in a terminal and start Claude again. `agnes mcp` servers left
+over from sessions that already closed are stopped by the update itself.
 
 ## The CLI is too old to upgrade itself
 
@@ -123,13 +148,74 @@ are. On macOS or Linux:
 curl -fsSL {{ server_url }}/cli/install.sh | bash
 ```
 
-On Windows, repeat the CLI step of the guided setup on
-[How it works](/how-it-works#cli).
+On Windows, repeat the CLI step of **Set up your tools** on
+[Home](/home#cli).
 
 Then run `agnes --version`. If it still shows the old version, an older copy
 installed with pip or pipx comes first on your `PATH`. Remove it with
 `pipx uninstall agnes-the-ai-analyst` or `pip uninstall agnes-the-ai-analyst`
 and check again. From then on the CLI upgrades itself.
+
+## An update says "nothing installed"
+
+The CLI upgrades itself with the tool that installed it: uv for a uv tool
+install, pip for any other Python environment. When that tool is missing, the
+update stops before it changes anything and says which tool it could not find.
+
+- "uv was not found": install uv from [docs.astral.sh/uv](https://docs.astral.sh/uv/)
+  or put it on your `PATH`, then run `agnes self-upgrade`.
+- "has no pip": reinstall the CLI once, as in the section above.
+
+## An update failed and agnes is gone
+
+When an update can't be installed, the CLI checks that the version you had
+still works. If the failed install removed it, the CLI reinstalls that
+version and `agnes update` says so ("agnes was removed; rolled back to
+..."). If even that fails, the message ends with the command that brings the
+CLI back. On macOS or Linux:
+
+```bash
+curl -fsSL {{ server_url }}/cli/install.sh | bash
+```
+
+On an Intel Mac this also fixes updates that failed while building
+`cryptography`: the installer now uses a version that ships ready-built for
+Intel Macs instead of building it.
+
+## On Windows, agnes works only inside the Claude desktop app
+
+If `agnes` works in the Claude desktop app but a normal PowerShell window, or
+Claude Code started from a terminal, says `uv trampoline failed to canonicalize
+script path`, the CLI was installed from inside the desktop app. Windows keeps
+everything such an app writes to AppData in a private folder that only the app
+can see, so the `agnes` command fails everywhere else, and so does a
+[session telemetry](/documentation/session-telemetry) helper that still runs
+`agnes telemetry headers`.
+`agnes diagnose`, run inside the desktop app, reports it as `cli-install`.
+
+The CLI repairs this by itself: the next time a Claude Code session starts in
+the desktop app, it moves itself to `.agnes\uv` in your user folder, and from
+then on it works everywhere. A CLI older than this fix first upgrades itself at
+one session start and moves itself at the next. To do it right away, run
+`agnes self-upgrade` in a Claude Code session in the desktop app. Your sign-in,
+settings and workspace stay as they are.
+
+If `agnes diagnose` still reports `cli-install` after that, reinstall the CLI
+from a normal PowerShell window. Close the Claude desktop app first, then run:
+
+```powershell
+$d = Join-Path $env:TEMP ("agnes-cli-" + [guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null
+Push-Location $d; curl.exe -fsSL --max-redirs 0 -OJ {{ server_url }}/cli/download; Pop-Location
+$env:UV_TOOL_DIR = "$env:USERPROFILE\.agnes\uv\tools"
+$env:UV_TOOL_BIN_DIR = "$env:USERPROFILE\.local\bin"
+$env:UV_PYTHON_INSTALL_DIR = "$env:USERPROFILE\.agnes\uv\python"
+uv tool install --force (Get-ChildItem $d -Filter *.whl)[0].FullName
+```
+
+If PowerShell does not find `uv`, install it there first with
+`winget install --id=astral-sh.uv`. Then run `agnes --version` in a new
+PowerShell window and restart Claude Code. The CLI now lives in `.agnes\uv` in
+your user folder and upgrades itself there.
 
 ## Data looks stale, or the CLI won't sync
 
@@ -189,85 +275,15 @@ try again in a minute, and tell an admin if it persists.
 See the troubleshooting section of
 [Connecting your AI tools](/documentation/connect-your-tools). The most common
 fixes are restarting the tool after adding {{ brand }}, and waiting a few
-seconds after signing in before you ask your first question. The **Having
-trouble?** section on [How it works](/how-it-works#reference) lists more.
+seconds after signing in before you ask your first question.
 
-## Reporting a problem
+## A dialog asks "Discard unsaved changes?"
 
-If your instance has issue reports turned on, you'll find **Report a
-problem** in the **Help** menu (the **?** button beside your account, or press
-`?`). It opens a short form:
-
-- **Title:** one line saying what's wrong.
-- **What happened:** what you were doing, what you expected and what
-  happened instead.
-- **Include a screenshot of this page:** turned on by default. Turn it off if
-  the page shows something you don't want to share. If your administrators
-  post new reports to a Google Chat channel, everyone in that channel can open
-  the screenshot from the post, through a link that works without signing in
-  for 30 days.
-
-{{ brand }} automatically attaches where you were (the page, and the chat if
-you were in one), the version you're on and any recent errors, so you don't
-have to describe them. On some instances the button opens your organization's
-own reporting form instead, and it collects the same details.
-
-To follow up, open [My reports](/me/issues). It shows each report's status,
-any replies and the full comment thread, where you can add more details and attach up to five
-files to a comment: browse for them, drop them anywhere on the comment box
-(the text you are writing included), or paste a screenshot.
-Click any picture in a report (its screenshot, an attached image or one in a
-reply) to see it at its full size, shrunk only as far as your screen needs;
-press Esc, click outside it or use its close button to go back.
-A comment can be formatted: the comment box's formatting toolbar offers bold,
-italic, code, links, headings, lists, quotes and code blocks; Cmd/Ctrl+B and I
-work too, as does Markdown you type (`**bold**`, `- ` for a list). Text you paste is
-read as Markdown, so a pasted list, table or code block keeps its shape; paste
-a log inside a code block to keep it exactly as copied. A web address is sent
-as you typed it. Quotes, lists and emphasis nested more than 32 levels deep
-are flattened into the 32nd level. When more than 4,096 emphasis,
-strikethrough or link markers run together with no blank line between them
-(code blocks included), the whole comment shows those markers as plain
-characters. A comment that still cannot be displayed with formatting is shown
-as plain text, marked "Shown without formatting". The box shows the formatting
-as you write, and Cmd/Ctrl+Enter sends the comment. A comment
-holds up to 8,000 characters; the counter under the box shows how many are
-used, and a longer comment cannot be sent.
-While a report is open and the page is in front, it checks for new replies
-every 10 seconds, so you need not reload, and a comment you are still writing
-stays put. Each file can be up to 50 MB. A file over 3.5 MB reaches support as a
-download link instead of an attachment: the link works for 30 days and needs
-no sign-in, so anyone who has it can download the file in that time. An
-instance with no public https address set takes files up to 3.5 MB only.
-Files support attaches to a reply appear in the thread with it. A file that
-has not arrived yet shows its name with "On its way" and turns into the file
-once it lands. One that could not be brought over, such as one larger than
-50 MB, shows its name with "Not available". {{ brand }} keeps trying a file
-that fails to arrive, and stops trying one that has kept failing for about
-two days, which then shows "Not available" too. If you need that file, ask
-support to attach it to a new reply.
-When support replies, you also get a notification in your [Inbox](/inbox) that
-opens the report.
-If your instance sends reports to a support team, you also get one when that
-team resolves your report, waits for your answer or closes it to replies. A
-reply that comes with one of those changes is one notification, named after
-the change, and reopening a report sends none. A report an admin of
-{{ brand }} resolves without a support team sends no notification.
-Once support closes a report for good, the report is marked **Replies
-closed** and takes no more comments: report a new problem instead, with
-**Report a new problem** on that report or the **Report a problem** button.
-
-From the CLI:
-
-```bash
-agnes issue report "Revenue dashboard shows zero for June" \
-    --body "Opened it this morning; May looks fine."
-agnes issue list        # your reports
-agnes issue show 42     # one report and its replies
-```
-
-Add `--attach-doctor` to include a summary of your CLI setup. This helps with
-problems that only happen on your computer. It never includes your token.
+You typed something into a dialog or a side panel and then pressed Escape, clicked
+beside it or used its close button. Choose **Keep editing** to go back to what you
+typed, or **Discard** to close it without saving. Cancel and Save never ask. If you
+close or reload the browser tab while such a dialog holds what you typed, the
+browser asks the same question. Your admin turns this on for the whole instance.
 
 ## Asking an admin
 
@@ -285,7 +301,11 @@ connectors and group membership. To get a quick answer:
 
 ## Tips
 
-- Search this documentation from the terminal with `agnes docs list <term>`,
-  or just ask {{ brand }} "How do I…?". It reads these same pages.
+- If your instance has issue reports turned on, see
+  [Reporting a problem](/documentation/reporting-a-problem) to report a
+  problem and follow it up.
+- Search this documentation from the terminal with `agnes docs list <term>`
+  (a search can be up to 2,000 characters long), or just ask {{ brand }}
+  "How do I…?". It reads these same pages.
 - Check [What's new](/whats-new) if something works differently than you
   remember. It lists what changed in the version your instance runs.

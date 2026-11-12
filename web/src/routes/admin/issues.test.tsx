@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -196,7 +196,10 @@ describe('AdminIssuesPage', () => {
 
   it('tells the admin replies are off on a closed report and offers no reply box', async () => {
     mount(
-      { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }) },
+      {
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: true, replies_open: false }),
+      },
       PILOT + '?report=i1',
     )
     const panel = await screen.findByRole('dialog')
@@ -212,14 +215,37 @@ describe('AdminIssuesPage', () => {
     expect(within(panel).queryByRole('button', { name: 'Report a new problem' })).toBeNull()
   })
 
+  it('says the next reply moves a closed ticket on when replies stay open', async () => {
+    mount(
+      {
+        'GET /api/issues/i1': () =>
+          json({
+            ...DETAIL,
+            external_key: 'EXT-9',
+            external_replies_closed: true,
+            replies_open: true,
+          }),
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    expect(await within(panel).findByLabelText('Reply')).toBeInTheDocument()
+    expect(
+      within(panel).getByText(
+        "Tracked as EXT-9. That tracker owns this report's status. The ticket is closed there, so the next reply moves this report to a follow-up ticket.",
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('offers Clear external link on a report closed by a push that named no ticket', async () => {
     let unlinked: unknown = null
     mount(
       {
-        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }),
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: true, replies_open: false }),
         'POST /api/admin/issues/i1/unlink-external': async (req) => {
           unlinked = await req.json()
-          return json({ ...DETAIL, external_replies_closed: false })
+          return json({ ...DETAIL, external_replies_closed: false, replies_open: true })
         },
       },
       PILOT + '?report=i1',
@@ -230,14 +256,15 @@ describe('AdminIssuesPage', () => {
     )
     await userEvent.type(within(panel).getByLabelText('Reason'), 'closed by mistake')
     await userEvent.click(within(panel).getByRole('button', { name: 'Clear external link' }))
-    await vi.waitFor(() => expect(unlinked).toEqual({ reason: 'closed by mistake' }))
+    await waitFor(() => expect(unlinked).toEqual({ reason: 'closed by mistake' }))
   })
 
   it('swaps the reply box for the notice when a reply is refused as closed', async () => {
     let closed = false
     mount(
       {
-        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }),
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: closed, replies_open: !closed }),
         'POST /api/issues/i1/comments': () => {
           closed = true
           return json(REFUSED, 409)
@@ -260,7 +287,10 @@ describe('AdminIssuesPage', () => {
 
   it('attaches nothing dropped on a closed report and keeps the browser from opening it', async () => {
     mount(
-      { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }) },
+      {
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: true, replies_open: false }),
+      },
       PILOT + '?report=i1',
     )
     const panel = await screen.findByRole('dialog')
@@ -324,11 +354,39 @@ describe('AdminIssuesPage', () => {
     const before = calls.filter((c) => c.path === '/api/admin/issues').length
     await userEvent.type(within(panel).getByLabelText(/Resolution note/), 'Fixed in 1.2.4')
     await userEvent.click(within(panel).getByRole('button', { name: 'Resolve' }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(calls.filter((c) => c.path === '/api/admin/issues').length).toBeGreaterThan(before),
     )
     expect(posted).toEqual({ resolution_note: 'Fixed in 1.2.4' })
     await toastShown('Resolved #42.', 'success')
+  })
+
+  it('offers Mark waiting on reporter only when the server allows it, and sends it', async () => {
+    let posted: unknown = null
+    mount(
+      {
+        'GET /api/issues/i1': () => json({ ...DETAIL, awaiting_reporter: 'mark' }),
+        'POST /api/admin/issues/i1/awaiting-reporter': async (req) => {
+          posted = await req.json()
+          return json({ ...OPEN_ONE, status: 'awaiting_customer' })
+        },
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await userEvent.click(
+      await within(panel).findByRole('button', { name: 'Mark waiting on reporter' }),
+    )
+    await waitFor(() => expect(posted).toEqual({ waiting: true }))
+    await toastShown('Marked #42 waiting on its reporter.', 'success')
+  })
+
+  it('offers no waiting action when the server does not', async () => {
+    mount(DETAIL_HANDLERS, PILOT + '?report=i1')
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByRole('button', { name: 'Resolve' })
+    expect(within(panel).queryByRole('button', { name: 'Mark waiting on reporter' })).toBeNull()
+    expect(within(panel).queryByRole('button', { name: 'Back to open' })).toBeNull()
   })
 
   it('says a tracked report is resolved in its tracker and offers no Resolve button', async () => {
@@ -345,6 +403,26 @@ describe('AdminIssuesPage', () => {
     expect(within(panel).getByText(/That tracker owns this report/)).toBeInTheDocument()
   })
 
+  it('names who resolved a report in the support tracker', async () => {
+    mount(
+      {
+        'GET /api/issues/i1': () =>
+          json({
+            ...DETAIL,
+            status: 'resolved',
+            external_key: 'TRACK-7',
+            resolved_by: 'Automation',
+            resolved_at: '2026-09-21T10:00:00Z',
+          }),
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await waitFor(() =>
+      expect(panel.querySelector('#iss-resolved-banner')).toHaveTextContent('Automation'),
+    )
+  })
+
   it('arms Clear external link only once a reason is typed and sends it', async () => {
     let posted: unknown = null
     mount(
@@ -359,11 +437,12 @@ describe('AdminIssuesPage', () => {
     )
     const panel = await screen.findByRole('dialog')
     const clear = await within(panel).findByRole('button', { name: 'Clear external link' })
-    expect(clear).toBeDisabled()
+    expect(clear).toHaveAttribute('aria-disabled', 'true')
     await userEvent.type(within(panel).getByLabelText('Reason'), 'Tracker was decommissioned')
-    expect(clear).toBeEnabled()
-    await userEvent.click(clear)
-    await vi.waitFor(() => expect(posted).toEqual({ reason: 'Tracker was decommissioned' }))
+    const armed = within(panel).getByRole('button', { name: 'Clear external link' })
+    expect(armed).toBeEnabled()
+    await userEvent.click(armed)
+    await waitFor(() => expect(posted).toEqual({ reason: 'Tracker was decommissioned' }))
     await toastShown('Released #42 from TRACK-7.')
   })
 
@@ -408,7 +487,9 @@ describe('AdminIssuesPage', () => {
     })
     await screen.findByText('Export button does nothing')
     expect(screen.getByText('Waiting on reporter')).toBeInTheDocument()
-    expect(screen.getByText('Parked')).toHaveAttribute('title', 'tracker rejected')
+    expect(
+      screen.getByText('Parked', { selector: '.status-mark__label' }).closest('[title]'),
+    ).toHaveAttribute('title', 'tracker rejected')
   })
 
   it('shows the empty-tab message for a status with no rows', async () => {
@@ -445,7 +526,10 @@ describe('AdminIssuesPage', () => {
   it('reports a load failure through the shared toast', async () => {
     const view = mount({ 'GET /api/admin/issues': () => json({ detail: 'boom' }, 500) })
     await within(view.container).findByText(/Failed to load/)
-    await toastShown('Failed to load: boom', 'error')
+    await toastShown(
+      'Failed to load: Something went wrong on the server. Reload the page and try again.',
+      'error',
+    )
   })
 })
 
@@ -487,7 +571,7 @@ describe('AdminIssuesPage thread', () => {
       const panel = await screen.findByRole('dialog')
       await within(panel).findByText('Clicking Export shows a spinner forever.')
       await vi.advanceTimersByTimeAsync(10_000)
-      await vi.waitFor(() => expect(served).toBeGreaterThan(1))
+      await waitFor(() => expect(served).toBeGreaterThan(1))
       expect(
         within(panel).getByText('Clicking Export shows a spinner forever.'),
       ).toBeInTheDocument()

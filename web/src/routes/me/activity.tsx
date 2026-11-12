@@ -10,7 +10,7 @@ import {
   type RecordView,
   type RhythmMetric,
 } from '../../features/me-activity/sections'
-import { DetailPage, StateView } from '../../patterns'
+import { DetailPage, StateView, useLookNext } from '../../patterns'
 
 const VIEW_ALIASES: Record<string, RecordView> = { token: 'tokens', data: 'queries', syncs: 'sync' }
 
@@ -25,15 +25,16 @@ export const Route = createFileRoute('/me/activity')({
     const view = RECORD_VIEWS.find((choice) => choice === (VIEW_ALIASES[asked] ?? asked))
     const rhythm = RHYTHM_METRICS.find((choice) => choice === raw.rhythm)
     return {
-      ...(days === 7 || days === 30 || days === 90 ? { days } : {}),
-      ...(view ? { view } : {}),
-      ...(rhythm ? { rhythm } : {}),
+      days: days === 7 || days === 30 || days === 90 ? days : undefined,
+      view,
+      rhythm,
     }
   },
   component: MeActivityRoute,
 })
 
 function MeActivityRoute() {
+  const lookNext = useLookNext()
   const { days = 30, view = 'sessions', rhythm = 'tokens' } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
@@ -64,7 +65,7 @@ function MeActivityRoute() {
     <DetailPage<ActivitySummary>
       query={query}
       header={(summary) => ({
-        eyebrow: 'You',
+        eyebrow: lookNext ? undefined : 'You',
         title: 'Activity center',
         subtitle: summary.leaderboard
           ? 'Small habits, shared momentum: your progress, your team, and a little friendly competition.'

@@ -1,0 +1,1787 @@
+import { Button } from '@keboola/design'
+import type { Node as PmNode } from '@tiptap/pm/model'
+import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useBlocker, useNavigate, useRouteContext } from '@tanstack/react-router'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Note, StateView, useNarrow } from '../../patterns'
+import { ConfirmAction } from '../../patterns/ConfirmAction'
+import { DialogShell } from '../../patterns/DialogShell'
+import { toast } from '../../patterns/toast'
+import {
+  errorCode,
+  KEYS,
+  readableError,
+  type Draft,
+  type DraftPage,
+  type EditorApi,
+  type WorkingCopy,
+} from './api'
+import { Autosaver, digest, type SaveStatus } from './autosave'
+import { bundleChanged, loadedBundle, servedBundle } from './bundle'
+import { applyEdit } from './assistant/applyEdit'
+import type { EditOperation } from './assistant/blockEdit'
+import { AssistantBubbleAction, refreshAssistantChat, useAssistantTab } from './assistantSlot'
+import { BubbleToolbar } from './BubbleToolbar'
+import { SpaceContext, hasSpaceContext, showsIndexNote, useSpaceContext } from './SpaceContext'
+import { CommentsList } from './CommentsPanel'
+import { captureCover, coverBlocked } from './coverCapture'
+import {
+  composeMarkdown,
+  contentKey,
+  prepare,
+  verifyRoundTrip,
+  writesBackSame,
+  type Prepared,
+} from './document'
+import { DraftPagesPanel, DraftPageRows, draftRows } from './DraftPagesPanel'
+import {
+  carryPanel,
+  identityChanged,
+  documentKey,
+  effectivePanel,
+  discardBody,
+  receiptForOpenCopy,
+  leaveAfterSave,
+  startHandoff,
+  usePanelPreference,
+  writePanel,
+} from './documentPages'
+import { downloadMarkdown } from './download'
+import { HANDOFF_WAIT_MS, hardNavigate } from './navigation'
+import { EditorSidePanel } from './EditorSidePanel'
+import { FormulaDialog, ImageDialog, LinkDialog } from './EditorDialogs'
+import { editorExtensions } from './extensions'
+import { detectMode, splitFrontMatter, withMode, type EditorMode } from './frontMatter'
+import { addFiles as addDroppedFiles } from './addFiles'
+import { beginPending, hasPending, settlePending } from './pendingUpload'
+import { mediaKind } from './assets'
+import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
+import { PageButton, contentStyle, surfaceStyle } from './pageSlot'
+import { PageNavigator } from './PageNavigator'
+import { PAGE_LINK_REFRESH, applyLink, linkTargets, type LinkTarget } from './pageLinks'
+import {
+  draftPages,
+  finishCreation,
+  initialLock,
+  isPageRefusal,
+  liveSubpages,
+  PAGES_OFF,
+  pageLock,
+  refusalReason,
+  revalidateLock,
+  shouldRevalidateLock,
+  singleFlight,
+  type ServerLock,
+  switchDraft,
+  type SwitchResult,
+} from './pages'
+import { PreviewDialog } from './PreviewDialog'
+import { PublishDialog, type PublishMemo } from './PublishDialog'
+import { RebaseDialog, type RebaseOutcome, type RebaseReason } from './RebaseDialog'
+import { RefusedView } from './RefusedView'
+import { captureSnapshot } from './snapshot'
+import { newestOf, targetReader } from './target'
+import type { EditorReadiness, EditorSlotContext, PanelTab } from './slots'
+import { insideOrderedAt, insideTableAt, type FormulaKind, type FormulaTarget } from './mathNodes'
+import { Toolbar } from './Toolbar'
+import { TopBar } from './TopBar'
+import {
+  applyRange,
+  candidateHolds,
+  insertDiagram,
+  insertMarkdown,
+  insertSlideBreaks,
+  insertSummary,
+  type RangeChange,
+} from './transaction'
+import { useViewportRest } from './useViewportRest'
+
+type DialogName = 'link' | 'image' | 'formula' | 'publish' | 'preview' | 'discard' | 'rebase' | null
+
+const PERSIST_MS = 300
+const BUNDLE_CHECK_WINDOW_MS = 600_000
+const UNSAVEABLE =
+  'The last change cannot be written as Markdown without altering it. Undo it to keep saving.'
+
+export function LiveEditor({
+  api,
+  copy,
+  prepared,
+  userId,
+}: {
+  api: EditorApi
+  copy: WorkingCopy
+  prepared: Prepared
+  userId: string
+}) {
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const bootstrap = useRouteContext({ from: '__root__' }).bootstrap
+  const readerOn = bootstrap.artifacts?.space_reader_enabled === true
+  const csrfToken = bootstrap.csrf_token
+  const pageId = copy.page_id ?? null
+  const narrow = useNarrow()
+  const rootRef = useRef<HTMLDivElement>(null)
+  const height = useViewportRest(rootRef)
+
+  const [title, setTitle] = useState(copy.title)
+  const [mode, setModeState] = useState<EditorMode>(copy.mode)
+  const [status, setStatus] = useState<SaveStatus>({ state: 'saved' })
+  const [dialog, setDialog] = useState<DialogName>(null)
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const [ready, setReady] = useState(false)
+  const [recovery, setRecovery] = useState<LocalRecord | null>(null)
+  const [generation, setGeneration] = useState(0)
+  const [frontMatter, setFrontMatterState] = useState(prepared.frontMatter)
+  const [localBackup, setLocalBackup] = useState(true)
+  const [artifactId, setArtifactId] = useState(copy.artifact_id ?? null)
+  const artifactIdRef = useRef(artifactId)
+  artifactIdRef.current = artifactId
+  const assetsOffRef = useRef(false)
+  const panelKey = documentKey(copy, artifactId)
+  const preference = usePanelPreference(panelKey)
+  const reloadAfterRef = useRef(false)
+  const refreshSeq = useRef(0)
+  const appliedSeq = useRef(0)
+  const latestFresh = useRef<WorkingCopy | null>(null)
+  const [handingOff, setHandingOff] = useState(false)
+  const [handoffStuck, setHandoffStuck] = useState(false)
+  const [newBuild, setNewBuild] = useState(false)
+  const recoveredRef = useRef<() => void>(() => undefined)
+  const cancelHandoff = useRef<(() => void) | null>(null)
+  const handoffUrl = useRef('')
+  const bundleChain = useRef<{
+    controller: AbortController
+    timer: ReturnType<typeof setTimeout> | null
+  } | null>(null)
+  const [freshProblem, setFreshProblem] = useState<DialogName>(null)
+  const [draftList, setDraftList] = useState<DraftPage[]>(copy.draft_pages ?? [])
+  const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
+  const [busy, setBusy] = useState(false)
+  const [switchBusy, setSwitchBusy] = useState(false)
+  const [serverLock, setServerLock] = useState<ServerLock | null>(() => initialLock(copy))
+  const [receipt, setReceipt] = useState<{
+    id: string
+    title: string
+    message: string | null
+  } | null>(null)
+  const publishMemo = useRef<PublishMemo>({
+    summary: '',
+    keywords: '',
+    summaryTouched: false,
+    keywordsTouched: false,
+  })
+  const [behind, setBehind] = useState<{ deleted: boolean } | null>(null)
+  const [rebaseReason, setRebaseReason] = useState<RebaseReason>('open')
+  const [mineSnapshot, setMineSnapshot] = useState({ markdown: '', title: '' })
+  const [resolving, setResolving] = useState(false)
+  const [conflictHidden, setConflictHidden] = useState(false)
+  const [revision, setRevision] = useState(copy.revision)
+  const [publishedRevision, setPublishedRevision] = useState<number | null>(
+    copy.published_revision ?? null,
+  )
+
+  const frontMatterRef = useRef(prepared.frontMatter)
+  const generationRef = useRef(0)
+  const listenersRef = useRef(new Set<() => void>())
+  const originalRef = useRef(copy.markdown)
+  const titleRef = useRef(copy.title)
+  const modeRef = useRef<EditorMode>(copy.mode)
+  const editedRef = useRef(false)
+  const baselineRef = useRef('')
+  const saverRef = useRef<Autosaver | null>(null)
+  const statusRef = useRef<SaveStatus>(status)
+  const leavingRef = useRef(false)
+  const switchingRef = useRef(false)
+  const lockedRef = useRef(false)
+  const frozenRef = useRef(false)
+  const epochRef = useRef(0)
+  const refreshPagesRef = useRef<() => Promise<unknown>>(() => Promise.resolve())
+  const openCreatedRef = useRef<(made: { id: string; title: string }) => Promise<unknown>>(() =>
+    Promise.resolve(),
+  )
+  const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const filesRef = useRef<(files: File[]) => void>(() => undefined)
+  const key = recordKey(userId, copy.id)
+
+  const [formula, setFormula] = useState<{ kind: FormulaKind; target: FormulaTarget | null }>({
+    kind: 'inline',
+    target: null,
+  })
+  const formulaRef = useRef<(target: FormulaTarget) => void>(() => undefined)
+  formulaRef.current = (target) => {
+    setFormula({ kind: target.kind, target })
+    setDialog('formula')
+  }
+
+  const linkTargetsRef = useRef<LinkTarget[]>([])
+  const extensions = useMemo(
+    () =>
+      editorExtensions({
+        getMode: () => modeRef.current,
+        onEditFormula: (target) => formulaRef.current(target),
+        getLinkTargets: () => linkTargetsRef.current,
+        getArtifactId: () => artifactIdRef.current,
+      }),
+    [],
+  )
+
+  const editor = useEditor(
+    {
+      extensions,
+      content: prepared.body,
+      contentType: 'markdown',
+      editable: false,
+      editorProps: {
+        attributes: {
+          'aria-label': 'Document',
+          'aria-multiline': 'true',
+          role: 'textbox',
+          style: 'outline:none;min-height:50vh;color:var(--ds-text-primary)',
+        },
+        handlePaste: (_view, event) => {
+          const files = Array.from(event.clipboardData?.files ?? []).filter(
+            (f) => mediaKind(f.type) !== null,
+          )
+          if (files.length === 0) return false
+          event.preventDefault()
+          filesRef.current(files)
+          return true
+        },
+        handleDrop: (_view, event) => {
+          const files = Array.from(event.dataTransfer?.files ?? []).filter(
+            (f) => mediaKind(f.type) !== null,
+          )
+          if (files.length === 0) return false
+          event.preventDefault()
+          filesRef.current(files)
+          return true
+        },
+      },
+      onUpdate: () => changedRef.current(),
+    },
+    [],
+  )
+
+  const read = useCallback((): Draft => {
+    const markdown =
+      editedRef.current && editor
+        ? composeMarkdown(frontMatterRef.current, editor)
+        : originalRef.current
+    return { markdown, title: titleRef.current, mode: modeRef.current }
+  }, [editor])
+
+  const persist = useCallback((): Promise<void> => {
+    const saver = saverRef.current
+    if (!saver) return Promise.resolve()
+    const content = read()
+    return writeLocal(key, {
+      baseServerRevision: saver.revision,
+      dirty: digest(content) !== saver.acknowledged,
+      lastAckHash: saver.acknowledged,
+      content,
+      savedAt: Date.now(),
+    })
+      .then(() => setLocalBackup(true))
+      .catch(() => setLocalBackup(false))
+  }, [key, read])
+
+  const persistSoon = useCallback(() => {
+    if (persistTimer.current) clearTimeout(persistTimer.current)
+    persistTimer.current = setTimeout(() => void persist(), PERSIST_MS)
+  }, [persist])
+
+  const changedRef = useRef<() => void>(() => undefined)
+  changedRef.current = () => {
+    if (!editor || !saverRef.current) return
+    if (!editedRef.current) {
+      if (contentKey(editor) === baselineRef.current) return
+      editedRef.current = true
+    }
+    saverRef.current.touch()
+    persistSoon()
+  }
+
+  const showStatus = useCallback((next: SaveStatus) => {
+    statusRef.current = next
+    setStatus(next)
+  }, [])
+
+  useEffect(() => {
+    if (!editor) return
+    const bad = verifyRoundTrip(editor, prepared.body, () => editorExtensions())
+    if (bad) {
+      setRefusal(bad)
+      return
+    }
+    baselineRef.current = contentKey(editor)
+    const saver = new Autosaver({
+      read,
+      save: async (draft, expected) => {
+        let saved: Awaited<ReturnType<EditorApi['save']>>
+        try {
+          saved = await api.save(copy.id, draft, expected)
+        } catch (error) {
+          if (copy.page_id && isPageRefusal(error))
+            setServerLock({
+              reason: refusalReason(error),
+              code: errorCode(error),
+              at: Date.now(),
+            })
+          throw error
+        }
+        setRevision(saved.revision)
+        if (saved.mode !== modeRef.current) {
+          modeRef.current = saved.mode
+          setModeState(saved.mode)
+          editor.view.dispatch(editor.state.tr.setMeta('editorStyle', saved.mode))
+        }
+        return saved
+      },
+      revision: copy.revision,
+      acknowledged: digest({ markdown: copy.markdown, title: copy.title, mode: copy.mode }),
+      validate: (draft) => {
+        if (!editedRef.current) return null
+        return writesBackSame(editor, prepare(draft.markdown).body, () => editorExtensions())
+          ? null
+          : UNSAVEABLE
+      },
+      onStatus: showStatus,
+      suspended: () => lockedRef.current,
+      onRecovered: () => recoveredRef.current(),
+      onAcknowledged: () => {
+        void persist()
+        void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+      },
+    })
+    saverRef.current = saver
+    let live = true
+    readLocal(key)
+      .then((record) => {
+        if (!live) return
+        if (record && record.dirty && digest(record.content) !== saver.acknowledged) {
+          setRecovery(record)
+          return
+        }
+        setReady(true)
+      })
+      .catch(() => {
+        if (!live) return
+        setLocalBackup(false)
+        setReady(true)
+      })
+    return () => {
+      live = false
+      saver.dispose()
+      saverRef.current = null
+    }
+  }, [editor, api, copy, key, persist, prepared.body, queryClient, read, showStatus])
+
+  useEffect(() => {
+    const leave = (event: BeforeUnloadEvent) => {
+      if (statusRef.current.state === 'saved') return
+      void persist()
+      event.preventDefault()
+    }
+    const hide = () => void persist()
+    const online = () => void saverRef.current?.flush()
+    const keys = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        void saverRef.current?.flush().then((result) => {
+          if (result === 'saved') toast.success('Saved privately')
+        })
+      }
+    }
+    window.addEventListener('beforeunload', leave)
+    window.addEventListener('pagehide', hide)
+    window.addEventListener('online', online)
+    window.addEventListener('keydown', keys)
+    return () => {
+      window.removeEventListener('beforeunload', leave)
+      window.removeEventListener('pagehide', hide)
+      window.removeEventListener('online', online)
+      window.removeEventListener('keydown', keys)
+      if (persistTimer.current) {
+        clearTimeout(persistTimer.current)
+        persistTimer.current = null
+        void persist()
+      }
+    }
+  }, [persist])
+
+  const empty = useEditorState({
+    editor,
+    selector: ({ editor: current }) => current?.isEmpty ?? true,
+  })
+
+  const addFiles = useCallback(
+    async (files: File[], alt?: string) => {
+      if (!editor) return
+      const shown = new Map<string, number>()
+      const dismissers = new Map<string, () => void>()
+      const controllers = new Map<string, AbortController>()
+      const watch = () => {
+        for (const [id, controller] of controllers) {
+          if (!hasPending(editor, id)) controller.abort()
+        }
+      }
+      editor.on('update', watch)
+      try {
+        await addDroppedFiles(
+          files,
+          {
+            artifactId: artifactIdRef.current,
+            csrfToken,
+            assetsOff: assetsOffRef,
+            begin: (label) => {
+              const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+              beginPending(editor, id, label)
+              return id
+            },
+            settle: (id, settled) => {
+              controllers.delete(id)
+              settlePending(editor, id, settled)
+            },
+            alive: (id) => hasPending(editor, id),
+            signal: (id) => {
+              const controller = new AbortController()
+              controllers.set(id, controller)
+              return controller.signal
+            },
+            progress: (name, fraction) => {
+              const percent = Math.round(fraction * 100)
+              const last = shown.get(name)
+              const key = `asset-upload:${name}`
+              if (last === undefined || percent === 100 || Math.abs(percent - last) >= 10) {
+                shown.set(name, percent)
+                dismissers.set(
+                  name,
+                  toast.info(`Uploading ${name} (${percent}%)`, { id: key, timeout: 15_000 }),
+                )
+              }
+              return () => {
+                shown.delete(name)
+                dismissers.get(name)?.()
+                dismissers.delete(name)
+              }
+            },
+            fail: (text) => toast.error(text),
+          },
+          alt,
+        )
+      } finally {
+        editor.off('update', watch)
+      }
+    },
+    [editor, csrfToken],
+  )
+  filesRef.current = (files) => void addFiles(files)
+
+  const invalidate = useCallback(() => {
+    generationRef.current += 1
+    setGeneration(generationRef.current)
+    for (const listener of Array.from(listenersRef.current)) listener()
+  }, [])
+
+  const applyDocument = useCallback(
+    (draft: Draft, source: Prepared) => {
+      if (!editor) return
+      frontMatterRef.current = source.frontMatter
+      setFrontMatterState(source.frontMatter)
+      editor.commands.setContent(source.body, { contentType: 'markdown', emitUpdate: false })
+      titleRef.current = draft.title
+      modeRef.current = draft.mode
+      setTitle(draft.title)
+      setModeState(draft.mode)
+      editor.view.dispatch(editor.state.tr.setMeta('editorStyle', draft.mode))
+      invalidate()
+    },
+    [editor, invalidate],
+  )
+
+  const restore = () => {
+    const record = recovery
+    if (!record || !editor) return
+    const source = prepare(record.content.markdown)
+    if (source.refusal) {
+      toast.error('The saved text on this device cannot be opened here.')
+      void discardRecovery()
+      return
+    }
+    applyDocument(record.content, source)
+    editedRef.current = true
+    setRecovery(null)
+    setReady(true)
+    saverRef.current?.touch()
+    persistSoon()
+  }
+
+  const discardRecovery = async () => {
+    await clearLocal(key).catch(() => undefined)
+    invalidate()
+    setRecovery(null)
+    setReady(true)
+  }
+
+  const onTitle = (next: string) => {
+    titleRef.current = next
+    setTitle(next)
+    saverRef.current?.touch()
+    persistSoon()
+  }
+
+  const setFrontMatterRef = useRef<(next: string) => boolean>(() => false)
+  const setFrontMatter = (next: string): boolean => {
+    if (!editor || editor.isDestroyed || frozenRef.current) return false
+    if (next !== '' && splitFrontMatter(next).body !== '') return false
+    if (next === frontMatterRef.current) return true
+    const nextMode = detectMode(next)
+    frontMatterRef.current = next
+    setFrontMatterState(next)
+    modeRef.current = nextMode
+    editedRef.current = true
+    setModeState(nextMode)
+    editor.view.dispatch(editor.state.tr.setMeta('editorStyle', nextMode))
+    saverRef.current?.touch()
+    persistSoon()
+    return true
+  }
+
+  setFrontMatterRef.current = setFrontMatter
+
+  const changeMode = (next: EditorMode) => {
+    if (!editor || next === modeRef.current) return
+    const rewritten = withMode(frontMatterRef.current, next)
+    if (rewritten === null) {
+      toast.error('The mode cannot be changed here because the document header is unusual.')
+      return
+    }
+    setFrontMatter(rewritten)
+  }
+
+  const coverRootRef = useRef<HTMLDivElement | null>(null)
+
+  const captureForPublish = async (expectedRevision: number): Promise<string | null> => {
+    const saver = saverRef.current
+    const root = coverRootRef.current
+    if (!editor || !saver || !root) return null
+    if (coverBlocked(editor)) return null
+    const unchanged = () =>
+      saverRef.current === saver &&
+      saver.revision === expectedRevision &&
+      digest(read()) === saver.acknowledged
+    editor.setEditable(false)
+    try {
+      return await captureCover({ root, mode: modeRef.current, isClean: unchanged })
+    } finally {
+      editor.setEditable(ready && !conflict && !frozen)
+    }
+  }
+
+  const settle = async (): Promise<boolean> => {
+    const saver = saverRef.current
+    if (!saver) return false
+    const result = await saver.flush()
+    if (result === 'saved') return true
+    if (result !== 'conflict') {
+      toast.error('Your latest changes are not saved yet. Try again in a moment.')
+    }
+    return false
+  }
+
+  const pagesQuery = useQuery({
+    queryKey: KEYS.pages(artifactId ?? ''),
+    queryFn: () => api.pages(artifactId ?? ''),
+    enabled: artifactId !== null,
+    retry: false,
+    staleTime: 15_000,
+  })
+  const draftsQuery = useQuery({
+    queryKey: KEYS.drafts(artifactId ?? ''),
+    queryFn: () => draftPages(api, artifactId ?? ''),
+    enabled: artifactId !== null && pagesQuery.isSuccess,
+    retry: false,
+  })
+  const pagesPresent =
+    draftList.length > 0 ||
+    (pagesQuery.data ? liveSubpages(pagesQuery.data.rows).length > 0 : false)
+  const panelState = effectivePanel(preference, pagesPresent)
+  const panelOpen = panelState.open
+  const activeTab = panelState.tab
+  const setPanel = (open: boolean, tab: string) => writePanel(panelKey, { open, tab })
+  const space = useSpaceContext(api, artifactId, pagesQuery.isSuccess, readerOn)
+  const listLock = pageLock({
+    pageId,
+    pages: pagesQuery.data?.rows,
+    error: pagesQuery.error,
+    withTrashed: pagesQuery.data?.withTrashed,
+  })
+  const lockReason = listLock ?? serverLock?.reason ?? null
+  const locked = lockReason !== null
+  const frozen = locked || switchBusy || handingOff
+  lockedRef.current = locked
+  frozenRef.current = frozen
+
+  const revalidate = useCallback(async () => {
+    try {
+      const outcome = await revalidateLock(() => api.get(copy.id))
+      if (outcome.cleared) setServerLock(null)
+      else if (outcome.blocked)
+        setServerLock({
+          reason: outcome.blocked.message,
+          code: outcome.blocked.code,
+          at: Date.now(),
+        })
+    } catch {
+      return
+    }
+  }, [api, copy.id])
+
+  useEffect(() => {
+    if (shouldRevalidateLock(serverLock, listLock, pagesQuery.dataUpdatedAt, pagesQuery.isError))
+      void revalidate()
+  }, [serverLock, listLock, pagesQuery.dataUpdatedAt, pagesQuery.isError, revalidate])
+
+  const checkAgain = async () => {
+    await pagesQuery.refetch()
+    if (serverLock) await revalidate()
+  }
+
+  const wasLocked = useRef(false)
+  useEffect(() => {
+    if (wasLocked.current && !locked) saverRef.current?.resume()
+    wasLocked.current = locked
+  }, [locked])
+
+  const refreshPages = () =>
+    queryClient.invalidateQueries(
+      { queryKey: KEYS.pages(artifactId ?? '') },
+      { throwOnError: true },
+    )
+
+  const openCreated = async (made: { id: string; title: string }) => {
+    if (!artifactId) return
+    const result = await openDraft(artifactId, made.id)
+    setReceipt(result.ok ? null : { ...made, message: result.message })
+    return result
+  }
+
+  refreshPagesRef.current = refreshPages
+  openCreatedRef.current = openCreated
+
+  const completeCreation = useMemo(
+    () =>
+      singleFlight(
+        (made: { id: string; title: string }) => {
+          epochRef.current += 1
+          const epoch = epochRef.current
+          return finishCreation({
+            page: made,
+            record: (page) => setReceipt({ ...page, message: null }),
+            refresh: refreshPagesRef.current,
+            open: openCreatedRef.current,
+            superseded: () => epochRef.current !== epoch,
+          })
+        },
+        (made) => made.id,
+      ),
+    [],
+  )
+
+  const openDraft = async (targetArtifact: string, targetPage: string | null) => {
+    epochRef.current += 1
+    if (switchingRef.current) {
+      return {
+        ok: false,
+        message: 'Another page is still opening.',
+        handoff: null,
+      } satisfies SwitchResult
+    }
+    switchingRef.current = true
+    setSwitchBusy(true)
+    try {
+      return await switchDraft({
+        artifactId: targetArtifact,
+        pageId: targetPage,
+        settle,
+        open: (nextArtifact, nextPage) =>
+          api.create({ artifact_id: nextArtifact, ...(nextPage ? { page_id: nextPage } : {}) }),
+        go: async (workingCopyId) => {
+          void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+          void queryClient.invalidateQueries({ queryKey: KEYS.drafts(targetArtifact) })
+          await navigate({
+            to: '/artifacts/edit/$working_copy_id',
+            params: { working_copy_id: workingCopyId },
+          })
+        },
+      })
+    } finally {
+      switchingRef.current = false
+      setSwitchBusy(false)
+    }
+  }
+
+  const openCopy = async (id: string): Promise<boolean> => {
+    if (switchingRef.current) return false
+    switchingRef.current = true
+    setSwitchBusy(true)
+    try {
+      if (!(await settle())) return false
+      void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+      await navigate({ to: '/artifacts/edit/$working_copy_id', params: { working_copy_id: id } })
+      return true
+    } catch {
+      return false
+    } finally {
+      switchingRef.current = false
+      setSwitchBusy(false)
+    }
+  }
+
+  const refreshDrafts = useCallback(async (): Promise<WorkingCopy | null> => {
+    refreshSeq.current += 1
+    const seq = refreshSeq.current
+    try {
+      const fresh = await api.get(copy.id)
+      if (seq > appliedSeq.current) {
+        appliedSeq.current = seq
+        latestFresh.current = fresh
+        setDraftList(fresh.draft_pages ?? [])
+      }
+      return fresh
+    } catch {
+      return null
+    }
+  }, [api, copy.id])
+
+  const leaveTo = async (url: string): Promise<void> => {
+    handoffUrl.current = url
+    const outcome = await leaveAfterSave(
+      async () => (await saverRef.current?.flush()) ?? undefined,
+      () => {
+        editor?.setEditable(false)
+        setHandingOff(true)
+        setHandoffStuck(false)
+        cancelHandoff.current?.()
+        cancelHandoff.current = startHandoff(
+          () => hardNavigate(url),
+          () => setHandoffStuck(true),
+          HANDOFF_WAIT_MS,
+        )
+      },
+    )
+    if (outcome === 'unsaved')
+      toast.error('Your latest changes are not saved yet. Try again in a moment.')
+  }
+
+  const stopBundleChecks = () => {
+    const chain = bundleChain.current
+    if (!chain) return
+    chain.controller.abort()
+    if (chain.timer) clearTimeout(chain.timer)
+    bundleChain.current = null
+  }
+
+  recoveredRef.current = () => {
+    stopBundleChecks()
+    const chain: { controller: AbortController; timer: ReturnType<typeof setTimeout> | null } = {
+      controller: new AbortController(),
+      timer: null,
+    }
+    bundleChain.current = chain
+    const deadline = Date.now() + BUNDLE_CHECK_WINDOW_MS
+    const check = (attempt: number) => {
+      void servedBundle(chain.controller.signal)
+        .catch(() => null)
+        .then((served) => {
+          if (chain.controller.signal.aborted) return
+          if (served === null) {
+            const delay = Math.min(15 * 2 ** attempt, 60) * 1000
+            if (Date.now() + delay > deadline) return
+            chain.timer = setTimeout(() => check(attempt + 1), delay)
+            return
+          }
+          if (bundleChanged(loadedBundle(), served)) setNewBuild(true)
+        })
+    }
+    check(0)
+  }
+
+  const leaveIfIdentityChanged = async (): Promise<boolean> => {
+    const latest = latestFresh.current
+    if (!latest) return false
+    if (
+      !identityChanged(
+        {
+          parent_working_copy_id: copy.parent_working_copy_id,
+          artifact_id: artifactId,
+          page_id: pageId,
+        },
+        latest,
+      )
+    )
+      return false
+    await leaveTo(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
+    return true
+  }
+
+  useEffect(
+    () => () => {
+      cancelHandoff.current?.()
+      stopBundleChecks()
+    },
+    [],
+  )
+
+  useEffect(() => {
+    const onFocus = () => void refreshDrafts()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [refreshDrafts])
+
+  const addCreated = (made: { id: string; title: string }) =>
+    setDraftList((list) =>
+      list.some((page) => page.id === made.id)
+        ? list
+        : [
+            ...list,
+            {
+              id: made.id,
+              title: made.title,
+              planned_page_id: '',
+              position: list.length + 1,
+              revision: 1,
+              updated_at: new Date().toISOString(),
+            },
+          ],
+    )
+
+  const openDialogFresh = async (next: DialogName) => {
+    setFreshProblem(null)
+    const fresh = await refreshDrafts()
+    if (fresh === null) {
+      setFreshProblem(next)
+      return
+    }
+    if (next === 'publish' && (await leaveIfIdentityChanged())) return
+    if (next === 'discard') setDialog('discard')
+    else await withSettled(next)
+  }
+
+  const withSettled = async (next: DialogName) => {
+    setBusy(true)
+    try {
+      if (await settle()) setDialog(next)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openRebase = async (reason: RebaseReason, deleted?: boolean) => {
+    if (deleted !== undefined) setBehind({ deleted })
+    setBusy(true)
+    try {
+      if (!(await settle())) return
+      const draft = read()
+      setMineSnapshot({ markdown: draft.markdown, title: draft.title })
+      setRebaseReason(reason)
+      setDialog('rebase')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openRebaseRef = useRef(openRebase)
+  openRebaseRef.current = openRebase
+
+  useEffect(() => {
+    if (!ready || !artifactId || baseVersion === null || locked) return
+    let live = true
+    void targetReader(api, { artifactId, pageId })
+      .liveVersions()
+      .then((rows) => {
+        if (!live) return
+        const newest = newestOf(rows)?.number ?? 0
+        const deleted = !rows.some((row) => row.number === baseVersion)
+        if (newest > baseVersion || deleted) {
+          setBehind({ deleted })
+          void openRebaseRef.current('open')
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [ready, artifactId, pageId, baseVersion, api, locked])
+
+  const rebased = async (outcome: RebaseOutcome) => {
+    const saver = saverRef.current
+    const { saved } = outcome
+    if (!saver || !editor) return
+    invalidate()
+    if (outcome.markdown !== null) {
+      const source = prepare(outcome.markdown)
+      if (source.refusal) {
+        saver.resolve(saved.revision)
+        setRevision(saved.revision)
+        setBaseVersion(saved.base_version ?? null)
+        setBehind(null)
+        setDialog(null)
+        setRefusal(source.refusal)
+        return
+      }
+      const draft: Draft = {
+        markdown: outcome.markdown,
+        title: saved.title,
+        mode: saved.mode,
+      }
+      applyDocument(draft, source)
+      originalRef.current = outcome.markdown
+      editedRef.current = false
+      baselineRef.current = contentKey(editor)
+      saver.resolve(saved.revision, digest(draft))
+      showStatus({ state: 'saved' })
+      await clearLocal(key).catch(() => undefined)
+    } else {
+      saver.resolve(saved.revision)
+    }
+    setRevision(saved.revision)
+    setBaseVersion(saved.base_version ?? null)
+    setBehind(null)
+    void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+    if (outcome.continuePublishing) {
+      setDialog('publish')
+      return
+    }
+    setDialog(null)
+    toast.success(
+      outcome.markdown === null
+        ? `Your copy now sits on top of version ${saved.base_version}`
+        : 'Your working copy is updated. Keep editing, then publish.',
+    )
+  }
+
+  const conflict = status.state === 'conflict'
+
+  useEffect(() => {
+    if (!conflict) setConflictHidden(false)
+    else invalidate()
+  }, [conflict, invalidate])
+
+  useEffect(() => {
+    editor?.setEditable(ready && !conflict && !frozen)
+  }, [editor, ready, conflict, frozen])
+
+  const keepMine = async () => {
+    const saver = saverRef.current
+    if (!saver) return
+    setResolving(true)
+    try {
+      const fresh = await api.get(copy.id)
+      saver.resolve(fresh.revision)
+      invalidate()
+      setRevision(fresh.revision)
+      const result = await saver.flush()
+      if (result === 'saved') toast.success('Your version is saved')
+    } catch (error) {
+      toast.error(readableError(error, 'Could not load the current version'))
+    } finally {
+      setResolving(false)
+    }
+  }
+
+  const loadTheirs = async () => {
+    const saver = saverRef.current
+    if (!saver || !editor) return
+    setResolving(true)
+    try {
+      const fresh = await api.get(copy.id)
+      const source = prepare(fresh.markdown)
+      if (source.refusal) {
+        toast.error(source.refusal)
+        return
+      }
+      applyDocument({ markdown: fresh.markdown, title: fresh.title, mode: fresh.mode }, source)
+      originalRef.current = fresh.markdown
+      editedRef.current = false
+      baselineRef.current = contentKey(editor)
+      saver.resolve(
+        fresh.revision,
+        digest({ markdown: fresh.markdown, title: fresh.title, mode: fresh.mode }),
+      )
+      setRevision(fresh.revision)
+      showStatus({ state: 'saved' })
+      await clearLocal(key).catch(() => undefined)
+    } catch (error) {
+      toast.error(readableError(error, 'Could not load the current version'))
+    } finally {
+      setResolving(false)
+    }
+  }
+
+  const discardText = copy.parent_working_copy_id
+    ? 'This draft page is deleted. The rest of the document is not affected.'
+    : discardBody(draftList.length)
+
+  const discard = useMutation({
+    mutationFn: async () => {
+      await api.remove(copy.id)
+      await clearLocal(key).catch(() => undefined)
+      saverRef.current?.dispose()
+      leavingRef.current = true
+      statusRef.current = { state: 'saved' }
+      await queryClient.invalidateQueries({ queryKey: KEYS.mine })
+      if (copy.parent_working_copy_id) {
+        await navigate({
+          to: '/artifacts/edit/$working_copy_id',
+          params: { working_copy_id: copy.parent_working_copy_id },
+        })
+        return
+      }
+      await navigate({ to: '/artifacts' })
+    },
+    meta: { errorShownInline: true },
+  })
+
+  const blocker = useBlocker({
+    shouldBlockFn: () => !leavingRef.current && statusRef.current.state !== 'saved',
+    enableBeforeUnload: false,
+    withResolver: true,
+  })
+
+  useEffect(() => {
+    if (blocker.status !== 'blocked') return
+    const hold = async () => {
+      if (persistTimer.current) {
+        clearTimeout(persistTimer.current)
+        persistTimer.current = null
+      }
+      await persist()
+      const saver = saverRef.current
+      if (saver && statusRef.current.state !== 'conflict') {
+        await Promise.race([saver.flush(), new Promise((resolve) => setTimeout(resolve, 4000))])
+      }
+      if (statusRef.current.state === 'conflict') blocker.reset()
+      else blocker.proceed()
+    }
+    void hold()
+  }, [blocker, persist])
+
+  const leaveToList = () => void navigate({ to: '/artifacts' })
+
+  const readiness: EditorReadiness =
+    recovery !== null || !ready
+      ? 'recovering'
+      : frozen
+        ? 'locked'
+        : conflict
+          ? 'conflict'
+          : dialog === 'rebase' || resolving
+            ? 'rebasing'
+            : status.state === 'saving'
+              ? 'saving'
+              : 'ready'
+
+  const live = useRef({
+    readiness,
+    revision: () => saverRef.current?.revision ?? revision,
+  })
+  live.current = { readiness, revision: () => saverRef.current?.revision ?? revision }
+
+  const slotContext = useMemo<EditorSlotContext | null>(() => {
+    if (!editor) return null
+    return {
+      editor,
+      api,
+      workingCopyId: copy.id,
+      artifactId,
+      getRevision: () => live.current.revision(),
+      readiness,
+      getReadiness: () => live.current.readiness,
+      generation,
+      getGeneration: () => generationRef.current,
+      onInvalidate: (listener) => {
+        listenersRef.current.add(listener)
+        return () => {
+          listenersRef.current.delete(listener)
+        }
+      },
+      openPanel: (tab) => writePanel(panelKey, { open: true, tab }),
+      frontMatter,
+      getFrontMatter: () => frontMatterRef.current,
+      setFrontMatter: (next) => setFrontMatterRef.current(next),
+      snapshot: () =>
+        captureSnapshot(editor, {
+          frontMatter: frontMatterRef.current,
+          title: titleRef.current,
+          revision: live.current.revision(),
+        }),
+      applyRange: (change: RangeChange) => applyRange(editor, change, () => editorExtensions()),
+      insertSlideBreaks: (positions: number[]) =>
+        insertSlideBreaks(editor, positions, () => editorExtensions()),
+      insertSummary: (position: number, markdown: string) =>
+        insertSummary(editor, position, markdown, () => editorExtensions(), modeRef.current),
+      getMode: () => modeRef.current,
+      insertDiagram: (position: number, figureHtml: string) =>
+        insertDiagram(editor, position, figureHtml, () => editorExtensions()),
+      insertMarkdown: (position: number, markdown: string) =>
+        insertMarkdown(editor, position, markdown, () => editorExtensions()),
+      applyEdit: (operations: EditOperation[], expected: PmNode) =>
+        applyEdit(editor, operations, expected, () => editorExtensions()),
+      editHolds: (candidate: PmNode) => candidateHolds(candidate, () => editorExtensions()),
+    }
+  }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter, panelKey])
+
+  const commentsTab: PanelTab | null =
+    artifactId && editor && pageId === null
+      ? {
+          value: 'comments',
+          label: 'Comments',
+          title: 'Open comments',
+          body: (
+            <CommentsList
+              api={api}
+              artifactId={artifactId}
+              editor={editor}
+              baseVersion={baseVersion}
+              context={slotContext}
+              onShown={() => narrow && setPanel(false, activeTab)}
+            />
+          ),
+        }
+      : null
+  const assistantTab = useAssistantTab(slotContext)
+  const pagesOff = errorCode(pagesQuery.error) === PAGES_OFF
+  const documentRootId = copy.parent_working_copy_id ?? copy.id
+  const rows = draftRows(draftList, { id: copy.id, title })
+  const titles = Object.fromEntries(rows.map((row) => [row.id, row.title]))
+  const targets = linkTargets({
+    pages: pagesQuery.data?.rows,
+    drafts: draftList,
+    current: { id: copy.id, title },
+  })
+  const targetsKey = JSON.stringify(targets)
+  linkTargetsRef.current = targets
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) {
+      editor.view.dispatch(editor.state.tr.setMeta(PAGE_LINK_REFRESH, targetsKey))
+    }
+  }, [editor, targetsKey])
+  const documentPagesTab: PanelTab | null =
+    artifactId === null && pageId === null
+      ? {
+          value: 'pages',
+          label: 'Pages',
+          title: 'Pages',
+          body: (
+            <DraftPagesPanel
+              api={api}
+              rootId={documentRootId}
+              currentId={copy.id}
+              rows={rows}
+              busy={switchBusy}
+              beforeCreate={settle}
+              onRefresh={refreshDrafts}
+              onCreated={async (made) => {
+                addCreated(made)
+                return openCopy(made.id)
+              }}
+              onOpen={(id) => void openCopy(id)}
+            />
+          ),
+        }
+      : null
+  const draftsOnlyTab: PanelTab | null =
+    artifactId !== null && pagesOff && rows.length > 0
+      ? {
+          value: 'pages',
+          label: 'Pages',
+          title: 'Pages',
+          body: (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <Note tone="warn">
+                Pages are turned off, so these draft pages cannot be published. You can still open
+                them or discard them with the document.
+              </Note>
+              <DraftPageRows
+                rows={rows}
+                currentId={copy.id}
+                busy={switchBusy}
+                heading="Not published yet"
+                onOpen={(id) => void openCopy(id)}
+              />
+            </div>
+          ),
+        }
+      : null
+  const pagesTab: PanelTab | null =
+    documentPagesTab ??
+    (artifactId && !pagesOff
+      ? {
+          value: 'pages',
+          label: 'Pages',
+          title: 'Pages',
+          body: pagesQuery.isSuccess ? (
+            <PageNavigator
+              api={api}
+              artifactId={artifactId}
+              currentPageId={pageId}
+              pages={pagesQuery.data.rows}
+              drafts={draftsQuery.data}
+              locked={locked}
+              treeEnabled={bootstrap.artifacts?.confluence_import_enabled === true}
+              busy={switchBusy}
+              refreshPages={refreshPages}
+              onOpen={(next) => openDraft(artifactId, next)}
+              onCreated={completeCreation}
+              extra={
+                rows.length > 0 ? (
+                  <DraftPageRows
+                    rows={rows}
+                    currentId={copy.id}
+                    busy={switchBusy}
+                    heading="Not published yet"
+                    onOpen={(id) => void openCopy(id)}
+                  />
+                ) : undefined
+              }
+            />
+          ) : pagesQuery.isError ? (
+            <StateView
+              state="failed"
+              message="The pages of this artifact did not load."
+              action={
+                <Button type="button" variant="secondary" onClick={() => void pagesQuery.refetch()}>
+                  Try again
+                </Button>
+              }
+            />
+          ) : (
+            <StateView state="loading" message="Loading pages" />
+          ),
+        }
+      : draftsOnlyTab)
+  const spaceTab: PanelTab | null =
+    artifactId && pagesQuery.isSuccess && (hasSpaceContext(space) || space.failed)
+      ? {
+          value: 'space',
+          label: 'Space',
+          title: 'Space',
+          body: space.failed ? (
+            <StateView
+              state="failed"
+              message="The space details did not load."
+              action={
+                <Button type="button" variant="secondary" onClick={space.retry}>
+                  Try again
+                </Button>
+              }
+            />
+          ) : (
+            <SpaceContext
+              members={space.members}
+              memberships={space.memberships}
+              busy={switchBusy}
+              onEdit={(memberId) => openDraft(memberId, null)}
+            />
+          ),
+        }
+      : null
+  const tabs = [commentsTab, pagesTab, spaceTab, assistantTab].filter(
+    (tab): tab is PanelTab => tab !== null,
+  )
+  const shownTab = tabs.find((tab) => tab.value === activeTab)?.value ?? tabs[0]?.value ?? activeTab
+
+  const linkInitial = (editor?.getAttributes('link').href as string | undefined) ?? ''
+  const linkEmbed = editor?.getAttributes('link').embed === true
+
+  if (refusal) {
+    return <RefusedView copy={copy} reason={refusal} />
+  }
+
+  return (
+    <div
+      ref={rootRef}
+      style={{
+        position: 'relative',
+        display: 'flex',
+        flexDirection: 'column',
+        minHeight: 0,
+        height: height ? `${height}px` : '100dvh',
+      }}
+    >
+      <TopBar
+        title={title}
+        onTitle={onTitle}
+        status={status}
+        mode={mode}
+        onMode={changeMode}
+        busy={busy || switchBusy || !ready || frozen}
+        locked={frozen}
+        panel={
+          commentsTab
+            ? {
+                label: 'comments',
+                open: panelOpen && shownTab === 'comments',
+                onToggle: () =>
+                  panelOpen && shownTab === 'comments'
+                    ? setPanel(false, 'comments')
+                    : setPanel(true, 'comments'),
+              }
+            : null
+        }
+        pages={
+          pagesTab
+            ? {
+                open: panelOpen && shownTab === 'pages',
+                count: rows.length,
+                onToggle: () =>
+                  panelOpen && shownTab === 'pages'
+                    ? setPanel(false, 'pages')
+                    : setPanel(true, 'pages'),
+              }
+            : null
+        }
+        actions={slotContext ? <PageButton context={slotContext} /> : null}
+        onBack={leaveToList}
+        onPreview={() => void withSettled('preview')}
+        onPublish={() => void openDialogFresh('publish')}
+        onDownload={() => downloadMarkdown(titleRef.current, read().markdown)}
+        onDiscard={() => void openDialogFresh('discard')}
+        localBackup={localBackup}
+      />
+      {editor && (
+        <div style={{ padding: '6px 16px', borderBottom: '1px solid var(--ds-border)' }}>
+          <Toolbar
+            editor={editor}
+            mode={mode}
+            lockedReason={
+              !ready
+                ? 'The editor is still loading.'
+                : conflict
+                  ? 'Someone else changed this page. Resolve the conflict first.'
+                  : locked
+                    ? 'This page is read-only.'
+                    : switchBusy
+                      ? 'Another page is opening.'
+                      : handingOff
+                        ? 'Opening the published page…'
+                        : undefined
+            }
+            onLink={() => setDialog('link')}
+            mediaLabel={readerOn && artifactId !== null && !assetsOffRef.current}
+            onImage={() => setDialog('image')}
+            onFormula={(kind) => {
+              setFormula({ kind, target: null })
+              setDialog('formula')
+            }}
+          />
+        </div>
+      )}
+      {newBuild && !handingOff && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note
+            tone="neutral"
+            action={{
+              label: 'Reload',
+              onClick: () => void leaveTo(`/artifacts/edit/${encodeURIComponent(copy.id)}`),
+            }}
+          >
+            A new version of Agnes is available — reload when convenient.
+          </Note>
+        </div>
+      )}
+      {handingOff && (
+        <div style={{ padding: '8px 16px' }}>
+          {handoffStuck ? (
+            <Note
+              tone="warn"
+              action={{ label: 'Reload', onClick: () => void leaveTo(handoffUrl.current) }}
+            >
+              Still reloading the page. Editing stays locked until it loads.
+            </Note>
+          ) : (
+            <Note tone="neutral">Reloading the page…</Note>
+          )}
+        </div>
+      )}
+      {freshProblem && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note
+            tone="warn"
+            heading="Could not check the document"
+            action={{ label: 'Try again', onClick: () => void openDialogFresh(freshProblem) }}
+            onDismiss={() => setFreshProblem(null)}
+          >
+            Its pages could not be refreshed, so nothing was opened. Check the connection and try
+            again.
+          </Note>
+        </div>
+      )}
+      {copy.parent_working_copy_id && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note tone="neutral">
+            Draft page of “{copy.parent_title || 'Untitled document'}”. It is published together
+            with the document.
+          </Note>
+        </div>
+      )}
+      {lockReason && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note
+            tone="warn"
+            heading="This page is read-only"
+            action={{ label: 'Check again', onClick: () => void checkAgain() }}
+          >
+            {lockReason}
+          </Note>
+        </div>
+      )}
+      {receipt && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note
+            tone="neutral"
+            heading={`“${receipt.title}” was created and published`}
+            actions={[{ label: 'Open it again', onClick: () => void completeCreation(receipt) }]}
+            onDismiss={() => setReceipt(null)}
+          >
+            {receipt.message
+              ? `Its draft did not open: ${receipt.message} The page is not created a second time.`
+              : 'Opening its draft.'}
+          </Note>
+        </div>
+      )}
+      {showsIndexNote({
+        pageId,
+        readerOn,
+        isSpace: space.members !== null,
+        homeMode: space.homeMode,
+      }) && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note tone="neutral">
+            Readers see the generated index of this space instead of this text.
+          </Note>
+        </div>
+      )}
+      {behind && dialog !== 'rebase' && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note
+            tone="warn"
+            heading={
+              behind.deleted ? 'The version you started from was deleted' : 'A newer version exists'
+            }
+            action={{ label: 'Review it', onClick: () => void openRebase('open') }}
+          >
+            Compare it with your text and choose how to carry on. Nothing changes until you choose.
+          </Note>
+        </div>
+      )}
+      {status.state === 'offline' && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note tone="warn">
+            You are offline. Your changes are kept on this device and saved when you are back.
+          </Note>
+        </div>
+      )}
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: 'grid',
+          gridTemplateColumns:
+            panelOpen && tabs.length > 0 && !narrow ? 'minmax(0, 1fr) 340px' : 'minmax(0, 1fr)',
+        }}
+      >
+        {
+          <div style={{ overflowY: 'auto', minHeight: 0 }}>
+            <div style={surfaceStyle(frontMatter)}>
+              {mode === 'slides' && (
+                <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
+                  Slides: each page break starts a new slide.
+                </p>
+              )}
+              {empty && ready && (
+                <p
+                  aria-hidden
+                  style={{
+                    position: 'absolute',
+                    margin: 0,
+                    pointerEvents: 'none',
+                    color: 'var(--ds-text-muted)',
+                  }}
+                >
+                  Start writing, or use the toolbar to add a heading, list or table.
+                </p>
+              )}
+              <div ref={coverRootRef} style={contentStyle(frontMatter)}>
+                <EditorContent editor={editor} />
+              </div>
+            </div>
+          </div>
+        }
+        {panelOpen && tabs.length > 0 && (
+          <EditorSidePanel
+            tabs={tabs}
+            active={shownTab}
+            onActive={(tab) => setPanel(true, tab)}
+            onClose={() => setPanel(false, shownTab)}
+          />
+        )}
+      </div>
+      {editor && (
+        <BubbleToolbar
+          editor={editor}
+          onLink={() => setDialog('link')}
+          extra={slotContext ? <AssistantBubbleAction context={slotContext} /> : null}
+        />
+      )}
+
+      {dialog === 'link' && editor && (
+        <LinkDialog
+          initial={linkInitial}
+          initialEmbed={linkEmbed}
+          targets={targets}
+          onClose={() => setDialog(null)}
+          onApply={(href, label, embed) => {
+            applyLink(editor, href, label, embed)
+            setDialog(null)
+          }}
+          onRemove={() => {
+            editor.chain().focus().extendMarkRange('link').unsetLink().run()
+            setDialog(null)
+          }}
+        />
+      )}
+      {dialog === 'formula' && editor && (
+        <FormulaDialog
+          initial={formula.target?.raw ?? ''}
+          kind={formula.kind}
+          insideTable={
+            formula.target
+              ? insideTableAt(editor.state.doc, formula.target.pos)
+              : editor.isActive('table')
+          }
+          insideOrdered={insideOrderedAt(
+            editor.state.doc,
+            formula.target ? formula.target.pos : editor.state.selection.from,
+          )}
+          onClose={() => setDialog(null)}
+          onApply={(raw) => {
+            const target = formula.target
+            if (target) {
+              editor
+                .chain()
+                .focus()
+                .command(({ tr }) => {
+                  tr.setNodeMarkup(target.pos, undefined, { raw })
+                  return true
+                })
+                .run()
+            } else {
+              editor
+                .chain()
+                .focus()
+                .insertContent({
+                  type: formula.kind === 'block' ? 'mathBlock' : 'mathInline',
+                  attrs: { raw },
+                })
+                .run()
+            }
+            setDialog(null)
+          }}
+          onRemove={
+            formula.target
+              ? () => {
+                  const target = formula.target
+                  const node = target ? editor.state.doc.nodeAt(target.pos) : null
+                  if (target && node)
+                    editor
+                      .chain()
+                      .focus()
+                      .deleteRange({ from: target.pos, to: target.pos + node.nodeSize })
+                      .run()
+                  setDialog(null)
+                }
+              : null
+          }
+        />
+      )}
+      {dialog === 'image' && editor && (
+        <ImageDialog
+          media={readerOn && artifactId !== null && !assetsOffRef.current}
+          onClose={() => setDialog(null)}
+          onAdd={(file, alt) => {
+            setDialog(null)
+            void addFiles([file], alt)
+          }}
+        />
+      )}
+      {dialog === 'preview' && (
+        <PreviewDialog
+          api={api}
+          workingCopyId={copy.id}
+          revision={saverRef.current?.revision ?? revision}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'publish' && (
+        <PublishDialog
+          api={api}
+          memo={publishMemo}
+          target={{
+            id: copy.id,
+            artifactId,
+            pageId,
+            baseVersion,
+            revision: saverRef.current?.revision ?? revision,
+            publishedRevision,
+            parentId: copy.parent_working_copy_id ?? null,
+            pendingPages: draftList.length,
+          }}
+          pageTitles={titles}
+          onOpenPage={(id) => {
+            setDialog(null)
+            void openCopy(id)
+          }}
+          onPublished={(result) => {
+            publishMemo.current = {
+              summary: '',
+              keywords: '',
+              summaryTouched: false,
+              keywordsTouched: false,
+            }
+            const action = receiptForOpenCopy(copy, result)
+            void saverRef.current?.flush()
+            carryPanel(panelKey, result.artifact_id)
+            if (action.kind === 'apply') {
+              setPublishedRevision(saverRef.current?.revision ?? revision)
+              setArtifactId(action.artifactId)
+              setBaseVersion(action.version)
+              if ((result.pages?.length ?? 0) > 0) reloadAfterRef.current = true
+            } else {
+              reloadAfterRef.current = true
+            }
+            void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+            void queryClient.invalidateQueries({ queryKey: KEYS.pages(result.artifact_id) })
+            if (assistantTab) refreshAssistantChat(slotContext)
+          }}
+          onKeepEditing={() => {
+            setDialog(null)
+            const reload = reloadAfterRef.current
+            reloadAfterRef.current = false
+            void (async () => {
+              if (reload) {
+                await refreshDrafts()
+                if (await leaveIfIdentityChanged()) return
+              }
+              await saverRef.current?.flush()
+            })()
+          }}
+          onBehind={(deleted) => void openRebase('publish', deleted)}
+          onClose={() => setDialog(null)}
+          captureCover={() => captureForPublish(saverRef.current?.revision ?? revision)}
+        />
+      )}
+      {dialog === 'rebase' && artifactId && (
+        <RebaseDialog
+          api={api}
+          copyId={copy.id}
+          artifactId={artifactId}
+          pageId={pageId}
+          reason={rebaseReason}
+          baseDeleted={behind?.deleted ?? false}
+          mine={mineSnapshot}
+          getRevision={() => saverRef.current?.revision ?? revision}
+          onResolved={(outcome) => void rebased(outcome)}
+          onStale={() => {
+            saverRef.current?.markConflict()
+            setConflictHidden(false)
+            setDialog(null)
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      <ConfirmAction
+        open={dialog === 'discard'}
+        title="Discard this working copy?"
+        body={discardText}
+        confirmLabel="Discard"
+        busyLabel="Discarding…"
+        busy={discard.isPending}
+        error={discard.isError ? readableError(discard.error, 'Could not discard it') : undefined}
+        onCancel={() => setDialog(null)}
+        onConfirm={() => discard.mutate()}
+      />
+      {recovery && (
+        <DialogShell
+          open
+          title="Restore your unsaved changes?"
+          body={
+            recovery.baseServerRevision === copy.revision
+              ? 'This browser has changes that were never saved to the server.'
+              : 'This browser has changes made on an older copy. The saved copy has changed since.'
+          }
+          onDismiss={() => void discardRecovery()}
+          actions={
+            <>
+              <Button type="button" variant="invisible" onClick={() => void discardRecovery()}>
+                Use the saved copy
+              </Button>
+              <Button type="button" variant="primary" onClick={restore}>
+                Restore my changes
+              </Button>
+            </>
+          }
+        />
+      )}
+      {conflict && conflictHidden && (
+        <div style={{ position: 'absolute', top: 64, left: 0, right: 0, padding: '0 16px' }}>
+          <Note
+            tone="warn"
+            heading="This document changed somewhere else"
+            action={{ label: 'Choose a version', onClick: () => setConflictHidden(false) }}
+          >
+            Saving is paused until you choose.
+          </Note>
+        </div>
+      )}
+      {conflict && !conflictHidden && (
+        <DialogShell
+          open
+          title="This document changed somewhere else"
+          body="It was saved from another tab or window. Your text is still here. Choose which version to keep."
+          onDismiss={() => setConflictHidden(true)}
+          actions={
+            <>
+              <Button
+                type="button"
+                variant="invisible"
+                onClick={() => downloadMarkdown(titleRef.current, read().markdown)}
+              >
+                Download mine
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={resolving}
+                onClick={() => void loadTheirs()}
+              >
+                Load the other version
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={resolving}
+                onClick={() => void keepMine()}
+              >
+                Keep mine
+              </Button>
+            </>
+          }
+        />
+      )}
+    </div>
+  )
+}

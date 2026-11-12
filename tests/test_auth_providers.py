@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 # Reset/setup/magic-link tokens are hashed at rest (audit M3); seed digests.
 from app.auth.token_hash import hash_token
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
 
 
 @pytest.fixture
@@ -58,16 +59,6 @@ class TestTokenEndpoint:
         resp = client.post("/auth/token", json={"email": "pw@test.com", "password": ""})
         assert resp.status_code == 401
 
-    def test_token_missing_password_rejected_when_user_has_hash(self, client):
-        """Omitting password field (defaults to '') must be rejected when user has password_hash."""
-        resp = client.post("/auth/token", json={"email": "pw@test.com"})
-        assert resp.status_code == 401
-
-    def test_token_wrong_password_rejected(self, client):
-        """Wrong password must be rejected with 401."""
-        resp = client.post("/auth/token", json={"email": "pw@test.com", "password": "wrongpass"})
-        assert resp.status_code == 401
-
     def test_token_correct_password_succeeds(self, client):
         """Correct password must issue a token."""
         resp = client.post("/auth/token", json={"email": "pw@test.com", "password": "testpass123"})
@@ -76,16 +67,21 @@ class TestTokenEndpoint:
         assert "access_token" in data
         assert data["email"] == "pw@test.com"
 
-    def test_token_rejected_for_oauth_only_user(self, client):
-        """OAuth-only user (no password_hash) must not receive a token via /auth/token."""
-        resp = client.post("/auth/token", json={"email": "ml@test.com"})
-        assert resp.status_code == 401
-        assert "external authentication" in resp.json()["detail"]
-
-    def test_token_unknown_user_rejected(self, client):
-        """Unknown email must return 401."""
-        resp = client.post("/auth/token", json={"email": "nobody@test.com", "password": "anything"})
-        assert resp.status_code == 401
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"email": "nobody@test.com"},
+            {"email": "pw@test.com", "password": "wrongpass"},
+            {"email": "pw@test.com"},
+            {"email": "ml@test.com", "password": "anything"},
+            {"email": "ml@test.com"},
+        ],
+    )
+    def test_token_failure_does_not_reveal_the_account(self, client, body):
+        resp = client.post("/auth/token", json=body)
+        baseline = client.post("/auth/token", json={"email": "ghost@test.com", "password": "anything"})
+        assert resp.status_code == baseline.status_code == 401
+        assert resp.json() == baseline.json()
 
 
 class TestPasswordAuth:
@@ -164,16 +160,28 @@ class TestEmailAuth:
         send now surfaces as an error instead of rendering this page)."""
         monkeypatch.setenv("SMTP_HOST", "smtp.test.invalid")
         monkeypatch.setattr("smtplib.SMTP", _recording_smtp([]))
-        resp = client.post("/auth/email/send-link/web", data={"email": "ml@test.com"})
-        assert resp.status_code == 200
-        assert "Check Your Email" in resp.text
+        resp = client.post("/auth/email/send-link/web", data={"email": "ml@test.com"}, follow_redirects=False)
+        assert resp.status_code == 303
+        assert resp.headers["location"] == "/login/email?sent=1"
+        resp = client.post(
+            "/auth/email/send-link/web", data={"email": "ml@test.com"}, headers={"Accept": "application/json"}
+        )
+        assert resp.json()["sent"]["email"] == "ml@test.com"
 
     def test_send_link_web_unregistered(self, client, monkeypatch):
-        """Anti-enumeration: an unknown email gets the identical sent page."""
         monkeypatch.setenv("SMTP_HOST", "smtp.test.invalid")
-        resp = client.post("/auth/email/send-link/web", data={"email": "nobody@test.com"})
-        assert resp.status_code == 200
-        assert "Check Your Email" in resp.text
+        resp = client.post("/auth/email/send-link/web", data={"email": "nobody@test.com"}, follow_redirects=False)
+        assert resp.status_code == 303
+        assert resp.headers["location"] == "/login/email?sent=1"
+        resp = client.post(
+            "/auth/email/send-link/web", data={"email": "nobody@test.com"}, headers={"Accept": "application/json"}
+        )
+        assert resp.json()["sent"] == {
+            "email": "nobody@test.com",
+            "console_mode": False,
+            "magic_url": None,
+            "expires_minutes": resp.json()["sent"]["expires_minutes"],
+        }
 
     def test_magic_link_falls_back_to_request_origin_not_localhost(self, client, monkeypatch):
         """With no pinned public origin, the emailed link must follow the
@@ -239,7 +247,9 @@ class TestEmailAuth:
 
         users_repo().create(id="ml-old-1", email="older@test.com", name="Older")
         token = "tok_older_account_12345"
-        users_repo().update(id="ml-old-1", reset_token=hash_token(token), reset_token_created=datetime.now(timezone.utc))
+        users_repo().update(
+            id="ml-old-1", reset_token=hash_token(token), reset_token_created=datetime.now(timezone.utc)
+        )
         resp = client.post("/auth/email/verify", json={"email": "older@test.com", "token": token})
         assert resp.status_code == 200
         assert any(a.get("is_default") for a in agents_repo().list_for_user("ml-old-1"))
@@ -633,6 +643,7 @@ class TestTokenOwnershipDecidesIdentity:
                 "password": "brand-new-password-1",
                 "confirm_password": "brand-new-password-1",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert r.status_code == 200, r.text
         assert "Invalid or expired reset link" not in r.text
@@ -950,9 +961,6 @@ class TestCookieAuth:
 
 
 class TestMagicLinkNextRedirect:
-    """The click-through verify lands the user on the page they originally
-    asked for (?next), sanitized — not always the home route (Devin #1288)."""
-
     def _seed(self, email, user_id, token):
         from datetime import datetime, timezone
         from src.db import get_system_db
@@ -964,33 +972,28 @@ class TestMagicLinkNextRedirect:
         repo.update(id=user_id, reset_token=hash_token(token), reset_token_created=datetime.now(timezone.utc))
         conn.close()
 
-    def test_verify_redirects_to_sanitized_next(self, client):
+    def _confirm(self, client, **body):
+        client.cookies.set("web_csrf", "next-csrf")
+        return client.post("/auth/email/verify/confirm", json=body, headers={"X-CSRF-Token": "next-csrf"})
+
+    def test_confirm_redirects_to_sanitized_next(self, client):
         self._seed("next-good@test.com", "next-good", "tok-next-good")
-        resp = client.get(
-            "/auth/email/verify?email=next-good@test.com&token=tok-next-good&next=/catalog",
-            follow_redirects=False,
-        )
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/catalog"
+        resp = self._confirm(client, email="next-good@test.com", token="tok-next-good", next="/catalog")
+        assert resp.status_code == 200
+        assert resp.json()["redirect"] == "/catalog"
 
-    def test_verify_rejects_open_redirect_next(self, client):
+    def test_confirm_rejects_open_redirect_next(self, client):
         self._seed("next-evil@test.com", "next-evil", "tok-next-evil")
-        resp = client.get(
-            "/auth/email/verify?email=next-evil@test.com&token=tok-next-evil&next=//evil.example/",
-            follow_redirects=False,
-        )
-        assert resp.status_code == 302
+        resp = self._confirm(client, email="next-evil@test.com", token="tok-next-evil", next="//evil.example/")
+        assert resp.status_code == 200
         # Falls back to the home route; the hostile host never appears.
-        assert "evil.example" not in resp.headers["location"]
+        assert "evil.example" not in resp.json()["redirect"]
 
-    def test_verify_without_next_lands_on_home(self, client):
+    def test_confirm_without_next_lands_on_home(self, client):
         self._seed("next-none@test.com", "next-none", "tok-next-none")
-        resp = client.get(
-            "/auth/email/verify?email=next-none@test.com&token=tok-next-none",
-            follow_redirects=False,
-        )
-        assert resp.status_code == 302
-        assert resp.headers["location"].startswith("/")
+        resp = self._confirm(client, email="next-none@test.com", token="tok-next-none")
+        assert resp.status_code == 200
+        assert resp.json()["redirect"].startswith("/")
 
 
 class TestEmailMagicLinkTTL:
@@ -1340,22 +1343,24 @@ class TestProviderEnumerationParity:
     places (registry, login page, doctor, admin lockout validator,
     availability probes) — they must agree on the provider set."""
 
-    def test_all_enumerations_agree_on_the_provider_set(self):
+    def test_all_enumerations_agree_on_the_provider_set(self, monkeypatch):
         import inspect
 
         import app.api.admin as admin_api
+        import app.auth.login_options as login_options
         import app.services.instance_doctor as doctor
-        import app.web.router as web_router
         from app.auth.provider_registry import _AVAILABILITY_PROBES, KNOWN_PROVIDERS, probe_providers
 
         assert {p["name"] for p in probe_providers()} == set(KNOWN_PROVIDERS)
         assert set(_AVAILABILITY_PROBES) == set(KNOWN_PROVIDERS) - {"password"}
 
-        login_src = inspect.getsource(web_router.login_page)
+        monkeypatch.setattr(login_options, "provider_allowed", lambda name: True)
+        monkeypatch.setattr(login_options, "_probe", lambda module, attr: "Probe")
+        assert {b["name"] for b in login_options.login_buttons("")} == set(KNOWN_PROVIDERS)
+
         doctor_src = inspect.getsource(doctor.check_login_door)
         save_src = inspect.getsource(admin_api._provider_available_after_save)
         for name in KNOWN_PROVIDERS:
-            assert f'provider_allowed("{name}")' in login_src, f"login_page misses {name}"
             assert f'"{name}"' in doctor_src, f"instance doctor misses {name}"
             assert f'"{name}"' in save_src, f"_provider_available_after_save misses {name}"
 

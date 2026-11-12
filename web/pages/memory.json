@@ -1,11 +1,18 @@
 {
   "path": "/memory",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Memory",
+    "chrome": "app",
+    "admin": false,
+    "sheet": true,
+    "full_width": true,
+    "redirect": "memory_named"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "library-connected"
   }
 }

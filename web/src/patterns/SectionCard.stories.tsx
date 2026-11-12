@@ -52,6 +52,15 @@ export const WithMetaAndActions: Story = {
   },
 }
 
+export const WithDescription: Story = {
+  args: {
+    id: 'groups',
+    title: 'Groups',
+    meta: '12 groups',
+    description: 'Everything you can reach is granted to a group you belong to.',
+  },
+}
+
 export const Danger: Story = {
   args: {
     id: 'danger-zone',
@@ -80,4 +89,15 @@ export const WithoutDivider: Story = {
 
 export const CollapsedWithoutDivider: Story = {
   args: { title: 'Advanced settings', collapsible: 'closed', divider: false },
+}
+
+export const Compact: Story = {
+  args: { id: 'about', title: 'About', density: 'compact', collapsible: 'open' },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 296 }}>
+        <Story />
+      </div>
+    ),
+  ],
 }

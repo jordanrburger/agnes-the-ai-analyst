@@ -35,6 +35,7 @@ const COLUMNS: Column<Draft>[] = [
           <AppLink
             href={`/skills?type=${draft.kind}`}
             className="tw:truncate tw:font-semibold tw:text-foreground tw:no-underline"
+            title={draft.name || `Untitled ${DRAFT_LABELS[draft.kind].toLowerCase()}`}
             data-card-title=""
           >
             {draft.name || `Untitled ${DRAFT_LABELS[draft.kind].toLowerCase()}`}
@@ -68,7 +69,7 @@ export function DraftsGroup({ userId }: DraftsGroupProps) {
       <IndexSection
         key={version}
         title="Unfinished drafts"
-        meta="Saved in this browser only, not yet in your Library"
+        meta="Saved in this browser only, not yet in Plugins"
         query={{ data: drafts, isPending: false, isError: false }}
         body={{
           columns: COLUMNS,

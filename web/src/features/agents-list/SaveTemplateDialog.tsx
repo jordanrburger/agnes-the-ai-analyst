@@ -99,6 +99,7 @@ export interface SaveTemplateDialogProps {
   editHref: string
   busy: boolean
   problem: SaveTemplateProblem | null
+  savesFirst?: boolean
   onCancel: () => void
   onSave: (draft: { name: string; description: string }) => void
 }
@@ -111,6 +112,7 @@ export function SaveTemplateDialog({
   editHref,
   busy,
   problem,
+  savesFirst = false,
   onCancel,
   onSave,
 }: SaveTemplateDialogProps) {
@@ -141,7 +143,8 @@ export function SaveTemplateDialog({
           </Button>
           <Button
             onClick={() => onSave({ name: name.trim(), description: description.trim() })}
-            disabled={busy || !valid}
+            disabled={busy}
+            disabledReason={valid ? undefined : 'Enter a name and a description.'}
           >
             {busy ? 'Saving…' : 'Save template'}
           </Button>
@@ -204,6 +207,7 @@ export function SaveTemplateDialog({
         </div>
       </div>
       <p className="agents-save-template__note">
+        {savesFirst && 'Your unsaved changes are saved first. '}
         Only you can use it until you share it from Templates.
       </p>
       {problem && problem.field !== 'description' ? (

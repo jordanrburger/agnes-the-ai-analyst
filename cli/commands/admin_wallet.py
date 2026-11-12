@@ -4,11 +4,11 @@ import json
 import re
 import shlex
 import sys
+from enum import StrEnum
 from secrets import token_bytes
 from typing import Any
 from urllib.parse import quote
 
-import click
 import httpx
 import typer
 
@@ -19,6 +19,39 @@ _SECTION_ALLOWANCES = "Allowances & mandates"
 _SECTION_PURCHASES = "Purchases & merchants"
 _SECTION_REPORTS = "Reports"
 _SECTION_NOTICES = "Notices"
+
+
+class NoticeStatusChoice(StrEnum):
+    open = "open"
+    acknowledged = "acknowledged"
+    resolved = "resolved"
+    unresolved = "unresolved"
+
+
+class NoticeEmailChoice(StrEnum):
+    all = "all"
+    urgent = "urgent"
+    none = "none"
+
+
+class TrendBasisChoice(StrEnum):
+    reservation = "reservation"
+    chain = "chain"
+
+
+class TopDimensionChoice(StrEnum):
+    merchant = "merchant"
+    person = "person"
+    agent = "agent"
+
+
+class AccessUsageGroupChoice(StrEnum):
+    user = "user"
+    agent = "agent"
+    group = "group"
+    access = "access"
+    tool = "tool"
+
 
 admin_wallet_app = typer.Typer(
     help="Manage the Agent Wallet: finances, controls, operating key and chain RPC URL.", no_args_is_help=True
@@ -31,7 +64,7 @@ admin_wallet_allowance_app = typer.Typer(
 )
 admin_wallet_app.add_typer(admin_wallet_rpc_app, name="rpc", rich_help_panel=_SECTION_SETUP)
 admin_wallet_app.add_typer(admin_wallet_allowance_app, name="allowance", rich_help_panel=_SECTION_ALLOWANCES)
-admin_wallet_merchant_app = typer.Typer(help="Block, promote or reset a Merchant.", no_args_is_help=True)
+admin_wallet_merchant_app = typer.Typer(help="Show, block, promote or reset a Merchant.", no_args_is_help=True)
 admin_wallet_app.add_typer(admin_wallet_merchant_app, name="merchant", rich_help_panel=_SECTION_PURCHASES)
 admin_wallet_mandate_app = typer.Typer(help="Show or revoke any user's Spending Mandate.", no_args_is_help=True)
 admin_wallet_app.add_typer(admin_wallet_mandate_app, name="mandate", rich_help_panel=_SECTION_ALLOWANCES)
@@ -914,12 +947,7 @@ def merchants(as_json: bool = typer.Option(False, "--json", help="Machine-readab
 @admin_wallet_app.command("notices", rich_help_panel=_SECTION_NOTICES)
 def notices(
     kind: str | None = typer.Option(None, "--kind", help="Only this notice kind, e.g. wallet.low_balance"),
-    status: str | None = typer.Option(
-        None,
-        "--status",
-        click_type=click.Choice(["open", "acknowledged", "resolved", "unresolved"]),
-        help="Only this status",
-    ),
+    status: NoticeStatusChoice | None = typer.Option(None, "--status", help="Only this status"),
     limit: int = typer.Option(50, "--limit", min=1, max=500, help="Maximum notices"),
     before: str | None = typer.Option(None, "--before", help="Only notices created before this timestamp"),
     before_id: str | None = typer.Option(None, "--before-id", help="With --before: break a tie on the notice id"),
@@ -1035,10 +1063,9 @@ def notice_resolve(
 
 @admin_wallet_app.command("notice-settings", rich_help_panel=_SECTION_NOTICES)
 def notice_settings(
-    email: str | None = typer.Option(
+    email: NoticeEmailChoice | None = typer.Option(
         None,
         "--email",
-        click_type=click.Choice(["all", "urgent", "none"]),
         help="Set which of your notices are also emailed; omit to only read",
     ),
     mute: list[str] = typer.Option(
@@ -1085,10 +1112,9 @@ def _change_text(change_pct: str | None) -> str:
 def trend(
     since: str | None = typer.Option(None, "--since", help="First UTC day, YYYY-MM-DD (inclusive)"),
     until: str | None = typer.Option(None, "--until", help="UTC day the period ends before, YYYY-MM-DD (exclusive)"),
-    basis: str | None = typer.Option(
+    basis: TrendBasisChoice | None = typer.Option(
         None,
         "--basis",
-        click_type=click.Choice(["reservation", "chain"]),
         help="reservation (when purchases were made, default) or chain (when cash moved)",
     ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
@@ -1134,9 +1160,7 @@ def _top_label(dimension: str, row: dict) -> str:
 
 @admin_wallet_app.command("top", rich_help_panel=_SECTION_REPORTS)
 def top(
-    by: str = typer.Option(
-        ..., "--by", click_type=click.Choice(["merchant", "person", "agent"]), help="Rank by this dimension"
-    ),
+    by: TopDimensionChoice = typer.Option(..., "--by", help="Rank by this dimension"),
     since: str | None = typer.Option(None, "--since", help="First UTC day, YYYY-MM-DD (inclusive)"),
     until: str | None = typer.Option(None, "--until", help="UTC day the period ends before, YYYY-MM-DD (exclusive)"),
     limit: int | None = typer.Option(None, "--limit", min=1, max=20, help="Rows (server default 5)"),
@@ -1196,6 +1220,29 @@ def _patch_merchant(merchant_id: str, payload: dict, as_json: bool) -> None:
     typer.echo(f"Merchant {_plain(after['origin'])} ({after['id']}): {before['status']} → {after['status']}")
     typer.echo(f"  now: {_merchant_line(after)}")
     _print_exposure(body)
+
+
+@admin_wallet_merchant_app.command("show")
+def merchant_show(
+    merchant_id: str = typer.Argument(..., help="Merchant id"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Show one Merchant with its status, limits and spend.
+
+    Runs on the server."""
+    resp = api_get(f"{_FINANCE}/merchants/{quote(merchant_id, safe='')}")
+    if resp.status_code != 200:
+        _fail_with_hint(resp, "find the id with `agnes admin wallet merchants`.")
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2))
+        return
+    typer.echo(_merchant_line(row))
+    typer.echo(
+        f"  spent today ${row['spent_today_usd']}  this month ${row['spent_month_usd']}  "
+        f"pending ${row['pending_usd']}  {row['purchase_count']} purchases"
+    )
+    _source()
 
 
 @admin_wallet_merchant_app.command("block")
@@ -1404,10 +1451,9 @@ def access_list(
 
 @admin_wallet_access_app.command("usage")
 def access_usage(
-    group_by: str = typer.Option(
-        "user",
+    group_by: AccessUsageGroupChoice = typer.Option(
+        AccessUsageGroupChoice.user,
         "--group-by",
-        click_type=click.Choice(["user", "agent", "group", "access", "tool"]),
         help="Group calls by user, agent, group, access or tool",
     ),
     since: str | None = typer.Option(None, "--since", help="ISO-8601 timestamp"),

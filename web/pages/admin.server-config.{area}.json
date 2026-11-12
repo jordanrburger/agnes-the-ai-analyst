@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Instance settings",
     "chrome": "admin",
     "admin": true,

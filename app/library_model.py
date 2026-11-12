@@ -19,6 +19,8 @@ two different projections of the same data.
 from __future__ import annotations
 
 import logging
+import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -29,9 +31,14 @@ from app.web import vocabulary
 from app.web.admin_nav import IMPROVEMENT_PATH
 from src.corporate_memory.curation import memory_review_reachable
 from src.sharepoint_access import turn_marks
+from src.marketplace import STORE_MARKETPLACE_LABEL
 from src.skill_pitch import curated_plugin_pitch, store_entity_pitch
 
 logger = logging.getLogger(__name__)
+
+
+def curated_marketplace_label(name: str, marketplace_id: str) -> str:
+    return f"{name} ({marketplace_id})" if name == STORE_MARKETPLACE_LABEL else name
 
 
 def builtin_marketplace_label() -> str:
@@ -64,9 +71,11 @@ _ARTEFACT_TYPE_FACETS: dict[str, tuple[str, str]] = {
     "tsv": ("spreadsheet", "Spreadsheet"),
     "xls": ("spreadsheet", "Spreadsheet"),
     "xlsx": ("spreadsheet", "Spreadsheet"),
+    "xlsm": ("spreadsheet", "Spreadsheet"),
     "ods": ("spreadsheet", "Spreadsheet"),
     "ppt": ("presentation", "Presentation"),
     "pptx": ("presentation", "Presentation"),
+    "vsdx": ("document", "Document"),
     "png": ("image", "Image"),
     "jpg": ("image", "Image"),
     "jpeg": ("image", "Image"),
@@ -296,31 +305,6 @@ def _library_row_base(
     }
 
 
-def _library_type_map(user: dict) -> list[dict]:
-    """Node types with caller-scoped counts for the Knowledge tab's head.
-
-    Fails soft on every axis, because this is a decoration on a page that
-    must render without it: the `facts` feature can be off, the app-state
-    backend can be DuckDB (the facts repo is PG-only under the A3 ratchet),
-    and the graph can simply be empty. Any of those renders the Library
-    exactly as it does today, with no type map — never a 500 on the
-    caller's main inventory page.
-    """
-    try:
-        from app.instance_config import feature_enabled_with_legacy
-
-        if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
-            return []
-        from src.repositories import graph_repo
-        from src.sharepoint_access.scope import read_scope_for_request
-
-        counts = graph_repo().count_visible_nodes_by_type(read_scope_for_request(user))
-    except Exception:
-        logger.debug("library: type map unavailable", exc_info=True)
-        return []
-    return [{"type": t, "count": n} for t, n in counts.items()]
-
-
 def library_file_href(slug: str, file_id: str) -> str:
     """The Library's own per-file detail page path.
 
@@ -343,13 +327,17 @@ def _mcp_source_row(source: dict, state: str | None) -> dict:
     tools = source["tools"]
     per_user = source["scope"] == "per_user"
     allowed = sum(1 for tool in tools if tool["allowed"])
+    for_agents = sum(1 for tool in tools if tool["allowed"] and tool["agents_allowed"])
     count = f"{allowed} tool{'' if allowed == 1 else 's'}"
+    if for_agents < allowed:
+        count = f"{count} · {for_agents} for agents you create"
+    refusals = {tool.get("agents_refusal") for tool in tools if tool["allowed"]}
     status_label = _CONNECTION_STATE_LABELS.get(state or "", "") if per_user else ""
     created = source.get("created_at")
     row = _library_row_base(
         item_id=source["id"],
         kind="mcp_source",
-        title=source["name"],
+        title=source.get("display_name") or source["name"],
         description=f"{count} · {'You sign in yourself' if per_user else 'Shared connection'}",
         href=f"/connections/{quote(str(source['id']), safe='')}",
         glyph="connection",
@@ -369,9 +357,15 @@ def _mcp_source_row(source: dict, state: str | None) -> dict:
         owner_key="workspace",
     )
     row["stack_state"] = "in_stack"
-    row["stack_pill"] = _AGENT_HAS
+    row["stack_pill"] = (
+        _AGENT_HAS
+        if for_agents
+        else vocabulary.NOT_GRANTED
+        if "no_grant" in refusals
+        else vocabulary.WRITES_NOT_ALLOWED
+    )
     row["stack_locked"] = True
-    row["stack_title"] = _GRANTED_STACK_TOOLTIP
+    row["stack_title"] = _GRANTED_STACK_TOOLTIP if for_agents == allowed else vocabulary.NOT_GRANTED_TOOLTIP
     row["trust_level"] = "org"
     row["connection"] = {
         "scope": source["scope"],
@@ -613,6 +607,7 @@ _TAB_LABELS = [(_TAB_KNOWLEDGE, "Knowledge"), (_TAB_CAPABILITIES, "Capabilities"
 #: tooltips above, for the same reason they are: the wording is asserted
 #: verbatim by tests and must not grow a second spelling at a second call site.
 LOCKED_LABEL = "Required by your admin"
+GRANTED_LABEL = "Granted to your group"
 
 #: The closed `actions.*.reason` vocabulary (spec 5.1). Constants, because the
 #: CLI renders a hint per reason and the desktop switches on them: a fifth
@@ -765,11 +760,13 @@ def _access_block(row: dict, auth: AuthContext, *, wire_kind: str) -> dict:
                 "label": row.get("stack_action") or None,
             }
         )
+        locked_reason = REASON_REQUIRED_BY_ADMIN if requirement == "required" else REASON_ADMIN_ONLY
+        locked_label = LOCKED_LABEL if requirement == "required" else GRANTED_LABEL
         remove = (
             {
                 "available": bool(row.get("stack_removable")),
-                "reason": None if row.get("stack_removable") else REASON_REQUIRED_BY_ADMIN,
-                "label": row.get("stack_undo") or (LOCKED_LABEL if row.get("stack_locked") else None),
+                "reason": None if row.get("stack_removable") else locked_reason,
+                "label": row.get("stack_undo") or (locked_label if row.get("stack_locked") else None),
             }
             if member
             else {"available": False, "reason": REASON_NOT_MEMBER, "label": None}
@@ -831,6 +828,7 @@ class LibraryQuery:
     #: is set by that one internal caller, which is why it takes a row key
     #: rather than a user-facing vocabulary.
     only_key: str | None = None
+    with_graph_detail: bool = False
 
 
 #: The Library cursor's parts: the query fingerprint, then the position —
@@ -937,22 +935,75 @@ class LibraryRowModel:
     page: dict
 
 
+def _package_table_terms(package_ids: set[str]) -> dict[str, str]:
+    from src.registry_view_name import display_name_for_registry_row
+    from src.repositories import data_packages_repo, table_registry_repo
+
+    if not package_ids:
+        return {}
+    members = {
+        pkg_id: table_ids
+        for pkg_id, table_ids in data_packages_repo().list_member_ids_bulk().items()
+        if pkg_id in package_ids
+    }
+    if not members:
+        return {}
+    registry = table_registry_repo()
+    names = dict(registry.list_name_index())
+    id_named = {
+        table_id
+        for table_ids in members.values()
+        for table_id in table_ids
+        if table_id in names and (not names[table_id] or names[table_id] == table_id)
+    }
+    display = {str(row["id"]): display_name_for_registry_row(row) for row in registry.get_many(sorted(id_named))}
+    terms: dict[str, str] = {}
+    for pkg_id, table_ids in members.items():
+        words: list[str] = []
+        for table_id in table_ids:
+            if table_id not in names:
+                continue
+            words.extend((table_id, str(names[table_id] or ""), display.get(table_id, "")))
+        terms[pkg_id] = " ".join(w for w in dict.fromkeys(words) if w)
+    return terms
+
+
+_SLUG_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)+$")
+_SNAKE_NAME = re.compile(r"^[a-z0-9]+(?:[_-][a-z0-9]+)+$")
+
+
+def _fold_text(text: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFD", text) if not "\u0300" <= ch <= "\u036f").lower()
+
+
+def _row_search_text(c: dict) -> str:
+    title = c.get("title") or ""
+    type_key = c.get("type_key")
+    slug_name = (type_key in ("skill", "plugin") and _SLUG_NAME.match(title)) or (
+        type_key == "mcp_source" and _SNAKE_NAME.match(title)
+    )
+    parts = [
+        title,
+        re.sub(r"[-_]", " ", title) if slug_name else "",
+        c.get("description") or "",
+        c.get("type_label") or "",
+        c.get("owner_label") or "",
+        c.get("match_terms") or "",
+        *(str(tag) for tag in c.get("tags") or []),
+    ]
+    return " ".join(parts)
+
+
 #: The Library's own row vocabulary, in the shape `_owner_block`,
 #: `_sharing_block` and `_access_block` all key on. Reused here so the
 #: `query`/`filters`/`sort`/`in_stack` predicates below read the identical
 #: fields the structured blocks and the template already agree on, rather
 #: than a second, possibly-drifting reading of "is this row a member".
-def _row_matches_text(c: dict, text: str) -> bool:
-    """Case-insensitive substring match on name/description (spec 5.1
-    `query`)."""
-    if not text:
+def _row_matches_text(c: dict, terms: list[str]) -> bool:
+    if not terms:
         return True
-    needle = text.lower()
-    return (
-        needle in (c.get("title") or "").lower()
-        or needle in (c.get("description") or "").lower()
-        or needle in (c.get("search_terms") or "")
-    )
+    haystack = _fold_text(_row_search_text(c))
+    return all(term in haystack for term in terms)
 
 
 #: `filters` closed vocabulary (spec 5.1): `kind=<k>` (the wire kind —
@@ -1368,6 +1419,12 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # cycle between the two modules.
     from app.api.semantic_models import readable_semantic_model_rows
     from app.instance_config import get_data_apps_config
+    from app.library_page import (
+        _LIBRARY_FOLDER_PEEK,
+        _entity_facet_spec,
+        data_apps_nav_enabled,
+    )
+    from app.library_page import facts_repo_if_available as _facts_repo_if_available
     from app.resource_types import ResourceType
     from app.services.artefact_access import (
         VISIBILITY_LABELS,
@@ -1376,16 +1433,12 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     )
     from app.services.semantic_layer_list import glossary_count_label as _glossary_count_label
     from app.services.semantic_layer_list import glossary_terms_count as _glossary_terms_count
-    from app.web.router import (
-        _LIBRARY_COLLECTIONS_FETCH_CAP,
-        _LIBRARY_ENTITY_FACET_LIMIT,
-        _LIBRARY_FOLDER_PEEK,
-        _catalog_card_upload,
-        _data_apps_nav_enabled,
-        _entity_facet_spec,
-        _entity_facet_token,
-        _facts_repo_if_available,
-        _has_readable_semantic_model,
+    from app.web.library_index import (
+        LIBRARY_COLLECTIONS_FETCH_CAP,
+        LIBRARY_ENTITY_FACET_LIMIT,
+        catalog_card_upload,
+        entity_facet_token,
+        has_readable_semantic_model,
     )
     from src.repositories import (
         corpus_files_repo,
@@ -1528,7 +1581,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # actually renders; nothing here narrows the fetch by visibility,
         # so there is nothing left that could turn the caller's OWN visible
         # count into a truncated, misleading one.
-        _all_cols = fc_repo.list(limit=_LIBRARY_COLLECTIONS_FETCH_CAP)
+        _all_cols = fc_repo.list(limit=LIBRARY_COLLECTIONS_FETCH_CAP)
     except Exception as e:
         _lost("files and collections", e)
     # One batch call for every card, not one call per card: each singular
@@ -1540,16 +1593,19 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     from src.sharepoint_access.scope import read_scope_for_request
 
     _facts_scope = read_scope_for_request(auth.user)
-    if facts_repo_ is not None:
+    if facts_repo_ is not None and query.with_graph_detail:
         # Admin god-mode widens this to EVERY collection (not just owned or
         # granted) so an admin-visible-only card's "N facts" is the real
         # count, never a silent 0 from a set the card-visibility filter below
         # no longer matches.
         _visible_ids = [
-            c["id"] for c in _all_cols if caller_is_admin or c.get("created_by") == uid or c["id"] in granted_to_me
+            c["id"]
+            for c in _all_cols
+            if (caller_is_admin or c.get("created_by") == uid or c["id"] in granted_to_me)
+            and _facts_scope.can_read_corpus(c["id"])
         ]
         try:
-            if _facts_scope.admin_fast_path(caller_is_admin):
+            if caller_is_admin and _facts_scope.document_evidence_open:
                 approx = facts_repo_.approximate_counts_for_collections(_visible_ids)
                 _node_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
             else:
@@ -1582,7 +1638,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # (`src/collection_sources.py`, TEAG-21). Fails empty on its own.
     from src.collection_sources import collection_sources
 
-    _col_sources = collection_sources()
+    _col_sources = collection_sources(_facts_scope)
     # What each collection is ABOUT — the values its entity facets slice on.
     # Two bounded batch calls beside the counts above (round 3 of the
     # 2026-09-03 incident: the exact per-caller `facet_values_for_collections`
@@ -1598,13 +1654,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     _entity_facets = _entity_facet_spec()
     _entity_values: dict = {}
     _entity_top: dict = {}
-    if facts_repo_ is not None and _entity_facets:
+    if facts_repo_ is not None and _entity_facets and query.with_graph_detail:
         try:
             _entity_top = facts_repo_.facet_top_values_for_collections(
                 _facts_scope,
                 _visible_ids,
                 types=[t for t, _k, _lbl in _entity_facets],
-                limit_per_type=_LIBRARY_ENTITY_FACET_LIMIT,
+                limit_per_type=LIBRARY_ENTITY_FACET_LIMIT,
             )
             _menu_fact_ids = [v["fact_id"] for vals in _entity_top.values() for v in vals]
             if _menu_fact_ids:
@@ -1648,12 +1704,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                     f0 = files[0]
                     turn_marks.note_files([f0.get("id")])
                     first_file = {
+                        "id": f0.get("id"),
                         "filename": f0.get("filename"),
                         "file_type": f0.get("file_type"),
                         "size_bytes": f0.get("size_bytes"),
                     }
             fact_count = _node_counts.get(col["id"], 0)
-            c = _catalog_card_upload(
+            c = catalog_card_upload(
                 {
                     "id": col["id"],
                     "name": col.get("name") or col.get("slug"),
@@ -1707,7 +1764,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 kind="artifact",
                 title=c.get("title") or "",
                 description=c.get("description") or "",
-                href=f"/library/{col.get('slug')}",
+                href=(
+                    f"{library_file_href(col.get('slug') or '', first_file['id'])}?from=library"
+                    if first_file and first_file.get("id")
+                    else f"/library/{col.get('slug')}"
+                ),
                 # A collection sits beside loose files in the Files table, so it
                 # wears a FOLDER glyph there — the container it actually is, and
                 # the shape that reads as "you can drop a file on me". Its own
@@ -1739,7 +1800,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             # dict, so a key left on `c` is silently dropped.
             _ent = _entity_values.get(col["id"]) or {}
             for _ftype, _fkey, _flabel in _entity_facets:
-                row[f"entity_{_fkey}"] = [_entity_facet_token(v) for v in (_ent.get(_ftype) or [])]
+                row[f"entity_{_fkey}"] = [entity_facet_token(v) for v in (_ent.get(_ftype) or [])]
             # Artefact-only affordances: Stack membership + file-count sort key.
             row["in_stack"] = col["id"] in in_stack_ids
             row["stack_state"] = "in_stack" if row["in_stack"] else "available"
@@ -1827,18 +1888,28 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # default agent actually USE it. So authoring an entity does not put it in
     # your Stack, and "Add to stack" / "Remove from stack" on these rows write
     # POST / DELETE /api/store/entities/{id}/install.
-    installed_store: dict = {}
-    try:
-        for inst in user_store_installs_repo().list_for_user(uid):
-            installed_store[inst["id"]] = inst
-    except Exception as e:
-        _lost("skills and plugins", e)
-
     try:
         _granted_entity_ids = _granted_store_entity_ids(auth)
     except Exception as e:  # noqa: BLE001 — a lost grant read must not lose the sweep
         logger.warning("/library: could not resolve granted store entities: %s", e)
         _granted_entity_ids = frozenset()
+
+    installed_store: dict = {}
+    try:
+        for inst in user_store_installs_repo().list_for_user(uid, sorted(_granted_entity_ids)):
+            installed_store[inst["id"]] = inst
+    except Exception as e:
+        _lost("skills and plugins", e)
+    _required_entity_ids: frozenset[str] = frozenset()
+    from app.instance_config import get_plugins_destination_enabled
+
+    if _sweep_needed("skill", "plugin") and get_plugins_destination_enabled():
+        try:
+            from app.auth.access import required_store_entity_ids
+
+            _required_entity_ids = required_store_entity_ids(uid)
+        except Exception as e:  # noqa: BLE001 — a lost grant read must not lose the sweep
+            logger.warning("/library: could not resolve required store entities: %s", e)
 
     # Per-entity sharing state, tallied in ONE pass — same shape as
     # `file_shared_groups` above. `resource_grants` is the live truth of who a
@@ -1963,6 +2034,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 )
             )
             items[-1]["publisher_kind"] = _publisher_kind
+            items[-1]["marketplace_label"] = STORE_MARKETPLACE_LABEL
             if _etype in ("skill", "plugin"):
                 items[-1].update(store_entity_pitch(s["id"], _etype))
             _is_verified = (s.get("verification_state") or "none") == "verified"
@@ -1983,13 +2055,21 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             # Stack membership: the install row, addable and removable by the
             # caller either way — including on their own entity.
             _inst = installed_store.get(s["id"])
+            _required = s["id"] in _required_entity_ids
             items[-1]["stack_endpoint"] = f"/api/store/entities/{s['id']}/install"
             # The endpoint is ``/install`` and a store entity was never a stack
             # member (``/api/stack`` takes only data_package and memory_domain),
             # so the row says what the click actually does.
             items[-1]["stack_action"] = _AGENT_ADD
             items[-1]["stack_undo"] = _AGENT_REMOVE
-            if _inst:
+            if _required:
+                items[-1]["stack_state"] = "in_stack"
+                items[-1]["stack_pill"] = _AGENT_HAS
+                items[-1]["stack_locked"] = True
+                items[-1]["stack_removable"] = False
+                items[-1]["requirement"] = "required"
+                items[-1]["stack_title"] = _LOCKED_STACK_TOOLTIP
+            elif _inst:
                 items[-1]["stack_state"] = "in_stack"
                 items[-1]["stack_pill"] = _AGENT_HAS
                 items[-1]["stack_removable"] = True
@@ -2098,6 +2178,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         owner_key=None,
         in_stack=True,
         droppable=False,
+        extra_search="",
     ) -> None:
         """Append one access-granted row (never owner-shareable).
 
@@ -2128,6 +2209,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 requirement=requirement,
                 tags=tags,
                 owner_key=owner_key or "workspace",
+                extra_search=extra_search,
             )
         )
         # What this column can offer depends on which membership mode the
@@ -2209,6 +2291,10 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         pkg_slugs = {r["id"]: r.get("slug") for r in data_packages_repo().list(limit=100000)}
     except Exception:
         pkg_slugs = {}
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    index_package_tables = not query.only_key and not isinstance(auth.user, PRINCIPAL_TYPES)
+    pkg_table_terms: dict[str, str] = {}
     try:
         dom_slugs = {r["id"]: r.get("slug") for r in memory_domains_repo().list(limit=100000)}
     except Exception:
@@ -2230,15 +2316,23 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # the Library — so a `?source=library` drill-down would send the reader
     # "Back to library", a page that no longer lists memory. Tag them with
     # the destination they are drawn on instead.
-    from app.instance_config import get_named_browse_destinations_enabled
+    from app.instance_config import get_knowledge_enabled, get_named_browse_destinations_enabled
 
-    _memory_source = "memory" if get_named_browse_destinations_enabled() else "library"
+    _memory_source = (
+        "memory" if get_named_browse_destinations_enabled() or get_knowledge_enabled() else "library"
+    )
     for rt, type_key, type_label, glyph in (
         (ResourceType.DATA_PACKAGE, "data_package", "Data package", "data"),
         (ResourceType.MEMORY_DOMAIN, "memory_domain", "Memory", "memory"),
     ):
         try:
-            for e in resolver.browse(uid, rt):
+            entries = list(resolver.browse(uid, rt))
+            if type_key == "data_package" and index_package_tables:
+                try:
+                    pkg_table_terms = _package_table_terms({e.id for e in entries})
+                except Exception as exc:
+                    logger.warning("/library: could not index data-package tables for search: %s", exc)
+            for e in entries:
                 if type_key == "data_package":
                     slug = pkg_slugs.get(e.id)
                     href = f"/catalog/p/{slug}" if slug else "/catalog"
@@ -2281,6 +2375,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                     # unchanged); classic → required ∪ subscribed only.
                     in_stack=e.in_stack,
                     droppable=(not _auto_membership and e.in_stack and e.requirement != "required"),
+                    extra_search=pkg_table_terms.get(e.id, "") if type_key == "data_package" else "",
                 )
         except Exception as e:
             _lost(_RT_LABELS.get(rt.value, rt.value), e)
@@ -2304,6 +2399,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 added=g.row.get("created_at"),
                 meta_text="",
                 owner_label="Your workspace",
+                requirement=("required" if g.requirement == "required" else "optional"),
             )
     except Exception as e:
         _lost("recipes", e)
@@ -2355,7 +2451,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         _builtin_marketplaces.add(m["id"])
                         _marketplace_names[m["id"]] = builtin_marketplace_label()
                     else:
-                        _marketplace_names[m["id"]] = m.get("name") or m["id"]
+                        _marketplace_names[m["id"]] = curated_marketplace_label(m.get("name") or m["id"], m["id"])
             except Exception as e:
                 logger.warning("/library: could not read marketplace names: %s", e)
 
@@ -2461,7 +2557,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # the surface.
     _attach_marketplace_usage(items)
 
-    if _data_apps_nav_enabled() and _sweep_needed("data_app"):
+    if data_apps_nav_enabled() and _sweep_needed("data_app"):
         from app.api.data_apps import _serialize as _da_serialize
         from src.repositories import data_apps_repo
 
@@ -2572,7 +2668,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         except Exception as e:
             _lost("apps", e)
 
-    if _data_apps_nav_enabled() and _sweep_needed("data_app_table"):
+    if data_apps_nav_enabled() and _sweep_needed("data_app_table"):
         try:
             from app.services.library_app_tables import example_query, visible_app_tables
 
@@ -2617,7 +2713,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                     extra_search=_t_terms,
                     owner_key="me" if _t_mine else (_t["owner_user_id"] or "workspace"),
                 )
-                _t_row["search_terms"] = _t_terms.lower()
                 _t_row["app_name"] = _t["app_name"]
                 _t_row["app_path"] = f"/apps/detail/{_t['app_slug']}"
                 _t_row["example_query"] = example_query(_t["view"])
@@ -2747,7 +2842,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # twice is the #1707 bug.
         try:
             _model_rows = readable_semantic_model_rows(auth.user, conn, surface="/library")
-            _has_readable_model = _has_readable_semantic_model(auth.user, conn, surface="/library", rows=_model_rows)
+            _has_readable_model = has_readable_semantic_model(auth.user, conn, surface="/library", rows=_model_rows)
             _model_count = len({str(r.get("slug") or "") for r in _model_rows})
         except Exception as e:  # noqa: BLE001 — one lost count, not the row
             logger.warning("/library: could not resolve a readable semantic model: %s", e)
@@ -2905,10 +3000,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # not only on the flat top-level `rows` — because the spec's own JSON
     # response has no top-level `rows` key at all; the sections are the
     # payload a `--tab`/`--filter`-scoped caller actually reads.
+    _query_terms = _fold_text(query.query or "").split()
     _authorized = [
         c
         for c in items
-        if _row_matches_text(c, query.query)
+        if _row_matches_text(c, _query_terms)
         and (not query.in_stack or c.get("stack_state") == "in_stack")
         and all(_row_matches_filter(c, tok) for tok in query.filters)
     ]

@@ -72,8 +72,8 @@ def _push_env(monkeypatch, workspace, files=(), other=()):
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "pat")
     monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(workspace))
     write_policy(workspace, enabled=True, recorded_by="test")
-    monkeypatch.setattr("cli.commands.push.list_session_files", lambda _ws: list(files))
-    monkeypatch.setattr("cli.commands.push._other_client_candidates", lambda *a, **k: (list(other), []))
+    monkeypatch.setattr("cli.lib.upload_plan.list_session_files", lambda _ws: list(files))
+    monkeypatch.setattr("cli.lib.upload_plan.other_client_candidates", lambda *a, **k: (list(other), []))
     monkeypatch.setattr("cli.commands.push.api_get", lambda p, **kw: (_ for _ in ()).throw(RuntimeError("no probe")))
     monkeypatch.setattr("cli.commands.push.api_post", lambda *a, **k: _Resp())
 
@@ -162,6 +162,23 @@ def test_push_retries_retraction_for_private_uploaded_session(tmp_path, monkeypa
     assert deletes == ["/api/upload/sessions/sid-1.jsonl"]
 
 
+def test_push_retracts_a_copy_whose_mark_only_the_default_workspace_holds(tmp_path, monkeypatch, deletes):
+    default, pushed = tmp_path / "default", tmp_path / "pushed"
+    for folder in (default, pushed):
+        (folder / ".claude").mkdir(parents=True)
+    (default / ".claude" / "agnes-sessions-private.txt").write_text("sid-old\n", encoding="utf-8")
+    transcript = pushed / "sid-old.jsonl"
+    transcript.write_text("{}\n")
+    _push_env(monkeypatch, pushed, files=[transcript])
+    monkeypatch.setattr("cli.config.get_workspace_root", lambda: str(default))
+    mark_uploaded(pushed, "sid-old", 3)
+
+    data = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert data["retracted"] == 1
+    assert deletes == ["/api/upload/sessions/sid-old.jsonl"]
+
+
 def test_push_retracts_codex_private_session(tmp_path, monkeypatch, deletes):
     rollout = tmp_path / "rollout.jsonl"
     rollout.write_text("{}\n")
@@ -247,7 +264,7 @@ def test_an_upload_landing_during_the_removal_request_keeps_the_session_pending(
         return _Resp()
 
     monkeypatch.setattr("cli.client.api_delete", delete_while_a_push_uploads)
-    assert session_retract.retract_uploaded(tmp_path, "sid-8") == session_retract.RETRACTED
+    assert session_retract.retract_uploaded(tmp_path, "sid-8").kind == session_retract.RETRACTED
     assert session_retract.pending_keys_for(tmp_path, "sid-8") == ["sid-8"]
 
 
@@ -283,6 +300,21 @@ def test_mark_private_drops_live_telemetry_on_the_server(tmp_path, monkeypatch, 
     assert read_private_sent(tmp_path) == {"abc-123"}
 
 
+def test_mark_private_outside_any_workspace_tells_the_server_and_writes_no_files(tmp_path, monkeypatch, deletes, puts):
+    project = tmp_path / "some-project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.delenv("AGNES_LOCAL_DIR", raising=False)
+    monkeypatch.setattr("cli.commands.mark_private.get_workspace_root", lambda: None)
+    monkeypatch.setattr("cli.lib.workspace_resolve.get_workspace_root", lambda: None)
+
+    result = runner.invoke(mark_private_app, ["--session", "abc-123"])
+
+    assert result.exit_code == 0, result.output
+    assert puts == ["/api/upload/private-sessions/abc-123"]
+    assert list(project.iterdir()) == []
+
+
 def test_push_retries_a_telemetry_mark_the_server_did_not_receive(tmp_path, monkeypatch, deletes, puts):
     _anchor(monkeypatch, tmp_path)
     puts.outcome["resp"] = RuntimeError("offline")
@@ -297,3 +329,54 @@ def test_push_retries_a_telemetry_mark_the_server_did_not_receive(tmp_path, monk
     assert data["retracted"] == 1 and again["retracted"] == 0
     assert puts == ["/api/upload/private-sessions/sid-1"] * 2
     assert read_private_sent(tmp_path) == {"sid-1"}
+
+
+def test_update_names_each_unremoved_private_session_once_with_its_cause_teag_502(tmp_path, monkeypatch, deletes):
+    import httpx
+
+    import cli.commands.update as upd
+    from cli.client import AgnesTransportError
+
+    def fake_put(path, **kwargs):
+        sid = path.rsplit("/", 1)[1]
+        if sid == "sid-slow":
+            raise AgnesTransportError("timed out") from httpx.ReadTimeout("read timed out")
+        if sid == "sid-refused":
+            return _Resp(503, {})
+        return _Resp(200, {"status": "ok", "removed": {"sessions": 1}})
+
+    monkeypatch.setattr("cli.client.api_put", fake_put)
+    monkeypatch.setattr("cli.lib.telemetry_private.server_supports_private", lambda: True)
+    for sid in ("sid-gone", "sid-refused", "sid-slow"):
+        add_private(tmp_path, sid)
+    mark_uploaded(tmp_path, "sid-refused", 3)
+    deletes.outcome["resp"] = _Resp(503, {})
+
+    report: list[dict] = []
+    upd._step_private_removal(tmp_path, report=report)
+
+    ok, stuck, unconfirmed = report
+    assert [row["status"] for row in report] == ["ok", "error", "warning"]
+    assert ok["detail"].startswith("1 ") and stuck["detail"].startswith("1 ")
+    assert "sid-refused (HTTP 503)" in stuck["detail"] and "sid-slow" not in stuck["detail"]
+    assert unconfirmed["detail"].startswith("1 ") and "sid-slow" in unconfirmed["detail"]
+    assert read_private_sent(tmp_path) == {"sid-gone"}
+
+
+def test_push_backs_off_a_telemetry_mark_the_server_reported_failed_teag_604(tmp_path, monkeypatch, deletes, puts):
+    from datetime import UTC, datetime, timedelta
+
+    from cli.lib.upload_log import mark_private_failed
+
+    add_private(tmp_path, "sid-new")
+    add_private(tmp_path, "sid-old")
+    mark_private_failed(tmp_path, "sid-old", datetime.now(UTC) - timedelta(minutes=2))
+    _push_env(monkeypatch, tmp_path)
+    puts.outcome["resp"] = _Resp(200, {"status": "ok", "removed": {"sessions": 1}, "failed": ["telemetry_batches"]})
+
+    first = json.loads(runner.invoke(push_app, ["--json"]).output)
+    second = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert sorted(puts) == ["/api/upload/private-sessions/sid-new", "/api/upload/private-sessions/sid-old"]
+    assert first["retract_failed"] == 2 and second["retract_failed"] == 2
+    assert read_private_sent(tmp_path) == set()

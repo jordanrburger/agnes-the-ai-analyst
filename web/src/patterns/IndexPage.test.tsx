@@ -149,8 +149,8 @@ describe('IndexPage — search', () => {
       )
     }
     render(<Harness />)
-    expect(screen.getByText('No matches')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+    const state = screen.getByText('No matches').closest('[data-state-kind]') as HTMLElement
+    fireEvent.click(within(state).getByRole('button', { name: 'Clear search' }))
     expect(screen.getByText('alpha')).toBeInTheDocument()
     expect(screen.getByText('beta')).toBeInTheDocument()
   })

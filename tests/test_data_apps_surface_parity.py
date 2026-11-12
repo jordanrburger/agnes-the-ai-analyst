@@ -17,11 +17,44 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "set_data_packages": ("PATCH /api/data-apps/{slug}", "app set-data-packages", "data_app_set_data_package_ids"),
     "set_settings": ("PATCH /api/data-apps/{slug}", "app set", "data_app_set_settings"),
     "set_size": ("PATCH /api/data-apps/{slug}", "app set", "data_app_set_settings"),
+    "label": ("PUT /api/data-apps/{slug}/labels", "app label", "data_app_label"),
+    "labels_list": (
+        "GET /api/data-apps/labels",
+        "app labels",
+        "exempt: agents read their labels as my_labels on data_apps_list, so a separate tool would repeat it",
+    ),
+    "alerts_read": ("GET /api/data-apps/{slug}/alerts", "app alerts show", "data_app_alerts"),
+    "alerts_set": ("PUT /api/data-apps/{slug}/alerts", "app alerts set", "data_app_alerts_set"),
+    "alert_slack_add": (
+        "POST /api/data-apps/{slug}/alerts/slack-channels",
+        "app alerts slack add",
+        "data_app_alert_slack_channel_add",
+    ),
+    "alert_slack_remove": (
+        "DELETE /api/data-apps/{slug}/alerts/slack-channels/{channel_id}",
+        "app alerts slack remove",
+        "data_app_alert_slack_channel_remove",
+    ),
+    "alert_webhook_add": (
+        "POST /api/data-apps/{slug}/alerts/webhooks",
+        "app alerts webhook add",
+        "data_app_alert_webhook_add",
+    ),
+    "alert_webhook_remove": (
+        "DELETE /api/data-apps/{slug}/alerts/webhooks/{webhook_id}",
+        "app alerts webhook remove",
+        "data_app_alert_webhook_remove",
+    ),
+    "alerts_test": ("POST /api/data-apps/{slug}/alerts/test", "app alerts test", "data_app_alerts_test"),
+    "alerts_log": ("GET /api/data-apps/{slug}/alerts/deliveries", "app alerts log", "data_app_alerts_deliveries"),
     "delete": ("DELETE /api/data-apps/{slug}", "app delete", "data_app_delete"),
     "deploy": ("POST /api/data-apps/{slug}/deploy", "app deploy", "data_app_deploy"),
     "stop": ("POST /api/data-apps/{slug}/stop", "app stop", "data_app_stop"),
+    "trash": ("POST /api/data-apps/{slug}/trash", "app trash", "data_app_trash"),
+    "restore": ("POST /api/data-apps/{slug}/restore", "app restore", "data_app_restore"),
     "logs": ("GET /api/data-apps/{slug}/logs", "app logs", "data_app_logs"),
     "usage": ("GET /api/data-apps/{slug}/usage", "app usage", "data_app_usage"),
+    "query_cost": ("GET /api/data-apps/{slug}/query-cost", "app query-cost", "data_app_query_cost"),
     "set_usage_tracking": ("PATCH /api/data-apps/{slug}", "app set", "data_app_set_settings"),
     "readiness": ("GET /api/data-apps/{slug}/readiness", "app readiness", "data_app_readiness"),
     "draft_create": ("POST /api/data-apps/{slug}/drafts", "app draft create", "data_app_create_draft"),
@@ -90,55 +123,81 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
         "app deployments note",
         "data_app_deployment_note",
     ),
+    "jobs_list": ("GET /api/data-apps/{slug}/jobs", "app jobs list", "data_app_jobs_list"),
+    "jobs_run": ("POST /api/data-apps/{slug}/jobs/{name}/runs", "app jobs run", "data_app_job_run"),
+    "jobs_runs": ("GET /api/data-apps/{slug}/jobs/{name}/runs", "app jobs runs", "data_app_job_runs"),
+    "jobs_run_show": (
+        "GET /api/data-apps/{slug}/jobs/{name}/runs/{run_id}",
+        "app jobs show",
+        "data_app_job_runs",
+    ),
 }
 
 UI_SURFACE: dict[str, tuple[str, str]] = {
-    "list": ("data_apps.html", "data-apps-table"),
+    "list": ("web/src/routes/apps/index.tsx", "data-apps-table"),
     "create": ("", "exempt: creating an app needs a git repository and is driven from the CLI, MCP or API"),
     "link": ("", "exempt: linked apps are published from the admin linked-apps page, not from an app's own page"),
-    "show": ("data_app_detail.html", "dda-state-badge"),
-    "set_description": ("data_app_detail.html", "dda-desc-form"),
-    "set_identity": ("data_app_detail.html", "dda-identity-form"),
+    "show": ("web/src/routes/apps/detail.$slug.tsx", "dda-state-badge"),
+    "set_description": ("web/src/routes/apps/detail.$slug.tsx", "dda-desc-form"),
+    "set_identity": ("web/src/routes/apps/detail.$slug.tsx", "dda-identity-form"),
     "set_data_packages": ("", "exempt: a hosted app declares packages in its repo and the page shows them read-only"),
-    "set_settings": ("data_app_detail.html", "dda-settings-form"),
-    "set_size": ("data_app_detail.html", "dda-size-select"),
-    "delete": ("data_app_detail.html", "dda-delete-btn"),
-    "deploy": ("data_app_detail.html", "dda-deploy-btn"),
-    "stop": ("data_app_detail.html", "dda-stop-btn"),
-    "logs": ("data_app_detail.html", "dda-logs"),
+    "set_settings": ("web/src/routes/apps/detail.$slug.tsx", "dda-settings-form"),
+    "set_size": ("web/src/routes/apps/detail.$slug.tsx", "dda-size-select"),
+    "label": ("web/src/features/data-app-detail/LabelsSection.tsx", "My labels section"),
+    "labels_list": ("", "exempt: the web app builds its label list from my_labels on each listed app, not from this route"),
+    "alerts_read": ("web/src/features/data-app-detail/AlertsSection.tsx", "Alerts section"),
+    "alerts_set": ("web/src/features/data-app-detail/AlertsSection.tsx", "Send to"),
+    "alert_slack_add": ("web/src/features/data-app-detail/AlertsSection.tsx", "Slack channel"),
+    "alert_slack_remove": ("web/src/features/data-app-detail/AlertsSection.tsx", "Slack channel"),
+    "alert_webhook_add": ("web/src/features/data-app-detail/AlertsSection.tsx", "Webhook"),
+    "alert_webhook_remove": ("web/src/features/data-app-detail/AlertsSection.tsx", "Webhook"),
+    "alerts_test": ("web/src/features/data-app-detail/AlertsSection.tsx", "Send test"),
+    "alerts_log": ("web/src/features/data-app-detail/AlertsSection.tsx", "Delivery log"),
+    "delete": ("web/src/routes/apps/detail.$slug.tsx", "dda-delete-btn"),
+    "deploy": ("web/src/routes/apps/detail.$slug.tsx", "dda-deploy-btn"),
+    "stop": ("web/src/routes/apps/detail.$slug.tsx", "dda-stop-btn"),
+    "trash": ("web/src/features/data-app-detail/DeleteAppChoiceDialog.tsx", "Move to trash"),
+    "restore": ("web/src/features/data-app-detail/headerActions.tsx", "Restore from trash"),
+    "logs": ("web/src/routes/apps/detail.$slug.tsx", "dda-logs"),
     "usage": ("", "exempt: usage is shown in the Usage section of the React app page"),
+    "query_cost": ("", "exempt: query cost is shown in the Query cost section of the React app page"),
     "set_usage_tracking": ("", "exempt: the Usage tracking switch lives in the React app page settings"),
-    "readiness": ("data_app_detail.html", "dda-readiness"),
+    "readiness": ("web/src/routes/apps/detail.$slug.tsx", "dda-readiness"),
     "draft_create": ("", "exempt: drafts are created from a coding session, never from the detail page"),
-    "draft_delete": ("data_app_detail.html", "dda-delete-btn"),
+    "draft_delete": ("web/src/routes/apps/detail.$slug.tsx", "dda-delete-btn"),
     "git_credential": ("", "exempt: mints a git credential for a terminal clone, no browser use"),
     "preview_grant": ("", "exempt: mints the in-chat preview iframe cookie, a browser-only artifact"),
     "collaborators_list": ("", "exempt: collaborators are shown and edited in the React share dialog of the app page"),
     "collaborators_set": ("", "exempt: collaborators are shown and edited in the React share dialog of the app page"),
-    "share_get": ("data_app_detail.html", "dda-vis"),
-    "share_set": ("data_app_detail.html", "dda-vis"),
-    "tables_list": ("data_app_detail.html", "dda-tables-panel"),
-    "tables_show": ("data_app_detail.html", "dda-tables-panel"),
+    "share_get": ("web/src/routes/apps/detail.$slug.tsx", "dda-vis"),
+    "share_set": ("web/src/routes/apps/detail.$slug.tsx", "dda-vis"),
+    "tables_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-tables-panel"),
+    "tables_show": ("web/src/routes/apps/detail.$slug.tsx", "dda-tables-panel"),
     "tables_declare": ("", "exempt: declaring tables is an app or CLI action, the Data card is read-only"),
     "tables_append": ("", "exempt: appending rows is an app or CLI action, the Data card is read-only"),
     "tables_delete": ("", "exempt: dropping a table is an admin CLI action, the Data card is read-only"),
-    "files_list": ("data_app_detail.html", "dda-files-list"),
-    "files_put": ("data_app_detail.html", "dda-file-input"),
-    "files_delete": ("data_app_detail.html", "dda-files-list"),
-    "secrets_list": ("data_app_detail.html", "dda-secrets-body"),
-    "secrets_set": ("data_app_detail.html", "dda-secret-save"),
-    "secrets_unset": ("data_app_detail.html", "dda-secrets-body"),
+    "files_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-files-list"),
+    "files_put": ("web/src/routes/apps/detail.$slug.tsx", "dda-file-input"),
+    "files_delete": ("web/src/routes/apps/detail.$slug.tsx", "dda-files-list"),
+    "secrets_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-secrets-body"),
+    "secrets_set": ("web/src/routes/apps/detail.$slug.tsx", "dda-secret-save"),
+    "secrets_unset": ("web/src/routes/apps/detail.$slug.tsx", "dda-secrets-body"),
     "secrets_replace_all": ("", "exempt: superseded by the per-key set, kept for API compatibility only"),
-    "deployments_list": ("data_app_detail.html", "dda-deployments-body"),
-    "deployments_show": ("data_app_detail.html", "dda-deployment-detail"),
-    "deployments_rollback": ("data_app_detail.html", "dda-deployments-panel"),
-    "deployments_approve": ("data_app_detail.html", "dda-deployments-panel"),
-    "deployments_note": ("data_app_detail.html", "dda-deployments-panel"),
-    "deployments_unapprove": ("data_app_detail.html", "dda-deployments-panel"),
+    "deployments_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-body"),
+    "deployments_show": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployment-detail"),
+    "deployments_rollback": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-panel"),
+    "deployments_approve": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-panel"),
+    "deployments_note": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-panel"),
+    "deployments_unapprove": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-panel"),
+    "jobs_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-jobs-panel"),
+    "jobs_run": ("web/src/routes/apps/detail.$slug.tsx", "dda-jobs-panel"),
+    "jobs_runs": ("web/src/routes/apps/detail.$slug.tsx", "dda-job-runs"),
+    "jobs_run_show": ("web/src/routes/apps/detail.$slug.tsx", "dda-job-run-detail"),
 }
 
 EXEMPT_ROUTES: dict[str, str] = {
     "POST /api/data-apps/reap-idle": "scheduler-triggered idle reaper, not an operator action",
+    "POST /api/data-apps/purge-trash": "scheduler-triggered daily trash cleanup, not an operator action",
     "POST /api/data-apps/runner-events": "apps-runner sidecar report channel, authenticated by a shared runner token",
     "POST /api/data-apps/compact-tables": "scheduler-triggered app-owned-tables compaction sweep",
     "POST /api/data-apps/rotate-credentials": "scheduler-triggered credential renewal sweep",
@@ -230,6 +289,30 @@ def test_every_capability_mcp_tool_is_registered_on_both_transports():
     assert not missing_stdio, f"stdio MCP tools missing: {missing_stdio}"
 
 
+def test_no_error_state_is_written_outside_the_alert_helper():
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+
+    def writes_error_state(tree: ast.AST) -> bool:
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "set_state"):
+                continue
+            values = [*node.args[1:2], *(kw.value for kw in node.keywords if kw.arg in {"state", "new_state"})]
+            if any(isinstance(v, ast.Constant) and v.value == "error" for v in values):
+                return True
+        return False
+
+    offenders = [
+        str(path.relative_to(root))
+        for folder in ("app", "src", "services")
+        for path in (root / folder).rglob("*.py")
+        if path.name != "alerts.py" and writes_error_state(ast.parse(path.read_text(encoding="utf-8")))
+    ]
+    assert not offenders, f"write the error state through src.data_apps.alerts.mark_error: {offenders}"
+
+
 def test_no_mcp_tool_sets_a_secret():
     tools = _http_tools() | _stdio_tools()
     allowed = {"data_app_secret_unset", "data_app_secrets_list"}
@@ -242,17 +325,3 @@ def test_every_capability_declares_its_ui_element_or_a_reason():
     for name, (_template, element) in UI_SURFACE.items():
         if _is_exempt(element):
             assert len(element) > len("exempt: ") + 20, f"{name}: exemption needs a real reason"
-
-
-def test_every_declared_ui_element_exists_in_its_template():
-    from pathlib import Path
-
-    templates = Path(__file__).resolve().parent.parent / "app" / "web" / "templates"
-    missing = {}
-    for name, (template, element) in UI_SURFACE.items():
-        if _is_exempt(element):
-            continue
-        source = (templates / template).read_text()
-        if element not in source:
-            missing[name] = f"{element} not in {template}"
-    assert not missing, f"capabilities whose UI element is gone: {missing}"

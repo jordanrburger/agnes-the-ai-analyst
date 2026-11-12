@@ -72,6 +72,7 @@ export function ResourceName({
   const card = variant === 'card'
   const titleNode = href ? (
     <a
+      title={title}
       {...linkProps}
       href={href}
       className="resource-name__title"
@@ -81,7 +82,7 @@ export function ResourceName({
       {title}
     </a>
   ) : (
-    <span className="resource-name__title" data-card-title="">
+    <span className="resource-name__title" title={title} data-card-title="">
       {title}
     </span>
   )
@@ -123,7 +124,7 @@ export function ResourceName({
         ) : (
           alignWithExpand && <span aria-hidden className="resource-name__expand-slot" />
         ))}
-      {mark ?? (kind && <KindTile kind={kind} tone={tone} size={card ? 40 : nested ? 24 : 32} />)}
+      {mark ?? (kind && <KindTile kind={kind} tone={tone} size={card ? 32 : nested ? 24 : 32} />)}
       <span className="resource-name__text">
         <span className="resource-name__line">
           {titleNode}

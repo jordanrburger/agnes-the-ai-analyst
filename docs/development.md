@@ -50,12 +50,12 @@ The toolbar is mounted innermost so it sees raw HTML before
 `ContentTypeGZipMiddleware` compresses the body, and gated by `DEBUG=1` —
 **never imported in production**. It ships in the `server` extra (build-once: the image validated in dev is
 the one promoted to prod, differing only by `DEBUG`), which
-`uv pip install ".[dev,server]"` pulls in.
+`uv sync --frozen --extra dev --extra server` pulls in.
 
 ### Enabling it
 
 ```bash
-DEBUG=1 uv run uvicorn app.main:app --reload --port 8011
+DEBUG=1 uv run --frozen uvicorn app.main:app --reload --port 8011
 ```
 
 Or persist in `.env` at repo root (auto-loaded by uvicorn):
@@ -132,8 +132,8 @@ block, JSON 500 body).
 ## Running locally
 
 ```bash
-uv pip install ".[dev,server]"
-DEBUG=1 LOCAL_DEV_MODE=1 uv run uvicorn app.main:app --reload --port 8000
+uv sync --frozen --extra dev --extra server
+DEBUG=1 LOCAL_DEV_MODE=1 uv run --frozen uvicorn app.main:app --reload --port 8000
 ```
 
 Open `http://localhost:8000/dashboard`.

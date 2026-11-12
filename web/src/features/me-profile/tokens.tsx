@@ -19,6 +19,7 @@ import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import { computeStatus, parseDate, relTime } from '../tokens/status'
 import { profileKeys, type MeProfileApi, type TokenItem } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 const STATUS_LABEL = {
   active: 'Active',
@@ -81,7 +82,7 @@ export function tokensMeta(tokens: TokenItem[] | undefined): string | undefined 
   if (expiring) return `${expiring} expiring`
   const expired = statuses.filter((s) => s === 'expired').length
   if (expired) return `${expired} expired`
-  return `${tokens.length} ${tokens.length === 1 ? 'token' : 'tokens'}`
+  return pluralize(tokens.length, 'token')
 }
 
 export function useTokensQuery(api: MeProfileApi) {
@@ -154,7 +155,6 @@ function CreateTokenDialog({
         <Label>Expires in</Label>
         <Select
           aria-label="Expires in"
-          sizing="medium"
           items={EXPIRY_ITEMS}
           value={days}
           onValueChange={(value) => setDays(String(value))}

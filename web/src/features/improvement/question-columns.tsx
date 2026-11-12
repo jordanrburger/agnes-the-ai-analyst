@@ -1,12 +1,20 @@
 import { Badge, Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { useEffect, useState } from 'react'
-import { AppLink, RowActions, Timestamp, type Column, type RowAction } from '../../patterns'
+import {
+  AppLink,
+  RowActions,
+  Timestamp,
+  TitleCell,
+  type Column,
+  type RowAction,
+} from '../../patterns'
 import { newRequestPath } from '../decisions/requests'
 import { decisionPath } from '../decisions/types'
 import { DialogShell } from '../../patterns/DialogShell'
+import { StatusMark } from '../../patterns/StatusMark'
 import type { OpenQuestion } from './types'
 
-export type QuestionView = 'open' | 'answered' | 'dismissed' | 'decided'
+export type QuestionView = 'open' | 'not_question' | 'answered' | 'dismissed' | 'decided'
 
 export const QUESTION_VIEWS: readonly { id: QuestionView; label: string }[] = [
   { id: 'open', label: 'Open' },
@@ -15,17 +23,32 @@ export const QUESTION_VIEWS: readonly { id: QuestionView; label: string }[] = [
   { id: 'decided', label: 'Decided' },
 ]
 
+export const ROUTED_QUESTION_VIEWS: readonly { id: QuestionView; label: string }[] = [
+  { id: 'open', label: 'Open' },
+  { id: 'not_question', label: 'Not questions' },
+  { id: 'answered', label: 'Answered' },
+  { id: 'dismissed', label: 'Dismissed' },
+  { id: 'decided', label: 'Decided' },
+]
+
+export function inQuestionView(row: OpenQuestion, view: QuestionView, routed: boolean): boolean {
+  if (!routed) return row.status === view
+  if (view === 'not_question') return row.status === 'open' && row.is_question === false
+  if (view === 'open') return row.status === 'open' && row.is_question !== false
+  return row.status === view
+}
+
 export function questionSearchText(row: OpenQuestion): string[] {
   return [...row.wordings.map((wording) => wording.subject), row.domain?.name ?? '']
 }
 
-export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
+const baseQuestionColumns = (openHref: (questionId: string) => string): Column<OpenQuestion>[] => [
   {
     id: 'question',
     header: 'Question',
     cell: (row) => (
       <>
-        {row.subject}{' '}
+        <TitleCell href={openHref(row.question_id)} title={row.subject} />
         {row.wordings.length > 1 && (
           <Badge variant="pill" color="gray-inverse">
             {row.wordings.length} wordings
@@ -37,9 +60,9 @@ export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
           </Badge>
         )}{' '}
         {row.reopened && (
-          <Badge variant="pill" color="orange-inverse" title="Asked again after it was decided">
-            Reopened
-          </Badge>
+          <span title="Asked again after it was decided">
+            <StatusMark tone="needs-you" label="Reopened" />
+          </span>
         )}
         {row.status === 'decided' && row.decision_id && (
           <>
@@ -64,10 +87,68 @@ export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
     header: 'Domain',
     headTitle: 'Whose decision rights the question falls under',
     compact: 'hide',
-    cell: (row) => row.domain?.name ?? 'None',
+    cell: (row) =>
+      row.domain ? (
+        <>
+          {row.domain.name}
+          {row.domain_suggested && (
+            <>
+              {' '}
+              <Badge
+                variant="pill"
+                color="gray-inverse"
+                title="Suggested from the gaps in the same conversations or the domain's wording; set it to confirm"
+              >
+                Suggested
+              </Badge>
+            </>
+          )}
+        </>
+      ) : (
+        'None'
+      ),
   },
   { id: 'last', header: 'Last asked', cell: (row) => <Timestamp value={row.last_seen_at} /> },
 ]
+
+const TOPIC_COLUMN: Column<OpenQuestion> = {
+  id: 'topic',
+  header: 'Conversation Topic',
+  headTitle: 'The Conversation Topic most of the conversations asking it sit in',
+  compact: 'hide',
+  cell: (row) => {
+    const flagged = row.topics.find((topic) => topic.finding_id)
+    const topic = flagged ?? row.topics[0]
+    if (!topic) return '–'
+    return (
+      <>
+        {topic.topic_name ?? 'Not named yet'}
+        {flagged && (
+          <>
+            {' '}
+            <Badge
+              variant="pill"
+              color="orange-inverse"
+              title="People in this Topic keep running into knowledge nobody wrote down"
+            >
+              Topic Finding
+            </Badge>
+          </>
+        )}
+      </>
+    )
+  },
+}
+
+export function questionColumns(
+  openHref: (questionId: string) => string,
+  showTopic = false,
+): Column<OpenQuestion>[] {
+  const columns = baseQuestionColumns(openHref)
+  if (!showTopic) return columns
+  const [question, ...rest] = columns
+  return question ? [question, TOPIC_COLUMN, ...rest] : [TOPIC_COLUMN]
+}
 
 export function questionActions(
   row: OpenQuestion,
@@ -119,7 +200,11 @@ export function AnswerDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={() => onAnswer(answer)} disabled={busy || answer.trim() === ''}>
+          <Button
+            onClick={() => onAnswer(answer)}
+            disabled={busy}
+            disabledReason={answer.trim() === '' ? 'Write an answer first.' : undefined}
+          >
             {busy ? 'Sending…' : 'Send to review'}
           </Button>
         </>

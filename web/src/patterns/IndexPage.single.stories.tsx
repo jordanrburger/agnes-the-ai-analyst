@@ -232,7 +232,7 @@ function Datasets({
     : undefined
   return (
     <IndexPage<Dataset>
-      header={{ title: withViews ? undefined : 'Datasets', count: withViews ? 'auto' : undefined }}
+      header={{ title: 'Datasets', count: withViews ? 'auto' : undefined }}
       viewsModel={viewsModel}
       query={loaded(DATASETS)}
       search={{

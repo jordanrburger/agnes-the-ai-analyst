@@ -24,7 +24,8 @@ export function useProposalDecisions(client: ImprovementApi) {
     )
     setProgress(null)
     await refreshAfterDecision(queryClient)
-    const message = decisionMessage(body.decision, outcomes)
+    void client.refreshRail()
+    const message = decisionMessage(body, outcomes)
     toast(message.text, message.tone)
     if (hasDetailedFailures(outcomes)) setReport({ verdict: body.decision, outcomes })
     return outcomes

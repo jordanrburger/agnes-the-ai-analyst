@@ -43,7 +43,7 @@ def select_in(worktree: Path, base: str, head: str) -> dict[str, Any]:
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip())
     git(worktree, "clean", "-qfdx", "-e", "node_modules")
-    selection = Selector(Repo(worktree, base, head), _worker["map"]).run()
+    selection = Selector(Repo(worktree, base, head), _worker["map"], _worker["sample_hot_scopes"]).run()
     durations = _worker["durations"]
     total = sum(durations.values())
     if selection.full:
@@ -68,8 +68,9 @@ def caught_nodes(failing_nodes: set[str], outcome: dict[str, Any]) -> set[str]:
     return {node for node in failing_nodes if node.split("::", 1)[0] in files or test_id(node) in tests}
 
 
-def init_worker(slots: Any, map_path: str | None) -> None:
+def init_worker(slots: Any, map_path: str | None, sample_hot_scopes: bool) -> None:
     _worker["path"] = Path(slots.get())
+    _worker["sample_hot_scopes"] = sample_hot_scopes
     _worker["map"] = load_map(Path(map_path)) if map_path else None
     _worker["durations"] = read_durations(REPO)
 
@@ -80,7 +81,11 @@ def run_one(job: tuple[str, str, str]) -> dict[str, Any]:
 
 
 def replay(
-    jobs: list[tuple[str, str, str]], workers: int, map_path: Path | None, progress: Callable[[int, int], None]
+    jobs: list[tuple[str, str, str]],
+    workers: int,
+    map_path: Path | None,
+    progress: Callable[[int, int], None],
+    sample_hot_scopes: bool = False,
 ) -> list[dict[str, Any]]:
     with tempfile.TemporaryDirectory(prefix="selection-recall-") as tmp:
         paths = []
@@ -93,7 +98,7 @@ def replay(
             slots = manager.Queue()
             for path in paths:
                 slots.put(str(path))
-            initargs = (slots, str(map_path) if map_path else None)
+            initargs = (slots, str(map_path) if map_path else None, sample_hot_scopes)
             with ProcessPoolExecutor(max_workers=workers, initializer=init_worker, initargs=initargs) as pool:
                 results = []
                 for index, outcome in enumerate(pool.map(run_one, jobs), 1):
@@ -127,6 +132,11 @@ def main(argv: list[str] | None = None) -> int:
         "--map", type=Path, help="Gzipped JSON map from coverage_map.py. Without one only the rules run."
     )
     parser.add_argument("--skip-typical", action="store_true")
+    parser.add_argument(
+        "--sample-hot-scopes",
+        action="store_true",
+        help="replay the pull-request lane, which samples the covering tests of hot scopes",
+    )
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--json", type=Path, help="write per-change results here")
@@ -150,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         max(1, args.jobs),
         args.map,
         lambda done, total: print(f"\rreplayed {done}/{total}", end="", file=sys.stderr, flush=True),
+        args.sample_hot_scopes,
     )
     print(file=sys.stderr)
     faulty_rows = []
@@ -170,7 +181,8 @@ def main(argv: list[str] | None = None) -> int:
     caught = sum(row["caught"] for row in faulty_rows)
     print()
     layers = "rule layer only (no coverage map)" if args.map is None else f"rule layer and coverage map {args.map.name}"
-    print(f"selector: coverage_select, {layers}, the current working tree replayed on each historical head")
+    lane = "pull-request lane, hot scopes sampled" if args.sample_hot_scopes else "every covering test of hot scopes"
+    print(f"selector: coverage_select, {layers}, {lane}, the current working tree replayed on each historical head")
     print(f"changes replayed: {total} (skipped, commit not available: {skipped})")
     for kind in ("unbiased", "escape"):
         group = [row for row in faulty_rows if row["kind"] == kind]

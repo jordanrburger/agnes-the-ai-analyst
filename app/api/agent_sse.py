@@ -181,6 +181,8 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
             "reason": frame.get("reason"),
             "budget": frame.get("budget"),
         }
+    if ftype == "context_cleared":
+        return {"type": "CONTEXT_CLEARED", "message_id": frame.get("message_id")}
     if ftype == "done":
         return {"type": "RUN_FINISHED"}
     if ftype == "error":

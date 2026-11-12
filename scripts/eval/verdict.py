@@ -25,7 +25,9 @@ def paired_interval(diffs: list[float], *, resamples: int, seed: int) -> tuple[f
     return stats[int(0.025 * resamples)], stats[int(0.975 * resamples) - 1]
 
 
-def decide(diffs: list[float], *, bar: float, resamples: int, seed: int, next_test: str) -> Comparison:
+def decide(
+    diffs: list[float], *, bar: float, resamples: int, seed: int, next_test: str, no_below: float | None = None
+) -> Comparison:
     if not diffs:
         return Comparison(0.0, 0.0, 0.0, 0, "inconclusive", next_test)
     low, high = paired_interval(diffs, resamples=resamples, seed=seed)
@@ -33,7 +35,7 @@ def decide(diffs: list[float], *, bar: float, resamples: int, seed: int, next_te
     verdict: Verdict
     if m >= bar and low > 0:
         verdict = "earns"
-    elif high < bar:
+    elif high < (bar if no_below is None else no_below):
         verdict = "does_not_earn"
     else:
         verdict = "inconclusive"

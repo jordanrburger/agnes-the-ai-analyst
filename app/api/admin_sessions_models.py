@@ -22,6 +22,7 @@ class SessionOutcome(BaseModel):
     outcome_type: str | None = None
     failure_type: str | None = None
     category: str | None = None
+    category_id: str | None = None
     confidence: float | None = None
     decided_by: str | None = None
     label: str | None = None
@@ -102,6 +103,7 @@ class SessionListResponse(BaseModel):
     limit: int
     offset: int
     next_offset: int | None = None
+    next_cursor: str | None = None
 
 
 class SessionSearchReport(BaseModel):

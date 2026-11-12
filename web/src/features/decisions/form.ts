@@ -19,13 +19,31 @@ export type DecisionFormValues = {
   review_by: string
 }
 
-export function emptyDecisionForm(superseding: boolean, isAdmin: boolean): DecisionFormValues {
+export function pickedArea(
+  values: FormValues,
+  predecessorArea?: string | null,
+): string | undefined {
+  const chosen = String(values.domain_id ?? '')
+  if (chosen === SAME_DOMAIN) return predecessorArea ?? undefined
+  return [NO_DOMAIN_CHOSEN, ORGANIZATION_WIDE, ''].includes(chosen) ? undefined : chosen
+}
+
+export function forSomeoneElse(decidedBy: unknown, me: string): boolean {
+  const chosen = String(decidedBy ?? '').trim()
+  return chosen !== '' && chosen !== me
+}
+
+export function emptyDecisionForm(
+  superseding: boolean,
+  isAdmin: boolean,
+  me = '',
+): DecisionFormValues {
   return {
     title: '',
     statement: '',
     rationale: '',
     domain_id: superseding ? SAME_DOMAIN : isAdmin ? ORGANIZATION_WIDE : NO_DOMAIN_CHOSEN,
-    decided_by_user_id: '',
+    decided_by_user_id: me,
     review_by: '',
   }
 }
@@ -66,15 +84,26 @@ export function domainRequired(superseding: boolean, isAdmin: boolean): boolean 
   return !superseding && !isAdmin
 }
 
+export interface AreaWords {
+  label: string
+  choose: string
+}
+
+export const areaWords = (knowledge: boolean): AreaWords =>
+  knowledge
+    ? { label: 'Subject', choose: 'Choose a subject' }
+    : { label: 'Area', choose: 'Choose an area' }
+
 export function domainOptions(
   domains: DecisionDomain[],
   superseding: boolean,
   isAdmin: boolean,
+  words: AreaWords = areaWords(false),
 ): SelectOption[] {
   return [
     ...(superseding ? [{ value: SAME_DOMAIN, label: 'Same as the decision it replaces' }] : []),
     ...(domainRequired(superseding, isAdmin)
-      ? [{ value: NO_DOMAIN_CHOSEN, label: 'Choose a domain' }]
+      ? [{ value: NO_DOMAIN_CHOSEN, label: words.choose }]
       : []),
     ...(isAdmin ? [{ value: ORGANIZATION_WIDE, label: 'Organization-wide (admins only)' }] : []),
     ...domains.map((domain) => ({ value: domain.id, label: domain.name })),

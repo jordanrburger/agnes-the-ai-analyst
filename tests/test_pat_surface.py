@@ -12,6 +12,7 @@ The contract under test (docs/brainstorms/2026-07-28-stack-scoped-admin-surface.
 """
 
 import hashlib
+import importlib
 import tempfile
 
 import pytest
@@ -145,7 +146,12 @@ def test_agent_scoped_session_tokens_get_stack_surface(fresh_db):
         from app.auth.pat_resolver import resolve_token_to_user
 
         for scope, expect_stack in (("chat", True), ("mcp-oauth", True), ("general", False)):
-            jwt = create_access_token(user_id="u3", email="u3@test", extra_claims={"scope": scope})
+            if scope == "mcp-oauth":
+                from tests.helpers.auth import mint_mcp_oauth_token
+
+                jwt = mint_mcp_oauth_token("u3", "u3@test")
+            else:
+                jwt = create_access_token(user_id="u3", email="u3@test", extra_claims={"scope": scope})
             user, reason = resolve_token_to_user(conn, jwt, request=None)
             assert reason is None, scope
             if expect_stack:
@@ -233,6 +239,8 @@ def _rbac_env(monkeypatch, *, admin: bool, stack_tables: list[str]):
 
     import src.repositories as repos_mod
 
+    importlib.import_module("connectors.internal.registry")
+
     class _FakePkgRepo:
         def list_member_table_ids(self, pkg_ids):
             return list(stack_tables)
@@ -294,8 +302,11 @@ def test_non_admin_ignores_surface_value(fresh_db, monkeypatch):
 
 def _bq_pass_env(monkeypatch, *, admin: bool, row_id: str, bq_fqn: str | None = None):
     import app.api.query as query_mod
+    from src.rbac import _credential_surface
 
-    monkeypatch.setattr(query_mod, "is_user_admin", lambda uid, conn=None: admin)
+    monkeypatch.setattr(
+        query_mod, "is_unrestricted_admin", lambda user, conn=None: admin and _credential_surface(user) == "all"
+    )
     row = {"id": row_id, "name": row_id, "source_type": "bigquery", "bucket": "ds", "source_table": "tbl"}
     if bq_fqn:
         row["bq_fqn"] = bq_fqn

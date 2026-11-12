@@ -50,8 +50,8 @@ def test_unlisted_host_denied_before_dns():
 
 def test_metadata_endpoints_denied_even_if_allowlisted():
     r = _resolver_for("93.184.216.34")
-    for host in ("metadata.google.internal", "169.254.169.254", "metadata.goog", "fd00:ec2::254"):
-        d = decide(host, 80, [host], resolver=r)
+    for host in ("metadata.google.internal", "169.254.169.254", "metadata.goog", "fd00:ec2::254", "fd20:ce::254"):
+        d = decide(host, 80, [host], resolver=r, block_private=False)
         assert not d.allowed, host
         assert "always blocked" in d.reason
 
@@ -67,6 +67,9 @@ def test_rebinding_to_link_local_denied():
     )
     assert not d.allowed
     assert "169.254" in d.reason
+    assert not decide(
+        "api.example.com", 443, ["*"], resolver=_resolver_for("fd20:ce::254"), block_private=False
+    ).allowed
 
 
 def test_private_ranges_denied_by_default_allowed_when_disabled():
@@ -239,7 +242,7 @@ def test_a_second_request_on_a_pooled_connection_never_reaches_the_first_host():
                     if not data:
                         break
                     got.append(data)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi")
             await writer.drain()
@@ -260,9 +263,7 @@ def test_a_second_request_on_a_pooled_connection_never_reaches_the_first_host():
         await w.drain()
         # ...and immediately pipeline a second request for a host that is
         # NOT allowlisted, the way a pooling client would.
-        w.write(
-            "GET http://evil.example.net/steal HTTP/1.1\r\nHost: evil.example.net\r\nCookie: secret\r\n\r\n".encode()
-        )
+        w.write(b"GET http://evil.example.net/steal HTTP/1.1\r\nHost: evil.example.net\r\nCookie: secret\r\n\r\n")
         await w.drain()
         assert (await r.read(4096)).startswith(b"HTTP/1.1 200")
         w.close()

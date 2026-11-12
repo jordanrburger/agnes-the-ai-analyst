@@ -441,6 +441,11 @@ def get_current_user(
         payload = verify_token(token) or {}
         if payload.get("typ") in ("pat", "agent_pat"):
             user["token_type"] = payload.get("typ")
+        from app.auth.pat_resolver import DATA_APP_SERVICE_SCOPE_PREFIX
+
+        scope = payload.get("scope") or ""
+        if scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
+            user["data_app_slug"] = scope[len(DATA_APP_SERVICE_SCOPE_PREFIX) :]
         # Park chat-session claim on request.state so the BQ scan accumulator
         # in app/api/query.py can charge the per-session budget bucket.
         _stash_chat_session_id_from_token(request, token)
@@ -455,7 +460,7 @@ def _maybe_view_as(user: dict, conn: duckdb.DuckDBPyConnection) -> Optional[dict
     """The TARGET's user row when this request is a live read-only view-as,
     else ``None`` (the caller keeps their own identity).
 
-    Four conditions, all re-evaluated on EVERY request — the ticket carries no
+    Each condition below is re-evaluated on EVERY request — the ticket carries no
     authority of its own (``app/auth/view_as.py``), exactly like an
     ``AgentPrincipal``'s intersection is rebuilt per request rather than baked
     into its token:
@@ -488,6 +493,11 @@ def _maybe_view_as(user: dict, conn: duckdb.DuckDBPyConnection) -> Optional[dict
     from app.auth.access import is_user_admin
 
     if not is_user_admin(ticket.viewer_user_id, conn):
+        return None
+
+    from app.auth.view_as import viewer_still_permitted
+
+    if not viewer_still_permitted(ticket.viewer_user_id, ticket.target_user_id, conn):
         return None
 
     from src.repositories import users_repo
@@ -575,6 +585,24 @@ def _request_credential(request: Request) -> tuple[str | None, dict]:
     return token, verify_token_allow_expired(token) or {}
 
 
+def request_credential_anchor_claims(request: Request) -> dict[str, Any]:
+    from app.auth.pat_resolver import credential_anchor_claims
+
+    authenticated_payload = getattr(request.state, "token_payload", None) or {}
+    return credential_anchor_claims(authenticated_payload, request_credential_token(request))
+
+
+def request_credential_lineage_claims(request: Request) -> dict[str, Any]:
+    from app.auth.pat_resolver import lineage_claims
+
+    return lineage_claims(getattr(request.state, "token_payload", None) or {})
+
+
+def request_credential_token(request: Request) -> str | None:
+    token, _payload = _request_credential(request)
+    return token
+
+
 def non_interactive_credential_kind(request: Request) -> Optional[str]:
     """Name the non-interactive credential kind on ``request``, or None.
 
@@ -611,6 +639,14 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
         # as an interactive session because only Authorization/cookie are
         # inspected here.
         return "a Storage API token"
+    return _non_interactive_token_kind(token, payload)
+
+
+def non_interactive_token_kind(token: str) -> Optional[str]:
+    return _non_interactive_token_kind(token, verify_token_allow_expired(token) or {})
+
+
+def _non_interactive_token_kind(token: Optional[str], payload: dict) -> Optional[str]:
     if token:
         from app.auth.scheduler_token import is_scheduler_token
 
@@ -654,14 +690,6 @@ def revocable_credential_id(request: Request) -> Optional[str]:
     None: there is no row to bind to, so a token minted from one is
     unconstrained exactly as it was before.
 
-    Used by ``app.api.data_apps`` to stamp
-    ``pat_resolver.PARENT_TOKEN_ID_CLAIM`` onto a minted ``data-app-git:``
-    credential, so revoking the PAT that asked for it revokes the credential
-    too. Sibling of ``non_interactive_credential_kind`` in shape and for the
-    same reason: a plain function, not a dependency, so a surface that cannot
-    take a FastAPI ``Depends(...)`` reuses it verbatim instead of growing a
-    hand-rolled copy that silently drifts.
-
     Classifies the CREDENTIAL, not the caller's authority: it says nothing
     about whether the token is valid, live, or authorized. Callers must still
     authenticate the request separately — in practice this runs behind
@@ -680,11 +708,39 @@ def is_chat_session_credential(request: Request) -> bool:
     return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") == "chat")
 
 
+def credential_chat_session_id(request: Request) -> str | None:
+    stashed = getattr(request.state, "chat_session_id", None)
+    if stashed:
+        return str(stashed)
+    _token, payload = _request_credential(request)
+    session_id = payload.get("chat_session_id")
+    return str(session_id) if session_id else None
+
+
+def credential_type(request: Request) -> str | None:
+    _token, payload = _request_credential(request)
+    typ = payload.get("typ")
+    return str(typ) if typ else None
+
+
 def is_mcp_connector_credential(request: Request) -> bool:
     _token, payload = _request_credential(request)
     return bool(
         payload.get("typ") == "session" and payload.get("scope") == "mcp-oauth" and "chat_session_id" not in payload
     )
+
+
+def is_agent_surface_credential(request: Request) -> bool:
+    _token, payload = _request_credential(request)
+    return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") in ("chat", "mcp-oauth"))
+
+
+def refuse_agent_surface_credential(request: Request) -> None:
+    if is_agent_surface_credential(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_credential_refusal("sandbox_credential_not_allowed", _SANDBOX_CREDENTIAL_MESSAGE),
+        )
 
 
 def require_session_token(request: Request, user: dict = Depends(get_current_user)) -> dict:
@@ -750,6 +806,12 @@ _STACK_SURFACE_MESSAGE = (
 )
 
 
+_SANDBOX_CREDENTIAL_MESSAGE = (
+    "This action cannot be done from a chat or agent sandbox or a connector token. "
+    "Ask the person to do it in the web UI."
+)
+
+
 def _surface_refusal(surface: str, payload: dict) -> dict:
     if payload.get("typ") == "pat" and surface == "stack":
         return _credential_refusal("stack_surface_credential", _STACK_SURFACE_MESSAGE)
@@ -758,11 +820,7 @@ def _surface_refusal(surface: str, payload: dict) -> dict:
             "credential_surface_not_allowed",
             "This token's surface is not allowed here. Use an interactive session or your own full-surface personal token.",
         )
-    return _credential_refusal(
-        "sandbox_credential_not_allowed",
-        "This action cannot be done from a chat or agent sandbox or a connector token. "
-        "Ask the person to do it in the web UI.",
-    )
+    return _credential_refusal("sandbox_credential_not_allowed", _SANDBOX_CREDENTIAL_MESSAGE)
 
 
 def require_session_or_user_pat(*, allow_stack_surface: bool = False):
@@ -892,10 +950,28 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
 
 
 _human_credential_base = require_session_or_user_pat(allow_stack_surface=False)
+_own_person_credential_base = require_session_or_user_pat(allow_stack_surface=True)
 
 
 def require_human_credential(request: Request, user: dict = Depends(get_current_user)) -> dict:
-    user = _human_credential_base(request, user)
+    return _refuse_sandbox(request, _human_credential_base(request, user))
+
+
+def require_own_person_credential(request: Request, user: dict = Depends(get_current_user)) -> dict:
+    user = _refuse_sandbox(request, _own_person_credential_base(request, user))
+    if is_mcp_connector_credential(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_credential_refusal(
+                "connector_credential_not_allowed",
+                "This action is reserved for a person in the web UI or with the token `agnes auth login` stores. "
+                "A connector token cannot do it.",
+            ),
+        )
+    return user
+
+
+def _refuse_sandbox(request: Request, user: dict) -> dict:
     denied = HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail=_credential_refusal(

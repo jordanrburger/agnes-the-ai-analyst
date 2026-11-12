@@ -115,9 +115,9 @@ def _text(value: Any) -> str | None:
 
 def _remember(bearer: str, name: str | None, version: str | None, user_agent: str | None) -> None:
     from app.auth.pat_resolver import resolve_token_to_user
-    from src.product_events import client_names, emit
+    from src.product_events import client_names
 
-    if not emit.enabled():
+    if not client_names.available():
         return
     user, _reason = resolve_token_to_user(None, bearer)
     if user is None:

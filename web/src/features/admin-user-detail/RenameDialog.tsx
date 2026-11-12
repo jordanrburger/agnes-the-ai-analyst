@@ -1,4 +1,4 @@
-import { Label, TextInput } from '@keboola/design'
+import { FormGroup, Label, TextInput } from '@keboola/design'
 import { useEffect, useState } from 'react'
 import { ConfirmAction } from '../../patterns'
 import type { AdminUser } from '../admin-users/types'
@@ -34,8 +34,10 @@ export function RenameDialog({
       onCancel={onCancel}
       onConfirm={() => onSubmit(trimmed)}
     >
-      <Label htmlFor="rename-person-input">Display name</Label>
-      <TextInput id="rename-person-input" value={name} onValueChange={setName} maxLength={200} />
+      <FormGroup>
+        <Label htmlFor="rename-person-input">Display name</Label>
+        <TextInput id="rename-person-input" value={name} onValueChange={setName} maxLength={200} />
+      </FormGroup>
     </ConfirmAction>
   )
 }

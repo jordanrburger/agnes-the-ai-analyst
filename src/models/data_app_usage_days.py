@@ -19,4 +19,6 @@ class DataAppUsageDay(Base):
     day: Mapped[date] = mapped_column(sa.Date, primary_key=True)
     user_id: Mapped[str] = mapped_column(sa.String, primary_key=True)
     opens: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default=sa.text("0"))
+    named_opens: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default=sa.text("0"))
+    named_last_opened_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     last_opened_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)

@@ -87,8 +87,10 @@ class TestRegisterAllKinds:
         "distribution-mirror",
         "analytics-rebuild",
         "collections-purge",
+        "data-app-tables-rebuild",
         "webhook-deliver",
         "artifact-webhook-deliver",
+        "data-app-alert-deliver",
         "artifact-mention-deliver",
         "artifact-watch-deliver",
         "artifact-watch-relay",
@@ -105,8 +107,11 @@ class TestRegisterAllKinds:
         "artifacts-blob-delete",
         "artifacts-reserved-expire",
         "artifacts-reconcile",
+        "artifacts-import",
+        "artifacts-import-finalize",
         "artifacts-index",
         "artifact-event-sequence",
+        "artifact-visits-close",
         "artifact-follow-backfill",
         "artifact-follow-maintenance",
         "personal-agent-provision",
@@ -114,20 +119,27 @@ class TestRegisterAllKinds:
         "personal-agent-sweep",
         "agent-notify-sweep",
         "agent-task-sweep",
+        "workflow-run",
+        "workflow-sweep",
         "personal-agent-digest",
         "personal-agent-deliver",
         "artifacts-expiry-reminders",
+        "artifacts-access-ends",
         "certified-queries-check",
         "artifacts-usage-telemetry-flush",
         "artifacts-usage-daily",
         "product-events-flush",
         "product-events-prune",
+        "product-events-unfinished-turns",
         "product-events-backfill",
         "wallet-reconcile",
         "push-deliver",
         "push-maintenance",
+        "knowledge-repository-relabel-sweep",
         "admin-queue-notifications",
         "sharepoint-crawl-watch",
+        "service-account-token-expiry",
+        "data-app-jobs-due",
         "sharepoint-origin-classify",
         "sp-acl-walk",
         "sp-membership-refresh",
@@ -140,13 +152,18 @@ class TestRegisterAllKinds:
         "sp-membership-part",
         "wallet-catalog-sync",
         "agent-job-deliveries",
+        "agent-schedule-result-post",
         "agent-job-sweep",
         "voice-call-post",
+        "workflow-phone-call-result",
         "voice-call-sweep",
+        "graph-record-reconcile",
         "artifacts-refresh",
         "artifacts-filtered-run",
         "session-facets",
         "client-session-projection",
+        "client-session-reprojection",
+        "private-session-batch-purge",
         "chat-upload-pdf-convert",
         "corporate-memory-improve",
         "support-sync",
@@ -308,7 +325,9 @@ class TestDataRefreshHandler:
         calls = []
         monkeypatch.setattr(
             "app.api.sync._run_sync",
-            lambda tables=None, source_type_filter=None, result_sink=None: calls.append((tables, source_type_filter)),
+            lambda tables=None, source_type_filter=None, result_sink=None, cancel_event=None: calls.append(
+                (tables, source_type_filter)
+            ),
         )
 
         JOB_KINDS["data-refresh"].handler({"tables": ["orders"], "source": "keboola"})
@@ -330,7 +349,7 @@ class TestDataRefreshHandler:
         register_all_kinds()
         monkeypatch.setattr(
             "app.api.sync._run_sync",
-            lambda tables=None, source_type_filter=None, result_sink=None: False,
+            lambda tables=None, source_type_filter=None, result_sink=None, cancel_event=None: False,
         )
 
         with pytest.raises(RuntimeError):
@@ -353,7 +372,7 @@ class TestDataRefreshHandler:
             "synced_tables": [],
         }
 
-        def _fake_run_sync(tables=None, source_type_filter=None, result_sink=None):
+        def _fake_run_sync(tables=None, source_type_filter=None, result_sink=None, cancel_event=None):
             if result_sink is not None:
                 result_sink.update(fake_summary)
             return True
@@ -376,7 +395,7 @@ class TestDataRefreshHandler:
         register_all_kinds()
         monkeypatch.setattr(
             "app.api.sync._run_sync",
-            lambda tables=None, source_type_filter=None, result_sink=None: None,
+            lambda tables=None, source_type_filter=None, result_sink=None, cancel_event=None: None,
         )
 
         result = JOB_KINDS["data-refresh"].handler({})
@@ -626,7 +645,7 @@ class TestSharePointFactsExtractionHandler:
     def _stub_run(self, monkeypatch, *, report=None, boom=None):
         calls: list = []
 
-        def _fake(connection_id, *, doc_ids=None, timeout_s=None, partition=None):
+        def _fake(connection_id, *, doc_ids=None, timeout_s=None, partition=None, reread=False, max_documents=None):
             calls.append(
                 {"connection_id": connection_id, "doc_ids": doc_ids, "timeout_s": timeout_s, "partition": partition}
             )

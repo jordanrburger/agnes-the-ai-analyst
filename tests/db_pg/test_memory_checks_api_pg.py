@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-pytestmark = pytest.mark.pg
+pytestmark = [pytest.mark.pg, pytest.mark.usefixtures("corporate_memory_on")]
 
 
 def _auth(token):
@@ -217,6 +217,7 @@ def test_an_admin_lists_a_proposals_checks(client, admin_headers, proposal_with_
         "status",
         "runs_per_check",
         "created_at",
+        "may_give_away_answer",
     }
     assert (first["title"], first["origin"], first["proposal_id"], first["status"]) == (
         "first",
@@ -346,6 +347,9 @@ def test_the_proposal_shows_its_latest_verification(client, admin_headers, evalu
     assert (verification["runs_per_arm"], verification["margin"]) == (3, pytest.approx(0.2))
     assert verification["cost_usd"] == pytest.approx(0.1)
     assert verification["started_at"] and verification["finished_at"]
+    counts = [verification[k] for k in ("baseline_passes", "baseline_attempts", "candidate_passes", "candidate_attempts")]
+    assert counts == [0, 3, 3, 3]
+    assert verification["worse_checks"] == []
     fresh = _propose(statement="Never checked.")
     unchecked = client.get(f"/api/memory/proposals/{fresh['id']}", headers=admin_headers)
     assert unchecked.status_code == 200

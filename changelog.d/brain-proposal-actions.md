@@ -1,2 +1,0 @@
-### Changed
-- **The proposal page puts its recommended next step on the page.** The Next step note now has the button for what it recommends (Re-run checks, Reject, Approve, Share the domain), and Reject sits beside Approve in the header instead of behind the ⋯ menu. People who cannot decide a proposal no longer see Approve or Reject. If the checks and the next step disagree with a concurrent run, the page says so and refreshes.

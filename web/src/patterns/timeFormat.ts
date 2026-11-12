@@ -1,3 +1,5 @@
+import { lookIsNext } from './look'
+
 export type TimestampInput = string | number | Date | null | undefined
 
 const RELATIVE_LIMIT_MS = 7 * 24 * 60 * 60 * 1000
@@ -29,14 +31,20 @@ const absoluteFormat = new Intl.DateTimeFormat(undefined, {
 })
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 const utcDateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
+const clock = { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' } as const
+const utcClock = { ...clock, timeZone: 'UTC' } as const
 const exactFormat = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'full',
-  timeStyle: 'medium',
+  ...clock,
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
 })
-const utcFormat = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'medium',
-  timeZone: 'UTC',
+const utcTimeFormat = new Intl.DateTimeFormat(undefined, utcClock)
+const utcDayTimeFormat = new Intl.DateTimeFormat(undefined, {
+  ...utcClock,
+  day: 'numeric',
+  month: 'short',
 })
 const relativeFormat = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
 
@@ -56,7 +64,11 @@ export function formatRelative(value: TimestampInput, now: Date = new Date()) {
   if (abs < 45) return relativeFormat.format(0, 'second')
   if (abs < 3600) return relativeFormat.format(Math.round(seconds / 60), 'minute')
   if (abs < 86400) return relativeFormat.format(Math.round(seconds / 3600), 'hour')
-  return relativeFormat.format(Math.round(seconds / 86400), 'day')
+  if (abs < 7 * 86400 || !lookIsNext())
+    return relativeFormat.format(Math.round(seconds / 86400), 'day')
+  if (abs < 30 * 86400) return relativeFormat.format(Math.round(seconds / (7 * 86400)), 'week')
+  if (abs < 365 * 86400) return relativeFormat.format(Math.round(seconds / (30 * 86400)), 'month')
+  return relativeFormat.format(Math.round(seconds / (365 * 86400)), 'year')
 }
 
 export function isRecent(value: TimestampInput, now: Date = new Date()) {
@@ -81,7 +93,10 @@ export function formatExact(value: TimestampInput, options: { dateOnly?: boolean
   const date = parseTimestamp(value)
   if (!date) return ''
   if (options.dateOnly && isCalendarDate(value)) return utcDateFormat.format(date)
-  return `${exactFormat.format(date)} · ${utcFormat.format(date)} UTC`
+  const local = exactFormat.format(date)
+  if (date.getTimezoneOffset() === 0) return local
+  const utc = (date.getDate() === date.getUTCDate() ? utcTimeFormat : utcDayTimeFormat).format(date)
+  return `${local} (${utc})`
 }
 
 function isCalendarDate(value: TimestampInput) {

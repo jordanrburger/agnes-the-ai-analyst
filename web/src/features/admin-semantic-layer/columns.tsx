@@ -1,6 +1,6 @@
-import { Badge, Button } from '@keboola/design'
-import type { ComponentProps } from 'react'
-import { Timestamp, type Column } from '../../patterns'
+import { Button } from '@keboola/design'
+import { StatusMark, Timestamp, type Column } from '../../patterns'
+import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import type {
   CoverageCell,
   CoverageSource,
@@ -8,20 +8,13 @@ import type {
   Finding,
   Mute,
   PageContext,
+  UnreadableTable,
 } from './types'
 
-type BadgeColor = ComponentProps<typeof Badge>['color']
-
-const CELL_COLOR: Record<string, BadgeColor> = {
-  ok: 'green',
-  partial: 'amber-inverse',
-  missing: 'red',
-}
-
-const CELL_LABEL: Record<string, string> = {
-  ok: 'OK',
-  partial: 'Partial',
-  missing: 'Missing',
+const CELL_STATUS: Record<string, { tone: StatusTone; label: string }> = {
+  ok: { tone: 'ready', label: 'OK' },
+  partial: { tone: 'needs-you', label: 'Partial' },
+  missing: { tone: 'failed', label: 'Missing' },
 }
 
 export function coverageColumns(
@@ -51,9 +44,7 @@ export function coverageColumns(
             aria-label={`${domain.label} for ${row.name || row.source_id}: ${cell.status}`}
             onClick={() => onOpen(row, domain.label, cell)}
           >
-            <Badge variant="pill" color={CELL_COLOR[cell.status] ?? 'gray-inverse'}>
-              {CELL_LABEL[cell.status] ?? 'n/a'}
-            </Badge>
+            <StatusMark {...(CELL_STATUS[cell.status] ?? { tone: 'unavailable', label: 'n/a' })} />
           </Button>
         )
       },
@@ -71,12 +62,7 @@ export const FINDING_COLUMNS: Column<Finding>[] = [
     header: 'Check',
     cell: (row) => (
       <>
-        {row.check}{' '}
-        {row.muted ? (
-          <Badge variant="pill" color="gray-inverse">
-            Muted
-          </Badge>
-        ) : null}
+        {row.check} {row.muted ? <StatusMark tone="paused" label="Muted" /> : null}
       </>
     ),
   },
@@ -86,6 +72,29 @@ export const FINDING_COLUMNS: Column<Finding>[] = [
 
 export function findingSearchText(row: Finding): string[] {
   return [row.check, row.subject, row.detail]
+}
+
+export function unreadableReason(row: UnreadableTable): string {
+  return row.package
+    ? `Its Data Package “${row.package.name}” is not granted to the drafter`
+    : 'It is in no Data Package'
+}
+
+export const UNREADABLE_COLUMNS: Column<UnreadableTable>[] = [
+  {
+    id: 'table',
+    header: 'Table',
+    cell: (row) => (
+      <>
+        {row.name} {row.name !== row.table_id ? <code>{row.table_id}</code> : null}
+      </>
+    ),
+  },
+  { id: 'reason', header: 'Why the sweep skips it', cell: unreadableReason },
+]
+
+export function unreadableSearchText(row: UnreadableTable): string[] {
+  return [row.name, row.table_id, row.package?.name ?? '']
 }
 
 export const MUTE_COLUMNS: Column<Mute>[] = [
@@ -117,9 +126,10 @@ export function muteSearchText(row: Mute): string[] {
   return [row.scope, row.muted_by, row.reason ?? '']
 }
 
-const FEEDBACK_COLOR: Record<string, BadgeColor> = {
-  open: 'amber-inverse',
-  resolved: 'green',
+function feedbackStatus(status: string): { tone: StatusTone; label: string } {
+  if (status === 'open') return { tone: 'needs-you', label: 'Open' }
+  if (status === 'resolved') return { tone: 'ready', label: 'Resolved' }
+  return { tone: 'draft', label: sentenceWord(status || 'unknown') }
 }
 
 export const FEEDBACK_COLUMNS: Column<FeedbackItem>[] = [
@@ -163,9 +173,7 @@ export const FEEDBACK_COLUMNS: Column<FeedbackItem>[] = [
     header: 'Status',
     cell: (row) => (
       <>
-        <Badge variant="pill" color={FEEDBACK_COLOR[row.status] ?? 'gray-inverse'}>
-          {row.status}
-        </Badge>
+        <StatusMark {...feedbackStatus(row.status)} />
         {row.resolved_at ? (
           <>
             <br />

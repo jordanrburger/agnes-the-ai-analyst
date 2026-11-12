@@ -85,7 +85,7 @@ describe('DeclinesPanel', () => {
         />
       </Providers>,
     )
-    expect(await screen.findByText('Handled: No declines left to act on')).toBeInTheDocument()
+    expect(await screen.findByText('No declines left to act on')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Got it' })).not.toBeInTheDocument()
     expect(screen.queryByText('Change sharing…')).not.toBeInTheDocument()
     expect(calls).toHaveLength(0)

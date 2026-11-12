@@ -1,4 +1,4 @@
-import { Button, Select } from '@keboola/design'
+import { Badge, Button, Select } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
@@ -9,7 +9,6 @@ import {
   AppLink,
   AreaNav,
   HistoryList,
-  plural,
   RestartBanner,
   SearchBox,
   SearchResults,
@@ -22,6 +21,7 @@ import {
   type SettingsSearch,
 } from './settingsParts'
 import './patterns.css'
+import { pluralize } from './pluralize'
 
 export interface AttentionItem {
   id: string
@@ -89,7 +89,6 @@ function OverviewBody<T>({
   const restartState = restart?.(data)
   const issues = attention(data)
   const steps = setup?.(data) ?? []
-  const done = steps.filter((s) => s.done).length
   const problemLinks = new Set(issues.map((a) => a.href))
   const todo: (AttentionItem & { setup?: boolean })[] = [
     ...[...issues].sort((x, y) => (x.tone === y.tone ? 0 : x.tone === 'bad' ? -1 : 1)),
@@ -104,6 +103,7 @@ function OverviewBody<T>({
         setup: true,
       })),
   ]
+  const toSetUp = todo.filter((t) => t.setup).length
   const entries = history?.(data)
   const searching = !!search && query.trim() !== ''
 
@@ -122,7 +122,7 @@ function OverviewBody<T>({
       <SectionCard
         id="history"
         title="All changes"
-        meta={entries && filtered ? `${plural(shown.length, 'change')} match` : 'Newest first'}
+        meta={entries && filtered ? `${pluralize(shown.length, 'change')} match` : 'Newest first'}
       >
         <div className="settings__filters">
           <Select
@@ -177,7 +177,7 @@ function OverviewBody<T>({
             <HistoryList entries={shown} />
           ) : (
             <p className="settings__hint">
-              No changes match these filters in the latest {plural(entries.length, 'change')}.
+              No changes match these filters in the latest {pluralize(entries.length, 'change')}.
             </p>
           )
         ) : (
@@ -197,10 +197,8 @@ function OverviewBody<T>({
             loadState.checks !== 'ready'
               ? undefined
               : [
-                  issues.length ? plural(issues.length, 'problem') : '',
-                  steps.length && done < steps.length
-                    ? `setup ${done} of ${steps.length} done`
-                    : '',
+                  issues.length ? pluralize(issues.length, 'problem') : '',
+                  toSetUp ? `${toSetUp} to set up` : '',
                 ]
                   .filter(Boolean)
                   .join(' · ') || undefined
@@ -216,12 +214,12 @@ function OverviewBody<T>({
           ) : todo.length ? (
             <ul className="settings__attention">
               {todo.map((a) => (
-                <li key={a.id} data-tone={a.tone}>
+                <li key={a.id} data-tone={a.tone} data-setup={a.setup ? '' : undefined}>
                   <span>
                     {a.setup && (
-                      <span className="settings__tag" data-tone="info">
+                      <Badge variant="pill" color="blue-inverse">
                         Setup
-                      </span>
+                      </Badge>
                     )}{' '}
                     {a.text}
                   </span>

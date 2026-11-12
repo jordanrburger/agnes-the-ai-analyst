@@ -1,7 +1,9 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Checkbox, Label } from '@keboola/design'
 import { useState } from 'react'
 import { ListSearch, StateView, matchesAllTerms } from '../../patterns'
 import type { Group } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 const NOUN = { one: 'group', other: 'groups' }
 
@@ -19,7 +21,7 @@ export function GroupPicker({ groups, chosen, disabled, onChange }: GroupPickerP
       <StateView
         state="empty"
         message="No groups yet. Make one in Access, then grant it these apps."
-        action={<a href="/admin/groups">Open Access</a>}
+        action={<AppLink href="/admin/groups">Open Access</AppLink>}
       />
     )
   const visible = term.trim()
@@ -51,7 +53,7 @@ export function GroupPicker({ groups, chosen, disabled, onChange }: GroupPickerP
               <Label htmlFor={`group-${group.id}`}>
                 {group.name}{' '}
                 <span className="tw:text-xs tw:text-muted-foreground">
-                  {group.member_count} {group.member_count === 1 ? 'member' : 'members'}
+                  {pluralize(group.member_count, 'member')}
                 </span>
               </Label>
             </li>

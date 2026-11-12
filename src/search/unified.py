@@ -142,9 +142,16 @@ def _minmax(scores: List[float]) -> List[float]:
     return [(s - lo) / (hi - lo) for s in scores]
 
 
+def _content_terms(query: str) -> set:
+    from src.ingest.retrieval import _QUERY_STOP_TOKENS, relevance_floor_enabled
+
+    terms = set(_tokenize(query))
+    return terms - _QUERY_STOP_TOKENS if relevance_floor_enabled() else terms
+
+
 def _table_scores(query: str, tables: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Lexical term-overlap scoring over name + description + column names."""
-    q_terms = set(_tokenize(query))
+    q_terms = _content_terms(query)
     if not q_terms:
         return []
     out: List[Dict[str, Any]] = []
@@ -183,7 +190,7 @@ def _metric_scores(query: str, metrics: List[Dict[str, Any]]) -> List[Dict[str, 
     deterministic ``(-score, id)`` sort. Caller must pre-filter ``metrics`` by
     table-access RBAC (see app/api/knowledge_search.py); this fn only ranks.
     """
-    q_terms = set(_tokenize(query))
+    q_terms = _content_terms(query)
     if not q_terms:
         return []
     out: List[Dict[str, Any]] = []
@@ -224,7 +231,7 @@ def _plugin_scores(query: str, plugins: List[Dict[str, Any]]) -> List[Dict[str, 
     ``<marketplace_id>/<name>`` path, which is both the grant's resource id and
     the detail page's URL.
     """
-    q_terms = set(_tokenize(query))
+    q_terms = _content_terms(query)
     if not q_terms:
         return []
     out: List[Dict[str, Any]] = []
@@ -338,12 +345,27 @@ def unified_search(
     # Same cap and the same pre-filtered-by-the-caller contract as metrics.
     buckets.append(_plugin_scores(query, plugins or [])[:_sem_cap] if plugins else [])
 
+    from src.ingest.retrieval import relevance_floor_enabled
+
     glossary_hits: List[Dict[str, Any]] = []
     if glossary_visible is None:
         glossary_rows = _glossary_search(query, limit=k)
     else:
         glossary_rows = _glossary_search_visible(query, k, glossary_visible)
-    for rank, g in enumerate(glossary_rows[:_sem_cap]):
+    glossary_terms = _content_terms(query)
+    keep_source_scores = relevance_floor_enabled()
+    glossary_scored: List[Any] = []
+    for rank, g in enumerate(glossary_rows):
+        glossary_score = 1.0 / (1 + rank)
+        if keep_source_scores:
+            haystack = set(_tokenize(f"{g.get('term', '')} {_plain(g, 'definition')}"))
+            overlap = len(glossary_terms & haystack)
+            if not overlap:
+                continue
+            glossary_score = overlap / len(glossary_terms)
+        glossary_scored.append((g, glossary_score))
+    glossary_scored.sort(key=lambda item: -item[1])
+    for g, glossary_score in glossary_scored[:_sem_cap]:
         glossary_hits.append(
             {
                 "type": "glossary",
@@ -357,7 +379,7 @@ def unified_search(
                 # through the MCP `search` tool. Flatten before truncating, or
                 # the cut lands mid-tag.
                 "definition": _plain(g, "definition")[:280],
-                "score": 1.0 / (1 + rank),
+                "score": glossary_score,
             }
         )
     buckets.append(glossary_hits)
@@ -389,6 +411,9 @@ def unified_search(
 
     merged: List[Dict[str, Any]] = []
     for bucket in buckets:
+        if keep_source_scores:
+            merged.extend({**h, "score": round(float(h["score"]), 4)} for h in bucket)
+            continue
         norms = _minmax([h["score"] for h in bucket])
         for h, n in zip(bucket, norms):
             merged.append({**h, "score": round(n, 4)})

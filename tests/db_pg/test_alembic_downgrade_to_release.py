@@ -59,18 +59,21 @@ def test_downgrade_to_earlier_set_matches_straight_upgrade(pg_engine):
     cfg = _alembic_config(str(pg_engine.url))
     script = ScriptDirectory.from_config(cfg)
     graph = helper.local_graph(script)
-    (head,) = script.get_heads()
-    target_rev = head
+    applied = helper.closure(graph, helper.graph_heads(graph))
+    remaining = set(applied)
     for _ in range(DEPTH):
-        (target_rev,) = graph[target_rev]
+        remaining.discard(helper.next_revert(graph, remaining, set()))
+    target_revs = sorted(helper.graph_heads({rev: graph[rev] for rev in remaining}))
+    expected = len(applied - helper.closure(graph, target_revs))
 
     command.upgrade(cfg, "heads")
     url = pg_engine.url.render_as_string(hide_password=False)
-    assert len(helper.downgrade(url, None, [target_rev], dry_run=True)) == DEPTH
-    steps = helper.downgrade(url, None, [target_rev], dry_run=False)
-    assert len(steps) == DEPTH
+    assert len(helper.downgrade(url, None, target_revs, dry_run=True)) == expected
+    steps = helper.downgrade(url, None, target_revs, dry_run=False)
+    assert len(steps) == expected
     downgraded = snapshot_schema(pg_engine)
 
     drop_public(pg_engine)
-    command.upgrade(cfg, target_rev)
+    for rev in target_revs:
+        command.upgrade(cfg, rev)
     assert snapshot_schema(pg_engine) == downgraded

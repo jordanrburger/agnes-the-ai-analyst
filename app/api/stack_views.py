@@ -22,14 +22,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platforms
-from app.auth.access import _allowed_ids_for_user, can_access, is_unrestricted_admin, is_user_admin
+from app.auth.access import _allowed_ids_for_user, can_access, is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
-from app.auth.elevation import elevation_paused
+from app.auth.elevation import admin_reach
 from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
+from app.services.package_overview import named_package_tables
 from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
 from src.rbac import get_accessible_ids
-from src.registry_view_name import display_name_for_registry_row
 from src.repositories import (
     data_packages_repo,
     memory_domains_repo,
@@ -54,6 +54,10 @@ class MemoryDomainItemSummary(BaseModel):
     revision: int | None = None
     scope: str | None = None
     audience: str | None = Field(None, description="Deprecated: the same value as scope; removed in the next release.")
+    disputed: bool = Field(
+        False,
+        description="An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.",
+    )
 
 
 class MemoryDomainDetailResponse(BaseModel):
@@ -87,11 +91,11 @@ def _emit_view(
         logger.warning("usage_events emit failed for %s", event_type)
 
 
-def _require_access(user: dict, rt: ResourceType, resource_id: str, conn) -> None:
+def _require_access(user: dict, rt: ResourceType, resource_id: str, conn, requested: str) -> None:
     if not can_access(user["id"], rt.value, resource_id, conn):
         raise HTTPException(
             status_code=403,
-            detail=f"access_denied:{rt.value}:{resource_id}",
+            detail=f"access_denied:{rt.value}:{requested}",
         )
 
 
@@ -118,7 +122,7 @@ def package_detail_payload(pkg_id: str) -> dict | None:
     pkg = repo.get(pkg_id)
     if not pkg:
         return None
-    tables = repo.list_tables(pkg_id)
+    tables = named_package_tables(pkg_id)
     related_tools = repo.list_tools(pkg_id)
     return {
         "id": pkg["id"],
@@ -144,7 +148,7 @@ def require_readable_package(user: dict, pkg: dict, conn) -> None:
     if granted is None:
         granted = _allowed_ids_for_user(user["id"], ResourceType.DATA_PACKAGE.value, conn)
     if pkg["id"] not in granted:
-        raise HTTPException(status_code=403, detail=f"not_shared:data package:{pkg['name']}")
+        raise HTTPException(status_code=403, detail=f"not_shared:data package:{pkg['slug']}")
 
 
 def package_stack_state(user: dict, pkg_id: str, conn) -> tuple[bool, bool, bool]:
@@ -194,6 +198,14 @@ class DataPackageDetailTable(BaseModel):
     sample_questions: list[str] = []
 
 
+class DataPackageDefinition(BaseModel):
+    kind: str
+    id: str
+    name: str
+    summary: str
+    certified: bool
+
+
 class DataPackageDetail(BaseModel):
     id: str
     slug: str
@@ -215,13 +227,13 @@ class DataPackageDetail(BaseModel):
     deliverable: bool = True
     total_size_bytes: int
     badges: list[str]
+    definitions: list[DataPackageDefinition] = []
 
 
 def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
     effective_required, in_stack, materialized = package_stack_state(user, pkg["id"], conn)
 
-    pkg_repo = data_packages_repo()
-    table_rows = pkg_repo.list_tables(pkg["id"])
+    table_rows = named_package_tables(pkg["id"])
     table_repo = table_registry_repo()
     sync_states = {s["table_id"]: s for s in sync_state_repo().get_all_states()}
     tables = []
@@ -234,7 +246,7 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
             {
                 "id": tr["id"],
                 "name": tr["name"],
-                "display_name": display_name_for_registry_row(full or tr),
+                "display_name": tr["display_name"],
                 "description": full.get("description"),
                 "query_mode": full.get("query_mode") or "local",
                 "source_type": full.get("source_type"),
@@ -250,8 +262,6 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
             }
         )
 
-    tables.sort(key=lambda t: t["display_name"])
-
     badges: list[str] = []
     created_at = pkg.get("created_at")
     if isinstance(created_at, datetime):
@@ -260,6 +270,17 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
             badges.append("new")
 
     total_size = sum(t["size_bytes"] for t in tables)
+    definitions: list[dict] = []
+    from app.instance_config import get_knowledge_enabled
+
+    if get_knowledge_enabled():
+        from app.library_definitions import package_definitions
+
+        try:
+            definitions = package_definitions([n for t in tables for n in (t["name"], t["id"])], user, conn)
+        except Exception:
+            logger.warning("package definitions unavailable for %s", pkg["slug"], exc_info=True)
+            definitions = []
     return {
         "id": pkg["id"],
         "slug": pkg["slug"],
@@ -281,6 +302,7 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
         "deliverable": (pkg.get("status") or "prod") not in UNDELIVERABLE_STATUSES,
         "total_size_bytes": total_size,
         "badges": badges,
+        "definitions": definitions,
     }
 
 
@@ -301,6 +323,38 @@ def view_data_package_detail(
     return _package_detail(pkg, user, conn)
 
 
+class DefinitionUsagePackage(BaseModel):
+    slug: str
+    name: str
+
+
+class DefinitionUsage(BaseModel):
+    usage: dict[str, list[DefinitionUsagePackage]]
+
+
+@router.get("/api/knowledge/definition-usage", response_model=DefinitionUsage)
+def knowledge_definition_usage(
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Which readable data packages use each definition, keyed ``def:<kind>:<id>``. Emits no view events."""
+    from app.instance_config import get_knowledge_enabled
+
+    if not get_knowledge_enabled():
+        raise HTTPException(status_code=404, detail="knowledge_not_enabled")
+    from app.library_definitions import definition_usage
+
+    packages = []
+    for pkg in data_packages_repo().list(limit=1000):
+        try:
+            require_readable_package(user, pkg, conn)
+        except HTTPException:
+            continue
+        names = [n for t in named_package_tables(pkg["id"]) for n in (t["name"], t["id"])]
+        packages.append({"slug": pkg["slug"], "name": pkg["name"], "table_names": names})
+    return {"usage": definition_usage(packages, user, conn)}
+
+
 # ---------------------------------------------------------------------------
 # Memory Domains — user-facing drill-down
 # ---------------------------------------------------------------------------
@@ -311,13 +365,14 @@ def domain_item_audience(user, conn=None):
     from src.corporate_memory.delivery import audience_for
     from src.sharepoint_access.scope import read_scope_for_request
 
-    if not isinstance(user, PRINCIPAL_TYPES) and isinstance(user, dict) and user.get("id"):
-        if (
-            is_user_admin(user["id"], conn)
-            and not elevation_paused(user["id"])
-            and not read_scope_for_request(user, conn).sp_active
-        ):
-            return None
+    if (
+        not isinstance(user, PRINCIPAL_TYPES)
+        and isinstance(user, dict)
+        and user.get("id")
+        and admin_reach(user["id"], conn)
+        and not read_scope_for_request(user, conn).sp_active
+    ):
+        return None
     return audience_for(user)
 
 
@@ -334,6 +389,7 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
     Returns ``None`` for an unknown id. Domain-level RBAC and the
     `memory_domain.view` telemetry stay in the route below.
     """
+    from src.corporate_memory.delivery import mark_disputed
     from src.corporate_memory.domain_items import items_in_domain
 
     repo = memory_domains_repo()
@@ -351,10 +407,13 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
             "revision": item.get("revision"),
             "scope": item.get("scope"),
             "audience": item.get("scope"),
+            "disputed": bool(item.get("disputed")),
         }
-        for item in sorted(
-            items_in_domain(domain_id, domain_item_audience(user, conn)),
-            key=lambda item: ((item.get("title") or "").lower(), item["id"]),
+        for item in mark_disputed(
+            sorted(
+                items_in_domain(domain_id, domain_item_audience(user, conn)),
+                key=lambda item: ((item.get("title") or "").lower(), item["id"]),
+            )
         )
     ]
     turn_marks.note_memory_items(items)
@@ -385,6 +444,7 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
 async def view_memory_domain(
     slug: str,
     source: str | None = Query(None, description="Originating page hint for telemetry (browse|my-stack)"),
+    track: bool = Query(True, description="False for an access check that is not a visit, so no view is recorded"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -395,8 +455,9 @@ async def view_memory_domain(
     dom = repo.get_by_slug(slug)
     if not dom:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
-    _require_access(user, ResourceType.MEMORY_DOMAIN, dom["id"], conn)
-    _emit_view(event_type="memory_domain.view", user=user, slug=slug, source=source)
+    _require_access(user, ResourceType.MEMORY_DOMAIN, dom["id"], conn, slug)
+    if track:
+        _emit_view(event_type="memory_domain.view", user=user, slug=slug, source=source)
     payload = domain_detail_payload(dom["id"], user, conn)
     if payload is None:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
@@ -432,7 +493,7 @@ def memory_overview_payload(user: dict, conn) -> dict:
         d["id"]: {"items_count": counts.get(d["id"], 0), "slug": d["slug"]} for d in domains_repo.list(limit=10000)
     }
 
-    is_admin_view = is_user_admin(user["id"], conn) and not elevation_paused(user["id"])
+    is_admin_view = admin_reach(user["id"], conn)
     auto_membership = get_stack_auto_membership()
     if is_admin_view and not auto_membership:
         browse_entries = resolver.browse_admin(user["id"], ResourceType.MEMORY_DOMAIN)

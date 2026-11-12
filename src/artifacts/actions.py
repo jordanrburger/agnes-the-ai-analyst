@@ -150,34 +150,6 @@ def template_policy_digest(agent_id: str) -> str:
     return hashlib.sha256(json.dumps(policy, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
-def policy_tools(agent_id: str) -> list[dict[str, Any]]:
-    from src.repositories import RequiresPostgresBackend, agent_action_policy_repo, mcp_sources_repo, tool_registry_repo
-
-    try:
-        policy = agent_action_policy_repo().policy_for_agent(agent_id)
-    except RequiresPostgresBackend:
-        return []
-    out: list[dict[str, Any]] = []
-    for tool_id, constraints in sorted(policy.items()):
-        tool = tool_registry_repo().get(tool_id) or {}
-        source = mcp_sources_repo().get(tool["source_id"]) if tool.get("source_id") else None
-        rules = []
-        for argument, rule in sorted((constraints or {}).items()):
-            if "fixed" in rule:
-                rules.append({"argument": argument, "kind": "fixed", "values": [rule["fixed"]]})
-            elif "allowed" in rule:
-                rules.append({"argument": argument, "kind": "allowed", "values": list(rule["allowed"])})
-        out.append(
-            {
-                "tool_id": tool_id,
-                "tool": tool.get("exposed_name") or tool_id,
-                "source": (source or {}).get("name"),
-                "constraints": rules,
-            }
-        )
-    return out
-
-
 def template_fingerprint(agent_id: str) -> str | None:
     from src.repositories import agents_repo
     from src.voice.instructions import resolve_agent_instructions
@@ -210,11 +182,6 @@ def seal(actions: list[dict[str, Any]], author_user_id: str | None) -> list[dict
             raise _refuse(
                 f"action {action['id']!r}: you cannot run agent {action['agent_id']!r}",
                 hint="pin an agent profile you own or that has been shared with you",
-            )
-        if not template_policy_digest(runnable["id"]):
-            raise _refuse(
-                f"action {action['id']!r}: agent {action['agent_id']!r} has no action policy",
-                hint="an owner sets the tools the agent may call with `agnes agent action-policy`",
             )
         fingerprint = template_fingerprint(runnable["id"])
         if fingerprint is None:

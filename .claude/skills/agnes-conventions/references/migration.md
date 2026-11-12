@@ -30,6 +30,12 @@ write, and `SCHEMA_VERSION` must not move.
    writes a boot repair in `migrations/renumbered/` for every old id a remote
    branch carries, since its dev image may have applied it. See
    `docs/migrations.md` → "Two pull requests on the same parent".
+   All pending revisions run in one transaction (`docs/migrations.md` →
+   "Running migrations"). For a table carrying a
+   `DEFERRABLE INITIALLY DEFERRED` constraint, put every `ALTER TABLE` before
+   any row change in a revision, and end a revision that changes its rows with
+   `SET CONSTRAINTS <name> IMMEDIATE` then `SET CONSTRAINTS <name> DEFERRED`,
+   or Postgres refuses a later `ALTER` with "pending trigger events".
 3. Update `src/db_pg.py` `Base.metadata` (the SQLAlchemy models) to match
    the new structural change — same as always.
 4. Build the repository **PG-only**: `src/repositories/<name>_pg.py`, no

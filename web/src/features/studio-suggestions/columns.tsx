@@ -1,5 +1,6 @@
-import { Timestamp, type Column } from '../../patterns'
-import { ACTIONS, DOMAIN, HEAD, META, META_END, PAYLOAD, STATUS } from './styles'
+import { StatusMark, Timestamp, type Column } from '../../patterns'
+import { sentenceWord } from '../../patterns/statusWords'
+import { ACTIONS, DOMAIN, HEAD, META, META_END, PAYLOAD } from './styles'
 import type { AuthoringSuggestion } from './types'
 
 // Table view: a Domain column and one wide Suggestion column carrying the
@@ -61,10 +62,10 @@ export function suggestionRowActions(
 ) {
   if (s.status !== 'pending') {
     return (
-      <div className="sug-status" style={STATUS}>
-        {s.status}
-        {s.resolved_by ? ` by ${s.resolved_by}` : ''}
-      </div>
+      <StatusMark
+        tone={s.status === 'approved' ? 'ready' : s.status === 'rejected' ? 'stopped' : 'draft'}
+        label={sentenceWord(s.status) + (s.resolved_by ? ` by ${s.resolved_by}` : '')}
+      />
     )
   }
   return (

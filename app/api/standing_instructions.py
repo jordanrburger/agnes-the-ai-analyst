@@ -7,14 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.api.agent_topics import require_posting_session
-from app.auth.dependencies import require_human_credential
+from app.auth.dependencies import get_current_user, require_human_credential
 from src.repositories import agents_repo
 from src.standing_instructions import capture, service, settings
 
 router = APIRouter(prefix="/api/v1", tags=["standing-instructions"])
 
 
-def require_standing_instructions_enabled() -> None:
+def require_standing_instructions_enabled(user: dict = Depends(get_current_user)) -> None:
     if not settings.enabled():
         raise HTTPException(status_code=409, detail={"code": "standing_instructions_disabled"})
 

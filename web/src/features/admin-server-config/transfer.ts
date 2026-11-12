@@ -65,7 +65,8 @@ export function parseImport(source: string, known: Set<string>): Record<string, 
   src.split('\n').forEach((raw, i) => {
     const trimmed = raw.trim()
     if (!trimmed || trimmed.startsWith('#')) return
-    if (/^\t/.test(raw)) throw new ImportError(`Line ${i + 1} is indented with a tab. Use spaces.`)
+    if (raw.startsWith('\t'))
+      throw new ImportError(`Line ${i + 1} is indented with a tab. Use spaces.`)
     const indent = (raw.match(/^ */)?.[0] ?? '').length
     const m = trimmed.match(/^(.+?):(?:\s+(.*)|\s*)$/)
     if (!m || m[1] === undefined) throw new ImportError(`Line ${i + 1} isn't a “key: value” line.`)

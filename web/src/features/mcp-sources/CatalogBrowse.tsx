@@ -1,7 +1,7 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, Button, SearchInput, Select } from '@keboola/design'
 import { useMemo } from 'react'
-import { StateView } from '../../patterns'
-import { STATUS_INK } from '../../theme/status-ink'
+import { StateView, StatusMark } from '../../patterns'
 import {
   ALL_CATEGORIES,
   SORT_LABELS,
@@ -10,9 +10,10 @@ import {
   visibleCatalog,
   type CatalogSort,
 } from './catalog'
+import { sourceStatusMark } from './columns'
 import { McpIcon } from './McpIcon'
-import { sourceStatus } from './status'
 import type { CatalogEntry, MCPSource } from './types'
+import { humanError } from '../../api/errorMessages'
 
 export const CUSTOM_MCP_HREF = '/admin/mcp-sources/new?from=admin'
 
@@ -52,16 +53,15 @@ const CARD = {
 const MUTED = { color: 'var(--ds-text-muted)', fontSize: 12 } as const
 
 function ConnectedLink({ entry, source }: { entry: CatalogEntry; source: MCPSource | undefined }) {
-  const status = source ? sourceStatus(source) : null
-  const label = status ? status.label : 'Connected'
+  const status = source ? sourceStatusMark(source) : { tone: 'ready' as const, label: 'Connected' }
   return (
     <Button asChild variant="invisible" size="small">
-      <a
+      <AppLink
         href={`/admin/mcp-sources/${encodeURIComponent(entry.connected_source_id ?? '')}`}
-        aria-label={`${entry.name} is ${label.toLowerCase()}, open it`}
+        aria-label={`${entry.name} is ${status.label.toLowerCase()}, open it`}
       >
-        <span style={STATUS_INK[status ? status.dot : 'success']}>{label}</span>
-      </a>
+        <StatusMark {...status} />
+      </AppLink>
     </Button>
   )
 }
@@ -137,7 +137,7 @@ export function CatalogBrowse({
     return (
       <StateView
         state="failed"
-        message={`Failed to load the catalog: ${error.message}`}
+        message={`Failed to load the catalog: ${humanError(error)}`}
         action={
           <Button type="button" variant="secondary" size="small" onClick={onRetry}>
             Try again

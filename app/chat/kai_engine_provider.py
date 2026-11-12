@@ -128,9 +128,10 @@ from app.chat.config import ChatConfig
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
 from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
+from app.chat.turn_usage import last_call_prompt_tokens
 from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
-from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED
+from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED, completion_verified
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +170,7 @@ _CONFLICT_STATUS = 409
 _RATE_LIMITED_STATUS = 429
 _RATE_LIMIT_REFUSAL = "rate_limit"
 _RUN_BUDGET_REFUSAL = "run_budget_exhausted"
+_MONTHLY_BUDGET_REFUSAL = "budget_exhausted"
 _FINISH_REASON_TO_STOP_REASON = {
     "stop": "end_turn",
     "length": "max_tokens",
@@ -180,6 +182,14 @@ _RUN_BUDGET_MESSAGE = (
     "This run reached its run budget, so the agent was stopped. "
     "The agent's owner can raise the run budget in the agent's execution settings."
 )
+_MONTHLY_BUDGET_MESSAGE = (
+    "This agent has used up its monthly token budget, so it cannot answer until the next month. "
+    "The agent's owner can raise the monthly token cap in the agent's boundaries settings."
+)
+_BUDGET_REFUSAL_MESSAGES = {
+    _RUN_BUDGET_REFUSAL: _RUN_BUDGET_MESSAGE,
+    _MONTHLY_BUDGET_REFUSAL: _MONTHLY_BUDGET_MESSAGE,
+}
 _PAUSED_REASON_TURN_BUDGET = "turn-budget"
 TURN_PAUSED_KIND = "turn_paused"
 TURN_PAUSED_MESSAGE = (
@@ -251,8 +261,26 @@ _POSTING_TOOLS = frozenset(
         "task_continue",
         "agent_task_list",
         "ask_contact",
+        "task_wait",
+        "my_schedules_list",
+        "my_schedule_set",
+        "my_schedule_delete",
+        "my_task_start",
+        "my_settings_get",
+        "my_settings_update",
+        "my_settings_undo",
         "remember_standing_instruction",
         "agent_schedule_propose",
+        "channel_reply_propose",
+        "channel_reply_send",
+        "channel_thread_wait",
+        "agent_schedule_list",
+        "create_agent_from_conversation",
+        "agent_settings_update",
+        "agent_settings_undo",
+        "agent_settings_get",
+        "agent_secret_offer",
+        "hand_off_to_agent",
     )
 )
 
@@ -341,6 +369,24 @@ def _default_profile_fingerprint(session_id: str) -> str:
     return sandbox_profile_fingerprint(session_id)
 
 
+def _budget_refusal(session_id: str, ttl_s: int) -> str | None:
+    from app.api.broker_agent_policy import session_budget_refusal
+
+    return session_budget_refusal(session_id, ttl_s)
+
+
+def _run_budget_sets_fuse(session_id: str) -> bool:
+    from app.agent_execution_policy import ENGINE_TURN_SPEND_FUSE_USD, load_effective_profile
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(session_id)
+    agent_id = getattr(session, "agent_id", None) if session is not None else None
+    if not agent_id:
+        return False
+    budget = (load_effective_profile(agent_id) or {}).get("run_budget_usd")
+    return budget is not None and float(budget) <= ENGINE_TURN_SPEND_FUSE_USD
+
+
 class _FrameReader(_StreamReaderAdapter):
     """The shared stdout adapter plus dict-level framing.
 
@@ -410,6 +456,13 @@ class _AttachmentPlan:
     part_limit: int = 0
 
 
+class _TurnStop:
+    def __init__(self) -> None:
+        self.task: asyncio.Task
+        self.closed = False
+        self.settling = False
+
+
 _CONTINUE_DELIVERY_TEXT = "[Agnes: continuing delivery of a large attachment]"
 
 _MAX_AUTO_CONTINUATION_STREAK = 40
@@ -457,8 +510,10 @@ class _TurnState:
         self.local_cause: str | None = None
         self.compactions = 0
         self.compaction_open = False
+        self.compaction_prompt_tokens: list[int | None] = []
         self.engine_ended = False
         self.paused_for_spend = False
+        self.run_budget_spent = False
 
     def note_cause(self, cause: str) -> None:
         if self.local_cause is None:
@@ -614,6 +669,7 @@ class KaiEngineHandle:
         #: asked for, so it must not surface as an error card (the runner eats
         #: its interrupt exception for the same reason).
         self._stop_requested = False
+        self._turn_stop: _TurnStop | None = None
         self._interrupt_epoch = 0
         self._continuation_requested_epoch: int | None = None
         #: The caller's chat uploads directory, or None for a session that has
@@ -836,6 +892,8 @@ class KaiEngineHandle:
                 if any(tid == target for _, tid in self._pending_msgs):
                     self._dropped_turn_ids.add(target)
                 return
+            if self._turn_stop is not None and self._turn_stop.settling:
+                return
             if self._turn_task is not None and not self._turn_task.done():
                 self._stop_requested = True
                 self._interrupt_epoch += 1
@@ -845,12 +903,12 @@ class KaiEngineHandle:
                 self._pending_msgs = [
                     m for m in self._pending_msgs if not (m[0] == _CONTINUE_DELIVERY_TEXT and m[1] is None)
                 ]
-                self._spawn_side_task(self._post_stop())
+                self._request_turn_stop()
         elif kind == "approval_decision":
             request_id = str(frame.get("request_id", ""))
             decision = str(frame.get("decision", ""))
             if request_id:
-                self._spawn_side_task(self._post_approval(request_id, decision))
+                self._spawn_side_task(self._post_approval(request_id, decision, change=str(frame.get("change") or "")))
         elif kind == "question_answer":
             self._dispatch_question_answer(frame)
         # ticket_push (native egress credentials) has no engine meaning — the
@@ -1193,6 +1251,50 @@ class KaiEngineHandle:
             logger.warning("kai engine handle: %s stop did not complete for %s", why, self._chat_id)
             return False
 
+    def _request_turn_stop(self) -> None:
+        current = self._turn_stop
+        if current is not None and (
+            current.closed
+            or current.settling
+            or not current.task.done()
+            or (not current.task.cancelled() and current.task.exception() is None and current.task.result())
+        ):
+            return
+        stop = _TurnStop()
+        stop.task = self._spawn_side_task(self._post_turn_stop(stop))
+        self._turn_stop = stop
+
+    async def _post_turn_stop(self, stop: _TurnStop) -> bool:
+        try:
+            token = await self._bearer()
+        except Exception:
+            logger.warning("kai engine handle: stop could not get a bearer for %s", self._chat_id, exc_info=True)
+            return False
+        if stop.closed:
+            return False
+        try:
+            return await asyncio.wait_for(self._post_stop(token), _STOP_BUDGET_SECONDS)
+        except Exception:
+            logger.warning("kai engine handle: stop did not complete for %s", self._chat_id)
+            return False
+
+    async def _settle_turn_stop(self) -> None:
+        stop = self._turn_stop
+        if stop is None:
+            return
+        stop.settling = True
+        try:
+            await asyncio.wait({stop.task}, timeout=_STOP_BUDGET_SECONDS)
+        finally:
+            stop.closed = True
+            if not stop.task.done():
+                stop.task.cancel()
+                await asyncio.wait({stop.task})
+            if not stop.task.cancelled():
+                stop.task.exception()
+            if self._turn_stop is stop:
+                self._turn_stop = None
+
     def _spawn_side_task(self, coro) -> asyncio.Task:
         task = asyncio.create_task(coro)
         self._side_tasks.add(task)
@@ -1231,13 +1333,14 @@ class KaiEngineHandle:
         if text == _CONTINUE_DELIVERY_TEXT:
             self._continuation_requested_epoch = None
         self._stop_requested = False
+        self._turn_stop = None
         self._running_turn_id = turn_id
         self._current_turn_is_continuation = text == _CONTINUE_DELIVERY_TEXT
         self._turn_task = asyncio.create_task(self._run_turn(text))
 
     # --- engine HTTP -----------------------------------------------------------
 
-    async def _post_stop(self) -> bool:
+    async def _post_stop(self, token: str | None = None) -> bool:
         """POST the stop. Returns whether the engine accepted it.
 
         The return is new, and only the human-timeout path reads it: every
@@ -1246,7 +1349,8 @@ class KaiEngineHandle:
         to tell the reader their turn stopped (Devin Review on #2484).
         """
         try:
-            token = await self._bearer()
+            if token is None:
+                token = await self._bearer()
             resp = await self._client.post(
                 f"{self._base_url}/api/chat/{self._engine_key}/stop",
                 headers={"Authorization": f"Bearer {token}"},
@@ -1262,8 +1366,21 @@ class KaiEngineHandle:
             logger.warning("kai engine handle: stop failed for %s", self._chat_id, exc_info=True)
             return False
 
+    def _approval_body(self, request_id: str, approved: bool, change: str) -> dict[str, Any]:
+        state = self._turn_state
+        plan = state is not None and state.tool_names.get(request_id, "") == _PLAN_EXIT_TOOL
+        if approved or not plan or not change.strip():
+            return {"toolUseId": request_id, "approved": approved}
+        return {"toolUseId": request_id, "approved": False, "reason": runner.plan_change_message(change.strip())}
+
     async def _post_approval(
-        self, request_id: str, decision: str, *, silent: bool = False, remembered: bool = False
+        self,
+        request_id: str,
+        decision: str,
+        *,
+        silent: bool = False,
+        remembered: bool = False,
+        change: str = "",
     ) -> None:
         """Retire the card for a web approval decision, then forward it.
 
@@ -1370,7 +1487,7 @@ class KaiEngineHandle:
             resp = await self._client.post(
                 f"{self._base_url}/api/chat/{self._engine_key}/approval",
                 headers={"Authorization": f"Bearer {token}"},
-                json={"toolUseId": request_id, "approved": approved},
+                json=self._approval_body(request_id, approved, change),
             )
             resp.raise_for_status()
         except Exception:
@@ -1586,6 +1703,12 @@ class KaiEngineHandle:
         return _AttachmentPlan(parts=parts, text=text, delivered=ship, reported_undeliverable=[], progress={})
 
     async def _run_turn(self, text: str) -> None:
+        try:
+            await self._run_turn_inner(text)
+        finally:
+            await self._settle_turn_stop()
+
+    async def _run_turn_inner(self, text: str) -> None:
         """One engine turn: POST the message, translate the SSE stream.
 
         Terminal discipline mirrors the runner: every path out of here emits
@@ -1633,9 +1756,18 @@ class KaiEngineHandle:
                 self._finish_turn(state)
                 return
             attachments, text = plan.parts, plan.text
-            await self._forget_stale_run_budget_refusal()
+            await self._forget_stale_budget_refusal()
+            spent = await self._spent_budget()
+            if spent is not None:
+                self._emit_turn_failure(
+                    state, _BUDGET_REFUSAL_MESSAGES[spent], kind=spent, completion=COMPLETION_NOT_SUBMITTED
+                )
+                return
             while True:
                 token = await self._bearer()
+                if self._stop_requested:
+                    self._finish_turn(state, completion=COMPLETION_NOT_SUBMITTED)
+                    return
                 body = {
                     "id": self._engine_key,
                     "message": {
@@ -1678,6 +1810,8 @@ class KaiEngineHandle:
                         await resp.aread()
                         await self._emit_engine_refusal(state, resp)
                         return
+                    if self._stop_requested:
+                        await self._stop_within_budget("cancel-during-submit")
                     # The engine has the message, so the attachments on it are
                     # in the sandbox and the next turn need not re-send them.
                     # Recorded HERE and not where they were read: a turn that
@@ -1766,7 +1900,19 @@ class KaiEngineHandle:
             await self._stop_within_budget("failed-turn")
             self._emit_turn_failure(state, f"engine turn failed: {exc}", cause="turn_crashed")
             return
-        self._finish_turn(state, completion=COMPLETION_EXECUTOR_END if state.engine_ended else COMPLETION_UNVERIFIED)
+        completion = COMPLETION_EXECUTOR_END if state.engine_ended else COMPLETION_UNVERIFIED
+        if (
+            state.paused_for_spend
+            and not state.failed
+            and not self._stop_requested
+            and state.local_cause is None
+            and await self._paused_by_run_budget()
+        ):
+            state.run_budget_spent = True
+            await self._stop_within_budget("run-budget")
+            self._emit_turn_failure(state, _RUN_BUDGET_MESSAGE, kind=_RUN_BUDGET_REFUSAL, completion=completion)
+            return
+        self._finish_turn(state, completion=completion)
 
     async def _with_history_seed(self, text: str) -> str:
         seed_for = self._history_seed
@@ -1785,13 +1931,28 @@ class KaiEngineHandle:
             return text
         return f"{seed}\n\n{text}"
 
-    async def _forget_stale_run_budget_refusal(self) -> None:
-        from app.api.broker_agent_policy import consume_run_budget_refusal
+    async def _forget_stale_budget_refusal(self) -> None:
+        from app.api.broker_agent_policy import consume_budget_refusal
 
-        await asyncio.to_thread(consume_run_budget_refusal, self._chat_id)
+        await asyncio.to_thread(consume_budget_refusal, self._chat_id)
 
-    @staticmethod
-    def _engine_error_message(resp: httpx.Response) -> str:
+    async def _spent_budget(self) -> str | None:
+        ttl_s = self._chat_config.agent_api_budget_cache_ttl_s
+        try:
+            refusal = await asyncio.to_thread(_budget_refusal, self._chat_id, ttl_s)
+        except Exception:
+            logger.warning("kai engine: budget check before the turn failed for %s", self._chat_id, exc_info=True)
+            return None
+        return refusal if refusal in _BUDGET_REFUSAL_MESSAGES else None
+
+    async def _paused_by_run_budget(self) -> bool:
+        try:
+            return await asyncio.to_thread(_run_budget_sets_fuse, self._chat_id)
+        except Exception:
+            logger.warning("kai engine: run budget lookup after a pause failed for %s", self._chat_id, exc_info=True)
+            return False
+
+    def _engine_error_message(self, resp: httpx.Response) -> str:
         if resp.status_code == _CONFLICT_STATUS:
             # The raw body is a vendor dict down to its exceptionId: all true,
             # none of it the answer. A conflict that survived the stop-and-
@@ -1801,12 +1962,11 @@ class KaiEngineHandle:
                 "The engine is still working on the previous message in this chat. "
                 "Wait for that answer to finish, or start a new chat session."
             )
-        try:
-            detail = resp.json()
-            message = detail.get("message") or detail.get("error") or resp.text
-        except Exception:  # noqa: BLE001 - non-JSON error body
-            message = resp.text
-        return f"engine refused the turn ({resp.status_code}): {str(message)[:500]}"
+        logger.warning("kai engine refused the turn for %s (%s): %s", self._chat_id, resp.status_code, resp.text[:500])
+        return (
+            f"The chat engine could not accept this message (HTTP {resp.status_code}). "
+            "If it happens again, start a new chat session."
+        )
 
     def _emit_turn_failure(
         self,
@@ -1819,8 +1979,8 @@ class KaiEngineHandle:
         completion: str = COMPLETION_UNVERIFIED,
     ) -> None:
         state.failed = True
-        if kind == _RUN_BUDGET_REFUSAL:
-            state.note_cause("run_budget_exhausted")
+        if kind in _BUDGET_REFUSAL_MESSAGES:
+            state.note_cause(kind)
         elif cause:
             state.note_cause(cause)
         frame = {"type": "error", "kind": kind, "message": message, "retry_after_seconds": retry_after_seconds}
@@ -1833,12 +1993,16 @@ class KaiEngineHandle:
         except ValueError:
             body = None
         names = _refusal_names(body) if resp.status_code == _RATE_LIMITED_STATUS else set()
-        if _RUN_BUDGET_REFUSAL in names:
-            from app.api.broker_agent_policy import consume_run_budget_refusal
+        budget_refusal = next((name for name in _BUDGET_REFUSAL_MESSAGES if name in names), None)
+        if budget_refusal is not None:
+            from app.api.broker_agent_policy import consume_budget_refusal
 
-            await asyncio.to_thread(consume_run_budget_refusal, self._chat_id)
+            await asyncio.to_thread(consume_budget_refusal, self._chat_id)
             self._emit_turn_failure(
-                state, _RUN_BUDGET_MESSAGE, kind=_RUN_BUDGET_REFUSAL, completion=COMPLETION_NOT_SUBMITTED
+                state,
+                _BUDGET_REFUSAL_MESSAGES[budget_refusal],
+                kind=budget_refusal,
+                completion=COMPLETION_NOT_SUBMITTED,
             )
         elif _RATE_LIMIT_REFUSAL in names:
             retry_after = _retry_after_seconds(resp, body)
@@ -1855,12 +2019,13 @@ class KaiEngineHandle:
     async def _emit_engine_error(self, state: _TurnState, text: str) -> None:
         if self._stop_requested:
             return
-        from app.api.broker_agent_policy import consume_run_budget_refusal
+        from app.api.broker_agent_policy import consume_budget_refusal
 
         state.failed = True
-        if await asyncio.to_thread(consume_run_budget_refusal, self._chat_id):
-            state.note_cause("run_budget_exhausted")
-            self.stdout.feed_frame({"type": "error", "kind": _RUN_BUDGET_REFUSAL, "message": _RUN_BUDGET_MESSAGE})
+        refused = await asyncio.to_thread(consume_budget_refusal, self._chat_id)
+        if refused is not None:
+            state.note_cause(refused)
+            self.stdout.feed_frame({"type": "error", "kind": refused, "message": _BUDGET_REFUSAL_MESSAGES[refused]})
         else:
             self.stdout.feed_frame({"type": "error", "kind": "engine_error", "message": text})
 
@@ -1914,7 +2079,16 @@ class KaiEngineHandle:
                 expiry.cancel()
         state.question_expiries.clear()
         content = state.text()
-        if state.paused_for_spend:
+        facts = state.end_facts(stop_requested=self._stop_requested)
+        stopped = (
+            self._turn_stop is not None
+            and facts["local_cause"] == "cancel_requested"
+            and completion_verified(completion)
+        )
+        paused = (
+            state.paused_for_spend and not state.run_budget_spent and state.local_cause not in _BUDGET_REFUSAL_MESSAGES
+        )
+        if paused:
             self.stdout.feed_frame(
                 {
                     "type": "assistant_message",
@@ -1922,6 +2096,10 @@ class KaiEngineHandle:
                     "interrupted_reason": TURN_PAUSED_KIND,
                     "interrupted_message": TURN_PAUSED_MESSAGE,
                 }
+            )
+        elif stopped:
+            self.stdout.feed_frame(
+                {"type": "assistant_message", "content": content, "interrupted_reason": "stopped_by_user"}
             )
         elif content or state.tool_names:
             # tokens/model deliberately absent: the engine does not surface
@@ -1941,7 +2119,7 @@ class KaiEngineHandle:
             # drains only on an `assistant_message` frame reaching the
             # manager).
             self.stdout.feed_frame({"type": "assistant_message", "content": content})
-        if state.paused_for_spend:
+        if paused:
             self.stdout.feed_frame(
                 {"type": "error", "kind": TURN_PAUSED_KIND, "message": TURN_PAUSED_MESSAGE, "resumable": True}
             )
@@ -1954,7 +2132,8 @@ class KaiEngineHandle:
                     "seq": 1,
                     "final": True,
                     "compactions": state.compactions,
-                    "facts": state.end_facts(stop_requested=self._stop_requested),
+                    "compaction_prompt_tokens": state.compaction_prompt_tokens,
+                    "facts": facts,
                 }
             )
         self.stdout.feed_frame({"type": "done", "completion": completion})
@@ -2001,6 +2180,14 @@ class KaiEngineHandle:
             if delta.strip() == _COMPACTION_STARTED:
                 state.compactions += 1
                 state.compaction_open = True
+                prompt_tokens = last_call_prompt_tokens(self._chat_id)
+                state.compaction_prompt_tokens.append(prompt_tokens)
+                logger.warning(
+                    "kai engine: chat %s compacting (compaction %d of this turn); last completion prompt tokens: %s",
+                    self._chat_id,
+                    state.compactions,
+                    prompt_tokens,
+                )
                 self.stdout.feed_frame({"type": "activity", "kind": "compacting"})
             elif delta.strip() == _COMPACTION_FINISHED:
                 state.compaction_open = False

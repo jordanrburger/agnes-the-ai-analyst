@@ -67,7 +67,7 @@ def test_from_query_materializes_raw_sql_no_cap(db_at_tmp, monkeypatch):
     # Patch the materialize core so we don't need a live BQ.
     monkeypatch.setattr(
         "app.api.query.run_remote_select_to_arrow",
-        lambda conn, user, sql, bq, quota, policy_info=None: fake_table,
+        lambda conn, user, sql, bq, quota, policy_info=None, consume=None: consume(fake_table) if consume else fake_table,
     )
 
     conn = db_at_tmp.get_system_db()

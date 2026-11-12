@@ -2,8 +2,8 @@ import { MutationObserver } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueryClient } from './queryClient'
 
-const { error } = vi.hoisted(() => ({ error: vi.fn() }))
-vi.mock('../patterns/toast', () => ({ toast: { error } }))
+const { error, success } = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }))
+vi.mock('../patterns/toast', () => ({ toast: { error, success } }))
 
 const fail = () => Promise.reject(new Error('Name already taken'))
 
@@ -28,5 +28,32 @@ describe('mutation-feedback default', () => {
     await run({ mutationFn: fail, onError: () => undefined })
     await run({ mutationFn: fail, meta: { errorShownInline: true } })
     expect(error).not.toHaveBeenCalled()
+  })
+
+  it('says a declared success only while the rollout switch is on', async () => {
+    const said = 'Declared success'
+    const declared = {
+      mutationFn: () => Promise.resolve({ status: 'ok' }),
+      meta: { success: said },
+    }
+    success.mockClear()
+    await run(declared)
+    expect(success).not.toHaveBeenCalled()
+    vi.stubGlobal('document', {
+      getElementById: () => ({
+        textContent: JSON.stringify({ switches: { mutation_success_toast: true } }),
+      }),
+    })
+    try {
+      await run(declared)
+      await run({ mutationFn: () => Promise.resolve(1), meta: { success: { inPlace: true } } })
+      await run({
+        mutationFn: () => Promise.resolve({ status: 'ok' }),
+        meta: { success: (data: unknown) => `from ${(data as { status: string }).status}` },
+      })
+      expect(success.mock.calls).toEqual([[said], ['from ok']])
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

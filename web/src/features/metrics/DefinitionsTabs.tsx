@@ -1,4 +1,5 @@
 import { SectionTabs } from '../../patterns'
+import { useLookNext } from '../../patterns/look'
 
 export type DefinitionsTabId = 'models' | 'metrics' | 'glossary' | 'certified'
 
@@ -10,9 +11,14 @@ const TABS: readonly { id: DefinitionsTabId; label: string; href: string }[] = [
 ]
 
 export function DefinitionsTabs({ active }: { active: DefinitionsTabId }) {
+  const next = useLookNext()
   return (
     <SectionTabs
-      items={TABS.map((tab) => ({ label: tab.label, href: tab.href, active: tab.id === active }))}
+      items={TABS.map((tab) => ({
+        label: next && tab.id === 'glossary' ? 'All terms' : tab.label,
+        href: tab.href,
+        active: tab.id === active,
+      }))}
     />
   )
 }

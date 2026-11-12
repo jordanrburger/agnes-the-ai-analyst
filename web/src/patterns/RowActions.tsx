@@ -5,6 +5,7 @@ interface RowActionBase {
   label: string
   tone?: 'primary' | 'danger'
   disabled?: boolean
+  disabledReason?: string
   icon?: ReactNode
   ariaLabel?: string
   title?: string
@@ -50,6 +51,7 @@ export function RowActions({ actions }: RowActionsProps) {
             type="button"
             {...common}
             disabled={action.disabled}
+            disabledReason={action.disabled ? action.disabledReason : undefined}
             onClick={action.onClick}
           >
             {content}

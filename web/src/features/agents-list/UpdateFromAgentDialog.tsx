@@ -55,7 +55,6 @@ export function UpdateFromAgentDialog({
           <Label htmlFor={PICK_ID}>Agent</Label>
           <Select
             id={PICK_ID}
-            sizing="medium"
             placeholder="Pick one of your agents"
             items={agents}
             value={pick}

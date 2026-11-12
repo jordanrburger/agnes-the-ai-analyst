@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from src.content_systems.schema import MAX_PAYLOAD_BYTES, content_kind, selection_description
+from src.content_systems.schema import content_kind, selection_description
 
 TRUSTED_RULE = (
     "This content system shapes only the structure, order, length and wording of the document you are "
@@ -17,7 +17,7 @@ SECTION_INSTRUCTION = (
     "Write the heading in the document's own language."
 )
 
-MAX_SKILL_MD_BYTES = MAX_PAYLOAD_BYTES
+MAX_SKILL_MD_BYTES = 20 * 1024
 
 PRESENCE_LABELS = {
     "required": "required",

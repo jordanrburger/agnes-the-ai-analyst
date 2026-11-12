@@ -76,6 +76,12 @@ _FORBIDDEN_EXTRA = re.compile(r"token|secret|password|authorization|credential",
 _CONNECT_REASONS = frozenset({"credential_missing", "credential_expired"})
 
 
+def refused_connection(exc: BaseException) -> str | None:
+    if isinstance(exc, SourceAccessRefusal) and exc.reason in _CONNECT_REASONS:
+        return exc.connection
+    return None
+
+
 def connect_url(connection: str) -> str:
     from app.instance_config import get_public_url
 

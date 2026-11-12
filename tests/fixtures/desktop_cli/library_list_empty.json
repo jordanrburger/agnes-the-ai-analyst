@@ -1,0 +1,21 @@
+{
+  "generated_for": {
+    "account_id": "admin1",
+    "instance_id": "<hex>",
+    "credential": "session"
+  },
+  "definitions": {
+    "semantic_models": 0,
+    "metrics": 0,
+    "glossary_terms": 0,
+    "browse_path": "/semantic-layer"
+  },
+  "counts": {
+    "knowledge": 0,
+    "capabilities": 0,
+    "in_stack": 0
+  },
+  "tabs": [],
+  "next_cursor": null,
+  "load_errors": []
+}

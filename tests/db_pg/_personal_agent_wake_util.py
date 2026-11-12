@@ -54,6 +54,59 @@ def install_client(monkeypatch, script, after_call=None):
     return client.messages
 
 
+def _wire_message(step):
+    content = []
+    for block in step.content:
+        if block.type == "text":
+            content.append({"type": "text", "text": block.text})
+        else:
+            content.append({"type": "tool_use", "id": block.id, "name": block.name, "input": dict(block.input)})
+    return {
+        "id": "msg_wake",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-haiku-5-5",
+        "content": content,
+        "stop_reason": "tool_use" if any(b["type"] == "tool_use" for b in content) else "end_turn",
+        "stop_sequence": None,
+        "usage": {
+            "input_tokens": step.usage.input_tokens,
+            "output_tokens": step.usage.output_tokens,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+        },
+    }
+
+
+def install_runtime_client(monkeypatch, script, counted_tokens=500):
+    import json
+
+    import anthropic
+    import httpx2
+
+    from app import switches
+
+    script = list(script)
+    requests = []
+
+    def answer(request):
+        if request.url.path.endswith("/count_tokens"):
+            return httpx2.Response(200, json={"input_tokens": counted_tokens})
+        requests.append(json.loads(request.content))
+        return httpx2.Response(200, json=_wire_message(script.pop(0)))
+
+    class WiredAnthropic(anthropic.AsyncAnthropic):
+        def __init__(self, **kwargs):
+            transport = httpx2.MockTransport(answer)
+            super().__init__(**kwargs, http_client=anthropic.DefaultAsyncHttpxClient(transport=transport))
+
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", WiredAnthropic)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-wake-test")
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "inprocess_llm_runtime" else real(name))
+    return requests
+
+
 def setting_overrides(monkeypatch):
     from app import instance_config
 

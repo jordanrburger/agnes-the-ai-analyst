@@ -1,16 +1,22 @@
 import { Button } from '@keboola/design'
+import { AskAgnesButton } from '../../patterns/AskAgnesButton'
 import { StateView } from '../../patterns/StateView'
 import type { AgentView } from './model'
 
-export function NoAgentsYet({ onNew }: { onNew: () => void }) {
+export const AGENT_ASK = 'Set up an agent that sends me a weekly revenue summary every Monday'
+
+export function NoAgentsYet({ onNew, canChat = false }: { onNew: () => void; canChat?: boolean }) {
   return (
     <StateView
       state="empty"
       message="No agents yet. Agents are assistants with their own data, skills and schedules."
       action={
-        <Button type="button" variant="secondary" onClick={onNew}>
-          New agent
-        </Button>
+        <>
+          <Button type="button" variant="secondary" onClick={onNew}>
+            New agent
+          </Button>
+          {canChat && <AskAgnesButton prompt={AGENT_ASK} label="Ask Agnes to set one up" />}
+        </>
       }
     />
   )
@@ -20,10 +26,12 @@ export function EmptyView({
   view,
   onNew,
   hasShared,
+  canChat = false,
 }: {
   view: AgentView
   onNew: () => void
   hasShared: boolean
+  canChat?: boolean
 }) {
   if (view === 'needs_you')
     return (
@@ -43,5 +51,5 @@ export function EmptyView({
         }
       />
     )
-  return <NoAgentsYet onNew={onNew} />
+  return <NoAgentsYet onNew={onNew} canChat={canChat} />
 }

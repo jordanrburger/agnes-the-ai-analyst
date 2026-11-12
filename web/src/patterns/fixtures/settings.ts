@@ -142,6 +142,132 @@ export const WORKSPACE_ITEMS: SettingItem[] = [
   },
 ]
 
+const SQUARE_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0073D1"/></svg>'
+
+export const UPLOAD_ITEMS: SettingItem[] = [
+  {
+    ...base,
+    key: 'look.logo',
+    area: 'look',
+    group: 'Branding',
+    essential: 4,
+    control: 'upload',
+    label: 'Logo',
+    help: 'Replaces the logo in the menu and on the sign-in page.',
+    kind: 'text',
+    value: SQUARE_SVG,
+    defaultValue: null,
+    source: 'changed',
+  },
+  {
+    ...base,
+    key: 'look.tab_icon',
+    area: 'look',
+    group: 'Branding',
+    essential: 5,
+    control: 'upload',
+    label: 'Browser tab icon',
+    help: 'The small icon in the browser tab. Upload a PNG, ICO or SVG file, or type a web address or a path.',
+    kind: 'text',
+    value: null,
+    defaultValue: null,
+    upload: {
+      accept: { 'image/png': ['.png'], 'image/x-icon': ['.ico'], 'image/svg+xml': ['.svg'] },
+      types: 'PNG, ICO or SVG',
+      maxBytes: 50 * 1024,
+      store: 'href',
+      link: true,
+    },
+  },
+]
+
+const MODEL_CHOICES = [
+  { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', description: 'From the main service' },
+  { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', description: 'From the main service' },
+  { value: 'claude-opus-5-5', label: 'Claude Opus 5.5', description: 'From the main service' },
+  { value: 'open-large', label: 'open-large', description: 'From router' },
+  { value: 'open-small', label: 'open-small', description: 'From router' },
+  {
+    value: 'gpt-5-mini',
+    label: 'gpt-5-mini',
+    unavailable: 'Turn on “Run AI calls on any provider” under Advanced settings first.',
+  },
+  {
+    value: 'retired-model',
+    label: 'retired-model',
+    unavailable: 'No provider serves this model now.',
+  },
+]
+
+export const MODEL_ITEMS: SettingItem[] = [
+  {
+    ...base,
+    key: 'models.answer',
+    area: 'models',
+    group: 'Models',
+    essential: 1,
+    control: 'model',
+    pickOnly: true,
+    label: 'Model for answers',
+    help: 'Only the listed models can be saved, so there is no field to type another one.',
+    kind: 'text',
+    options: [
+      { value: 'claude-sonnet-5-5', label: 'Automatic', description: 'Picks a model per message.' },
+      { value: 'open-large', label: 'open-large', description: 'From router' },
+      {
+        value: 'gpt-5-mini',
+        label: 'gpt-5-mini',
+        unavailable: 'Turn on “Run AI calls on any provider” under Advanced settings first.',
+      },
+    ],
+    value: 'claude-sonnet-5-5',
+    defaultValue: 'claude-sonnet-5-5',
+  },
+  {
+    ...base,
+    key: 'models.engine',
+    area: 'models',
+    group: 'Models',
+    essential: 2,
+    label: 'Model for the other engine',
+    help: 'Read-only: this engine takes its model from the server.',
+    kind: 'readonly',
+    value: 'Set by whoever runs the server',
+    defaultValue: null,
+  },
+  {
+    ...base,
+    key: 'models.choice',
+    area: 'models',
+    group: 'Choice',
+    control: 'checks',
+    allowNone: true,
+    label: 'Models people can choose',
+    help: 'More than six options get a filter. An unavailable model can still be unticked.',
+    kind: 'list',
+    options: MODEL_CHOICES,
+    value: ['claude-sonnet-5-5', 'retired-model'],
+    defaultValue: [],
+  },
+  {
+    ...base,
+    key: 'models.effort',
+    area: 'models',
+    group: 'Choice',
+    label: 'Reasoning effort',
+    kind: 'select',
+    options: [
+      { value: 'low', label: 'Low' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'high', label: 'High' },
+      { value: 'max', label: 'Max', unavailable: 'This model takes low, medium or high.' },
+    ],
+    value: 'low',
+    defaultValue: 'low',
+  },
+]
+
 export const WORKSPACE_AREAS: {
   id: string
   name: string

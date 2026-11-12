@@ -13,6 +13,7 @@ whether that is a retry or a skip.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -22,6 +23,7 @@ from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMAuthError, LLMError, LLMModelNotFoundError, LLMQuotaExhaustedError
 from src.observability.llm_context import llm_context
 from src.session_analysis.deterministic import DeterministicFacets, compute_deterministic, is_probe
+from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import build_prompt, facet_schema, system_prompt
 from src.session_analysis.reconcile import LlmFacets, Reconciled, reconcile
 from src.session_analysis.record import (
@@ -167,6 +169,7 @@ class Facets:
             "tool_count_by_name": dict(det.tool_count_by_name),
             "tool_error_count": det.tool_error_count,
             "tool_error_count_by_name": dict(det.tool_error_count_by_name),
+            "failure_signatures": {code: list(tools) for code, tools in det.failure_signatures.items()},
             "last_message_role": det.last_message_role,
             "assistant_responded_after_last_tool": det.assistant_responded_after_last_tool,
             "final_assistant_message_complete": det.final_assistant_message_complete,
@@ -211,6 +214,13 @@ class Facets:
         }
 
 
+def rendered_prompt_hash(
+    record: ConversationRecord, *, knowledge_signals: bool, model: str, owner_source: str | None
+) -> str:
+    prompt = build_prompt(record, compute_deterministic(record), knowledge_signals=knowledge_signals)
+    return hashlib.sha256(f"{model}\n{owner_source or ''}\n{prompt}".encode()).hexdigest()[:32]
+
+
 def extract_facets(
     record: ConversationRecord,
     extractor: StructuredExtractor,
@@ -233,7 +243,9 @@ def extract_facets(
     deterministic = compute_deterministic(record)
     if is_probe(record):
         return _probe_facets(record, deterministic, knowledge_signals=knowledge_signals)
-    prompt = build_prompt(record, deterministic, knowledge_signals=knowledge_signals)
+    prompt = build_prompt(
+        record, deterministic, knowledge_signals=knowledge_signals, personal_signals=personal_signals
+    )
 
     # Tag the ledger row this call will produce. `llm_context` is a
     # contextvar, not a client — binding it here rather than in each driver
@@ -268,7 +280,7 @@ def extract_facets(
         deterministic=deterministic,
         llm=llm,
         reconciled=reconcile(record, deterministic, llm),
-        model=model,
+        model=extractor_model(extractor) or model,
         extracted_at=datetime.now(UTC),
         prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
         knowledge_signals=(

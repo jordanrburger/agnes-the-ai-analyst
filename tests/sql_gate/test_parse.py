@@ -256,3 +256,9 @@ def test_a_connection_that_stays_broken_is_refused_not_raised(monkeypatch):
     refusal = parse_sql("SELECT 1", max_bytes=BIG)
     assert isinstance(refusal, Refusal) and refusal.code == "sql_not_inspectable"
     assert all_base_table_names("SELECT 1", max_bytes=BIG) is None
+
+
+@pytest.mark.parametrize("sql", ["", "   ", ";;;", "-- only a comment", "/* x */ ; ;"])
+def test_empty_statement_is_refused_as_empty(sql):
+    refusal = parse_sql(sql, max_bytes=BIG)
+    assert isinstance(refusal, Refusal) and (refusal.code, refusal.status) == ("sql_empty", 400)

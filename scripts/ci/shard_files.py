@@ -160,8 +160,12 @@ def split_units(
     budget = sum(weights.values()) / splits
     units: dict[str, float] = {}
     for path, weight in weights.items():
+        wanted = chunk_count(weight, budget, fraction)
+        if wanted <= 1:
+            units[path] = weight
+            continue
         node_weights = file_node_weights(path, durations)
-        chunks = min(chunk_count(weight, budget, fraction), len(node_weights))
+        chunks = min(wanted, len(node_weights))
         if chunks <= 1:
             units[path] = weight
             continue

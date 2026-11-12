@@ -1,8 +1,6 @@
 {
   "path": "/me/memories",
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "skip": "Redirects to /settings/memory; no page of its own. /settings/memory is gated directly.",
     "redirectOnly": true
   }

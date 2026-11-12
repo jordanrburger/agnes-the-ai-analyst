@@ -78,8 +78,8 @@ class _ApiError(Exception):
 
 def _detector(script, **kwargs) -> tuple[LLMDetector, FakeClient]:
     client = FakeClient(script)
+    kwargs.setdefault("model", "claude-haiku-5-5")
     detector = LLMDetector(
-        model="claude-haiku-4-5",
         client=client,
         sleep=lambda _s: None,
         **kwargs,
@@ -363,7 +363,7 @@ def test_missing_credentials_raise_detection_unavailable(monkeypatch):
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.setattr("src.anonymization_ner._vertex_config", lambda: None)
 
-    detector = LLMDetector(model="claude-haiku-4-5", sleep=lambda _s: None)
+    detector = LLMDetector(model="claude-haiku-5-5", sleep=lambda _s: None)
     with pytest.raises(DetectionUnavailable):
         detector("Petr Novák byl tady.")
 
@@ -382,8 +382,9 @@ def test_request_puts_rules_in_a_cached_system_block_and_the_document_in_user_co
     assert isinstance(system, list) and len(system) == 1
     assert system[0]["cache_control"] == {"type": "ephemeral"}
     assert "VERBATIM" in system[0]["text"]
-    assert sent["temperature"] == 0
-    assert sent["model"] == "claude-haiku-4-5"
+    assert "temperature" not in sent
+    assert sent["thinking"] == {"type": "disabled"}
+    assert sent["model"] == "claude-haiku-5-5"
     # The untrusted document rides the user channel, sentinel-wrapped.
     content = sent["messages"][0]["content"]
     assert "<document>" in content and "</document>" in content
@@ -393,7 +394,7 @@ def test_request_puts_rules_in_a_cached_system_block_and_the_document_in_user_co
 
 def test_temperature_is_dropped_when_the_model_rejects_it():
     rejection = _ApiError(400, "temperature: unsupported parameter for this model")
-    detector, client = _detector([rejection, _Response("[]"), _Response("[]")])
+    detector, client = _detector([rejection, _Response("[]"), _Response("[]")], model="local-model")
 
     assert detector("Petr Novák byl tady.") == []
     assert "temperature" not in client.calls[1]
@@ -425,7 +426,7 @@ def test_the_no_temperature_retry_is_priced_once_but_the_rejection_is_still_reco
     records: list = []
     monkeypatch.setattr("src.observability.llm_tracing.record_call", records.append)
     rejection = _ApiError(400, "temperature: unsupported parameter for this model")
-    detector, client = _detector([rejection, _Response("[]")])
+    detector, client = _detector([rejection, _Response("[]")], model="local-model")
 
     detector("Petr Novák byl tady.")
 
@@ -457,7 +458,7 @@ def test_usage_accumulates_per_document_and_in_total():
     assert detector.last_usage["chunks"] == detector.last_usage["calls"]
     assert detector.last_usage["input_tokens"] > 0
     assert detector.last_usage["output_tokens"] > 0
-    assert detector.last_usage["model"] == "claude-haiku-4-5"
+    assert detector.last_usage["model"] == "claude-haiku-5-5"
     first_document = dict(detector.last_usage)
 
     detector("Petr Novák.")
@@ -568,7 +569,7 @@ def test_model_falls_back_to_haiku_without_config(monkeypatch):
     import src.anonymization_ner as ner
 
     monkeypatch.setattr(ner, "default_model", lambda: ner.FALLBACK_MODEL)
-    assert LLMDetector().model == "claude-haiku-4-5"
+    assert LLMDetector().model == "claude-haiku-5-5"
 
 
 def test_model_reads_the_extraction_config_knob(monkeypatch):

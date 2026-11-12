@@ -22,10 +22,10 @@ stream in, with tool calls as their own cards; a new user also gets the
 Preconditions:
 
 - For `chat-page` and `chat-onboarding`: the plain `agnes-verify` launch.
-- For `chat-turn`: `preview_start` `kai-engine-stub` (a scripted stand-in for
-  the chat engine on `127.0.0.1:3000`, no model, no key), then
-  `preview_start` `agnes-verify-chat` instead of `agnes-verify`. Both are in
-  `.claude/launch.json`.
+- For `chat-turn`: `preview_start` `agnes-verify-chat` instead of
+  `agnes-verify` (`.claude/launch.json`). It launches with
+  `AGNES_VERIFY_CHAT=stub`, which also starts the scripted stand-in for the
+  chat engine on the app port + 1 (`9101`), no model, no key.
 - `doctor: OK`.
 - The chat grant for `Everyone`. A fresh Postgres instance already has it;
   to confirm, `curl http://127.0.0.1:9100/api/admin/groups` → the `id` of

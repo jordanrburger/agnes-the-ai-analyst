@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { compileBody, parseTiers, policyAuditRows, previewTable } from './policyModel'
+import {
+  compileBody,
+  moveTier,
+  policyAuditRows,
+  previewTable,
+  tierProblem,
+  tierRevealOptions,
+} from './policyModel'
 
 describe('policy model', () => {
   it('turns rules and masks into the compile body, dropping half-filled rows', () => {
@@ -11,15 +18,25 @@ describe('policy model', () => {
       ],
       'or',
       [
-        { column: 'email', mask: 'email_partial', groups: 'Finance', tiers: '', fallback: '' },
+        { column: 'email', mask: 'email_partial', groups: 'Finance', tiers: [], fallback: '' },
         {
           column: 'ssn',
           mask: 'tiered',
-          tiers: 'HR=Show; Support=last 4',
+          tiers: [
+            { groups: ['HR'], reveal: 'show' },
+            { groups: ['Support'], reveal: 'last4' },
+          ],
           groups: '',
           fallback: 'nullify',
         },
-        { column: 'note', mask: 'hide', groups: 'ignored', tiers: '', fallback: '' },
+        {
+          column: 'phone',
+          mask: 'tiered',
+          tiers: [{ groups: [], reveal: 'show' }],
+          groups: '',
+          fallback: 'nullify',
+        },
+        { column: 'note', mask: 'hide', groups: 'ignored', tiers: [], fallback: '' },
       ],
     )
     expect(body).toEqual({
@@ -43,9 +60,20 @@ describe('policy model', () => {
     })
   })
 
-  it('refuses a tier without a group or with an unknown reveal', () => {
-    expect(parseTiers('=Show')).toMatch(/at least one group/)
-    expect(parseTiers('HR=everything')).toMatch(/not something a tier can reveal/)
+  it('refuses a tiered mask with no tiers or a tier without a group, and reorders tiers', () => {
+    expect(tierProblem([])).toMatch(/at least one tier/)
+    expect(tierProblem([{ groups: [], reveal: 'show' }])).toMatch(/at least one group/)
+    expect(tierProblem([{ groups: ['HR'], reveal: 'show' }])).toBeNull()
+    const numeric = { name: 'n', type: 'INTEGER', pii: false, samples: [], distinct: null }
+    expect(
+      tierProblem([{ groups: ['HR'], reveal: 'last4' }], tierRevealOptions(numeric, false)),
+    ).not.toBeNull()
+    const tiers = [
+      { groups: ['HR'], reveal: 'show' },
+      { groups: ['Support'], reveal: 'last4' },
+    ]
+    expect(moveTier(tiers, 1, -1).map((t) => t.groups[0])).toEqual(['Support', 'HR'])
+    expect(moveTier(tiers, 0, -1)).toEqual(tiers)
   })
 
   it('marks changed cells and counts sample rows the persona loses', () => {
@@ -68,9 +96,34 @@ describe('policy model', () => {
       rows_visible: 2,
       rows_total: 3,
     })
-    expect(table.columns).toEqual(['id', 'email'])
+    expect(table.columns).toEqual(['id', 'email', 'ssn'])
+    expect(table.rows).toEqual([
+      [1, 'a*@x.io', '—'],
+      [2, 'b@x.io', '—'],
+      [3, 'c@x.io', '—'],
+    ])
     expect(table.dropped).toBe(1)
+    expect([...table.removedRows]).toEqual([1])
+    expect([...table.hiddenColumns]).toEqual([2])
     expect([...table.changed]).toEqual(['0:1'])
+  })
+
+  it('strikes the row the policy dropped when raw rows share values, past the tenth row too', () => {
+    const base = Array.from({ length: 15 }, (_, n) => ({ id: n, region: n < 2 ? 'eu' : 'us' }))
+    const table = previewTable({
+      columns: [
+        { name: 'id', hidden: false },
+        { name: 'region', hidden: false },
+      ],
+      base_sample_rows: base,
+      sample_rows: base.filter((row) => row.id !== 0 && row.id !== 12),
+      base_sample_comparable: true,
+      rows_visible: 13,
+      rows_total: 15,
+    })
+    expect(table.rows).toHaveLength(15)
+    expect([...table.removedRows]).toEqual([0, 12])
+    expect(table.changed.size).toBe(0)
   })
 
   it('keeps a row whose every visible value is masked instead of calling it hidden', () => {

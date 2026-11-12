@@ -42,6 +42,14 @@ def test_ingest_status_text(monkeypatch):
         "unassigned_sessions": 2,
         "claimed_sessions": 1,
         "identities": {"total": 4, "unassigned": 2},
+        "store_first": True,
+        "inbox": {
+            "pending_rows": 5,
+            "pending_bytes": 2048,
+            "oldest_pending_at": "2026-10-27T08:00:00Z",
+            "oldest_pending_age_seconds": 12.4,
+            "failed": {"undecodable": 2},
+        },
     }
     monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, body))
     r = runner.invoke(app, ["admin", "telemetry", "ingest-status"])
@@ -50,6 +58,8 @@ def test_ingest_status_text(monkeypatch):
     assert "last batch: never" in out
     assert "sessions: 7 (3 in 24 h), unassigned 2, claimed 1" in out
     assert "identities: 4 (2 unassigned)" in out
+    assert "telemetry inbox: 5 pending (2048 bytes), oldest waiting 12 s" in out
+    assert "telemetry inbox failed: undecodable 2" in out
 
 
 def test_identities_passes_filters(monkeypatch):
@@ -192,3 +202,28 @@ def test_required_lists_stale_members_first(monkeypatch):
     assert lines[0].startswith("group Contractors") and "stale" in lines[1]
     assert lines[2].startswith("!") and "late@example.com" in lines[2]
     assert lines[3].startswith(" ") and "ok@example.com" in lines[3]
+
+
+def test_quiet_lists_people_and_says_when_switched_off(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    body = {
+        "quiet_after_hours": 24,
+        "token_holders": 3,
+        "members": [
+            {
+                "user_id": "u1",
+                "email": "a@example.com",
+                "name": None,
+                "token_minted_at": "2026-10-01T00:00:00Z",
+                "last_received_at": None,
+                "last_upload_at": "2026-10-22T08:00:00Z",
+            }
+        ],
+    }
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, body))
+    out = _plain(runner.invoke(app, ["admin", "telemetry", "quiet"]).output)
+    assert "a@example.com" in out and "2026-10-22T08:00:00Z" in out
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(404, {"detail": {"code": "quiet_telemetry_disabled"}}))
+    r = runner.invoke(app, ["admin", "telemetry", "quiet"])
+    assert r.exit_code == 1 and "not switched on" in _plain(r.output)

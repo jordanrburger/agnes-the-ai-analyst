@@ -6,8 +6,6 @@ here as one surface disagreeing with the rest."""
 
 from __future__ import annotations
 
-import json
-import re
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -57,19 +55,14 @@ def test_every_surface_says_the_same_number(pg_env):
     _run(r, "chat_bad", a1, None, "failed", 1, kind="chat")  # a chat turn never counts
 
     client, headers = pg_env["client"], {"Authorization": f"Bearer {pg_env['analyst_token']}"}
-    cookies = {"access_token": pg_env["analyst_token"]}
     expected = 2  # s_many, s_mixed
 
     api = client.get("/api/v1/agent-runs/attention", headers=headers).json()["count"]
     owner_wide = client.get("/api/v1/agent-schedules", headers=headers).json()
-    agents_html = client.get("/_legacy/agents", cookies=cookies).text
 
     assert api == expected
     assert owner_wide["attention_total"] == expected
     assert sum(1 for row in owner_wide["data"] if row["attention_count"]) == expected
-    cards = re.search(r'<script type="application/json" id="ag-attention-data">(.*?)</script>', agents_html)
-    assert cards and sum(json.loads(cards.group(1)).values()) == expected, "agent cards"
-    assert f"{expected} schedules need you" in agents_html, "the /agents notice"
     index = client.get("/api/v1/agents/index", headers=headers).json()["agents"]
     listed = {a["id"] for a in index if a["asking"] or a["failed"] or a["stuck"]}
     assert listed == {a1, a2}, "the agents the list marks"

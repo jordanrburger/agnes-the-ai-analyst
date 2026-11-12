@@ -1,0 +1,34 @@
+import os
+NAME = os.environ["SETTING"]
+GROUP = os.environ.get("GROUP", "pbi-sp-admin-api")
+for _ in range(3):
+    try:
+        await page.get_by_role("button", name="Got it").click(timeout=1200)
+    except Exception:
+        break
+head = page.get_by_text(NAME, exact=True).last
+await head.scroll_into_view_if_needed()
+sw = page.locator(f'input[role=switch][aria-label="{NAME}"]')
+if await sw.count() == 0:
+    await head.click()
+    await page.wait_for_timeout(2000)
+box = sw.locator("xpath=ancestor::*[.//button[normalize-space()='Apply']][1]")
+if await sw.get_attribute("aria-checked") != "true":
+    await sw.click(force=True)
+    await page.wait_for_timeout(1500)
+await box.get_by_text("Specific security groups", exact=True).click(force=True)
+await page.wait_for_timeout(800)
+if GROUP not in await box.inner_text():
+    inp = box.get_by_placeholder("Enter security groups").first
+    await inp.click()
+    await inp.type(GROUP, delay=60)
+    await page.wait_for_timeout(5000)
+    await page.locator("[role=option]").filter(has_text=GROUP).first.click()
+    await page.wait_for_timeout(1500)
+apply = box.get_by_role("button", name="Apply")
+if await apply.is_enabled():
+    await apply.click()
+    await page.wait_for_timeout(6000)
+text = await page.inner_text("body")
+i = text.rfind(NAME)
+return text[i:i + len(NAME) + 60]

@@ -1,6 +1,6 @@
-import { Badge, Card } from '@keboola/design'
+import { Card } from '@keboola/design'
 import type { ReactNode } from 'react'
-import { Note, Timestamp } from '../../patterns'
+import { Note, StatusMark, Timestamp } from '../../patterns'
 import { computeSummary } from './summary'
 import { runSummaryContent } from './runSummary'
 import type { SyncBadgeState } from './useSyncPage'
@@ -34,9 +34,7 @@ export function SyncNotice({ rows, badge, lastRefresh, runSummaryJob, jobError }
         <span id="last-refresh">
           Updated <Timestamp value={lastRefresh} />
         </span>
-        <Badge variant="pill" color={running ? 'amber-inverse' : 'green-inverse'}>
-          {running ? 'Syncing…' : 'Idle'}
-        </Badge>
+        {running && <StatusMark tone="running" label="Syncing" />}
       </div>
       <dl className="tw:m-0 tw:flex tw:flex-wrap tw:gap-3">
         <SummaryCard label="Total tables" value={summary.total} />

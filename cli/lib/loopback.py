@@ -55,10 +55,16 @@ def code_challenge_for(verifier: str) -> str:
 def issuer_mismatch_message(expected: str, got: str | None) -> str:
     if not got:
         return (
-            f"the server did not identify itself in the sign-in callback; expected {expected}. "
-            f"Update the server or sign in with --server {expected}"
+            "the server did not identify itself in the sign-in callback, so the sign-in was refused; "
+            f"expected {expected}. The server is older than this CLI or is not an Agnes server: "
+            "ask its administrator to update it, or use the manual token fallback"
         )
-    return f"the server identified itself as {got}, but this sign-in was started for {expected}; sign in with --server {got}"
+    return (
+        f"the sign-in callback named a server other than {expected}, so the sign-in was refused. "
+        "Sign in again only with an address your administrator gives you: "
+        f"if {expected} is your server, ask them to check that its public URL is set and correct, "
+        "then sign in with --server set to that public URL"
+    )
 
 
 def capture_code_via_browser(
@@ -84,7 +90,7 @@ def capture_code_via_browser(
             self.end_headers()
             self.wfile.write(body)
 
-        def do_GET(self):  # noqa: N802 (stdlib casing)
+        def do_GET(self):
             parsed = urlparse(self.path)
             if parsed.path != "/callback":
                 self._respond(204, b"")

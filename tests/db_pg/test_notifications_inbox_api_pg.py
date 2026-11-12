@@ -350,6 +350,21 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
 
 
 @pytest.mark.pg_only
+@pytest.mark.parametrize("switch", ["home_dashboard", "agents_inbox_next"])
+def test_home_or_the_agents_inbox_gets_the_agent_count_and_only_cached_admin_checks(env, monkeypatch, switch):
+    from app import switches
+    from app.services import admin_dashboard
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == switch or real(name))
+    monkeypatch.setattr(admin_dashboard, "_cache_value", None)
+    monkeypatch.setattr(admin_dashboard, "resolve_needs_fixing", lambda **_: pytest.fail("poll ran the checks"))
+    c, h = env["c"], env["analyst_h"]
+    body = c.get(f"{_BASE}/unread-count", headers=h).json()
+    assert body["agents_need_you"] == 0 and "admin_signals" not in body
+
+
+@pytest.mark.pg_only
 def test_marking_the_inbox_seen_does_not_read_anything(env):
     c, h = env["c"], env["analyst_h"]
     _add(env, env["analyst"], "artifact_access_request", "r1")

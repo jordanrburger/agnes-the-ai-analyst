@@ -107,14 +107,16 @@ def approve_all_decision(proposal: dict) -> dict | None:
     return {"decision": "approve", "note": "approve-all"}
 
 
-def match_new(driver: Driver, tier: Tier, judge: Any, state: ReviewState, budget: Any) -> list[dict]:
+def match_new(
+    driver: Driver, tier: Tier, judge: Any, state: ReviewState, budget: Any, aliases: dict[str, str] | None = None
+) -> list[dict]:
     fresh = []
     for summary in driver.proposals():
         if summary["id"] in state.matches:
             continue
         proposal = driver.proposal(summary["id"])
         threads = evidence_threads(proposal)
-        candidates = candidate_lessons(tier, threads)
+        candidates = candidate_lessons(tier, [(aliases or {}).get(t, t) for t in threads])
         statement = proposal.get("statement") or ""
         lesson = None
         if candidates and statement:

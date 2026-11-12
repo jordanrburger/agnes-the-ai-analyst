@@ -1,6 +1,8 @@
+import { AppLink } from '../../patterns/AppLink'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
+import { ApiError } from '../../api/errors'
 import {
   documentSample,
   edgeTypes,
@@ -14,6 +16,7 @@ import {
   draftStatus,
   errorDetail,
   failureMessage,
+  GRAPH_OFF_MESSAGE,
   ontologySections,
   sampleRows,
   SaveToSemanticLayerButton,
@@ -27,7 +30,7 @@ import { FormPage } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 
 const SUBTITLE =
-  'Author the entity and relationship types the fact graph extracts against. An attribute is free to add later; a new type means re-extracting the corpus.'
+  'Author the entity and relationship types the fact graph extracts against. An edit reaches new and changed documents. Existing documents change only when an admin starts a re-read.'
 
 const QUERY_KEY = ['admin-ontology'] as const
 
@@ -35,16 +38,27 @@ export const Route = createFileRoute('/admin/ontology')({
   component: AdminOntologyRoute,
 })
 
+function retryUnlessUnavailable(failureCount: number, error: Error): boolean {
+  if (error instanceof ApiError && (error.status === 404 || error.status === 501)) return false
+  return failureCount < 1
+}
+
 function preview(data: OntologyData): string {
   const { name, node_types, edge_types } = data.draft
   return JSON.stringify({ name, node_types, edge_types }, null, 2)
 }
 
 function AdminOntologyRoute() {
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
+  const graphEnabled = bootstrap.graph === true
   const client = useMemo(() => ontologyApi(api), [api])
   const queryClient = useQueryClient()
-  const ontology = useQuery({ queryKey: QUERY_KEY, queryFn: client.load })
+  const ontology = useQuery({
+    queryKey: QUERY_KEY,
+    queryFn: client.load,
+    retry: retryUnlessUnavailable,
+    enabled: graphEnabled,
+  })
   const [report, setReport] = useState<string | null>(null)
   const [dryRun, setDryRun] = useState<DryRun | null>(null)
   const [pending, setPending] = useState<PendingState>(null)
@@ -104,16 +118,20 @@ function AdminOntologyRoute() {
         typeof slug === 'string' ? `Saved as semantic model "${slug}"` : 'Saved to semantic layer',
         'success',
       )
+      const notice = result.reread_notice as { message?: unknown } | null | undefined
+      if (typeof notice?.message === 'string') toast(notice.message, 'info')
     } catch (error) {
       toast(errorDetail(error, 'Save failed'), 'error')
     }
   }
 
-  const failure = failureMessage(ontology.error)
+  const failure = graphEnabled
+    ? failureMessage(ontology.error)
+    : { blocked: true, database: false, message: GRAPH_OFF_MESSAGE }
 
   return (
     <FormPage
-      query={ontology}
+      query={graphEnabled ? ontology : { isPending: false, isError: true }}
       header={(data) => ({
         eyebrow: 'Knowledge',
         title: 'Ontology builder',
@@ -178,8 +196,19 @@ function AdminOntologyRoute() {
       failed={
         <StateView
           state={failure.blocked ? 'blocked' : 'failed'}
+          size="page"
+          titleAs="h1"
+          title="Ontology builder"
           message={failure.message}
-          action={failure.database ? <a href="/admin/database">Open Database</a> : undefined}
+          action={
+            !graphEnabled ? (
+              <Link to="/admin/ontology" reloadDocument>
+                Reload
+              </Link>
+            ) : failure.database ? (
+              <AppLink href="/admin/database">Open Database</AppLink>
+            ) : undefined
+          }
         />
       }
     />

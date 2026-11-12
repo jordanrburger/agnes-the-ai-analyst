@@ -56,6 +56,37 @@ several Keboola regions. The card says how many projects you have connected,
 and its details list each region, so you connect the ones where you have
 projects.
 
+### Stripe
+
+Choose **Connect** and sign in to Stripe. On Stripe's consent page, select
+the accounts or sandboxes you want to make available and their permissions.
+For testing, select only a sandbox. The connection uses your own Stripe
+account and the tools your administrator enabled in {{ brand }}.
+
+You can ask about customers, subscriptions, invoices and payments. Some
+analytics tools need additional Stripe access. If your administrator offers
+a token connection instead, it requires a Stripe **Agent API key**; this is
+a separate alternative to signing in with OAuth.
+
+To withdraw Stripe's authorization as well as disconnecting in {{ brand }},
+revoke the connection under **OAuth sessions** in your Stripe user settings.
+
+### Intercom
+
+Your administrator must have the connection's callback URL approved by
+Intercom before you can sign in. Choose **Intercom (US)** for a US workspace
+or **Intercom (EU)** for an EU workspace. These catalog choices connect to
+the corresponding regional server. AU workspaces are not supported.
+
+Choose **Connect** and check that the consent page names the application you
+expect and returns to your {{ brand }} instance. Intercom then asks you to
+authorize its MCP server. The tools can read conversations, contacts,
+companies and articles. With write access, they can add internal notes and
+create or update articles. Adding a note can reopen a snoozed conversation.
+
+Fin Operator is a separate capability: sending it messages consumes Operator
+credits. Its availability depends on your Intercom workspace and permissions.
+
 ## Sign-in states
 
 A connection is in one of three states:

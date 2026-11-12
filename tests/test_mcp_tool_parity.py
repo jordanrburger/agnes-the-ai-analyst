@@ -28,13 +28,12 @@ def test_sse_exposes_all_foundation_tools():
     assert set(FOUNDATION_TOOL_NAMES) <= _tool_names(mcp_http.mcp)
 
 
-def test_streamable_exposes_all_foundation_tools(seeded_app):
+def test_streamable_exposes_all_foundation_tools():
     pytest.importorskip("mcp", reason="mcp package not installed")
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+    from app.api.mcp_streamable import _make_streamable_app
 
-    app = seeded_app["client"].app
-    mcp = app.state.mcp_streamable_instance
-    assert mcp is not None, "streamable MCP instance was not mounted (check SERVER_URL/AGNES_BASE_URL in env)"
+    mcp = _make_streamable_app().state.mcp_streamable_instance
 
     assert set(FOUNDATION_TOOL_NAMES) <= _tool_names(mcp)
 
@@ -308,12 +307,22 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_git_credential",
         "data_app_logs",
         "data_app_usage",
+        "data_app_query_cost",
         "data_app_set_description",
         "data_app_share_get",
         "data_app_share",
         "data_app_collaborators",
         "data_app_collaborator_add",
         "data_app_collaborator_remove",
+        "data_app_label",
+        "data_app_alerts",
+        "data_app_alerts_set",
+        "data_app_alert_slack_channel_add",
+        "data_app_alert_slack_channel_remove",
+        "data_app_alert_webhook_add",
+        "data_app_alert_webhook_remove",
+        "data_app_alerts_test",
+        "data_app_alerts_deliveries",
         "data_app_set_data_identity",
         "data_app_set_data_package_ids",
         # App-owned tables (data-apps write-back path, task C).
@@ -329,6 +338,8 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_secret_unset",
         "data_app_readiness",
         "data_app_stop",
+        "data_app_trash",
+        "data_app_restore",
         "data_app_delete",
         "data_app_deployments_list",
         "data_app_deployment_get",
@@ -336,6 +347,9 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_deployment_approve",
         "data_app_deployment_note",
         "data_app_deployment_unapprove",
+        "data_app_jobs_list",
+        "data_app_job_run",
+        "data_app_job_runs",
         "agnes_data_app_preview",
         "agnes_data_app_refresh",
         "agnes_data_app_close",
@@ -474,8 +488,41 @@ def test_a_read_only_tool_is_never_marked_destructive():
             assert ann.destructive_hint is False, f"{name} is read-only but flagged destructive"
 
 
+_REMOVAL_VERBS = ("delete", "remove", "revoke", "purge", "trash", "unshare", "unlink", "unsubscribe", "cancel", "stop")
+
+
+def test_a_removal_tool_is_declared_destructive():
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from app.api import mcp_http
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    tools = _tools_by_name(mcp_http.mcp)
+    offenders = [
+        name
+        for name in FOUNDATION_TOOL_NAMES
+        if any(verb in name for verb in _REMOVAL_VERBS)
+        and tools[name].annotations.read_only_hint is False
+        and not tools[name].annotations.destructive_hint
+    ]
+    assert not offenders, "removal tools must declare destructive=True: " + ", ".join(sorted(offenders))
+
+
 """Verbs a tool title may open with — the action the caller is authorizing."""
 _TITLE_VERBS = {
+    "move",
+    "activate",
+    "deactivate",
+    "pause",
+    "resume",
+    "restore",
+    "grant",
+    "revoke",
+    "name",
+    "hand",
+    "offer",
+    "accept",
+    "decline",
+    "cancel",
     "apply",
     "list",
     "get",
@@ -535,6 +582,12 @@ _TITLE_VERBS = {
     "buy",
     "approve",
     "decline",
+    "find",
+    "propose",
+    "answer",
+    "wait",
+    "send",
+    "withdraw",
 }
 
 

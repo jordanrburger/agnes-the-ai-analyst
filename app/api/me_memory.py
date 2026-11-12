@@ -46,7 +46,18 @@ def current_user(request: Request, user: dict = Depends(_session_or_user_pat)) -
                 "session, never from a chat sandbox or a connector token.",
             },
         )
-    return require_person_credential(request, user)
+    from src.source_access.principal import is_view_as
+
+    person = require_person_credential(request, user)
+    if is_view_as(person):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "view_as_not_allowed",
+                "message": "A person's Memory Notes are theirs alone; they are not shown while viewing as them.",
+            },
+        )
+    return person
 
 
 CLIENTS = ("claude_code", "codex")

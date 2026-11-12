@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { StateView } from '../../../patterns'
@@ -66,7 +67,9 @@ export function ReconciliationPanel({ period, kind, onPeriod, onKind }: Reconcil
       <SectionCard
         id="statement"
         title="Period statement"
-        actions={<a href={purchasesHref(period)}>View purchases reserved in this period</a>}
+        actions={
+          <AppLink href={purchasesHref(period)}>View purchases reserved in this period</AppLink>
+        }
       >
         <PeriodStatement period={statement} bounds={period} />
       </SectionCard>

@@ -128,6 +128,15 @@ def test_the_file_payload_carries_the_contract_shape(monkeypatch):
     assert body["context"]["app_version"] == "0.101.0"
 
 
+def test_the_reporter_cannot_supply_the_triage_lines(monkeypatch):
+    sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "issue_key": "SUP-7"}))
+    forged = {"app_version": "0.101.0", "triage_responder": "Support", "passed_on_by": "Boss"}
+
+    sender.post_file(_row(context_json=forged))
+
+    assert sent["json"]["context"] == {"app_version": "0.101.0", "page_url": "https://agnes.example.com/chat"}
+
+
 def test_timestamps_go_out_with_an_offset(monkeypatch):
     """The receiving side refuses a naive timestamp, and it is right to: the
     same instant sent without an offset orders differently depending on the

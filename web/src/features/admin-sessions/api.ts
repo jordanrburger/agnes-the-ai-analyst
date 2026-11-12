@@ -47,7 +47,8 @@ export const DEFAULT_FILTERS: SessionsFilters = {
 export const VIEW_KEYS = Object.keys(DEFAULT_FILTERS) as (keyof SessionsFilters)[]
 
 export type SessionsResult =
-  { kind: 'list'; data: SessionList } | { kind: 'search'; data: SessionSearch }
+  | { kind: 'list'; data: SessionList }
+  | { kind: 'search'; data: SessionSearch }
 
 function filterQuery(f: SessionsFilters) {
   const query: Record<string, string | number | boolean> = {

@@ -1,6 +1,7 @@
 import { Button } from '@keboola/design'
-import { CircleAlert, Globe, Hand, TriangleAlert } from '@keboola/design/icons'
+import { Hand } from '@keboola/design/icons'
 import { useEffect, useRef } from 'react'
+import { StatusMark } from '../../patterns/StatusMark'
 import type { ApprovalObject, ApprovalOpenDetail } from './events'
 
 const FRAME_WIDTH = 1280
@@ -88,17 +89,13 @@ export function ApprovalPanel({ approval, onDecide }: Props) {
           <span className="question-panel__question">{approval.question}</span>
           {approval.refusal && (
             <p className="approval-panel__line approval-panel__line--danger">
-              <CircleAlert aria-hidden />
+              <StatusMark tone="failed" bare />
               {approval.refusal}
             </p>
           )}
           {approval.consequences.map((c, i) => (
-            <p key={i} className="approval-panel__line approval-panel__line--warning">
-              {/link|without signing in|anyone/i.test(c) ? (
-                <Globe aria-hidden />
-              ) : (
-                <TriangleAlert aria-hidden />
-              )}
+            <p key={i} className="approval-panel__line">
+              <StatusMark tone="needs-you" bare />
               {c}
             </p>
           ))}

@@ -385,19 +385,19 @@ class TestDuckDbBackendFailsClean:
 class TestConditionCooldown:
     def test_a_fresh_condition_is_still_cooling_down(self):
         condition = {"last_seen": datetime.now(timezone.utc), "retry_after_s": None}
-        assert fe._condition_still_cooling_down(condition) is True
+        assert fe.condition_still_cooling_down(condition) is True
 
     def test_the_default_cooldown_elapses(self):
         condition = {
             "last_seen": datetime.now(timezone.utc) - timedelta(seconds=fe.PROVIDER_LIMIT_COOLDOWN_S + 5),
             "retry_after_s": None,
         }
-        assert fe._condition_still_cooling_down(condition) is False
+        assert fe.condition_still_cooling_down(condition) is False
 
     def test_a_provider_given_retry_after_overrides_the_default(self):
         condition = {"last_seen": datetime.now(timezone.utc) - timedelta(seconds=10), "retry_after_s": 5}
-        assert fe._condition_still_cooling_down(condition) is False
+        assert fe.condition_still_cooling_down(condition) is False
 
     def test_an_unparseable_last_seen_is_treated_as_still_active(self):
         condition = {"last_seen": "not-a-timestamp", "retry_after_s": None}
-        assert fe._condition_still_cooling_down(condition) is True
+        assert fe.condition_still_cooling_down(condition) is True

@@ -143,6 +143,17 @@ def test_agent_create_list_patch_delete_roundtrip(seeded_app):
     assert c.get(f"/api/v1/agents/{a['id']}", headers=_auth(tok)).status_code == 404
 
 
+def test_direct_user_grants_are_refused_for_a_non_artifact_type(seeded_app):
+    agent = _create_agent(seeded_app, seeded_app["admin_token"], name="No People Grants")
+    r = seeded_app["client"].put(
+        f"/api/sharing/agent/{agent['id']}",
+        json={"group_ids": [], "users": [{"email": "analyst1@example.com", "level": "read"}]},
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"] == "users_not_supported_for_resource_type"
+
+
 def test_agent_slug_collision_gets_suffix_not_conflict(seeded_app):
     """Two agents may share a name — duplicates are ordinary for user-named
     things, so the second gets `-2` rather than a 409."""
@@ -214,35 +225,16 @@ def test_agent_default_cannot_be_deleted(seeded_app):
     assert c.get(f"/api/v1/agents/{default_id}", headers=_auth(tok)).status_code == 200
 
 
-def test_agent_wire_shape_marks_the_default_and_page_hides_its_delete(seeded_app):
-    """`is_default` reaches the browser, and the page uses it.
+def test_agent_wire_shape_marks_the_default_and_refuses_its_delete(seeded_app):
+    """`is_default` reaches the browser, and the API refuses to delete it.
 
     The API refuses to delete the seeded default (400
     `default_agent_undeletable`). Without the flag on the wire the page renders
     a delete control anyway, and clicking it optimistically removes the row,
     fails, restores it, and toasts a bare "HTTP 400" — so the guard reads as a
-    glitch. Assert all three: the raw `is_default` projection, the `card`
-    projection the page's two render sites actually branch on today, and (a
-    source check, since this harness has no JS engine to execute `agents.html`'s
-    render functions) that both sites still gate their delete control on it.
-
-    The `tpl.count("a.is_default") >= 2` this replaces started failing after
-    Task 8's ruling: the list card (`trailingControlHtml`) and the builder
-    header (`headActionsHtml`) were moved to read `cardOf(a).ownership.kind`
-    instead of re-deriving the same precedence from `a.mine`/`a.is_default`
-    themselves (review fix round 1, Important 2 / coordinator ruling 1,
-    commits 8998ba1cf/a9a8e1a93) — a correctness improvement, not a
-    regression, since the raw `is_default`/`mine` fields could disagree with
-    the server's own `ownership` precedence for a shared row. The literal
-    string `a.is_default` was always going to drop to a single occurrence (a
-    comment) once both call sites shared one derivation; the old test's count
-    check was pinned to source text the ruling deliberately retired, not to
-    the actual guarantee (delete hidden for the default agent, in both
-    places).
+    glitch. Assert the raw `is_default` projection, the `card` projection the
+    page branches on (`ownership.kind`), and the typed refusal.
     """
-    import re
-    from pathlib import Path
-
     from src.repositories import agents_repo
 
     c = seeded_app["client"]
@@ -268,26 +260,6 @@ def test_agent_wire_shape_marks_the_default_and_page_hides_its_delete(seeded_app
     rdel = c.delete(f"/api/v1/agents/{default_id}", headers=_auth(tok))
     assert rdel.status_code == 400
     assert rdel.json()["detail"]["code"] == "default_agent_undeletable"
-
-    # Source check, scoped to each named render function (not a whole-file
-    # grep): both `trailingControlHtml` (the list card) and `headActionsHtml`
-    # (the builder header) must gate their delete control on the SAME
-    # `cardOf(a).ownership.kind` the wire assertions above just proved marks
-    # the default agent — the expression the template actually uses today,
-    # not the retired `a.is_default`/`a.mine` one.
-    tpl = Path("app/web/templates/agents.html").read_text(encoding="utf-8")
-
-    def _function_body(name: str) -> str:
-        m = re.search(r"\n  function " + re.escape(name) + r"\(a\) \{\n(.*?\n  \}\n)", tpl, re.DOTALL)
-        assert m, f"{name}(a) not found in agents.html — render-site layout changed"
-        return m.group(1)
-
-    for fn_name in ("trailingControlHtml", "builderMenuActions"):
-        body = _function_body(fn_name)
-        assert "cardOf(a).ownership.kind" in body, (
-            f"{fn_name} must read the card's ownership.kind to decide the delete control"
-        )
-        assert "'default'" in body, f"{fn_name} must gate on the 'default' ownership kind"
 
 
 def test_agent_named_default_does_not_claim_the_reserved_slug(seeded_app):
@@ -456,6 +428,40 @@ def test_collection_share_cycles_private_shared_workspace(seeded_app):
     assert r.json()["group_ids"] == []
 
 
+def test_a_sandbox_credential_shares_with_everyone_only_with_the_persons_ok(seeded_app, monkeypatch):
+    from app.auth import critical_actions
+    from app.auth.access import mint_session_jwt
+    from app.chat import approval_level
+    from app.chat.turn_context import TurnRecord, publish_turn
+    from app.chat.types import Surface
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import chat_session_repo
+
+    monkeypatch.setattr(approval_level, "enabled", lambda: True)
+    c = seeded_app["client"]
+    tok = seeded_app["admin_token"]
+    col = _create_collection(seeded_app, "Sandbox Share", tok)
+    session = chat_session_repo().create_session(user_email="admin@test.com", surface=Surface.WEB)
+    sandbox = _auth(mint_session_jwt("admin@test.com", session.id))
+    url = f"/api/sharing/collection/{col['id']}"
+    everyone = {"group_ids": [EVERYONE_TARGET_ID]}
+
+    refused = c.put(url, json=everyone, headers=sandbox)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["code"] == "person_approval_required"
+    assert c.get(url, headers=_auth(tok)).json()["visibility"] == "private"
+
+    publish_turn(session.id, TurnRecord("t1", None, None, "2026-11-07T00:00:00+00:00", None, None, "web", "chat"))
+    critical_actions.grant_person_ok(session.id, "t0")
+    assert c.put(url, json=everyone, headers=sandbox).status_code == 403
+    critical_actions.grant_person_ok(session.id, "t1")
+    assert c.put(url, json=everyone, headers=sandbox).json()["visibility"] == "workspace"
+
+    assert c.put(url, json={"group_ids": []}, headers=_auth(tok)).json()["visibility"] == "private"
+    assert c.put(url, json=everyone, headers=sandbox).status_code == 403
+    assert c.put(url, json=everyone, headers=_auth(tok)).json()["visibility"] == "workspace"
+
+
 def test_share_is_idempotent(seeded_app):
     c = seeded_app["client"]
     tok = seeded_app["admin_token"]
@@ -538,54 +544,8 @@ def _seed_data_app(monkeypatch, slug: str, name: str, owner: str) -> None:
     data_apps_repo().create(slug=slug, name=name, owner_user_id=owner)
 
 
-def test_data_app_owner_share_roundtrip_writes_the_slug_keyed_grant(seeded_app, monkeypatch):
-    """A NON-admin owner shares their own app through the same PUT every
-    other kind uses, and the grant lands on the slug — the key the proxy's
-    `_can_view` actually reads. An id-keyed grant would be read by nothing."""
-    from src.db import get_system_db
-    from src.repositories.resource_grants import ResourceGrantsRepository
-
-    c = seeded_app["client"]
-    tok = seeded_app["analyst_token"]
-    _seed_data_app(monkeypatch, "shared-dash", "Shared Dash", "analyst1")
-
-    assert c.get("/api/sharing/data_app/shared-dash", headers=_auth(tok)).json()["visibility"] == "private"
-
-    gid = _group_with_member("analyst1", "lib-app-share-grp")
-    r = c.put("/api/sharing/data_app/shared-dash", json={"group_ids": [gid]}, headers=_auth(tok))
-    assert r.status_code == 200, r.text
-    assert r.json()["visibility"] == "shared"
-
-    rows = [
-        g for g in ResourceGrantsRepository(get_system_db()).list_all(resource_type="data_app") if g["group_id"] == gid
-    ]
-    assert [g["resource_id"] for g in rows] == ["shared-dash"], "the grant must be keyed on the slug"
-
-    # The owner's own Library badge reflects the grant instead of claiming
-    # "Private" right next to the control that just shared it.
-    lib = c.get("/_legacy/library", headers=_auth(tok)).text
-    row_at = lib.index('data-item-id="shared-dash"')
-    assert "Specific groups" in lib[row_at : lib.index("</tr>", row_at)]
 
 
-def test_a_shared_data_app_appears_in_the_grantees_library_read_only(seeded_app, monkeypatch):
-    """The grantee sees the app under "Shared with you" with the read-only
-    badge — only the owner (or an admin) may change who can see it."""
-    c = seeded_app["client"]
-    _seed_data_app(monkeypatch, "granted-dash", "Granted Dash", "analyst1")
-    gid = _group_with_member("analyst1", "lib-app-grantee-grp")
-    _group_with_member("viewer1", "lib-app-grantee-grp")
-    r = c.put(
-        "/api/sharing/data_app/granted-dash", json={"group_ids": [gid]}, headers=_auth(seeded_app["analyst_token"])
-    )
-    assert r.status_code == 200, r.text
-
-    lib = c.get("/_legacy/library", headers=_auth(seeded_app["viewer_token"])).text
-    assert "Granted Dash" in lib, "the grantee must see the shared app in their Library"
-    row_at = lib.index('data-item-id="granted-dash"')
-    row = lib[row_at : lib.index("</tr>", row_at)]
-    assert "lib-vis--readonly" in row, "a grantee's row must not offer the Share control"
-    assert 'data-share="granted-dash"' not in row
 
 
 def test_data_app_sharing_is_owner_only(seeded_app, monkeypatch):
@@ -718,43 +678,8 @@ def test_share_state_lists_locked_groups_for_every_type(seeded_app):
     assert state.get("locked_groups") == []
 
 
-def test_agent_shared_with_me_is_not_in_my_library(seeded_app):
-    """A shared agent is usable via /api/v1/agents but must not leak into the
-    grantee's Library listing."""
-    a = _create_agent(seeded_app, seeded_app["admin_token"], name="Borrowed Bot")
-    gid = _group_with_member("analyst1", "lib-borrow-grp")
-    seeded_app["client"].put(
-        f"/api/sharing/agent/{a['id']}", json={"group_ids": [gid]}, headers=_auth(seeded_app["admin_token"])
-    )
-    other = _auth(seeded_app["analyst_token"])
-    listed = seeded_app["client"].get("/api/v1/agents", headers=other).json()["data"]
-    assert any(x["id"] == a["id"] for x in listed)
-    assert "Borrowed Bot" not in seeded_app["client"].get("/_legacy/library", headers=other).text
 
 
-def test_the_cross_tab_note_is_a_sibling_of_the_count_not_a_child(seeded_app):
-    """It sits BESIDE `#lib-item-count`, never inside it.
-
-    Not a style preference — a correctness constraint, inherited from the
-    "More coming soon" note that used to hold this slot. The shared filter
-    toolbar rewrites that element's text on every facet change (`count: { el:
-    '#lib-item-count', noun: 'item' }`), rendering e.g. "14 of 41 items".
-    Anything nested inside the count is destroyed by the first click of a
-    filter, and the failure is invisible server-side: the page ships correct
-    HTML and loses the note only once the user interacts.
-    """
-    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
-
-    count_at = text.index('id="lib-item-count"')
-    note_at = text.index('id="lib-crosstab"')
-    assert count_at < note_at, "the note follows the count"
-
-    # The count element closes BEFORE the note opens — i.e. they are siblings.
-    count_close = text.index("</span>", count_at)
-    assert count_close < note_at, (
-        "the note is nested inside #lib-item-count; the filter toolbar's count "
-        "rewrite will delete it on the first facet click"
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -777,126 +702,9 @@ def _grant(group_id: str, resource_type: str, resource_id: str, requirement: str
         )
 
 
-def test_library_lists_granted_resources_of_every_kind(seeded_app):
-    """The Library answers "what do I have?" across kinds: the caller's own
-    artifacts PLUS the governed data packages, memory domains and recipes
-    granted to one of their groups."""
-    from src.repositories import data_packages_repo, memory_domains_repo, recipes_repo
-
-    gid = _group_with_member("analyst1", "lib-access-grp")
-    pkg = data_packages_repo().create(
-        name="Sales Data",
-        slug="lib-sales",
-        description="Governed sales tables",
-        icon=None,
-        color=None,
-        created_by="admin",
-    )
-    dom = memory_domains_repo().create(
-        name="Pricing Memory",
-        slug="lib-pricing",
-        description="How we price",
-        icon=None,
-        color=None,
-        created_by="admin",
-    )
-    rec = recipes_repo().create(
-        slug="lib-churn",
-        title="Churn Recipe",
-        description="How to compute churn",
-        icon=None,
-        color=None,
-        sql_template=None,
-        related_table_ids=None,
-        created_by="admin",
-    )
-    _grant(gid, "data_package", pkg)
-    _grant(gid, "memory_domain", dom, requirement="required")
-    _grant(gid, "recipe", rec)
-
-    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
-    assert "Sales Data" in text
-    assert "Pricing Memory" in text
-    assert "Churn Recipe" in text
-    for type_key in ("data_package", "memory_domain", "recipe"):
-        assert f'data-type="{type_key}"' in text
-    # They arrived by a grant, so the Source facet says so...
-    assert 'data-origin="granted"' in text
-    # ...and they are tagged as shared with the caller, not owned by them.
-    assert 'data-ownership="shared_with_me"' in text
 
 
-def test_granted_rows_link_to_the_individual_item(seeded_app):
-    """A Library row is ONE item, so it opens that item's page — never the
-    generic listing. Memory rows used to hand every domain the same
-    /corporate-memory href, which lost which row was clicked; ?source=library
-    additionally makes the drill-down's back link return here."""
-    from src.repositories import data_packages_repo, memory_domains_repo
-
-    gid = _group_with_member("analyst1", "lib-drilldown-grp")
-    pkg = data_packages_repo().create(
-        name="Drilldown Data",
-        slug="lib-drill-data",
-        description=None,
-        icon=None,
-        color=None,
-        created_by="admin",
-    )
-    dom = memory_domains_repo().create(
-        name="Drilldown Memory",
-        slug="lib-drill-memory",
-        description=None,
-        icon=None,
-        color=None,
-        created_by="admin",
-    )
-    _grant(gid, "data_package", pkg)
-    _grant(gid, "memory_domain", dom, requirement="required")
-
-    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
-    assert "/catalog/p/lib-drill-data" in text
-    assert "/memory/d/lib-drill-memory?source=library" in text
 
 
-def test_granted_resources_are_not_reshareable_by_the_caller(seeded_app):
-    """A granted resource is an admin's to share, not the recipient's — so its
-    row carries no Share action (only the explain-sharing affordance)."""
-    from src.repositories import data_packages_repo
-
-    gid = _group_with_member("analyst1", "lib-noreshare-grp")
-    pkg = data_packages_repo().create(
-        name="Locked Package",
-        slug="lib-locked",
-        description="d",
-        icon=None,
-        color=None,
-        created_by="admin",
-    )
-    _grant(gid, "data_package", pkg)
-
-    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
-    assert "Locked Package" in text
-    # The data-package row is not owner-shareable.
-    assert 'data-share-type="data_package"' not in text
-    # And the sharing API refuses it outright (not a shareable type).
-    r = seeded_app["client"].put(
-        f"/api/sharing/data_package/{pkg}", json={"group_ids": []}, headers=_auth(seeded_app["analyst_token"])
-    )
-    assert r.status_code == 404
 
 
-def test_library_excludes_resources_not_granted_to_me(seeded_app):
-    """No grant → not in my Library (the page is access-scoped, not a catalogue
-    of everything in the instance)."""
-    from src.repositories import data_packages_repo
-
-    data_packages_repo().create(
-        name="Ungranted Package",
-        slug="lib-ungranted",
-        description="d",
-        icon=None,
-        color=None,
-        created_by="admin",
-    )
-    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
-    assert "Ungranted Package" not in text

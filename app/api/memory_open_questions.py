@@ -8,14 +8,19 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
 from app.auth.dependencies import require_person_credential
+from app.auth.super_admin import can_read_transcripts, require_transcript_access
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
+from src.corporate_memory.curation import curated_domain_ids, curator_tools_on, explicit_curated_domain_ids
+from src.corporate_memory.curator_routing import routing_on
 from src.corporate_memory.open_questions import (
     OpenQuestion,
     OpenQuestionError,
     answer_open_question,
+    confirm_suggested_domains,
     dismiss_open_question,
     get_open_question,
+    list_domain_questions,
     list_open_questions,
     merge_open_questions,
     reopen_open_question,
@@ -23,8 +28,12 @@ from src.corporate_memory.open_questions import (
     split_open_question,
     unsplit_open_question,
 )
+from src.corporate_memory.who_decides import curators_of
 
-router = APIRouter(prefix="/api/memory/open-questions", tags=["memory"])
+router = APIRouter(
+    prefix="/api/memory/open-questions", tags=["memory"], dependencies=[Depends(require_transcript_access)]
+)
+curated_router = APIRouter(prefix="/api/memory/curated-questions", tags=["memory"])
 
 
 class OpenQuestionSampleOut(BaseModel):
@@ -37,6 +46,11 @@ class OpenQuestionTopicOut(BaseModel):
     topic_id: str
     topic_name: str | None
     conversations: int
+    finding_id: str | None = Field(
+        None,
+        description="The open Topic Finding for recurring missing knowledge on this Topic or its Category, when "
+        "Topic Findings are on. Questions in a flagged Topic sort first.",
+    )
 
 
 class OpenQuestionWordingOut(BaseModel):
@@ -55,6 +69,11 @@ class OpenQuestionSuggestionOut(BaseModel):
     subject: str
 
 
+class OpenQuestionGapOut(BaseModel):
+    gap_id: str
+    title: str
+
+
 class OpenQuestionOwnerOut(BaseModel):
     user_id: str
     name: str
@@ -64,6 +83,11 @@ class OpenQuestionDomainOut(BaseModel):
     domain_id: str
     name: str
     owners: list[OpenQuestionOwnerOut]
+    curators: list[OpenQuestionOwnerOut] = Field(
+        default_factory=list,
+        description="The domain's memory curators, listed while curator review tools are on. They review "
+        "the domain's knowledge but hold no decision rights unless also listed in `owners`.",
+    )
 
 
 class OpenQuestionOut(BaseModel):
@@ -91,6 +115,21 @@ class OpenQuestionOut(BaseModel):
     split: bool
     domain: OpenQuestionDomainOut | None
     suggested_merges: list[OpenQuestionSuggestionOut]
+    domain_suggested: bool = Field(
+        False,
+        description="True when no admin set `domain` and it was suggested from the source gaps found in the same "
+        "conversations or from the wording of the domain and its knowledge. Only while curator routing is on.",
+    )
+    is_question: bool = Field(
+        True,
+        description="False when every wording states that something is missing rather than asks. Such entries are "
+        "left out of the curated list and the open count while curator routing is on.",
+    )
+    linked_gaps: list[OpenQuestionGapOut] = Field(
+        default_factory=list,
+        description="Open source gaps found in the same conversations or worded alike, which would answer it. Only "
+        "while curator routing is on.",
+    )
 
 
 class OpenQuestionListResponse(BaseModel):
@@ -127,7 +166,7 @@ def _person_name(info: dict[str, Any], user_id: str) -> str:
 
 
 def _domains(questions: list[OpenQuestion]) -> dict[str, OpenQuestionDomainOut]:
-    ids = sorted({q.domain_id for q in questions if q.domain_id})
+    ids = sorted({q.routed_domain_id for q in questions if q.routed_domain_id})
     if not ids:
         return {}
     from src.company_decisions.routing import SOURCE_DECISION_DOMAIN, owners_for
@@ -140,13 +179,18 @@ def _domains(questions: list[OpenQuestion]) -> dict[str, OpenQuestionDomainOut]:
             continue
         routing = owners_for(domain_id)
         owner_ids = routing.user_ids if routing.source == SOURCE_DECISION_DOMAIN else []
-        info = users_repo().get_info_by_ids(owner_ids)
+        curator_ids = curators_of(domain_id) if curator_tools_on() else []
+        info = users_repo().get_info_by_ids([*owner_ids, *curator_ids])
         domains[domain_id] = OpenQuestionDomainOut(
             domain_id=domain_id,
             name=row["name"],
             owners=[
                 OpenQuestionOwnerOut(user_id=user_id, name=_person_name(info.get(user_id) or {}, user_id))
                 for user_id in owner_ids
+            ],
+            curators=[
+                OpenQuestionOwnerOut(user_id=user_id, name=_person_name(info.get(user_id) or {}, user_id))
+                for user_id in curator_ids
             ],
         )
     return domains
@@ -203,11 +247,14 @@ def _out(
         ],
         group_id=question.group_id,
         split=question.split,
-        domain=domains.get(question.domain_id) if question.domain_id else None,
+        domain=domains.get(question.routed_domain_id) if question.routed_domain_id else None,
         suggested_merges=[
             OpenQuestionSuggestionOut(question_id=question_id, subject=subject)
             for question_id, subject in question.suggested
         ],
+        domain_suggested=question.domain_id is None and question.suggested_domain_id is not None,
+        is_question=question.is_question,
+        linked_gaps=[OpenQuestionGapOut(gap_id=gap_id, title=title) for gap_id, title in question.linked_gaps],
     )
 
 
@@ -242,10 +289,14 @@ def list_memory_open_questions(
     are the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a
     later paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no
     decision considered asks one of its questions after the decision. `domain` is the group's owning domain with
-    the people who hold decision rights on it. On an open group none of whose conversations has a Conversation
-    Topic, `suggested_merges` names the other such open groups worded alike (sharing at least two content words
+    the people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups
+    worded alike that were not grouped, also across Conversation Topics (sharing at least two content words
     and 60% of the shorter wording's, and neither negated where the other is not), at most six, closest
-    first, for an admin to merge; nothing is merged until they do. Pass
+    first, for an admin to merge; nothing is merged until they do. While curator routing is on
+    (`memory_curator_routing`), groups sort by distinct people, then conversations, then the longest waiting;
+    `suggested_merges` names every other open group in the same cluster of alike wordings; a group with no domain
+    set gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is
+    missing rather than asks; and `linked_gaps` names the open source gaps that would answer it. Pass
     `include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).
     Admin only.
     """
@@ -440,6 +491,46 @@ def unsplit_memory_open_question(
     return Response(status_code=204)
 
 
+class OpenQuestionDomainConfirmIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question_ids: list[str] = Field(..., min_length=1, max_length=500)
+
+
+class DomainConfirmOut(BaseModel):
+    confirmed: int
+
+
+@router.post("/domain-confirmations", response_model=DomainConfirmOut)
+@refreshes_admin_queue
+def confirm_memory_open_question_domains(
+    body: OpenQuestionDomainConfirmIn,
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> DomainConfirmOut:
+    """Confirm the suggested domain of each listed open knowledge question's group, so its curators see it.
+
+    A group with no domain set takes the domain suggested for it (`domain_suggested`); a group that already has a
+    domain or has no suggestion is left as it is. `confirmed` counts the groups that took their suggestion. Admin
+    only. `404 question_not_found` when none of the ids is known; `404 not_found` while curator routing
+    (`memory_curator_routing`) is off.
+    """
+    if not routing_on():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    try:
+        confirmed = confirm_suggested_domains(body.question_ids, actor_id=user["id"])
+    except OpenQuestionError as exc:
+        raise _error(exc) from exc
+    log_safe(
+        user_id=user["id"],
+        action="memory.open_question_domains_confirmed",
+        resource="memory_open_question:bulk",
+        params={"question_ids": len(body.question_ids), "confirmed": confirmed},
+        result="success",
+    )
+    return DomainConfirmOut(confirmed=confirmed)
+
+
 @router.put("/{question_id}/domain", response_model=OpenQuestionOut)
 def set_memory_open_question_domain(
     question_id: str,
@@ -458,3 +549,31 @@ def set_memory_open_question_domain(
         raise _error(exc) from exc
     _audit(user, "memory.open_question_domain_set", question_id, {"domain_id": body.domain_id})
     return _out(question)
+
+
+@curated_router.get("", response_model=OpenQuestionListResponse)
+def list_curated_open_questions(
+    limit: int = Query(50, ge=1, le=200),
+    user: dict = Depends(require_person_credential),
+) -> OpenQuestionListResponse:
+    """The open knowledge questions in the domains you curate, for reading: an admin who may read conversation
+    transcripts sees every question that has a domain, any other caller only the domains their curation grants name
+    (curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is
+    empty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question
+    with no domain set by an admin is not listed (a suggested domain does not count), and while curator routing is
+    on an entry that is not a question is left out. Needs curator review tools on (`404 not_found` otherwise) and a curation grant
+    (`403 not_a_curator`).
+    """
+    if not curator_tools_on():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    curated = curated_domain_ids(user) if can_read_transcripts(user["id"]) else explicit_curated_domain_ids(user)
+    if curated is not None and not curated:
+        raise HTTPException(status_code=403, detail={"error": "not_a_curator"})
+    questions = list_domain_questions(curated, limit=limit)
+    titles = _decision_titles(questions)
+    domains = _domains(questions)
+    return OpenQuestionListResponse(
+        questions=[
+            _out(q, titles, domains).model_copy(update={"samples": [], "suggested_merges": [], "linked_gaps": []}) for q in questions
+        ]
+    )

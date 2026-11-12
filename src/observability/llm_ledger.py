@@ -12,10 +12,24 @@ logged at DEBUG and swallowed.
 from __future__ import annotations
 
 import logging
+import threading
 
 from src.observability.llm_record import LlmCallRecord
 
 logger = logging.getLogger(__name__)
+
+_attempts: dict[str, int] = {}
+_attempts_lock = threading.Lock()
+
+
+def expect_attempts(turn_id: str) -> None:
+    with _attempts_lock:
+        _attempts[turn_id] = 0
+
+
+def take_attempts(turn_id: str) -> int:
+    with _attempts_lock:
+        return _attempts.pop(turn_id, 0)
 
 
 def ledger_available() -> bool:
@@ -32,6 +46,10 @@ def ledger_available() -> bool:
 def record_call(record: LlmCallRecord) -> None:
     """Write one call to the ledger. Silent no-op on DuckDB, silent failure
     everywhere else."""
+    if record.turn_id:
+        with _attempts_lock:
+            if record.turn_id in _attempts:
+                _attempts[record.turn_id] += 1
     if not ledger_available():
         return
     try:
@@ -42,4 +60,4 @@ def record_call(record: LlmCallRecord) -> None:
         logger.debug("llm ledger: could not record call %s", record.id, exc_info=True)
 
 
-__all__ = ["ledger_available", "record_call"]
+__all__ = ["expect_attempts", "ledger_available", "record_call", "take_attempts"]

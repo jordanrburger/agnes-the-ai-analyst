@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
+from app.auth.super_admin import require_super_admin, require_transcript_access
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
@@ -78,6 +79,8 @@ def _make_app(*, as_admin: bool = True) -> tuple[FastAPI, ChatRepository]:
     app.dependency_overrides[require_chat_access] = _granted_user
     if as_admin:
         app.dependency_overrides[require_admin] = lambda: user
+        app.dependency_overrides[require_super_admin] = lambda: user
+        app.dependency_overrides[require_transcript_access] = lambda: user
     # For non-admin case, require_admin is NOT overridden, so it uses the
     # real implementation — but since get_current_user is overridden to return
     # a non-admin user and require_admin calls is_user_admin() against a real
@@ -96,6 +99,8 @@ def _make_app(*, as_admin: bool = True) -> tuple[FastAPI, ChatRepository]:
             raise HTTPException(status_code=403, detail="Admin access required")
 
         app.dependency_overrides[require_admin] = _deny
+        app.dependency_overrides[require_super_admin] = _deny
+        app.dependency_overrides[require_transcript_access] = _deny
 
     return app, repo
 

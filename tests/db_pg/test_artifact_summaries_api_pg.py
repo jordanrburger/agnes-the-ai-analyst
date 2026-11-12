@@ -93,6 +93,13 @@ def test_over_long_summary_on_create_is_a_400(state_backend, seeded_app_both):
 
 
 @pytest.mark.pg_only
+def test_a_stoplisted_word_is_refused_as_a_public_tag(state_backend, seeded_app_both):
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    r = c.post("/api/artifacts", json={"markdown": "# x", "keywords": ["Draft"]}, headers=me)
+    assert r.status_code == 400 and "draft" in r.text
+
+
+@pytest.mark.pg_only
 def test_patch_summary_owner_edits_reader_is_refused_stranger_gets_404(state_backend, seeded_app_both):
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     other = _auth(_other_user(state_backend))
@@ -152,7 +159,7 @@ def fake_llm(monkeypatch):
 
     reset_coordination_for_tests()  # the per-user window starts empty
     fake = _FakeExtractor()
-    monkeypatch.setattr("src.artifacts.summaries._extractor", lambda: fake)
+    monkeypatch.setattr("src.artifacts.summaries._extractor", lambda *_a: fake)
     return fake
 
 
@@ -204,7 +211,7 @@ def test_suggest_has_the_edit_permission(state_backend, seeded_app_both, fake_ll
 @pytest.mark.pg_only
 def test_suggest_without_a_model_is_409_llm_not_configured(state_backend, seeded_app_both, monkeypatch):
 
-    def _none():
+    def _none(*_a):
         raise ValueError("LLM not configured")
 
     monkeypatch.setattr("src.artifacts.summaries._extractor", _none)

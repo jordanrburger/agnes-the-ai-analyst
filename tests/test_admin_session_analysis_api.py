@@ -9,7 +9,7 @@ NOTE on the backfill/estimate shape: the task-10 brief's original design
 (``pending``/``_pending_conversation_count``) assumed a ``chat_sessions_repo()``
 factory and count method that do not exist. Per the corrected design, the
 estimate route reports only what is knowable without new repository
-plumbing: ``model``, ``per_conversation_usd`` (from ``src.llm_pricing.cost_usd``),
+plumbing: ``model``, ``per_conversation_usd`` (from ``src.llm_pricing``),
 ``analyzed_count`` (``session_facets_repo().count_rows(None)``), an optional
 ``estimated_usd`` computed from a caller-supplied ``conversations`` query
 parameter (``None`` when omitted — never a fabricated total), and ``enabled``.
@@ -33,6 +33,7 @@ def _auth(token):
         pytest.param("GET", "/api/admin/session-analysis/prompt-disclosure", id="prompt_disclosure"),
         pytest.param("GET", "/api/admin/session-analysis/facets/analyst/th-1/extraction", id="extraction"),
         pytest.param("POST", "/api/admin/session-analysis/facets/analyst/th-1/reextract", id="reextract"),
+        pytest.param("POST", "/api/admin/session-analysis/facets/chat/th-1/capture", id="capture"),
     ],
 )
 def test_route_refuses_an_anonymous_caller(seeded_app, method, path):
@@ -52,10 +53,11 @@ def test_summary_reports_disabled_without_failing(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: None)
-    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo(taxonomy_live=False))
     resp = seeded_app["client"].get("/api/admin/session-analysis/summary", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     assert resp.json()["enabled"] is False
+    assert resp.json()["taxonomy"] == {"available": False, "reason": "session analysis is not enabled"}
 
 
 def test_summary_returns_aggregates(seeded_app, monkeypatch):
@@ -74,7 +76,9 @@ def test_summary_returns_aggregates(seeded_app, monkeypatch):
     assert body["enabled"] is True
     assert body["total"] == 2
     assert body["succeeded"] == 1
-    assert body["by_category"][0]["task_category"] == "data-analysis"
+    assert body["taxonomy"] == {"available": True, "reason": None}
+    assert body["by_category"][0]["category_name"] == "Data analysis"
+    assert body["by_theme"][0]["theme_name"] == "Analytics"
 
 
 def test_days_parameter_is_bounded(seeded_app, monkeypatch):
@@ -122,6 +126,11 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
         # conversation's facets, and nothing else passes it.
         "thread_id": None,
         "agent_id": "agent-sales",
+        "q": None,
+        "theme": None,
+        "topic": None,
+        "signal": None,
+        "memory_reached": False,
     }
     # `days` becomes a concrete window at the route, so every route sharing
     # `_since` agrees on it rather than each computing its own.
@@ -174,7 +183,8 @@ def test_audit_reports_stage_one_quality(seeded_app, monkeypatch):
     assert body["total"] == 10
     assert body["low_confidence"] == 3
     assert body["contradictions"] == 1
-    assert body["uncategorised"] == 2
+    assert body["unplaced"] == 2
+    assert body["taxonomy"]["available"] is True
     assert body["verdict_only"] == 8
     assert body["low_confidence_below"] == 0.6
 
@@ -254,19 +264,37 @@ _CFG = {
 
 
 class _FakeRepo:
-    def __init__(self):
+    def __init__(self, *, taxonomy_live=True):
         self.last_list = None
+        self._taxonomy_live = taxonomy_live
 
-    def summary(self, since, source):
+    def taxonomy_live(self):
+        return self._taxonomy_live
+
+    def summary(self, since, source, **_audience):
         return {
             "total": 2,
             "succeeded": 1,
             "technical_failures": 1,
             "behavioral_failures": 0,
             "probes": 0,
+            "by_theme": [
+                {
+                    "theme_id": "th-1",
+                    "theme_name": "Analytics",
+                    "total": 2,
+                    "succeeded": 1,
+                    "tokens": 0,
+                    "cost": 0.0,
+                    "tool_errors": 0,
+                }
+            ],
             "by_category": [
                 {
-                    "task_category": "data-analysis",
+                    "category_id": "cat-1",
+                    "category_name": "Data analysis",
+                    "theme_id": "th-1",
+                    "theme_name": "Analytics",
                     "total": 2,
                     "succeeded": 1,
                     "tokens": 0,
@@ -279,11 +307,14 @@ class _FakeRepo:
             "by_source": [{"source": "chat", "total": 2, "succeeded": 1}],
         }
 
-    def daily_trend(self, since, source):
+    def daily_trend(self, since, source, **_audience):
         return [
             {"day": "2026-09-14", "total": 1, "succeeded": 1},
             {"day": "2026-09-15", "total": 1, "succeeded": 0},
         ]
+
+    def audience(self, since, source, **_audience):
+        return {}
 
     def list_facets(
         self,
@@ -299,6 +330,12 @@ class _FakeRepo:
         flag=None,
         thread_id=None,
         agent_id=None,
+        q=None,
+        theme=None,
+        topic=None,
+        signal=None,
+        memory_reached=False,
+        **_audience,
     ):
         self.last_list = {
             "source": source,
@@ -312,6 +349,11 @@ class _FakeRepo:
             "flag": flag,
             "thread_id": thread_id,
             "agent_id": agent_id,
+            "q": q,
+            "theme": theme,
+            "topic": topic,
+            "signal": signal,
+            "memory_reached": memory_reached,
         }
         return []
 
@@ -327,6 +369,12 @@ class _FakeRepo:
         flag=None,
         thread_id=None,
         agent_id=None,
+        q=None,
+        theme=None,
+        topic=None,
+        signal=None,
+        memory_reached=False,
+        **_audience,
     ):
         return 7
 
@@ -335,7 +383,7 @@ class _FakeRepo:
             "total": 10,
             "low_confidence": 3,
             "contradictions": 1,
-            "uncategorised": 2,
+            "unplaced": 2,
             "unlabelled": 0,
             "verdict_only": 8,
             "flagged": 5,
@@ -441,7 +489,7 @@ def test_the_window_is_the_same_instant_for_every_route_in_a_request_cycle():
     audit disagreeing with the aggregate beside it about a single row.
     Truncating to the UTC day makes repeated calls return one instant.
     """
-    from app.api.admin_session_analysis import _since
+    from app.api.admin_session_taxonomy_health import window_since as _since
 
     assert _since(30) == _since(30)
     a = _since(7)
@@ -459,7 +507,7 @@ def test_a_window_covers_exactly_that_many_calendar_days():
     """
     from datetime import UTC, datetime, timedelta
 
-    from app.api.admin_session_analysis import _since
+    from app.api.admin_session_taxonomy_health import window_since as _since
 
     today = datetime.now(UTC).date()
     for days in (1, 7, 30, 90):
@@ -1105,3 +1153,56 @@ def test_a_chat_read_with_the_personal_prompt_is_faithful_while_personal_capture
         .json()
     )
     assert (body["state"], body["prompt_version"]) == ("faithful", PERSONAL_SIGNALS_PROMPT_VERSION)
+
+
+def test_capture_runs_the_jobs_capture_on_the_stored_signals(seeded_app, monkeypatch):
+    from dataclasses import replace
+    from datetime import UTC as _UTC
+    from datetime import datetime as _datetime
+
+    import app.api.admin_session_analysis as mod
+    import app.worker.kinds_session_facets as worker
+    from src.corporate_memory import capture, llm_client
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION, Message
+
+    ended = _datetime(2026, 11, 4, 14, 55, tzinfo=_UTC)
+    refs = [{"kind": "user_taught", "subject": "fiscal year", "turn": 1}]
+    row = _facet_row(
+        source="chat",
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        conversation_end=ended,
+        knowledge_signals=refs,
+    )
+    record = _fake_record(
+        source="chat",
+        conversation_end=ended,
+        messages=(Message(role="user", content="hi"), Message(role="assistant", content="hello")),
+    )
+    calls = []
+
+    def _retry(
+        rec, stored_refs, extractor, *, model, arrived_at=None, deadline=None, repo_factory=None, recapture=False
+    ):
+        calls.append((rec.thread_id, stored_refs, arrived_at, recapture))
+        return capture.CaptureStatus.STORED
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeExtractionRepo(row))
+    monkeypatch.setattr(worker, "chat_capture_records", lambda ids: {"th-1": record})
+    monkeypatch.setattr(capture, "retry_capture", _retry)
+    monkeypatch.setattr(llm_client, "build_memory_extractor", lambda: object())
+    url = "/api/admin/session-analysis/facets/chat/th-1/capture"
+    headers = _auth(seeded_app["admin_token"])
+
+    resp = seeded_app["client"].post(url, headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"status": "stored", "stored_signals": 1}
+    assert calls == [("th-1", refs, ended, True)]
+
+    monkeypatch.setattr(capture, "retry_capture", lambda *args, **kwargs: capture.CaptureStatus.STALE)
+    assert seeded_app["client"].post(url, headers=headers).json()["status"] == "unchanged"
+
+    monkeypatch.setattr(worker, "chat_capture_records", lambda ids: {"th-1": replace(record, conversation_end=None)})
+    assert seeded_app["client"].post(url, headers=headers).status_code == 409
+    assert len(calls) == 1

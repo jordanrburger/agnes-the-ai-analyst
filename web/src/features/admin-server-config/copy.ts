@@ -1,10 +1,23 @@
-import type { SettingsChange, SettingsView, SettingValue } from '../../patterns/settingsParts'
+import type {
+  SettingsChange,
+  SettingsView,
+  SettingValue,
+  UploadRule,
+} from '../../patterns/settingsParts'
 
 const text = (v: SettingValue): string => (typeof v === 'string' ? v.trim() : '')
 const empty = (v: SettingValue): boolean =>
   v === null || v === '' || (Array.isArray(v) && v.length === 0)
 
-const BUILT_IN_MODEL = 'claude-haiku-4-5'
+const BUILT_IN_MODEL = 'claude-haiku-5-5'
+
+export const AI_AREA_ABOUT =
+  'The AI services Agnes uses, the models for its own work and for chat, and their keys.'
+
+export const OWN_WORK_MODEL = {
+  label: 'Model for Agnes’s own work',
+  help: 'The model for Agnes’s own work: summaries, analysis and checks. Faster models cost less; stronger ones handle harder questions. Chat has its own model, below.',
+}
 
 export const OPTION_LABELS: Record<string, string> = {
   anthropic: 'Anthropic',
@@ -23,6 +36,25 @@ export const OPTION_LABELS: Record<string, string> = {
 export const DOMAIN = {
   test: (v: string) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(v.replace(/^@/, '')),
   example: 'yourcompany.com',
+}
+
+const PNG = { 'image/png': ['.png'] }
+const SVG = { 'image/svg+xml': ['.svg'] }
+
+export const UPLOADS: Record<string, UploadRule> = {
+  'instance.favicon': {
+    accept: { ...PNG, 'image/x-icon': ['.ico'], 'image/vnd.microsoft.icon': ['.ico'], ...SVG },
+    types: 'PNG, ICO or SVG',
+    maxBytes: 50 * 1024,
+    store: 'href',
+    link: true,
+  },
+  'instance.logo_mark_svg': {
+    accept: { ...PNG, ...SVG },
+    types: 'PNG or SVG',
+    maxBytes: 100 * 1024,
+    store: 'markup',
+  },
 }
 
 const QUESTIONS: [RegExp, string[]][] = [
@@ -52,6 +84,14 @@ const QUESTIONS: [RegExp, string[]][] = [
       'chat.rate_messages_per_hour',
     ],
   ],
+  [
+    /\b(subprocessors?|residency|(another|second|extra|more) (ai |llm )?(providers?|gateways?|compan(y|ies))|(another|second) ai)\b/i,
+    ['ai.providers'],
+  ],
+  [
+    /\bchat\b.*\bmodels?\b|\bmodels?\b.*\bchat\b/i,
+    ['chat.copilot.conversation.model', 'chat.copilot.choice.models'],
+  ],
   [/\b(ai|model|claude|gpt|llm)\b/i, ['ai.provider', 'ai.model', 'ai.api_key']],
   [
     /\b(logo|brand|name|colou?r|theme)\b/i,
@@ -71,7 +111,7 @@ const QUESTIONS: [RegExp, string[]][] = [
 
 export function answers(query: string): string[] {
   const q = query.trim()
-  if (q.split(/\s+/).length < 2 && !/\?$/.test(q)) return []
+  if (q.split(/\s+/).length < 2 && !q.endsWith('?')) return []
   return QUESTIONS.find(([pattern]) => pattern.test(q))?.[1] ?? []
 }
 
@@ -189,6 +229,8 @@ export const SYNONYMS: Record<string, string[]> = {
   bq: ['bigquery'],
   kbc: ['keboola'],
   url: ['link'],
+  tier: ['model'],
+  copilot: ['chat'],
 }
 
 const brand = (view: SettingsView) => text(view('instance.brand')) || 'Agnes'
@@ -206,6 +248,10 @@ export function inUse(key: string, view: SettingsView): string | undefined {
       return text(view('ai.provider')) === 'openai_compat'
         ? `The analysis model (${text(view('session_analysis.model')) || text(view('ai.model')) || BUILT_IN_MODEL})`
         : 'claude-haiku-5-5, or the analysis model if the provider lacks it'
+    case 'issue_triage.model':
+      return text(view('ai.provider')) === 'openai_compat'
+        ? `The default AI model (${text(view('ai.model')) || BUILT_IN_MODEL})`
+        : 'claude-sonnet-5-5, or the default AI model if the provider lacks it'
     case 'auth.allowed_domain':
       return 'Any domain'
     case 'instance.name':
@@ -279,7 +325,7 @@ export function consequence(change: SettingsChange): string | undefined {
         : 'Groups stop syncing from Entra. People keep the groups they have now.'
     case 'retention.session_transcripts_days':
       return typeof v === 'number' && v > 0
-        ? `Conversations older than ${v} days are deleted for good, including ones that exist now.`
+        ? `Session transcripts older than ${v} days are deleted for good, including ones that exist now. Web chats stay in their owners' chat history.`
         : undefined
     case 'server.public_url':
       return 'Every link Agnes generates uses this address: Slack links, MCP connect links, embedded artifacts and app links. A wrong value breaks all of them.'
@@ -315,16 +361,19 @@ export function groupNote(group: string, view: SettingsView): string | undefined
       return 'These apply to every Databricks table, whatever the main data source is.'
     case 'Snowflake':
       return 'These apply to every Snowflake table, whatever the main data source is.'
+    case 'Chat models':
+      return 'These set the models chat runs on. Pick the three tiers all from Claude, or all from your other providers: OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex AI) together.'
     case 'Keboola':
       return `Used for Keboola tables, and as the fallback address for Keboola sign-in.${main === 'keboola' ? ' Keboola is the main data source.' : ''}`
-    case 'Email':
-      return "Sending email needs a mail relay, which is set on the server, not here. Ask your operator to set SMTP_HOST, SMTP_USER and SMTP_PASSWORD. Until then sign-in links can't be emailed."
     default:
       return undefined
   }
 }
 
 export const EXAMPLES: Record<string, string> = {
-  'ai.vertex.model_regions': '{\n  "claude-haiku-4-5": "us-east5"\n}',
+  'ai.prices': '{\n  "gemini-2.5-flash": "input=0.30 output=2.50 cache_read=0.03"\n}',
+  'ai.providers':
+    '{\n  "eu-gateway": {\n    "provider": "openai_compat",\n    "base_url": "https://llm.eu.example.com/v1",\n    "models": ["mistral-large-2"]\n  }\n}',
+  'ai.vertex.model_regions': '{\n  "claude-haiku-5-5": "us-east5"\n}',
   'connectors.globals': '{\n  "AGNES_INSTANCE_BRAND": "Acme"\n}',
 }

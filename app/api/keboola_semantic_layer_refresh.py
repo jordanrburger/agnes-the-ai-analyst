@@ -35,6 +35,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict
 
 from app.auth.access import require_admin
 from connectors.keboola.semantic_layer import sync_semantic_layer
@@ -125,7 +126,28 @@ async def run_semantic_layer_refresh_background(*, trigger: str) -> None:
         )
 
 
-@router.get("/api/admin/semantic-layer/coverage")
+class SemanticCoverageWarning(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    code: str
+    message: str
+
+
+class SemanticCoverageSource(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    connection_id: str
+    name: str | None = None
+    warnings: list[SemanticCoverageWarning] = []
+
+
+class SemanticCoverage(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    sources: list[SemanticCoverageSource] = []
+
+
+@router.get("/api/admin/semantic-layer/coverage", response_model=SemanticCoverage)
 async def get_semantic_layer_coverage(
     warnings_only: bool = False,
     user: dict = Depends(require_admin),

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests._page_refusal import refused_with
+
 pytestmark = pytest.mark.pg
 
 
@@ -48,10 +50,7 @@ def test_a_curator_who_is_not_an_admin_opens_the_review_page(shell):
 
 
 def test_a_missing_proposal_answers_404(shell):
-    response = shell["client"].get(
-        "/admin/improvement/proposals/prop_missing", headers=shell["admin"], follow_redirects=False
-    )
-    assert response.status_code == 404
+    assert refused_with(shell["client"], "/admin/improvement/proposals/prop_missing", headers=shell["admin"]) == 404
 
 
 @pytest.mark.parametrize(
@@ -60,5 +59,4 @@ def test_a_missing_proposal_answers_404(shell):
 )
 def test_a_caller_outside_the_page_is_refused(shell, caller, path):
     shell["grant_curation"]("analyst1")
-    response = shell["client"].get(path, headers=shell[caller], follow_redirects=False)
-    assert response.status_code == 403
+    assert refused_with(shell["client"], path, headers=shell[caller]) == 403

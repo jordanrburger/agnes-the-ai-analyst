@@ -9,7 +9,6 @@ items, and table catalog cards. See the module docstring in
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any
 
@@ -22,11 +21,11 @@ from app.api.glossary import glossary_term_filter
 from app.auth.access import (
     can_access,
     can_access_session,
-    is_user_admin,
     require_collection_access,
     require_resource_access,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.elevation import admin_reach
 from app.auth.read_scope import get_read_scope
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
@@ -45,6 +44,7 @@ from src.repositories import (
 )
 from src.search.unified import unified_search
 from src.sharepoint_access import turn_marks
+from src.sharepoint_access.dependencies import SubjectKind
 from src.sharepoint_access.scope import ReadScope
 
 #: The chunk leg's note for a genuine OUTAGE (#2151). Per-leg-only, unlike
@@ -57,6 +57,13 @@ from src.sharepoint_access.scope import ReadScope
 #: exactly the wrong one for a query whose candidate cap filled, which will
 #: fail identically on every retry until the SCOPE or the WORDS change. That
 #: case builds its own note at the call site (2026-09).
+_CHUNK_LEG_TIMED_OUT_NOTE = (
+    "Document search ran out of time matching passages word by word, so the document "
+    "results below come from only part of the documents in scope and may be incomplete. "
+    "Search documents again with fewer, more distinctive words, or with collections_search "
+    "and a path_prefix to narrow to one folder. Other results below are unaffected."
+)
+
 _CHUNK_LEG_DEGRADED_NOTE = (
     "Document search is temporarily unavailable for this query; other results below "
     "are unaffected. Retry shortly, or narrow with a specific collection."
@@ -70,6 +77,11 @@ _MEMORY_LEG_DEGRADED_NOTE = (
 _DECISION_LEG_DEGRADED_NOTE = (
     "Company decision search is temporarily unavailable for this query; other results below "
     "are unaffected. Retry shortly."
+)
+
+_NOTE_LEG_DEGRADED_NOTE = (
+    "Search of saved notes is temporarily unavailable for this query; other results below are unaffected. "
+    "Retry shortly."
 )
 
 logger = logging.getLogger(__name__)
@@ -130,6 +142,11 @@ def _result_web_path(result: dict, corpus_slugs: dict[str, str] | None = None) -
     if result_type == "glossary":
         return "/semantic-layer?tab=all_glossary"
     if result_type == "knowledge":
+        if result.get("origin") == "personal":
+            return "/settings/memory"
+        if result.get("origin") == "agent":
+            agent_id = result.get("agent_id")
+            return f"/agents/{quote(str(agent_id), safe='')}" if agent_id else "/agents"
         return "/corporate-memory"
     if result_type == "decision":
         return f"/decisions/{quote(str(result.get('id') or ''), safe='')}"
@@ -152,7 +169,9 @@ def _result_web_path(result: dict, corpus_slugs: dict[str, str] | None = None) -
         name = result.get("slug") or result.get("name")
         if marketplace_id and name:
             return f"/marketplace/curated/{quote(str(marketplace_id), safe='')}/{quote(str(name), safe='')}"
-        return "/library?section=plugin"
+        from app.instance_config import get_plugins_destination_enabled
+
+        return "/plugins?view=plugins" if get_plugins_destination_enabled() else "/library?section=plugin"
     # Any other/future type: the Library is the closest browsable
     # destination this endpoint knows about — the same fallback `hrefFor`
     # uses when nothing more specific applies.
@@ -196,10 +215,11 @@ def _accessible_plugins(user) -> list[dict[str, Any]]:
     A restricted principal (co-session or agent-session) gets its live
     intersection, never its owner's set, like every other source here.
     """
+    from src.marketplace_filter import plugin_hidden_on_this_instance
     from src.repositories import marketplace_plugins_repo
 
     def _live(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [r for r in rows if not r.get("admin_disabled")]
+        return [r for r in rows if not plugin_hidden_on_this_instance(r)]
 
     try:
         if isinstance(user, PRINCIPAL_TYPES):
@@ -212,7 +232,7 @@ def _accessible_plugins(user) -> list[dict[str, Any]]:
         user_id = user.get("id")
         if not user_id:
             return []
-        if is_user_admin(user_id):
+        if admin_reach(user_id, rolling_out=True):
             return _live(marketplace_plugins_repo().list_all())
         granted = set(resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.MARKETPLACE_PLUGIN.value))
         if not granted:
@@ -282,7 +302,7 @@ def _empty_combined_hint(collections: int, tables: int, metrics: int) -> str:
 
 
 @router.get("/search")
-async def knowledge_search(
+def knowledge_search(
     request: Request,
     q: str = Query(..., min_length=1, max_length=2000, description="Search query, at most 2,000 characters"),
     k: int = Query(10, ge=1, le=50),
@@ -347,12 +367,16 @@ async def knowledge_search(
     chunk_degraded_note = _CHUNK_LEG_DEGRADED_NOTE
     if corpus_ids:
         try:
-            chunk_meta = await asyncio.to_thread(search_with_meta, scope, q, k=k)
+            chunk_meta = search_with_meta(scope, q, k=k)
             # Carry the "bounded scan filled its cap" signal along as
             # `SearchResults.capped` (a list subclass — unified_search reads
             # it off whatever chunk list it is handed and re-emits it on its
             # own return value, which the payload below reads).
             chunk_hits = SearchResults(chunk_meta["results"], capped=bool(chunk_meta["truncated"]))
+            if chunk_meta.get("timed_out"):
+                chunk_degraded = True
+                chunk_degraded_reason = "timed_out"
+                chunk_degraded_note = _CHUNK_LEG_TIMED_OUT_NOTE
         except SearchQueryTooBroad as exc:
             # A query the cap ate — no usable term, or nothing matched in the
             # slice that was read — is refused OUTRIGHT by collections_search
@@ -368,7 +392,7 @@ async def knowledge_search(
             chunk_degraded_reason = "search_query_too_broad"
             chunk_degraded_note = (
                 "Document search read only part of the documents in scope for this query "
-                f"(its {exc.cap:,}-chunk candidate limit filled first), so an empty document "
+                f"(it reached its {exc.cap:,}-chunk candidate limit or its time limit first), so an empty document "
                 "result below is NOT evidence a document is absent. Narrow with a specific "
                 "collection or a more distinctive query term and search documents again. "
                 "Other results below are unaffected."
@@ -425,7 +449,7 @@ async def knowledge_search(
     check = None
     if check_runner:
         try:
-            check = await asyncio.to_thread(check_delivery_for_session, chat_session_id, caller_email)
+            check = check_delivery_for_session(chat_session_id, caller_email)
         except Exception:
             logger.exception("knowledge search: memory check session %s could not be resolved", chat_session_id)
 
@@ -438,11 +462,33 @@ async def knowledge_search(
     memory_degraded = False
     if delivery_enabled():
         try:
-            memory_hits = await asyncio.to_thread(_memory_search)
+            memory_hits = _memory_search()
         except Exception:
             logger.exception("knowledge search: memory leg unavailable, degrading to empty")
             memory_hits = []
             memory_degraded = True
+
+    def _note_search() -> list[dict[str, Any]]:
+        from app.chat.session_memory import NOTE_ORIGIN_LABELS, own_credential, searchable_notes
+        from src.corporate_memory.search import rank_notes
+
+        found = searchable_notes(user, chat_session_id=chat_session_id, own=own_credential(request, user))
+        return [
+            hit
+            for origin, notes in found.items()
+            for hit in rank_notes(notes, q, k=k, origin=origin, label=NOTE_ORIGIN_LABELS[origin])
+        ]
+
+    note_hits: list[dict[str, Any]] = []
+    note_degraded = False
+    if not check_runner:
+        try:
+            note_hits = _note_search()
+        except Exception:
+            logger.exception("knowledge search: note leg unavailable, degrading to empty")
+            note_degraded = True
+    if note_hits:
+        memory_hits = sorted([*(memory_hits or []), *note_hits], key=lambda hit: (-hit["score"], str(hit["id"])))
 
     decision_hits: list[dict[str, Any]] | None = None
     decision_degraded = False
@@ -452,7 +498,7 @@ async def knowledge_search(
 
         if delivery_active():
             try:
-                decision_hits = await asyncio.to_thread(search_decisions, user, q, k=k)
+                decision_hits = search_decisions(user, q, k=k)
             except Exception:
                 logger.exception("knowledge search: decision leg unavailable, degrading to empty")
                 decision_hits = []
@@ -479,7 +525,7 @@ async def knowledge_search(
 
         caller_id, _email = identity_for_audit(user)
         source, thread_id = usage_thread
-        await asyncio.to_thread(record_retrieved, thread_id, list(results), user_id=caller_id, source=source)
+        record_retrieved(thread_id, list(results), user_id=caller_id, source=source)
     decision_ids = [hit["id"] for hit in results if hit.get("type") == "decision"]
     if decision_ids:
         from src.audit_helpers import identity_for_audit
@@ -488,8 +534,7 @@ async def knowledge_search(
 
         decision_user_id, _decision_email = identity_for_audit(user)
         decision_source, decision_thread = usage_thread if usage_thread[1] else (SOURCE_API, "")
-        await asyncio.to_thread(
-            record_decisions_retrieved,
+        record_decisions_retrieved(
             decision_ids,
             user_id=decision_user_id,
             source=decision_source,
@@ -509,6 +554,14 @@ async def knowledge_search(
     for hit in results:
         hit["open"] = _open_route(hit, corpus_slugs)
     turn_marks.note_search_hits(results)
+    turn_marks.note_subjects(
+        SubjectKind.AGENT_MEMORY,
+        (
+            str(hit["id"])
+            for hit in results
+            if hit.get("type") == "knowledge" and hit.get("origin") in ("personal", "agent")
+        ),
+    )
     payload: dict = {"query": q, "results": results, "retrieval": retrieval_mode()}
     # P0 OOM fix, 2026-09: the chunk leg's candidate scan is bounded
     # (`min(knowledge.retrieval.max_candidate_chunks, collections.
@@ -529,6 +582,9 @@ async def knowledge_search(
     if decision_degraded:
         degraded["decision"] = "search_unavailable"
         degraded_notes.append(_DECISION_LEG_DEGRADED_NOTE)
+    if note_degraded:
+        degraded["notes"] = "search_unavailable"
+        degraded_notes.append(_NOTE_LEG_DEGRADED_NOTE)
     if degraded:
         payload["degraded"] = degraded
         payload["degraded_note"] = " ".join(degraded_notes)
@@ -649,7 +705,6 @@ async def list_knowledge_digests_for_caller(user=Depends(get_current_user)) -> d
     "status_reason", "generated_at"}]}``, sorted by slug.
     """
     from src.repositories import knowledge_digests_repo
-
     from src.sharepoint_access.manifest import readable_digests
 
     granted = [

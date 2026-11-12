@@ -1,3 +1,5 @@
+import contextlib
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -17,8 +19,8 @@ class FakeContainer:
     def unpause(self):
         self.unpaused = True
 
-    def logs(self, tail=200):
-        return b"hello\n"
+    def logs(self, tail=200, stream=False, **kw):
+        return iter([b"hello\n"]) if stream else b"hello\n"
 
 
 class FakeVolumes:
@@ -29,23 +31,33 @@ class FakeVolumes:
     `networks_created`."""
 
     def __init__(self):
-        self.names: set[str] = set()
+        self.labels: dict[str, dict] = {}
+        self.created: list[str] = []
+
+    @property
+    def names(self) -> set[str]:
+        return set(self.labels)
 
     def get(self, name):
-        if name not in self.names:
+        if name not in self.labels:
             import docker.errors
 
             raise docker.errors.NotFound(name)
-        return _FakeVolume(name)
+        return _FakeVolume(self, name)
 
-    def create(self, name, **kw):
-        self.names.add(name)
-        return _FakeVolume(name)
+    def create(self, name, labels=None, **kw):
+        self.labels[name] = dict(labels or {})
+        self.created.append(name)
+        return _FakeVolume(self, name)
 
 
 class _FakeVolume:
-    def __init__(self, name):
-        self.name = name
+    def __init__(self, store, name):
+        self.store, self.name = store, name
+        self.attrs = {"Name": name, "Labels": store.labels[name] or None}
+
+    def remove(self, force=False):
+        del self.store.labels[self.name]
 
 
 class FakeDocker:
@@ -53,6 +65,7 @@ class FakeDocker:
         self.run_calls = []
         self.by_name = {}
         self.networks_created = set()
+        self.network_kwargs = {}
         self.raise_on_run = None
         self.containers = self
         self.networks = self
@@ -65,8 +78,6 @@ class FakeDocker:
         self.run_calls.append((image, kw))
         name = kw.get("name")
         if name is None:
-            # Anonymous, synchronous fixup container (e.g. the cache-volume
-            # chown in `_ensure_cache_volume`) — nothing to track by name.
             return None
         c = FakeContainer(name)
         self.by_name[name] = c
@@ -93,7 +104,7 @@ class FakeDocker:
     # networks API (idempotent ensure)
     def create(self, name, **kw):
         self.networks_created.add(name)
-        return None
+        self.network_kwargs[name] = kw
 
 
 @pytest.fixture
@@ -109,7 +120,7 @@ def client(monkeypatch, tmp_path):
 
 SPEC = lambda tmp: {
     "name": "agnes-dataapp-s",
-    "image": "keboolapublic.azurecr.io/data-app-python-js:1.6.2",
+    "image": "keboolapublic.azurecr.io/data-app-python-js:1.6.5",
     "labels": {"agnes.data-app": "app_1"},
     "network": "agnes-apps",
     "config_dir": str(tmp / "apps" / "s"),
@@ -137,7 +148,9 @@ def test_auth_required(client):
 def test_up_writes_config_and_runs(client):
     c, fake, tmp = client
     r = c.post(
-        "/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}}
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}},
     )
     assert r.status_code == 200
     assert (tmp / "apps" / "s" / "config.json").exists()
@@ -158,7 +171,9 @@ def test_up_uses_a_bounded_restart_policy(client):
     CPU, and never settling into a state reap-idle can reconcile to `error`."""
     c, fake, tmp = client
     r = c.post(
-        "/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}}
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}},
     )
     assert r.status_code == 200
     _, kw = fake.run_calls[-1]
@@ -176,7 +191,9 @@ class TestContainerHardening:
     def test_up_applies_cap_drop_and_no_new_privileges(self, client):
         c, fake, tmp = client
         c.post(
-            "/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}}
+            "/apps/s/up",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}},
         )
         _, kw = fake.run_calls[-1]
         assert kw["cap_drop"] == ["ALL"]
@@ -185,7 +202,9 @@ class TestContainerHardening:
     def test_up_applies_pids_limit(self, client):
         c, fake, tmp = client
         c.post(
-            "/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}}
+            "/apps/s/up",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}},
         )
         _, kw = fake.run_calls[-1]
         assert kw["pids_limit"] == 512
@@ -196,7 +215,9 @@ class TestContainerHardening:
         spec must not mount a read-only rootfs and must add no tmpfs."""
         c, fake, tmp = client
         c.post(
-            "/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}}
+            "/apps/s/up",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}},
         )
         _, kw = fake.run_calls[-1]
         assert kw["read_only"] is False
@@ -207,7 +228,11 @@ class TestContainerHardening:
         spec's `read_only` + `tmpfs` reach docker-py unchanged."""
         c, fake, tmp = client
         spec = SPEC(tmp) | {"read_only": True, "tmpfs": {"/tmp": "", "/app": ""}}
-        c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": spec, "config_json": {"dataApp": {}}})
+        c.post(
+            "/apps/s/up",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            json={"spec": spec, "config_json": {"dataApp": {}}},
+        )
         _, kw = fake.run_calls[-1]
         assert kw["read_only"] is True
         assert kw["tmpfs"] == {"/tmp": "", "/app": ""}
@@ -222,7 +247,11 @@ class TestContainerHardening:
             for k, v in SPEC(tmp).items()
             if k not in ("cap_drop", "security_opt", "pids_limit", "read_only", "tmpfs")
         }
-        r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": spec, "config_json": {"dataApp": {}}})
+        r = c.post(
+            "/apps/s/up",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            json={"spec": spec, "config_json": {"dataApp": {}}},
+        )
         assert r.status_code == 200
         _, kw = fake.run_calls[-1]
         assert kw["cap_drop"] == ["ALL"]
@@ -234,24 +263,55 @@ class TestContainerHardening:
 def test_up_rejects_foreign_image(client):
     c, _, tmp = client
     spec = SPEC(tmp) | {"image": "evil/image:1"}
-    r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": spec, "config_json": {}})
+    r = c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": spec, "config_json": {}},
+    )
     assert r.status_code == 400
     assert r.json()["detail"] == "image_not_allowed"
 
 
 def test_stop_and_status(client):
     c, fake, tmp = client
-    c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
-    r = c.post("/apps/s/stop", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"mode": "recreate"})
+    c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
+    r = c.post(
+        "/apps/s/stop",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"mode": "recreate"},
+    )
     assert r.status_code == 200
     assert fake.by_name["agnes-dataapp-s"].removed
 
 
+def test_status_reports_serving_only_when_asked(client):
+    c, fake, tmp = client
+    headers = {"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+    c.post("/apps/s/up", headers=headers, json={"spec": SPEC(tmp), "config_json": {}})
+    fake.by_name["agnes-dataapp-s"].exec_run = lambda cmd: (0, b"")
+    assert "serving" not in c.get("/apps/s/status", headers=headers).json()
+    assert c.get("/apps/s/status?serving=true", headers=headers).json()["serving"] is True
+    fake.by_name["agnes-dataapp-s"].exec_run = lambda cmd: (1, b"")
+    assert c.get("/apps/s/status?serving=true", headers=headers).json()["serving"] is False
+
+
 def test_up_twice_removes_old_container_and_reruns(client):
     c, fake, tmp = client
-    c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
+    c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
     first = fake.by_name["agnes-dataapp-s"]
-    r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
+    r = c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
     assert r.status_code == 200
     assert first.removed
     named_runs = [kw for _, kw in fake.run_calls if kw.get("name")]
@@ -325,7 +385,11 @@ def test_up_maps_image_not_found(client):
     import docker.errors
 
     fake.raise_on_run = docker.errors.ImageNotFound("no such image")
-    r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
+    r = c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
     assert r.status_code == 400
     assert r.json()["detail"] == "image_not_found"
 
@@ -335,7 +399,11 @@ def test_up_maps_docker_api_error(client):
     import docker.errors
 
     fake.raise_on_run = docker.errors.APIError("daemon unavailable")
-    r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
+    r = c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
     assert r.status_code == 502
     assert r.json()["detail"].startswith("docker_error:")
 
@@ -362,11 +430,16 @@ def test_up_resolves_config_mount_via_dind(client, monkeypatch):
     import socket
 
     monkeypatch.setattr(socket, "gethostname", lambda: "runner123")
+    monkeypatch.delenv("HOSTNAME", raising=False)
     fake.by_name["runner123"] = FakeContainer(
         "runner123",
         attrs={"Mounts": [{"Destination": str(tmp), "Source": "/var/lib/docker/volumes/proj_data/_data"}]},
     )
-    r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
+    r = c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
     assert r.status_code == 200
     _, kw = fake.run_calls[-1]
     bind_sources = list(kw["volumes"].keys())
@@ -382,7 +455,11 @@ def test_up_keeps_container_path_when_not_containerized(client, monkeypatch):
     import socket
 
     monkeypatch.setattr(socket, "gethostname", lambda: "not-a-container")
-    r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
+    r = c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
     assert r.status_code == 200
     _, kw = fake.run_calls[-1]
     assert str(tmp / "apps" / "s") in kw["volumes"]
@@ -396,10 +473,97 @@ def test_up_creates_the_apps_network_despite_a_substring_named_leftover(client):
     c, fake, tmp = client
     fake.networks_created.add("agnes-apps-internal")
 
-    r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
+    r = c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
 
     assert r.status_code == 200
     assert "agnes-apps" in fake.networks_created
+
+
+JOB_RUN = "0123456789abcdef0123456789abcdef"
+RUNNER_TOKEN = {"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+
+
+def _job_spec(tmp, **change):
+    return {
+        **SPEC(tmp),
+        "name": "agnes-dataapp-other",
+        "network": "bridge",
+        "ports": {"8888/tcp": 18888},
+        "cap_drop": [],
+        "security_opt": [],
+        "labels": {"agnes.data-app": "app_1", "agnes.data-app-job-run": "f" * 32},
+        "config_dir": str(tmp / "apps" / ".jobs" / JOB_RUN),
+        "entrypoint": ["/usr/bin/timeout", "600", "/usr/bin/bash", "-c", "echo hi"],
+        **change,
+    }
+
+
+def test_a_job_container_runs_confined_whatever_its_spec_asks(client):
+    c, fake, tmp = client
+    r = c.post(
+        f"/apps/sales/jobs/{JOB_RUN}/up",
+        headers=RUNNER_TOKEN,
+        json={"spec": _job_spec(tmp), "config_json": {"dataApp": {}}},
+    )
+    assert r.status_code == 200, r.text
+    _, kw = fake.run_calls[-1]
+    assert (kw["name"], kw["network"]) == (f"agnes-dataapp-sales_job-{JOB_RUN}", "agnes-dataapps-internal")
+    assert fake.network_kwargs["agnes-dataapps-internal"]["internal"] is True
+    assert (kw["cap_drop"], kw["security_opt"], kw["restart_policy"], kw["init"]) == (
+        ["ALL"],
+        ["no-new-privileges:true"],
+        {"Name": "no"},
+        True,
+    )
+    assert "ports" not in kw
+    assert (kw["labels"]["agnes.data-app-job-run"], kw["entrypoint"][-1]) == (JOB_RUN, "echo hi")
+    assert [mount["mode"] for mount in kw["volumes"].values()] == ["ro", "rw"]
+    assert (tmp / "apps" / ".jobs" / JOB_RUN / "config.json").exists()
+
+    fake.networks_created.add("agnes-dataapps-internal")
+    fake.network_kwargs.clear()
+    routable = c.post(
+        f"/apps/sales/jobs/{JOB_RUN}/up", headers=RUNNER_TOKEN, json={"spec": _job_spec(tmp), "config_json": {}}
+    )
+    assert (routable.status_code, routable.json()["detail"]) == (400, "network_not_internal")
+
+
+@pytest.mark.parametrize(
+    ("run_id", "change", "detail"),
+    [
+        ("not-a-run-id", {}, "bad_job_id"),
+        (JOB_RUN, {"config_dir": "/data/state"}, "bad_job_config_dir"),
+        (JOB_RUN, {"entrypoint": "echo hi"}, "bad_job_entrypoint"),
+        (JOB_RUN, {"mem_limit": None}, "bad_job_resources"),
+    ],
+)
+def test_a_job_spec_the_runner_cannot_confine_is_refused(client, run_id, change, detail):
+    c, fake, tmp = client
+    r = c.post(
+        f"/apps/sales/jobs/{run_id}/up",
+        headers=RUNNER_TOKEN,
+        json={"spec": _job_spec(tmp, **change), "config_json": {}},
+    )
+    assert (r.status_code, r.json()["detail"], fake.run_calls) == (400, detail, [])
+
+
+def test_a_finished_job_reports_its_exit_and_output_and_rm_removes_it_with_its_config(client):
+    c, fake, tmp = client
+    name = f"agnes-dataapp-sales_job-{JOB_RUN}"
+    config_dir = tmp / "apps" / ".jobs" / JOB_RUN
+    config_dir.mkdir(parents=True)
+    fake.by_name[name] = FakeContainer(name, status="exited", attrs={"State": {"Status": "exited", "ExitCode": 3}})
+    status = c.get(f"/apps/sales/jobs/{JOB_RUN}/status", headers=RUNNER_TOKEN).json()
+    assert (status["container"], status["exit_code"]) == ("exited", 3)
+    assert c.get(f"/apps/sales/jobs/{JOB_RUN}/logs", headers=RUNNER_TOKEN).json() == {"logs": "hello\n"}
+    removed = c.post(f"/apps/sales/jobs/{JOB_RUN}/rm", headers=RUNNER_TOKEN, json={"config_dir": str(config_dir)})
+    assert (removed.json(), fake.by_name[name].removed, config_dir.exists()) == ({"status": "removed"}, True, False)
+    absent = c.get(f"/apps/sales/jobs/{'a' * 32}/status", headers=RUNNER_TOKEN).json()
+    assert absent["container"] == "absent"
 
 
 def test_docker_client_gets_a_pull_sized_timeout(monkeypatch):
@@ -414,7 +578,7 @@ def test_docker_client_gets_a_pull_sized_timeout(monkeypatch):
     """
     import docker
 
-    import services.apps_runner.api as api
+    from services.apps_runner import api
 
     seen = {}
 
@@ -431,3 +595,91 @@ def test_docker_client_gets_a_pull_sized_timeout(monkeypatch):
     monkeypatch.setenv("APPS_RUNNER_DOCKER_TIMEOUT", "900")
     api._docker()
     assert seen.get("timeout") == 900
+
+
+TOKEN = {"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+
+
+def test_up_does_not_reuse_a_cache_volume_left_by_another_app(client):
+    c, fake, tmp = client
+    fake.volumes.labels["agnes-dataapp-cache-s"] = {"agnes.data-app": "app_deleted"}
+    stale = FakeContainer("agnes-dataapp-s")
+    fake.by_name["agnes-dataapp-s"] = stale
+
+    r = c.post("/apps/s/up", headers=TOKEN, json={"spec": SPEC(tmp), "config_json": {}})
+
+    assert r.status_code == 200
+    assert stale.removed
+    assert fake.volumes.created == ["agnes-dataapp-cache-s"]
+    assert fake.volumes.labels["agnes-dataapp-cache-s"] == {"agnes.data-app": "app_1"}
+
+
+def test_up_does_not_reuse_an_unlabelled_cache_volume(client):
+    c, fake, tmp = client
+    fake.volumes.labels["agnes-dataapp-cache-s"] = {}
+
+    r = c.post("/apps/s/up", headers=TOKEN, json={"spec": SPEC(tmp), "config_json": {}})
+
+    assert r.status_code == 200
+    assert fake.volumes.created == ["agnes-dataapp-cache-s"]
+    assert fake.volumes.labels["agnes-dataapp-cache-s"] == {"agnes.data-app": "app_1"}
+
+
+def test_up_reuses_the_cache_volume_of_the_same_app(client):
+    c, fake, tmp = client
+    for _ in range(2):
+        r = c.post("/apps/s/up", headers=TOKEN, json={"spec": SPEC(tmp), "config_json": {}})
+        assert r.status_code == 200
+
+    assert fake.volumes.created == ["agnes-dataapp-cache-s"]
+
+
+@pytest.mark.parametrize("with_container", [True, False])
+def test_stop_purge_removes_the_container_and_the_cache_volume(client, with_container):
+    c, fake, tmp = client
+    r = c.post("/apps/s/up", headers=TOKEN, json={"spec": SPEC(tmp), "config_json": {}})
+    assert r.status_code == 200
+    container = fake.by_name["agnes-dataapp-s"]
+    if not with_container:
+        del fake.by_name["agnes-dataapp-s"]
+
+    r = c.post("/apps/s/stop", headers=TOKEN, json={"mode": "purge"})
+
+    assert r.status_code == 200
+    assert r.json() == {"status": "purged"}
+    assert container.removed is with_container
+    assert fake.volumes.names == set()
+
+
+def test_stop_recreate_keeps_the_cache_volume(client):
+    c, fake, tmp = client
+    c.post("/apps/s/up", headers=TOKEN, json={"spec": SPEC(tmp), "config_json": {}})
+
+    r = c.post("/apps/s/stop", headers=TOKEN, json={"mode": "recreate"})
+
+    assert r.json() == {"status": "removed"}
+    assert fake.volumes.names == {"agnes-dataapp-cache-s"}
+
+
+def test_up_keeps_the_running_app_when_the_replacement_is_not_admitted(client, monkeypatch):
+    from fastapi import HTTPException
+
+    from services.apps_runner import api
+
+    c, fake, tmp = client
+    fake.volumes.labels["agnes-dataapp-cache-s"] = {}
+    running = FakeContainer("agnes-dataapp-s")
+    fake.by_name["agnes-dataapp-s"] = running
+
+    @contextlib.contextmanager
+    def refuse(*a, **kw):
+        raise HTTPException(status_code=503, detail="host_memory_capacity_exceeded")
+        yield
+
+    monkeypatch.setattr(api, "admission", refuse)
+
+    r = c.post("/apps/s/up", headers=TOKEN, json={"spec": SPEC(tmp), "config_json": {}})
+
+    assert r.status_code == 503
+    assert not running.removed
+    assert fake.volumes.names == {"agnes-dataapp-cache-s"}

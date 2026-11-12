@@ -89,6 +89,8 @@ function client(over: Partial<ServerConfigApi> = {}): ServerConfigApi {
     sourceConnections: vi.fn().mockResolvedValue([]),
     connectionTests: vi.fn().mockResolvedValue({ results: {} }),
     aiKeySaved: vi.fn().mockResolvedValue(false),
+    providerKey: vi.fn().mockResolvedValue({ set: false, configured: true }),
+    providerStatuses: vi.fn().mockRejectedValue(new Error('unavailable')),
     recordConnectionTest: vi.fn().mockResolvedValue(undefined),
     testKeboola: vi.fn(),
     testBigQuery: vi.fn(),
@@ -130,6 +132,39 @@ function aiSettings(over: Record<string, unknown> = {}): SettingsResponse {
     ],
   }
 }
+
+function providerSettings(routing = true): SettingsResponse {
+  const base = aiSettings()
+  const s = (key: string, value: unknown) =>
+    ({ key, value }) as unknown as SettingsResponse['settings'][number]
+  return {
+    ...base,
+    settings: [
+      ...base.settings,
+      s('features.llm_model_routing_enabled', routing),
+      s('ai.providers', {
+        'eu-gateway': {
+          provider: 'openai_compat',
+          base_url: 'https://llm.eu.example.com/v1',
+          models: ['mistral-large-2'],
+        },
+        'openai-eu': { provider: 'openai', models: ['gpt-5-mini'] },
+        'eu-vertex': {
+          provider: 'vertex',
+          vertex: { project_id: 'eu-project' },
+          models: ['claude-sonnet-5-5'],
+        },
+      }),
+    ],
+  }
+}
+
+const keysSaved =
+  (...names: string[]) =>
+  (name: string) =>
+    Promise.resolve({ set: names.includes(name), configured: true })
+
+const providerKeyStatus = keysSaved('openai-eu')
 
 async function open(cardId: string) {
   const toggle = await waitFor(() =>
@@ -197,6 +232,107 @@ describe('AreaConnections', () => {
     expect(save).not.toHaveBeenCalled()
   })
 
+  it("stores a named provider's key under its own name and leaves the AI key alone", async () => {
+    const setProviderKey = vi.fn().mockResolvedValue(undefined)
+    const setAiKey = vi.fn()
+    renderIn(
+      <AreaConnections
+        api={{} as never}
+        data={providerSettings()}
+        area="ai"
+        client={client({
+          providerKey: vi.fn(providerKeyStatus),
+          setProviderKey,
+          setAiKey,
+        })}
+      />,
+    )
+    await userEvent.type(await screen.findByLabelText('eu-gateway key'), 'gateway-secret')
+    await userEvent.click(screen.getByRole('button', { name: /Save key/ }))
+    await waitFor(() => expect(setProviderKey).toHaveBeenCalledWith('eu-gateway', 'gateway-secret'))
+    expect(setAiKey).not.toHaveBeenCalled()
+  })
+
+  it("removes only that named provider's key", async () => {
+    const removeProviderKey = vi.fn().mockResolvedValue(undefined)
+    const removeAiKey = vi.fn()
+    renderIn(
+      <AreaConnections
+        api={{} as never}
+        data={providerSettings()}
+        area="ai"
+        client={client({
+          providerKey: vi.fn(providerKeyStatus),
+          removeProviderKey,
+          removeAiKey,
+        })}
+      />,
+    )
+    await open('card-ai-provider-openai-eu')
+    await userEvent.click(screen.getByRole('button', { name: 'Remove key…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove key' }))
+    await waitFor(() => expect(removeProviderKey).toHaveBeenCalledWith('openai-eu'))
+    expect(removeProviderKey).toHaveBeenCalledTimes(1)
+    expect(removeAiKey).not.toHaveBeenCalled()
+  })
+
+  it('gives a provider that signs in to Google Cloud no card while it holds no key', async () => {
+    const providerKey = vi.fn(providerKeyStatus)
+    renderIn(
+      <AreaConnections
+        api={{} as never}
+        data={providerSettings()}
+        area="ai"
+        client={client({ providerKey })}
+      />,
+    )
+    expect(await screen.findByLabelText('eu-gateway key')).toBeInTheDocument()
+    await waitFor(() => expect(providerKey).toHaveBeenCalledWith('eu-vertex'))
+    expect(screen.queryByText('eu-vertex')).toBeNull()
+  })
+
+  it('keeps the card of a Google Cloud provider that holds a key through removing the key', async () => {
+    let stored = true
+    const removeProviderKey = vi.fn(async (name: string) => {
+      if (name === 'eu-vertex') stored = false
+    })
+    const providerKey = vi.fn(async (name: string) => ({
+      set: name === 'eu-vertex' && stored,
+      configured: true,
+    }))
+    renderIn(
+      <AreaConnections
+        api={{} as never}
+        data={providerSettings()}
+        area="ai"
+        client={client({ providerKey, removeProviderKey })}
+      />,
+    )
+    await open('card-ai-provider-eu-vertex')
+    await userEvent.click(screen.getByRole('button', { name: 'Remove key…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove key' }))
+    await waitFor(() => expect(removeProviderKey).toHaveBeenCalledWith('eu-vertex'))
+    await waitFor(() => expect(screen.queryByLabelText('eu-vertex key')).toBeNull())
+    expect(screen.getByText('eu-vertex')).toBeInTheDocument()
+  })
+
+  it('shows no named provider, and reads none, while routing is off', async () => {
+    const providerKey = vi.fn(providerKeyStatus)
+    const providerStatuses = vi.fn().mockResolvedValue({})
+    renderIn(
+      <AreaConnections
+        api={{} as never}
+        data={providerSettings(false)}
+        area="ai"
+        client={client({ providerKey, providerStatuses })}
+      />,
+    )
+    await open(settingAnchor('ai.api_key'))
+    expect(screen.queryByLabelText('eu-gateway key')).toBeNull()
+    expect(providerKey).not.toHaveBeenCalled()
+    expect(providerStatuses).not.toHaveBeenCalled()
+  })
+
   it('says chat cannot answer when it is on without a key', async () => {
     renderIn(
       <AreaConnections
@@ -235,6 +371,42 @@ describe('AreaConnections', () => {
     )
     expect(await screen.findByText('Chat is missing something')).toBeInTheDocument()
     expect(screen.getByText(/the chat engine secret on the server/)).toBeInTheDocument()
+  })
+
+  it('runs chat through the LLM gateway and stores the key it needs there', async () => {
+    const gateway = (keySet: boolean) =>
+      readiness(
+        {
+          llm_provider: 'gateway',
+          secrets: {
+            anthropic_api_key: { set: false, required: false },
+            chat_llm_gateway_switch: { set: true, required: true },
+            chat_gateway_base_url: { set: true, required: true },
+            chat_gateway_api_key: { set: keySet, required: true },
+          },
+          missing: keySet ? [] : ['chat_gateway_api_key'],
+        },
+        { set: false, required: false },
+      )
+    const saveChatGatewayKey = vi.fn().mockResolvedValue(undefined)
+    const saveChatKey = vi.fn()
+    const testChatKey = vi
+      .fn()
+      .mockResolvedValue({ ok: true, text: 'Chat can reach your LLM gateway.' })
+    const c = client({
+      chatReadiness: vi.fn().mockResolvedValueOnce(gateway(false)).mockResolvedValue(gateway(true)),
+      saveChatGatewayKey,
+      saveChatKey,
+      testChatKey,
+    })
+    renderIn(
+      <AreaConnections api={{} as never} data={settings('keboola')} area="chat" client={c} />,
+    )
+    await userEvent.type(await screen.findByLabelText('LLM gateway key'), 'gateway-secret')
+    await userEvent.click(screen.getByRole('button', { name: /Save key/ }))
+    await waitFor(() => expect(saveChatGatewayKey).toHaveBeenCalledWith('gateway-secret'))
+    expect(saveChatKey).not.toHaveBeenCalled()
+    await waitFor(() => expect(testChatKey).toHaveBeenCalledWith(true))
   })
 
   it('says a new chat key waits for a restart', async () => {
@@ -368,11 +540,21 @@ describe('AreaConnections', () => {
     ).toBeInTheDocument()
   })
 
-  it('says when the keys could not be loaded', async () => {
-    const c = client({ datasourceSecrets: vi.fn().mockRejectedValue(new Error('boom')) })
+  it('reads the keys again on Try again after they could not be loaded', async () => {
+    const datasourceSecrets = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValue(NO_SECRETS)
     renderIn(
-      <AreaConnections api={{} as never} data={settings('keboola')} area="data" client={c} />,
+      <AreaConnections
+        api={{} as never}
+        data={settings('keboola')}
+        area="data"
+        client={client({ datasourceSecrets })}
+      />,
     )
-    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load the data source keys")
+    await userEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Keboola (main data source)')).toBeInTheDocument()
+    expect(datasourceSecrets).toHaveBeenCalledTimes(2)
   })
 })

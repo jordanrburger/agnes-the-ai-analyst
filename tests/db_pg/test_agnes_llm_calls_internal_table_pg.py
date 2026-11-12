@@ -137,8 +137,8 @@ def test_non_admin_with_the_package_sees_own_turns_only(seeded_app_both, state_b
 
 
 def test_admin_sees_every_turn_unscoped(seeded_app_both, state_backend):
-    """The one admin-driven case: god-mode needs no package and the row
-    filter stays empty."""
+    """The one admin-driven case: god-mode needs no package and sees every
+    row but another person's personal-memory calls."""
     if state_backend != "pg":
         pytest.skip("llm_calls exists on Postgres only")
     _boot()

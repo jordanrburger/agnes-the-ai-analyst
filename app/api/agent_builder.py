@@ -69,7 +69,13 @@ from pydantic import BaseModel, Field
 # /api/v1/agents). The three names this module needs live in the v1
 # router now: `AgentUpdate` -> `UpdateAgentRequest`, and `_writable`'s
 # owner-checked load -> `_load_agent(..., require_owner=True)`.
-from app.api.agents_admin import UpdateAgentRequest, _load_agent, update_agent
+from app.api.agents_admin import (
+    AGENT_NAME_MAX,
+    UpdateAgentRequest,
+    _load_agent,
+    _validated_agent_name,
+    update_agent,
+)
 from app.api.builder_core import (
     ENGINE_ENGINE,
     ENGINE_MODEL,
@@ -79,6 +85,7 @@ from app.api.builder_core import (
     OPENING_JOB,
     BuilderAttachment,
     BuilderMessage,
+    BuilderSlotOut,
     Slot,
     attachments_prompt_section,
     clamp_attachments,
@@ -124,7 +131,7 @@ PLACEHOLDER_NAME = "untitled"
 #: retired `AgentUpdate` model owned these; v1's `UpdateAgentRequest` leaves
 #: every string unbounded, so they live here now.
 _PATCH_MAX_LENGTHS = {
-    "name": 120,
+    "name": AGENT_NAME_MAX,
     "role": 200,
     "tone": 40,
     "greeting": 500,
@@ -541,6 +548,11 @@ def _sanitize_patch(
                 status_code=422,
                 detail={"kind": "field_too_long", "field": field, "limit": limit},
             )
+    if "name" in patch:
+        try:
+            _validated_agent_name(patch["name"])
+        except HTTPException:
+            del patch["name"]
     return UpdateAgentRequest(**patch).model_dump(exclude_unset=True, exclude_none=True)
 
 
@@ -687,19 +699,24 @@ def _stub_turn_body(message: str, config: dict[str, Any], knowledge: list[dict[s
     return {"reply": reply, "patch": patch, "suggestions": []}
 
 
-def _llm_turn(
-    prompt: str, *, system: str = SYSTEM, user_id: str | None = None, subject_id: str | None = None
-) -> dict[str, Any]:
-    """One structured call. Raises ``ValueError`` when nothing is configured."""
+def _build_extractor() -> Any:
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
-    from src.observability.llm_context import llm_context
+    from connectors.llm import create_routed_extractor
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
-    extractor = create_extractor_from_env_or_config((instance_config or {}).get("ai"))
+    return create_routed_extractor("builder", purpose="agent_builder_turn", ai_config=(instance_config or {}).get("ai"))
+
+
+def _llm_turn(
+    prompt: str, *, system: str = SYSTEM, user_id: str | None = None, subject_id: str | None = None
+) -> dict[str, Any]:
+    """One structured call. Raises ``ValueError`` when nothing is configured."""
+    from src.observability.llm_context import llm_context
+
+    extractor = _build_extractor()
     with llm_context(workload="builder", purpose="agent_builder_turn", user_id=user_id, subject_id=subject_id):
         return extractor.extract_json(
             prompt=prompt,
@@ -785,7 +802,17 @@ def engine_context(raw: dict[str, Any], user: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-@router.post("/{agent_id}/builder/turn")
+class AgentBuilderTurnOut(BaseModel):
+    reply: str
+    patch: dict[str, Any]
+    suggestions: list[str]
+    engine: str
+    slots: list[BuilderSlotOut]
+    agent: dict[str, Any] | None = None
+    offered: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/{agent_id}/builder/turn", response_model=AgentBuilderTurnOut)
 async def builder_turn(
     agent_id: str,
     payload: BuilderTurnRequest,
@@ -916,7 +943,7 @@ class EngineReplyRequest(BaseModel):
     plugin_candidates: list[PluginCandidate] | None = None
 
 
-@router.post("/{agent_id}/builder/engine-reply")
+@router.post("/{agent_id}/builder/engine-reply", response_model=AgentBuilderTurnOut)
 async def builder_engine_reply(
     agent_id: str,
     payload: EngineReplyRequest,

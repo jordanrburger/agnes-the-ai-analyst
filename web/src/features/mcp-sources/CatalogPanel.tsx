@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button, ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -18,6 +19,7 @@ import {
 import type { McpSourcesApi } from './api'
 import { useConnectFlow, type ConnectPhase, type Notify } from './useConnectFlow'
 import type { MCPSource } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export const CATALOG_QUERY_KEY = ['mcp-catalog'] as const
 export const GROUPS_QUERY_KEY = ['mcp-connect-groups'] as const
@@ -31,8 +33,6 @@ export interface CatalogPanelProps {
   notify: Notify
   onChanged: () => Promise<unknown> | void
 }
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 const SERVER_STEPS = ['Connect', 'Choose tools', 'Who can use it', 'Done'] as const
 const OAUTH_STEPS = ['Connect', 'Client details', 'Sign-in ready'] as const
@@ -134,7 +134,7 @@ export function CatalogPanel({
     <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
       <span style={{ color: 'var(--ds-text-muted)', fontSize: 13 }}>Don't see yours?</span>
       <Button asChild variant="secondary">
-        <a href={CUSTOM_MCP_HREF}>Add a custom MCP server</a>
+        <AppLink href={CUSTOM_MCP_HREF}>Add a custom MCP server</AppLink>
       </Button>
     </div>
   )
@@ -179,7 +179,7 @@ export function CatalogPanel({
     )
   } else if (phase.kind === 'curation') {
     title = `${phase.entry.name}: choose tools`
-    subtitle = `${plural(phase.tools.length, 'tool')} discovered. Turn on the ones agents and analysts should be able to call. Anything left off is never registered.`
+    subtitle = `${pluralize(phase.tools.length, 'tool')} discovered. Turn on the ones agents and analysts should be able to call. Anything left off is never registered.`
     body = (
       <ToolCuration
         tools={phase.tools}
@@ -204,7 +204,7 @@ export function CatalogPanel({
     )
   } else if (phase.kind === 'grant') {
     title = `${phase.entry.name}: who can use it?`
-    subtitle = `${plural(phase.registered, 'tool')} registered. Pick the groups that may call ${phase.entry.name}.`
+    subtitle = `${pluralize(phase.registered, 'tool')} registered. Pick the groups that may call ${phase.entry.name}.`
     body = (
       <GrantStep
         entry={phase.entry}
@@ -265,9 +265,9 @@ export function CatalogPanel({
     footer = (
       <Actions>
         <Button asChild variant="secondary">
-          <a href={`/admin/mcp-sources/${encodeURIComponent(phase.sourceId)}`}>
+          <AppLink href={`/admin/mcp-sources/${encodeURIComponent(phase.sourceId)}`}>
             Open {phase.entry.name}
-          </a>
+          </AppLink>
         </Button>
         <Button type="button" onClick={flow.dismiss}>
           Done

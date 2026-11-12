@@ -3,6 +3,7 @@ import type { ApiClient } from '../../api/client'
 import type { CertifiedQueriesClient } from './api'
 import { CertifyForm } from './CertifyForm'
 import { OwnerAdmin } from './OwnerAdmin'
+import { RefreshPolicy } from './RefreshPolicy'
 import { SavedCertification } from './SavedCertification'
 import type { CertifiedQueryDetail } from './types'
 
@@ -30,6 +31,7 @@ export function CertificationSection({
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <SavedCertification row={row} />
+      <RefreshPolicy client={client} row={row} onChanged={refresh} toast={toast} />
       {isAdmin && (
         <OwnerAdmin api={api} client={client} row={row} onChanged={refresh} toast={toast} />
       )}

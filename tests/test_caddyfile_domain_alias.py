@@ -331,19 +331,20 @@ def test_mcp_handler_is_ordered_before_browser_and_the_catch_all():
     )
 
 
-def test_exactly_one_reverse_proxy_and_it_is_inside_handle_mcp():
+def test_alias_proxies_only_the_mcp_and_otlp_surfaces():
     block = _alias_block(_CADDYFILE.read_text())
     # Directive lines only — a comment is free to mention `reverse_proxy` by
     # name (e.g. explaining directive-ordering within the subroute) without
     # that counting as a second proxy.
     directives = "\n".join(ln for ln in block.splitlines() if not ln.strip().startswith("#"))
-    assert directives.count("reverse_proxy") == 1, (
-        "the alias block must proxy only the MCP surface — a second "
-        "reverse_proxy would widen what's served instead of redirected"
+    assert directives.count("reverse_proxy") == 2, (
+        "the alias block must proxy only the MCP and OTLP surfaces, whose clients "
+        "cannot follow a redirect; another reverse_proxy would widen what's served instead of redirected"
     )
-    start = block.index("handle @mcp {")
-    handle_mcp = _brace_slice(block, start)
-    assert "reverse_proxy {$AGNES_API_UPSTREAM:app:8000}" in handle_mcp
+    for name in ("@mcp", "@otlp"):
+        handled = _brace_slice(block, block.index(f"handle {name} {{"))
+        assert "reverse_proxy {$AGNES_API_UPSTREAM:app:8000}" in handled
+    assert "@otlp path /api/otlp/*" in directives
 
 
 def test_alias_block_has_its_own_security_header_stanza():

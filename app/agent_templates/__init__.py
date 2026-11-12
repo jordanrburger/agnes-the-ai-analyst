@@ -4,6 +4,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from src.store_guardrails._frontmatter import match_frontmatter, parse_frontmatter
 
 BUILTIN_PREFIX = "builtin:"
@@ -44,8 +46,62 @@ def template_fields(text: str) -> dict[str, Any]:
     return out
 
 
+PRESET_SOURCE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,99}$")
+PRESET_CONNECTION_MODES = ("owner", "owner_only", "each_person")
+
+
+def _preset_sources(raw: Any) -> list[str]:
+    items = raw if isinstance(raw, list) else str(raw or "").split(",")
+    out: list[str] = []
+    for item in items:
+        slug = str(item or "").strip().lower()
+        if slug and PRESET_SOURCE_RE.match(slug) and slug not in out:
+            out.append(slug)
+    return out
+
+
+def _preset_schedules(raw: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        schedule_local = " ".join(str(item.get("schedule_local") or item.get("schedule") or "").split())
+        prompt = str(item.get("prompt") or "").strip()
+        if name and schedule_local and prompt:
+            out.append(
+                {
+                    "name": name,
+                    "schedule_local": schedule_local,
+                    "prompt": prompt,
+                    "enabled": item.get("enabled") is not False,
+                }
+            )
+    return out
+
+
+def template_presets(text: str) -> dict[str, Any]:
+    span = match_frontmatter(text)
+    raw: Any = None
+    if span:
+        try:
+            raw = yaml.safe_load(text[span[0] : span[1]])
+        except yaml.YAMLError:
+            raw = None
+    block = raw.get("presets") if isinstance(raw, dict) else None
+    if not isinstance(block, dict):
+        return {}
+    mode = str(block.get("connection_mode") or "").strip().lower()
+    return {
+        "sources": _preset_sources(block.get("sources")),
+        "connection_mode": mode if mode in PRESET_CONNECTION_MODES else "",
+        "schedules": _preset_schedules(block.get("schedules")),
+    }
+
+
 def _load(path: Path) -> dict[str, Any]:
-    return {"slug": path.stem, **template_fields(path.read_text(encoding="utf-8"))}
+    text = path.read_text(encoding="utf-8")
+    return {"slug": path.stem, **template_fields(text), "presets": template_presets(text)}
 
 
 def load_builtin(slug: str) -> dict[str, Any] | None:

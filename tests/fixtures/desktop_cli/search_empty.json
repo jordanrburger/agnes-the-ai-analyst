@@ -1,0 +1,9 @@
+{
+  "query": "pricing",
+  "results": [],
+  "retrieval": "lexical_only",
+  "searched_collections": 0,
+  "searched_tables": 0,
+  "hint": "No documents, tables or metrics are reachable from this account yet. Company knowledge notes and the public glossary were searched and nothing matched there either. If you expected a file or a table to be here, this is about what has been shared or loaded — not about your wording: call collections_list / catalog to see what is there, and ask an admin for a grant if it should be.",
+  "source": "server"
+}

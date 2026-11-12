@@ -376,6 +376,10 @@ def _chat_token(chat_session_id, scope="chat"):
         grant_table_via_package(conn, "bq.fin.ue", "analyst1", group_name="UeReaders")
     finally:
         conn.close()
+    if scope == "mcp-oauth":
+        from tests.helpers.auth import mint_mcp_oauth_token
+
+        return mint_mcp_oauth_token("analyst1", "analyst@test.com", chat_session_id=chat_session_id)
     return create_access_token(
         "analyst1", "analyst@test.com", extra_claims={"scope": scope, "chat_session_id": chat_session_id}
     )

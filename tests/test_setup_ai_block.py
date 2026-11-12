@@ -7,7 +7,6 @@ LLM-driven services can boot without a manual edit. Closes one of five defects i
 from __future__ import annotations
 
 import yaml
-from unittest.mock import patch
 
 
 def _auth(token: str) -> dict:

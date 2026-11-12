@@ -27,6 +27,24 @@ def test_any_other_scope_still_must_expire(seeded_app):
     assert exc.value.status_code == 400
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"name": "t", "scope": TELEMETRY_SCOPE, "expires_in_days": None},
+        {"name": "t", "scope": TELEMETRY_SCOPE, "expires_in_days": 30},
+        {"name": "t", "scope": TELEMETRY_SCOPE, "ttl_seconds": 3600},
+        {"name": "p", "scope": "data-app-preview:some-app", "expires_in_days": 365},
+        {"name": "g", "scope": "data-app-git:some-app", "expires_in_days": 365},
+        {"name": "c", "scope": "cli-login", "expires_in_days": 365},
+    ],
+)
+def test_the_general_token_route_refuses_any_scope_but_general_and_bootstrap(seeded_app, body):
+    resp = seeded_app["client"].post(
+        "/auth/tokens", json=body, headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+    )
+    assert resp.status_code == 400
+
+
 def test_the_resolver_refuses_a_telemetry_token_unless_asked(seeded_app):
     token = _telemetry_token()
     user, reason = resolve_token_to_user(None, token)

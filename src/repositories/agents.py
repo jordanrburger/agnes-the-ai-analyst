@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import duckdb
 
+from src.agent_instruction_history import RevisionMeta
 from src.repositories.agents_pg import scope_without_caller
 from src.repository_errors import RequiresPostgresBackend
 
@@ -27,6 +28,8 @@ _UPDATABLE = frozenset(
         "memory_mode",
         "memory_write_mode",
         "graph_mode",
+        "runtime",
+        "run_review",
         # v110 paper-theme agent-builder superset (knowledge/plugins/surfaces
         # are JSON text the caller encodes).
         "role",
@@ -54,6 +57,16 @@ _UPDATABLE = frozenset(
 def _refuse_graph_mode(graph_mode: str) -> None:
     if graph_mode != "all":
         raise RequiresPostgresBackend("agents.graph_mode")
+
+
+def _refuse_runtime(runtime: str) -> None:
+    if runtime != "sandbox":
+        raise RequiresPostgresBackend("agents.runtime")
+
+
+def _refuse_run_review(run_review: str) -> None:
+    if run_review != "off":
+        raise RequiresPostgresBackend("agents.run_review")
 
 
 class AgentsRepository:
@@ -89,6 +102,8 @@ class AgentsRepository:
         memory_write_mode: str = "propose",
         is_default: bool = False,
         graph_mode: str = "all",
+        runtime: str = "sandbox",
+        run_review: str = "off",
         # v110 paper-theme agent-builder superset. knowledge/plugins/surfaces
         # are opaque JSON text the caller encodes; None falls back to the
         # column DEFAULT.
@@ -99,8 +114,11 @@ class AgentsRepository:
         plugins: Optional[str] = None,
         surfaces: Optional[str] = None,
         status: Optional[str] = None,
+        revision: Optional[RevisionMeta] = None,
     ) -> None:
         _refuse_graph_mode(graph_mode)
+        _refuse_runtime(runtime)
+        _refuse_run_review(run_review)
         now = datetime.now(timezone.utc)
         self.conn.execute(
             """INSERT INTO agents
@@ -140,12 +158,12 @@ class AgentsRepository:
             ],
         )
 
-    def get_by_id(self, agent_id: str) -> Optional[Dict[str, Any]]:
+    def get_by_id(self, agent_id: str, *, include_managed: bool = False) -> Optional[Dict[str, Any]]:
         """Includes soft-deleted rows so slug tombstoning is inspectable."""
         row = self.conn.execute("SELECT * FROM agents WHERE id = ?", [agent_id]).fetchone()
         return self._row_to_dict(row)
 
-    def get_by_ids(self, agent_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    def get_by_ids(self, agent_ids: List[str], *, include_managed: bool = False) -> Dict[str, Dict[str, Any]]:
         ids = sorted(set(agent_ids))
         if not ids:
             return {}
@@ -153,7 +171,9 @@ class AgentsRepository:
         rows = self.conn.execute(f"SELECT * FROM agents WHERE id IN ({marks})", ids).fetchall()
         return {d["id"]: d for d in (self._row_to_dict(r) for r in rows)}
 
-    def get_by_slug(self, owner_user_id: str, slug: str, *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
+    def get_by_slug(
+        self, owner_user_id: str, slug: str, *, include_deleted: bool = False, include_managed: bool = False
+    ) -> Optional[Dict[str, Any]]:
         # include_deleted spans soft-deleted rows because the (owner_user_id,
         # slug) UNIQUE constraint does too — the builder's slug picker must see
         # tombstones or a create-delete-create reuses a slug and hits the
@@ -165,7 +185,7 @@ class AgentsRepository:
         ).fetchone()
         return self._row_to_dict(row)
 
-    def get_runnable_by_slug(self, user_id: str, slug: str) -> Optional[Dict[str, Any]]:
+    def get_runnable_by_slug(self, user_id: str, slug: str, *, include_managed: bool = False) -> Optional[Dict[str, Any]]:
         """Agent *user_id* may RUN at a `/api/v1/agents/{slug}/...` runtime
         route: owned, or reachable via a ``ResourceType.AGENT`` grant
         through one of the caller's groups (remediation-program C2.3,
@@ -211,7 +231,7 @@ class AgentsRepository:
             return agent
         return None
 
-    def list_for_user(self, owner_user_id: str) -> List[Dict[str, Any]]:
+    def list_for_user(self, owner_user_id: str, *, include_managed: bool = False) -> List[Dict[str, Any]]:
         """Every agent this user owns — EXCEPT scratch rows.
 
         A `status='scratch'` agent is not an agent anyone made; it is the
@@ -234,7 +254,7 @@ class AgentsRepository:
         ).fetchall()
         return self._rows_to_dicts(rows)
 
-    def list(self, *, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    def list(self, *, limit: Optional[int] = None, include_managed: bool = False) -> List[Dict[str, Any]]:
         """All live (non-soft-deleted) agents across owners, ordered by name.
 
         Used by the ``/admin/access`` AGENT grant projection (see
@@ -249,7 +269,7 @@ class AgentsRepository:
         rows = self.conn.execute(sql, params).fetchall()
         return self._rows_to_dicts(rows)
 
-    def list_for_admin(self) -> List[Dict[str, Any]]:
+    def list_for_admin(self, *, include_managed: bool = False) -> List[Dict[str, Any]]:
         """Every live agent on the instance, across owners — the admin inventory
         behind ``/admin/agents``.
 
@@ -271,14 +291,18 @@ class AgentsRepository:
         ).fetchall()
         return self._rows_to_dicts(rows)
 
-    def update(self, agent_id: str, **fields: Any) -> None:
+    def update(self, agent_id: str, *, revision: Optional[RevisionMeta] = None, **fields: Any) -> Optional[Dict[str, Any]]:
         if "graph_mode" in fields:
             _refuse_graph_mode(fields.pop("graph_mode"))
+        if "runtime" in fields:
+            _refuse_runtime(fields.pop("runtime"))
+        if "run_review" in fields:
+            _refuse_run_review(fields.pop("run_review"))
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
         if not fields:
-            return
+            return None
         set_clauses = [f"{col} = ?" for col in fields]
         params: List[Any] = list(fields.values())
         set_clauses.append("updated_at = ?")
@@ -288,14 +312,30 @@ class AgentsRepository:
             f"UPDATE agents SET {', '.join(set_clauses)} WHERE id = ?",
             params,
         )
+        return None
 
     def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> bool:
-        row = self.conn.execute(
-            "UPDATE agents SET owner_user_id = ?, slug = ?, updated_at = ? "
-            "WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL RETURNING id",
-            [to_user_id, slug, datetime.now(timezone.utc), agent_id, from_user_id],
-        ).fetchone()
-        return row is not None
+        now = datetime.now(timezone.utc)
+        self.conn.execute("BEGIN TRANSACTION")
+        try:
+            row = self.conn.execute(
+                "UPDATE agents SET owner_user_id = ?, slug = ?, updated_at = ? "
+                "WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL RETURNING id",
+                [to_user_id, slug, now, agent_id, from_user_id],
+            ).fetchone()
+            if row is None:
+                self.conn.execute("ROLLBACK")
+                return False
+            self.conn.execute("DELETE FROM agent_webhooks WHERE agent_id = ?", [agent_id])
+            self.conn.execute(
+                "UPDATE personal_access_tokens SET revoked_at = ? WHERE agent_id = ? AND revoked_at IS NULL",
+                [now, agent_id],
+            )
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+        self.conn.execute("COMMIT")
+        return True
 
     def soft_delete(self, agent_id: str) -> None:
         self.conn.execute(
@@ -451,6 +491,30 @@ class AgentsRepository:
                 "INSERT INTO agent_scope (agent_id, item_type, item_id) VALUES (?, ?, ?)",
                 [[agent_id, item_type, item_id] for item_type, item_id in items],
             )
+
+    def add_scope_item(self, agent_id: str, item_type: str, item_id: str, granted_by: Optional[str] = None) -> bool:
+        held = self.conn.execute(
+            "SELECT 1 FROM agent_scope WHERE agent_id = ? AND item_type = ? AND item_id = ?",
+            [agent_id, item_type, item_id],
+        ).fetchone()
+        if held:
+            return False
+        self.conn.execute(
+            "INSERT INTO agent_scope (agent_id, item_type, item_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            [agent_id, item_type, item_id],
+        )
+        return True
+
+    def remove_scope_item(self, agent_id: str, item_type: str, item_id: str) -> bool:
+        held = self.conn.execute(
+            "SELECT 1 FROM agent_scope WHERE agent_id = ? AND item_type = ? AND item_id = ?",
+            [agent_id, item_type, item_id],
+        ).fetchone()
+        self.conn.execute(
+            "DELETE FROM agent_scope WHERE agent_id = ? AND item_type = ? AND item_id = ?",
+            [agent_id, item_type, item_id],
+        )
+        return bool(held)
 
     def get_scope(self, agent_id: str) -> List[Dict[str, Any]]:
         rows = self.conn.execute(

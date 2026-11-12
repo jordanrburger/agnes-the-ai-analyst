@@ -86,7 +86,9 @@ renews your access while the query runs.
   only to your own agents: asking someone else's agent from it is refused,
   so start a new conversation for that. Agent memory is the exception: a note your own agent writes from
   the rows can reach the agent's other users, so keep data out of notes on
-  agents you share.
+  agents you share. An administrator can still read the conversation,
+  including the rows you were shown, in the admin session viewer, and every
+  such read is recorded in the audit log.
 - **Name tables the way the catalog lists them.** A question over tables that
   use the shared account must use the table names `agnes catalog` shows, not
   BigQuery paths such as `dataset.table` or `` `project.dataset.table` ``. A

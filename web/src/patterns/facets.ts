@@ -1,3 +1,4 @@
+import { pluralWord } from './pluralize'
 /** Faceted filtering for an IndexSection — the semantics of the legacy
     `app/web/static/js/filter_toolbar.js`, as pure functions: AND across
     facets, OR within one, and a `multi` facet reads its row value as a set.
@@ -19,6 +20,7 @@ export interface Facet<T> {
   options?: readonly string[]
   counts?: Readonly<Record<string, number>>
   single?: boolean
+  toggle?: boolean
   match?: FacetMatch
   onMatchChange?: (match: FacetMatch) => void
   matchLabel?: string
@@ -137,7 +139,7 @@ export function chipValues(values: readonly string[]): string {
 }
 
 export function countText(visible: number, total: number, noun: string): string {
-  const plural = noun + (total === 1 ? '' : 's')
+  const plural = pluralWord(total, noun)
   return visible === total ? `${total} ${plural}` : `${visible} of ${total} ${plural}`
 }
 

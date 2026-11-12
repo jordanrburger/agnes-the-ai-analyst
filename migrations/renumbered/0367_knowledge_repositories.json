@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0367_memory_signals_author",
+    "0368_private_batches_purged",
+    "0369_telemetry_batch_session_ids"
+  ],
+  "stamp": "0370_knowledge_repositories"
+}

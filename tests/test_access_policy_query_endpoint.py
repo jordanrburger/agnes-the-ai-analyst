@@ -145,7 +145,7 @@ def test_a_dry_run_binds_a_local_statement_so_an_unknown_column_is_refused_like_
 
         assert real.status_code == 400, real.text
         assert dry.status_code == real.status_code
-        assert dry.json()["detail"].split("\n\nLINE")[0] == real.json()["detail"].split("\n\nLINE")[0]
+        assert dry.json() == real.json()
         assert known.status_code == 200, known.text
         assert known.json()["engine"] == "duckdb"
 

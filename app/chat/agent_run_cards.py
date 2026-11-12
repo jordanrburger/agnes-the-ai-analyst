@@ -25,6 +25,7 @@ AI_SETUP_FIX = "Ask an admin to connect an AI model"
 _KNOWN_ERRORS: dict[str, tuple[str, str]] = {
     "kai_integration_not_configured": ("The AI service isn't set up on this workspace.", "ai_setup"),
     "run_budget_exhausted": ("It ran out of its spending limit for one run.", "limit"),
+    "budget_exhausted": ("It used up its monthly token budget.", "limit"),
     "wait_exhausted": ("It waited too long for an answer and gave up.", "limit"),
 }
 _AUTH = re.compile(r"unauthori[sz]ed|forbidden|invalid[ _-]?token|\bcredentials?\b|\b40[13]\b", re.I)
@@ -75,7 +76,7 @@ def plain_error(message: str | None, code: str | None = None) -> dict[str, str] 
         known = next((v for k, v in _KNOWN_ERRORS.items() if k in raw), None)
     if known is not None:
         return {"text": known[0], "cause": known[1], "raw": raw}
-    engine = bool(re.match(r"engine\b", raw, re.I))
+    engine = bool(re.match(r"(?:the )?(?:chat )?engine\b", raw, re.I))
     explained = _MACHINE_LEAD.match(raw)
     if explained and not _looks_machine(explained.group(2)):
         return {

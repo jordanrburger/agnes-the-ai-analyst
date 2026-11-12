@@ -17,7 +17,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from app.auth import keboola_provisioning as kprov
-from app.auth._common import safe_next_path
+from app.auth._common import login_error_url, safe_next_path
 from app.auth.jwt import SESSION_COOKIE_MAX_AGE_SECONDS, create_access_token
 from app.auth.provider_registry import require_provider
 from app.auth.providers import keboola_projects as kp
@@ -107,7 +107,9 @@ def _oauth_client():
 async def keboola_login(request: Request):
     """Redirect to the Keboola OAuth authorize endpoint (state in session)."""
     if not is_available():
-        return RedirectResponse(url="/login?error=keboola_not_configured", status_code=302)
+        return RedirectResponse(
+            url=login_error_url("keboola_not_configured", request.query_params.get("next")), status_code=302
+        )
     next_path = safe_next_path(request.query_params.get("next"), default="")
     if next_path:
         request.session["login_next"] = next_path
@@ -121,7 +123,9 @@ async def keboola_login(request: Request):
 async def keboola_callback(request: Request):
     """Exchange the code, verify the access token at the stack, sign in."""
     if not is_available():
-        return RedirectResponse(url="/login?error=keboola_not_configured", status_code=302)
+        return RedirectResponse(
+            url=login_error_url("keboola_not_configured", request.session.get("login_next")), status_code=302
+        )
     try:
         # SSRF: oauth_host is re-validated at use time (not just when
         # stored), same posture as stack_url in
@@ -137,10 +141,14 @@ async def keboola_callback(request: Request):
             token = await _oauth_client().authorize_access_token(request)
         except Exception as exc:  # noqa: BLE001
             logger.error("Keboola OAuth token exchange failed: %s", type(exc).__name__)
-            return RedirectResponse(url="/login?error=keboola_oauth_failed", status_code=302)
+            return RedirectResponse(
+                url=login_error_url("keboola_oauth_failed", request.session.get("login_next")), status_code=302
+            )
     except Exception:
         logger.exception("Keboola OAuth setup failed")
-        return RedirectResponse(url="/login?error=keboola_oauth_failed", status_code=302)
+        return RedirectResponse(
+            url=login_error_url("keboola_oauth_failed", request.session.get("login_next")), status_code=302
+        )
     access_token = str(token.get("access_token") or "")
     # Backstop: any unexpected failure in the post-exchange flow (verify →
     # provisioning → JWT → cookie) must land on the friendly login banner,
@@ -153,7 +161,7 @@ async def keboola_callback(request: Request):
         except kv.KeboolaVerifyError as exc:
             logger.info("Keboola login rejected: %s", exc.reason)
             code = _ERROR_CODE_BY_REASON.get(exc.reason, "keboola_oauth_failed")
-            return RedirectResponse(url=f"/login?error={code}", status_code=302)
+            return RedirectResponse(url=login_error_url(code, request.session.get("login_next")), status_code=302)
         # Multi-project discovery (auto/select modes). Under the wildcard
         # gate this IS the trust boundary — "member of at least one
         # allowed-role project" — so a discovery failure or an empty result
@@ -167,7 +175,9 @@ async def keboola_callback(request: Request):
             except kp.KeboolaProjectApiError as exc:
                 logger.warning("Keboola login project discovery failed: %s", exc.reason)
                 if kv.is_wildcard_project():
-                    return RedirectResponse(url="/login?error=keboola_oauth_failed", status_code=302)
+                    return RedirectResponse(
+                        url=login_error_url("keboola_oauth_failed", request.session.get("login_next")), status_code=302
+                    )
                 discovery = None
             except Exception:
                 # The fail-soft promise above must hold for ANY surprise, not
@@ -183,14 +193,18 @@ async def keboola_callback(request: Request):
                 discovery = None
             if discovery is not None and not discovery and kv.is_wildcard_project():
                 logger.info("Keboola login rejected: no project with an allowed role")
-                return RedirectResponse(url="/login?error=keboola_not_permitted", status_code=302)
+                return RedirectResponse(
+                    url=login_error_url("keboola_not_permitted", request.session.get("login_next")), status_code=302
+                )
 
         try:
             user = await run_in_threadpool(
                 ensure_user, identity.email, identity.name, source="auth.keboola:first-signin"
             )
         except UserDeactivatedError:
-            return RedirectResponse(url="/login?error=deactivated", status_code=302)
+            return RedirectResponse(
+                url=login_error_url("deactivated", request.session.get("login_next")), status_code=302
+            )
 
         # Provisioning never blocks a login that already passed its gates.
         # auto: the WHOLE per-project pass (PAT mint/verify round-trips, up
@@ -243,4 +257,6 @@ async def keboola_callback(request: Request):
     except Exception:
         # Deliberately no token/identity details in the log record.
         logger.exception("Keboola OAuth callback failed after token exchange")
-        return RedirectResponse(url="/login?error=keboola_oauth_failed", status_code=302)
+        return RedirectResponse(
+            url=login_error_url("keboola_oauth_failed", request.session.get("login_next")), status_code=302
+        )

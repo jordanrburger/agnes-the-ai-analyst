@@ -1,10 +1,12 @@
-import { Button, Checkbox, Label, SearchInput, TextInput } from '@keboola/design'
+import { Button, Checkbox, FormGroup, Label, SearchInput, TextInput } from '@keboola/design'
 import { useState } from 'react'
 import { Note, PanelSteps, StateView } from '../../patterns'
-import { foldAccents, plural } from './format'
+import { foldAccents } from './format'
 import type { AdminGroup } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const SEARCH_THRESHOLD = 6
+const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+$/
 
 export interface InviteForm {
   email: string
@@ -29,7 +31,7 @@ function isPickable(group: AdminGroup): boolean {
 
 function groupSub(group: AdminGroup): string {
   if (group.name === 'Admin') return 'everything on this instance, no grant required'
-  return group.description || plural(group.member_count ?? 0, 'member', 'members')
+  return group.description || pluralize(group.member_count ?? 0, 'member', 'members')
 }
 
 function matches(group: AdminGroup, term: string): boolean {
@@ -118,22 +120,26 @@ export function InvitePanel({
 
   const person = (
     <>
-      <Label htmlFor="invite-email">Email</Label>
-      <TextInput
-        id="invite-email"
-        type="email"
-        value={email}
-        autoComplete="off"
-        onValueChange={setEmail}
-      />
-      <Label htmlFor="invite-name">Name (optional)</Label>
-      <TextInput
-        id="invite-name"
-        value={name}
-        placeholder="Defaults to the part before the @"
-        autoComplete="off"
-        onValueChange={setName}
-      />
+      <FormGroup>
+        <Label htmlFor="invite-email">Email</Label>
+        <TextInput
+          id="invite-email"
+          type="email"
+          value={email}
+          autoComplete="off"
+          onValueChange={setEmail}
+        />
+      </FormGroup>
+      <FormGroup>
+        <Label htmlFor="invite-name">Name (optional)</Label>
+        <TextInput
+          id="invite-name"
+          value={name}
+          placeholder="Defaults to the part before the @"
+          autoComplete="off"
+          onValueChange={setName}
+        />
+      </FormGroup>
       <Checkbox checked={sendInvite} onCheckedChange={(on) => setSendInvite(on === true)}>
         Send an invitation link
       </Checkbox>
@@ -185,7 +191,7 @@ export function InvitePanel({
               >
                 {group.name}
                 {group.name !== 'Admin' &&
-                  ` · ${plural(group.grant_count ?? 0, 'resource', 'resources')}`}
+                  ` · ${pluralize(group.grant_count ?? 0, 'resource', 'resources')}`}
               </Checkbox>
             </li>
           ))}
@@ -194,36 +200,46 @@ export function InvitePanel({
       {groupNote && <Note tone="neutral">{groupNote}</Note>}
       {creating ? (
         <>
-          <Label htmlFor="invite-new-group">New group name</Label>
-          <TextInput
-            id="invite-new-group"
-            value={newName}
-            autoComplete="off"
-            onValueChange={setNewName}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter') return
-              event.preventDefault()
-              void createGroup()
-            }}
-          />
+          <FormGroup>
+            <Label htmlFor="invite-new-group">New group name</Label>
+            <TextInput
+              id="invite-new-group"
+              value={newName}
+              autoComplete="off"
+              onValueChange={setNewName}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter') return
+                event.preventDefault()
+                void createGroup()
+              }}
+            />
+          </FormGroup>
           {groupError && <StateView state="failed" message={groupError} />}
-          <Button type="button" variant="primary" size="small" onClick={() => void createGroup()}>
-            Create
-          </Button>
-          <Button
-            type="button"
-            variant="invisible"
-            size="small"
-            onClick={() => {
-              setCreating(false)
-              setGroupError(null)
-            }}
-          >
-            Cancel
-          </Button>
+          <div className="tw:flex tw:gap-2">
+            <Button type="button" variant="primary" size="small" onClick={() => void createGroup()}>
+              Create
+            </Button>
+            <Button
+              type="button"
+              variant="invisible"
+              size="small"
+              onClick={() => {
+                setCreating(false)
+                setGroupError(null)
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
         </>
       ) : (
-        <Button type="button" variant="secondary" size="small" onClick={() => setCreating(true)}>
+        <Button
+          type="button"
+          variant="secondary"
+          size="small"
+          className="tw:self-start"
+          onClick={() => setCreating(true)}
+        >
           + New group
         </Button>
       )}
@@ -242,8 +258,13 @@ export function InvitePanel({
         {
           label: 'Person',
           body: person,
-          validate: () =>
-            email.trim() ? null : "An email is required — it is the account's identity.",
+          validate: () => {
+            const typed = email.trim()
+            if (!typed) return "An email is required — it is the account's identity."
+            return EMAIL_SHAPE.test(typed)
+              ? null
+              : 'Enter a valid email address, like name@example.com.'
+          },
         },
         { label: 'Groups', body: groupStep },
       ]}

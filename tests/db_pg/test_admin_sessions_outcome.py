@@ -27,6 +27,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests.db_pg._conversation_paths import place
+
 
 def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -64,7 +66,6 @@ def _seed_facet(
     *,
     succeeded: bool = True,
     failure_type: str | None = None,
-    category: str = "analysis",
     confidence: float = 0.9,
     signal: str = "explicit_user_feedback",
     label: str = "Quarterly revenue pull",
@@ -83,13 +84,18 @@ def _seed_facet(
             "prompt_version": 1,
             "task_succeeded": succeeded,
             "failure_type": failure_type,
-            "task_category": category,
             "task_success_confidence": confidence,
             "success_signal_source": signal,
             "task_label": label,
             "outcome_type": "delivered" if succeeded else "abandoned",
         }
     )
+
+
+def _place(placements: dict[str, str | None]) -> dict:
+    from src import db_pg
+
+    return place(db_pg.get_engine(), {("analyst", thread_id): name for thread_id, name in placements.items()})
 
 
 def _rows(client, token, **params) -> list[dict]:
@@ -118,13 +124,15 @@ class TestTheOutcomeRidesOnTheRow:
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("u-1/9f3c.jsonl", "9f3c-session")
         _seed_facet("analyst", "9f3c-session", succeeded=False, failure_type="tool_error", confidence=0.72)
+        category_id = _place({"9f3c-session": "Analysis"})["categories"]["Analysis"]
 
         row = next(r for r in _rows(c, token) if r["session_file"] == "u-1/9f3c.jsonl")
         assert row["outcome"] == {
             "succeeded": False,
             "outcome_type": "abandoned",
             "failure_type": "tool_error",
-            "category": "analysis",
+            "category": "Analysis",
+            "category_id": category_id,
             "confidence": 0.72,
             "decided_by": "explicit_user_feedback",
             "label": "Quarterly revenue pull",
@@ -216,10 +224,11 @@ class TestItFailsCleanWithoutPostgres:
 class TestFilteringByOutcome:
     def _seed_three(self) -> None:
         _seed_session("f-1/good.jsonl", "good-id")
-        _seed_facet("analyst", "good-id", succeeded=True, category="analysis")
+        _seed_facet("analyst", "good-id", succeeded=True)
         _seed_session("f-2/bad.jsonl", "bad-id")
-        _seed_facet("analyst", "bad-id", succeeded=False, failure_type="wrong_answer", category="debugging")
+        _seed_facet("analyst", "bad-id", succeeded=False, failure_type="wrong_answer")
         _seed_session("f-3/unknown.jsonl", "unknown-id")
+        _place({"good-id": None, "bad-id": "Debugging"})
 
     @pytest.mark.pg_only
     @pytest.mark.parametrize(
@@ -229,6 +238,7 @@ class TestFilteringByOutcome:
             pytest.param({"outcome": "succeeded"}, {"f-1/good.jsonl"}, id="succeeded_excludes_the_unanalyzed_one"),
             pytest.param({"outcome": "unknown"}, {"f-3/unknown.jsonl"}, id="unanalyzed_is_selectable_in_its_own_right"),
             pytest.param({"category": "debugging"}, {"f-2/bad.jsonl"}, id="category_narrows_to_that_kind_of_work"),
+            pytest.param({"category": "__unplaced__"}, {"f-1/good.jsonl"}, id="unplaced_selects_the_analysed_rest"),
         ],
     )
     def test_a_filter_selects_exactly(self, seeded_app_both, params, expected):
@@ -355,9 +365,10 @@ class TestTheVerdictFilterIsAJoin:
         `unknown` asserts."""
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("mix/analyzed.jsonl", "analyzed", username="x@example.com")
-        _seed_facet("analyst", "analyzed", category="analysis")
+        _seed_facet("analyst", "analyzed")
         _seed_session("mix/other.jsonl", "other-cat", username="x@example.com")
-        _seed_facet("analyst", "other-cat", category="debugging")
+        _seed_facet("analyst", "other-cat")
+        _place({"analyzed": "Analysis", "other-cat": "Debugging"})
         _seed_session("mix/none.jsonl", "unanalyzed-one", username="x@example.com")
 
         assert _rows(c, token, outcome="unknown", category="analysis") == []

@@ -19,15 +19,11 @@ class ReportRefused(Exception):
         self.code = code
 
 
-def report_statement(item: Mapping, note: str) -> str:
-    return f'{note} (a reported problem with the item "{item.get("statement") or ""}")'
-
-
 def report_item(item: Mapping, *, user_id: str, note: str) -> dict:
     from app.worker.kinds_corporate_memory import enqueue_direct_improvement
     from src.repositories import memory_signals_repo
 
-    prepared = prepare_statement(report_statement(item, note))
+    prepared = prepare_statement(note)
     try:
         signal = memory_signals_repo().record_direct_capped(
             cap=REPORTS_PER_DAY,

@@ -1,0 +1,15 @@
+{
+  "path": "/admin/improvement/findings",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Topic Findings",
+    "chrome": "admin",
+    "guard": "topic_findings",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {}
+}

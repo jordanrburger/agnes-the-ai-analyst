@@ -29,6 +29,7 @@ discipline"): ``src/repositories/agent_runs_pg.py`` with no DuckDB sibling.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
@@ -197,6 +198,11 @@ FIX_ACTIONS: dict[str, tuple[str, str, str | None]] = {
     "wait_exhausted": ("retry", "Open the conversation — it may have finished", None),
     "human_input_timeout": ("retry", "Try again — nobody was there to answer", None),
     "start_deadline_passed": ("retry", "Try again — it waited too long to start and never ran", None),
+    "tool_budget_stalled": (
+        "retry",
+        "Open the conversation and reply to continue — the turn hit its tool-call budget",
+        None,
+    ),
 }
 
 
@@ -235,11 +241,15 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
     if action is not None:
         kind, label, section = action
         href = builder(section) if kind == "section" else None
-        if kind == "retry" and row.get("error_code") == "wait_exhausted" and session:
+        if kind == "retry" and row.get("error_code") in ("wait_exhausted", "tool_budget_stalled") and session:
             return {"kind": "conversation", "label": label, "href": f"/chat?session={quote(str(session), safe='')}"}
         return {"kind": kind, "label": label, "href": href}
     if session:
-        return {"kind": "conversation", "label": "Open the conversation", "href": f"/chat?session={quote(str(session), safe='')}"}
+        return {
+            "kind": "conversation",
+            "label": "Open the conversation",
+            "href": f"/chat?session={quote(str(session), safe='')}",
+        }
     return {"kind": "agent", "label": "Open the agent", "href": builder(None)}
 
 
@@ -276,9 +286,12 @@ def unattended_denied_tool(result: Mapping[str, Any], status: str) -> str | None
 
 
 FAILURE_ATTENTION_REASONS: dict[str, str] = {
+    "budget_exhausted": (
+        "this agent used up its monthly token budget and its model call was refused "
+        "- raise its monthly token cap in the agent's boundaries"
+    ),
     "run_budget_exhausted": (
-        "this run reached its run budget and the next model call was refused "
-        "- raise the run budget in the agent's execution settings"
+        "this run reached its run budget and was stopped - raise the run budget in the agent's execution settings"
     ),
 }
 
@@ -346,11 +359,16 @@ def summarize_answer(answer: str | None) -> str | None:
     # collapsing whitespace first would erase the newline and run a summary
     # line into the detail beneath it — which is the shape an agent's answer
     # most often has.
-    line = ""
-    for candidate in answer.splitlines():
-        if candidate.strip():
-            line = candidate
-            break
+    lines = [candidate for candidate in answer.splitlines() if candidate.strip()]
+    outside: list[str] = []
+    fenced = False
+    for candidate in lines:
+        if candidate.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced:
+            outside.append(candidate)
+    prose = [candidate for candidate in outside if not candidate.lstrip().startswith("|")]
+    line = (prose or outside or lines or [""])[0]
     text = " ".join(line.split())
     if not text:
         return None
@@ -369,7 +387,9 @@ REPORT_KINDS = ("none", "findings", "question", "problem")
 HEADLINE_MAX_CHARS = 140
 
 RUN_REPORT_DIRECTIVE = (
-    "Nobody is watching this run, so close it with a report of what it found, as a fenced block "
+    "Nobody is watching this run. Everything you write in it is shown to the person afterwards as its result, so "
+    "write only the result: no notes to yourself about what you will do next or how you will word something. "
+    "Close the run with a report of what it found, as a fenced block "
     "labelled run_report holding ONE JSON object: ```run_report\n"
     '{"kind": "none|findings|question|problem", "headline": "<one plain sentence, at most 140 characters>"}\n'
     "```\n"
@@ -431,8 +451,22 @@ def report_for(
     return kind, headline
 
 
-END_DETAIL_ENGINES = frozenset({"claude-code", "kai-agent"})
-END_DETAIL_LOCAL_CAUSES = frozenset({"human_input_timeout", "cancel_requested", "run_budget_exhausted", "turn_crashed", "turn_spend_fuse"})
+END_DETAIL_ENGINES = frozenset({"claude-code", "copilot", "kai-agent", "agnes-tools"})
+END_DETAIL_LOCAL_CAUSES = frozenset(
+    {
+        "human_input_timeout",
+        "cancel_requested",
+        "budget_exhausted",
+        "run_budget_exhausted",
+        "turn_crashed",
+        "turn_spend_fuse",
+        "idle_timeout",
+        "tool_call_budget",
+        "max_turns",
+        "model_policy_violation",
+        "follow_up_merged",
+    }
+)
 END_DETAIL_RESULT_SUBTYPES = frozenset(
     {
         "success",
@@ -468,9 +502,31 @@ END_REASONS = (
     "refused",
     "interrupted",
     "background_wait",
+    "task_waiting",
+    "task_waited",
     "completed",
     "unknown",
 )
+
+WAIT_YIELD_KEY = "_agnes_yield"
+WAIT_YIELD = "wait"
+
+
+TASK_STILL_WAITING = "task_still_waiting"
+
+
+def yielded_to_wait(row: Mapping[str, Any]) -> bool:
+    outcome = row.get("outcome_json")
+    return isinstance(outcome, dict) and outcome.get(WAIT_YIELD_KEY) == WAIT_YIELD
+
+
+def with_wait_marker(outcome: Any) -> Any:
+    if outcome is None:
+        return {WAIT_YIELD_KEY: WAIT_YIELD}
+    if isinstance(outcome, dict):
+        return {**outcome, WAIT_YIELD_KEY: WAIT_YIELD}
+    return {"value": outcome, WAIT_YIELD_KEY: WAIT_YIELD}
+
 
 _END_DETAIL_PUBLIC_KEYS = (
     "engine",
@@ -484,7 +540,12 @@ _END_DETAIL_PUBLIC_KEYS = (
     "context_exhausted",
     "background_tasks_pending",
     "compactions_complete",
+    "sandbox_restarts",
 )
+
+_REVIEW_STATUSES = frozenset({"reviewed", "failed", "skipped"})
+_ANSWERLESS_STATUSES = frozenset({"failed", "cancelled"})
+_REVIEW_VERDICTS = frozenset({"approve", "revise"})
 
 
 def _enum_or_other(value: Any, allowed: frozenset[str]) -> str | None:
@@ -497,6 +558,52 @@ def _bounded_int(value: Any, low: int, high: int) -> int | None:
     if value is None or isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return max(low, min(high, int(value)))
+
+
+def coerce_copilot_diagnostics(raw: Any) -> dict[str, int | float] | None:
+    if not isinstance(raw, Mapping):
+        return None
+    limits = {
+        "runner_origin_ns": 2**63 - 1,
+        "runner_pid": 2**31 - 1,
+        "session_resumed": 1,
+        "mcp_agnes_tools_count": 100_000,
+        "mcp_foundation_tools_count": 100_000,
+        "maintenance_failures": 100_000,
+        "maintenance_cancellations": 100_000,
+        "maintenance_uncertainties": 100_000,
+        "executor_retired": 1,
+    }
+    durations = (
+        "wheel_wait_ms",
+        "wheel_install_ms",
+        "relay_start_ms",
+        "workspace_wait_ms",
+        "runner_ready_ms",
+        "native_loop_started_ms",
+        "sdk_start_ms",
+        "session_list_ms",
+        "session_options_ms",
+        "session_open_started_ms",
+        "session_open_ms",
+        "first_model_request_ms",
+        "mcp_agnes_connected_ms",
+        "mcp_agnes_tools_loaded_ms",
+        "mcp_foundation_connected_ms",
+        "mcp_foundation_tools_loaded_ms",
+    )
+    out: dict[str, int | float] = {}
+    for key, limit in {**dict.fromkeys(durations, 86_400_000), **limits}.items():
+        value = raw.get(key)
+        if (
+            not isinstance(value, bool)
+            and isinstance(value, int | float)
+            and 0 <= value <= limit
+            and math.isfinite(value)
+            and (key in durations or isinstance(value, int))
+        ):
+            out[key] = value
+    return out or None
 
 
 def coerce_end_detail(raw: Any) -> dict[str, Any] | None:
@@ -525,7 +632,67 @@ def coerce_end_detail(raw: Any) -> dict[str, Any] | None:
     out["result_attributed"] = raw.get("result_attributed") is not False
     out["background_tasks_pending"] = _bounded_int(raw.get("background_tasks_pending"), 0, 1000)
     out["compactions_complete"] = raw.get("compactions_complete") is True
+    out["sandbox_restarts"] = _bounded_int(raw.get("sandbox_restarts"), 0, 1000)
+    if engine == "copilot":
+        diagnostics = coerce_copilot_diagnostics(raw.get("copilot_diagnostics"))
+        if diagnostics is not None:
+            out["copilot_diagnostics"] = diagnostics
+    review = _review_detail(raw.get("review"))
+    if review is not None:
+        out["review"] = review
     return out
+
+
+def _short_text(value: Any, limit: int) -> str | None:
+    return value[:limit] if isinstance(value, str) else None
+
+
+def _review_detail(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, Mapping) or raw.get("status") not in _REVIEW_STATUSES:
+        return None
+    verdicts = raw.get("verdicts") if isinstance(raw.get("verdicts"), list) else []
+    cost = raw.get("cost_usd")
+    return {
+        "status": raw["status"],
+        "reviewer": _short_text(raw.get("reviewer"), 200),
+        "verdicts": [
+            {"verdict": item["verdict"], "reasons": _short_text(item.get("reasons"), 4_000) or ""}
+            for item in verdicts[:2]
+            if isinstance(item, Mapping) and item.get("verdict") in _REVIEW_VERDICTS
+        ],
+        "revised": raw.get("revised") is True,
+        "reason": _short_text(raw.get("reason"), 200),
+        "cost_usd": float(cost)
+        if isinstance(cost, int | float) and not isinstance(cost, bool) and math.isfinite(cost)
+        else 0.0,
+        "duration_ms": _bounded_int(raw.get("duration_ms"), 0, 86_400_000) or 0,
+    }
+
+
+def turn_review(session_id: str, turn_id: str) -> dict[str, Any] | None:
+    from src.repositories import RequiresPostgresBackend, agent_runs_repo
+
+    try:
+        raw = agent_runs_repo().end_detail_for_turn(session_id, turn_id)
+    except RequiresPostgresBackend:
+        return None
+    return (coerce_end_detail(raw) or {}).get("review")
+
+
+def public_review(row: Mapping[str, Any]) -> dict[str, Any] | None:
+    if row.get("status") in _ANSWERLESS_STATUSES:
+        return None
+    review = (coerce_end_detail(row.get("end_detail")) or {}).get("review")
+    if review is None:
+        return None
+    return {
+        "status": review["status"],
+        "verdicts": [item["verdict"] for item in review["verdicts"]],
+        "revised": review["revised"],
+        "reviewer": review["reviewer"],
+        "cost_usd": review["cost_usd"],
+        "duration_ms": review["duration_ms"],
+    }
 
 
 def public_end_detail(raw: Any) -> dict[str, Any] | None:
@@ -551,6 +718,8 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
     status = row.get("status")
     if status in ("queued", "running"):
         return None
+    if status == "succeeded" and yielded_to_wait(row):
+        return "task_waited" if row.get(TASK_STILL_WAITING) is False else "task_waiting"
     error_code = row.get("error_code")
     detail = coerce_end_detail(row.get("end_detail")) or {}
     cause = detail.get("local_cause")
@@ -558,20 +727,26 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
         return "not_started"
     if status in ("needs_input", "expired") or error_code == "human_input_timeout" or cause == "human_input_timeout":
         return "waiting_for_input"
-    if status == "cancelled" or cause == "cancel_requested":
+    if status == "cancelled" or cause in ("cancel_requested", "follow_up_merged"):
         return "cancelled"
-    if error_code == "wait_exhausted":
+    if error_code == "wait_exhausted" or cause == "idle_timeout":
         return "timed_out"
     if (
-        error_code == "run_budget_exhausted"
-        or cause in ("run_budget_exhausted", "turn_spend_fuse")
+        error_code in ("budget_exhausted", "run_budget_exhausted")
+        or cause in ("budget_exhausted", "run_budget_exhausted", "turn_spend_fuse", "tool_call_budget")
         or detail.get("result_subtype") == "error_max_budget_usd"
     ):
         return "budget_exhausted"
-    if detail.get("result_subtype") == "error_max_turns" or detail.get("terminal_reason") == "max_turns":
+    if (
+        cause == "max_turns"
+        or detail.get("result_subtype") == "error_max_turns"
+        or detail.get("terminal_reason") == "max_turns"
+    ):
         return "max_turns"
     if detail.get("context_exhausted") is True:
         return "context_exhausted"
+    if cause == "model_policy_violation":
+        return "refused"
     if (
         status == "failed"
         or detail.get("is_error") is True

@@ -10,6 +10,7 @@ import {
   sharedSection,
   ViewTabs,
   type Column,
+  type DisplayLayout,
   type Facet,
   type FacetSelection,
 } from '.'
@@ -54,7 +55,7 @@ function ListToolbarExample() {
   const [term, setTerm] = useState('')
   const [selection, setSelection] = useState<FacetSelection>({})
   const [ordering, setOrdering] = useState('name')
-  const [layout, setLayout] = useState<'list' | 'grid'>('list')
+  const [layout, setLayout] = useState<DisplayLayout>('list')
   const inView = PACKAGES.filter((p) => view === 'all' || p.status === view)
   const sorted = [...inView].sort((a, b) =>
     ordering === 'owner' ? a.owner.localeCompare(b.owner) : a.name.localeCompare(b.name),

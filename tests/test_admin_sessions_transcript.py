@@ -306,7 +306,7 @@ class TestTurnCosts:
         )
 
     def test_two_turns_priced_separately_and_message_id_counted_once(self):
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import call_cost_usd
 
         turns = [
             _line("user", "u1", "first"),
@@ -316,14 +316,14 @@ class TestTurnCosts:
             _line("user", "u2", [{"type": "text", "text": "second"}]),
             self._asst("a2", "m2"),
         ]
-        one = cost_usd(model="claude-opus-4-8", input_tokens=1_000_000)
-        out = _turn_costs(turns)
+        one = call_cost_usd(model="claude-opus-4-8", input_tokens=1_000_000)
+        out = _turn_costs(turns, per_call=True)
         assert [t["turn_key"] for t in out] == ["u1", "u2"]
         assert out[0]["cost_usd"] == round(one, 6)
         assert out[1]["cost_usd"] == round(one, 6)
 
     def test_lines_before_first_user_form_start_turn(self):
-        out = _turn_costs([self._asst("a0", "m0"), _line("user", "u1", "q")])
+        out = _turn_costs([self._asst("a0", "m0"), _line("user", "u1", "q")], per_call=True)
         assert [t["turn_key"] for t in out] == ["_start", "u1"]
 
     def test_meta_user_line_does_not_start_a_turn(self):
@@ -332,16 +332,34 @@ class TestTurnCosts:
                 _line("user", "u1", "q"),
                 _line("user", "m", "<command-name>/x</command-name>", isMeta=True),
                 self._asst("a1", "m1"),
-            ]
+            ],
+            per_call=True,
         )
         assert [t["turn_key"] for t in out] == ["u1"]
 
     def test_unpriceable_model_gives_null_cost(self):
-        out = _turn_costs([_line("user", "u1", "q"), self._asst("a1", "m1", model="gpt-something")])
+        out = _turn_costs([_line("user", "u1", "q"), self._asst("a1", "m1", model="gpt-something")], per_call=True)
         assert out == [{"turn_key": "u1", "cost_usd": None}]
 
+    def test_the_long_prompt_tier_lands_on_the_call_that_crossed_it(self):
+        from src.llm_pricing import aggregate_cost_usd
+
+        def haiku(uuid, mid, prompt):
+            return self._asst(uuid, mid, model="claude-haiku-5-5", usage={"input_tokens": prompt, "output_tokens": 0})
+
+        two_small = [_line("user", "u1", "q"), haiku("a1", "m1", 60_000), haiku("a2", "m2", 60_000)]
+        one_large = [_line("user", "u1", "q"), haiku("a1", "m1", 150_000)]
+        normal = aggregate_cost_usd(model="claude-haiku-5-5", input_tokens=120_000)
+        long_tier = aggregate_cost_usd(model="claude-haiku-5-5", input_tokens=150_000, long_prompt_input_tokens=150_000)
+
+        assert _turn_costs(two_small, per_call=True)[0]["cost_usd"] == round(normal, 6)
+        assert _turn_costs(one_large, per_call=True)[0]["cost_usd"] == round(long_tier, 6)
+        assert _turn_costs(one_large, per_call=False)[0]["cost_usd"] == round(
+            aggregate_cost_usd(model="claude-haiku-5-5", input_tokens=150_000), 6
+        )
+
     def test_turn_without_usage_gives_null_cost(self):
-        out = _turn_costs([_line("user", "u1", "q")])
+        out = _turn_costs([_line("user", "u1", "q")], per_call=True)
         assert out == [{"turn_key": "u1", "cost_usd": None}]
 
 
@@ -369,12 +387,10 @@ class TestReviewFixes:
                 _line("assistant", "a2", [{"type": "text", "text": "answer"}], id="msg_1", usage=USAGE),
             ]
         )
-        assert [e.get("usage") for e in events] == [
-            {"input": 10, "output": 5, "cache_read": 100, "cache_creation": 7}
-        ]
+        assert [e.get("usage") for e in events] == [{"input": 10, "output": 5, "cache_read": 100, "cache_creation": 7}]
 
     def test_synthetic_zero_usage_line_does_not_void_turn_cost(self):
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import call_cost_usd
 
         turns = [
             _line("user", "u1", "q"),
@@ -395,6 +411,6 @@ class TestReviewFixes:
                 usage={"input_tokens": 0, "output_tokens": 0},
             ),
         ]
-        assert _turn_costs(turns) == [
-            {"turn_key": "u1", "cost_usd": round(cost_usd(model="claude-opus-4-8", input_tokens=1_000_000), 6)}
+        assert _turn_costs(turns, per_call=True) == [
+            {"turn_key": "u1", "cost_usd": round(call_cost_usd(model="claude-opus-4-8", input_tokens=1_000_000), 6)}
         ]

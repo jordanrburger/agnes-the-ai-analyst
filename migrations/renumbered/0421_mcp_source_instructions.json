@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0421_workflow_webhook_trigger"
+  ],
+  "stamp": "0422_mcp_source_instructions"
+}

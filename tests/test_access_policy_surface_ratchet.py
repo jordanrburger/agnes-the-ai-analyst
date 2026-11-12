@@ -77,6 +77,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCAN_ROOTS = (
     REPO_ROOT / "app" / "api",
     REPO_ROOT / "app" / "web" / "router.py",
+    REPO_ROOT / "app" / "web" / "server_routes.py",
     # `app/web/` is NOT scanned wholesale, but a module that holds a policy
     # enforcement point has to be — otherwise extracting a filter out of
     # `router.py` into a helper silently moves it outside this ratchet's
@@ -84,6 +85,7 @@ _SCAN_ROOTS = (
     # `catalog_view.table_columns` is where the column list's
     # `effective_schema` filter lives now (#2258).
     REPO_ROOT / "app" / "web" / "catalog_view.py",
+    REPO_ROOT / "app" / "web" / "route_helpers.py",
     # `library_page`'s row-gathering body (incl. its `get_accessible_tables`
     # call, see the EXEMPT entry below) moved here wholesale -- the same
     # "extraction must not silently leave this ratchet's view" reasoning as
@@ -257,6 +259,7 @@ COVERED: frozenset[str] = frozenset(
         # the `# Task 13` comments at the call sites for the fail-closed fix
         # and the follow-up TODO for full BigQuery jobs-API wiring.
         "app/api/v2_sample.py::build_sample",
+        "app/api/v2_sample.py::_fetch_policied_remote_view_sample",
         "app/api/v2_scan.py::run_scan",
         "app/api/mcp_per_table.py::query_table",
         # Task 9 -- build_schema calls can_access_table directly and routes
@@ -300,6 +303,7 @@ COVERED: frozenset[str] = frozenset(
         # under its own registry name, no `policied_from_sql` wrap needed.
         "app/api/attachments.py::download_attachment",
         "app/api/attachments.py::_row_visible_under_access_policy",
+        "src/organisation_list.py::list_rows",
     }
 )
 
@@ -310,6 +314,51 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "cli/commands/admin_autodoc.py::autodoc_tables": (
+        "operator-run CLI with no principal; it sends stored sample rows to an LLM for a description everyone sees, "
+        "so _skip_reason skips every table with a policy before its profile is read"
+    ),
+    "app/api/knowledge_topics.py::_definitions": (
+        "asks only which tables a caller may read, to decide which metric definitions Brain shows them; it reads no "
+        "row, column or value, and returns definition names and synonyms only"
+    ),
+    "app/services/home_metric_numbers.py::_allowed": (
+        "asks only which tables a caller may read, to decide which metrics the Home dialog offers; it reads no row, "
+        "column or value, and the metric's value is read through run_catalog_query, which applies the policies"
+    ),
+    "app/api/semantic_models.py::semantic_auto_draft_sweep": (
+        "asks only whether the semantic-drafter identity may read each uncovered table, to skip the ones it cannot; "
+        "it reads no row, column or value, never drafts a table with a policy (draftable), and the drafting session "
+        "it starts queries through the policied paths"
+    ),
+    "src/semantic_drafter_access.py::drafter_access": (
+        "asks only whether the semantic-drafter identity may read each uncovered table, to list the ones it cannot "
+        "for admins; it returns table ids and package names and reads no row, column or value"
+    ),
+    "src/source_anchors.py::_table_reader": (
+        "turns the caller's accessible table ids into the table anchors whose graph claims they may use; it returns "
+        "table ids only and reads no row, column or value. A table anchor says only 'may read this table': table "
+        "rows stay out of the graph, so a row filter or column mask has nothing to apply to"
+    ),
+    "src/organisation_list.py::may_read_table": (
+        "answers one yes or no for the whole Entity List: whether the caller may read the list table. Its callers "
+        "refuse a table that carries an access policy or is internal first, so no row filter or column mask is ever "
+        "bypassed; it returns no row, column or value"
+    ),
+    "src/source_anchors.py::_metric_reader": (
+        "mirrors the metric API's rule from the caller's accessible table ids and each metric's declared table names: "
+        "it returns metric ids only and reads no row, column or value. Only a metric's display name enters the graph"
+    ),
+    "app/api/cant_answer.py::_readable_tables": (
+        "checks that each table a Can't-Answer Report names is registered and that the calling credential may "
+        "read it, and refuses the report otherwise; it returns table ids only and reads no row, column or value"
+    ),
+    "app/api/query.py::_allowed_tables_for_gates": (
+        "computes the registry-id set the SQL gates compare references against: get_accessible_tables as is, or "
+        "the explicit list of registered ids when a full-surface admin's paused elevation withdrew the admin "
+        "bypass while their table visibility stayed whole; it returns ids only and reads or returns no row, "
+        "column or value, and every read it feeds (execute_query, run_remote_select_to_arrow) is COVERED"
+    ),
     "src/ingest/collection_lock.py::master_view_error": (
         "runs a SELECT 1 ... LIMIT 0 existence probe against the master view of a table the ingest worker has "
         "just written and returns only None or a fixed status code; no row, column or value reaches any caller, "
@@ -353,24 +402,21 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "comparing registry ids against the caller's grants and stack; it returns a table id and package ids "
         "and names only and reads or returns no row, column or value"
     ),
+    "src/table_retirement.py::retired_denial": (
+        "builds the refusal for a retired table and checks whether the caller may read its successor, so the "
+        "message names the successor only to a caller who can read it; it returns table ids and the admin's "
+        "note and reads or returns no row, column or value"
+    ),
+    "app/worker/kinds_memory_checks.py::_catalog": (
+        "narrows the table ids memory-check drafting may name to the ones the check runner account is granted, "
+        "by comparing registry ids against that account's grants; it returns ids only and reads or returns no "
+        "row, column or value"
+    ),
 }
 
 EXEMPT: frozenset[str] = frozenset(
     {
         # ── the chat citation panel (app/api/chat_citation.py, #2258) ──
-        # `_table` resolves a `table:` chip: the registry row, its sync state,
-        # its parent packages and its COLUMN list. The column list is §11
-        # content, and it is filtered — but by
-        # `app/web/catalog_view.py::table_columns`, the shared helper
-        # `/catalog/t/{id}` also calls, which is a COVERED node above. This
-        # function's own body holds the RBAC gate (`can_access_table` plus the
-        # Data Package check, the same sequence the detail page applies) and
-        # nothing else that touches row or column content, so the enforcement
-        # point is the helper, not here. It never reads rows, a parquet, or a
-        # stored profile's stats: `table_columns` returns name/type/nullable
-        # and no caller of it forwards min/max/sample_values/top_values,
-        # because it never returns them.
-        "app/api/chat_citation.py::_table",
         "app/api/catalog.py::table_parent_packages_and_access",
         # `_metric` resolves a `metric:` chip out of `metric_definitions` —
         # a DEFINITION (description, grain, expression, the SQL text as
@@ -406,7 +452,6 @@ EXEMPT: frozenset[str] = frozenset(
         # declarations/counters (owner/Admin/the app's own service token).
         "src/data_apps/tables_store.py::<module>",
         "src/data_apps/tables_store.py::_escape",
-        "src/data_apps/tables_store.py::bootstrap_table",
         "src/data_apps/tables_store.py::compact_parts",
         "src/data_apps/tables_store.py::recount",
         # Row COUNT of one part the app itself published earlier (idempotent
@@ -414,7 +459,7 @@ EXEMPT: frozenset[str] = frozenset(
         "src/data_apps/tables_store.py::part_row_count",
         # Additive evolve re-creates the same inner glob view (DDL text only).
         "src/data_apps/tables_store.py::write_schema_part",
-        "src/data_apps/tables_store.py::_recreate_inner_view",
+        "src/data_apps/tables_store.py::_create_inner_view",
         # ── admin-only (require_admin gates the whole route; §12's admin
         # bypass is not an omission for these, it is the design) ──────────
         # PUT /registry/{id} -- the get_analytics_db_readonly() call is
@@ -559,7 +604,6 @@ EXEMPT: frozenset[str] = frozenset(
         # names.
         "app/api/semantic_model_builder.py::_table_candidates",
         "app/api/sync.py::_build_manifest_for_user",
-        "app/web/router.py::_chat_capability_snapshot",
         # Was "app/web/router.py::library_page" -- the row-gathering body
         # (incl. this `get_accessible_tables` hit, part of the Definitions
         # strip's metric-visibility filter, same catalog-metadata shape as
@@ -624,7 +668,7 @@ EXEMPT: frozenset[str] = frozenset(
         # The resolver has nothing to enforce here -- its four functions each
         # take a `table_id` and produce a relation/SQL/schema for reading that
         # table's content, and this node reads no table.
-        "app/web/router.py::_registry_href_for_metric",
+        "app/web/route_helpers.py::registry_href_for_metric",
         # The chat landing's metric FALLBACK — the suggested questions it
         # offers when no data package in reach has an authored one. Same shape
         # as `_registry_href_for_metric` above and for the same reason: it
@@ -646,7 +690,7 @@ EXEMPT: frozenset[str] = frozenset(
         # a chat answer applies the same reach gate; `router.py::
         # _chat_queryable_tables` is now a thin delegate with no call of its
         # own.
-        "app/services/chat_reach.py::queryable_tables",
+        "app/services/chat_reach.py::accessible_tables",
         # ── estimate-only: a BQ dry-run byte/row/cost NUMBER, never row
         # content or a column list. select/where/order_by are validated
         # against `build_schema`'s (COVERED) effective schema via
@@ -684,15 +728,6 @@ EXEMPT: frozenset[str] = frozenset(
         "app/api/sync.py::_run_sync",
         # ── issue #2147 backlog item 5: the expanded scan roots
         # (services/, app/worker/, app/chat/, cli/, src/) ────────────────
-        # `agnes admin autodoc-tables` -- a local, operator-run typer CLI
-        # command with no HTTP layer, no principal, and no RBAC gate at all
-        # (the operator already has direct filesystem/DB access to the
-        # instance). It reads `profile_repo()`'s stored sample rows/stats to
-        # ask an LLM for a description -- the same admin-authoring posture
-        # as `app/api/admin.py::_policy_builder_describe`/
-        # `policy_builder_columns` above, just reached from the CLI instead
-        # of the admin web UI.
-        "cli/commands/admin_autodoc.py::autodoc_tables",
         # `agnes snapshot create` -- client-side CLI, runs on the ANALYST'S
         # OWN machine. Fetches through `/api/v2/scan` (COVERED,
         # `app/api/v2_scan.py::run_scan`) first; this function only writes
@@ -759,6 +794,7 @@ EXEMPT: frozenset[str] = frozenset(
         # it returns nothing to any HTTP caller itself -- the same
         # writes-only shape as `app/api/sync.py::_run_sync`.
         "src/profiler.py::profile_table",
+        "src/workflows/data_sources.py::owner_can_read_table",
         # `src/rbac.py::require_table_access` -- a thin `can_access_table`-
         # or-403 convenience wrapper. Its one call site
         # (`app/api/query.py::execute_query`'s internal-table short-circuit,

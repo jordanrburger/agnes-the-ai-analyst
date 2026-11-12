@@ -103,7 +103,7 @@ import os
 import re
 import time
 from datetime import datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -115,6 +115,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.auth.access import require_admin
 from app.keboola_identity import project_identity
+from app.resource_types import ResourceType
 from app.secrets_vault import (
     VaultKeyNotConfiguredError,
     can_store_secrets,
@@ -140,12 +141,16 @@ from src.repositories import (
     connection_secrets_repo,
     mcp_sources_repo,
     per_user_secrets_repo,
+    resource_grants_repo,
     shared_secrets_repo,
     source_connections_repo,
     table_registry_repo,
     tool_registry_repo,
 )
 from src.repositories.tool_registry import PASSTHROUGH
+
+if TYPE_CHECKING:
+    from connectors.databricks.client import DatabricksApiError
 
 logger = logging.getLogger(__name__)
 
@@ -899,6 +904,11 @@ def _validate_config_for_source_type(source_type: str, config: dict[str, Any] | 
     """
     from src.connection_specs import validate_connection_config
 
+    if source_type == "claude_enterprise":
+        from app.switches import switch_value
+
+        if not switch_value("claude_enterprise_analytics"):
+            raise HTTPException(status_code=409, detail="claude_enterprise_analytics_disabled")
     cfg = config or {}
     if not cfg:
         try:
@@ -2322,6 +2332,11 @@ def _remove_chat_tools(connection_id: str) -> None:
         )
 
     _step("the derived MCP source", lambda: mcp_sources_repo().delete(source_id))
+    if "the derived MCP source" not in failed:
+        _step(
+            "the derived MCP source's group grants",
+            lambda: resource_grants_repo().delete_by_resource(ResourceType.MCP_SOURCE.value, source_id),
+        )
     _step("the copied credential", lambda: shared_secrets_repo().delete(source_id))
     _step("per-user credentials", _drop_per_user_secrets)
     if failed:
@@ -2786,6 +2801,44 @@ async def _test_snowflake_connection(connection_id: str, row: dict[str, Any]) ->
     return {"ok": True, "project_name": f"{probe['account']}/{probe['database']}"}
 
 
+_CLAUDE_ENTERPRISE_PROBE_TIMEOUT_S = 30.0
+
+
+async def _test_claude_enterprise_connection(row: dict[str, Any]) -> dict[str, Any]:
+    """Connectivity check for a ``source_type='claude_enterprise'`` row: one minimal usage request
+    with the stored key. A refused key and a missing key get their own sentence; the upstream text
+    goes to the log only."""
+    from app.switches import switch_value
+    from connectors.claude_enterprise.client import AnalyticsApiError, AnalyticsClient
+    from connectors.claude_enterprise.settings import DEFAULT_BASE_URL
+
+    if not switch_value("claude_enterprise_analytics"):
+        return {"ok": False, "error": "Claude Enterprise usage sync is switched off on this instance."}
+    api_key = await run_in_threadpool(connection_secrets_repo().get, row["id"])
+    if not api_key:
+        return {"ok": False, "error": "No API key is stored for this connection yet."}
+    client = AnalyticsClient(api_key, DEFAULT_BASE_URL)
+    try:
+        await asyncio.wait_for(
+            run_in_threadpool(client.probe),
+            timeout=_CLAUDE_ENTERPRISE_PROBE_TIMEOUT_S,
+        )
+    except TimeoutError:
+        return {"ok": False, "error": "The Claude Analytics API did not answer in time. Try again."}
+    except AnalyticsApiError as exc:
+        logger.warning("claude_enterprise connection probe failed: %s", exc)
+        if exc.status in (401, 403):
+            return {
+                "ok": False,
+                "error": "The key was refused. It must be an Analytics API key with the read:analytics scope, "
+                "created by the Claude Enterprise primary owner.",
+            }
+        return {"ok": False, "error": f"The Claude Analytics API answered with an error (HTTP {exc.status})."}
+    finally:
+        client.close()
+    return {"ok": True}
+
+
 async def _test_databricks_connection(connection_id: str, row: dict[str, Any]) -> dict[str, Any]:
     """Connectivity check for a ``source_type='databricks'`` row.
 
@@ -2950,6 +3003,8 @@ async def test_connection(
         return await _test_snowflake_connection(connection_id, row)
     if source_type == "databricks":
         return await _test_databricks_connection(connection_id, row)
+    if source_type == "claude_enterprise":
+        return await _test_claude_enterprise_connection(row)
     if source_type != "keboola":
         named = source_type or "unknown"
         logger.info("connection test for %s: unsupported source_type %s", connection_id, named)

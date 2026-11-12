@@ -13,7 +13,7 @@ import {
 import { toast } from '../../patterns/toast'
 import type { SessionAnalysisApi, Topic, TopicConversation, TopicsOverview } from './api'
 import { OutcomeChip } from './conversations'
-import { fmtDistance, fmtN, humanize, pct } from './format'
+import { fmtDistance, fmtN, pct, sourceLabel } from './format'
 
 export function useTopics(client: SessionAnalysisApi) {
   return useQuery({
@@ -25,7 +25,9 @@ export function useTopics(client: SessionAnalysisApi) {
 function sources(topic: Topic): string {
   const entries = Object.entries(topic.by_source ?? {}).sort((a, b) => b[1] - a[1])
   if (entries.length === 0) return '—'
-  return entries.map(([source, count]) => `${source} ${pct(count, topic.size)}%`).join(' · ')
+  return entries
+    .map(([source, count]) => `${sourceLabel(source)} ${pct(count, topic.size)}%`)
+    .join(' · ')
 }
 
 function topicName(topic: Topic): string {
@@ -50,11 +52,11 @@ function topicColumns(total: number): Column<Topic>[] {
     },
     { id: 'size', header: 'Size', cell: (topic) => fmtN(topic.size) },
     { id: 'share', header: 'Share', cell: (topic) => `${pct(topic.size, total)}%` },
-    { id: 'distance', header: 'Mean distance', cell: (topic) => fmtDistance(topic.mean_distance) },
+    { id: 'distance', header: 'Spread', cell: (topic) => fmtDistance(topic.mean_distance) },
     { id: 'sources', header: 'Sources', cell: sources },
     {
       id: 'medoid',
-      header: 'Medoid conversation',
+      header: 'Most typical conversation',
       cell: (topic) =>
         topic.medoid_source && topic.medoid_thread_id
           ? `${topic.medoid_source} · ${topic.medoid_thread_id}`
@@ -63,29 +65,29 @@ function topicColumns(total: number): Column<Topic>[] {
   ]
 }
 
-function fitModeLabel(mode: string | null | undefined): string {
-  return mode === 'warm' ? 'Warm, from the previous topics' : 'Cold, from scratch'
+export function fitModeLabel(mode: string | null | undefined): string {
+  return mode === 'warm' ? 'Updated from the previous Topics' : 'Grouped again from scratch'
 }
 
-function runFacts(data: TopicsOverview) {
+export function runFacts(data: TopicsOverview) {
   const { run, drift } = data
   return [
-    { label: 'Fitted', value: run ? <Timestamp value={run.completed_at} /> : 'never' },
-    { label: 'Fit', value: run ? fitModeLabel(run.fit_mode) : '—' },
-    { label: 'Topics (k)', value: run?.k != null ? fmtN(run.k) : '—' },
+    { label: 'Last grouped', value: run ? <Timestamp value={run.completed_at} /> : 'never' },
+    { label: 'How', value: run ? fitModeLabel(run.fit_mode) : '—' },
+    { label: 'Topics', value: run ? fmtN(data.topics.length) : '—' },
     {
       label: 'Conversations',
       value: run?.n_conversations != null ? fmtN(run.n_conversations) : '—',
     },
     {
-      label: 'Drift since fit',
+      label: 'Added since then',
       value: drift.total
         ? `${fmtN(drift.incremental)} / ${fmtN(drift.total)} (${pct(drift.incremental, drift.total)}%)`
         : '—',
     },
     {
-      label: 'Pending embeddings',
-      value: `${fmtN(data.pending_embeddings)} analyzed, not yet embedded`,
+      label: 'Waiting for processing',
+      value: `${fmtN(data.pending_embeddings)} analyzed, not yet ready to group`,
     },
   ]
 }
@@ -109,8 +111,12 @@ export function RefitButton({
   return (
     <Button
       variant="secondary"
-      disabled={!topics || !topics.refit_available || refit.isPending}
-      title={reason ?? undefined}
+      disabled={refit.isPending}
+      disabledReason={
+        !topics
+          ? 'Loading topics…'
+          : (reason ?? (topics.refit_available ? undefined : 'Refit is not available.'))
+      }
       onClick={() => refit.mutate()}
     >
       {refit.isPending ? 'Requesting…' : 'Refit topics'}
@@ -132,9 +138,10 @@ export function TopicsBody({
   const data = query.data
   if (!data.available) {
     return (
-      <Note tone="neutral" heading="Topics are not available">
-        {data.reason || 'Topics are unavailable.'}
-      </Note>
+      <StateView
+        state="empty"
+        message={data.reason || 'Topics appear once session analysis has run.'}
+      />
     )
   }
   const total = data.topics.reduce((sum, topic) => sum + topic.size, 0)
@@ -160,28 +167,27 @@ export function TopicsBody({
   )
 }
 
-const MEMBER_COLUMNS: Column<TopicConversation & { medoid: boolean }>[] = [
+const MEMBER_COLUMNS: Column<TopicConversation>[] = [
   {
     id: 'conversation',
     header: 'Conversation',
     cell: (row) => (
       <span className="tw:flex tw:items-center tw:gap-2">
         <span>{row.task_label || row.task_summary || `${row.source} · ${row.thread_id}`}</span>
-        {row.medoid && (
+        {row.is_medoid && (
           <Badge variant="pill" color="gray-inverse">
-            Medoid
+            Most typical
           </Badge>
         )}
       </span>
     ),
   },
-  { id: 'category', header: 'Category', cell: (row) => humanize(row.task_category) },
   {
     id: 'succeeded',
     header: 'Outcome',
     cell: (row) => <OutcomeChip succeeded={row.task_succeeded} />,
   },
-  { id: 'distance', header: 'Distance', cell: (row) => fmtDistance(row.distance) },
+  { id: 'distance', header: 'Distance from typical', cell: (row) => fmtDistance(row.distance) },
 ]
 
 function TopicMembers({
@@ -200,7 +206,7 @@ function TopicMembers({
   if (query.isPending) return <StateView state="loading" message="Loading this topic…" />
   if (query.isError) return <StateView state="failed" message="Could not load this topic." />
   if (query.data.reason) return <Note tone="neutral">{query.data.reason}</Note>
-  const rows = query.data.conversations.map((row, index) => ({ ...row, medoid: index === 0 }))
+  const rows = query.data.conversations
   return (
     <IndexBody
       columns={MEMBER_COLUMNS}
@@ -211,7 +217,7 @@ function TopicMembers({
       messages={{ loading: 'Loading this topic…', empty: 'No conversations in this topic yet.' }}
       footer={
         size > rows.length && rows.length > 0
-          ? `Showing the ${fmtN(rows.length)} conversations nearest the topic's centre, of ${fmtN(size)}.`
+          ? `Showing the ${fmtN(rows.length)} most typical conversations, of ${fmtN(size)}.`
           : null
       }
     />

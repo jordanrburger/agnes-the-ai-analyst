@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from eth_account import Account
 
 from app.auth.jwt import create_access_token
+from tests.helpers.auth import mint_mcp_oauth_token
 from tests.wallet.fake_chain import FakeChain
 from tests.wallet.fake_merchant import MERCHANT_ORIGIN, MERCHANT_PAY_TO, FakeMerchant
 
@@ -587,7 +588,7 @@ def test_kai_mcp_credential_spends_the_session_agents_mandate(env, agent_id):
 def test_mcp_connector_token_without_a_chat_session_is_403(env):
     session_id = _session()
     _mandate("ag_buyer", session_id)
-    token = create_access_token(user_id="owner1", email="owner@test.com", extra_claims={"scope": "mcp-oauth"})
+    token = mint_mcp_oauth_token("owner1", "owner@test.com")
     r = env["client"].post("/api/v1/wallet/purchases", headers={"Authorization": f"Bearer {token}"}, json=_body())
     assert r.status_code == 403
     assert r.json()["detail"]["code"] == "wallet_requires_agent"
@@ -600,11 +601,7 @@ def test_mcp_token_naming_another_users_session_is_403(env):
     users_repo().create(id="other1", email="other@test.com", name="Other")
     session_id = _session()
     _mandate("ag_buyer", session_id)
-    token = create_access_token(
-        user_id="other1",
-        email="other@test.com",
-        extra_claims={"scope": "mcp-oauth", "chat_session_id": session_id},
-    )
+    token = mint_mcp_oauth_token("other1", "other@test.com", chat_session_id=session_id)
     headers = {"Authorization": f"Bearer {token}"}
     r = env["client"].post("/api/v1/wallet/purchases", headers=headers, json=_body())
     assert r.status_code == 403

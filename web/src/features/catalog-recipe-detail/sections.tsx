@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { ArrowRightIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
@@ -55,10 +56,10 @@ function RecipeTables({
         footer={
           open && (
             <Button asChild variant="secondary">
-              <a href={tableHref(open.id)}>
+              <AppLink href={tableHref(open.id)}>
                 Open table page
                 <ArrowRightIcon className="tw:size-4" aria-hidden="true" />
-              </a>
+              </AppLink>
             </Button>
           )
         }

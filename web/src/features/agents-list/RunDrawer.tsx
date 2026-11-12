@@ -7,6 +7,7 @@ import {
   dateTime,
   FacetChips,
   FacetFilter,
+  FactList,
   Note,
   relativeAgo,
   RowActions,
@@ -26,9 +27,14 @@ import { fixesConnection, plainError } from './errors'
 import { agentDisplayName, answerHref, type AgentIndexRow } from './model'
 import { Transcript } from './Transcript'
 import { elapsed } from './when'
+import { formatUsd } from '../../patterns/numberFormat'
+import { reviewFacts, reviewNote } from './review'
 
-export const runLabel = (status: string, reportKind?: ReportKind | null) =>
-  runStatus(status, reportKind).label
+export const runLabel = (
+  status: string,
+  reportKind?: ReportKind | null,
+  endReason?: string | null,
+) => runStatus(status, reportKind, endReason).label
 export const isFailed = (status: string) => status === 'failed' || status === 'error'
 
 export function runStuck(r: Pick<AgentRun, 'status' | 'started_at'>, now = Date.now()): boolean {
@@ -62,9 +68,10 @@ export function runRow(
   const stuck = runStuck(r)
   return {
     id: r.id,
-    tone: stuck ? 'stuck' : runStatus(r.status, r.report_kind).tone,
-    title: title ?? (stuck ? STATUS_WORDS.stuck : runLabel(r.status, r.report_kind)),
-    context: source,
+    tone: stuck ? 'stuck' : runStatus(r.status, r.report_kind, r.end_reason).tone,
+    title: title ?? (stuck ? STATUS_WORDS.stuck : runLabel(r.status, r.report_kind, r.end_reason)),
+    context:
+      [source, r.review ? reviewNote(r.review) : null].filter(Boolean).join(' · ') || undefined,
     detail: r.content_withheld
       ? 'Details are private to whoever ran it'
       : isFailed(r.status)
@@ -130,7 +137,7 @@ export function RunDrawer({
       ? asked
       : runStuck(r)
         ? STATUS_WORDS.stuck
-        : runLabel(r.status, r.report_kind)
+        : runLabel(r.status, r.report_kind, r.end_reason)
   const sourceOf = (r: AgentRun) =>
     scheduleOf(r)?.name ??
     (r.trigger_kind === 'chat'
@@ -150,6 +157,7 @@ export function RunDrawer({
         'Queued',
         recipient ? asked : STATUS_WORDS['needs-you'],
         STATUS_WORDS.failed,
+        STATUS_WORDS.waiting,
         STATUS_WORDS.found,
         STATUS_WORDS['nothing-new'],
         STATUS_WORDS.stopped,
@@ -220,7 +228,18 @@ export function RunDrawer({
           ? (run.fix?.href ?? chat)
           : null
     const took = duration(run.duration_ms)
+    const reviewTook = run.review ? duration(run.review.duration_ms) : null
     const total = view.total && view.total >= siblings.length ? view.total : undefined
+    const cost =
+      run.cost_usd == null || (run.cost_usd === 0 && run.cost_accounting == null)
+        ? null
+        : formatUsd(Number(run.cost_usd), run.cost_accounting === 'partial' ? 4 : 2)
+    const costLine =
+      run.cost_accounting === 'unavailable'
+        ? 'Cost unavailable'
+        : cost && run.cost_accounting === 'partial'
+          ? `${cost} recorded so far (partial)`
+          : cost
     const statusLine = [
       labelOf(run),
       siblings.length > 1 && at >= 0
@@ -234,7 +253,7 @@ export function RunDrawer({
         : took
           ? `Took ${took}`
           : null,
-      run.cost_usd ? `$${Number(run.cost_usd).toFixed(2)}` : null,
+      costLine,
     ]
       .filter(Boolean)
       .join(' · ')
@@ -243,7 +262,7 @@ export function RunDrawer({
     const aiSetup = error?.cause === 'ai_setup'
     const ended: Record<string, string> = {
       timed_out: 'It ran too long and was stopped.',
-      budget_exhausted: 'It hit its spending limit for one run.',
+      budget_exhausted: 'It hit a spending limit and was stopped.',
       max_turns: 'It reached the most steps one run may take.',
       context_exhausted: 'The conversation got too long to continue.',
       cancelled: 'It was stopped before it finished.',
@@ -352,7 +371,7 @@ export function RunDrawer({
                     variant="invisible"
                     size="icon-sm"
                     aria-label="Newer run"
-                    disabled={at <= 0}
+                    disabledReason={at <= 0 ? 'This is the newest run.' : undefined}
                     onClick={() => step(-1)}
                   >
                     <ChevronUpIcon aria-hidden size={16} />
@@ -361,7 +380,9 @@ export function RunDrawer({
                     variant="invisible"
                     size="icon-sm"
                     aria-label="Older run"
-                    disabled={at < 0 || at >= siblings.length - 1}
+                    disabledReason={
+                      at < 0 || at >= siblings.length - 1 ? 'This is the oldest run.' : undefined
+                    }
                     onClick={() => step(1)}
                   >
                     <ChevronDownIcon aria-hidden size={16} />
@@ -375,6 +396,13 @@ export function RunDrawer({
       >
         <div className="run-drawer" ref={onDialogHost}>
           {outcome}
+          {run.review ? (
+            <FactList
+              layout="columns"
+              label="Review of its answer"
+              facts={reviewFacts(run.review, reviewTook)}
+            />
+          ) : null}
           <h3 className="run-drawer__heading">Conversation</h3>
           {run.content_withheld ? (
             <p className="run-transcript__notice">Its conversation is private to whoever ran it.</p>

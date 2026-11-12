@@ -1,19 +1,3 @@
-"""``GET /api/whats-new`` — the product changelog of the running build, as JSON.
-
-Same source as the ``/whats-new`` web page (`app.web.router.whats_new_page`):
-`app.whats_new` parses the bundled ``CHANGELOG.md`` plus any pending
-``changelog.d/`` fragments of exactly this build. This endpoint exists so a
-non-browser caller — chiefly `agnes changelog` — can read the same content.
-Any authenticated user; no admin gate, matching the web page.
-
-Deliberately narrower than the web page: `whats_new_page` also pins the
-admin-authored news item on top when that feature is enabled
-(`get_news_enabled()`), so one "what's new" destination serves both. This
-endpoint returns ONLY the product changelog — an agent or script reading it
-is asking "what changed in the software", not "what has an admin announced" —
-and makes no claim of parity with the page's rendered content.
-"""
-
 from __future__ import annotations
 
 import os
@@ -22,8 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, Field
 
-from app import whats_new
+from app import documentation, whats_new
 from app.auth.dependencies import get_current_user
+from app.cursor import MAX_OFFSET
 
 router = APIRouter(prefix="/api", tags=["whats-new"])
 
@@ -106,24 +91,26 @@ def _is_newer_than(version: whats_new.Version, since_key: Version) -> bool:
     return this_key > since_key
 
 
-def _serialize_entry(entry: whats_new.Entry) -> WhatsNewEntryModel:
+def _serialize_entry(entry: whats_new.Entry, visible_slugs: set[str]) -> WhatsNewEntryModel:
     return WhatsNewEntryModel(
         headline=entry.headline_md,
         detail=entry.detail_md,
         breaking=entry.breaking,
-        headline_html=entry.headline_html,
-        detail_html=entry.detail_html,
+        headline_html=whats_new.live_html(entry.headline_html, visible_slugs),
+        detail_html=whats_new.live_html(entry.detail_html, visible_slugs),
     )
 
 
-def _serialize_version(version: whats_new.Version) -> WhatsNewVersionModel:
+def _serialize_version(version: whats_new.Version, visible_slugs: set[str]) -> WhatsNewVersionModel:
     return WhatsNewVersionModel(
         version=version.version,
         date=version.date,
         is_build=version.is_build,
         sections=[
             WhatsNewSectionModel(
-                name=section.name, is_removed=section.is_removed, entries=[_serialize_entry(e) for e in section.entries]
+                name=section.name,
+                is_removed=section.is_removed,
+                entries=[_serialize_entry(e, visible_slugs) for e in section.entries],
             )
             for section in version.sections
         ],
@@ -147,6 +134,7 @@ def api_whats_new(
     page: int | None = Query(
         None,
         ge=1,
+        le=MAX_OFFSET,
         description=(
             "One page of the changelog, as the `/whats-new` page shows it. "
             "Cannot be combined with `limit` or `since`; past the last page, the last page is returned."
@@ -202,10 +190,11 @@ def api_whats_new(
 def _response(
     running: str, versions: list[whats_new.Version], page: int | None, total_pages: int | None
 ) -> WhatsNewResponse:
+    visible_slugs = documentation.live_slugs()
     return WhatsNewResponse(
         running_version=whats_new.base_version(running),
         running_build=running.partition("+")[2],
         page=page,
         total_pages=total_pages,
-        versions=[_serialize_version(v) for v in versions],
+        versions=[_serialize_version(v, visible_slugs) for v in versions],
     )

@@ -43,7 +43,10 @@ _AUG26 = date(2026, 8, 26)
 _AUG26_VERSION = "2026.35.0"
 _SEP06 = date(2026, 9, 6)
 _SEP06_VERSION = "2026.36.0"
-_THIS_WEEK = "{}.{}.0".format(*datetime.now(ZoneInfo("Europe/Prague")).date().isocalendar()[:2])
+
+
+def _this_week() -> str:
+    return "{}.{}.0".format(*datetime.now(ZoneInfo("Europe/Prague")).date().isocalendar()[:2])
 
 
 @pytest.mark.parametrize(
@@ -157,6 +160,7 @@ def test_bump_uv_lock_version_without_the_project_entry_raises():
 
 
 def test_main_cut_bumps_the_uv_lock_next_to_pyproject_and_passes_the_cut_verifier(tmp_path):
+    week = _this_week()
     from scripts.ci.verify_release_cut import verify
 
     changelog = tmp_path / "CHANGELOG.md"
@@ -174,7 +178,7 @@ def test_main_cut_bumps_the_uv_lock_next_to_pyproject_and_passes_the_cut_verifie
             str(pyproject),
             "--no-server-json",
             "--version",
-            _THIS_WEEK,
+            week,
             "--date",
             "2026-08-26",
         ]
@@ -193,7 +197,7 @@ def test_main_cut_bumps_the_uv_lock_next_to_pyproject_and_passes_the_cut_verifie
             "uv.lock": uv_lock.read_text(encoding="utf-8"),
         },
     }
-    assert f'agnes-the-ai-analyst"\nversion = "{_THIS_WEEK}"' in files["head"]["uv.lock"]
+    assert f'agnes-the-ai-analyst"\nversion = "{week}"' in files["head"]["uv.lock"]
     problems = verify(
         "base",
         "head",
@@ -204,6 +208,7 @@ def test_main_cut_bumps_the_uv_lock_next_to_pyproject_and_passes_the_cut_verifie
 
 
 def test_main_cut_with_no_uv_lock_leaves_the_lock_alone(tmp_path):
+    week = _this_week()
     changelog = tmp_path / "CHANGELOG.md"
     pyproject = tmp_path / "pyproject.toml"
     uv_lock = tmp_path / "uv.lock"
@@ -220,7 +225,7 @@ def test_main_cut_with_no_uv_lock_leaves_the_lock_alone(tmp_path):
             "--no-server-json",
             "--no-uv-lock",
             "--version",
-            _THIS_WEEK,
+            week,
         ]
     )
     assert rc == 0
@@ -590,6 +595,7 @@ def test_main_cut_writes_the_released_checksum_alongside_the_version_bump(tmp_pa
     """The zero-workflow-edit design: ``main()`` already writes pyproject.toml
     (which ``daily-cut.yml`` already ``git add``s) on every cut, so once that
     write includes the checksum, the workflow needs no edits to pick it up."""
+    week = _this_week()
     changelog = tmp_path / "CHANGELOG.md"
     pyproject = tmp_path / "pyproject.toml"
     changelog.write_text(_CL_WITH_BULLETS, encoding="utf-8")
@@ -603,7 +609,7 @@ def test_main_cut_writes_the_released_checksum_alongside_the_version_bump(tmp_pa
             str(pyproject),
             "--no-server-json",
             "--version",
-            _THIS_WEEK,
+            week,
             "--date",
             "2026-08-26",
         ]
@@ -613,7 +619,7 @@ def test_main_cut_writes_the_released_checksum_alongside_the_version_bump(tmp_pa
     new_changelog = changelog.read_text(encoding="utf-8")
     new_pyproject = pyproject.read_text(encoding="utf-8")
     assert read_released_checksum(new_pyproject) == released_region_sha256(new_changelog)
-    assert f'version = "{_THIS_WEEK}"' in new_pyproject
+    assert f'version = "{week}"' in new_pyproject
 
 
 def test_main_refuses_a_version_of_another_week_and_writes_nothing(tmp_path, capsys):
@@ -629,6 +635,29 @@ def test_main_refuses_a_version_of_another_week_and_writes_nothing(tmp_path, cap
     assert "names week 2025.1" in capsys.readouterr().err
     assert changelog.read_text(encoding="utf-8") == _CL_WITH_BULLETS
     assert pyproject.read_text(encoding="utf-8") == _PYPROJECT
+
+
+def test_main_refuses_a_patch_cut_outside_its_release_branch(tmp_path, capsys):
+    changelog = tmp_path / "CHANGELOG.md"
+    pyproject = tmp_path / "pyproject.toml"
+    changelog.write_text(_CL_WITH_BULLETS, encoding="utf-8")
+    pyproject.write_text(_PYPROJECT, encoding="utf-8")
+
+    rc = main(
+        [
+            "--changelog",
+            str(changelog),
+            "--pyproject",
+            str(pyproject),
+            "--no-server-json",
+            "--patch",
+            "--version",
+            "2026.43.2",
+        ]
+    )
+    assert rc == 1
+    assert "only on release/2026.43" in capsys.readouterr().err
+    assert changelog.read_text(encoding="utf-8") == _CL_WITH_BULLETS
 
 
 def test_main_rebaseline_rewrites_the_checksum_without_cutting(tmp_path):
@@ -804,6 +833,7 @@ def _fragment_checkout(tmp_path):
 
 
 def test_main_cut_deletes_exactly_the_fragments_it_shipped(tmp_path):
+    week = _this_week()
     changelog, pyproject, fragments = _fragment_checkout(tmp_path)
     rc = main(
         [
@@ -815,7 +845,7 @@ def test_main_cut_deletes_exactly_the_fragments_it_shipped(tmp_path):
             "--fragments-dir",
             str(fragments),
             "--version",
-            _THIS_WEEK,
+            week,
             "--date",
             "2026-09-06",
         ]
@@ -824,12 +854,13 @@ def test_main_cut_deletes_exactly_the_fragments_it_shipped(tmp_path):
     assert not (fragments / "pr.md").exists()
     assert (fragments / "README.md").exists()
     written = changelog.read_text(encoding="utf-8")
-    assert f"## [{_THIS_WEEK}] - 2026-09-06" in written
+    assert f"## [{week}] - 2026-09-06" in written
     assert "- **A thing from PR one.** Details." in written
     assert unreleased_bullets(written) == []
 
 
 def test_main_dry_run_leaves_the_fragments_in_place(tmp_path):
+    week = _this_week()
     changelog, pyproject, fragments = _fragment_checkout(tmp_path)
     rc = main(
         [
@@ -841,7 +872,7 @@ def test_main_dry_run_leaves_the_fragments_in_place(tmp_path):
             "--fragments-dir",
             str(fragments),
             "--version",
-            _THIS_WEEK,
+            week,
             "--date",
             "2026-09-06",
             "--dry-run",
@@ -856,6 +887,7 @@ def test_main_default_fragments_dir_follows_the_changelog_not_the_cwd(tmp_path, 
     """Regression: the default used to be ``Path("changelog.d")`` against CWD, so
     a ``main()`` pointed at a temp ``--changelog`` (this very test module) read the
     REPO's fragments into the temp cut and deleted them from the checkout."""
+    week = _this_week()
     checkout = tmp_path / "checkout"
     checkout.mkdir()
     decoy_dir = checkout / "changelog.d"
@@ -874,7 +906,7 @@ def test_main_default_fragments_dir_follows_the_changelog_not_the_cwd(tmp_path, 
             str(pyproject),
             "--no-server-json",
             "--version",
-            _THIS_WEEK,
+            week,
             "--date",
             "2026-09-06",
         ]
@@ -891,6 +923,7 @@ def test_main_rolls_the_whole_cut_back_when_a_fragment_deletion_fails(tmp_path, 
     """All-or-nothing: a failed unlink after the release files were written must
     restore them, so a retry does not bump the version a second time and
     republish the fragments the first attempt already folded in."""
+    week = _this_week()
     changelog, pyproject, fragments = _fragment_checkout(tmp_path)
     (fragments / "second.md").write_text("### Fixed\n- Second.\n", encoding="utf-8")
     real_unlink = Path.unlink
@@ -911,7 +944,7 @@ def test_main_rolls_the_whole_cut_back_when_a_fragment_deletion_fails(tmp_path, 
             "--fragments-dir",
             str(fragments),
             "--version",
-            _THIS_WEEK,
+            week,
             "--date",
             "2026-09-06",
         ]
@@ -927,6 +960,7 @@ def test_main_rolls_the_whole_cut_back_when_a_fragment_deletion_fails(tmp_path, 
 def test_main_rolls_the_cut_back_on_ctrl_c_too(tmp_path, monkeypatch):
     """A KeyboardInterrupt between steps is not an OSError; rollback must still
     run before it propagates, or a retry cuts the same version twice."""
+    week = _this_week()
     changelog, pyproject, fragments = _fragment_checkout(tmp_path)
     real_unlink = Path.unlink
 
@@ -947,7 +981,7 @@ def test_main_rolls_the_cut_back_on_ctrl_c_too(tmp_path, monkeypatch):
                 "--fragments-dir",
                 str(fragments),
                 "--version",
-                _THIS_WEEK,
+                week,
                 "--date",
                 "2026-09-06",
             ]
@@ -958,6 +992,7 @@ def test_main_rolls_the_cut_back_on_ctrl_c_too(tmp_path, monkeypatch):
 
 
 def test_main_reports_a_malformed_fragment_and_writes_nothing(tmp_path, capsys):
+    week = _this_week()
     changelog, pyproject, fragments = _fragment_checkout(tmp_path)
     (fragments / "bad.md").write_text("### Nope\n- x\n", encoding="utf-8")
     rc = main(
@@ -970,7 +1005,7 @@ def test_main_reports_a_malformed_fragment_and_writes_nothing(tmp_path, capsys):
             "--fragments-dir",
             str(fragments),
             "--version",
-            _THIS_WEEK,
+            week,
             "--date",
             "2026-09-06",
         ]
@@ -979,3 +1014,20 @@ def test_main_reports_a_malformed_fragment_and_writes_nothing(tmp_path, capsys):
     assert "changelog.d/bad.md" in capsys.readouterr().err
     assert changelog.read_text(encoding="utf-8") == _CL_EMPTY_UNRELEASED
     assert (fragments / "pr.md").exists()
+
+
+def test_a_patch_cut_takes_the_next_patch_of_an_earlier_week():
+    check_version("2026.43.2", previous_version="2026.43.1", today=date(2026, 11, 3), patch=True)
+
+
+@pytest.mark.parametrize(
+    "version, fragment",
+    [
+        ("2026.44.0", "is not a patch of"),
+        ("2026.43.3", "is not the next patch"),
+        ("2026.43.1", "is not the next patch"),
+    ],
+)
+def test_a_patch_cut_refuses_another_week_or_a_skipped_patch(version, fragment):
+    with pytest.raises(ValueError, match=fragment):
+        check_version(version, previous_version="2026.43.1", today=date(2026, 11, 3), patch=True)

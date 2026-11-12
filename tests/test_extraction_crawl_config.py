@@ -15,55 +15,13 @@ sibling of ``tests/test_extraction_facts_config.py``.
 from __future__ import annotations
 
 import json
-import subprocess
-import tempfile
-from pathlib import Path
 
-import pytest
-
-from tests._admin_data_sources_source import read_admin_data_sources_source
 
 BASE = "/api/admin/sharepoint/connections"
 
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
-
-
-def _extract_block(text: str, opener: str) -> str:
-    """The brace-balanced body of one declaration, from its signature —
-    same helper `test_admin_data_sources_extraction.py` uses, except that the
-    braces INSIDE the opener are netted out before the scan continues past
-    it: a signature with a destructured parameter (`({ a, b } = {}) {`)
-    closes a brace pair of its own before the body even opens, and counting
-    from the opener's first character would stop right there."""
-    start = text.index(opener)
-    depth = opener.count("{") - opener.count("}")
-    started = depth > 0
-    for i in range(start + len(opener), len(text)):
-        ch = text[i]
-        if ch == "{":
-            depth += 1
-            started = True
-        elif ch == "}":
-            depth -= 1
-            if started and depth == 0:
-                return text[start : i + 1]
-    raise AssertionError(f"unbalanced braces extracting {opener!r}")
-
-
-def _run_node(script: str) -> dict:
-    with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
-        f.write(script)
-        path = f.name
-    try:
-        proc = subprocess.run(["node", path], capture_output=True, text=True)
-    finally:
-        Path(path).unlink(missing_ok=True)
-    if proc.returncode == 127:
-        pytest.skip("node unavailable")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    return json.loads(proc.stdout)
 
 
 def _create_connection(client, token, *, name="corp-sharepoint-crawl-config"):
@@ -336,8 +294,6 @@ class TestAudit:
         )
         assert r.status_code == 200
 
-        import json
-
         from src.repositories import audit_repo
 
         rows, _ = audit_repo().query(action="extraction.min_modified_set", limit=50)
@@ -389,139 +345,3 @@ class TestConfigDrawerResolvedValue:
         assert body["value"] == "every 6h"
         assert body["source"] == "connection"
         assert body["next_run_at"] is not None
-
-
-class TestAdminUiWiring:
-    """The `/admin/data-sources` page must actually ship the Crawl filter
-    control, not just the API underneath it (the API alone is unusable by
-    an admin without shell/API access)."""
-
-    def test_the_page_ships_the_crawl_filter_panel(self, seeded_app):
-        client, token = seeded_app["client"], seeded_app["admin_token"]
-        resp = client.get("/admin/data-sources", headers=_auth(token))
-        assert resp.status_code == 200
-        # The panel's own JS moved into an extracted static asset (perf
-        # follow-up, 2026-09-03) — `read_admin_data_sources_source()`
-        # concatenates the template with every file extracted from it, so
-        # this still proves the PAGE ships the capability, regardless of
-        # which physical file the fragment now lives in.
-        source = read_admin_data_sources_source()
-        assert "crawlFilterSave" in source
-        assert "crawlFilterClear" in source
-        assert "extraction/crawl-config" in source
-        # Cookie-session `/api/**` protection: the app-wide CsrfOriginMiddleware
-        # origin check, not a form-embedded csrf token — same as the
-        # sibling Stop button's own fetch call.
-        assert 'credentials: "include"' in source
-
-    def test_the_crawl_filter_lives_on_the_card_not_only_the_drawer(self, seeded_app):
-        """Gap 2 (2026-09 live walkthrough): buried behind "View
-        configuration" with nothing on the card hinting it exists. Moved,
-        not duplicated — the drawer's own additive wrap onto
-        `_extConfigHtml` (`_crawlFilterBaseConfigHtml`) is gone, so there is
-        exactly one place this value can be set from, and it can never
-        drift from a second copy."""
-        client, token = seeded_app["client"], seeded_app["admin_token"]
-        resp = client.get("/admin/data-sources", headers=_auth(token))
-        assert resp.status_code == 200
-        source = read_admin_data_sources_source()
-        assert "_extRenderCrawlFilter" in source
-        assert "_crawlFilterBaseConfigHtml" not in source
-
-
-class TestCrawlFilterCardRendering:
-    """The Crawl filter control (`_extRenderCrawlFilter`), rendered on the
-    card next to "Facts policy" — same pattern
-    `TestFactsPolicyControlRendering` uses in
-    `test_admin_data_sources_extraction.py` for its sibling control."""
-
-    def _run(self, body_js: str, *, row=None) -> dict:
-        tpl = read_admin_data_sources_source()
-        fns = "\n".join(
-            _extract_block(tpl, sig) for sig in ("function _esc(s) {", "function _extRenderCrawlFilter(row) {")
-        )
-        row = row if row is not None else {"id": "sp1", "config": {}}
-        script = f"""
-{fns}
-const row = {json.dumps(row)};
-{body_js}
-"""
-        return _run_node(script)
-
-    def test_an_untrusted_name_is_escaped_not_injected(self):
-        out = self._run(
-            "console.log(JSON.stringify({ html: _extRenderCrawlFilter(row) }));",
-            row={"id": "sp1", "name": "<img src=x onerror=alert(1)>", "config": {}},
-        )
-        html = out["html"]
-        assert "<img" not in html
-        assert "&lt;img" in html
-
-
-class TestCrawlFilterCardSave:
-    """`crawlFilterSave`/`crawlFilterClear` — moved from the drawer's own
-    copy onto the card, same PATCH endpoint, same "show the resolved value
-    only after the server answers" discipline `saveSpFactsPolicy` uses for
-    its sibling control (`TestFactsPolicySave`)."""
-
-    def _run(self, *, action, input_value="", response_status=200, response_body=None, prior_config=None):
-        tpl = read_admin_data_sources_source()
-        fns = "\n".join(
-            _extract_block(tpl, sig)
-            for sig in (
-                "async function _crawlConfigPatch(id, { minModified, schedule } = {}) {",
-                "function crawlFilterSave(id) {",
-                "function crawlFilterClear(id) {",
-            )
-        )
-        response_body = response_body if response_body is not None else {}
-        call = "crawlFilterSave('sp1');" if action == "save" else "crawlFilterClear('sp1');"
-        script = f"""
-const _elements = {{
-  "ds-sp-crawlfilter-date-sp1": {{ value: {json.dumps(input_value)} }},
-  "ds-sp-crawlfilter-status-sp1": {{ textContent: "" }},
-}};
-const document = {{ getElementById: (id) => _elements[id] || null }};
-let _connections = [{{ id: "sp1", config: {json.dumps(prior_config or {})} }}];
-const requests = [];
-const toasts = [];
-function encodeURIComponent(s) {{ return s; }}
-function showToast(msg, ok) {{ toasts.push({{ msg, ok }}); }}
-function detailMessage(body, fallback) {{ return (body && body.detail) || fallback; }}
-async function fetch(url, opts) {{
-  requests.push({{ url, method: opts.method, body: JSON.parse(opts.body) }});
-  return {{
-    ok: {str(response_status < 400).lower()},
-    status: {response_status},
-    json: async () => ({json.dumps(response_body)}),
-  }};
-}}
-
-{fns}
-
-(async () => {{
-  {call}
-  await new Promise((r) => setTimeout(r, 0));
-  console.log(JSON.stringify({{
-    requests,
-    toasts,
-    status: _elements["ds-sp-crawlfilter-status-sp1"].textContent,
-    inputValue: _elements["ds-sp-crawlfilter-date-sp1"].value,
-    conn: _connections[0],
-  }}));
-}})();
-"""
-        return _run_node(script)
-
-    def test_a_filter_save_resends_the_connections_own_schedule_untouched(self):
-        out = self._run(
-            action="save",
-            input_value="2026-02-01",
-            prior_config={"extraction": {"crawl": {"schedule": "every 6h"}}},
-            response_body={
-                "min_modified": {"value": "2026-02-01", "source": "connection"},
-                "schedule": {"value": "every 6h", "source": "connection", "next_run_at": None},
-            },
-        )
-        assert out["requests"][0]["body"] == {"min_modified": "2026-02-01", "schedule": "every 6h"}
-        assert out["conn"]["config"]["extraction"]["crawl"] == {"min_modified": "2026-02-01", "schedule": "every 6h"}

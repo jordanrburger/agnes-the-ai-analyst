@@ -1,0 +1,3 @@
+from markdown_read_hook import install_for_subprocess
+
+install_for_subprocess()

@@ -65,7 +65,7 @@ def repo(pg_env):
     return GraphPgRepository(db_pg.get_engine())
 
 
-_UNRESTRICTED = ReadScope(principal=None, reader=None, sp_enforced=False, bypass=False)
+_UNRESTRICTED = ReadScope(principal=None, reader=None, sp_enforced=False, bypass=False, known_readable=None)
 
 
 def _dict_user(user_id: str) -> dict:
@@ -610,27 +610,40 @@ def test_s6_limit_shortfall_is_not_signaled(pg_env, repo):
     assert result["limit_applied"] is False
 
 
-def test_s6_limit_applied_true_when_the_callers_own_visible_set_is_truncated(pg_env, repo):
+@pytest.mark.parametrize("include_claims", [0, 1])
+def test_s6_limit_applied_true_when_the_callers_own_visible_set_is_truncated(pg_env, repo, include_claims):
     """Companion to the shortfall test: when MORE than `limit` subjects are
     genuinely visible to the caller, limit_applied is True — this is a
     legitimate signal about the caller's OWN result set, never about what
     RBAC hid."""
     _seed_uploader("uploader1")
     _seed_collection(collection_id=CORPUS_A, created_by="uploader1")
+    expected_ids = []
     for i in range(10):
         _seed_corpus_file(corpus_id=CORPUS_A, file_id=f"cf_a{i}")
         fid = repo.create_node(type="engagement")
+        expected_ids.append(fid)
         repo.add_claim(
             fact_id=fid, corpus_file_id=f"cf_a{i}", corpus_id=CORPUS_A, file_sha256="sha1", quote=f"visible {i}"
         )
+
+    import sqlalchemy as sa
+
+    _seed_collection(collection_id=CORPUS_B, created_by="uploader1")
+    _seed_corpus_file(corpus_id=CORPUS_B, file_id="cf_hidden")
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("INSERT INTO nodes (id, type) VALUES ('a_hidden', 'engagement')"))
+    repo.add_claim(
+        fact_id="a_hidden", corpus_file_id="cf_hidden", corpus_id=CORPUS_B, file_sha256="sha1", quote="hidden"
+    )
 
     from src.repositories import users_repo
 
     users_repo().create(id="alice", email="alice@test.com", name="Alice")
     _make_group_with_grant(pg_env, group_name="group-a", collection_id=CORPUS_A, member_user_id="alice")
 
-    result = repo.search(_scope(_dict_user("alice")), type="engagement", limit=5)
-    assert len(result["subjects"]) == 5
+    result = repo.search(_scope(_dict_user("alice")), type="engagement", limit=5, include_claims=include_claims)
+    assert [subject["id"] for subject in result["subjects"]] == sorted(expected_ids)[:5]
     assert result["limit_applied"] is True
 
 
@@ -1083,7 +1096,8 @@ def test_short_q_is_matched_against_the_slug_not_the_type_prefix(pg_env, repo):
     assert [s["id"] for s in result["subjects"]] == [orgo]
 
 
-def test_search_statement_timeout_is_a_typed_hinted_error(pg_env, repo, monkeypatch):
+@pytest.mark.parametrize("q", [None, "anything"])
+def test_search_statement_timeout_is_a_typed_hinted_error(pg_env, repo, monkeypatch, q):
     """A statement that outlives `_STATEMENT_TIMEOUT_MS` must surface as
     the repository's own `GraphQueryTimeout` carrying the next step (narrow
     `q`, add `type`), never as the raw driver error — the live failure this
@@ -1106,7 +1120,7 @@ def test_search_statement_timeout_is_a_typed_hinted_error(pg_env, repo, monkeypa
     try:
         blocker.execute(sa.text("LOCK TABLE facts IN ACCESS EXCLUSIVE MODE"))
         with pytest.raises(GraphQueryTimeout) as excinfo:
-            repo.search(_scope(alice), type="organization", q="anything")
+            repo.search(_scope(alice), type="organization", q=q)
     finally:
         blocker.rollback()
         blocker.close()
@@ -1140,6 +1154,8 @@ def test_neighbors_and_summary_timeouts_are_typed_and_budgeted(pg_env, repo, mon
         for call, reason in (
             (lambda: repo.neighbors(_scope(alice), "f_anything"), "facts_neighbors_timeout"),
             (lambda: repo.collection_graph_summary(_scope(alice), CORPUS_A), "facts_summary_timeout"),
+            (lambda: repo.edges(_scope(alice), edge_type="for_client"), "facts_edges_timeout"),
+            (lambda: repo.claims(_scope(alice), "f_anything"), "facts_claims_timeout"),
         ):
             started = time.monotonic()
             with pytest.raises(GraphQueryTimeout) as excinfo:
@@ -1148,10 +1164,53 @@ def test_neighbors_and_summary_timeouts_are_typed_and_budgeted(pg_env, repo, mon
             assert excinfo.value.reason == reason
             message = str(excinfo.value)
             assert "canceling statement" not in message and "psycopg" not in message, message
-            assert "retry" in message
+            assert "retry" in message.lower()
     finally:
         blocker.rollback()
         blocker.close()
+
+
+def test_library_reads_stop_at_the_configured_timeout(pg_env, repo, tmp_path, monkeypatch):
+    import sqlalchemy as sa
+
+    from app.secrets import _state_dir
+    from src.graph_read_bounds import LibraryReadTimeoutMisconfigured, library_read_bound
+    from src.repositories.graph_pg import GraphQueryTimeout
+
+    _seed_full_fixture()
+    alice = _grant_alice(pg_env)
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
+    overlay = _state_dir() / "instance.yaml"
+    overlay.parent.mkdir(parents=True, exist_ok=True)
+    overlay.write_text("graph:\n  library_read_timeout_s: 1\n")
+    with library_read_bound("type map"), repo._engine.connect() as conn:
+        shown = conn.execute(sa.text("SELECT current_setting('statement_timeout')")).scalar()
+        assert shown == "1s" or (shown.endswith("ms") and 0 < int(shown[:-2]) <= 1000)
+
+    blocker = pg_env.connect()
+    try:
+        blocker.execute(sa.text("LOCK TABLE nodes, edges, claims, graph_collection_stats IN ACCESS EXCLUSIVE MODE"))
+        for call in (
+            lambda: repo.count_visible_nodes_by_type(_scope(alice)),
+            lambda: repo.count_visible_edges_by_type(_scope(alice)),
+            lambda: repo.facet_values(_scope(alice), types=["organization"]),
+        ):
+            with pytest.raises(GraphQueryTimeout) as excinfo:
+                call()
+            assert excinfo.value.reason == "graph_library_timeout"
+    finally:
+        blocker.rollback()
+        blocker.close()
+
+    overlay.write_text("graph:\n  library_read_timeout_s: -30\n")
+    for call in (
+        lambda: repo.count_visible_nodes_by_type(_scope(alice)),
+        lambda: repo.count_visible_edges_by_type(_scope(alice)),
+        lambda: repo.facet_values(_scope(alice), types=["organization"]),
+    ):
+        with pytest.raises(LibraryReadTimeoutMisconfigured) as misconfigured:
+            call()
+        assert misconfigured.value.reason == "graph_library_timeout_misconfigured"
 
 
 def test_aggregate_reads_keep_their_own_fail_fast_guard(pg_env, repo, monkeypatch):
@@ -3250,3 +3309,106 @@ def test_facet_membership_is_scoped_to_the_given_fact_ids_only(pg_env, repo):
 def test_facet_membership_empty_inputs_are_empty(pg_env, repo):
     assert repo.facet_membership_for_collections(_UNRESTRICTED, [], ["fact_1"]) == {}
     assert repo.facet_membership_for_collections(_UNRESTRICTED, ["col_a"], []) == {}
+
+
+def _seed_facet_claim(repo, *, fact_id, corpus_id, file_id, audience=None):
+    _seed_corpus_file(corpus_id=corpus_id, file_id=file_id, sha256=f"sha_{file_id}")
+    repo.add_claim(
+        fact_id=fact_id,
+        corpus_file_id=file_id,
+        corpus_id=corpus_id,
+        file_sha256=f"sha_{file_id}",
+        quote=f"Quote from {file_id}.",
+        audience=audience,
+    )
+
+
+@pytest.mark.parametrize("stats_built", [True, False], ids=["membership", "claims_fallback"])
+def test_library_facets_hide_unreadable_names_and_honor_corrections_and_tiers(pg_env, repo, stats_built):
+    import sqlalchemy as sa
+
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+    from tests.db_pg.test_graph_audience import _seed_tiered_collection
+
+    corpus_tiered = "col_tiered"
+    _seed_uploader("uploader1")
+    users_repo().create(id="reader", email="reader@test.com", name="reader")
+    for corpus_id in (CORPUS_A, CORPUS_B, corpus_tiered):
+        _seed_collection(collection_id=corpus_id, created_by="uploader1")
+    _make_group_with_grant(pg_env, group_name="readers_a", collection_id=CORPUS_A, member_user_id="reader")
+    _make_group_with_grant(pg_env, group_name="readers_t", collection_id=corpus_tiered, member_user_id="reader")
+    full = user_groups_repo().create(name="tier_full", description="test", created_by="test-fixture")
+    redacted = user_groups_repo().create(name="tier_redacted", description="test", created_by="test-fixture")
+    user_group_members_repo().add_member("reader", redacted["id"], source="admin", added_by="test-fixture")
+    _seed_tiered_collection(corpus_tiered, [("full", [full["id"]]), ("redacted", [redacted["id"]])])
+
+    shared = repo.create_node(type="client")
+    repo.add_alias(fact_id=shared, type="client", natural_key="client:zeta-corp", corpus_id=CORPUS_A)
+    repo.add_alias(fact_id=shared, type="client", natural_key="client:alpha-secret", corpus_id=CORPUS_B)
+    _seed_facet_claim(repo, fact_id=shared, corpus_id=CORPUS_A, file_id="cf_shared_a")
+    _seed_facet_claim(repo, fact_id=shared, corpus_id=CORPUS_B, file_id="cf_shared_b")
+
+    restricted = repo.create_node(type="client")
+    repo.add_alias(fact_id=restricted, type="client", natural_key="client:withheld-party", corpus_id=CORPUS_A)
+    _seed_facet_claim(repo, fact_id=restricted, corpus_id=CORPUS_A, file_id="cf_restricted")
+    repo.upsert_correction(
+        subject_kind="fact",
+        subject_id=restricted,
+        natural_keys={"aliases": []},
+        verdict="restricted",
+        reason="named party asked to be withheld",
+        decided_by="admin1",
+    )
+
+    revealed = repo.create_node(type="client")
+    repo.add_alias(fact_id=revealed, type="client", natural_key="client:revealed-name", corpus_id=CORPUS_B)
+    _seed_facet_claim(repo, fact_id=revealed, corpus_id=CORPUS_A, file_id="cf_revealed")
+    repo.upsert_correction(
+        subject_kind="fact",
+        subject_id=revealed,
+        natural_keys={"aliases": []},
+        verdict="revealed",
+        reason="cleared for everyone",
+        decided_by="admin1",
+    )
+
+    mixed_tier = repo.create_node(type="client")
+    repo.add_alias(fact_id=mixed_tier, type="client", natural_key="client:tier-mixed", corpus_id=corpus_tiered)
+    _seed_facet_claim(repo, fact_id=mixed_tier, corpus_id=corpus_tiered, file_id="cf_mixed_full", audience="full")
+    _seed_facet_claim(repo, fact_id=mixed_tier, corpus_id=corpus_tiered, file_id="cf_mixed_red", audience="redacted")
+
+    top_tier = repo.create_node(type="client")
+    repo.add_alias(fact_id=top_tier, type="client", natural_key="client:top-tier-only", corpus_id=corpus_tiered)
+    _seed_facet_claim(repo, fact_id=top_tier, corpus_id=corpus_tiered, file_id="cf_top", audience="full")
+
+    repo.rebuild_collection_stats()
+    if not stats_built:
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("DELETE FROM graph_collection_stats"))
+
+    scope = _scope(_dict_user("reader"))
+    readable = [CORPUS_A, corpus_tiered]
+
+    def menu(q=None):
+        out = repo.facet_top_values_for_collections(scope, readable, types=["client"], limit_per_type=10, q=q)
+        return {v["label"]: v["document_count"] for v in out["client"]}
+
+    assert menu() == {"client:zeta-corp": 1, "client:revealed-name": 1, "client:tier-mixed": 1}
+    assert menu(q="zeta") == {"client:zeta-corp": 1}
+    for probe in ("alpha", "withheld", "top-tier"):
+        assert menu(q=probe) == {}
+
+    fact_ids = [shared, restricted, revealed, mixed_tier, top_tier]
+    membership = repo.facet_membership_for_collections(scope, readable, fact_ids)
+    assert {corpus: set(by_type["client"]) for corpus, by_type in membership.items()} == {
+        CORPUS_A: {"client:zeta-corp", "client:revealed-name"},
+        corpus_tiered: {"client:tier-mixed"},
+    }
+
+    admin_menu = repo.facet_top_values_for_collections(_UNRESTRICTED, None, types=["client"], limit_per_type=10)
+    assert {v["label"]: v["document_count"] for v in admin_menu["client"]} == {
+        "client:alpha-secret": 2,
+        "client:revealed-name": 1,
+        "client:tier-mixed": 2,
+        "client:top-tier-only": 1,
+    }

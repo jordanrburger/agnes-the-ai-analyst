@@ -29,7 +29,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from src.db_state_machine import BackendState
 
 log = logging.getLogger(__name__)
 
@@ -43,9 +46,9 @@ def _bounded_engine(url: str):
     enough for the heaviest tables in the current schema but short
     enough to surface a runaway as a clear error.
     """
-    import sqlalchemy as sa
+    from src.db_pg import create_pg_engine
 
-    return sa.create_engine(
+    return create_pg_engine(
         url,
         connect_args={
             "connect_timeout": 10,
@@ -713,7 +716,7 @@ def copy_pg_to_pg(
             if not source_inspector.has_table(tname):
                 continue
             source_cols = {c["name"] for c in source_inspector.get_columns(tname)}
-            cols = [c.name for c in table.columns if c.name in source_cols]
+            cols = [c.name for c in table.columns if c.name in source_cols and c.computed is None]
             pk_cols = _PK_COLUMNS.get(tname, ["id"])
             array_cols = _array_columns_for(tname)
             default_cols = _not_null_columns_with_default(tname)

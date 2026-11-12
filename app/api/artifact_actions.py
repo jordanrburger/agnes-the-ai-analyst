@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _translate
@@ -10,8 +10,7 @@ from app.artifacts.access import human_id, require_artifact_level, require_artif
 from app.auth.dependencies import require_session_token
 from app.auth.human_witnessed import deny_non_human
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.chat.manager import get_current_chat_manager
-from src.artifacts import action_dispatch, action_runs, actions
+from src.artifacts import action_runs, actions
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
 from src.repositories import report_action_runs_repo
@@ -21,27 +20,13 @@ router = APIRouter(tags=["artifacts"], dependencies=[Depends(require_artifacts_e
 _require_read = require_artifact_level("read")
 
 
-class PolicyRule(BaseModel):
-    argument: str
-    kind: Literal["fixed", "allowed"]
-    values: list[Any]
-
-
-class PolicyTool(BaseModel):
-    tool_id: str
-    tool: str
-    source: str | None = None
-    constraints: list[PolicyRule]
-
-
 class ActionDeclaration(BaseModel):
     id: str
     label: str
     inputs: dict[str, str]
     agent: dict[str, Any] | None = None
     runnable: bool | None = None
-    template_current: bool | None = None
-    tools: list[PolicyTool] | None = None
+    reason: str | None = None
 
 
 class ActionsList(BaseModel):
@@ -73,30 +58,17 @@ class ActionRun(BaseModel):
     action_label: str | None = None
 
 
-class PrepareOut(BaseModel):
-    state: Literal["prepared", "already_started"]
-    run: ActionRun
-
-
-class ConfirmOut(BaseModel):
-    state: Literal["started", "already_started"]
-    run: ActionRun
-
-
-class ApprovalAnswerBody(BaseModel):
-    approval_id: str = Field(
-        min_length=1, max_length=200, description="The approval_id the run's pending approval shows."
-    )
-    decision: Literal["allow", "deny"]
-
-
-class ApprovalAnswerOut(BaseModel):
-    approval_id: str
-    decision: Literal["allow", "deny"]
-    delivered: bool
-    outcome: str | None = None
-    state: str
-    resolved: bool
+class ActionPreview(BaseModel):
+    id: str
+    artifact_id: str
+    share_id: str | None = None
+    version: int
+    action_id: str
+    action_label: str | None = None
+    task: str | None = None
+    inputs: list[dict[str, Any]]
+    agent: dict[str, Any] | None = None
+    expires_at: str | None = None
 
 
 class PrepareBody(BaseModel):
@@ -110,12 +82,6 @@ class PrepareBody(BaseModel):
         max_length=16,
         description="Input alias to the id of a result you are looking at in the report; omitted aliases use the "
         "report's current numbers for that query.",
-    )
-
-
-class ConfirmBody(BaseModel):
-    payload_hash: str = Field(
-        min_length=64, max_length=64, description="The payload_hash the preview returned, exactly."
     )
 
 
@@ -161,8 +127,7 @@ def list_actions(artifact_id: str, ctx: Any = Depends(_require_read)) -> dict:
 @router.post(
     "/api/artifacts/{artifact_id}/actions/{action_id}/prepare",
     status_code=200,
-    response_model=PrepareOut,
-    response_model_exclude_unset=True,
+    response_model=ActionPreview,
 )
 def prepare_action(
     artifact_id: str,
@@ -172,7 +137,9 @@ def prepare_action(
     ctx: Any = Depends(_require_read),
     _session: dict = Depends(require_session_token),
 ) -> dict:
-    """Resolve the action's inputs from your own server-held results and show the exact task; nothing runs yet."""
+    """Resolve the action's inputs from your own server-held results and freeze the task, with your numbers in it,
+    as a private preview. Nothing is sent: opening the preview in chat pre-fills the composer for you to read,
+    edit and send."""
     user, pub, _level = ctx
     reader = _person(user, request, what="Preparing a report action is")
     _gate()
@@ -184,41 +151,59 @@ def prepare_action(
         user_id=human_id(user),
         action="artifact.action.prepare",
         resource=pub["id"],
-        params={"action_id": action_id, "run_id": out["run"]["id"], "state": out["state"]},
+        params={"action_id": action_id, "preview_id": out["id"]},
     )
     return out
 
 
-@router.post(
-    "/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm",
-    status_code=200,
-    response_model=ConfirmOut,
-    response_model_exclude_unset=True,
+@router.get(
+    "/api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}",
+    response_model=ActionPreview,
 )
-def confirm_action(
+def read_action_preview(
     artifact_id: str,
-    run_id: str,
-    body: ConfirmBody,
+    action_id: str,
+    preview_id: str,
     request: Request,
+    response: Response,
     ctx: Any = Depends(_require_read),
-    _session: dict = Depends(require_session_token),
 ) -> dict:
-    """Confirm a prepared action: reserves the run once and starts the pinned agent's session. A repeated confirm
-    returns the same run."""
+    """The frozen task of a preview you prepared, exactly as it was prepared. Refused when the preview is not
+    yours, belongs to another action, expired, the report was republished, or you lost access to the numbers or
+    the agent. Never re-runs a query."""
     user, pub, _level = ctx
-    reader = _person(user, request, what="Confirming a report action is")
+    reader = _person(user, request)
     _gate()
+    response.headers["Cache-Control"] = "no-store"
     try:
-        out = action_runs.confirm(pub, reader, run_id, body.payload_hash)
+        run = action_runs.load_preview(pub, reader, action_id, preview_id, request)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id(user),
-        action="artifact.action.confirm",
+        action="artifact.action.read",
         resource=pub["id"],
-        params={"run_id": run_id, "action_id": out["run"]["action_id"], "state": out["state"]},
+        params={"action_id": action_id, "preview_id": preview_id},
     )
-    return out
+    return action_runs.preview_view(run, pub)
+
+
+def _retired() -> HTTPException:
+    return HTTPException(
+        status_code=410,
+        detail={
+            "error": "report_action_execution_retired",
+            "message": "report actions no longer run an agent for you",
+            "hint": "prepare the action and open it in chat, then review and send the task yourself",
+        },
+    )
+
+
+@router.post("/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm", status_code=410, deprecated=True)
+def confirm_action(artifact_id: str, run_id: str, ctx: Any = Depends(_require_read)) -> None:
+    """Retired: a report action opens a pre-filled chat instead of running an agent. Always `410
+    report_action_execution_retired`."""
+    raise _retired()
 
 
 @router.get(
@@ -242,39 +227,8 @@ def action_run_status(artifact_id: str, run_id: str, request: Request, ctx: Any 
     return out
 
 
-@router.post(
-    "/api/artifacts/{artifact_id}/action-runs/{run_id}/approval",
-    status_code=200,
-    response_model=ApprovalAnswerOut,
-)
-async def answer_action_approval(
-    artifact_id: str,
-    run_id: str,
-    body: ApprovalAnswerBody,
-    request: Request,
-    ctx: Any = Depends(_require_read),
-    _session: dict = Depends(require_session_token),
-) -> dict:
-    """Allow or deny the one change a running action asks to make. `delivered` says the decision reached the
-    agent's session, not that the agent applied it: poll the run for `resolved` and the final status."""
-    user, pub, _level = ctx
-    reader = _person(user, request, what="Answering a report action approval is")
-    _gate()
-    try:
-        out = await action_dispatch.answer(
-            get_current_chat_manager(), pub, reader, run_id, body.approval_id, body.decision, request
-        )
-    except ArtifactError as exc:
-        raise _translate(exc) from exc
-    log_safe(
-        user_id=human_id(user),
-        action="artifact.action.approval",
-        resource=pub["id"],
-        params={
-            "run_id": run_id,
-            "approval_id": body.approval_id,
-            "decision": body.decision,
-            "delivered": out["delivered"],
-        },
-    )
-    return out
+@router.post("/api/artifacts/{artifact_id}/action-runs/{run_id}/approval", status_code=410, deprecated=True)
+def answer_action_approval(artifact_id: str, run_id: str, ctx: Any = Depends(_require_read)) -> None:
+    """Retired: a report action opens a pre-filled chat instead of running an agent. Always `410
+    report_action_execution_retired`."""
+    raise _retired()

@@ -72,7 +72,7 @@ def make_version(number: int = 1, **over: Any) -> dict:
         "html_bytes": 42,
         "html_sha256": "0" * 64,
         "author_user_id": "owner-1",
-        "created_at": "2026-09-15T10:00:00+00:00",
+        "reserved_at": "2026-09-15T10:00:00+00:00",
     }
     row.update(over)
     return row
@@ -105,6 +105,9 @@ class FakeRepo:
 
     def level_for_groups(self, artifact_id: str, group_ids: list[str]) -> str | None:
         return None
+
+    def has_read_grant(self, artifact_id: str, group_ids: list[str], *, include_everyone: bool) -> bool:
+        return False
 
     def user_level(self, artifact_id: str, user_id: str) -> str | None:
         return None

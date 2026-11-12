@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import itertools
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import sqlalchemy as sa
 
@@ -16,6 +18,7 @@ class _State:
     template: str | None = None
     clone: sa.Engine | None = None
     clone_kind: str | None = None
+    node: object | None = None
 
 
 S = _State()
@@ -66,7 +69,35 @@ def _drop_app_engines() -> None:
     db_pg.dispose()
 
 
+@contextmanager
+def _without_item_timeout(item) -> Iterator[None]:
+    from pytest_timeout import _get_item_settings
+
+    settings = _get_item_settings(item)
+    armed = bool(settings.timeout) and settings.timeout > 0 and not settings.func_only
+    hooks = item.config.pluginmanager.hook
+    if armed:
+        hooks.pytest_timeout_cancel_timer(item=item)
+    try:
+        yield
+    finally:
+        if armed:
+            hooks.pytest_timeout_set_timer(item=item, settings=settings)
+
+
+@contextmanager
+def outside_item_timeout() -> Iterator[None]:
+    if S.node is None:
+        yield
+        return
+    with _without_item_timeout(S.node):
+        yield
+
+
 def engine_for(request, base: sa.Engine, *, head: bool) -> sa.Engine:
+    if head and S.template is None:
+        with _without_item_timeout(request.node):
+            _ensure_template(base)
     if S.clone is None:
         name = f"{base.url.database}_{os.getpid()}_c{next(_counter)}"
         kind = "head" if head else "empty"
@@ -88,6 +119,9 @@ def promote_to_head(engine: sa.Engine) -> bool:
     if not sr._public_is_empty(S.clone):
         return False
     name = S.clone.url.database
+    if S.template is None:
+        with outside_item_timeout():
+            _ensure_template(S.clone)
     S.clone.dispose()
     _drop_app_engines()
     _ddl(S.clone, f"DROP DATABASE {quote_ident(name)} WITH (FORCE)")

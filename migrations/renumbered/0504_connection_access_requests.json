@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0504_agent_settings_changes"
+  ],
+  "stamp": "0505_connection_access_requests"
+}

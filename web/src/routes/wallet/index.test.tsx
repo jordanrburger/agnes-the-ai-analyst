@@ -696,7 +696,8 @@ describe('overview lanes', () => {
           json({
             ...WITH_QUEUE,
             action_truncated: true,
-            ...{ activity_items: [TOPUP_NOTICE], activity_truncated: true },
+            activity_items: [TOPUP_NOTICE],
+            activity_truncated: true,
           }),
       }),
     )

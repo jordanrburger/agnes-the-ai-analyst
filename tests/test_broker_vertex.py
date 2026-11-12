@@ -243,9 +243,16 @@ def test_sanitize_drops_first_party_only_betas():
     assert dropped == ("advisor-tool-2026-03-01",)
 
 
-def test_sanitize_keeps_vertex_supported_betas():
-    kept, dropped = bv.sanitize_beta_header("interleaved-thinking-2025-05-14, context-1m-2025-08-07")
-    assert kept == "interleaved-thinking-2025-05-14, context-1m-2025-08-07"
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("interleaved-thinking-2025-05-14, context-1m-2025-08-07", id="existing-thinking-and-context"),
+        pytest.param("thinking-binding-controls-2026-08-01", id="copilot-preserved-thinking"),
+    ],
+)
+def test_sanitize_keeps_vertex_supported_betas(value):
+    kept, dropped = bv.sanitize_beta_header(value)
+    assert kept == value
     assert dropped == ()
 
 
@@ -282,3 +289,43 @@ def test_sanitize_tolerates_whitespace_and_empty_items():
     kept, dropped = bv.sanitize_beta_header("  web-search-2025-03-05 , , ")
     assert kept == "web-search-2025-03-05"
     assert dropped == ()
+
+
+@pytest.mark.parametrize(
+    ("thinking", "expected"),
+    [
+        ({"type": "adaptive", "display": "full", "block_binding": "x"}, {"type": "adaptive"}),
+        pytest.param(
+            {"type": "adaptive", "display": "full", "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
+            {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
+            id="TEAG-1411-preserve-prefix-drop",
+        ),
+        pytest.param(
+            {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "error"}},
+            {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "error"}},
+            id="preserve-explicit-prefix-error",
+        ),
+        pytest.param(
+            {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block", "extra": True}},
+            {"type": "adaptive"},
+            id="drop-malformed-binding",
+        ),
+        ({"type": "adaptive", "display": "full"}, {"type": "adaptive"}),
+        ({"type": "adaptive"}, {"type": "adaptive"}),
+        (
+            {"type": "enabled", "budget_tokens": 2048, "display": "full"},
+            {"type": "enabled", "budget_tokens": 2048, "display": "full"},
+        ),
+    ],
+)
+def test_vertex_bodies_drop_thinking_fields_vertex_rejects(thinking, expected):
+    raw = json.dumps({"model": "claude-opus-5-5", "thinking": thinking, "messages": []}).encode()
+    assert json.loads(bv.strip_unsupported_thinking_fields(raw))["thinking"] == expected
+    _path, body, _model = bv.messages_to_vertex(raw, "p", "global")
+    assert json.loads(body)["thinking"] == expected
+    assert bv.strip_unsupported_thinking_fields(b"not json adaptive") == b"not json adaptive"
+
+
+def test_strip_thinking_fields_sees_a_type_written_with_a_json_escape():
+    raw = b'{"thinking": {"type": "adap\\u0074ive", "display": "full", "block_binding": "x"}}'
+    assert json.loads(bv.strip_unsupported_thinking_fields(raw))["thinking"] == {"type": "adaptive"}

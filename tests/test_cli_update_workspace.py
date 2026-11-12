@@ -33,6 +33,11 @@ from tests._cli import CliRunner
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
+@pytest.fixture(autouse=True)
+def _claude_config_in_tmp(tmp_path_factory, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path_factory.mktemp("claude-config")))
+
+
 def _clean(s: str) -> str:
     return _ANSI_RE.sub("", s)
 
@@ -549,7 +554,7 @@ def test_command_yes_reasserts_agnes_hooks_after_template_overwrites_settings(tm
     assert "Bash(agnes:*)" in allow and "Bash(agnes *)" in allow
     hooks = settings.get("hooks", {})
     assert hooks.get("SessionStart") and hooks.get("SessionEnd")
-    assert (ws / ".claude" / "commands" / "agnes-private.md").exists()
+    assert (ws / ".claude" / "commands" / "agnes-wallet.md").exists()
 
 
 def test_command_yes_reasserts_hooks_even_when_template_already_matches(tmp_path, monkeypatch):

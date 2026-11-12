@@ -15,8 +15,10 @@ import { ApiError } from '../../api/errors'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import { nextRunState } from '../agent-schedules/nextRunState'
 import { TERMINAL_RUN_STATUSES, runOutcomeMessage } from '../agent-schedules/runs'
-import { StatusBadge, runStatusTone } from '../agent-schedules/StatusBadge'
+import { StatusMark } from '../../patterns/StatusMark'
+import { runStatus } from '../../patterns/statusWords'
 import type { ScheduleRow } from '../agent-schedules/types'
+import { humanError } from '../../api/errorMessages'
 
 const SCHEDULES_KEY = ['agent-schedules'] as const
 const REFRESH_MS = 60_000
@@ -36,17 +38,6 @@ interface LiveRun {
   stopped?: boolean
 }
 
-const RUN_STATUS_LABEL: Record<string, string> = {
-  queued: 'Queued',
-  running: 'Running',
-  succeeded: 'Succeeded',
-  failed: 'Failed',
-  needs_input: 'Needs input',
-  needs_attention: 'Needs attention',
-  cancelled: 'Cancelled',
-  expired: 'Expired',
-}
-
 const isActive = (status: string | undefined) => status === 'queued' || status === 'running'
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -63,6 +54,7 @@ function lastRunView(s: ScheduleRow, live: LiveRun | undefined) {
   if (live)
     return {
       status: live.status,
+      endReason: null,
       sessionId: live.sessionId,
       at: live.at,
       unknown: live.stopped ? 'stopped' : live.stale ? 'stale' : null,
@@ -70,11 +62,12 @@ function lastRunView(s: ScheduleRow, live: LiveRun | undefined) {
   if (s.last_run)
     return {
       status: s.last_run.status,
+      endReason: s.last_run.end_reason ?? null,
       sessionId: s.last_run.session_id ?? null,
       at: s.last_run.started_at ?? s.last_run_at ?? null,
     }
   if (s.last_dispatch_status === 'enqueued' || s.last_dispatch_status === 'backlogged')
-    return { status: null, sessionId: null, at: s.last_run_at ?? null }
+    return { status: null, endReason: null, sessionId: null, at: s.last_run_at ?? null }
   return null
 }
 
@@ -97,9 +90,7 @@ function LastRunLine({ schedule, live }: { schedule: ScheduleRow; live: LiveRun 
   return (
     <p className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm" aria-live="polite">
       <span>{isActive(view.status) ? 'Run' : 'Last run'}</span>
-      <StatusBadge tone={runStatusTone(view.status)}>
-        {RUN_STATUS_LABEL[view.status] ?? view.status.replace(/_/g, ' ')}
-      </StatusBadge>
+      <StatusMark {...runStatus(view.status, null, view.endReason)} />
       {view.at ? <Timestamp value={view.at} /> : null}
       {view.sessionId ? (
         <ResourceChip
@@ -165,7 +156,6 @@ function ScheduleItem({
         <span className="tw:flex tw:items-center tw:gap-2">
           <span>{schedule.enabled ? 'On' : 'Off'}</span>
           <Switch
-            size="small"
             aria-label={`${schedule.name} is ${schedule.enabled ? 'on' : 'off'}`}
             checked={schedule.enabled}
             disabled={switching}
@@ -245,7 +235,7 @@ export function SchedulesTab({
       toast(s.enabled ? 'Schedule switched off' : 'Schedule switched on', 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Update failed: ' + humanError(e), 'error'),
   })
 
   const patchLive = (id: string, runId: string, patch: Partial<LiveRun>) =>
@@ -349,7 +339,7 @@ export function SchedulesTab({
         toast('This schedule is already running.', 'success')
         return invalidate()
       }
-      toast('Could not start run: ' + e.message, 'error')
+      toast('Could not start run: ' + humanError(e), 'error')
     },
   })
 

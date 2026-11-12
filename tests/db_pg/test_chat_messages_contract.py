@@ -16,22 +16,21 @@ Follows the pattern of ``test_chat_sessions_contract.py``.
 
 from __future__ import annotations
 
+from datetime import UTC
 from pathlib import Path
 
 import pytest
 
 from app.chat.types import Surface
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
     from app.chat.persistence import ChatRepository
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return ChatRepository(conn)
 
 
@@ -55,8 +54,17 @@ class _PgChatFacade:
     def append_message(self, **kwargs):
         return self._messages.append_message(**kwargs)
 
+    def update_steering_outcome(self, *args, **kwargs):
+        return self._messages.update_steering_outcome(*args, **kwargs)
+
     def list_for_sessions(self, session_ids):
         return self._messages.list_for_sessions(session_ids)
+
+    def latest_message_heads(self, session_ids, **kwargs):
+        return self._messages.latest_message_heads(session_ids, **kwargs)
+
+    def conversation_heads(self, session_ids, **kwargs):
+        return self._messages.conversation_heads(session_ids, **kwargs)
 
     def has_turn(self, session_id, turn_id):
         return self._messages.has_turn(session_id, turn_id)
@@ -69,6 +77,12 @@ class _PgChatFacade:
 
     def has_message(self, session_id, message_id, **kwargs):
         return self._messages.has_message(session_id, message_id, **kwargs)
+
+    def delete_message(self, session_id, message_id):
+        return self._messages.delete_message(session_id, message_id)
+
+    def get_session(self, session_id):
+        return self._sessions.get_session(session_id)
 
     def list_messages_for_turn(self, session_id, turn_id, *, after_id=None, limit=500):
         return self._messages.list_messages_for_turn(session_id, turn_id, after_id=after_id, limit=limit)
@@ -116,6 +130,51 @@ def test_list_for_sessions_empty_input_returns_empty_dict(repo):
     repo.append_message(session_id=s1.id, role="user", content="hi")
 
     assert repo.list_for_sessions([]) == {}
+
+
+def test_latest_message_heads_reads_each_sessions_newest_spoken_message(repo):
+    s1 = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    s2 = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    s3 = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    repo.append_message(session_id=s1.id, role="user", content="question")
+    repo.append_message(session_id=s1.id, role="assistant", content="answer " * 20)
+    repo.append_message(session_id=s1.id, role="tool", content="tool output")
+    repo.append_message(session_id=s1.id, role="assistant", content="  ")
+    repo.append_message(session_id=s2.id, role="user", content="only question")
+
+    heads = repo.latest_message_heads([s1.id, s2.id, s3.id], chars=12)
+
+    assert heads == {s1.id: "answer answe", s2.id: "only questio"}
+    assert repo.latest_message_heads([]) == {}
+
+
+def test_conversation_heads_reads_first_question_count_and_last_speaker(repo):
+    from app.chat.types import ConversationHead
+
+    answered = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    unanswered = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    empty = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    repo.append_message(session_id=answered.id, role="user", content="Which region sells more?")
+    repo.append_message(session_id=answered.id, role="assistant", content="North.")
+    repo.append_message(session_id=answered.id, role="user", content="And last year?")
+    repo.append_message(session_id=answered.id, role="assistant", content="South.")
+    repo.append_message(session_id=answered.id, role="user", content="And the year before?")
+    repo.append_message(session_id=answered.id, role="assistant", content="East.")
+    repo.append_message(session_id=answered.id, role="tool", content="tool output")
+    repo.append_message(session_id=answered.id, role="assistant", content="  ")
+    repo.append_message(session_id=unanswered.id, role="user", content="Summarize a document")
+    repo.append_message(session_id=empty.id, role="assistant", content="  ")
+    greeted = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    repo.append_message(session_id=greeted.id, role="assistant", content="Hi, what can I do?")
+
+    heads = repo.conversation_heads([answered.id, unanswered.id, empty.id, greeted.id], chars=12)
+
+    assert heads == {
+        answered.id: ConversationHead(first_question="Which region", questions=2, last_speaker="assistant"),
+        unanswered.id: ConversationHead(first_question="Summarize a ", questions=1, last_speaker="user"),
+        greeted.id: ConversationHead(first_question="", questions=0, last_speaker="assistant"),
+    }
+    assert repo.conversation_heads([]) == {}
 
 
 def test_has_turn_vouches_only_for_the_sessions_own_turns(repo, request):
@@ -314,3 +373,51 @@ def test_turn_has_message_vouches_only_for_the_turns_own_messages(repo, request)
     assert repo.turn_has_message(s.id, "t1", mine.id) is on_postgres
     assert repo.turn_has_message(s.id, "t1", other.id) is False
     assert repo.turn_has_message("", "t1", mine.id) is False
+
+
+@pytest.mark.parametrize("terminal", ["delivered", "rejected"])
+def test_steering_outcome_is_scoped_and_terminal_ack_cannot_regress(repo, terminal):
+    from app.chat.steering_state import steering_of, steering_parts
+
+    session = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    message = repo.append_message(
+        session_id=session.id, role="user", content="Use euros", parts=steering_parts("Use euros", "turn-1", "amend-1")
+    )
+    assert repo.update_steering_outcome(session.id, message.id, "foreign-turn", "amend-1", "rejected") is None
+    assert repo.update_steering_outcome("foreign-session", message.id, "turn-1", "amend-1", "delivered") is None
+    assert (
+        repo.update_steering_outcome(session.id, message.id, "turn-1", "amend-1", "unconfirmed")["status"]
+        == "unconfirmed"
+    )
+    assert repo.update_steering_outcome(session.id, message.id, "turn-1", "amend-1", terminal)["status"] == terminal
+    assert (
+        repo.update_steering_outcome(session.id, message.id, "turn-1", "amend-1", "unconfirmed")["status"] == terminal
+    )
+    assert repo.update_steering_outcome(session.id, message.id, "turn-1", "amend-1", "rejected")["status"] == terminal
+    stored = repo.list_messages(session.id)[0]
+    assert stored.content == "Use euros" and stored.parts[0]["text"] == "Use euros"
+    assert steering_of(stored).status == terminal
+
+
+def test_delete_message_removes_only_that_message_and_restores_the_session_summary(repo):
+    mine = repo.create_session(user_email="a@test.com", surface=Surface.WEB)
+    other = repo.create_session(user_email="b@test.com", surface=Surface.WEB)
+    first = repo.append_message(session_id=mine.id, role="user", content="hello")
+    marker = repo.append_message(session_id=mine.id, role="system", content="/clear")
+    kept = repo.append_message(session_id=other.id, role="user", content="hi")
+    before = repo.get_session(mine.id)
+
+    repo.delete_message(other.id, marker.id)
+    assert [m.id for m in repo.list_messages(mine.id)] == [first.id, marker.id]
+
+    repo.delete_message(mine.id, marker.id)
+
+    assert [m.id for m in repo.list_messages(mine.id)] == [first.id]
+    assert [m.id for m in repo.list_messages(other.id)] == [kept.id]
+    after = repo.get_session(mine.id)
+    assert before.message_count == 2
+    assert after.message_count == 1
+    assert after.last_message_at.replace(tzinfo=after.last_message_at.tzinfo or UTC) == first.created_at.replace(
+        tzinfo=first.created_at.tzinfo or UTC
+    )
+    assert repo.get_session(other.id).message_count == 1

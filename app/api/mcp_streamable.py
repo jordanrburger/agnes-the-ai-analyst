@@ -36,11 +36,13 @@ not ride in on it).
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import os
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from typing import Any
 
 from mcp.server.auth.handlers.revoke import RevocationHandler, RevocationRequest
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -54,8 +56,27 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.mcp.client_name_capture import McpClientNameCapture
-from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
-from app.auth.mcp_oauth import AgnesMCPOAuthProvider
+from app.api.mcp.foundation_tools import (
+    MCP_MAX_REQUEST_BODY_SIZE,
+    SERVER_INSTRUCTIONS,
+    attach_server_instructions,
+    register_foundation_tools,
+)
+from app.auth.mcp_edge_identity import (
+    MAX_ASSERTION_BYTES,
+    EdgeAssertionError,
+    EdgeIdentity,
+    NoActiveAccount,
+    audit_refusal,
+    is_edge_client,
+    mint_edge_token,
+    reported_client_ip,
+    user_for_claims,
+    verify_assertion,
+)
+from app.auth.mcp_edge_identity import STATE_KEY as EDGE_STATE_KEY
+from app.auth.mcp_edge_identity import active_config as edge_active_config
+from app.auth.mcp_oauth import MCP_OAUTH_DEFAULT_SCOPES, AgnesMCPOAuthProvider
 from app.auth.public_url import (
     alias_hosts,
     alias_public_base_url,
@@ -127,6 +148,8 @@ def _transport_label() -> str:
         return "kai"
     if client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID:
         return "native"
+    if is_edge_client(client_id):
+        return "edge"
     return "mcp_streamable"
 
 
@@ -134,7 +157,73 @@ def _admin_gate_closed() -> bool:
     from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
 
     access = get_access_token()
-    return getattr(access, "client_id", None) == NATIVE_SANDBOX_BROKER_CLIENT_ID
+    client_id = getattr(access, "client_id", None)
+    return client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID or is_edge_client(client_id)
+
+
+class _EdgeIdentityMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        state = getattr(app, "state", None)
+        if state is not None:
+            self.state = state
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        cfg = edge_active_config()
+        if cfg is None:
+            await self.app(scope, receive, send)
+            return
+        wanted = cfg.header.lower().encode("latin-1")
+        assertions = [v for k, v in scope["headers"] if k.lower() == wanted]
+        if not assertions:
+            await self.app(scope, receive, send)
+            return
+        from starlette.concurrency import run_in_threadpool
+        from starlette.responses import JSONResponse
+
+        request_id_header = cfg.request_id_header.lower().encode("latin-1")
+        request_id = next(
+            (v.decode("latin-1") for k, v in scope["headers"] if request_id_header and k.lower() == request_id_header),
+            "",
+        )[:128]
+        client_ip = reported_client_ip(scope["headers"], cfg)
+
+        async def refuse(reason: str, subject: str, error: str, status_code: int) -> None:
+            logger.warning("edge identity refused: %s", reason)
+            await run_in_threadpool(audit_refusal, scope, reason, subject, request_id, client_ip)
+            await JSONResponse({"error": error}, status_code=status_code)(scope, receive, send)
+
+        if len(assertions) > 1 or len(assertions[0]) > MAX_ASSERTION_BYTES:
+            await refuse("malformed_header", "", "invalid_edge_assertion", 401)
+            return
+        try:
+            claims = await run_in_threadpool(verify_assertion, assertions[0].decode("latin-1").strip(), cfg)
+        except EdgeAssertionError as exc:
+            await refuse(str(exc), "", "invalid_edge_assertion", 401)
+            return
+        if claims is None:
+            await self.app(scope, receive, send)
+            return
+        try:
+            user = await run_in_threadpool(user_for_claims, claims, cfg)
+        except NoActiveAccount as exc:
+            await refuse(str(exc), str(claims["sub"])[:256], "no_active_account", 403)
+            return
+        token = await run_in_threadpool(mint_edge_token, user)
+        headers = [(k, v) for k, v in scope["headers"] if k.lower() != b"authorization"]
+        headers.append((b"authorization", f"Bearer {token}".encode("latin-1")))
+        state = dict(scope.get("state") or {})
+        state[EDGE_STATE_KEY] = EdgeIdentity(
+            subject=str(claims["sub"]),
+            email=str(claims["email"]),
+            user_id=user["id"],
+            request_id=request_id,
+            client_ip=client_ip,
+        )
+        await self.app({**scope, "headers": headers, "state": state}, receive, send)
 
 
 def _current_caller_id() -> str | None:
@@ -162,6 +251,23 @@ def _current_caller_id() -> str | None:
         return None
     sub = payload.get("sub")
     return str(sub) if sub else None
+
+
+def _current_chat_turn_id() -> str | None:
+    access = get_access_token()
+    if access is None or not access.token:
+        return None
+    try:
+        from app.auth.jwt import verify_token
+        from app.chat.session_status import read_executing_turn
+
+        session_id = (verify_token(access.token) or {}).get("chat_session_id")
+        if not isinstance(session_id, str) or not session_id:
+            return None
+        return read_executing_turn(session_id)
+    except Exception:
+        logger.debug("Streamable MCP: chat turn resolution failed", exc_info=True)
+        return None
 
 
 def _current_caller_agent_id() -> str | None:
@@ -224,6 +330,33 @@ def _caller_may_remember() -> bool:
     return user_memory.caller_may_remember(f"Bearer {access.token}")
 
 
+def _caller_may_search_conversations() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.chat import user_memory
+
+    return user_memory.caller_may_search_conversations(f"Bearer {access.token}")
+
+
+def _caller_may_read_repository() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.api.knowledge_repository import caller_may_read_repository
+
+    return caller_may_read_repository(access.token)
+
+
+def _caller_has_shared_notes() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.api.shared_knowledge import caller_has_shared_notes
+
+    return caller_has_shared_notes(access.token)
+
+
 def _caller_in_artifact_chat() -> bool:
     access = get_access_token()
     if access is None or not access.token:
@@ -234,7 +367,7 @@ def _caller_in_artifact_chat() -> bool:
 
 
 def _oauth_client_registration_options() -> ClientRegistrationOptions:
-    return ClientRegistrationOptions(enabled=True, valid_scopes=["read"], default_scopes=["read"])
+    return ClientRegistrationOptions(enabled=True, valid_scopes=["read"], default_scopes=list(MCP_OAUTH_DEFAULT_SCOPES))
 
 
 def _oauth_revocation_options() -> RevocationOptions:
@@ -256,26 +389,10 @@ class _PublicClientRevocationRequest(RevocationRequest):
 
 
 class _PublicClientRevocationHandler(RevocationHandler):
-    """The SDK's RevocationHandler with the lenient request model above.
-
-    ``handle`` mirrors the SDK implementation except for the model swap —
-    client *authentication* is already auth-method-aware
-    (``ClientAuthenticator.authenticate_request`` skips the secret check for
-    public clients), so only the post-auth form validation needed fixing.
-    Confidential clients are unaffected: a stored secret is still enforced by
-    the authenticator before the form is ever validated.
-
-    Maintenance: the ``mcp>=1.28.1`` floor in pyproject.toml is load-bearing
-    here — older SDK lines have no ``authenticate_request`` (only
-    ``authenticate(client_id, client_secret)``, with form validation running
-    *before* client auth). On an SDK bump, re-diff this method against the
-    SDK's ``RevocationHandler.handle`` (kept 1:1 minus the model) so semantics
-    the SDK adds are not silently dropped, and delete the whole patch once
-    upstream makes ``client_secret`` truly optional.
-    """
+    provider: AgnesMCPOAuthProvider
 
     async def handle(self, request: Request) -> Response:
-        from collections.abc import Awaitable, Callable
+        from collections.abc import Awaitable
         from functools import partial
 
         from mcp.server.auth.errors import stringify_pydantic_error
@@ -309,8 +426,8 @@ class _PublicClientRevocationHandler(RevocationHandler):
             )
 
         loaders: list[Callable[[str], Awaitable[AccessToken | RefreshToken | None]]] = [
-            self.provider.load_access_token,
-            partial(self.provider.load_refresh_token, client),
+            self.provider.load_access_token_for_revocation,
+            partial(self.provider.load_refresh_token_for_revocation, client),
         ]
         if revocation_request.token_type_hint == "refresh_token":
             loaders = list(reversed(loaders))
@@ -593,6 +710,37 @@ class _FixMcpOAuthResourceMetadataMiddleware:
         await self.app(scope, receive, send_wrapper)
 
 
+class _UnpinnedDiscoveryFromRequestMiddleware:
+    _PATHS = ("/.well-known/oauth-authorization-server", _MCP_OAUTH_PROTECTED_RESOURCE_PATH)
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+        self._router = None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and pinned_public_base_url() is None:
+            root_path = scope.get("root_path", "")
+            tail = scope["path"].removeprefix(root_path)
+            if tail in self._PATHS:
+                if self._router is None:
+                    from mcp.server.auth.routes import cors_middleware
+                    from starlette.routing import Route, Router
+
+                    self._router = Router(
+                        routes=[
+                            Route(
+                                r.path,
+                                endpoint=cors_middleware(r.endpoint, ["GET", "OPTIONS"]),
+                                methods=["GET", "OPTIONS"],
+                            )
+                            for r in _mcp_oauth_discovery_routes()
+                        ]
+                    )
+                await self._router({**scope, "path": tail, "raw_path": tail.encode(), "root_path": ""}, receive, send)
+                return
+        await self._app(scope, receive, send)
+
+
 class _PatchPublicClientDiscoveryMiddleware:
     """Append 'none' to the advertised auth-method lists in FastMCP's OAuth discovery.
 
@@ -693,6 +841,7 @@ def _make_streamable_app() -> ASGIApp:
         auth=auth,
         auth_server_provider=provider,
     )
+    attach_server_instructions(mcp)
     surface_tool_failure_reasons(mcp)
 
     # ── tools ─────────────────────────────────────────────────────────────
@@ -724,7 +873,9 @@ def _make_streamable_app() -> ASGIApp:
     # so VS Code native MCP proceeds with Dynamic Client Registration.
     patched = _PatchPublicClientDiscoveryMiddleware(wrapped)
     patched.state = inner.state  # type: ignore[attr-defined]
-    return McpClientNameCapture(patched)
+    discovery = _UnpinnedDiscoveryFromRequestMiddleware(patched)
+    discovery.state = inner.state  # type: ignore[attr-defined]
+    return _EdgeIdentityMiddleware(McpClientNameCapture(discovery))
 
 
 def _caller_graph_disabled() -> bool:
@@ -734,6 +885,13 @@ def _caller_graph_disabled() -> bool:
     from app.auth.access import token_graph_disabled
 
     return token_graph_disabled(access.token)
+
+
+def _caller_is_person() -> bool:
+    from app.auth.agent_management import is_person_agent_token
+
+    access = get_access_token()
+    return access is not None and is_person_agent_token(access.token)
 
 
 def _register_dynamic_tools(mcp: MCPServer) -> None:
@@ -752,6 +910,10 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             admin_closed_fn=_admin_gate_closed,
             passthrough_caller_fn=_current_passthrough_caller,
             caller_graph_disabled_fn=_caller_graph_disabled,
+            caller_may_search_fn=_caller_may_search_conversations,
+            caller_may_read_repository_fn=_caller_may_read_repository,
+            caller_has_shared_notes_fn=_caller_has_shared_notes,
+            caller_is_person_fn=_caller_is_person,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")
@@ -761,3 +923,20 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
         install_tool_call_audit(mcp, caller_id_fn=_current_passthrough_caller)
     except Exception:
         logger.exception("Streamable MCP: tool-call audit install failed")
+    mcp.middleware.append(_mark_always_loaded_tools)
+
+
+async def _mark_always_loaded_tools(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
+    result = await call_next(ctx)
+    if getattr(ctx, "method", None) != "tools/list" or _transport_label() != "native":
+        return result
+    from app.chat import tool_search
+
+    try:
+        if not await asyncio.to_thread(tool_search.tool_search_enabled):
+            return result
+        names = await asyncio.to_thread(tool_search.always_loaded_tool_names)
+        return tool_search.mark_always_loaded(result, names)
+    except Exception:
+        logger.exception("Streamable MCP: always-loaded tool marking failed; listing tools unmarked")
+        return result

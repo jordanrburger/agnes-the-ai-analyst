@@ -67,6 +67,20 @@ def test_default_contains_server_url(conn):
     assert "https://myagnes.example.com" in out
 
 
+@pytest.mark.parametrize("public_url", ["https://agnes.example.com", ""])
+def test_sandbox_links_never_use_the_internal_address(conn, monkeypatch, public_url):
+    for key in ("AGNES_BASE_URL", "SERVER_URL"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PUBLIC_URL", public_url)
+    out = compute_default_claude_md(conn, user=_user(), server_url="http://app:8000", is_sandbox=True)
+    assert len([line for line in out.splitlines() if "app:8000" in line]) <= 1
+    assert re.search(r"app:8000/\S", out) is None
+    if public_url:
+        assert f"{public_url}/admin" in out
+    else:
+        assert re.search(r"https?://\S+/admin", out) is None
+
+
 def test_default_contains_user_reference(conn):
     # The footer uses `user.name or user.email` — a user with no name falls back to email.
     user_no_name = {"id": "u1", "email": "bob@example.com", "name": "", "is_admin": False, "groups": []}
@@ -300,6 +314,7 @@ def test_context_exposes_all_documented_keys(conn):
         "now",
         "today",
         "graph",
+        "metric_governance",
     ):
         assert key in ctx, f"missing context key: {key}"
 
@@ -1190,6 +1205,55 @@ class TestDocumentsCollectionsInventory:
         assert "### Your collections" not in out
         assert f"(`{cid}`)" not in out
 
+    def test_a_scoped_agents_inventory_holds_only_its_scope(self, conn, monkeypatch):
+        from app.auth.session_principal import AgentPrincipal
+        from app.resource_types import ResourceType
+
+        _make_admin(conn)
+        in_scope = _seed_collection("In scope")
+        out_of_scope = _seed_collection("Out of scope")
+        agent = AgentPrincipal(
+            session_id="s1",
+            agent_id="a1",
+            owner_user_id="u1",
+            owner_email="alice@example.com",
+            intersection={
+                ResourceType.COLLECTION.value: frozenset({in_scope}),
+                ResourceType.MARKETPLACE_PLUGIN.value: frozenset({"m-in/p1"}),
+            },
+        )
+        _seed_table(conn, table_id="t-bq", name="events", source_type="bigquery")
+        caller = _user(is_admin=True)
+        from types import SimpleNamespace
+
+        import src.marketplace_filter as mf
+
+        def _served(slug, name):
+            return {"marketplace_id": slug, "marketplace_slug": slug, "original_name": name}
+
+        owner_served = [_served("m-in", "p1"), _served("m-out", "p2")]
+        monkeypatch.setattr(mf, "resolve_allowed_plugins", lambda _c, _u: [dict(e) for e in owner_served])
+        monkeypatch.setattr(mf, "required_plugin_keys", lambda _c, _u: {("m-in", "p1"), ("m-out", "p2")})
+        monkeypatch.setattr(
+            mf, "user_curated_subscriptions_repo", lambda: SimpleNamespace(subscribed_set=lambda _u: set())
+        )
+        monkeypatch.setattr(mf, "user_store_installs_repo", lambda: SimpleNamespace(list_for_user=lambda *_a, **_k: []))
+
+        whole = build_claude_md_context(conn, user=caller, server_url="https://example.com")
+        assert {c["id"] for c in whole["collections"]["entries"]} == {in_scope, out_of_scope}
+        assert [t["name"] for t in whole["tables"]] == ["events"]
+        assert {m["slug"] for m in whole["marketplaces"]} == {"m-in", "m-out"}
+
+        scoped = build_claude_md_context(conn, user=caller, server_url="https://example.com", access_reader=agent)
+        assert {c["id"] for c in scoped["collections"]["entries"]} == {in_scope}
+        assert scoped["collections"]["total"] == 1
+        assert scoped["tables"] == []
+        assert {m["slug"] for m in scoped["marketplaces"]} == {"m-in"}
+
+        rendered = render_claude_md(conn, user=caller, server_url="https://example.com", access_reader=agent)
+        assert f"(`{in_scope}`)" in rendered
+        assert f"(`{out_of_scope}`)" not in rendered
+
     def test_inventory_is_capped_and_says_so(self, conn):
         from src.claude_md import PROMPT_COLLECTIONS_LIMIT
 
@@ -1251,3 +1315,29 @@ def test_metric_sql_from_the_overview_is_named_canonical_but_invention_stays_for
 
 def test_the_cli_branch_ignores_the_flag_entirely(conn):
     assert _render(conn, has_cli=True, data_overview=True) == _render(conn, has_cli=True)
+
+
+def test_definition_order_follows_metric_governance(conn, monkeypatch):
+    from tests.metric_governance_helpers import enable_metric_governance
+
+    off = _collapse_ws(
+        _section(render_claude_md(conn, user=_user(), server_url="https://example.com"), "## Metrics Workflow")
+    )
+    assert "Which definition to use first" not in off
+    assert "certified-query" not in off
+
+    enable_metric_governance(monkeypatch)
+    cli = _collapse_ws(
+        _section(render_claude_md(conn, user=_user(), server_url="https://example.com"), "## Metrics Workflow")
+    )
+    assert "Which definition to use first" in cli
+    assert cli.index("An approved metric") < cli.index("A certified query") < cli.index("Any other registered metric")
+    assert "agnes certified-query list" in cli
+
+    mcp = _collapse_ws(
+        _section(
+            render_claude_md(conn, user=_user(), server_url="https://example.com", has_cli=False), "## Metrics Workflow"
+        )
+    )
+    assert "certified_queries_list" in mcp
+    assert "agnes certified-query" not in mcp

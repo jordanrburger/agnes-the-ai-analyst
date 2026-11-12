@@ -6,7 +6,7 @@ Commands:
   list    [--json]
   show    <id>       [--limit N] [--offset N] [--q TERM] [--json]
   upload    <id> <path...>   (multipart POST per file)
-  cat       <id> <file_id>   [--offset N] [--limit N] [--json]  (whole file by default)
+  cat       <id> <file_id>   [--offset N] [--limit N] [--json] [--raw]  (whole file by default)
   reingest  <id> <file_id>   (re-run ingestion for one file)
   rm        <id>       [--yes]
   rm-file   <id> <file_id>   [--yes]
@@ -22,6 +22,7 @@ from typing import NoReturn
 import typer
 
 from cli.api_paths import encode_segment
+from cli.commands.library import render_typed_error
 from cli.query_hints import collection_file_not_found_hint
 from cli.v2_client import (
     V2ClientError,
@@ -77,6 +78,8 @@ def create_collection(
     try:
         body = api_post_json("/api/collections", payload)
     except V2ClientError as exc:
+        if as_json:
+            render_typed_error(exc, as_json=True)
         typer.echo(str(exc), err=True)
         raise typer.Exit(1)
 
@@ -108,11 +111,14 @@ def edit_collection(
         help='New description; pass an empty string ("") to clear it',
     ),
     slug: str | None = typer.Option(
-        None, "--slug", help="New URL slug (normalized to [a-z0-9-]); changes the /library/<slug> URL"
+        None, "--slug", help="New URL slug (normalized to \\[a-z0-9-]); changes the /library/<slug> URL"
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Edit a collection's name, description or slug (owner or admin).
+    """Edit a collection's name, description or slug.
+
+    Allowed for the owner, or an admin on a full-surface credential (browser
+    session, regular personal access token or --as-admin workspace).
 
     Only the options you pass are changed — anything omitted is left alone.
     Renaming does NOT move the slug, so links already handed out keep working;
@@ -217,8 +223,10 @@ def search_collections(
         typer.echo(str(exc), err=True)
         raise typer.Exit(1)
 
+    from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
+
     if as_json:
-        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        typer.echo(json_lib.dumps(mark_knowledge_json(body), indent=2, default=str))
         return
     results = body.get("results", [])
     if not results:
@@ -235,9 +243,11 @@ def search_collections(
         else:
             typer.echo("No matches.")
         return
+    lines = []
     for r in results:
         loc = r.get("filename") or r.get("file_id")
-        typer.echo(f"[{r.get('score')}] {loc} #{r.get('ordinal')}: {(r.get('text') or '')[:120]}")
+        lines.append(f"[{r.get('score')}] {loc} #{r.get('ordinal')}: {(r.get('text') or '')[:120]}")
+    typer.echo(fence_knowledge_text("\n".join(lines)))
 
 
 # ---------------------------------------------------------------------------
@@ -421,6 +431,9 @@ def cat_file(
         None, "--limit", min=1, help="Print at most N characters (default: the whole file)"
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit one page of the raw preview payload"),
+    raw: bool = typer.Option(
+        False, "--raw", help="Print the text byte-exact, with no untrusted-content notice or fence (for `> file`)"
+    ),
 ):
     """Print one file's extracted text — the whole file (requires access to the collection).
 
@@ -430,7 +443,15 @@ def cat_file(
     and prints everything. `--offset N` starts N characters in, `--limit N`
     stops after N characters (and says so on stderr rather than handing back
     a silent prefix), `--json` emits a single page as the server sent it.
+
+    The text was written by whoever authored the file, so by default it is
+    printed as UNTRUSTED content: a notice line, then the text between two
+    ``<<<UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>`` fence lines (unchanged
+    between them). ``--raw`` prints the text byte-exact instead, and
+    ``--json`` adds ``untrusted`` and ``notice`` to the page.
     """
+    from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
+
     path = f"/api/collections/{collection_id}/files/{file_id}/preview"
 
     def _page(at: int, want: int | None) -> dict:
@@ -444,7 +465,7 @@ def cat_file(
             raise typer.Exit(1)
 
     if as_json:
-        typer.echo(json_lib.dumps(_page(offset, limit), indent=2, default=str))
+        typer.echo(json_lib.dumps(mark_knowledge_json(_page(offset, limit)), indent=2, default=str))
         return
 
     out = _page(offset, limit)
@@ -473,9 +494,13 @@ def cat_file(
     at = offset
     remaining = limit
     printed = 0
+    pages: list[str] = []
     while True:
         text = out.get("text") or ""
-        typer.echo(text, nl=False)
+        if raw:
+            typer.echo(text, nl=False)
+        else:
+            pages.append(text)
         printed += len(text)
         if remaining is not None:
             remaining -= len(text)
@@ -486,7 +511,8 @@ def cat_file(
             break
         at = nxt
         out = _page(at, remaining)
-    typer.echo()
+    if not raw:
+        typer.echo(fence_knowledge_text("".join(pages)))
 
     if out.get("truncated"):
         nxt = out.get("next_offset")
@@ -668,7 +694,11 @@ def remove_collection(
     collection_id: str = typer.Argument(..., help="Collection ID to delete"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Soft-delete a collection (owner or admin)."""
+    """Soft-delete a collection.
+
+    Allowed for the owner, or an admin on a full-surface credential (browser
+    session, regular personal access token or --as-admin workspace).
+    """
     if not yes:
         confirmed = typer.confirm(f"Delete collection {collection_id}?")
         if not confirmed:

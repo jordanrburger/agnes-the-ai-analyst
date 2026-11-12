@@ -224,6 +224,7 @@ def share_targets(user_id: str, *, is_admin: bool = False) -> list[ShareTarget]:
     offered "everyone" twice — once as the scope and once as a group that
     grants the same thing.
     """
+    from app.auth.super_admin import is_super_admin_group
     from src.db import SYSTEM_EVERYONE_GROUP
     from src.repositories import user_group_members_repo, user_groups_repo
 
@@ -239,7 +240,7 @@ def share_targets(user_id: str, *, is_admin: bool = False) -> list[ShareTarget]:
 
     for g in groups:
         gid = g.get("id") or g.get("group_id")
-        if not gid or g.get("name") == SYSTEM_EVERYONE_GROUP:
+        if not gid or g.get("name") == SYSTEM_EVERYONE_GROUP or is_super_admin_group(g):
             continue
         targets.append(ShareTarget(id=gid, name=g.get("name") or gid, is_everyone=False))
     return targets
@@ -320,6 +321,21 @@ def approval_gated(resource_type: str, resource_id: str) -> bool:
     return False
 
 
+def visible_share_group_names(granted: set[str], user_id: str, *, can_share: bool) -> list[str]:
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    if not can_share and EVERYONE_TARGET_ID in granted:
+        return []
+    named = set(granted) - {EVERYONE_TARGET_ID}
+    try:
+        if not can_share:
+            named &= set(user_group_members_repo().list_groups_for_user(user_id))
+        return sorted(user_groups_repo().list_names_by_ids(named), key=str.casefold)
+    except Exception:
+        logger.warning("visible_share_group_names failed", exc_info=True)
+        return []
+
+
 def visibility_from_group_ids(granted: set[str] | frozenset[str]) -> str:
     """``private`` | ``shared`` | ``workspace`` from an already-read audience
     set — so a caller that batched the read through
@@ -341,11 +357,24 @@ def artifact_audience(resource_id: str) -> str | None:
         return None
     if row.get("status") == "trashed":
         return None
-    if row.get("visibility") == "instance" and row.get("instance_audience") == "everyone":
+    from app.artifacts.access import everyone_column_active, public_link_active
+
+    if everyone_column_active(row):
         return "everyone"
-    if row.get("visibility") == "public":
+    if public_link_active(row):
         return "public_link"
     return None
+
+
+def _ended_artifact_targets(artifact_id: str) -> set[tuple[str, str]]:
+    from src.repositories import artifact_access_ends_repo
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        rows = artifact_access_ends_repo().list_for(artifact_id)
+    except RequiresPostgresBackend:
+        return set()
+    return {(str(r["target_kind"]), str(r["target_id"])) for r in rows if r.get("ended")}
 
 
 def visibility_for(resource_type: str, resource_id: str) -> str:
@@ -373,14 +402,22 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
     """
     if resource_type == "artifact" and artifact_audience(resource_id) == "everyone":
         return "workspace"
-    visibility = visibility_from_group_ids(current_share_group_ids(resource_type, resource_id))
+    ended = _ended_artifact_targets(resource_id) if resource_type == "artifact" else set()
+    group_ids = current_share_group_ids(resource_type, resource_id)
+    if ended:
+        group_ids = {
+            g for g in group_ids if (("everyone", "") if g == EVERYONE_TARGET_ID else ("group", g)) not in ended
+        }
+    visibility = visibility_from_group_ids(group_ids)
     if visibility == "private" and resource_type == "artifact":
         try:
             from src.repositories import artifacts_repo
             from src.repository_errors import RequiresPostgresBackend
 
             repo = artifacts_repo()
-            if repo.share_user_ids(resource_id) or repo.grants_for(resource_id):
+            users = [u for u in repo.share_user_ids(resource_id) if ("user", str(u)) not in ended]
+            roles = [r for r in repo.grants_for(resource_id) if ("group", str(r.get("group_id"))) not in ended]
+            if users or roles:
                 return "shared"
         except RequiresPostgresBackend:
             # Direct grants are a PG-only surface (A3 ratchet) — a
@@ -494,8 +531,13 @@ def _latest_unseen_declines(resource_type: str, resource_ids: Collection[str]) -
         return {}
     try:
         from src.repositories import share_requests_repo
+        from src.request_memo import memoized
 
-        rows = share_requests_repo().list_latest_per_group(resource_type, sorted(set(resource_ids)))
+        ids = sorted(set(resource_ids))
+        rows = memoized(
+            ("share_requests_latest_per_group", resource_type, tuple(ids)),
+            lambda: share_requests_repo().list_latest_per_group(resource_type, ids),
+        )
     except Exception:
         return {}
     carrier = carrier_group_id()
@@ -808,6 +850,56 @@ def agent_is_ready(agent_id: str) -> bool:
 
     row = agents_repo().get_by_id(agent_id)
     return bool(row) and (row.get("is_default") or (row.get("status") or "draft") == "ready")
+
+
+def _collection_grants(resource_id: str) -> list[dict[str, Any]]:
+    from src.repositories import resource_grants_repo
+
+    return [
+        g
+        for g in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value)
+        if g["resource_id"] == resource_id
+    ]
+
+
+def collection_levels(resource_id: str) -> dict[str, str]:
+    from src.grant_access_levels import of as level_of
+    from src.grant_scopes import reaches_everyone
+
+    carrier = carrier_group_id()
+    return {
+        EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"]: level_of(g)
+        for g in _collection_grants(resource_id)
+    }
+
+
+def set_collection_levels(
+    *,
+    resource_id: str,
+    levels: dict[str, str],
+    actor_id: str,
+    is_admin: bool = False,
+) -> dict[str, str]:
+    from src.grant_access_levels import EDIT, READ
+    from src.grant_access_levels import of as level_of
+    from src.grant_scopes import reaches_everyone
+    from src.repositories import resource_grants_repo
+
+    if levels.get(EVERYONE_TARGET_ID, READ) != READ:
+        raise ValueError("everyone_is_read_only")
+    allowed = shareable_group_ids(actor_id, is_admin=is_admin)
+    carrier = carrier_group_id()
+    grants_repo = resource_grants_repo()
+    for g in _collection_grants(resource_id):
+        audience = EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"]
+        if audience not in allowed:
+            continue
+        wanted = levels.get(audience, READ)
+        if wanted not in (READ, EDIT):
+            raise ValueError("invalid_level")
+        if level_of(g) != wanted:
+            grants_repo.update_access_level(g["id"], wanted)
+    return collection_levels(resource_id)
 
 
 def set_shares(

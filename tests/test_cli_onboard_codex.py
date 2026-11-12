@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,7 @@ def _contain_update_check_switch(monkeypatch):
 def harness(monkeypatch, tmp_path):
     state = {"on_path": {"git", "codex"}, "cli_calls": [], "init_kwargs": []}
 
-    monkeypatch.setattr(onb.shutil, "which", lambda name: f"/usr/bin/{name}" if name in state["on_path"] else None)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}" if name in state["on_path"] else None)
     monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "no-bootstrap-token")
     monkeypatch.setattr("cli.commands.init.init", lambda **kw: state["init_kwargs"].append(kw))
 
@@ -109,7 +110,7 @@ def test_codex_install_hint_names_the_package():
 def test_preflight_lists_only_what_the_selected_clients_need(monkeypatch):
     from cli.clients import codex
 
-    monkeypatch.setattr(onb.shutil, "which", lambda name: None)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
     monkeypatch.setattr(codex, "_app_bundled_codex", list)
     detail = onb._step_preflight(["codex"])["detail"]
     assert "codex" in detail and "claude" not in detail
@@ -206,7 +207,7 @@ def test_preflight_and_handoff_use_the_chatgpt_app_codex(monkeypatch, tmp_path):
     bundled.parent.mkdir(parents=True)
     bundled.write_text("#!/bin/sh\n")
     bundled.chmod(0o755)
-    monkeypatch.setattr(onb.shutil, "which", lambda name: "/usr/bin/git" if name == "git" else None)
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/git" if name == "git" else None)
     monkeypatch.setattr(codex, "_app_bundled_codex", lambda: [bundled])
     assert onb._step_preflight(["codex"])["status"] == "ok"
     monkeypatch.setattr(onb.sys, "platform", "darwin")

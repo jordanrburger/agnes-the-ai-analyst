@@ -186,3 +186,78 @@ def test_a_moved_check_time_shows_the_catch_up_sweep_as_due_now(svc, repos, cert
 
     now = datetime(2026, 10, 12, 10, 0, tzinfo=UTC)
     assert next_scheduled_sweep(certified["query"]["id"], now) == now
+
+
+def test_auto_refresh_covers_a_certified_entry_only_with_the_switch_on_and_a_healthy_certification(
+    svc, repos, certified, live, sync_states, monkeypatch
+):
+    certification = certified["certify"]()
+    certified["check"](certification)
+    sql_entry = {"name": "raw_orders", "sql": "SELECT 1 AS n FROM orders", "description": None}
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY), sql_entry])
+
+    assert live.auto_refresh_candidates(pub) == []
+
+    certified["repo"].set_refresh_on_open(certified["query"]["id"], True)
+    assert live.auto_refresh_candidates(pub) == ["big"]
+    due = {q["name"]: q["auto_refresh_due"] for q in live.manifest_for(pub, viewer={"id": "u1"})["queries"]}
+    assert due == {"big": True, "raw_orders": False}
+
+    out = live.refresh_shared(pub, actor_user_id="u1", only=["big", "raw_orders"], auto=True)
+    assert out["refreshed"] is True
+    assert repos["data"].get(pub["id"], "big")["refreshed_at"] is not None
+    assert repos["data"].get(pub["id"], "raw_orders") is None
+    assert live.auto_refresh_candidates(pub) == []
+
+    monkeypatch.setattr(live, "_interval", lambda artifact: 0)
+    assert live.auto_refresh_candidates(pub) == []
+    sync_states.states["subs_tbl"]["last_sync"] = datetime.now(UTC)
+    assert live.auto_refresh_candidates(pub) == ["big"]
+
+    certified["check"](certification, age=timedelta(hours=30))
+    assert live.auto_refresh_candidates(pub) == []
+
+    certified["check"](certification)
+    assert live.auto_refresh_candidates(pub) == ["big"]
+    certified["repo"].revoke_active(certified["query"]["id"], "u1", "wrong")
+    assert live.auto_refresh_candidates(pub) == []
+
+
+def test_a_certified_entry_over_two_tables_is_due_when_only_the_second_resyncs(catalog, sync_states, tmp_path):
+    import os
+    import time
+
+    from src.artifacts import certified_entries
+    from src.artifacts.queries import Query
+
+    parquet = tmp_path / "extracts" / "local" / "data" / "orders.parquet"
+    parquet.write_bytes(b"PAR1")
+    os.utime(parquet, (time.time() - 3600, time.time() - 3600))
+    catalog.rows.append({"id": "orders_tbl", "name": "orders", "query_mode": "local"})
+    first = datetime.now(UTC) - timedelta(minutes=5)
+    sync_states.states["subs_tbl"]["last_sync"] = first
+    sync_states.states["orders_tbl"] = {"hash": "h2", "last_sync": first, "key_kind": "id"}
+    query = Query(
+        name="big",
+        sql="",
+        description=None,
+        max_rows=None,
+        certified={"slug": SLUG, "params": {}},
+        pin={"tables": ["subs_tbl", "orders_tbl"]},
+    )
+    stored = {
+        "evidence": {
+            "kind": "certified_query",
+            "dependencies": [
+                {"table_id": "subs_tbl", "as_of": first.isoformat()},
+                {"table_id": "orders_tbl", "as_of": first.isoformat()},
+            ],
+        }
+    }
+    now = datetime.now(UTC)
+
+    assert certified_entries._source_is_newer_than_result(query, now, stored, catalog.rows) is False
+    sync_states.states["orders_tbl"]["last_sync"] = first + timedelta(minutes=2)
+    assert certified_entries._source_is_newer_than_result(query, now, stored, catalog.rows) is True
+    catalog.rows[1]["query_mode"] = "remote"
+    assert certified_entries._source_is_newer_than_result(query, now, stored, catalog.rows) is False

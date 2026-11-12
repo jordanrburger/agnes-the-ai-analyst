@@ -2,7 +2,8 @@ import { Note, StateView } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import type { Group } from './api'
 import type { Server } from './lister'
-import { emptied, fullySkipped, keptWords, plural, type FetchState } from './model'
+import { emptied, fullySkipped, keptWords, type FetchState } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface PreviewProps {
   server: Server | undefined
@@ -10,6 +11,7 @@ export interface PreviewProps {
   draining: boolean
   chosen: Set<string>
   groups: Group[]
+  appsPage: boolean
 }
 
 function Empty({ title, message }: { title: string; message: string }) {
@@ -25,12 +27,12 @@ function Empty({ title, message }: { title: string; message: string }) {
   )
 }
 
-export function Preview({ server, fetch, draining, chosen, groups }: PreviewProps) {
+export function Preview({ server, fetch, draining, chosen, groups, appsPage }: PreviewProps) {
   if (!server)
     return (
       <Empty
         title="Nothing to show yet"
-        message="Choose a server and read its app list. What you leave on will appear here, exactly as the groups you grant will find it in their Library."
+        message={`Choose a server and read its app list. What you leave on will appear here, exactly as the groups you grant will find it ${appsPage ? 'on their Apps page' : 'in their Library'}.`}
       />
     )
   if (draining)
@@ -62,7 +64,7 @@ export function Preview({ server, fetch, draining, chosen, groups }: PreviewProp
     return (
       <Empty
         title="None of them could be read"
-        message={`${server.name} listed ${plural(result.skipped, 'app', 'apps')}, but the columns did not match what Agnes expects.${kept > 0 ? keptWords(kept) : ''} Step 2 has the details.`}
+        message={`${server.name} listed ${pluralize(result.skipped, 'app', 'apps')}, but the columns did not match what Agnes expects.${kept > 0 ? keptWords(kept) : ''} Step 2 has the details.`}
       />
     )
   if (emptied(result))

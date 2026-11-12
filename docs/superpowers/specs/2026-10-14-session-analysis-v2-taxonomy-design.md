@@ -255,8 +255,12 @@ There is **one LLM call per new or drifted Topic**, made by a
   an existing node's, or is within `SequenceMatcher` ≥ 0.85 of one, is
   coerced onto the existing node.
 - A new Topic name colliding with an active Topic name gets one regenerate
-  call, given the colliding names. If it still collides, it falls back to the
-  medoid's `task_label`. This is increment 5's QA stage, narrowed to new names.
+  call, given the colliding names. If it still equals another Topic's name,
+  the model's proposed name gets a short suffix (" (2)", " (3)", …) that makes
+  it unique; a generic-only name that equals no other is kept as proposed. It
+  never falls back to the medoid's `task_label`: that is one person's
+  conversation condensed into a few words, and a Topic name is seen by admins
+  and agents. This is increment 5's QA stage, narrowed to new names.
 - A name made only of generic words ("data analysis", "support requests") is
   treated as a collision. The generic-word list is a constant beside the
   prompt.

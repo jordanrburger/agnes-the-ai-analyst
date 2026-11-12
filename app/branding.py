@@ -424,7 +424,7 @@ def brand_css_overrides() -> dict[str, str]:
 # SPA mount: the brand's whole theme, scoped
 # --------------------------------------------------------------------------
 
-SPA_DESIGN_TOKEN_SELECTOR: Final = "#agnes-spa, .tailwindcss-preflight, body > [role=toolbar]"
+SPA_DESIGN_TOKEN_SELECTOR: Final = "#agnes-spa, .tailwindcss-preflight, body > [role=toolbar], [class~='tw:z-overlay']"
 
 SPA_TOKEN_SELECTOR: Final = (
     "#agnes-spa#agnes-spa, #agnes-spa#agnes-spa .tailwindcss-preflight, "
@@ -432,7 +432,8 @@ SPA_TOKEN_SELECTOR: Final = (
     "[data-agnes-spa-portal][data-agnes-spa-portal] .tailwindcss-preflight, "
     "body > [role=toolbar][role=toolbar], "
     "body > [role=toolbar][role=toolbar] .tailwindcss-preflight, "
-    ".tailwindcss-preflight.tailwindcss-preflight"
+    ".tailwindcss-preflight.tailwindcss-preflight, "
+    "[class~='tw:z-overlay'][class~='tw:z-overlay']"
 )
 
 

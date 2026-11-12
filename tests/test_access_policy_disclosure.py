@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -603,6 +604,10 @@ class TestPullWritesAccessPolicyRules:
         assert "orders" in text
         assert "line_items" not in text
         assert result.access_policy_tables == 1
+
+        os.utime(target, ns=(1_000_000_000, 1_000_000_000))
+        run_pull(server_url="http://x", token="t", workspace=tmp_path)
+        assert target.stat().st_mtime_ns == 1_000_000_000
 
     def test_no_policied_tables_writes_nothing(self, tmp_path, monkeypatch):
         from cli.lib.pull import run_pull

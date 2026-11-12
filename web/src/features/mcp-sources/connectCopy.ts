@@ -1,6 +1,5 @@
 import type { ConnectPhase, ErrorLink } from './connectReducer'
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const withoutTrailingDot = (text: string) => text.replace(/[.\s]+$/, '')
 
@@ -62,23 +61,23 @@ export function grantedLines(
   brand: string,
 ): string[] {
   const lines = [
-    `${plural(registered, 'tool')} registered and shared with ${plural(groups, 'group')}.`,
+    `${pluralize(registered, 'tool')} registered and shared with ${pluralize(groups, 'group')}.`,
   ]
   if (adminOnly > 0) {
     lines.push(
-      `${plural(adminOnly, 'write tool')} stay${adminOnly === 1 ? 's' : ''} admin-only until you allow ${adminOnly === 1 ? 'it' : 'them'} one by one from the source's page.`,
+      `${pluralize(adminOnly, 'write tool')} ${pluralWord(adminOnly, 'stays', 'stay')} admin-only until you allow ${pluralWord(adminOnly, 'it', 'them')} one by one from the source's page.`,
     )
   }
   if (skipped.length > 0) {
     lines.push(
-      `${skipped.join(', ')} ${skipped.length === 1 ? 'was' : 'were'} not registered because ${brand} reserves ${skipped.length === 1 ? 'that name' : 'those names'}.`,
+      `${skipped.join(', ')} ${pluralWord(skipped.length, 'was', 'were')} not registered because ${brand} reserves ${pluralWord(skipped.length, 'that name', 'those names')}.`,
     )
   }
   return lines
 }
 
 export const grantSkippedLines = (registered: number, name: string) => [
-  `${plural(registered, 'tool')} registered, but no group can use ${name} yet.`,
+  `${pluralize(registered, 'tool')} registered, but no group can use ${name} yet.`,
   "Open the source to give a group access when you're ready.",
 ]
 

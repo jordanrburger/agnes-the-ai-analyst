@@ -178,7 +178,7 @@ describe('PageHeader action slots and status', () => {
       <PageHeader
         title="CRM"
         kind="data"
-        status={{ label: 'Not downloaded', hint: 'Download it to query locally.' }}
+        status={{ label: 'Not downloaded', tone: 'draft', hint: 'Download it to query locally.' }}
       />,
     )
     const badges = container.querySelector('.page-header__badges') as HTMLElement

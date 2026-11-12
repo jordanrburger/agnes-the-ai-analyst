@@ -59,6 +59,12 @@ describe('IndexBody row actions', () => {
     expect(onSelect).toHaveBeenCalledTimes(1)
   })
 
+  it('renders the quiet form without an overflow menu when it has no menu', () => {
+    render(body({ rowActions: { quick: (r) => <button>Pin {r.name}</button> } }))
+    expect(screen.getByRole('button', { name: 'Pin Alpha' })).toBeInTheDocument()
+    expect(screen.queryAllByRole('button', { expanded: false })).toHaveLength(0)
+  })
+
   it('puts the same quiet actions in the card footer', () => {
     render(
       body({
@@ -146,6 +152,14 @@ describe('IndexBody layout', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Group, 2/ }))
     expect(screen.getByText('Alpha')).toBeInTheDocument()
   })
+
+  it('announces group rows at the level the host gives them', () => {
+    const groups = [{ key: 'g', label: 'Group', rows: ROWS }]
+    const { rerender } = render(body({ rows: undefined, groups }))
+    expect(screen.getByRole('heading', { name: /^Group/ })).toHaveAttribute('aria-level', '2')
+    rerender(body({ rows: undefined, groups, groupHeadingLevel: 4 }))
+    expect(screen.getByRole('heading', { level: 4, name: /^Group/ })).toBeInTheDocument()
+  })
 })
 
 describe('IndexBody selection slot', () => {
@@ -174,5 +188,28 @@ describe('IndexBody selection slot', () => {
     expect(onChange).toHaveBeenCalledWith(new Set(['b', 'a']))
     expect(screen.getAllByRole('checkbox')).toHaveLength(2)
     expect(screen.getAllByText('some selected')).toHaveLength(2)
+  })
+})
+
+describe('IndexBody lone header', () => {
+  it('hides the header row when the name is the only column shown', () => {
+    render(body({ hideLoneHeader: true, compact: true }))
+    expect(screen.queryByRole('columnheader', { name: 'Name' })).toBeNull()
+    expect(screen.getByText('Alpha')).toBeInTheDocument()
+  })
+
+  it.each<[string, Partial<IndexBodyProps<Row>>, string]>([
+    ['once another column is on', {}, 'Owner'],
+    [
+      'when it carries select all',
+      {
+        compact: true,
+        selection: { selected: new Set(), onChange: () => {}, label: (r) => `Select ${r.name}` },
+      },
+      'Name',
+    ],
+  ])('keeps the header row %s', (_case, props, header) => {
+    render(body({ hideLoneHeader: true, ...props }))
+    expect(screen.getByRole('columnheader', { name: header })).toBeInTheDocument()
   })
 })

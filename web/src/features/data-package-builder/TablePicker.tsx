@@ -1,7 +1,7 @@
-import { Button, Checkbox } from '@keboola/design'
-import { useState } from 'react'
-import { ListSearch, LongList, StateView, matchesAllTerms } from '../../patterns'
-import { DialogShell } from '../../patterns/DialogShell'
+import { ButtonInline } from '@keboola/design'
+import { AppLink } from '../../patterns'
+import { ResourcePicker } from '../../patterns/ResourcePicker'
+import { CONNECT_HREF, REGISTER_HREF } from './storedDraft'
 import type { RegistryTable } from './api'
 
 const NOUN = { one: 'table', other: 'tables' }
@@ -21,89 +21,67 @@ export interface TablePickerProps {
   chosen: string[]
   onAdd: (ids: string[]) => void
   onDismiss: () => void
+  onLeave?: (href: string) => void
 }
 
-export function TablePicker({ open, tables, chosen, onAdd, onDismiss }: TablePickerProps) {
-  const [term, setTerm] = useState('')
-  const [picked, setPicked] = useState<string[]>([])
-  const available = tables.filter((table) => !chosen.includes(table.id))
-  const close = () => {
-    setPicked([])
-    setTerm('')
-    onDismiss()
-  }
-  const toggle = (id: string, on: boolean) =>
-    setPicked((current) => (on ? [...current, id] : current.filter((item) => item !== id)))
+function NotHere({ onLeave }: { onLeave?: (href: string) => void }) {
   return (
-    <DialogShell
+    <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
+      <p className="tw:m-0 tw:font-medium">Can’t find the table you need?</p>
+      <p className="tw:m-0 tw:text-muted-foreground">
+        {onLeave ? (
+          <ButtonInline color="link" onClick={() => onLeave(REGISTER_HREF)}>
+            Register a table
+          </ButtonInline>
+        ) : (
+          <ButtonInline asChild color="link">
+            <AppLink href={REGISTER_HREF}>Register a table</AppLink>
+          </ButtonInline>
+        )}{' '}
+        — it is in a source you have already connected, but nothing has cataloged it yet.
+      </p>
+      {onLeave && (
+        <p className="tw:m-0 tw:text-muted-foreground">
+          <ButtonInline color="link" onClick={() => onLeave(CONNECT_HREF)}>
+            Connect a source
+          </ButtonInline>{' '}
+          — its warehouse or project is not connected at all.
+        </p>
+      )}
+      {onLeave && (
+        <p className="tw:m-0 tw:text-muted-foreground">Your draft is kept while you do either.</p>
+      )}
+    </div>
+  )
+}
+
+export function TablePicker({ open, tables, chosen, onAdd, onDismiss, onLeave }: TablePickerProps) {
+  return (
+    <ResourcePicker
       open={open}
       title="Add tables"
-      onDismiss={close}
-      actions={
-        <>
-          <Button variant="invisible" onClick={close}>
-            Cancel
-          </Button>
-          <Button
-            disabled={picked.length === 0}
-            onClick={() => {
-              onAdd(picked)
-              close()
-            }}
-          >
-            {picked.length > 1 ? `Add ${picked.length} tables` : 'Add table'}
-          </Button>
-        </>
-      }
-    >
-      {available.length === 0 ? (
-        <StateView
-          state="empty"
-          message={
-            tables.length === 0
-              ? 'No source to draw from yet. Register tables in Tables first.'
-              : 'Every registered table is already in this package.'
-          }
-        />
-      ) : (
-        <div className="tw:flex tw:flex-col tw:gap-3">
-          {available.length > 6 && (
-            <ListSearch count={available.length} noun={NOUN} value={term} onChange={setTerm} />
-          )}
-          <LongList
-            rows={available}
-            term={term}
-            noun={NOUN}
-            matches={(table, query) =>
-              matchesAllTerms(
-                [tableLabel(table), table.name, table.id, tableMeta(table)].join(' '),
-                query,
-              )
-            }
-          >
-            {(visible, state) =>
-              state === 'nothing_found' ? (
-                <StateView state="nothing_found" message="No table matches your search." />
-              ) : (
-                <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
-                  {visible.map((table) => (
-                    <li key={table.id}>
-                      <Checkbox
-                        id={`pick-${table.id}`}
-                        checked={picked.includes(table.id)}
-                        description={tableMeta(table)}
-                        onCheckedChange={(checked) => toggle(table.id, checked === true)}
-                      >
-                        {tableLabel(table)}
-                      </Checkbox>
-                    </li>
-                  ))}
-                </ul>
-              )
-            }
-          </LongList>
-        </div>
-      )}
-    </DialogShell>
+      noun={NOUN}
+      kinds={[
+        {
+          key: 'table',
+          label: 'Tables',
+          glyph: 'table',
+          items: tables.map((table) => ({
+            id: table.id,
+            kind: 'table',
+            name: tableLabel(table),
+            meta: tableMeta(table),
+            keywords: `${table.name} ${table.id}`,
+          })),
+        },
+      ]}
+      unavailable={(item) => (chosen.includes(item.id) ? 'Already in this package' : null)}
+      held={(item) => chosen.includes(item.id)}
+      empty="No source to draw from yet. Register tables in Tables first."
+      submitLabel={(n) => (n > 1 ? `Add ${n} tables` : 'Add table')}
+      onSubmit={(picked) => onAdd(picked.map((item) => item.id))}
+      onDismiss={onDismiss}
+      footer={<NotHere onLeave={onLeave} />}
+    />
   )
 }

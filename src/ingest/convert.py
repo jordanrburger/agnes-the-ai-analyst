@@ -140,6 +140,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -174,6 +175,7 @@ _PASSTHROUGH_MIMES = frozenset(
 )
 
 _PDF_MIMES = frozenset({"application/pdf", "application/x-pdf"})
+_SHELL_EXIT_ON_SIGNAL = 128
 
 #: Office formats Docling is offered before markitdown when it is installed.
 #: Exactly the formats it reads better than markitdown — never ``.pdf`` (the
@@ -185,7 +187,7 @@ DOCLING_SUFFIXES = frozenset({".docx", ".pptx"})
 #: non-archive behind one of these suffixes as prose — ASCII garbage comes
 #: back as UTF-16 mojibake — and a silently indexed wrong document is worse
 #: than a refusal naming the file.
-_OOXML_MUST_BE_ZIP_SUFFIXES = frozenset({".docx", ".pptx", ".xlsx"})
+_OOXML_MUST_BE_ZIP_SUFFIXES = frozenset({".docx", ".pptx", ".xlsx", ".vsdx"})
 _OOXML_SPREADSHEET_SUFFIXES = frozenset({".xlsx", ".xlsm", ".xlsb", ".xltx", ".xltm"})
 _OOXML_SUFFIXES = frozenset(
     {
@@ -199,6 +201,7 @@ _OOXML_SUFFIXES = frozenset(
         ".potm",
         ".ppsx",
         ".ppsm",
+        ".vsdx",
     }
     | _OOXML_SPREADSHEET_SUFFIXES
 )
@@ -364,6 +367,7 @@ ENGINE_XLSX_STREAMING = "openpyxl_streaming"
 #: for text extraction — kept distinct so conversion telemetry can tell the
 #: two workloads apart.
 ENGINE_DECK_PREVIEW = "libreoffice_deck_preview"
+ENGINE_VISIO = "visio"
 
 
 def conversion_budget_seconds(size_bytes: int, *, base_seconds: float = CONVERSION_BUDGET_BASE_SECONDS) -> float:
@@ -1082,6 +1086,8 @@ def convert_to_markdown(
         text, engine, rescue = _convert_markitdown_with_rescue(
             path, filename, suffix, max_chars=max_chars, pre_resaved=False
         )
+    elif suffix == ".vsdx":
+        text, engine = _convert_visio(path, filename), ENGINE_VISIO
     else:
         text, engine = _convert_document(path, filename, suffix, hint)
 
@@ -1097,6 +1103,15 @@ def convert_to_markdown(
         text, image_count = _disclose_image_placeholders(text)
 
     return ConvertResult(markdown=_truncate(text, max_chars), engine=engine, rescue=rescue, image_count=image_count)
+
+
+def _convert_visio(path: Path, filename: str) -> str:
+    from src.ingest.visio import VisioUnreadable, visio_to_markdown
+
+    try:
+        return visio_to_markdown(path)
+    except VisioUnreadable as exc:
+        raise ConversionError(filename, str(exc), engine=ENGINE_VISIO) from exc
 
 
 # --------------------------------------------------------------- passthrough
@@ -1277,21 +1292,10 @@ def _libreoffice_profile_dir() -> str:
 
 
 def _libreoffice_exit_error_class(returncode: int) -> str:
-    """Classify a non-zero ``soffice`` exit for :func:`_run_libreoffice_convert`.
-
-    A NEGATIVE returncode (POSIX: ``subprocess`` reports ``-N`` for a
-    process killed by signal ``N``) means something outside the document
-    killed the subprocess — ``SIGKILL`` (``-9``) is this pool's own memory
-    guard or the kernel's OOM killer (:data:`ERROR_CLASS_MEMORY_KILL`, same
-    reasoning as the conversion pool's own ``_ConvertMemoryGuard``), any
-    other signal is an ordinary crash (:data:`ERROR_CLASS_WORKER_CRASH`).
-    Both are ENVIRONMENTAL, not a property of the file, and stay retryable.
-    A POSITIVE returncode means ``soffice`` ran to completion and refused
-    the file on its own — the file itself is the reason
-    (:data:`ERROR_CLASS_LIBREOFFICE_NO_OUTPUT`, deterministic).
-    """
+    if returncode in (-signal.SIGKILL, _SHELL_EXIT_ON_SIGNAL + signal.SIGKILL):
+        return ERROR_CLASS_MEMORY_KILL
     if returncode < 0:
-        return ERROR_CLASS_MEMORY_KILL if returncode == -9 else ERROR_CLASS_WORKER_CRASH
+        return ERROR_CLASS_WORKER_CRASH
     return ERROR_CLASS_LIBREOFFICE_NO_OUTPUT
 
 

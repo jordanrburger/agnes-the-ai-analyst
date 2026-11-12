@@ -134,7 +134,7 @@ def fake_llm(monkeypatch):
 
     reset_coordination_for_tests()
     fake = _FakeExtractor()
-    monkeypatch.setattr("src.artifacts.summaries._extractor", lambda: fake)
+    monkeypatch.setattr("src.artifacts.summaries._extractor", lambda *_a: fake)
     return fake
 
 
@@ -201,7 +201,7 @@ def test_suggestions_need_an_editor_and_a_model(state_backend, seeded_app_both, 
     assert r.status_code == 403 and fake_llm.calls == []
     assert c.post(_suggest_url(pub, 9), headers=owner).status_code == 404
 
-    def _none():
+    def _none(*_a):
         raise ValueError("LLM not configured")
 
     monkeypatch.setattr("src.artifacts.summaries._extractor", _none)

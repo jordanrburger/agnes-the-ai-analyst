@@ -1,10 +1,15 @@
-import { ToggleGroup } from '@keboola/design'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { KpiTiles, StateView, Timestamp } from '../../patterns'
-import type { HomeApi, StatsWindow } from './api'
+import type { HomeApi, HomeStats, StatsWindow } from './api'
+import { Segmented } from '../../patterns/Segmented'
+import { formatNumber } from '../../patterns/numberFormat'
 
-const NUMBER = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+function projectsFootnote({ sessions, projects_covered }: HomeStats): string {
+  if (sessions === 0 || projects_covered >= sessions) return 'distinct folders'
+  const share = Math.floor((100 * projects_covered) / sessions)
+  return `distinct folders, from ${share === 0 && projects_covered > 0 ? 'under 1' : share}% of sessions`
+}
 
 export function StatusFrame({ client }: { client: HomeApi }) {
   const [range, setRange] = useState<StatsWindow>('24h')
@@ -21,16 +26,16 @@ export function StatusFrame({ client }: { client: HomeApi }) {
         <h2 id="home-status-title" className="tw:m-0 tw:text-lg tw:font-semibold">
           Status
         </h2>
-        <ToggleGroup
+        <Segmented
           type="single"
           size="small"
           aria-label="Time window"
           value={range}
           onValueChange={(value: string) => value && setRange(value as StatsWindow)}
         >
-          <ToggleGroup.Item value="24h">24h</ToggleGroup.Item>
-          <ToggleGroup.Item value="7d">7d</ToggleGroup.Item>
-        </ToggleGroup>
+          <Segmented.Item value="24h">24h</Segmented.Item>
+          <Segmented.Item value="7d">7d</Segmented.Item>
+        </Segmented>
       </div>
       {stats.data ? (
         <KpiTiles
@@ -41,21 +46,25 @@ export function StatusFrame({ client }: { client: HomeApi }) {
               value: <Timestamp value={stats.data.last_pull_at} empty="Never" />,
               footnote: 'your last agnes pull',
             },
-            { label: 'Sessions', value: NUMBER.format(stats.data.sessions), footnote: span },
+            {
+              label: 'Sessions',
+              value: formatNumber(stats.data.sessions, { compact: true, digits: 1 }),
+              footnote: span,
+            },
             {
               label: 'Prompts',
-              value: NUMBER.format(stats.data.prompts),
+              value: formatNumber(stats.data.prompts, { compact: true, digits: 1 }),
               footnote: 'user messages',
             },
             {
               label: 'Tokens',
-              value: NUMBER.format(stats.data.tokens.total),
+              value: formatNumber(stats.data.tokens.total, { compact: true, digits: 1 }),
               footnote: 'in + out + cache',
             },
             {
               label: 'Projects',
-              value: NUMBER.format(stats.data.projects),
-              footnote: 'distinct folders',
+              value: formatNumber(stats.data.projects, { compact: true, digits: 1 }),
+              footnote: projectsFootnote(stats.data),
             },
           ]}
         />

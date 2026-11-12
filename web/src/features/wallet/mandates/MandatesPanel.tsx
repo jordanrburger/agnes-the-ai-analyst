@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
@@ -22,6 +23,7 @@ import { mandateColumns } from './columns'
 import { MandateFilters, type MandateFilterNames } from './MandateFilters'
 import { PaymentWindowNote } from './PaymentWindow'
 import type { MandateIdKey, MandateSearch } from './search'
+import { pluralize } from '../../../patterns/pluralize'
 
 export interface MandatesPanelProps {
   client: MandatesApi
@@ -52,13 +54,13 @@ function namesFromRows(rows: FinanceMandate[]): MandateFilterNames {
 }
 
 function countLabel(total: number): string {
-  return `${total} ${total === 1 ? 'mandate' : 'mandates'}`
+  return pluralize(total, 'mandate')
 }
 
 function CreationNote() {
   return (
     <p role="note" aria-label="Where mandates come from" className="tw:text-muted-foreground">
-      People give their agents Spending Mandates on <a href="/agents">Agents</a> or with{' '}
+      People give their agents Spending Mandates on <AppLink href="/agents">Agents</AppLink> or with{' '}
       <code>agnes wallet mandate create</code>. Here you can see and revoke them.
     </p>
   )

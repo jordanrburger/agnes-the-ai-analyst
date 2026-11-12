@@ -907,3 +907,83 @@ def test_the_page_urls_a_real_client_sends_are_still_accepted(state_backend, see
         r = c.post("/api/issues", json={"title": "x", "page_url": destination}, headers=tok)
         assert r.status_code == 201, f"{destination!r}: {r.text}"
         assert r.json()["page_url"] == destination
+
+
+def _chat_with_file(email: str, rel_path: str, data: bytes) -> str:
+    from app.chat.types import Surface
+    from app.chat.workdir import session_dir_for
+    from src.repositories import chat_session_repo
+
+    repo = chat_session_repo()
+    chat = repo.create_session(user_email=email, surface=Surface.WEB)
+    repo.set_sandbox_ref(chat.id, sandbox_id="agnes-chatsbx-issue-test", runner_pid=0)
+    target = session_dir_for(email, chat.id) / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return chat.id
+
+
+def _chat_token(user_id: str, email: str, chat_id: str) -> dict:
+    from app.auth.jwt import create_access_token
+
+    return _auth(create_access_token(user_id, email, extra_claims={"scope": "chat", "chat_session_id": chat_id}))
+
+
+def _jpeg() -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    out = BytesIO()
+    Image.new("RGB", (40, 20), (200, 30, 30)).save(out, format="JPEG")
+    return out.getvalue()
+
+
+def test_a_file_from_the_reporters_chat_becomes_the_screenshot_and_a_comment_upload(state_backend, seeded_app_both):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    c = seeded_app_both["client"]
+    chat_id = _chat_with_file("analyst@test.com", "outputs/shot.jpg", _jpeg())
+    tok = _chat_token("analyst1", "analyst@test.com", chat_id)
+
+    r = c.post("/api/issues", json={"title": "chart is empty", "screenshot_file": "outputs/shot.jpg"}, headers=tok)
+    assert r.status_code == 201, r.text
+    row = r.json()
+    assert row["screenshot_path"] == f"issues/{row['id']}/screenshot.png"
+    shot = c.get(f"/api/issues/{row['id']}/screenshot", headers=tok)
+    assert shot.status_code == 200 and shot.content.startswith(b"\x89PNG\r\n\x1a\n")
+
+    comment = c.post(
+        f"/api/issues/{row['id']}/comments",
+        json={"body": "", "attachment_file": "outputs/shot.jpg"},
+        headers=tok,
+    )
+    assert comment.status_code == 201, comment.text
+    [upload] = comment.json()["uploads"]
+    assert (upload["filename"], upload["media_type"]) == ("shot.jpg", "image/jpeg")
+    assert c.get(f"/api/issues/{row['id']}/uploads/{upload['id']}", headers=tok).content == _jpeg()
+
+
+def test_a_chat_file_is_refused_outside_the_callers_own_conversation(state_backend, seeded_app_both):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    c = seeded_app_both["client"]
+    admins_chat = _chat_with_file("admin@test.com", "uploads/secret.png", PNG)
+    body = {"title": "x", "screenshot_file": "uploads/secret.png"}
+
+    outside = c.post("/api/issues", json=body, headers=_auth(seeded_app_both["analyst_token"]))
+    assert outside.status_code == 400 and outside.json()["detail"]["error"] == "not_in_a_chat"
+
+    foreign = c.post("/api/issues", json=body, headers=_chat_token("analyst1", "analyst@test.com", admins_chat))
+    assert foreign.status_code == 404 and foreign.json()["detail"]["error"] == "chat_file_not_found"
+
+    escape = {"title": "x", "screenshot_file": "../../secret.png"}
+    own_chat = _chat_with_file("analyst@test.com", "outputs/a.png", PNG)
+    traversal = c.post("/api/issues", json=escape, headers=_chat_token("analyst1", "analyst@test.com", own_chat))
+    assert traversal.status_code == 400 and traversal.json()["detail"]["error"] == "invalid_chat_file"
+
+    magic_only = {"title": "x", "screenshot_file": "outputs/a.png"}
+    forged = c.post("/api/issues", json=magic_only, headers=_chat_token("analyst1", "analyst@test.com", own_chat))
+    assert forged.status_code == 400 and forged.json()["detail"]["error"] == "screenshot_not_image"
+
+    assert c.get("/api/issues/mine", headers=_auth(seeded_app_both["analyst_token"])).json()["count"] == 0

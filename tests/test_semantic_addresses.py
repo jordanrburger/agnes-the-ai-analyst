@@ -192,6 +192,22 @@ def test_canonical_uses_the_document_spelling():
     assert str(term) == f"{MODEL_ID}#glossary:Order/definition"
 
 
+def test_unknown_dialect_metric_resolves_and_a_write_persists_in_the_extension():
+    doc = copy.deepcopy(DOC)
+    model = doc["semantic_model"][0]
+    model["custom_extensions"].append(
+        {"vendor_name": "AGNES", "data": json.dumps({"unknown_dialect_metrics": [{"name": "ARR", "sql": "X(a)"}]})}
+    )
+    address = parse_address(f"{MODEL_ID}#metric:arr/ai_context")
+    assert read_text(doc, address) == ""
+    write_text(doc, address, "append_caveat", "Warehouse only.")
+    stored = json.loads(model["custom_extensions"][1]["data"])["unknown_dialect_metrics"][0]
+    assert stored["ai_context"] == {"instructions": "Warehouse only."}
+    assert read_text(doc, address) == "Warehouse only."
+    assert str(canonical(doc, address)) == f"{MODEL_ID}#metric:ARR/ai_context"
+    assert provenance_owner(doc, address) is model
+
+
 def test_text_hash_is_stable():
     assert text_hash("a") == text_hash("a")
     assert text_hash("a") != text_hash("b")

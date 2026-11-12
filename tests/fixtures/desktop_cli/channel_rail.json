@@ -1,0 +1,21 @@
+{
+  "source": "server",
+  "data": [
+    {
+      "agent_id": "<agent_id>",
+      "agent_name": "Support Bot",
+      "runnable": true,
+      "can_create_channel": true,
+      "channels": [
+        {
+          "id": "<channel_id>",
+          "name": "Pricing",
+          "unread": 0,
+          "blocked": false,
+          "sealed": false,
+          "mentioned": false
+        }
+      ]
+    }
+  ]
+}

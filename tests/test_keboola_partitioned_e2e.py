@@ -37,9 +37,10 @@ def test_first_sync_chunked_writes_per_partition_files(tmp_path, monkeypatch):
 
     monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
     monkeypatch.setattr(KeboolaClient, "export_table", fake_export)
-    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid: fake_schema)
+    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid, **kw: fake_schema)
     monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
     monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
+    monkeypatch.setattr("app.switches.switch_value", lambda name: True)
 
     out_dir = tmp_path / "data" / "sales"
     result = extract_partitioned(
@@ -97,7 +98,7 @@ def test_incremental_partitioned_merges_only_affected(tmp_path, monkeypatch):
 
     monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
     monkeypatch.setattr(KeboolaClient, "export_table", fake_export)
-    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid: schema)
+    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid, **kw: schema)
     monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes",
                         lambda self, tid: {"id": "Int64", "v": "Int64"})
     monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
@@ -146,7 +147,7 @@ def test_zero_delta_is_noop_for_partitioned(tmp_path, monkeypatch):
 
     monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
     monkeypatch.setattr(KeboolaClient, "export_table", fake_export)
-    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid: schema)
+    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid, **kw: schema)
     monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
     monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
 
@@ -209,7 +210,7 @@ def test_legacy_bucket_prefixed_source_table_is_not_doubled(tmp_path, monkeypatc
 
     monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
     monkeypatch.setattr(KeboolaClient, "export_table", fake_export)
-    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid: fake_schema)
+    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid, **kw: fake_schema)
     monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
     monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
 
@@ -232,3 +233,136 @@ def test_legacy_bucket_prefixed_source_table_is_not_doubled(tmp_path, monkeypatc
 
     assert seen_ids, "export was never called"
     assert set(seen_ids) == {"in.c-sales.orders"}, seen_ids
+
+
+def test_partitioned_keeps_floating_point_and_warns_about_decimal_columns(tmp_path, monkeypatch, caplog):
+    import logging
+
+    from connectors.keboola.client import KeboolaClient
+    from connectors.keboola.partitioned import extract_partitioned
+
+    schema = pa.schema([pa.field("id", pa.int64()), pa.field("date", pa.date32())])
+    out_dir = tmp_path / "data" / "sales"
+    out_dir.mkdir(parents=True)
+    exact_requests = []
+
+    def fake_schema(self, tid, **kw):
+        exact_requests.append(kw)
+        return schema
+
+    monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
+    monkeypatch.setattr(KeboolaClient, "numeric_columns", lambda self, tid: ["amount"])
+    monkeypatch.setattr(KeboolaClient, "export_table", lambda self, tid, out, **kw: (Path(out).write_text("id,date\n"), {"exported_rows": 0})[1])
+    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", fake_schema)
+    monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
+    monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
+
+    with caplog.at_level(logging.WARNING):
+        extract_partitioned(
+            table_config={
+                "id": "in.c-sales.orders", "name": "orders",
+                "bucket": "in.c-sales", "source_table": "orders",
+                "primary_key": ["id"], "partition_by": "date",
+                "partition_granularity": "month", "incremental_window_days": 1,
+                "initial_load_chunk_days": 30,
+            },
+            output_dir=out_dir,
+            last_sync=datetime(2026, 5, 6, tzinfo=timezone.utc),
+            keboola_url="https://kbc.example", keboola_token="tok",
+            now=datetime(2026, 5, 7, tzinfo=timezone.utc),
+        )
+    assert exact_requests == [{"exact": False}]
+    assert "keep floating-point storage" in caplog.text
+
+
+def test_failed_partitioned_sync_keeps_the_previous_precision_notice(tmp_path, monkeypatch):
+    from connectors.keboola.client import KeboolaClient
+    from connectors.keboola.partitioned import extract_partitioned, read_precision_notice, write_precision_notice
+
+    schema = pa.schema([pa.field("id", pa.int64()), pa.field("date", pa.date32())])
+    out_dir = tmp_path / "data" / "sales"
+    out_dir.mkdir(parents=True)
+    write_precision_notice(out_dir, ["amount"])
+
+    def failing_export(self, *a, **kw):
+        raise RuntimeError("storage down")
+
+    monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
+    monkeypatch.setattr(KeboolaClient, "numeric_columns", lambda self, tid: [])
+    monkeypatch.setattr(KeboolaClient, "export_table", failing_export)
+    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid, **kw: schema)
+    monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
+    monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
+
+    with pytest.raises(RuntimeError):
+        extract_partitioned(
+            table_config={
+                "id": "in.c-sales.orders", "name": "orders",
+                "bucket": "in.c-sales", "source_table": "orders",
+                "primary_key": ["id"], "partition_by": "date",
+                "partition_granularity": "month", "incremental_window_days": 1,
+                "initial_load_chunk_days": 30,
+            },
+            output_dir=out_dir,
+            last_sync=datetime(2026, 5, 6, tzinfo=timezone.utc),
+            keboola_url="https://kbc.example", keboola_token="tok",
+            now=datetime(2026, 5, 7, tzinfo=timezone.utc),
+        )
+    assert read_precision_notice(out_dir) == ["amount"]
+
+
+def test_timestamp_history_reload_replaces_reloaded_partitions_and_keeps_the_rest(tmp_path, monkeypatch):
+    from connectors.keboola.client import KeboolaClient
+    from connectors.keboola.partitioned import extract_partitioned, read_precision_notice
+
+    schema = pa.schema([
+        pa.field("id", pa.int64()),
+        pa.field("date", pa.date32()),
+        pa.field("ts", pa.timestamp("us")),
+    ])
+    out_dir = tmp_path / "data" / "sales"
+    out_dir.mkdir(parents=True)
+    pq.write_table(
+        pa.Table.from_pylist([{"id": 1, "date": date(2026, 5, 1), "ts": None}], schema=schema),
+        out_dir / "2026_05.parquet",
+    )
+    pq.write_table(
+        pa.Table.from_pylist([{"id": 9, "date": date(2026, 3, 1), "ts": None}], schema=schema),
+        out_dir / "2026_03.parquet",
+    )
+    bodies = iter(["id,date,ts\n1,2026-05-01,2026-05-01 08:00:00.000 Z\n"])
+
+    def fake_export(self, table_id, output_path, changed_since=None, changed_until=None, **kw):
+        body = next(bodies, "id,date,ts\n")
+        Path(output_path).write_text(body)
+        return {"exported_rows": max(0, len(body.strip().split("\n")) - 1)}
+
+    monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
+    monkeypatch.setattr(KeboolaClient, "export_table", fake_export)
+    monkeypatch.setattr(KeboolaClient, "numeric_columns", lambda self, tid: ["amount"])
+    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid, **kw: schema)
+    monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
+    monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
+    monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+
+    result = extract_partitioned(
+        table_config={
+            "id": "in.c-sales.orders", "name": "orders",
+            "bucket": "in.c-sales", "source_table": "orders",
+            "primary_key": [], "partition_by": "date",
+            "partition_granularity": "month",
+            "max_history_days": None,
+            "initial_load_chunk_days": 30,
+        },
+        output_dir=out_dir,
+        last_sync=datetime(2026, 5, 6, tzinfo=timezone.utc),
+        keboola_url="https://kbc.example", keboola_token="tok",
+        now=datetime(2026, 5, 7, tzinfo=timezone.utc),
+    )
+    assert sorted(p.name for p in out_dir.glob("*.parquet")) == ["2026_03.parquet", "2026_05.parquet"]
+    assert result["rows"] == 2
+    assert pq.read_table(out_dir / "2026_05.parquet").num_rows == 1
+    assert pq.read_table(out_dir / "2026_05.parquet").column("ts").null_count == 0
+    assert not (tmp_path / ".reload-sales").exists()
+    assert not (out_dir / ".reload_pending").exists()
+    assert read_precision_notice(out_dir) == ["amount"]

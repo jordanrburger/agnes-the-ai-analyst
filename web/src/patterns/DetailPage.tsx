@@ -4,8 +4,11 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '../api/errors'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { usePaneTitleTag } from './PaneHost'
 import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
+import { StateView } from './StateView'
+import { stateAction } from './IndexBody'
 import { withSideNav } from './SideNavPage'
 import { useScrollToHash } from './scrollToHash'
 
@@ -14,16 +17,20 @@ export interface DetailSection {
   title: string
   badges?: ReactNode
   meta?: ReactNode
+  description?: ReactNode
   actions?: ReactNode
   body: ReactNode
   footer?: ReactNode
   collapsible?: 'open' | 'closed'
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   icon?: ReactNode
   frame?: boolean
   tone?: 'danger'
+  hidden?: boolean
 }
 
-export type DetailHeader = Omit<PageHeaderProps, 'eyebrow'> & { eyebrow: string }
+export type DetailHeader = PageHeaderProps
 
 export interface DetailPageProps<T> {
   query: QueryLike<T>
@@ -37,6 +44,8 @@ export interface DetailPageProps<T> {
   wide?: boolean
   stickyAside?: boolean
   sectionsBar?: boolean
+  rememberSections?: boolean
+  sectionMemoryKey?: (sectionId: string) => string
   variant?: 'default' | 'showcase'
   nav?: ReactNode
   children?: ReactNode
@@ -70,34 +79,72 @@ function readAnchor(): string {
   }
 }
 
+const PREFIX = 'agnes.section.'
+
+function storage(): Storage | null {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
+function rememberedOpen(id: string): boolean | undefined {
+  try {
+    const value = storage()?.getItem(PREFIX + id)
+    return value === 'open' ? true : value === 'closed' ? false : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function rememberOpen(id: string, open: boolean): void {
+  try {
+    storage()?.setItem(PREFIX + id, open ? 'open' : 'closed')
+  } catch {
+    return
+  }
+}
+
 function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404
 }
 
 function Section({
   section,
+  titleAs,
   open,
   onOpenChange,
 }: {
   section: DetailSection
+  titleAs: 'h2' | 'h3'
   open?: boolean
   onOpenChange?: (open: boolean) => void
 }) {
   if (section.frame === false) {
+    const titled = section.title.trim() !== ''
+    const TitleTag = titleAs
     return (
       <section
         id={section.id}
         className="detail-page__open"
-        aria-labelledby={`${section.id}-title`}
+        aria-labelledby={titled ? `${section.id}-title` : undefined}
       >
-        <div className="detail-page__open-head">
-          <h3 id={`${section.id}-title`} className="detail-page__open-title">
-            {section.title}
-          </h3>
-          {section.badges}
-          {section.actions && <div className="detail-page__open-actions">{section.actions}</div>}
-        </div>
+        {(titled || section.badges || section.actions) && (
+          <div className="detail-page__open-head">
+            {titled && (
+              <TitleTag id={`${section.id}-title`} className="detail-page__open-title">
+                {section.title}
+              </TitleTag>
+            )}
+            {section.badges}
+            {section.actions && <div className="detail-page__open-actions">{section.actions}</div>}
+          </div>
+        )}
         {section.meta && <div className="pattern-section__meta">{section.meta}</div>}
+        {section.description && (
+          <p className="pattern-section__description">{section.description}</p>
+        )}
         <div className="detail-page__open-body">{section.body}</div>
         {section.footer && <p className="detail-page__section-footer">{section.footer}</p>}
       </section>
@@ -109,12 +156,14 @@ function Section({
       title={section.title}
       badges={section.badges}
       meta={section.meta}
+      description={section.description}
       actions={section.actions}
       collapsible={section.collapsible}
       icon={section.icon}
       open={open}
       onOpenChange={onOpenChange}
       tone={section.tone}
+      titleAs={titleAs}
     >
       {section.body}
       {section.footer && <p className="detail-page__section-footer">{section.footer}</p>}
@@ -141,10 +190,13 @@ export function DetailPage<T>({
   wide = false,
   stickyAside = false,
   sectionsBar = false,
+  rememberSections = false,
+  sectionMemoryKey = (sectionId: string) => sectionId,
   variant = 'default',
   nav,
   children,
 }: DetailPageProps<T>) {
+  const sectionTitleAs = usePaneTitleTag() === 'h1' ? 'h2' : 'h3'
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({})
   const [anchor, setAnchor] = useState(readAnchor)
   useEffect(() => {
@@ -160,17 +212,41 @@ export function DetailPage<T>({
   if (query.isPending) return withSideNav(nav, <PageSkeleton kind="detail" label={loading} />)
   if (query.isError) {
     if (isNotFound(query.error)) return withSideNav(nav, <>{notFound}</>)
-    return failed !== undefined ? withSideNav(nav, <>{failed}</>) : null
+    return withSideNav(
+      nav,
+      failed !== undefined ? (
+        <>{failed}</>
+      ) : (
+        <StateView
+          state="failed"
+          message="This page could not be loaded."
+          action={stateAction(
+            'failed',
+            undefined,
+            undefined,
+            query.refetch ? () => void query.refetch?.() : undefined,
+          )}
+        />
+      ),
+    )
   }
   const entity = query.data as T
   const mainSections = sections(entity)
   const asideSections = aside?.(entity) ?? []
   const single = mainSections.length === 0
-  const foldable = mainSections.filter((s) => s.collapsible && s.frame !== false)
+  const foldable = mainSections.filter((s) => !s.hidden && s.collapsible && s.frame !== false)
+  const remembered = (id: string) =>
+    rememberSections ? rememberedOpen(sectionMemoryKey(id)) : undefined
   const isOpen = (s: DetailSection) =>
-    openIds[s.id] ?? (s.id === anchor || s.collapsible === 'open')
-  const setAll = (open: boolean) =>
-    setOpenIds(Object.fromEntries(foldable.map((s) => [s.id, open])))
+    s.open ?? openIds[s.id] ?? (s.id === anchor || (remembered(s.id) ?? s.collapsible === 'open'))
+  const choose = (choices: [string, boolean][]) => {
+    if (rememberSections) for (const [id, open] of choices) rememberOpen(sectionMemoryKey(id), open)
+    setOpenIds((prev) => ({ ...prev, ...Object.fromEntries(choices) }))
+  }
+  const setAll = (open: boolean) => {
+    foldable.forEach((section) => section.onOpenChange?.(open))
+    choose(foldable.map((s) => [s.id, open]))
+  }
   return withSideNav(
     nav,
     <>
@@ -205,12 +281,17 @@ export function DetailPage<T>({
               </div>
             )}
             {(single ? asideSections : mainSections).map((s) => (
-              <Section
-                key={s.id}
-                section={s}
-                open={s.collapsible && s.frame !== false ? isOpen(s) : undefined}
-                onOpenChange={(next) => setOpenIds((prev) => ({ ...prev, [s.id]: next }))}
-              />
+              <div key={s.id} hidden={s.hidden}>
+                <Section
+                  section={s}
+                  titleAs={sectionTitleAs}
+                  open={s.collapsible && s.frame !== false ? isOpen(s) : undefined}
+                  onOpenChange={(next) => {
+                    s.onOpenChange?.(next)
+                    choose([[s.id, next]])
+                  }}
+                />
+              </div>
             ))}
           </div>
           {!single && asideSections.length > 0 && (
@@ -224,7 +305,11 @@ export function DetailPage<T>({
               }
             >
               {asideSections.map((s) => (
-                <Section key={s.id} section={{ ...s, frame: s.frame ?? false }} />
+                <Section
+                  key={s.id}
+                  section={{ ...s, frame: s.frame ?? false }}
+                  titleAs={sectionTitleAs}
+                />
               ))}
             </div>
           )}

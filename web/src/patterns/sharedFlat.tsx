@@ -48,6 +48,7 @@ export interface FlatList<F> {
   nested?: IndexBodyProps<F>['nested']
   rowProps?: IndexBodyProps<F>['rowProps']
   onRowActivate?: (row: F) => void
+  onRowModifiedActivate?: IndexBodyProps<F>['onRowModifiedActivate']
   selectedKey?: string | null
   rowClassName?: (row: F) => string | undefined
   selection?: IndexBodyProps<F>['selection']
@@ -108,6 +109,9 @@ export function FlatBody({ flat, state }: { flat: FlatList<unknown>; state: Shar
   const sections = state.sections
   const pending = sections.some((s) => s.isPending)
   const failed = sections.some((s) => s.isError)
+  const retryable = new Set(sections.flatMap((s) => (s.isError && s.refetch ? [s.refetch] : [])))
+  const onRetry =
+    retryable.size > 0 ? () => retryable.forEach((refetch) => void refetch()) : undefined
   const filtered = sections.map((s) => filterSection(state, s, s.rows ?? []))
   const source = sections.reduce((n, s) => n + (s.toFlat ? (s.rows?.length ?? 0) : 0), 0)
   if (import.meta.env.DEV && sections.some((s) => !s.toFlat))
@@ -140,6 +144,7 @@ export function FlatBody({ flat, state }: { flat: FlatList<unknown>; state: Shar
       rows={rows}
       rowKey={flat.rowKey}
       state={viewState}
+      onRetry={onRetry}
       messages={flat.messages}
       rowActions={flat.rowActions}
       actionsColumn={flat.actionsColumn}
@@ -151,6 +156,7 @@ export function FlatBody({ flat, state }: { flat: FlatList<unknown>; state: Shar
       nested={flat.nested}
       rowProps={flat.rowProps}
       onRowActivate={flat.onRowActivate}
+      onRowModifiedActivate={flat.onRowModifiedActivate}
       selectedKey={flat.selectedKey}
       rowClassName={flat.rowClassName}
       selection={flat.selection}

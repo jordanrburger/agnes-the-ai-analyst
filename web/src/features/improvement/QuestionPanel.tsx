@@ -13,8 +13,9 @@ import { newRequestPath } from '../decisions/requests'
 import { decisionPath } from '../decisions/types'
 import { AskAgentLink } from '../wallet/assist/AskAgentLink'
 import { draftAnswerPrompt } from './draftPrompt'
-import { questionLink } from './paths'
+import { proposalPath, questionLink } from './paths'
 import type { Domain, OpenQuestion, OpenQuestionSample, OpenQuestionWording } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const NO_DOMAIN = ''
 
@@ -32,26 +33,30 @@ export interface QuestionPanelHandlers {
 }
 
 function counts(people: number, conversations: number): string {
-  return `${people} ${people === 1 ? 'person' : 'people'} · ${conversations} ${
-    conversations === 1 ? 'conversation' : 'conversations'
-  }`
+  return `${pluralize(people, 'person', 'people')} · ${pluralize(conversations, 'conversation')}`
 }
 
 function owners(question: OpenQuestion): string {
   if (!question.domain) return 'Admins, until the question has a domain'
   const names = question.domain.owners.map((owner) => owner.name)
-  return names.length > 0
-    ? names.join(', ')
-    : 'Admins: nobody has decision rights on this domain yet'
+  if (names.length > 0) return names.join(', ')
+  const curators = (question.domain.curators ?? []).map((curator) => curator.name)
+  if (curators.length === 0) return 'Admins: nobody has decision rights on this domain yet'
+  return `Admins. Nobody makes company decisions for ${question.domain.name} yet; its curators (${curators.join(', ')}) review memory but can't decide this.`
 }
 
 function domainFact(
   question: OpenQuestion,
   domains: DomainChoices,
-  handlers: QuestionPanelHandlers,
+  handlers: QuestionPanelHandlers | null,
 ): Fact {
-  const value = question.domain?.name ?? 'None'
-  if (domains === 'loading') return { label: 'Domain', value }
+  const suggested = question.domain_suggested === true
+  const value = question.domain
+    ? suggested
+      ? `${question.domain.name} (suggested)`
+      : question.domain.name
+    : 'None'
+  if (domains === 'loading' || handlers === null) return { label: 'Domain', value }
   if (domains === 'failed') {
     return {
       label: 'Domain',
@@ -64,7 +69,7 @@ function domainFact(
     value,
     edit: {
       kind: 'menu',
-      current: question.domain?.domain_id ?? NO_DOMAIN,
+      current: suggested ? NO_DOMAIN : (question.domain?.domain_id ?? NO_DOMAIN),
       options: [
         { value: NO_DOMAIN, label: 'None' },
         ...domains.map((domain) => ({ value: domain.id, label: domain.name })),
@@ -77,7 +82,7 @@ function domainFact(
 function facts(
   question: OpenQuestion,
   domains: DomainChoices,
-  handlers: QuestionPanelHandlers,
+  handlers: QuestionPanelHandlers | null,
 ): Fact[] {
   const rows: Fact[] = [
     domainFact(question, domains, handlers),
@@ -105,9 +110,9 @@ function WordingRow({
 }: {
   wording: OpenQuestionWording
   grouped: boolean
-  handlers: QuestionPanelHandlers
+  handlers: QuestionPanelHandlers | null
 }) {
-  const action = grouped ? (
+  const action = !handlers ? undefined : grouped ? (
     <Button type="button" variant="secondary" size="small" onClick={() => handlers.split(wording)}>
       Split out
     </Button>
@@ -178,6 +183,21 @@ function SimilarQuestions({
             ) : undefined
           }
         />
+      ))}
+    </SidePanelSection>
+  )
+}
+
+function LinkedGaps({ question }: { question: OpenQuestion }) {
+  const gaps = question.linked_gaps ?? []
+  if (gaps.length === 0) return null
+  return (
+    <SidePanelSection
+      title="Source gaps that would answer it"
+      description="Found in the same conversations or worded alike. Fixing the gap at its source answers the question."
+    >
+      {gaps.map((gap) => (
+        <ListRow key={gap.gap_id} href={proposalPath(gap.gap_id)} clamp={20} title={gap.title} />
       ))}
     </SidePanelSection>
   )
@@ -272,29 +292,34 @@ export function questionAside(
   decisionsOn: boolean,
   canChat: boolean,
   handlers: QuestionPanelHandlers,
+  readOnly = false,
 ): IndexAside {
   const grouped = (question?.wordings.length ?? 0) > 1
+  const editing = readOnly ? null : handlers
   return {
     open: question !== undefined,
     label: 'Question details',
     onClose: handlers.close,
-    title: question ? 'Question' : '',
+    title: question?.subject ?? '',
     subtitle:
       question && grouped ? `${question.wordings.length} wordings of one question` : undefined,
     focusKey: question?.question_id,
-    bar: question ? bar(question, decisionsOn, handlers) : undefined,
+    bar: question && !readOnly ? bar(question, decisionsOn, handlers) : undefined,
     content: question ? (
       <>
-        <FactList layout="properties" facts={facts(question, domains, handlers)} />
-        <DraftWithAgnes question={question} canChat={canChat} />
+        <FactList layout="properties" facts={facts(question, domains, editing)} />
+        <DraftWithAgnes question={question} canChat={canChat && !readOnly} />
         <ExampleConversations samples={question.samples} />
-        <SimilarQuestions question={question} handlers={handlers} />
+        <LinkedGaps question={question} />
+        {editing && <SimilarQuestions question={question} handlers={editing} />}
         <SidePanelSection
           title="Wordings"
           description={
-            grouped
+            grouped && !readOnly
               ? 'One answer, dismissal or decision closes every wording. Split out a wording that asks something else.'
-              : 'People asked it this way.'
+              : grouped
+                ? 'People asked it these ways.'
+                : 'People asked it this way.'
           }
         >
           {question.wordings.map((wording) => (
@@ -302,7 +327,7 @@ export function questionAside(
               key={wording.question_id}
               wording={wording}
               grouped={grouped}
-              handlers={handlers}
+              handlers={editing}
             />
           ))}
         </SidePanelSection>

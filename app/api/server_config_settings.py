@@ -140,6 +140,14 @@ def _walk_registry(known: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return leaves
 
 
+def _ai_provider_options(options: list[str]) -> list[str]:
+    from connectors.llm.runtime import RUNTIME_ONLY_PROVIDERS, runtime_enabled
+
+    if not runtime_enabled():
+        return options
+    return [*options, *sorted(RUNTIME_ONLY_PROVIDERS - set(options))]
+
+
 def _option_values(options: Any) -> list[str] | None:
     if not options:
         return None
@@ -191,6 +199,7 @@ def _env_reason(env_var: str) -> str:
 
 
 def _load_static_config() -> dict:
+    from app.instance_config import normalize_renamed_feature_keys
     from config.loader import CONFIG_DIR
 
     for path in (CONFIG_DIR / "instance.yaml", Path("./config/instance.yaml")):
@@ -200,7 +209,7 @@ def _load_static_config() -> dict:
             loaded = yaml.safe_load(path.read_text())
         except (OSError, yaml.YAMLError):
             return {}
-        return loaded if isinstance(loaded, dict) else {}
+        return normalize_renamed_feature_keys(loaded) if isinstance(loaded, dict) else {}
     return {}
 
 
@@ -248,6 +257,8 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             options = list(switch.options) or None
         elif key in _UNREGISTERED_KINDS:
             kind, options = _UNREGISTERED_KINDS[key]
+            if key == "ai.provider":
+                options = _ai_provider_options(options or [])
         else:
             kind = _kind_from_value(raw_value) if raw_value is not _MISSING else "text"
 
@@ -276,6 +287,13 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         if wildcard and section == "auth" and path == ["google"] and os.environ.get("GOOGLE_CLIENT_ID"):
             pinned = True
             env_var = "GOOGLE_CLIENT_ID"
+
+        if key == "email.from_address":
+            sender_env = next((v for v in ("SMTP_FROM", "EMAIL_FROM_ADDRESS") if os.environ.get(v)), None)
+            if sender_env:
+                pinned = True
+                env_var = sender_env
+                raw_value = os.environ[sender_env]
 
         if pinned and env_var:
             locked = True

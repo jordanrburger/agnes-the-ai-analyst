@@ -51,11 +51,11 @@
     prevFocus = null;
   }
 
-  document.querySelectorAll('[data-open-modal="privacy-modal"]').forEach(function (el) {
-    el.addEventListener("click", function (e) {
-      e.preventDefault();
-      openModal("privacy-modal");
-    });
+  document.addEventListener("click", function (e) {
+    var trigger = e.target instanceof Element ? e.target.closest('[data-open-modal="privacy-modal"]') : null;
+    if (!trigger || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    openModal("privacy-modal");
   });
   document.querySelectorAll("[data-close-modal]").forEach(function (el) {
     el.addEventListener("click", function () { closeModal(el.dataset.closeModal); });

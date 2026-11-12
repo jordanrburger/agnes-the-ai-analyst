@@ -603,6 +603,66 @@ class TestSnapshotInterlock:
         # interactive path's truncation signal would silently cap the snapshot.
         assert "agnes_remote_q" not in _wh.statements[-1]
 
+    def test_snapshot_estimate_takes_the_daily_budget_preflight_and_records_its_bytes(
+        self, seeded_app, warehouse, monkeypatch
+    ):
+        from contextlib import contextmanager
+
+        from app.api.query import run_remote_select_to_arrow
+
+        _wh, settings = warehouse
+        monkeypatch.setattr("connectors.databricks.semantic_layer.resolve_databricks_settings", lambda: settings)
+        _register(
+            id="dbx.sales.orders_raw",
+            name="orders_raw",
+            source_type="databricks",
+            bucket="sales",
+            source_table="orders_raw",
+        )
+        calls: list = []
+
+        class _SpyQuota:
+            def check_daily_budget(self, user):
+                calls.append("check_daily_budget")
+
+            def check_daily_estimates(self, user):
+                calls.append("check_daily_estimates")
+
+            @contextmanager
+            def acquire(self, user):
+                calls.append("acquire")
+                yield
+
+            def record_estimate(self, user, n=1):
+                calls.append("record_estimate")
+
+            def record_bytes(self, user, n):
+                calls.append(("record_bytes", n > 0))
+
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        try:
+            est = run_remote_select_to_arrow(
+                conn,
+                {"id": "admin1", "email": "admin@test.com"},
+                "SELECT * FROM orders_raw",
+                None,
+                quota=_SpyQuota(),
+                estimate_only=True,
+            )
+        finally:
+            conn.close()
+        assert (est.engine, est.scan_bytes) == ("databricks", None)
+        assert isinstance(est.result_rows, int)
+        assert calls == [
+            "check_daily_budget",
+            "check_daily_estimates",
+            "acquire",
+            "record_estimate",
+            ("record_bytes", True),
+        ]
+
     def test_snapshot_from_query_still_refuses_an_engine_with_no_materialize_path(self, seeded_app, monkeypatch):
         """The refusal is not gone, only narrowed to engines that really cannot."""
         from fastapi import HTTPException
@@ -780,8 +840,19 @@ class TestServiceCredentialContainment:
         assert blocked is not None
         assert blocked["reason"] == "databricks_table_not_registered"
 
-    def test_unqualified_unregistered_name_cannot_ride_along(self):
-        _lookups, blocked = self._gate("SELECT * FROM orders JOIN payroll USING (id)")
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT * FROM orders JOIN payroll USING (id)",
+            (
+                "SELECT * FROM orders CROSS JOIN (WITH payroll AS (SELECT 1 AS a) SELECT a FROM payroll) x "
+                "CROSS JOIN payroll p"
+            ),
+        ],
+        ids=["bare", "outside-its-cte-scope"],
+    )
+    def test_unqualified_unregistered_name_cannot_ride_along(self, sql):
+        _lookups, blocked = self._gate(sql)
         assert blocked is not None
         assert blocked["reason"] == "databricks_table_not_registered"
 

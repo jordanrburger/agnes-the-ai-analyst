@@ -6,6 +6,7 @@ import typer
 
 from cli.api_paths import encode_segment
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
+from cli.lib.user_input import decode_user_text, read_user_text
 
 CERTIFY_TIMEOUT_S = 90.0
 
@@ -23,7 +24,7 @@ def _fail(resp) -> None:
 
 def _read_json(path: Path, what: str) -> Any:
     try:
-        return json_lib.loads(path.read_text(encoding="utf-8"))
+        return json_lib.loads(decode_user_text(path))
     except (OSError, ValueError) as e:
         typer.echo(f"Error: cannot read {what}: {e}", err=True)
         raise typer.Exit(2)
@@ -31,7 +32,7 @@ def _read_json(path: Path, what: str) -> Any:
 
 def _read_text(path: Path, what: str) -> str:
     try:
-        return path.read_text(encoding="utf-8")
+        return read_user_text(path)
     except OSError as e:
         typer.echo(f"Error: cannot read {what}: {e}", err=True)
         raise typer.Exit(2)
@@ -107,6 +108,7 @@ def show_query(
     typer.echo(f"Question:        {data['question']}")
     typer.echo(f"Owner:           {owner_ref.get('email') or 'none (an admin assigns one)'}")
     typer.echo(f"Definition hash: {data['definition_hash']}")
+    typer.echo(f"Refresh on open: {'on' if data.get('refresh_on_open') else 'off'}")
     typer.echo(f"Certification:   {cert['state']}" + (f" ({cert['reason']})" if cert.get("reason") else ""))
     check = data.get("check")
     if check:
@@ -226,6 +228,27 @@ def revoke_query(
     if resp.status_code != 200:
         _fail(resp)
     typer.echo(f"Revoked the certification of {query_id}.")
+
+
+@certified_query_app.command("refresh-policy")
+def query_refresh_policy(
+    query_id: str = typer.Argument(..., help="Query id or slug"),
+    refresh_on_open: bool = typer.Option(
+        ...,
+        "--refresh-on-open/--no-refresh-on-open",
+        help="Let reports refresh this query's numbers when a reader opens them",
+    ),
+):
+    """Set whether reports refresh this query when a reader opens them.
+
+    Only the query's owner or an admin can change it.
+    """
+    resp = api_put(f"/api/certified-queries/{_ref(query_id)}/refresh-policy", json={"refresh_on_open": refresh_on_open})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    state = "on" if data.get("refresh_on_open") else "off"
+    typer.echo(f"{data['slug']}: refresh on open {state}.")
 
 
 @certified_query_app.command("check")

@@ -1,4 +1,4 @@
-import { Button, ToggleGroup } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import {
@@ -19,10 +19,16 @@ import {
   maskTakesGroups,
   OPERATORS,
   OPERATORS_WITH_VALUE,
-  parseTiers,
+  newTier,
+  tierProblem,
+  tierRevealOptions,
   type MaskValues,
   type RuleValues,
+  type Tier,
 } from './policyModel'
+import { Segmented } from '../../patterns/Segmented'
+import { pluralize } from '../../patterns/pluralize'
+import { TierEditor } from './TierEditor'
 
 export interface AppliedRules {
   rules: RuleValues[]
@@ -111,17 +117,6 @@ function maskColumns(columns: PolicyColumn[], remote: boolean): EditableColumn[]
       enabledWhen: (values) => maskTakesGroups(values.mask ?? ''),
     },
     {
-      id: 'tiers',
-      kind: 'text',
-      header: 'Tiers, first match wins',
-      placeholder: 'Finance=Show; Support=Last 4',
-      enabledWhen: (values) => values.mask === 'tiered',
-      validate: (value) => {
-        const tiers = parseTiers(value)
-        return typeof tiers === 'string' ? tiers : undefined
-      },
-    },
-    {
       id: 'fallback',
       kind: 'select',
       header: 'Everyone else',
@@ -137,15 +132,23 @@ function asRule(values: RowValues): RuleValues {
   return { column: values.column ?? '', op: values.op ?? 'eq', value: values.value ?? '' }
 }
 
-function asMask(values: RowValues): MaskValues {
+type MaskCells = Omit<MaskValues, 'tiers'>
+
+function asMask(values: RowValues): MaskCells {
   return {
     column: values.column ?? '',
     mask: values.mask ?? '',
     groups: values.groups ?? '',
-    tiers: values.tiers ?? '',
     fallback: values.fallback ?? '',
   }
 }
+
+function maskCells({ column, mask, groups, fallback }: MaskValues): MaskCells {
+  return { column, mask, groups, fallback }
+}
+
+const sameTiers = (a: readonly Tier[], b: readonly Tier[]) =>
+  JSON.stringify(a) === JSON.stringify(b)
 
 const MAX_PROFILE_POLLS = 3
 
@@ -174,9 +177,31 @@ export function PolicyRules({
     values: applied.rules,
     invalid: 0,
   })
-  const [masks, setMasks] = useState<{ values: MaskValues[]; invalid: number }>({
-    values: applied.masks,
+  const [masks, setMasks] = useState<{ values: Keyed<MaskCells>[]; invalid: number }>({
+    values: applied.masks.map((values, n) => ({ key: `m${n}`, values: maskCells(values) })),
     invalid: 0,
+  })
+  const appliedTiers = useMemo<Record<string, Tier[]>>(
+    () => Object.fromEntries(applied.masks.map((mask, n) => [`m${n}`, mask.tiers])),
+    [applied.masks],
+  )
+  const [tiers, setTiers] = useState(appliedTiers)
+  const [shownTiers, setShownTiers] = useState(appliedTiers)
+  if (shownTiers !== appliedTiers) {
+    setShownTiers(appliedTiers)
+    setTiers(appliedTiers)
+  }
+  const tiersOf = (key: string) => tiers[key] ?? appliedTiers[key] ?? [newTier()]
+  const tiered = masks.values.filter((row) => row.values.mask === 'tiered')
+  const tiersChanged = tiered.some(
+    (row) => !sameTiers(tiersOf(row.key), appliedTiers[row.key] ?? [newTier()]),
+  )
+  useEffect(() => {
+    onDirtyChange('tiers', tiersChanged)
+  }, [tiersChanged, onDirtyChange])
+  const groups = useQuery({
+    queryKey: ['admin-tables', 'policy', 'groups'],
+    queryFn: () => client.groups(),
   })
   const [combine, setCombine] = useState(applied.combine)
   const [appliedCombine, setAppliedCombine] = useState(applied.combine)
@@ -194,8 +219,8 @@ export function PolicyRules({
     () => applied.rules.map((values, n) => ({ key: `r${n}`, values })),
     [applied.rules],
   )
-  const maskRows = useMemo<Keyed<MaskValues>[]>(
-    () => applied.masks.map((values, n) => ({ key: `m${n}`, values })),
+  const maskRows = useMemo<Keyed<MaskCells>[]>(
+    () => applied.masks.map((values, n) => ({ key: `m${n}`, values: maskCells(values) })),
     [applied.masks],
   )
   const queryClient = useQueryClient()
@@ -222,12 +247,21 @@ export function PolicyRules({
       />
     )
   const list = columns.data.columns
-  const invalid = rules.invalid + masks.invalid
+  const byName = new Map(list.map((c) => [c.name, c]))
+  const builtMasks: MaskValues[] = masks.values.map((row) => ({
+    ...row.values,
+    tiers: tiersOf(row.key),
+  }))
+  const tierInvalid = tiered.filter((row) =>
+    tierProblem(tiersOf(row.key), tierRevealOptions(byName.get(row.values.column), remote)),
+  ).length
+  const fieldInvalid = rules.invalid + masks.invalid
+  const invalid = fieldInvalid + tierInvalid
   const build = async () => {
     setBuilding(true)
     setBuildError(null)
     try {
-      await onBuild({ rules: rules.values, combine, masks: masks.values })
+      await onBuild({ rules: rules.values, combine, masks: builtMasks })
     } catch (error) {
       setBuildError(
         `${error instanceof Error ? error.message : 'Building the policy failed.'} Change the rules and build again, or write the SQL on the Policy tab.`,
@@ -257,7 +291,7 @@ export function PolicyRules({
         }
         end={
           rules.values.length > 1 ? (
-            <ToggleGroup
+            <Segmented
               type="single"
               size="small"
               aria-label="How rules combine"
@@ -265,9 +299,9 @@ export function PolicyRules({
               disabled={locked}
               onValueChange={(value) => value && setCombine(value)}
             >
-              <ToggleGroup.Item value="and">Match all</ToggleGroup.Item>
-              <ToggleGroup.Item value="or">Match any</ToggleGroup.Item>
-            </ToggleGroup>
+              <Segmented.Item value="and">Match all</Segmented.Item>
+              <Segmented.Item value="or">Match any</Segmented.Item>
+            </Segmented>
           ) : null
         }
       >
@@ -300,7 +334,7 @@ export function PolicyRules({
         title="Column masks"
         description="Mask a column for callers who shouldn't see it as-is. Unmasked columns pass through unchanged."
       >
-        <EditableRows<Keyed<MaskValues>>
+        <EditableRows<Keyed<MaskCells>>
           label="Column masks"
           rows={maskRows}
           rowKey={(row) => row.key}
@@ -312,29 +346,54 @@ export function PolicyRules({
             label: 'Add mask',
             create: () => ({
               key: freshKey(),
-              values: { column: '', mask: '', groups: '', tiers: '', fallback: 'nullify' },
+              values: { column: '', mask: '', groups: '', fallback: 'nullify' },
             }),
           }}
           removable
           disabled={locked}
           onDirtyChange={(dirty) => onDirtyChange('masks', dirty)}
-          onChange={(entries: EditableRowEntry<Keyed<MaskValues>>[], count) =>
-            setMasks({ values: entries.map((e) => asMask(e.values)), invalid: count })
+          onChange={(entries: EditableRowEntry<Keyed<MaskCells>>[], count) =>
+            setMasks({
+              values: entries.map((e) => ({ key: e.row.key, values: asMask(e.values) })),
+              invalid: count,
+            })
           }
         />
       </SidePanelSection>
+      {tiered.map((row) => (
+        <TierEditor
+          key={row.key}
+          column={row.values.column || 'the new column'}
+          info={byName.get(row.values.column)}
+          remote={remote}
+          tiers={tiersOf(row.key)}
+          groups={groups.data ?? []}
+          groupsLoading={groups.isPending}
+          groupsFailed={groups.isError}
+          lockedReason={locked ? 'Row policies are not available for this table.' : undefined}
+          onChange={(next) => setTiers((prev) => ({ ...prev, [row.key]: next }))}
+        />
+      ))}
       {invalid > 0 ? (
         <Note tone="warn">
-          {invalid === 1
-            ? 'Fix 1 field before building.'
-            : `Fix ${invalid} fields before building.`}
+          {fieldInvalid === 0
+            ? 'Fix the tiers before building.'
+            : `Fix ${pluralize(invalid, 'field')} before building.`}
         </Note>
       ) : null}
       {buildError ? <Note tone="danger">{buildError}</Note> : null}
       <div>
         <Button
           type="button"
-          disabled={locked || invalid > 0}
+          disabledReason={
+            locked
+              ? 'Row policies are not available for this table.'
+              : fieldInvalid > 0
+                ? 'Fix the highlighted rules first.'
+                : tierInvalid > 0
+                  ? 'Fix the tiers first.'
+                  : undefined
+          }
           isLoading={building}
           onClick={() => void build()}
         >

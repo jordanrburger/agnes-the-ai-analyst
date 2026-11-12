@@ -25,8 +25,12 @@ Two groups exist on every instance and can't be renamed or deleted:
 
 | Group | What it means |
 |---|---|
-| **Admin** | Members can do everything and reach everything, whatever the grants say. Keep this group small. |
+| **Admin** | Members can do everything and reach everything, whatever the grants say. Keep this group small. When your operator turns on [super admin mode](#super-admins-content-admins-and-the-two-rights), it is shown as **Content admin** and no longer does everything. |
 | **Everyone** | Every account joins it automatically when the account is created. A grant to Everyone reaches the whole instance. |
+
+With super admin mode on, a third group, **Super admin**, also exists, and
+the two rights described below appear among the things that can be granted.
+Only super admins see that group and those rights on [Access](/admin/access).
 
 Create any other group you need, such as `finance`, `sales-emea` or
 `data-team`. You can create one on [Access](/admin/access), or straight
@@ -60,25 +64,52 @@ labels each member with its source:
   [Instance settings](/admin/server-config); then a change in Entra
   reaches {{ brand }} within about 15 minutes whichever way the person
   signs in.
+- **Google groups managed by an admin**: when your instance has this turned
+  on, an admin sets up Google Workspace group sync on
+  [Instance settings](/admin/server-config), with a service-account key
+  instead of relying on the server running on Google Cloud, and tests it before
+  turning it on. Its group-name prefix limits who can sign in the same way:
+  someone in no matching group, or whose groups Google cannot confirm at that
+  moment, is refused. A person deleted from Workspace loses their Google groups
+  at the next refresh. Turning the source off removes every Google group
+  membership from people, and the group-name prefix no longer limits who can
+  sign in. Groups and their grants stay. Until an admin turns it on, Google
+  sync works as your operator configured it.
 - **System-managed**: the automatic Everyone membership, and the first
   admin set up when the instance was deployed.
 
-To make someone an admin, add them to the **Admin** group.
+To make someone an admin, add them to the **Admin** group. With super admin
+mode on, only a super admin can do that.
 
-An admin can also name one Okta or Microsoft Entra ID group, by its group ID,
-as the admin group on [Instance settings](/admin/server-config). Everyone in
+An admin can also name one Okta or Microsoft Entra ID group, by its group ID
+(for Google Workspace, by the group's email), as the admin group on [Instance settings](/admin/server-config). Everyone in
 that group is then in **Admin** too, labelled as synced from that directory,
 and leaves it when they leave the group, within about 15 minutes. Access will
 not remove that membership; change the group in the directory instead. Keep at
 least one admin added by hand, who does not depend on a directory, as a way
-back in.
+back in. With super admin mode on, only a super admin names that group, and a
+directory group never makes anyone a super admin.
 
 ## Grants
 
 A grant gives one group one resource. Resources include data packages,
 Library collections, knowledge (memory) domains, marketplace plugins, MCP
-tools and more. On [Access](/admin/access), pick a group to see who it
-reaches and what it can use, and add or remove grants there.
+tools and more. On [Access](/admin/access), groups are listed beside the
+open group: pick one to see its members and what it can use, add people (or
+invite someone who has no account yet), change a grant's tier, revoke it, or
+use **Grant access** to give the group more. To start from
+the resource instead, open [Access by resource](/admin/access/resources): it
+lists everything that can be granted with the groups that hold it. Open one to
+change a group's tier, revoke a grant or share it with more groups.
+
+A grant on a Library collection also has a level. **Reader** (the default)
+lets the group open, search and download the collection's files; **Editor**
+also lets it upload, replace, move, delete and re-ingest them. The owner and
+admins always have both, and a grant to everyone is always Reader. Set the
+level with `agnes admin grant create <group> collection <collection id>
+--level edit` (run it again with `--level read` to lower it); `agnes admin
+grant list` shows it in the LEVEL column. Grants made before levels existed
+are Readers.
 
 Tables are shared through **data packages**, not one at a time. A table that
 is in no package reaches no analyst. Put it in a package and grant the
@@ -108,19 +139,26 @@ granted package that carries the table and the command that adds it.
 The same package can be Automatic for one group and Optional for another.
 If any of a person's grants is Automatic, Automatic wins.
 
-## Check before you tell someone: Simulate a person
+## Check before you tell someone: Access by person
 
-Open [Access in simulate mode](/admin/access?lens=simulate) and pick a
-person. {{ brand }} walks their groups, the grants those groups hold and
-each tier. It shows exactly what they get and names what is **not** shared
-with them. This is the fastest way to answer "why can't Maria see the
-revenue package?"
+Open [Access by person](/admin/access/people) and pick the person. The panel
+lists the groups they are in and everything those groups let them use, with
+the group each one comes through. This is the fastest way to answer "why
+can't Maria see the revenue package?" Their own page on
+[People](/admin/users) goes further (**Effective access** and **What their
+Library shows**): it names what is **not** shared with them and what each
+table shows them.
 
-To go one step further, **View a page as them** opens {{ brand }} with that
-person's access, read-only, behind a banner with an exit button. Admin
+To go one step further, **View as them** opens {{ brand }} with that
+person's access, read-only, behind a banner with an exit button. Exiting
+brings you back to the same person on Access. Admin
 powers are switched off while you view, and every change is refused. It
 shows their Library, catalog and empty states exactly as they see them.
-Starting and stopping the view is recorded in the [Audit log](/admin/activity).
+Starting and stopping the view is recorded in the [Audit log](/admin/activity),
+and so is each of the person's own records you open while viewing (their
+conversations, uploads, profile and the like), under your name. With super
+admin mode on, viewing needs Transcript access (see below), and only a super
+admin can view as a super admin or as someone who holds one of the two rights.
 
 ## Row and column access policies
 
@@ -142,13 +180,69 @@ ID or an email), attach an access policy to the table.
   **Advanced SQL** lets you write the policy by hand. Each saved policy
   needs a note saying why it exists, and the history lets you compare and
   restore earlier versions.
+- **Owned groups.** With `owned_groups` on, a group can have an owner, set
+  when it is created: you (tick **Owned** when you create it, or
+  `agnes admin group create --owned`) or a service account whose app job has
+  the right to manage its own groups. It is labelled **Owned by <owner>**.
+  Only the owner changes its members or name or deletes it; anyone else is
+  asked to confirm first (`--force` in the CLI), because the owner's next run
+  may undo the change. Directory syncs never take over an owned group, even
+  one with the same name. An account with the right can take any free name.
+  Grant an owned group tables as usual. Row rules name groups by name, so
+  when an integration deletes its groups it must remove its rules. Deleting
+  an account that owns groups deletes them too, with their members and the
+  table grants on them, after you confirm it. A person who has never signed
+  in cannot be added by an integration yet; they join at its first run after
+  their first SSO sign-in.
+- **Rules with a time limit.** With `synced_row_rules` on in [Instance
+  settings](/admin/server-config), a rule may compare `CURRENT_TIMESTAMP`
+  with a fixed instant that has a zone offset, for example
+  `CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00+00:00'`. After that
+  instant the condition is false, so the rule grants nothing through it.
+  Cached previews, data-app answers and artifact results computed before the
+  instant are not served after it. Copies people already downloaded with
+  `agnes pull` keep their rows until they expire or are refreshed.
+- **Mapping tables on a live BigQuery table.** A policy can filter through
+  another table, such as a list of which person may see which accounts.
+  Mark that table as a mapping table first. On a live (`remote`) BigQuery
+  table the whole policy runs as one BigQuery query, so the mapping table
+  must also be a live BigQuery table using the same Enforcement Mode
+  (Service Identity or Passthrough). People reading the policied table
+  don't need access to the mapping table. Saving a policy whose mapping
+  table is copied to the server (`local` or `materialized`), comes from
+  another source or uses the other Enforcement Mode fails with
+  `policy_mapping_unreadable`, naming the table. Register the mapping table
+  as a live BigQuery table, or make the policied table server-only. Don't
+  name a `WITH` block after a mapping table; that is refused too.
+- **Mapping tables on a live Databricks table.** The mapping table must
+  also be a live (`remote`) Databricks table. Saving a policy whose mapping
+  table is copied to the server or comes from another source fails with
+  `policy_mapping_unreadable`. A `WITH` block named after a mapping table,
+  or a table written with a schema such as `main.orders`, is refused too.
 - **Preview before you trust it.** The editor previews the result as a
   specific person or as a set of groups. Try more than one person,
-  including someone who should see nothing.
+  including someone who should see nothing. For a live BigQuery table,
+  turning on `access_policies.native_preview_enabled` in [Instance
+  settings](/admin/server-config) runs the preview in BigQuery itself,
+  within a size cap checked before it runs, and reports what it cost. The
+  row counts per person or group always come back. Sample rows come from a
+  small sample of the table, or from a few random days when the table is a
+  view over date-partitioned data; when no sample fits the cap, the preview
+  says why and shows the counts alone. A policy that decides only by group,
+  email or user ID shows a verdict instead: each person sees every row or
+  none. On a table that requires a partition filter, rows with no partition
+  value are left out of the counts, and the preview says so.
 - **People are told.** Anyone who queries a policied table is told they are
   seeing a filtered slice, so they don't mistake it for the whole table.
 - **Admins are not filtered** when they use the browser. An admin's own CLI
   workspace token usually is filtered, like an analyst's.
+- **Previews and snapshots of live tables.** With
+  `features.access_policy_remote_surfaces` on in [Instance
+  settings](/admin/server-config), **Preview data** in the catalog and
+  `agnes snapshot create` apply the policy on a live (`remote`) BigQuery or
+  Databricks table, and a snapshot estimate prices the filtered statement.
+  With it off, those two surfaces refuse a policied live table for everyone
+  except admins; `agnes query` applies the policy either way.
 
 A policy protects future reads. It does not recall copies. If a table was
 copied to laptops before you attached a policy, those copies are removed at
@@ -163,7 +257,111 @@ from one place. The same page lets you correct the person's display name.
 Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens).
 Memberships synced from your directory are removed at the source, as
-described above.
+described above. With super admin mode on, a super admin, or anyone who holds
+Transcript access or Audit log access, can be reset, deleted, deactivated or
+have their tokens revoked only by a super admin. The accounts your automations
+run as are covered in [Admin guide: service accounts](/documentation/service-accounts).
+
+## Super admins, Content admins and the two rights
+
+Super admin mode is an option your operator can turn on, and it is off unless
+they do. Everything above describes an instance where it is off: members of
+**Admin** can do everything. Nothing changes for anyone else when it is on.
+With it on:
+
+- **Super admin** is a smaller role. Only a super admin decides who is a
+  Content admin or a super admin, grants the two rights below, changes
+  [Instance settings](/admin/server-config) and the system secrets (the AI
+  provider key, sign-in provider secrets, telemetry export, messaging and
+  similar), and manages protected accounts. A super admin can do everything a
+  Content admin can.
+- **Content admin** is what the **Admin** group is called. Its members still
+  reach all data and run the day-to-day work: people who are not protected,
+  other groups, grants, data packages, the catalog, connectors, marketplaces,
+  their own and shared agents, and the usage figures (sessions, tokens, cost,
+  tools, adoption). They still set the credentials of data-source connections,
+  which stay write-only. They cannot change who is an admin, cannot change
+  Instance settings or system secrets, cannot run scripts or register MCP
+  sources that start a command on the server, and do not read other people's
+  conversations or the audit log unless they hold a right.
+- **Other people's private things are a super admin's.** A Content admin opens
+  someone else's artifact, collection, uploaded file, data app, unpublished
+  skill or template, or agent (its instructions, notes and runs) only the way
+  anyone else does: as its owner, through a share, or as a collaborator. They
+  cannot share or grant such a thing to a group, add a table made from it to a
+  data package, or grant the curation of a memory domain; a super admin can. A
+  Content admin can hand over the artifacts of a deactivated person, to anyone
+  including themselves, but not those of a person who is still active or of a
+  protected account. Things owned by a service account or the platform stay manageable
+  by every admin.
+- **Transcript access** lets someone read other people's conversations and
+  what is derived from them: [Analyst sessions](/admin/sessions), session
+  analysis, the conversation export, other people's agent runs, the evidence
+  quotes and links in the knowledge review, Open Knowledge Questions, the
+  prompts and answers stored in background jobs, the text of suggested actions
+  people sent, the working folders in telemetry, the names of Conversation
+  Topics in the impact of company knowledge, problem reports filed from those
+  pages, reassigning sessions that arrived without an account, and **View a
+  page as them**. Without it these read *withheld* or are left out.
+- **Audit log access** lets someone read the [Audit log](/admin/activity) of
+  everyone, with its saved views. Everyone still reads their own entries.
+
+Anyone signed in can see who the super admins are, to know whom to ask when
+something needs one: run `agnes super-admins`. The Artifacts page lists them
+when it refuses the **All on instance** view.
+
+A super admin grants a right to a group on [Access](/admin/access), and the
+group need not consist of admins: a compliance group is the expected case. For
+one person, make a group of one. Someone who holds a right but is not an admin
+gets read-only access to exactly the pages of that right and nothing else of the
+admin area; actions on those pages, such as saving a note on a session or
+starting a session analysis, need admin as well as the right. A super admin
+holds both rights without being granted them.
+
+What you see when something is refused is a plain message: *super admin
+required*, *transcript access required* or *audit log access required*. The
+pages and menu entries a Content admin cannot use are hidden. **Report a
+problem** on a transcript or audit log page sends no screenshot, such a report
+is visible only to holders of the matching right, and it leaves {{ brand }} only
+as a "Restricted report" post, without its text, in the chat channel new
+reports are posted to.
+
+How a super admin is named: the operator lists the first ones, by email, in the
+instance configuration file (`access.super_admins`), and switches the mode on
+there (`access.super_admin_enabled`). Neither can be changed from Instance
+settings or by any admin, so an admin cannot switch the mode on or off, and
+removing an address from that file removes the role at once. A listed person
+becomes a super admin when they sign in as themselves; only a super admin
+creates an account for a listed address. Further super admins are added from
+[Access](/admin/access), by a super admin. If the operator switches the mode on
+without listing anyone, it stays off and `/api/health` reports `misconfigured`;
+it also stays off on an instance that does not keep its state in Postgres.
+
+Sign-in links work differently for a Content admin. A password-reset link or an
+invitation link is never shown to them: {{ brand }} emails it to the person, and
+the [People](/admin/users) page confirms that it was sent instead of showing the
+link. If your instance has no email set up, a Content admin cannot create the
+link at all and sees "Email is not set up on this server, so only a super admin
+can create this link" (`link_needs_super_admin` in the API). A super admin
+always gets the link on screen, as before. Setting another person's password
+directly is for super admins only. Listed super admins and protected accounts
+cannot be invited or reset by a Content admin either; the same "only a super
+admin can do this" message appears. Relinking anyone's sign-in identity, or
+removing their SSO, Okta or Entra link, is for super admins only, because the
+next sign-in would claim the account.
+
+What {{ brand }} does not protect you from, so you can plan around it: anything
+an admin puts on people's own computers (marketplace plugins, the workspace
+template and their hooks and tools); marketplace plugins and the workspace
+prompt that are delivered into chats run on the server; whoever has shell or
+database access to the server; the administrators of your identity provider;
+the memory review, which still shows the short quote behind a proposal to a
+curator of its domain (a Content admin who is not a curator sees only how much
+evidence there is, and only a super admin names curators), while the link to
+the full conversation needs Transcript access; destructive actions such as
+stopping someone's run, which return nothing of it; and scripts or command-line MCP sources that were
+registered before the mode was turned on, which keep running. Your operator
+reviews these when turning the mode on.
 
 ## Doing it from the CLI (technical)
 
@@ -181,9 +379,21 @@ agnes admin grant batch grants.json               # several grants and revokes a
 
 agnes admin set-name alice@example.com "Alice Novak"   # correct a display name
 
+agnes admin super-admin list                      # only with super admin mode on
+agnes admin super-admin add alice@example.com
+agnes admin super-admin remove alice@example.com
+
 agnes admin table-policy show <table>
 agnes admin table-policy preview <table> --as alice@example.com
 ```
+
+From a chat, an MCP connector or a default `agnes init` workspace, an admin's
+lists of collections and files to grant (and of facts, ingest runs and an
+agent's reach) show only what that admin can open themselves; another person's
+private collection is left out. Grants and revokes still work there. To see
+and manage every collection and file, use the [Access](/admin/access) page in
+the browser, a regular personal access token or a workspace set up with
+`agnes init --as-admin`.
 
 `grant batch` applies a list of changes all together or not at all: if any item is
 refused, nothing changes and every refused item is listed with the reason. The file
@@ -217,8 +427,21 @@ only through the grants of your other groups.
 - **Keep Admin small.** Admins bypass every grant and see every table.
   An admin can pause their own admin mode from their
   [Access settings](/settings/access#admin-mode) to avoid using admin powers by accident.
+  The pause belongs to that browser: pages and admin actions behave as the
+  admin's groups allow, while commands signed in with a token keep admin
+  powers. When your admin has turned on **Paused admin mode also applies to
+  reads** in [Instance settings](/admin/server-config), the pause also
+  filters the admin's rows by every table access policy, like any other
+  person, and the tables, plugins, decision rights, usage tables, hidden
+  data packages and other people's collections the admin reaches follow the
+  admin's groups too. Your access summary on the same page shows the
+  tables and counts the pause leaves you while it lasts.
+- **Keep super admins fewer still, and give the two rights to groups.** If
+  your instance uses super admin mode, name a few super admins and give
+  Transcript access and Audit log access to the small groups that need them,
+  so reading people's conversations stays a decision somebody made.
 - **Simulate before you promise.** Run [Simulate a
-  person](/admin/access?lens=simulate) before you tell anyone they have
+  person](/admin/users) before you tell anyone they have
   access, and again when they report that something is missing.
 - **Give policied tables their own package.** Share it only with the groups
   the policy is written for. Then someone outside those groups is refused

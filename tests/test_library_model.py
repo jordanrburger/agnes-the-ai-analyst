@@ -16,7 +16,9 @@ import pytest
 from app.auth.session_principal import AgentPrincipal
 from app.auth_context import CREDENTIAL_AGENT_PAT, build_auth_context
 from app.library_model import (
+    GRANTED_LABEL,
     LOCKED_LABEL,
+    REASON_ADMIN_ONLY,
     REASON_INTERACTIVE_SESSION_REQUIRED,
     REASON_REQUIRED_BY_ADMIN,
     REASON_UNSUPPORTED_KIND,
@@ -250,14 +252,6 @@ def test_required_data_package_is_locked_not_removable(ctx):
 
 
 def test_available_tier_data_package_is_a_locked_member_too(ctx):
-    """Finding 18's second tier: granted but not droppable for a DIFFERENT
-    reason than the required package above. Under auto-membership the
-    grant already put the package in reach regardless of tier, so this row
-    is `member=True` like the required one — but its own `requirement`
-    reads `available`, not `required`, and the remove control is still
-    locked with the identical `required_by_admin`/`LOCKED_LABEL` pair: the
-    caller cannot drop either tier, only an admin can, and the tooltip
-    (not this structured block) is where the two tiers say why differently."""
     model = _model()
     rows = _by_wire_kind(model)["data_package"]
     row = next(r for r in rows if r.wire["name"] == "Model Test Available Package")
@@ -266,8 +260,8 @@ def test_available_tier_data_package_is_a_locked_member_too(ctx):
     assert access["requirement"] == "available"
     assert access["actions"]["add"] == {"available": False, "reason": "already_member", "label": None}
     assert access["actions"]["remove"]["available"] is False
-    assert access["actions"]["remove"]["reason"] == REASON_REQUIRED_BY_ADMIN
-    assert access["actions"]["remove"]["label"] == LOCKED_LABEL
+    assert access["actions"]["remove"]["reason"] == REASON_ADMIN_ONLY
+    assert access["actions"]["remove"]["label"] == GRANTED_LABEL
 
 
 def test_data_app_row_is_unsupported_kind_with_no_requirement(ctx):

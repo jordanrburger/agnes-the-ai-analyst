@@ -38,11 +38,15 @@ session each time, as it always has.
 
 `agnes chat conversations` lists your main conversation with each agent, with
 its open topics under it, and marks with a `*` what has something you have not
-read. `agnes chat conversation read <agent> --seq N` marks the conversation read
+read. `agnes chat conversations <agent>` lists your conversation
+with that one agent, marked `*`, with the id `agnes chat conversation-runs
+--session` takes. Where agent conversations are not turned on, it lists every
+web chat you had with that agent instead, newest first. `agnes chat conversation read <agent> --seq N` marks the conversation read
 up to the agent's post number `N`; it never marks a topic. A program that shows
 your conversation takes `N` from `agent_post_seq` in what it displayed, for
 example in `agnes chat transcript <id> --json`, so nothing you have not seen is
-marked read. Add `--json` to either command for the raw data.
+marked read. Where the simple agents list is on, `agnes chat conversation unread <agent>`
+marks it unread again, as **Mark as unread** on the Agents page does. Add `--json` to any of these commands for the raw data.
 
 Where your administrator has also turned on topics, you can keep several topics with an agent next to the main conversation, see [Topics with an agent](/documentation/agent-topics).
 
@@ -73,7 +77,10 @@ Open the conversation's menu in the header and choose **Open as a separate chat*
 If you use the personal artifact agent, what it has to tell you arrives as a
 message in your main conversation with it, instead of as an entry in your
 inbox. A message about a mention or a share, and the daily digest, are posted
-there, with a link to what it is about. Nothing is posted twice: for each
+there and read as they stand: the digest lists the artifacts it is about as
+links, a share names who shared what with you, and a mention shows the start of
+the comment with a link straight to it. These messages are checked against what
+you can read when they are posted and stay in the conversation afterwards. Nothing is posted twice: for each
 mention or share you get either your agent's message or the standard
 notification, never both. Messages the agent marks important still reach you
 on Slack or Telegram when you have linked them, and the link in that message

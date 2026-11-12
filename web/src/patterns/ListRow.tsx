@@ -22,12 +22,18 @@ interface ListRowBase {
   selected?: boolean
   expanded?: boolean
   tooltip?: string
+  size?: 'large' | 'hero'
+  unread?: boolean
+  onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void
 }
 
 export interface ListRowButtonProps
   extends
     ListRowBase,
-    Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title' | 'children' | 'type' | 'className'> {
+    Omit<
+      ButtonHTMLAttributes<HTMLButtonElement>,
+      'title' | 'children' | 'type' | 'className' | 'onContextMenu'
+    > {
   href?: undefined
   interactive?: boolean
   ref?: Ref<HTMLButtonElement>
@@ -35,8 +41,11 @@ export interface ListRowButtonProps
 
 export interface ListRowLinkProps extends ListRowBase {
   href: string
+  newTab?: boolean
   'aria-label'?: string
   onClick?: (event: MouseEvent<HTMLAnchorElement>) => void
+  ref?: Ref<HTMLAnchorElement>
+  [data: `data-${string}`]: string | undefined
 }
 
 export type ListRowProps = ListRowButtonProps | ListRowLinkProps
@@ -50,9 +59,10 @@ function Body({
   noteTone,
   meta,
   trailing,
+  unread,
   clamp = 2,
 }: ListRowBase) {
-  const hasEnd = meta != null || trailing != null
+  const hasEnd = meta != null || trailing != null || unread === true
   return (
     <>
       {mark != null && <span className="list-row__mark">{mark}</span>}
@@ -70,6 +80,7 @@ function Body({
         <span className="list-row__end">
           {meta != null && <span className="list-row__meta">{meta}</span>}
           {trailing}
+          {unread && <span className="list-row__unread" role="img" aria-label="Unread" />}
         </span>
       )}
     </>
@@ -83,10 +94,24 @@ function Shell({
   selected,
   action,
   actionReveal,
+  size,
+  unread,
+  onContextMenu,
   presentational,
   inert,
   children,
-}: Pick<ListRowBase, 'muted' | 'strong' | 'tone' | 'selected' | 'action' | 'actionReveal'> & {
+}: Pick<
+  ListRowBase,
+  | 'muted'
+  | 'strong'
+  | 'tone'
+  | 'selected'
+  | 'action'
+  | 'actionReveal'
+  | 'size'
+  | 'unread'
+  | 'onContextMenu'
+> & {
   presentational?: boolean
   inert?: boolean
   children: ReactNode
@@ -102,6 +127,9 @@ function Shell({
       data-action={action != null || undefined}
       data-action-reveal={(action != null && actionReveal) || undefined}
       data-inert={inert || undefined}
+      data-size={size}
+      data-unread={unread || undefined}
+      onContextMenu={onContextMenu}
     >
       {children}
       {action != null && <span className="list-row__action">{action}</span>}
@@ -109,18 +137,27 @@ function Shell({
   )
 }
 
+const dataAttributes = (props: object) =>
+  Object.fromEntries(Object.entries(props).filter(([key]) => key.startsWith('data-')))
+
 function LinkRow({
   href,
+  newTab,
   selected,
   tooltip,
   'aria-label': label,
   onClick,
+  ref,
   ...row
 }: ListRowLinkProps) {
   return (
     <Shell {...row} selected={selected}>
       <AppLink
+        {...dataAttributes(row)}
+        ref={ref}
         href={href}
+        external={newTab}
+        externalMark={false}
         className="list-row__main"
         aria-current={selected ? 'page' : undefined}
         aria-label={label}
@@ -151,6 +188,9 @@ function ButtonRow({
   selected,
   expanded,
   tooltip,
+  size,
+  unread,
+  onContextMenu,
   interactive = true,
   role,
   ...rest
@@ -167,6 +207,7 @@ function ButtonRow({
       noteTone={noteTone}
       meta={meta}
       trailing={trailing}
+      unread={unread}
       clamp={clamp}
     />
   )
@@ -178,6 +219,9 @@ function ButtonRow({
       selected={selected}
       action={action}
       actionReveal={actionReveal}
+      size={size}
+      unread={unread}
+      onContextMenu={onContextMenu}
       inert={!interactive}
       presentational={interactive}
     >

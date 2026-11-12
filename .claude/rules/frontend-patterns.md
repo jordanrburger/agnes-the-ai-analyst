@@ -30,7 +30,7 @@ cleared after a save; `pinned` renders it read-only because an environment
 variable outranks it. A `file` field takes one file within `accept` and
 `maxSize`, names the `current` one and sends the `File` only when chosen.
 Text and multiline fields take `maxLength` (a live "N / max" counter) and a
-`pattern` with its message, and a text field takes `type: 'email'`; any field can take `visibleWhen` (a hidden field
+`pattern` with its message, and a text field takes `type: 'email'` or `type: 'date'`; any field can take `visibleWhen` (a hidden field
 is neither validated nor sent), and `help` or a read-only `value` can be a
 function of the current form values. A section can carry header `badges`, an `intro` above
 its fields and a `test` action ("Test connection") whose result is announced
@@ -55,11 +55,15 @@ schedule only some rows use) is `EditableRows` from the barrel: `choice`
 options can depend on the row), `toggle` (a checkbox sent as `'true'`/`'false'`)
 and `text` columns, `enabledWhen` per cell, and a `validate` on `text` and
 `select` columns that sees every row so a clash between rows is caught before
-`onSubmit`; `add` appends rows the page creates (with a unique `rowKey`),
-`removable` gives each row a Remove button and drops removed rows from the
+`onSubmit` (a single value saved the moment it changes is `selectColumn` in `IndexBody` instead, D50); `add` appends rows the page creates (with a unique `rowKey`),
+`rowActions={{ quick?, menu, label? }}` adds independent quiet open/manage actions without enabling disabled edit cells; `removable` gives each row a Remove button and drops removed rows from the
 submit, `describe` is optional; a disabled cell is sent
 as an empty string, edits reset when `rows` changes (pass query data, not a
-fresh array per render), and `onDirtyChange` feeds the page's leave warning. A list whose rows are chosen and then acted on together (archive, delete) passes `selection` to
+fresh array per render), and `onDirtyChange` feeds the page's leave warning. Pass `search` (`value`,
+`onChange`, `searchText(row, values)`) when the editable collection can exceed six
+rows. Filtering hides rows without changing their edits, dirty state,
+whole-draft validation or submission. No matches offers Clear search; never
+filter the `rows` prop to implement search, because replacing it resets edits. A list whose rows are chosen and then acted on together (archive, delete) passes `selection` to
 `IndexBody` (a checkbox column, "Select all shown", `selectable` per row)
 and renders `BulkBar` from the barrel with the chosen count and actions. A `FormPage` section inside
 another archetype (a settings form in a `DetailPage` section body) comes from
@@ -70,19 +74,20 @@ and `guard`, passed once as the archetype's children, keeps the leave warning.
 A `FormPage` section whose content is another pattern rather than fields (an
 `EditableRows` table saved as one draft) passes `body(onDirtyChange)` instead of
 `fields`: the section keeps its card, title and `intro`, the pattern owns its own
-submit, and the `onDirtyChange` it is handed feeds the page's leave warning.
+submit, and the `onDirtyChange` it is handed feeds the page's leave warning. A single field whose control is another pattern (rows that build one value saved with the section's other fields) is a `kind: 'custom'` field instead: its `render({ value, onChange })` keeps the value a string the form saves; never use it for a single control a declared kind already covers.
 Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
 `FormPage`. Its renderer is exported from the same module as `ProseBlock`:
 a Markdown block inside another archetype (a README in a `DetailPage`
 section body, for instance) goes through `ProseBlock`, never a second
-`Markdown` call or a sanitiser of its own. `SettingsOverview` and `SettingsArea` are for a large settings surface split into
+`Markdown` call or a sanitiser of its own. Home imports `LandingPage` from `patterns/LandingPage` so other
+pages never load its stylesheet. `FlowDiagram` (steps drawn as cards with decisions, groups and a run status per step) brings React Flow and the layout engine, so a page loads it only through `React.lazy(() => import('.../patterns/FlowDiagram'))`, never a static import and never the barrel (`flowDiagram-guard.test.ts`). Petr approved it as a shared pattern on 2026-10-27 (“ano, schvaluju ho jako sdílený vzor”); its second consumer is the status overlay in run detail. `SettingsOverview` and `SettingsArea` are for a large settings surface split into
 areas. `SettingsOverview` is the front page: what needs attention, setup progress,
 recent changes, and search
 across every area that can answer a question with a link to the right setting
 (`mode="history"` renders the full change history). `SettingsArea` is one area:
 its few essential settings on top as plain controls (choice cards, chips,
-segmented toggles, money and duration inputs, secrets, an SVG upload),
+segmented toggles, money and duration inputs, secrets, an image upload),
 connection cards for other services, and everything else folded into "Advanced
 settings" by group. Edits stay in a draft for that area only and are reviewed in
 a dialog before one save; a change marked `needsConfirmation` needs an
@@ -94,7 +99,9 @@ a status in words, the address and key it needs (keys are write-only and never
 shown again), saving that runs the test by itself, and a Test button with a
 plain result; only a passing test may read as working. It can hold several
 keys under one status (`keyFields`), starts compact unless something needs
-fixing, and the feature's `TrackedConnectionCard` keeps the last test result. Import each from its own file.
+fixing, and the feature's `TrackedConnectionCard` keeps the last test result
+and sets the card's `outdated` from it, which drops the result shown for the
+visit once the settings change elsewhere. Import each from its own file.
 `/admin/server-config` is the reference consumer; reach for `FormPage`
 first and these only when the settings outgrow it. Both render `SideNavPage`
 (`patterns/SideNavPage`) themselves; it is not an archetype a route can root
@@ -129,6 +136,8 @@ the server (a paginated one) passes `server: true` instead of `searchText` and
 the pattern renders the box without filtering. Every list needs a `search`
 unless `web/ux-exemptions.json` exempts its file
 (`.claude/rules/ux-principles.md` → `list-quick-filter`).
+
+ResourcePicker server search may return `{ items, total, nextOffset }` for paginated results; the shared picker keeps selections while loading further pages and shows a Load more action. Existing array-returning searches remain supported. Never discard continuation metadata from a bounded resource search.
 
 ## Buttons: one style per job
 
@@ -208,12 +217,12 @@ Inside `web/src/features/`, a page's parts are built from `@keboola/design`
 components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
 `Table`, `Label`, `Collapsible`, `Kbd`, `Separator`) — never a native
 `<select>`, `<input>`, `<button>`, `<table>`, `<textarea>`, `<label>`,
-`<details>`, `<kbd>` or `<hr>`. A link is the router's `Link` for an in-app
-path and the design-system `Link` only for an external URL (it opens a new
-tab), never a native `<a>`. Never a `.css` import, never a new `stylesheets` entry in
+`<details>`, `<kbd>` or `<hr>`. A link is `AppLink` from the patterns: an
+in-app path navigates without a reload, and an external URL, mailto, a
+download or a new-tab link falls through to the browser; never a native `<a>`.
+Never a `.css` import, never a new `stylesheets` entry in
 `web/pages/`. ESLint and `web/src/design-system-baseline.test.ts`
-enforce this, except which `Link` a destination gets: that one is the
-reviewer's call. `web/design-system-baseline.json` holds the pages that
+enforce this. `web/design-system-baseline.json` holds the pages that
 predate the rule, counts their native elements per tag, and only shrinks.
 
 ## Loading is the archetype's job
@@ -258,3 +267,5 @@ A route that genuinely cannot compose from an archetype is allowlisted in
 characters — "special" is not a reason). This is expected to stay a short
 list, on the order of three entries in total; reaching for it as the default
 answer defeats the guard.
+
+A `DetailPage` view retains its inactive form sections with `hidden` on their descriptors rather than removing them. View changes use `UrlTabs`; hidden sections do not participate in expand/collapse-all.

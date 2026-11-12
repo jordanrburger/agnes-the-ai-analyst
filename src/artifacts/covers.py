@@ -4,6 +4,7 @@ import base64
 import binascii
 import hashlib
 import json
+import logging
 import re
 import string
 import warnings
@@ -28,10 +29,9 @@ MAX_PIXELS = 25_000_000
 MAX_OUTPUT_BYTES = 1_000_000
 ALLOWED_FORMATS = frozenset({"PNG", "JPEG", "WEBP", "GIF"})
 MAX_EXTRACT_CANDIDATES = 8
-EXTRACT_MIN_WIDTH = 400
-EXTRACT_MIN_HEIGHT = 200
 CARD_RENDERER_VERSION = 1
 CARD_SUMMARY_CHARS = 200
+log = logging.getLogger(__name__)
 SOURCES = ("author", "extracted", "generated")
 
 _FONT_DIR = Path(__file__).resolve().parent / "fonts"
@@ -209,15 +209,27 @@ def thumbnail(data: bytes) -> bytes:
         return out.getvalue()
 
 
-def normalize_image(data_url: Any, *, min_size: tuple[int, int] | None = None) -> NormalizedCover:
+def normalize_image(data_url: Any) -> NormalizedCover:
     raw = _decode_data_url(data_url)
     image = _open_checked(raw)
     source_size = image.size
-    if min_size is not None and (source_size[0] < min_size[0] or source_size[1] < min_size[1]):
-        raise CoverImageInvalid("too_small", "the image is smaller than the minimum size")
     loaded = _load_first_frame(image)
     data, ext = _encode(loaded)
     return NormalizedCover(data=data, ext=ext, sha256=hashlib.sha256(data).hexdigest(), source_size=source_size)
+
+
+def normalize_snapshot(value: Any) -> tuple[NormalizedCover | None, str | None]:
+    if value is None:
+        return None, None
+    try:
+        return normalize_image(value), None
+    except CoverImageInvalid as exc:
+        return None, exc.reason
+    except CoverImageTooLarge:
+        return None, "too_large"
+    except Exception:
+        log.warning("artifacts: snapshot cover could not be decoded", exc_info=True)
+        return None, "error"
 
 
 def _tags(html: str, lowered: str, name: str) -> Iterator[str]:
@@ -245,28 +257,24 @@ def _attributes(tag: str) -> dict[str, str]:
     return out
 
 
-def _data_uri_candidates(html: str) -> Iterator[tuple[str, tuple[int, int] | None]]:
+def _og_image_candidates(html: str) -> Iterator[str]:
     lowered = html.translate(_ASCII_LOWER)
     for tag in _tags(html, lowered, "meta"):
         attributes = _attributes(tag)
         label = (attributes.get("property") or attributes.get("name") or "").strip().lower()
         content = (attributes.get("content") or "").strip()
         if label == "og:image" and content.lower().startswith("data:image/"):
-            yield content, None
-    for tag in _tags(html, lowered, "img"):
-        source = (_attributes(tag).get("src") or "").strip()
-        if source.lower().startswith("data:image/"):
-            yield source, (EXTRACT_MIN_WIDTH, EXTRACT_MIN_HEIGHT)
+            yield content
 
 
 def extract_cover(html: str) -> NormalizedCover | None:
     examined = 0
-    for data_url, min_size in _data_uri_candidates(html):
+    for data_url in _og_image_candidates(html):
         if examined >= MAX_EXTRACT_CANDIDATES:
             return None
         examined += 1
         try:
-            return normalize_image(data_url, min_size=min_size)
+            return normalize_image(data_url)
         except ArtifactError:
             continue
     return None

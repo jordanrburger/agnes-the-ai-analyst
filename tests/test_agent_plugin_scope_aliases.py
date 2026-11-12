@@ -11,7 +11,7 @@ class _StubAgentsRepo:
     def __init__(self, state):
         self.state = state
 
-    def get_by_id(self, agent_id):
+    def get_by_id(self, agent_id, include_managed=False):
         agent = self.state["agent"]
         return agent if agent and agent["id"] == agent_id else None
 

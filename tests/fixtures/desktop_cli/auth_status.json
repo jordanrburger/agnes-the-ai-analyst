@@ -1,0 +1,11 @@
+{
+  "signed_in": true,
+  "credential": "session",
+  "account_id": "admin1",
+  "instance_id": "<hex>",
+  "expires_at": "<timestamp>",
+  "conversations": null,
+  "verified": true,
+  "profile": "default",
+  "server": "http://testserver"
+}

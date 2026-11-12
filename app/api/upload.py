@@ -22,10 +22,13 @@ from app.utils import local_md_filename as _local_md_filename
 from app.utils import uploaded_local_md_dir as _uploaded_local_md_dir
 from services.session_pipeline.runner import process_single_session
 from src.audit_helpers import client_kind_from_user, log_safe
+from src.filenames import fit_filename, has_control_chars
 from src.repositories import (
     audit_repo,
     client_sessions_repo,
 )
+from src.repositories.client_sessions_pg import PrivateMark
+from src.repository_errors import RequiresPostgresBackend
 from src.session_purge import PurgeReport, purge_session_analysis, purge_session_files
 
 logger = logging.getLogger(__name__)
@@ -62,6 +65,34 @@ def _holds_no_conversation(path: Path) -> bool:
             if not isinstance(entry, dict) or entry.get("type") not in _BOOKKEEPING_TYPES:
                 return False
     return True
+
+
+def _peek_session_id(path: Path) -> str | None:
+    with path.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            if '"sessionId"' not in line and '"session_meta"' not in line:
+                continue
+            try:
+                entry = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(entry, dict):
+                continue
+            payload = entry.get("payload")
+            if entry.get("type") == "session_meta" and isinstance(payload, dict) and payload.get("id"):
+                return str(payload["id"])
+            if entry.get("sessionId"):
+                return str(entry["sessionId"])
+    return None
+
+
+def _private_session_of(user_id: str, filename: str, transcript: Path) -> str | None:
+    try:
+        repo = client_sessions_repo()
+    except RequiresPostgresBackend:
+        return None
+    names = (filename.removesuffix(".jsonl"), _peek_session_id(transcript))
+    return repo.private_session_of(user_id, [i for i in names if i and _SESSION_ID_RE.match(i)])
 
 
 router = APIRouter(prefix="/api/upload", tags=["upload"])
@@ -186,6 +217,11 @@ async def upload_session(
     the session's conversation, and the response reports how many as
     ``memory_delivered``. A malformed manifest records nothing and never fails
     the upload.
+
+    A session the caller has marked private (``PUT /private-sessions/{id}``)
+    is neither stored nor processed: the answer is 200 with ``skipped:
+    "private"`` and the matched ``session_id``, so a client records it as
+    skipped and does not retry.
     """
     user_id = user["id"]
 
@@ -218,6 +254,17 @@ async def upload_session(
         tmp, size = await _stream_to_temp(file)
     try:
         tmp.close()
+        private = await run_in_threadpool(_private_session_of, user_id, filename, Path(tmp.name))
+        if private is not None:
+            Path(tmp.name).unlink(missing_ok=True)
+            log_safe(
+                user_id=user_id,
+                action="session.upload_refused",
+                params={"filename": filename[:256], "session_id": private, "reason": "private"},
+                result="denied",
+                client_kind=client_kind_from_user(user),
+            )
+            return {"status": "ok", "filename": filename, "size": size, "skipped": "private", "session_id": private}
         if not target.exists() and await run_in_threadpool(_holds_no_conversation, Path(tmp.name)):
             Path(tmp.name).unlink(missing_ok=True)
             return {"status": "ok", "filename": filename, "size": size, "skipped": "no_conversation"}
@@ -268,7 +315,7 @@ def _record_memory_manifest(user: dict, transcript: Path, memory_manifest: str) 
 
 def _purge_own_analyst_usage(report: PurgeReport, user_id: str, filename: str) -> None:
     from src.corporate_memory.usage import ANALYST_SOURCE
-    from src.repositories import RequiresPostgresBackend, company_decision_usage_repo, memory_item_usage_repo
+    from src.repositories import company_decision_usage_repo, memory_item_usage_repo
 
     session_id = filename.removesuffix(".jsonl")
     keys = [(ANALYST_SOURCE, session_id)]
@@ -335,6 +382,19 @@ class PrivateSessionResponse(BaseModel):
     failed: list[str]
 
 
+def _queue_batch_purge(session_id: str, user_id: str, mark: PrivateMark | None) -> bool:
+    if mark is None or mark.batches_since is None:
+        return True
+    from app.worker.kinds_private_batch_purge import enqueue_batch_purge
+
+    try:
+        enqueue_batch_purge(session_id, user_id, mark.batches_since)
+    except Exception:
+        logger.warning("private session %s: could not queue the raw-batch purge", session_id, exc_info=True)
+        return False
+    return True
+
+
 @router.put("/private-sessions/{session_id}", response_model=PrivateSessionResponse)
 def mark_session_private(
     session_id: str,
@@ -348,7 +408,10 @@ def mark_session_private(
     received as live session telemetry are erased, the raw export batches that
     carry them are deleted, the analysis derived from them (facets, memory
     signals, improvement-proposal evidence) is deleted, and telemetry that
-    arrives later is stored the same way. Idempotent; a
+    arrives later is stored the same way. The raw batches are deleted
+    asynchronously by a background job, one session at a time per instance,
+    so `removed.batches` is 0; when the job cannot be queued, the response
+    lists `telemetry_batches` in `failed` and the client retries. Idempotent; a
     session id the server has not seen yet is recorded too and applies only to
     telemetry that arrives attributed to the caller. Answers 404 when a stored
     copy of the session is not attributed to the caller.
@@ -357,12 +420,14 @@ def mark_session_private(
         raise HTTPException(status_code=400, detail="session_id must match [A-Za-z0-9_-]{1,150}")
     user_id = user["id"]
     mark = client_sessions_repo().mark_private(session_id, user_id)
+    queued = _queue_batch_purge(session_id, user_id, mark)
     analysis = purge_session_analysis([session_id, *mark.legacy_keys]) if mark is not None else None
+    failed = [*(analysis.failed if analysis else ()), *([] if queued else ["telemetry_batches"])]
     log_safe(
         user_id=user_id,
         action="session.private",
         params={"session_id": session_id, "found": mark is not None},
-        result="denied" if mark is None else "error" if analysis and analysis.failed else "success",
+        result="denied" if mark is None else "error" if failed else "success",
         client_kind=client_kind_from_user(user),
     )
     if mark is None or analysis is None:
@@ -373,11 +438,11 @@ def mark_session_private(
         removed={
             "sessions": mark.sessions,
             "events": mark.events,
-            "batches": mark.batches,
+            "batches": 0,
             "facets": analysis.facets,
             "memory_signals": analysis.memory_signals,
         },
-        failed=list(analysis.failed),
+        failed=failed,
     )
 
 
@@ -392,9 +457,12 @@ async def upload_artifact(
     artifacts_dir.mkdir(parents=True, exist_ok=True)
 
     raw_name = file.filename or f"artifact_{uuid.uuid4().hex[:8]}"
+    if has_control_chars(raw_name):
+        raise HTTPException(status_code=400, detail="invalid_filename")
     filename = Path(raw_name).name  # Strips directory traversal components
     if not filename or filename.startswith("."):
         filename = f"upload_{uuid.uuid4().hex[:8]}"
+    filename = fit_filename(filename)
     target = artifacts_dir / filename
 
     tmp, size = await _stream_to_temp(file)

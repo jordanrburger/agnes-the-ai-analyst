@@ -5,6 +5,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.agent_instruction_history import RevisionMeta, audit_revision, record_revision_on
+
 
 class PersonalAgentsPgRepository:
     def __init__(self, engine: Engine):
@@ -60,6 +62,21 @@ class PersonalAgentsPgRepository:
             {"uid": user_id, "aid": agent_id},
         )
 
+    def rebind(self, conn: Connection, user_id: str, agent_id: str) -> None:
+        conn.execute(
+            sa.text("UPDATE personal_agents SET agent_id = :aid, updated_at = CURRENT_TIMESTAMP WHERE user_id = :uid"),
+            {"uid": user_id, "aid": agent_id},
+        )
+
+    def set_about(self, user_id: str, about: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE personal_agents SET about = :about, updated_at = CURRENT_TIMESTAMP WHERE user_id = :uid"
+                ),
+                {"uid": user_id, "about": about or None},
+            )
+
     def set_state(self, user_id: str, state: str, reason: str | None = None) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -88,14 +105,24 @@ class PersonalAgentsPgRepository:
             return [str(row[0]) for row in rows]
 
     def refresh_agent_prompts(self, prompt: str, previous: tuple[str, ...] = ()) -> int:
+        revisions = []
         with self._engine.begin() as conn:
-            result = conn.execute(
+            stale = conn.execute(
                 sa.text(
-                    "UPDATE agents SET system_prompt = :prompt, updated_at = CURRENT_TIMESTAMP "
+                    "SELECT id, system_prompt FROM agents "
                     "WHERE id IN (SELECT agent_id FROM personal_agents) "
                     "AND (system_prompt IS NULL OR btrim(system_prompt) = '' "
-                    "OR system_prompt = ANY(CAST(:previous AS TEXT[])))"
+                    "OR system_prompt = ANY(CAST(:previous AS TEXT[]))) "
+                    "ORDER BY id FOR UPDATE"
                 ),
-                {"prompt": prompt, "previous": [text for text in previous if text != prompt]},
-            )
-            return int(result.rowcount or 0)
+                {"previous": [text for text in previous if text != prompt]},
+            ).all()
+            for agent_id, old_prompt in stale:
+                conn.execute(
+                    sa.text("UPDATE agents SET system_prompt = :prompt, updated_at = CURRENT_TIMESTAMP WHERE id = :id"),
+                    {"prompt": prompt, "id": agent_id},
+                )
+                revisions.append(record_revision_on(conn, agent_id, old_prompt, prompt, RevisionMeta(source="import")))
+        for revision in revisions:
+            audit_revision(revision)
+        return len(stale)

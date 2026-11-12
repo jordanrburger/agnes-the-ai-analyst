@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0407_memory_item_retired_by",
+    "0408_session_events_ref_idx"
+  ],
+  "stamp": "0409_usage_turn_days_model"
+}

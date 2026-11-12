@@ -2,6 +2,7 @@ import { dayAndClock, Note } from '../../patterns'
 import { settingAnchor } from '../../patterns/settingsParts'
 import { money } from './loop-columns'
 import type { Pipeline } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export const CHECK_BUDGET_SETTING = `/admin/server-config/knowledge#${settingAnchor(
   'corporate_memory_v2.check_daily_budget_usd',
@@ -16,7 +17,7 @@ const HEADINGS = {
 
 function waitingText(waiting: number): string {
   if (!waiting) return ''
-  const who = waiting === 1 ? '1 proposal waits' : `${waiting} proposals wait`
+  const who = pluralize(waiting, 'proposal waits', 'proposals wait')
   return ` ${who} for checks; they run in order, oldest first.`
 }
 

@@ -46,6 +46,7 @@ from fastapi.responses import StreamingResponse
 
 from app.auth.pat_resolver import resolve_token_to_user
 from app.marketplace_server import git_backend
+from src import marketplace_filter
 from src.audit_helpers import log_safe
 from src.db import get_system_db
 
@@ -92,6 +93,24 @@ def _server_error() -> Response:
         status_code=500,
         media_type="text/plain; charset=utf-8",
     )
+
+
+def _push_refused() -> Response:
+    return Response(
+        content=b"the marketplace repository is read-only\n",
+        status_code=403,
+        media_type="text/plain; charset=utf-8",
+    )
+
+
+def is_push_request(request: Request, path: str) -> bool:
+    services = request.query_params.getlist("service")
+    return any("git-receive-pack" in service for service in services) or path.rstrip("/").endswith("git-receive-pack")
+
+
+def _read_only(env: dict) -> dict:
+    inherited = env.get("GIT_CONFIG_PARAMETERS", "").strip()
+    return {**env, "GIT_CONFIG_PARAMETERS": f"{inherited} 'http.receivepack'='false'".strip()}
 
 
 def _build_cgi_env(request: Request, path: str, repo_path: Path, remote_user: Optional[str], body_length: int) -> dict:
@@ -315,10 +334,21 @@ async def _run_git_http_backend(env: dict, body: bytes) -> tuple[int, list[tuple
     return status_code, headers, body_stream()
 
 
+def _delivery_params(conn, user: dict, plugins: list[dict]) -> Optional[dict]:
+    served = {(p["marketplace_id"], p["original_name"]) for p in plugins}
+    try:
+        dropped = marketplace_filter.undelivered_subscriptions(conn, user["id"], served)
+    except Exception:
+        logger.exception("Failed to list undelivered plugins for user %r", user.get("id"))
+        return None
+    return {"included": sorted(p["prefixed_name"] for p in plugins), "dropped": dropped}
+
+
 async def _marketplace_git(path: str, request: Request):
     token = token_from_basic_auth(request.headers.get("authorization"))
     if not token:
         return _unauthorized()
+    is_push = is_push_request(request, path)
 
     # resolve_token_to_user / ensure_repo_for_user route through the
     # repository factory and ignore ``conn``; on Postgres pass None so the
@@ -344,7 +374,7 @@ async def _marketplace_git(path: str, request: Request):
         # Git channel doesn't need the reason — just auth yes/no.
         user, _reason = resolve_token_to_user(conn, token)
         if not user:
-            return None, None
+            return None, None, None
         # Restricted principals (co-session / agent-session) have no
         # marketplace-git surface: reject them outright instead of letting
         # ``ensure_repo_for_user`` or the ``user.get(...)`` calls below
@@ -353,19 +383,23 @@ async def _marketplace_git(path: str, request: Request):
         from app.auth.session_principal import PRINCIPAL_TYPES
 
         if isinstance(user, PRINCIPAL_TYPES):
-            return None, None
+            return None, None, None
+        if is_push:
+            return user, None, None
         try:
-            repo_path = git_backend.ensure_repo_for_user(conn, user)
+            plugins = marketplace_filter.resolve_user_marketplace(conn, user)
+            repo_path = git_backend.ensure_repo_for_user(conn, user, plugins=plugins)
         except Exception:
             # ``user`` may be a restricted principal (frozen dataclass, no
             # ``.get``) — never let the diagnostic label raise inside except.
             label = user.get("email") or user.get("id") if isinstance(user, dict) else type(user).__name__
             logger.exception("Failed to build repo for user %r", label)
-            return user, None
-        return user, repo_path
+            return user, None, None
+        delivery = _delivery_params(conn, user, plugins)
+        return user, repo_path, delivery
 
     try:
-        user, repo_path = await run_in_threadpool(_resolve_and_build_repo)
+        user, repo_path, delivery = await run_in_threadpool(_resolve_and_build_repo)
     finally:
         # DB touchpoints (resolve_token_to_user, ensure_repo_for_user) are
         # both done — close before spawning the subprocess, which only reads
@@ -379,23 +413,29 @@ async def _marketplace_git(path: str, request: Request):
 
     if user is None:
         return _unauthorized()
+
+    user_id = user.get("id") if isinstance(user, dict) else None
+    if is_push:
+        log_safe(
+            user_id=user_id,
+            action="marketplace.git_push",
+            resource=f"marketplace.git:{user_id or 'unknown'}",
+            result="denied",
+        )
+        return _push_refused()
     if repo_path is None:
         return _server_error()
 
-    # Log AFTER the PAT Basic-auth resolution above so user_id is real —
-    # never before. Classified fetch vs push by the git smart-HTTP endpoint
-    # name, not by HTTP method: both info/refs and git-upload-pack
-    # negotiation (fetch) can arrive as GET or POST.
-    action = "marketplace.git_push" if path.rstrip("/").endswith("git-receive-pack") else "marketplace.git_fetch"
     log_safe(
-        user_id=user.get("id") if isinstance(user, dict) else None,
-        action=action,
-        resource=f"marketplace.git:{user.get('id') if isinstance(user, dict) else 'unknown'}",
+        user_id=user_id,
+        action="marketplace.git_fetch",
+        resource=f"marketplace.git:{user_id or 'unknown'}",
+        params=delivery,
     )
 
     body = await request.body()
     remote_user = user.get("email") or user.get("id")
-    env = _build_cgi_env(request, path, repo_path, remote_user, len(body))
+    env = _read_only(_build_cgi_env(request, path, repo_path, remote_user, len(body)))
 
     try:
         status_code, headers, stream = await _run_git_http_backend(env, body)

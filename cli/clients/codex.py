@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+from cli.lib.client_launch import resolve_client
 from cli.lib.launcher_quote import quote_launcher
 from cli.lib.marketplace import clone_dir, marketplace_name
 from src.clients import CODEX
@@ -64,7 +64,7 @@ def _app_bundled_codex() -> list[Path]:
 
 
 def _codex_cmd() -> list[str] | None:
-    found = shutil.which("codex")
+    found = resolve_client("codex")
     if found:
         return [found]
     for candidate in _app_bundled_codex():

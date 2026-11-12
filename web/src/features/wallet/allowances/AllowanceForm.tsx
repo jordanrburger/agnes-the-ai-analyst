@@ -98,7 +98,8 @@ export function AllowanceForm({ allowance, busy, error, search, onSubmit }: Allo
       <Button
         type="button"
         variant="primary"
-        disabled={!ready || busy}
+        disabled={busy}
+        disabledReason={ready ? undefined : 'Pick a person and enter the daily and monthly limits.'}
         onClick={() =>
           person &&
           onSubmit({

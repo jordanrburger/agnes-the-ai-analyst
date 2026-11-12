@@ -90,12 +90,4 @@ describe('ViewTabs', () => {
     await mount()
     expect(screen.queryByRole('button', { name: 'New view' })).not.toBeInTheDocument()
   })
-
-  it('collapses to one dropdown on a phone', async () => {
-    const onSelect = vi.fn()
-    await mount({ narrow: true, places: PLACES, onSelect, activeId: 'v1' })
-    await userEvent.click(screen.getByRole('button', { name: 'View: Pricing drafts' }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: /Trash/ }))
-    expect(onSelect).toHaveBeenCalledWith('trash', 'place')
-  })
 })

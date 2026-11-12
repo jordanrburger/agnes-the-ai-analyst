@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PARTIAL = ROOT / "app" / "web" / "templates" / "_dev_preview.html"
 BASE = ROOT / "app" / "web" / "templates" / "base_ds.html"
 ROUTER = ROOT / "app" / "web" / "router.py"
+DEV_PREVIEW = ROOT / "app" / "web" / "dev_preview.py"
 
 
 @pytest.fixture(scope="module")
@@ -30,17 +31,12 @@ def partial() -> str:
 
 
 class TestItIsOnEveryPage:
-    def test_the_base_layout_includes_it(self):
-        base = BASE.read_text(encoding="utf-8")
-        assert '{% include "_dev_preview.html" %}' in base
-        assert "css/dev_preview.css" in base
-
     def test_the_preview_is_resolved_for_all_chrome(self):
         """One resolver, called where every page gets it. It used to live in
         the /chat route, which is why the parameter was inert everywhere
         else."""
         router = ROUTER.read_text(encoding="utf-8")
-        assert "def _resolve_dev_preview(" in router
+        assert "def resolve_dev_preview(" in DEV_PREVIEW.read_text(encoding="utf-8")
         assert '"dev_preview": _preview,' in router
 
     def test_the_links_carry_the_current_page(self, partial):
@@ -53,7 +49,7 @@ class TestItIsOnEveryPage:
         URL, which no longer exists.
         """
         assert "{% set _path = request.url.path %}" in partial
-        assert 'href="{{ _path }}{% if _next %}?preview={{ _next | join(\',\') }}{% endif %}"' in partial
+        assert "href=\"{{ _path }}{% if _next %}?preview={{ _next | join(',') }}{% endif %}\"" in partial
         assert "/chat?preview=" not in partial
 
     def test_the_rows_TOGGLE_rather_than_replace(self, partial):
@@ -64,9 +60,9 @@ class TestItIsOnEveryPage:
         a member on an empty instance out of reach entirely.
         """
         assert "reject('equalto', _tok)" in partial, "a row must be able to turn itself OFF"
-        assert '_on + [_tok]' in partial, "…and on"
+        assert "_on + [_tok]" in partial, "…and on"
         assert 'role="menuitemcheckbox"' in partial, "toggles are not a single-choice menu"
-        assert 'aria-checked=' in partial
+        assert "aria-checked=" in partial
 
     def test_the_real_view_has_a_clean_url(self, partial):
         """`?preview=` is dropped rather than set to some "off" value, so the
@@ -97,9 +93,9 @@ class TestItStaysADevTool:
         assert ("data-devsw" in html) is rendered
 
     def test_the_gate_is_local_dev_mode(self):
-        router = ROUTER.read_text(encoding="utf-8")
-        assert "def _dev_preview_enabled(" in router
-        assert "is_local_dev_mode()" in router
+        source = DEV_PREVIEW.read_text(encoding="utf-8")
+        assert "def dev_preview_enabled(" in source
+        assert "is_local_dev_mode()" in source
 
     def test_only_the_known_modes_are_honoured(self):
         """A value we do not recognise must be ignored outright, not
@@ -112,7 +108,7 @@ class TestItStaysADevTool:
         — no journey row is written, so leaving the preview restores the real
         state.
         """
-        from app.web.router import DEV_PREVIEW_MODES
+        from app.web.dev_preview import DEV_PREVIEW_MODES
 
         assert set(DEV_PREVIEW_MODES) == {"member", "admin", "empty", "newcomer", "tools"}
 
@@ -128,33 +124,19 @@ class TestItStaysADevTool:
         half-honoured, `admin` names the real view and so normalizes away, and
         the survivors come back in a canonical order however they were typed.
         """
-        from app.web.router import _dev_preview_tokens
+        from app.web.dev_preview import dev_preview_tokens
 
-        assert _dev_preview_tokens("member,newcomer") == ("member", "newcomer")
+        assert dev_preview_tokens("member,newcomer") == ("member", "newcomer")
         # Canonical order, whatever order they arrive in — so the switch can
         # highlight itself and two spellings cannot be two "states".
-        assert _dev_preview_tokens("newcomer,member") == ("member", "newcomer")
-        assert _dev_preview_tokens("tools,empty") == ("empty", "tools")
+        assert dev_preview_tokens("newcomer,member") == ("member", "newcomer")
+        assert dev_preview_tokens("tools,empty") == ("empty", "tools")
         # Whitespace is tolerated; unknown and inert tokens are dropped.
-        assert _dev_preview_tokens("empty, member") == ("empty", "member")
-        assert _dev_preview_tokens("admin") == ()
-        assert _dev_preview_tokens("bogus") == ()
-        assert _dev_preview_tokens(None) == ()
-        assert _dev_preview_tokens("") == ()
-
-    def test_the_rail_tests_membership_not_equality(self):
-        """The rail suppresses its admin surfaces on `member`, and it must keep
-        doing that when `member` arrives with company.
-
-        It compared `dev_preview != 'member'`, which is TRUE for
-        "member,newcomer" — so the moment the switch learned to compose, the
-        preview would have shown a member's landing page beside an admin rail.
-        """
-        rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-        assert "dev_preview != 'member'" not in rail, (
-            "equality against the whole set breaks as soon as two dimensions are on"
-        )
-        assert "'member' not in dev_preview_on" in rail
+        assert dev_preview_tokens("empty, member") == ("empty", "member")
+        assert dev_preview_tokens("admin") == ()
+        assert dev_preview_tokens("bogus") == ()
+        assert dev_preview_tokens(None) == ()
+        assert dev_preview_tokens("") == ()
 
     def test_it_says_what_it_does_not_change(self, partial):
         """The one sentence that stops it being read as a role-switcher. An
@@ -167,63 +149,13 @@ class TestItStaysADevTool:
         assert "z-index: 900" in css
 
 
-class TestTheRailFollowsThePreview:
-    def test_member_takes_the_admin_destination_away(self):
-        """Otherwise the preview shows an admin rail beside a member page and
-        answers the wrong question."""
-        rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-        assert "{% if session.user.is_admin and 'member' not in dev_preview_on %}" in rail
-
-
 class TestTheOldInlineSwitchIsGone:
-    def test_the_chat_page_no_longer_carries_its_own(self):
-        chat = (ROOT / "app" / "web" / "templates" / "chat.html").read_text(encoding="utf-8")
-        assert "cset-devsw" not in chat, "the inline switch is back — it can only link to /chat"
-
     def test_its_styles_went_with_it(self):
         css = (ROOT / "app" / "web" / "static" / "style-custom.css").read_text(encoding="utf-8")
         assert "cset-devsw" not in css, "dead styles for a switch that no longer exists"
 
 
-# The rail's route to /how-it-works#connect. Same label as the chat landing's
-# door, the onboarding checklist's step and the tour's closing button — one
-# door, one name, so a reader who meets it twice knows it is the same place.
 _ROW = "Take {{ instance_brand_short }} to your tools"
-
-
-class TestTakeAgnesToYourTools:
-    @pytest.fixture(scope="class")
-    def rail(self) -> str:
-        return (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-
-    def test_it_links_to_the_section_not_the_page(self, rail):
-        """`/how-it-works` alone drops you at the top of a long page you then
-        have to scan for the thing you came for."""
-        assert 'href="/how-it-works#connect"' in rail
-
-    def test_the_anchor_it_points_at_exists(self):
-        """A fragment that matches no id fails silently — you land at the top
-        of the page and nothing says why."""
-        page = (ROOT / "app" / "web" / "templates" / "how_it_works.html").read_text(encoding="utf-8")
-        assert 'id="connect"' in page, "the #connect section is gone — the rail link now goes nowhere"
-        assert "Set up your tools" in page
-
-    def test_it_lives_in_the_help_menu(self, rail):
-        row = rail.index(_ROW)
-        assert rail.index('id="railHelpPanel"') < row
-        assert rail.index('<div class="rail-foot">') < row, "it is a Help menu entry, not a sidebar row"
-
-    def test_it_is_not_styled_as_a_muted_state(self, rail):
-        """`rail-i--muted` italicises the label and exists for "Admin paused"
-        — a condition being reported, not a place to go."""
-        i = rail.index(_ROW)
-        anchor = rail.rfind("<a class=", 0, i)
-        assert "rail-i--muted" not in rail[anchor:i]
-
-    def test_it_uses_the_instance_brand(self, rail):
-        """ "Take Agnes to your tools" on an instance that calls itself
-        something else would be the one place the rename did not reach."""
-        assert _ROW in rail
 
 
 class TestTheCollapsedRailKeepsItsSearch:
@@ -231,56 +163,14 @@ class TestTheCollapsedRailKeepsItsSearch:
     def rail_css(self) -> str:
         return (ROOT / "app" / "web" / "static" / "css" / "rail.css").read_text(encoding="utf-8")
 
-    @pytest.fixture(scope="class")
-    def rail(self) -> str:
-        return (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-
     def test_the_row_is_not_hidden_wholesale(self, rail_css):
         block = re.search(r"\.rail\.rail-icon-mode \.rail-logo-txt,(.*?)\{", rail_css, re.S)
         assert block, "the collapse hide-list moved"
         assert ".rail-search," not in block.group(1)
 
-    def test_search_is_an_ordinary_row_with_its_own_glyph(self, rail):
-        row = rail.split('id="rail-search-trigger"', 1)[1].split("</button>", 1)[0]
-        assert 'class="rail-i rail-search-row"' in rail
-        assert "agnes.icon('search')" in row
-        assert '<span class="rail-i-label"' in row and ">Search</span>" in row
-
     def test_the_shortcut_hint_hides_with_the_labels(self, rail_css):
         block = re.search(r"\.rail\.rail-icon-mode \.rail-logo-txt,(.*?)\{", rail_css, re.S)
         assert ".rail.rail-icon-mode .rail-i-kbd," in block.group(1)
-
-
-class TestTheWizardCanMakeAnAudience:
-    """The Share step asks "who gets this?" — and until now could only be
-    answered with groups someone had thought of earlier. The way out was to
-    abandon the wizard, create the group on /admin/access, and start over."""
-
-    @pytest.fixture(scope="class")
-    def page(self) -> str:
-        # The wizard's Share-step JS moved into an extracted static file
-        # (perf follow-up, 2026-09-03) — see tests/_admin_data_sources_source.py.
-        from tests._admin_data_sources_source import read_admin_data_sources_source
-
-        return read_admin_data_sources_source()
-
-    def test_the_step_offers_a_new_group(self, page):
-        assert 'id="ds-wizard-newgroup"' in page
-
-    def test_it_reuses_the_one_group_drawer(self, page):
-        """Not a wizard-shaped copy of group creation — the same drawer
-        /admin/access opens, so a group comes into existence in one place."""
-        assert "AgnesGroupDrawer.open(" in page
-        assert "js/components/group_drawer.js" in page
-
-    def test_creating_one_does_not_discard_what_is_already_ticked(self, page):
-        """The shares chosen so far live in `_wizardShares`; the callback
-        refreshes the GROUP list and re-renders, and must not reset them."""
-        block = re.search(r"#ds-wizard-newgroup.*?\n  \}", page, re.S)
-        assert block, "the new-group branch moved"
-        body = block.group(0)
-        assert "_wizardGroups =" in body and "_renderShareStep()" in body
-        assert "_wizardShares" not in body, "the in-progress selections are being reset"
 
 
 class TestTheFlagHasExactlyOneDefinition:
@@ -304,7 +194,7 @@ class TestTheFlagHasExactlyOneDefinition:
             for line in router.splitlines()
             if "dev_preview_available" in line and not line.strip().startswith("#")
         ]
-        assert assigns == ['"dev_preview_available": _dev_preview_enabled(),'], (
+        assert assigns == ['"dev_preview_available": dev_preview_enabled(),'], (
             f"dev_preview_available must be set in exactly one place (_chrome_ctx); found: {assigns}"
         )
 

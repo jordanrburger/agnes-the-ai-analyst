@@ -3,6 +3,7 @@ import { avatarStateFor, type AgentAvatarState } from '../../patterns/AgentAvata
 import type { Facet, IndexGroup } from '../../patterns'
 import { SHARING_DECLINED, SHARING_PENDING } from '../../patterns/sharing'
 import { needsYouWords, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
+import { pluralWord } from '../../patterns/pluralize'
 
 export type AgentsIndex = components['schemas']['AgentsIndexResponse']
 export type AgentIndexRow = components['schemas']['AgentIndexRow']
@@ -25,14 +26,19 @@ const status = (key: AgentStatusKey, tone: StatusTone): AgentStatus => ({
   avatar: avatarStateFor(tone),
 })
 
-const calm = (s: AgentStatus): AgentStatus => ({
-  ...s,
-  avatar: s.tone === 'running' || s.tone === 'stuck' ? 'working' : 'idle',
-})
+export const faceState = (s: AgentStatus): AgentAvatarState =>
+  s.tone === 'running' || s.tone === 'stuck' ? 'working' : 'idle'
+
+const calm = (s: AgentStatus): AgentStatus => ({ ...s, avatar: faceState(s) })
 
 export function agentStatus(a: AgentIndexRow): AgentStatus {
   const s = ownStatus(a)
   return isRecipient(a) ? calm(s) : s
+}
+
+export function runOutcome(a: AgentIndexRow): 'success' | 'error' | null {
+  if (a.running) return null
+  return a.failed ? 'error' : 'success'
 }
 
 export function agentStatusLabel(a: AgentIndexRow, s: AgentStatus = agentStatus(a)): string {
@@ -165,6 +171,9 @@ export const AGENT_VIEWS: readonly { value: AgentView; label: string }[] = [
   { value: 'scheduled', label: 'Scheduled' },
   { value: 'templates', label: 'Templates' },
 ]
+
+export const agentTabs = (templates: boolean) =>
+  templates ? AGENT_VIEWS : AGENT_VIEWS.filter((v) => v.value !== 'templates')
 
 export function toAgentView(v: string | undefined): AgentView | undefined {
   if (v === 'attention') return 'needs_you'
@@ -327,6 +336,7 @@ const LEFT_OUT_NOUN: Record<string, [string, string]> = {
   data_package: ['data package', 'data packages'],
   memory_domain: ['memory domain', 'memory domains'],
   collection: ['collection', 'collections'],
+  table: ['table', 'tables'],
   connection: ['connection', 'connections'],
   skill: ['skill', 'skills'],
 }
@@ -335,9 +345,9 @@ const howMany = (n: number) => (n === 1 ? 'one' : String(n))
 
 function leftOutPart(type: string, count: number): string {
   if (type === 'missing')
-    return `${howMany(count)} attached ${count === 1 ? 'item that no longer exists' : 'items that no longer exist'}`
+    return `${howMany(count)} attached ${pluralWord(count, 'item that no longer exists', 'items that no longer exist')}`
   const [one, many] = LEFT_OUT_NOUN[type] ?? ['item', 'items']
-  return `${howMany(count)} ${count === 1 ? one : many} you can’t access`
+  return `${howMany(count)} ${pluralWord(count, one, many)} you can’t access`
 }
 
 function naturalList(parts: string[]): string {
@@ -354,6 +364,6 @@ export function copyMadeWords(copy: DuplicatedAgent): { text: string; leftOut: b
   const left =
     parts.length > 0
       ? `Left out: ${naturalList(parts)}.`
-      : `Left out: ${howMany(copy.dropped_items)} attached ${copy.dropped_items === 1 ? 'item' : 'items'} you can’t access.`
+      : `Left out: ${howMany(copy.dropped_items)} attached ${pluralWord(copy.dropped_items, 'item')} you can’t access.`
   return { text: `${made} ${left} Attach your own data in Edit agent.`, leftOut: true }
 }

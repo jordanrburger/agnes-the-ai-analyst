@@ -52,7 +52,7 @@ import os
 import re
 import uuid
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 import duckdb
@@ -81,22 +81,31 @@ from app.api.chat_session_files import (
 )
 from app.auth.access import (
     can_access,
-    is_user_admin,
+    ensure_agent_profiles_enabled,
     require_agent_profiles_enabled,
     require_wallet_spending_enabled,
 )
-from app.auth.agent_file_link import file_link_expired, mint_file_link_token, verify_file_link_token
+from app.auth.agent_file_link import (
+    file_link_expired,
+    file_link_parent_alive,
+    mint_file_link_token,
+    verify_file_link_token,
+)
 from app.auth.dependencies import (
     _get_db,
     get_current_user,
     refuse_driving_another_session,
+    request_credential_anchor_claims,
+    request_credential_lineage_claims,
     require_human_credential,
     require_session_token,
 )
-from app.auth.pat_resolver import agent_id_from_request, session_revoked
+from app.auth.elevation import admin_reach
+from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, agent_id_from_request, session_revoked
 from app.auth.public_url import shareable_origin
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.auth.super_admin import is_super_admin, user_reaches_private_content
 from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_cards import run_fix
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
@@ -105,10 +114,11 @@ from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.artifact_delegation_guard import deny_in_artifact_conversation
 from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
-from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager, is_blank_message
 from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
+from app.chat.tool_runtime import runs_in_process
 from app.chat.toolset_snapshot import snapshot_for_chat
 from app.chat.types import validate_chat_session_id
 from app.cursor import check_limit, decode_id_cursor, encode_id_cursor, raise_invalid_cursor
@@ -123,6 +133,7 @@ from src import transcript_parts
 from src.agent_runs import (
     ACTIVE_STATUSES,
     RUN_STATUSES,
+    TASK_STILL_WAITING,
     TERMINAL_STATUSES,
     TRIGGER_KINDS,
     asks_owner,
@@ -132,10 +143,12 @@ from src.agent_runs import (
     failure_attention_reason,
     needs_attention,
     public_end_detail,
+    public_review,
     run_report,
     summarize_answer,
     unattended_denial_outcome,
     unattended_denied_tool,
+    yielded_to_wait,
 )
 from src.agent_tool_preflight import SNAPSHOT_KEYS, ToolsetOut, resolve_agent_toolset
 from src.audit_helpers import log_safe
@@ -153,7 +166,7 @@ from src.repositories import (
     users_repo,
     wallet_repo,
 )
-from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERROR
+from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERRORS
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
 from src.repositories.agent_runs_pg import RUN_CANCELLED, RunDispatchRefused
 from src.sharepoint_access import turn_marks
@@ -168,6 +181,12 @@ router = APIRouter(
     prefix="/api/v1",
     tags=["agent-runtime"],
     dependencies=[Depends(require_agent_profiles_enabled)],
+)
+
+shared_files_router = APIRouter(
+    prefix="/api/v1",
+    tags=["agent-runtime"],
+    dependencies=[Depends(ensure_agent_profiles_enabled)],
 )
 
 #: `jobs.kind` for both the background-from-the-start path and the
@@ -259,7 +278,7 @@ class AgentResponseRequest(BaseModel):
     @field_validator("input")
     @classmethod
     def _non_empty(cls, v: str) -> str:
-        if not v or not v.strip():
+        if is_blank_message(v):
             raise ValueError("input must be non-empty")
         max_chars = chat_message_max_chars()
         if len(v) > max_chars:
@@ -269,6 +288,23 @@ class AgentResponseRequest(BaseModel):
                 {"max_chars": max_chars},
             )
         return v
+
+
+class AgentResponseFailureDetail(BaseModel):
+    code: str | None = None
+    message: str | None = None
+    hint: str | None = None
+    open: int | None = None
+    cap: int | None = None
+    sessions: list[str] | None = None
+
+
+class AgentResponseFailureOut(BaseModel):
+    code: str | None = None
+    message: str | None = None
+    session_id: str | None = None
+    usage: dict[str, Any] | None = None
+    detail: AgentResponseFailureDetail | None = None
 
 
 def _clamp_timeout(raw: int) -> int:
@@ -281,6 +317,12 @@ class AgentRuntimePrincipal:
     def __init__(self, user: dict, agent: dict) -> None:
         self.user = user
         self.agent = agent
+
+
+OWNER_CREDENTIAL_REQUIRED = {
+    "code": "agent_runtime_requires_owner_credential",
+    "message": "This works only with your own sign-in, not from inside an agent's run or chat.",
+}
 
 
 def require_agent_runtime_principal(
@@ -308,7 +350,7 @@ def require_agent_runtime_principal(
     never leaked.
     """
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(status_code=403, detail={"code": "agent_runtime_requires_owner_credential"})
+        raise HTTPException(status_code=403, detail=OWNER_CREDENTIAL_REQUIRED)
 
     agent = agents_repo().get_runnable_by_slug(user["id"], slug)
     if agent is None or agent.get("deleted_at") is not None:
@@ -382,10 +424,10 @@ def require_agent_usage_principal(
     plain runnable grantee still sees only the agent-level totals).
     """
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(status_code=403, detail={"code": "agent_runtime_requires_owner_credential"})
+        raise HTTPException(status_code=403, detail=OWNER_CREDENTIAL_REQUIRED)
 
     agent = agents_repo().get_runnable_by_slug(user["id"], slug)
-    if agent is None and is_user_admin(user["id"], conn):
+    if agent is None and admin_reach(user["id"], conn):
         # Admin inspection fallback, by id only -- `slug` is only unique
         # within its OWNER's namespace (see `get_runnable_by_slug`'s
         # docstring), so an admin addressing a foreign agent by its bare
@@ -530,7 +572,19 @@ def _serialize_job(job: dict) -> dict:
     }
 
 
-@router.post("/agents/{slug}/responses")
+@router.post(
+    "/agents/{slug}/responses",
+    responses={
+        429: {
+            "model": AgentResponseFailureOut,
+            "description": "The agent's monthly token budget is spent (`budget_exhausted`) or its concurrency cap is hit",
+        },
+        502: {
+            "model": AgentResponseFailureOut,
+            "description": "The turn failed with nothing answered, such as an engine error",
+        },
+    },
+)
 async def create_agent_response(
     slug: str,
     body: AgentResponseRequest,
@@ -735,10 +789,6 @@ def _close_sync_run(
 
     ``terminal_status`` files that status instead of the one ``status_code`` implies: a request
     the client cancelled is ``cancelled``, as in :func:`_abandon_run`, not a failure of the agent.
-
-    Cost comes from ``src.llm_pricing.cost_usd`` — the one model- and
-    cache-aware price table in the codebase — never a second multiplication
-    here.
 
     ``outcome`` is the schema-validated ``parsed`` object from
     ``response_format`` handling (never the raw/invalid shape — the caller
@@ -976,7 +1026,7 @@ async def _create_agent_response_impl(
                     _bind_run_to_job(run_id, job["id"])
         else:
             manager = get_current_chat_manager()
-            if manager is None:
+            if manager is None and not runs_in_process(agent):
                 _abandon_run(run_id, "chat_disabled", "chat is not enabled on this process")
                 raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
 
@@ -1039,6 +1089,8 @@ async def _create_agent_response_impl(
                 }
                 if run_result.get("turn_id"):
                     continue_payload["expected_turn_id"] = run_result["turn_id"]
+                if run_result.get("runtime"):
+                    continue_payload["runtime"] = run_result["runtime"]
                 job = jobs_repo().enqueue(
                     JOB_KIND, continue_payload, max_attempts=job_max_attempts(JOB_KIND, continue_payload)
                 )
@@ -1122,6 +1174,8 @@ async def _create_agent_response_impl(
                     }
                     if response_format is not None:
                         result_body["parsed"] = parsed
+                    if run_result.get("review") is not None:
+                        result_body["review"] = run_result["review"]
                     result_body.update(
                         await asyncio.to_thread(snapshot_for_chat, run_result["chat_id"], agent, user["id"], "api")
                         or {}
@@ -1180,7 +1234,7 @@ def _fulfil_idempotency(
         request_hash,
         json.dumps(result_body),
         status_code,
-        ttl_s=_SERVICE_FAULT_REPLAY_TTL_S if status_code == 503 else _idempotency_ttl_s(),
+        ttl_s=_SERVICE_FAULT_REPLAY_TTL_S if status_code in (429, 503) else _idempotency_ttl_s(),
     )
 
 
@@ -1296,8 +1350,8 @@ def _durable_sync_response(
         if error.startswith(_EVALUATOR_UNAVAILABLE_ERROR_PREFIX):
             response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
             return 503, serialized
-        return 502, serialized
-    code = "outcome_unknown" if error == UNKNOWN_OUTCOME_ERROR else "job_failed"
+        return agent_outcome.turn_failed_status(serialized.get("code")), serialized
+    code = "outcome_unknown" if error in UNKNOWN_OUTCOME_ERRORS else "job_failed"
     return 502, {"code": code, "message": error}
 
 
@@ -1399,7 +1453,7 @@ async def get_agent_usage(
     budget_limit = agent.get("token_budget_monthly")
     budget_remaining = max(0, budget_limit - breakdown["total_tokens"]) if budget_limit is not None else None
 
-    is_owner_or_admin = principal.user["id"] == agent.get("owner_user_id") or is_user_admin(principal.user["id"])
+    is_owner_or_admin = principal.user["id"] == agent.get("owner_user_id") or admin_reach(principal.user["id"])
     by_caller = (
         llm_usage_repo().usage_breakdown_by_caller_for_month(agent["id"], year_month) if is_owner_or_admin else None
     )
@@ -1496,6 +1550,75 @@ async def _conversation_links(user: Any, rows: list[dict[str, Any]]) -> Conversa
     )
 
 
+async def _enrich_run_waits(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    waited = [str(row["id"]) for row in rows if yielded_to_wait(row)]
+    if not waited:
+        return rows
+    from src.repositories import agent_tasks_repo
+
+    try:
+        waiting = await asyncio.to_thread(agent_tasks_repo().still_waiting_runs, waited)
+    except Exception:
+        logger.warning("agent runs: could not read which waiting tasks still wait", exc_info=True)
+        return rows
+    return [{**row, TASK_STILL_WAITING: str(row["id"]) in waiting} if str(row["id"]) in waited else row for row in rows]
+
+
+RUN_AWAITS = "awaits"
+_AWAITS_BY_STATE = {"awaiting_answer": "answer", "awaiting_approval": "approval"}
+
+
+def _run_awaits(row: dict[str, Any]) -> str | None:
+    from app.chat.session_status import read_session_status
+
+    status = read_session_status(str(row["session_id"]))
+    if not status:
+        return None
+    turn = status.get("turn_id")
+    if turn and row.get("turn_id") and turn != row["turn_id"]:
+        return None
+    return _AWAITS_BY_STATE.get(str(status.get("state")))
+
+
+async def _enrich_run_awaits(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for row in rows:
+        if row.get("status") == "running" and row.get("session_id"):
+            row = {**row, RUN_AWAITS: await asyncio.to_thread(_run_awaits, row)}
+        out.append(row)
+    return out
+
+
+async def _enrich_runs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return await _enrich_run_awaits(await _enrich_run_waits(await _enrich_run_costs(rows)))
+
+
+async def _enrich_run_costs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from src.routed_usage import routed_run_usage
+
+    summaries = await asyncio.to_thread(routed_run_usage, rows)
+    result = []
+    for row in rows:
+        summary = summaries.get(str(row["id"]))
+        if summary is None:
+            result.append(row)
+            continue
+        usage = summary["usage"]
+        result.append(
+            {
+                **row,
+                "tokens_input": usage["input_tokens"],
+                "tokens_output": usage["output_tokens"],
+                "tokens_cache_read": usage["cache_read_tokens"],
+                "tokens_cache_creation": usage["cache_creation_tokens"],
+                "cost_usd": summary["cost_usd"],
+                "cost_complete": summary["cost_complete"],
+                "cost_accounting": summary["cost_accounting"],
+            }
+        )
+    return result
+
+
 _WEB_CANCELLABLE_STATUSES = frozenset({"queued", "running"})
 
 
@@ -1506,16 +1629,18 @@ class RunViewer:
     cancel_enabled: bool
     agent_credential: bool = False
     principals: dict[str, str | None] = dataclasses.field(default_factory=dict)
+    existing_copilot_runs: frozenset[str] = frozenset()
 
 
 def run_viewer(user: dict[str, Any], is_admin: bool, request: Request | None = None) -> RunViewer:
-    from app.switches import switch_value
+    from app.chat.agent_run_cancel import enabled
 
     agent_credential = isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None
+    config = getattr(request.app.state, "chat_config", None) if request is not None else None
     return RunViewer(
         user_id=user["id"],
         is_admin=is_admin,
-        cancel_enabled=bool(switch_value(AGENT_RUN_CANCEL_SWITCH)),
+        cancel_enabled=enabled(config),
         agent_credential=agent_credential,
     )
 
@@ -1527,7 +1652,9 @@ def run_cancel_status(row: dict[str, Any]) -> str | None:
 
 
 def run_can_cancel(row: dict[str, Any], viewer: RunViewer | None) -> bool:
-    if viewer is None or not viewer.cancel_enabled or viewer.agent_credential:
+    if viewer is None or viewer.agent_credential:
+        return False
+    if not viewer.cancel_enabled and row.get("id") not in viewer.existing_copilot_runs:
         return False
     if row.get("trigger_kind") == "chat" or row.get("cancel_requested_at") is not None:
         return False
@@ -1578,6 +1705,8 @@ def _serialize_run(
             "cache_creation": row.get("tokens_cache_creation"),
         },
         "cost_usd": row.get("cost_usd"),
+        "cost_complete": row.get("cost_complete"),
+        "cost_accounting": row.get("cost_accounting"),
         "started_at": row["started_at"].isoformat() if row.get("started_at") else None,
         "finished_at": row["finished_at"].isoformat() if row.get("finished_at") else None,
         "duration_ms": row.get("duration_ms"),
@@ -1589,8 +1718,10 @@ def _serialize_run(
         # The one next step for a failed or waiting run (`src.agent_runs.fix_for`).
         "fix": run_fix(row),
         "end_reason": end_reason(row),
+        "awaits": row.get(RUN_AWAITS),
         "compactions": row.get("compactions"),
         "end_detail": public_end_detail(row.get("end_detail")),
+        "review": _shown_review(row),
         "cancel_status": run_cancel_status(row),
         "can_cancel": run_can_cancel(row, viewer),
         "content_withheld": False,
@@ -1600,6 +1731,7 @@ def _serialize_run(
 
 _WITHHELD_RUN_FIELDS = (
     "trigger_ref",
+    "awaits",
     "triggered_by_user_id",
     "attention_reason",
     "summary",
@@ -1609,13 +1741,23 @@ _WITHHELD_RUN_FIELDS = (
     "job_id",
     "error_message",
     "cost_usd",
+    "cost_complete",
+    "cost_accounting",
     "cleared_by",
     "fix",
     "url",
     "end_reason",
     "compactions",
     "end_detail",
+    "review",
 )
+
+
+def _shown_review(row: dict[str, Any]) -> dict[str, Any] | None:
+    from connectors.llm.routing import routing_enabled
+
+    review = public_review(row)
+    return review if review is not None and routing_enabled() else None
 
 
 def _withhold_content(serialized: dict[str, Any]) -> dict[str, Any]:
@@ -1641,8 +1783,22 @@ def _owner_name(owner_id: str) -> str | None:
     return info.get("name") or info.get("email")
 
 
+def _run_content_readable(
+    run: dict[str, Any],
+    principal: AgentRuntimePrincipal,
+    cache: dict[str, str | None],
+    *,
+    sees_all: bool,
+    touched: bool,
+    by_agent_pat: bool,
+) -> bool:
+    if touched:
+        return not by_agent_pat and started_and_ran_as(run, principal.agent, principal.user["id"], cache)
+    return sees_all or started_and_ran_as(run, principal.agent, principal.user["id"], cache)
+
+
 def _caller_sees_all_runs(principal: AgentRuntimePrincipal, conn: duckdb.DuckDBPyConnection) -> bool:
-    return principal.agent["owner_user_id"] == principal.user["id"] or is_user_admin(principal.user["id"], conn)
+    return principal.agent["owner_user_id"] == principal.user["id"] or is_super_admin(principal.user["id"], conn)
 
 
 def _encode_cursor(row: dict[str, Any]) -> str:
@@ -1704,6 +1860,8 @@ EndReasonName = Literal[
     "refused",
     "interrupted",
     "background_wait",
+    "task_waiting",
+    "task_waited",
     "completed",
     "unknown",
 ]
@@ -1713,7 +1871,7 @@ class AgentRunEndDetailOut(BaseModel):
     """What the engine reported when the turn ended. Only closed vocabularies and
     counts; never message text, tool names or error strings."""
 
-    engine: Literal["claude-code", "kai-agent"] | None = None
+    engine: Literal["claude-code", "copilot", "kai-agent", "agnes-tools"] | None = None
     local_cause: str | None = None
     result_subtype: str | None = None
     stop_reason: str | None = None
@@ -1724,6 +1882,23 @@ class AgentRunEndDetailOut(BaseModel):
     context_exhausted: bool = False
     background_tasks_pending: int | None = None
     compactions_complete: bool = False
+    sandbox_restarts: int | None = None
+
+
+class AgentRunReviewOut(BaseModel):
+    """The run review of the run's answer (`agents.run_review`), shown while the
+    `llm_model_routing` switch is on. Never the reviewer's reasons."""
+
+    status: Literal["reviewed", "failed", "skipped"] = Field(
+        description="`reviewed` when the delivered answer got a verdict; `failed` or `skipped` when its review did not run and it was delivered unreviewed."
+    )
+    verdicts: list[Literal["approve", "revise"]] = Field(
+        description="Each review's verdict in order: the first on the proposed answer, a second on the revised one."
+    )
+    revised: bool = Field(description="The delivered answer is the revision the first review asked for.")
+    reviewer: str | None = Field(default=None, description="The model that reviewed the answer.")
+    cost_usd: float = Field(description="What the reviewer's calls cost; part of the run's `cost_usd`.")
+    duration_ms: int
 
 
 class AgentRunOut(BaseModel):
@@ -1748,6 +1923,14 @@ class AgentRunOut(BaseModel):
     error_message: str | None = None
     usage: RunUsageOut
     cost_usd: float | None = None
+    cost_complete: bool | None = Field(
+        default=None,
+        description="Whether every selected model call has complete priced usage. Null for legacy accounting; a stopped run can still have incomplete cost.",
+    )
+    cost_accounting: Literal["recorded", "partial", "unavailable"] | None = Field(
+        default=None,
+        description="Recorded sums committed call prices; partial is only the measured portion; unavailable has no measured cost and cost_usd is null. Null preserves legacy accounting. These are estimates, not invoices.",
+    )
     started_at: str | None = None
     finished_at: str | None = None
     duration_ms: int | None = None
@@ -1756,8 +1939,13 @@ class AgentRunOut(BaseModel):
     cleared_by: Literal["person", "later_success"] | None = None
     fix: RunFixOut | None = None
     end_reason: EndReasonName | None = None
+    awaits: Literal["answer", "approval"] | None = Field(
+        default=None,
+        description="What a running run waits for from the person in its conversation: an answer to its question or an OK for a tool. Null otherwise.",
+    )
     compactions: int | None = None
     end_detail: AgentRunEndDetailOut | None = None
+    review: AgentRunReviewOut | None = None
     cancel_status: Literal["requested", "stopped"] | None = None
     can_cancel: bool = False
     content_withheld: bool = False
@@ -1848,16 +2036,29 @@ async def list_agent_runs(
         before_id=before_id,
     )
     has_more = len(rows) > page_size
-    rows = rows[:page_size]
+    rows = await _enrich_runs(rows[:page_size])
     links = await _conversation_links(principal.user, rows)
     sees_all = _caller_sees_all_runs(principal, conn)
+    touched = session_audience.repository_touched_ids([str(r["session_id"]) for r in rows if r.get("session_id")])
+    by_agent_pat = agent_id_from_request(request) is not None
     cache: dict[str, str | None] = {}
-    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
+    viewer = run_viewer(principal.user, admin_reach(principal.user["id"], conn), request)
+    if not viewer.cancel_enabled:
+        from app.chat.agent_run_cancel import existing_copilot_runs
+
+        viewer = dataclasses.replace(viewer, existing_copilot_runs=await asyncio.to_thread(existing_copilot_runs, rows))
     owner_id = principal.agent.get("owner_user_id")
     return {
         "data": [
             _serialize_run(r, links, viewer)
-            if sees_all or started_and_ran_as(r, principal.agent, principal.user["id"], cache)
+            if _run_content_readable(
+                r,
+                principal,
+                cache,
+                sees_all=sees_all,
+                touched=r.get("session_id") in touched,
+                by_agent_pat=by_agent_pat,
+            )
             else _withhold_content(_serialize_run(r, links, viewer))
             for r in rows
         ],
@@ -1886,10 +2087,22 @@ async def get_agent_run(
     anyone else's run they are `null` and `content_withheld` is true.
     """
     row = _load_own_run(principal.agent, run_id)
+    row = (await _enrich_runs([row]))[0]
     links = await _conversation_links(principal.user, [row])
-    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
-    if not _caller_sees_all_runs(principal, conn) and not started_and_ran_as(
-        row, principal.agent, principal.user["id"], {}
+    viewer = run_viewer(principal.user, admin_reach(principal.user["id"], conn), request)
+    if not viewer.cancel_enabled:
+        from app.chat.agent_run_cancel import existing_copilot_runs
+
+        viewer = dataclasses.replace(
+            viewer, existing_copilot_runs=await asyncio.to_thread(existing_copilot_runs, [row])
+        )
+    if not _run_content_readable(
+        row,
+        principal,
+        {},
+        sees_all=_caller_sees_all_runs(principal, conn),
+        touched=session_audience.repository_touched(row.get("session_id")),
+        by_agent_pat=agent_id_from_request(request) is not None,
     ):
         return {**_withhold_content(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
     return {**_serialize_run(row, links, viewer), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
@@ -2014,6 +2227,7 @@ def _transcript_purchases(run: dict[str, Any], scope: str) -> tuple[list[dict[st
 async def get_agent_run_transcript(
     slug: str,
     run_id: str,
+    request: Request,
     cursor: str | None = None,
     limit: int | None = None,
     principal: AgentRuntimePrincipal = Depends(require_agent_usage_principal),
@@ -2039,9 +2253,13 @@ async def get_agent_run_transcript(
     run = _load_own_run(principal.agent, run_id)
     user = principal.user
     provenance = run_provenance(run, principal.agent)
-    basis = transcript_basis(provenance, user["id"], is_user_admin(user["id"], conn))
+    basis = transcript_basis(provenance, user["id"], conn)
     audit_params = {"agent_id": principal.agent["id"], "run_id": run_id, "session_id": run.get("session_id")}
-    if basis is None or session_audience.hidden_under_view_as(provenance.session, user):
+    touched_by_pat = (
+        agent_id_from_request(request) is not None
+        and getattr(provenance.session, "knowledge_repository_touched_at", None) is not None
+    )
+    if basis is None or touched_by_pat or session_audience.hidden_under_view_as(provenance.session, user):
         log_safe(
             user_id=user["id"],
             action="agent_run.transcript_denied",
@@ -2127,6 +2345,7 @@ async def acknowledge_agent_run(
             by_user_id=str(principal.user["id"]),
         )
     acknowledged = _load_own_run(principal.agent, run_id)
+    acknowledged = (await _enrich_runs([acknowledged]))[0]
     return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
 
 
@@ -2151,6 +2370,7 @@ class ScheduleRunOut(BaseModel):
     needs_attention: bool
     asks_owner: bool = False
     fix: RunFixOut | None = None
+    end_reason: EndReasonName | None = None
 
 
 class ConnectionIssueOut(BaseModel):
@@ -2200,6 +2420,14 @@ class ScheduleRowOut(BaseModel):
     last_run_at: str | None = None
     last_job_id: str | None = None
     last_run: ScheduleRunOut | None = None
+    last_success: ScheduleRunOut | None = Field(
+        default=None,
+        description="The schedule's newest succeeded run, only when `include_last_success` is set.",
+    )
+    previous_success: ScheduleRunOut | None = Field(
+        default=None,
+        description="The succeeded run before `last_success`, only when `include_last_success` is set.",
+    )
     attention_count: int
     attention_run_ids: list[str]
     attention_summary: AttentionSummaryOut | None = None
@@ -2217,6 +2445,10 @@ class OwnerSchedulesOut(BaseModel):
 @router.get("/agent-schedules", response_model=OwnerSchedulesOut)
 async def list_owner_schedules(
     user: dict = Depends(get_current_user),
+    include_last_success: bool = Query(
+        False,
+        description="Also return each schedule's newest succeeded run as `last_success` and the one before it as `previous_success`.",
+    ),
 ) -> dict:
     """Every schedule you own, across every agent — the activity view's read.
 
@@ -2242,7 +2474,7 @@ async def list_owner_schedules(
     except Exception:
         logger.exception("agent-schedules: reading per-user connections failed")
         connections = None
-    result = owner_schedules(user["id"], connections=connections)
+    result = owner_schedules(user["id"], connections=connections, with_last_success=include_last_success)
     # No re-serialisation: `owner_schedules` already hands back wire-ready rows
     # (timestamps as strings, the run narrowed to what a listing shows). It did
     # not always, and the page — which consumes the same rows and does NOT run
@@ -2426,6 +2658,7 @@ async def record_agent_run_outcome(
     )
 
     updated = _load_own_run(agent, run_id)
+    updated = (await _enrich_runs([updated]))[0]
     return {
         **_serialize_run(updated, await _conversation_links(principal.user, [updated])),
         "outcome": updated.get("outcome_json"),
@@ -2449,8 +2682,52 @@ async def list_agent_run_attention(
         raise HTTPException(status_code=403, detail={"code": "session_required"})
     repo = agent_runs_repo()
     rows = repo.list_attention_for_owner(user["id"], limit=limit)
+    rows = await _enrich_runs(rows)
     links = await _conversation_links(user, rows)
     return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r, links) for r in rows]}
+
+
+RECENT_RUNS_MAX_DAYS = 7
+
+
+class AgentRunRecentOut(BaseModel):
+    """Body of `GET /api/v1/agent-runs/recent` — the caller's agent runs since a moment."""
+
+    since: str
+    data: list[AgentRunOut]
+
+
+@router.get("/agent-runs/recent", response_model=AgentRunRecentOut)
+async def list_recent_agent_runs(
+    since: datetime = Query(..., description="Start of the window, e.g. the caller's local midnight."),
+    limit: int = Query(default=MAX_RUN_LIMIT, ge=1, le=MAX_RUN_LIMIT),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """What your own agents did since a moment — the Agents page's "Today" digest.
+
+    Every run of an agent you own that started or finished at or after
+    `since`, newest first, whatever started it except a chat turn (a person
+    typing at the agent is not work the agent did on its own). Scoped to
+    `owner_user_id`, like `GET /agent-runs/attention`: an agent shared with
+    you reports to its owner. `since` without a timezone is read as UTC and
+    is clamped to the last seven days. A person only: an agent's or a
+    sandbox's credential gets `403 session_required`.
+    """
+    from app.instance_config import get_agents_inbox_next_enabled
+
+    if not get_agents_inbox_next_enabled():
+        raise HTTPException(status_code=404, detail="Not found")
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=403, detail={"code": "session_required"})
+    now = datetime.now(UTC)
+    moment = since if since.tzinfo else since.replace(tzinfo=UTC)
+    moment = min(max(moment, now - timedelta(days=RECENT_RUNS_MAX_DAYS)), now)
+    rows = await asyncio.to_thread(
+        lambda: agent_runs_repo().list_recent_for_owner(user["id"], since=moment, limit=limit)
+    )
+    rows = await _enrich_runs(rows)
+    links = await _conversation_links(user, rows)
+    return {"since": moment.isoformat(), "data": [_serialize_run(r, links) for r in rows]}
 
 
 class AttentionAcknowledgeRequest(BaseModel):
@@ -2618,20 +2895,19 @@ async def cancel_agent_run(
     `payments` lists what the run's turn bought: `paid` (settled),
     `remaining_exposure` (signed, not yet settled), `reserved` and `refused`;
     amounts are shown to the person who funded them and to an Admin, counts
-    to everyone else. `409 feature_disabled` while the `agent_run_cancel`
-    switch is off; `501` on a DuckDB app-state instance.
+    to everyone else. `409 feature_disabled` when run cancellation is disabled
+    for ordinary runs; `501` on a DuckDB app-state instance.
     """
     runs = agent_runs_repo()
-    from app.switches import switch_value
+    from app.chat.agent_run_cancel import enabled
 
-    if not switch_value(AGENT_RUN_CANCEL_SWITCH):
-        raise HTTPException(status_code=409, detail={"code": "feature_disabled", "feature": AGENT_RUN_CANCEL_SWITCH})
+    cancel_enabled = enabled(getattr(request.app.state, "chat_config", None))
     audit = {"run_id": run_id}
     if isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None:
         log_safe(user_id=None, action="agent_run.cancel", resource=f"agent_run:{run_id}", params=audit, result="denied")
         raise _cancel_not_found()
     run = await asyncio.to_thread(runs.get, run_id)
-    caller_is_admin = await asyncio.to_thread(is_user_admin, user["id"], conn)
+    caller_is_admin = await asyncio.to_thread(admin_reach, user["id"], conn)
     principal_id = await asyncio.to_thread(_session_principal_id, run) if run else None
     basis = _cancel_basis(run, user["id"], caller_is_admin, principal_id) if run else None
     if run is None or basis is None:
@@ -2639,6 +2915,13 @@ async def cancel_agent_run(
             user_id=user["id"], action="agent_run.cancel", resource=f"agent_run:{run_id}", params=audit, result="denied"
         )
         raise _cancel_not_found()
+    if not cancel_enabled:
+        from app.chat.agent_run_cancel import existing_copilot_run
+
+        if not await asyncio.to_thread(existing_copilot_run, run_id):
+            raise HTTPException(
+                status_code=409, detail={"code": "feature_disabled", "feature": AGENT_RUN_CANCEL_SWITCH}
+            )
     audit = {"run_id": run_id, "agent_id": run.get("agent_id"), "basis": basis}
     if run.get("trigger_kind") == "chat":
         log_safe(
@@ -2668,7 +2951,9 @@ async def cancel_agent_run(
     if state not in _CANCEL_STATUS:
         raise _cancel_not_found()
     refreshed = await asyncio.to_thread(runs.get, run_id) or run
-    payments = await asyncio.to_thread(_run_payments, refreshed, user["id"], caller_is_admin)
+    payments = await asyncio.to_thread(
+        _run_payments, refreshed, user["id"], caller_is_admin and user_reaches_private_content(user["id"], conn)
+    )
     response.status_code = _CANCEL_STATUS[state]
     return {"state": state, "run": _cancel_run_block(decision), "payments": payments}
 
@@ -2805,9 +3090,13 @@ _FILE_NOT_FOUND_HINT = (
     "(20 by default) per run, is not kept once the sandbox ends."
 )
 
+_LINK_OUTSIDE_OUTPUTS_HINT = (
+    "Only files under outputs/ can be linked. Write the file under outputs/ and link that path."
+)
 
-def _file_not_found() -> HTTPException:
-    return HTTPException(status_code=404, detail={"code": "file_not_found", "hint": _FILE_NOT_FOUND_HINT})
+
+def _file_not_found(hint: str = _FILE_NOT_FOUND_HINT) -> HTTPException:
+    return HTTPException(status_code=404, detail={"code": "file_not_found", "hint": hint})
 
 
 class SessionFileLinkRequest(BaseModel):
@@ -2972,8 +3261,8 @@ async def create_agent_session_file_link(
     """Mint a short-lived signed link a browser can open without a token.
 
     Owner-only, same scoping as the files listing. Only a deliverable can be
-    linked: the file must exist under `outputs/`, so a workspace file the
-    agent did not produce answers the same `404` as a missing one.
+    linked: the file must exist under `outputs/`; a path elsewhere answers
+    `404 file_not_found` with a hint saying so.
     The link is `GET /api/v1/files/shared/{token}` on the instance's public
     URL (`PUBLIC_URL` / `server.public_url` / `AGNES_BASE_URL` / `SERVER_URL`
     when it is an absolute http(s) origin; the request's own host is never
@@ -2986,9 +3275,9 @@ async def create_agent_session_file_link(
     """
     _owned_chat_session_or_404(session_id, request, user, mint=True)
     rel = _validate_rel_path(body.path)
-    if not rel.startswith(OUTPUTS_PREFIX) or not await file_exists_for_chat(
-        user, session_id, rel, _chat_config(request), within_outputs=True
-    ):
+    if not rel.startswith(OUTPUTS_PREFIX):
+        raise _file_not_found(_LINK_OUTSIDE_OUTPUTS_HINT)
+    if not await file_exists_for_chat(user, session_id, rel, _chat_config(request), within_outputs=True):
         raise _file_not_found()
     origin = shareable_origin()
     if origin is None:
@@ -3000,7 +3289,14 @@ async def create_agent_session_file_link(
                 "hint": "Ask an admin to set server.public_url in /admin/server-config.",
             },
         )
-    token, expires_at = mint_file_link_token(user_id=user["id"], email=user["email"], session_id=session_id, path=rel)
+    token, expires_at = mint_file_link_token(
+        user_id=user["id"],
+        email=user["email"],
+        session_id=session_id,
+        path=rel,
+        parent_token_id=request_credential_lineage_claims(request).get(PARENT_TOKEN_ID_CLAIM),
+        anchor_claims=request_credential_anchor_claims(request),
+    )
     log_safe(
         user_id=user.get("id"),
         action="agent.session_file_link",
@@ -3041,7 +3337,20 @@ def _link_expired_response(request: Request) -> Response:
     return PlainTextResponse(_LINK_EXPIRED_TEXT, status_code=410, headers=_SHARED_LINK_HEADERS)
 
 
-@router.get(
+def _shared_link_owner(claims: dict) -> dict | None:
+    owner = users_repo().get_by_id(claims["sub"])
+    if owner is None or not bool(owner.get("active", True)) or owner.get("email") != claims["email"]:
+        return None
+    if session_revoked(owner, claims.get("iat")):
+        return None
+    if not file_link_parent_alive(claims, owner):
+        return None
+    if not can_access(owner["id"], ResourceType.CHAT.value, "chat"):
+        return None
+    return owner
+
+
+@shared_files_router.get(
     "/files/shared/{token}",
     response_class=Response,
     responses={
@@ -3076,12 +3385,8 @@ async def download_shared_agent_file(token: str, request: Request) -> Response:
         raise _link_not_found() from None
     if not rel.startswith(OUTPUTS_PREFIX):
         raise _link_not_found()
-    owner = users_repo().get_by_id(claims["sub"])
-    if owner is None or not bool(owner.get("active", True)) or owner.get("email") != claims["email"]:
-        raise _link_not_found()
-    if session_revoked(owner, claims.get("iat")):
-        raise _link_not_found()
-    if not can_access(owner["id"], ResourceType.CHAT.value, "chat"):
+    owner = await asyncio.to_thread(_shared_link_owner, claims)
+    if owner is None:
         raise _link_not_found()
     repo = getattr(request.app.state, "chat_repo", None)
     session = repo.get_session(claims["sid"]) if repo is not None else None

@@ -1,0 +1,29 @@
+{
+  "data": [
+    {
+      "id": "awt_<hex>",
+      "artifact_id": "<artifact_id>",
+      "user_id": "admin1",
+      "channel_id": "awc_<hex>",
+      "events": [
+        "version",
+        "comment"
+      ],
+      "last_status": null,
+      "last_error": null,
+      "last_event_at": null,
+      "created_at": "<timestamp>",
+      "channel_name": "Digest",
+      "target_kind": "agent",
+      "channel_active": true,
+      "digest_minutes": 15,
+      "agent_slug": "support-bot",
+      "deliver_to": "agnes",
+      "channel_is_default": true,
+      "channel_last_status": null,
+      "channel_last_error": null,
+      "channel_last_delivery_at": null
+    }
+  ],
+  "scope": "own"
+}

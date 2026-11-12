@@ -389,7 +389,7 @@ def test_remove_takes_down_own_entries_even_without_the_flag(iso, monkeypatch):
 
     monkeypatch.setattr(gs, "_claude_cmd", lambda: ["claude"])
     monkeypatch.setattr(gs, "_mcp_entry_state", lambda: "ours")
-    monkeypatch.setattr(gs, "_http_mcp_info", lambda: ("ours", f"{ACME}/api/mcp/http"))
+    monkeypatch.setattr(gs, "_http_mcp_info", lambda: ("ours", f"{ACME}/api/mcp/http", ""))
     monkeypatch.setattr(gs, "_http_mcp_run", fake_run)
     monkeypatch.setattr("cli.commands.profile._revoke_profile_token", lambda name: True)
     monkeypatch.setattr("cli.commands.profile._unregister_marketplace", lambda name: False)
@@ -408,7 +408,7 @@ def test_remove_refuses_when_own_entry_cannot_be_removed(iso, monkeypatch):
 
     monkeypatch.setattr(gs, "_claude_cmd", lambda: ["claude"])
     monkeypatch.setattr(gs, "_mcp_entry_state", lambda: "ours")
-    monkeypatch.setattr(gs, "_http_mcp_info", lambda: ("absent", None))
+    monkeypatch.setattr(gs, "_http_mcp_info", lambda: ("absent", None, ""))
     monkeypatch.setattr(gs, "_http_mcp_run", lambda base, *a: subprocess.CompletedProcess(a, 1, stdout="", stderr="x"))
     monkeypatch.setattr("cli.commands.profile._revoke_profile_token", lambda name: True)
     result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes"])
@@ -438,7 +438,7 @@ def test_remove_refuses_when_a_registered_entry_cannot_be_verified(iso, monkeypa
     )
     monkeypatch.setattr(gs, "_claude_cmd", (lambda: ["claude"]) if claude_available else (lambda: None))
     monkeypatch.setattr(gs, "_mcp_entry_state", lambda: "unknown")
-    monkeypatch.setattr(gs, "_http_mcp_info", lambda: ("absent", None))
+    monkeypatch.setattr(gs, "_http_mcp_info", lambda: ("absent", None, ""))
     monkeypatch.setattr("cli.commands.profile._revoke_profile_token", lambda name: True)
     result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes"])
     assert result.exit_code == 1

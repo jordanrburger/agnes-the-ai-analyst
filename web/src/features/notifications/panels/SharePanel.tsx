@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button, Skeleton } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
@@ -5,7 +6,7 @@ import type { ApiClient } from '../../../api/client'
 import { ApiError } from '../../../api/errors'
 import { OutcomeView, StateView, Timestamp } from '../../../patterns'
 import type { NotificationItem } from '../api'
-import { KindTile } from '../KindTile'
+import { InboxMark } from '../InboxMark'
 import { artifactPanelApi } from './api'
 import { bodyParts } from './panelFor'
 import { Unavailable } from './Unavailable'
@@ -81,12 +82,11 @@ export function SharePanel({
         cover ? (
           <img className="outcome-view__thumb" src={cover} alt="" data-artifact-cover="" />
         ) : (
-          <KindTile
+          <InboxMark
             kind={item.kind}
             targetType={item.target_type}
-            size={64}
-            glyph={28}
-            radius={16}
+            size={44}
+            classic={{ size: 64, glyph: 28, radius: 16 }}
           />
         )
       }
@@ -109,9 +109,9 @@ export function SharePanel({
         <>
           {openUrl && (
             <Button asChild variant="primary" size="small">
-              <a href={openUrl} target="_blank" rel="noreferrer" onClick={() => onMarkRead(item)}>
+              <AppLink href={openUrl} external onClick={() => onMarkRead(item)}>
                 Open
-              </a>
+              </AppLink>
             </Button>
           )}
           <Button variant={openUrl ? 'secondary' : 'primary'} size="small" onClick={onViewDetails}>

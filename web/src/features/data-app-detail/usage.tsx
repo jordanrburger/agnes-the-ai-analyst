@@ -6,6 +6,7 @@ import {
   ChartTile,
   FactList,
   KpiTiles,
+  LongList,
   StateView,
   Timestamp,
   type Fact,
@@ -16,18 +17,21 @@ import { toast } from '../../patterns/toast'
 import { dataAppDetailApi } from './api'
 import { DETAIL_QUERY_KEY, USAGE_QUERY_KEY } from './keys'
 import { usageTrackingOf, type DataAppDetail, type DataAppUsage } from './types'
+import { pluralize } from '../../patterns/pluralize'
+import { formatPercent } from '../../patterns/numberFormat'
+import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from '../../patterns/quickFilter'
 
 const USAGE_DAYS = 14
 
 const TRACKING_HELP =
-  'Records each time a signed-in person opens the app, at most once per person per 15 minutes. It stores who opened the app and when, never what they did in it. Only the owner and admins see the numbers, and people who use the app should be told that opens are recorded.'
+  'Records who opened the app and when, at most once per person per 15 minutes, never what they did in it. Only the owner, collaborators and admins see who opened it, and people who use the app should be told that their opens are recorded.'
 
 function errMessage(error: unknown): string {
   return humanError(error)
 }
 
 function pluralOpens(n: number): string {
-  return `${n} ${n === 1 ? 'open' : 'opens'}`
+  return pluralize(n, 'open')
 }
 
 function UsageReport({ usage }: { usage: DataAppUsage }) {
@@ -49,11 +53,22 @@ function UsageReport({ usage }: { usage: DataAppUsage }) {
       </>
     ),
   }))
+  const paths: Fact[] = (usage.paths ?? []).map((entry) => ({
+    key: entry.path,
+    label: entry.path,
+    value: (
+      <>
+        {pluralOpens(entry.opens)}, {pluralize(entry.unique_viewers, 'person', 'people')} (
+        {formatPercent(entry.share)}), last <Timestamp value={entry.last_opened_at} />
+      </>
+    ),
+  }))
   return (
     <>
       <KpiTiles label="Usage summary" tiles={tiles} columns={3} />
       <ChartTile
         title="Opens per day"
+        label={`Opens per day in the last ${usage.days} days`}
         kind="bar"
         data={usage.daily}
         xKey="day"
@@ -61,6 +76,12 @@ function UsageReport({ usage }: { usage: DataAppUsage }) {
         height={160}
         empty="No opens recorded in this period."
       />
+      {paths.length > 0 && (
+        <section aria-label="Opens per page" style={{ display: 'grid', gap: 8 }}>
+          <h3 className="tw:m-0 tw:text-sm tw:font-semibold">Pages</h3>
+          <PagesList paths={paths} />
+        </section>
+      )}
       {viewers.length > 0 && (
         <section aria-label="Who opened the app" style={{ display: 'grid', gap: 8 }}>
           <h3 className="tw:m-0 tw:text-sm tw:font-semibold">Who opened it</h3>
@@ -68,6 +89,28 @@ function UsageReport({ usage }: { usage: DataAppUsage }) {
         </section>
       )}
     </>
+  )
+}
+
+function PagesList({ paths }: { paths: Fact[] }) {
+  return (
+    <LongList
+      rows={paths}
+      noun={{ one: 'page', other: 'pages' }}
+      searchFrom={QUICK_FILTER_THRESHOLD}
+      matches={(fact, query) => matchesAllTerms(fact.label, query)}
+    >
+      {(visible, state) =>
+        state === 'nothing_found' ? (
+          <StateView
+            state="nothing_found"
+            message="No page matches this search. Clear the search field to see every page."
+          />
+        ) : (
+          <FactList facts={visible} />
+        )
+      }
+    </LongList>
   )
 }
 
@@ -101,7 +144,7 @@ export function UsageSection({
       message={
         tracking
           ? 'Nobody has opened the app since tracking was turned on.'
-          : 'Usage tracking is off, so nothing has been recorded yet. Turn it on to see how often this app is opened.'
+          : 'No opens recorded yet. Turn on usage tracking to see who opens this app.'
       }
     />
   )

@@ -40,18 +40,19 @@ def _corporate_memory_subjects(session: Any) -> list[str]:
     return [f"{item_id}:{revision}" for item_id, revision in delivered_memory_refs(session)]
 
 
-def _agent_memory_subjects(session: Any) -> list[str]:
+def _note_subjects(session: Any) -> list[str]:
     agent_id = getattr(session, "agent_id", None)
     if not agent_id:
         return []
     from app.chat import agent_profile
+    from app.chat.session_memory import personal_notes_unbudgeted
     from src.repositories import agents_repo
 
-    agent_row = agents_repo().get_by_id(agent_id)
+    agent_row = agents_repo().get_by_id(agent_id, include_managed=True)
     if not agent_row:
         return []
     memories = agent_profile.active_memories_for_readers(agent_row, agent_profile.memory_reader_ids(session))
-    return [str(memory["id"]) for memory in memories]
+    return [str(note["id"]) for note in [*memories, *personal_notes_unbudgeted(session)]]
 
 
 def _push_not_tracked(session: Any) -> bool:
@@ -65,7 +66,7 @@ def pushed_content(session: Any) -> PushedContent:
         return UNKNOWN_PUSH
     try:
         files = set(dependencies.file_rows(SubjectKind.MEMORY_REVISION, _corporate_memory_subjects(session)))
-        files.update(dependencies.file_rows(SubjectKind.AGENT_MEMORY, _agent_memory_subjects(session)))
+        files.update(dependencies.file_rows(SubjectKind.AGENT_MEMORY, _note_subjects(session)))
     except Exception:
         logger.warning("sharepoint turn record: pushed content unreadable for session %s", session.id, exc_info=True)
         return UNKNOWN_PUSH
@@ -123,6 +124,11 @@ def _linked_session_ids(user_email: str) -> list[str]:
     for session_id, agent_id, is_co_session in repo.recently_active_session_ids(user_email, since):
         if is_co_session:
             continue
+        try:
+            if turn_marks.open_turn_id(str(session_id)) is None:
+                continue
+        except Exception:
+            logger.warning("sharepoint turn record: open turn of %s unreadable", session_id, exc_info=True)
         if agent_id:
             try:
                 if not links_user_rules(repo.get_session(session_id)):
@@ -162,12 +168,16 @@ def record_user_delivery_failed(user_email: str) -> None:
 def record_user_delivery(user_email: str, *, delivered: bool = True) -> None:
     if not _postgres() or not user_email:
         return
+    from app.chat import early_admission
+
     subject_id = user_delivery_id(user_email)
     kind = SubjectKind.CHAT_DELIVERY
     try:
         from app.chat.memory_rules import user_memory_refs
 
+        early_admission.mark_startup("memory_refs_begin")
         refs = user_memory_refs(user_email) if delivered else []
+        early_admission.mark_startup("memory_refs_done")
         subjects = [f"{item_id}:{revision}" for item_id, revision in refs]
         files = dependencies.file_rows(SubjectKind.MEMORY_REVISION, subjects)
         dependencies.record(kind, subject_id, files, anchor=True)
@@ -179,12 +189,14 @@ def record_user_delivery(user_email: str, *, delivered: bool = True) -> None:
             turn_marks.fail_subject(kind, subject_id)
         except Exception:
             logger.warning("sharepoint turn record: user delivery %s left without a record", user_email, exc_info=True)
+    early_admission.mark_startup("memory_fanout_begin")
     try:
         session_ids = _linked_session_ids(user_email)
     except Exception:
         logger.warning("sharepoint turn record: sessions of %s unreadable", user_email, exc_info=True)
         return
     _propagate_to_open_turns(session_ids, pushed)
+    early_admission.mark_startup("memory_fanout_done")
 
 
 def _links_user(session: Any) -> bool:

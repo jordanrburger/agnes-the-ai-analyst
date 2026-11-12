@@ -17,6 +17,7 @@ Three layers:
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -84,6 +85,25 @@ class TestSelectUnchanged:
     def test_every_shaping_field_moves_the_fingerprint(self, field):
         base = cd.extraction_fingerprint(_row())
         assert cd.extraction_fingerprint({**_row(), field: "changed"}) != base
+
+    def test_fingerprint_carries_the_numeric_types_revision(self):
+        payload = {k: v for k, v in _row().items() if k in cd.FINGERPRINT_FIELDS and v is not None}
+        previous_release = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, default=str, separators=(",", ":")).encode()
+        ).hexdigest()
+        current = hashlib.sha256(
+            json.dumps(
+                {
+                    **payload,
+                    "__numeric_types__": cd.NUMERIC_TYPES_REVISION,
+                    "__timestamp_types__": cd.TIMESTAMP_TYPES_REVISION,
+                },
+                sort_keys=True,
+                default=str,
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+        assert cd.extraction_fingerprint(_row()) == current != previous_release
 
     def test_the_connection_identity_is_part_of_the_fingerprint(self):
         """Devin BUG on #2758 round 2: the row names a connection; the stack
@@ -442,15 +462,20 @@ def harness(tmp_path, monkeypatch):
             self._cmd = list(cmd)
             self.returncode = 0
             self.pid = 999
+            self._configs = kwargs["stdin"].read()
 
         def communicate(self, input=None, timeout=None):
-            invocations.append({"cmd": self._cmd, "tables": [tc["name"] for tc in json.loads(input)]})
+            invocations.append({"cmd": self._cmd, "tables": [tc["name"] for tc in json.loads(self._configs)]})
             return ("{}", "")
 
     monkeypatch.setattr(sync_module.subprocess, "Popen", _FakePopen)
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _conn, _bq, *, tables=None, source_type=None: {"materialized": [], "skipped": [], "errors": []},
+        lambda _conn, _bq, *, tables=None, source_type=None, cancel_event=None: {
+            "materialized": [],
+            "skipped": [],
+            "errors": [],
+        },
     )
 
     class _OrchStub:

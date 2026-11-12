@@ -1,6 +1,7 @@
 import { Button, DropdownMenu, SearchInput, TooltipProvider } from '@keboola/design'
 import { ChevronDown } from '@keboola/design/icons'
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { AppliedFilters } from './AppliedFilters'
 import { useElementWidth } from './useElementWidth'
 import { appliedCount, type Facet, type FacetSelection } from './facets'
 import {
@@ -13,6 +14,8 @@ import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { useFacetMenu } from './FacetFilter'
 import type { CardContext, Column, IndexBodyProps, IndexResultsProps, IndexView } from './IndexBody'
 import type { IndexDisplay } from './indexDisplay'
+import { useLookNext } from './look'
+import type { IndexAsk } from './AskSearch'
 import { IndexLayoutContext } from './indexLayout'
 import { computeSingle, isServerSearch, SingleList } from './indexSingle'
 import {
@@ -25,7 +28,7 @@ import {
 import { usePaneHost } from './PaneHost'
 import { matchesAllTerms } from './quickFilter'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
-import { SidePanel, type SidePanelBar } from './SidePanel'
+import { SidePanel, tooltipHoldsEscape, type SidePanelBar } from './SidePanel'
 import { withSideNav } from './SideNavPage'
 import type { StateMessage } from './StateView'
 import { FlatBody, FlatDisplay, isKindGrouping, orderingCompare, type FlatList } from './sharedFlat'
@@ -48,6 +51,7 @@ export interface QueryLike<T> {
   more?: IndexMore
   narrowed?: boolean
   stale?: boolean
+  refetch?: () => unknown
 }
 
 interface IndexSearchBase {
@@ -79,15 +83,19 @@ export function searchRows<T>(rows: T[], search: IndexSearch<T> | undefined): T[
 export type IndexServerSearch = IndexSearchServer
 
 export type IndexHeader = Omit<PageHeaderProps, 'title' | 'count'> & {
-  title?: string
+  title: string
   count?: ReactNode | 'auto'
 }
 
-export type PageAction = { label: string; hint?: string; group?: string; icon?: ReactNode } & (
-  { onClick: () => void } | { href: string }
-)
+export type PageAction = {
+  label: string
+  hint?: string
+  group?: string
+  icon?: ReactNode
+  tourAnchor?: string
+} & ({ onClick: () => void } | { href: string })
 
-export type PrimaryAction = PageAction | { label: string; menu: PageAction[] }
+export type PrimaryAction = PageAction | { label: string; menu: PageAction[]; tourAnchor?: string }
 
 export interface SharedToolbar {
   search?: { label: string; placeholder?: string; value: string; onChange: (v: string) => void }
@@ -155,6 +163,7 @@ export interface IndexCards<T> {
   switchable?: boolean
   view?: IndexView
   onViewChange?: (view: IndexView) => void
+  className?: string
 }
 
 type IndexBodyMessages<T> = Omit<IndexBodyProps<T>['messages'], 'empty' | 'nothingFound'> & {
@@ -195,6 +204,7 @@ export interface IndexPageSingle<T> {
   renderStep?: number
   chrome?: 'full' | 'none'
   beforeBody?: ReactNode
+  ask?: IndexAsk
   body: IndexListBody<T> | IndexResultsBody<T>
   sections?: never
   sharedToolbar?: never
@@ -226,7 +236,7 @@ function ActionButton({
 }) {
   if ('href' in action) {
     return (
-      <Button asChild variant={variant}>
+      <Button asChild variant={variant} data-tour={action.tourAnchor}>
         <a href={action.href} title={action.hint}>
           {action.label}
         </a>
@@ -234,7 +244,13 @@ function ActionButton({
     )
   }
   return (
-    <Button type="button" variant={variant} title={action.hint} onClick={action.onClick}>
+    <Button
+      type="button"
+      variant={variant}
+      title={action.hint}
+      onClick={action.onClick}
+      data-tour={action.tourAnchor}
+    >
       {action.label}
     </Button>
   )
@@ -256,7 +272,7 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
-        <Button type="button" variant="primary">
+        <Button type="button" variant="primary" data-tour={action.tourAnchor}>
           {action.label}
           <ChevronDown aria-hidden size={16} />
         </Button>
@@ -318,6 +334,7 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
 function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
   const menu = useFacetMenu()
   const narrow = useNarrow()
+  const lookNext = useLookNext()
   const { search, facets, sections, display, flat } = toolbar
   const merged = mergeFacets(sections)
   if (!search && !facets && !display && !flat) return null
@@ -333,7 +350,6 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
         {search && (
           <SearchInput
             type="search"
-            sizing="medium"
             className="index-toolbar__search"
             placeholder={search.placeholder}
             aria-label={search.label}
@@ -355,7 +371,15 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
         {flat && <FlatDisplay flat={flat} />}
         {display}
       </div>
-      {shared && appliedCount(selection) > 0 && <FacetChipRow facets={shared} menu={menu} />}
+      {shared &&
+        (lookNext ? (
+          <AppliedFilters
+            chips={<FacetChipRow facets={shared} menu={menu} />}
+            hasChips={appliedCount(selection) > 0}
+          />
+        ) : (
+          appliedCount(selection) > 0 && <FacetChipRow facets={shared} menu={menu} />
+        ))}
     </>
   )
 }
@@ -381,22 +405,26 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
     children,
   } = props
   const host = usePaneHost()
+  const lookNext = useLookNext()
   const narrow = useNarrow(narrowQuery)
   const menu = useFacetMenu()
   const searchRef = useRef<HTMLInputElement | null>(null)
   const [editor, setEditor] = useState<ViewEditor>(null)
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const width = useElementWidth(frame)
-  const docked = Boolean(aside?.open) && !host && (frame === null || width >= ASIDE_DOCK_MIN)
+  const phone = useNarrow()
+  const docked =
+    Boolean(aside?.open) && !host && !phone && (frame === null || width >= ASIDE_DOCK_MIN)
   const legacy = aside && 'docked' in aside ? aside : undefined
   const onDockedChange = legacy?.onDockedChange
   useEffect(() => {
     onDockedChange?.(docked)
   }, [docked, onDockedChange])
   const single = 'sections' in props ? undefined : (props as IndexPageSingle<T>)
+  const slicesInToolbar = lookNext && Boolean(single) && Boolean(viewsModel || views)
   const model = single ? computeSingle(single) : undefined
   const heading = viewsModel ? viewsHeading(viewsModel) : undefined
-  const title = header.title ?? heading?.title ?? ''
+  const title = header.title
   const lede = heading?.lede
   const sectionsSearchRef = 'sections' in props ? (props as IndexPageSections).searchRef : undefined
   const shortcuts = Boolean(
@@ -439,7 +467,11 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
         }
       />
       {tabs}
-      {viewsModel ? <IndexViewTabs model={viewsModel} setEditor={setEditor} /> : views}
+      {slicesInToolbar ? null : viewsModel ? (
+        <IndexViewTabs model={viewsModel} setEditor={setEditor} />
+      ) : (
+        views
+      )}
       {host ? null : intro}
       {notice}
       {single ? (
@@ -455,6 +487,15 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
           }}
           menu={menu}
           searchRef={shortcuts ? searchRef : undefined}
+          slices={
+            slicesInToolbar ? (
+              viewsModel ? (
+                <IndexViewTabs model={viewsModel} setEditor={setEditor} />
+              ) : (
+                views
+              )
+            ) : undefined
+          }
           pagePrimary={
             header.primaryAction ??
             (primaryAction ? <PrimaryActionButton action={primaryAction} /> : undefined)
@@ -569,10 +610,15 @@ function useAsideKeys({
 }) {
   const latest = useRef({ docked, onClose, searchRef, menu })
   latest.current = { docked, onClose, searchRef, menu }
+  const tooltipEscape = useRef<KeyboardEvent | null>(null)
   useEffect(() => {
+    const onTooltipKey = (event: KeyboardEvent) => {
+      if (tooltipHoldsEscape(event, null)) tooltipEscape.current = event
+    }
     const onKey = (event: KeyboardEvent) => {
       const { docked, onClose, searchRef, menu } = latest.current
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+      const prevented = event.defaultPrevented && event !== tooltipEscape.current
+      if (prevented || event.metaKey || event.ctrlKey || event.altKey) return
       if (isTyping(event.target as HTMLElement | null)) return
       if (event.key === 'Escape' && docked && onClose) {
         if (document.querySelector(OVERLAY_SELECTOR)) return
@@ -590,8 +636,12 @@ function useAsideKeys({
         menu.setOpen(true)
       }
     }
+    window.addEventListener('keydown', onTooltipKey, true)
     document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onTooltipKey, true)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [])
 }
 

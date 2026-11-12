@@ -5,11 +5,17 @@ import { sectionTabsFor } from '../../bootstrap'
 import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, SectionTabs } from '../../patterns'
 import { adminTokensApi } from '../../features/tokens/api'
-import { TOKEN_COLUMNS, tokenCard, tokenRowActions } from '../../features/tokens/columns'
+import {
+  ownerEmailOf,
+  TOKEN_COLUMNS,
+  tokenCard,
+  tokenRowActions,
+} from '../../features/tokens/columns'
 import { TokenFilterBar } from '../../features/tokens/TokenFilterBar'
 import { computeStatus, rowStatusClass } from '../../features/tokens/status'
 import { sortTokens } from '../../features/tokens/sort'
 import type { AdminToken, TokenSort, TokenStatusFilter } from '../../features/tokens/types'
+import { humanError } from '../../api/errorMessages'
 
 const SUBTITLE =
   'Personal access tokens across all users — for incident response and offboarding. ' +
@@ -58,7 +64,7 @@ function AdminTokensRoute() {
       setRevoking((current) => (current?.id === t.id ? null : current))
       return invalidate()
     },
-    onError: (e: Error) => toast('Failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Failed: ' + humanError(e), 'error'),
   })
 
   const all = tokens.data ?? []
@@ -87,7 +93,7 @@ function AdminTokensRoute() {
         placeholder: 'Search by owner email…',
         value: owner,
         onChange: setOwner,
-        searchText: (t) => t.user_email || '',
+        searchText: (t) => t.user_email || [ownerEmailOf(t), t.user_id],
       }}
       filter={
         <TokenFilterBar
@@ -106,13 +112,10 @@ function AdminTokensRoute() {
         rowClassName: (t) => rowStatusClass(computeStatus(t, Date.now())),
         messages: {
           loading: 'Loading tokens…',
-          empty: (
-            <>
-              No tokens issued yet.
-              <br />
-              Personal access tokens appear here once a user issues one.
-            </>
-          ),
+          empty: {
+            title: 'No tokens issued yet',
+            message: 'Personal access tokens appear here once a user issues one.',
+          },
           nothingFound: 'No tokens match these filters.',
           failed: tokens.error ? 'Failed to load tokens: ' + tokens.error.message : undefined,
         },
@@ -126,8 +129,8 @@ function AdminTokensRoute() {
             <>
               This cannot be undone and will immediately sign out any session using this token.
               <br />
-              <strong>{revoking.name}</strong> &middot; {revoking.user_email || revoking.user_id}{' '}
-              &middot; <code>{revoking.prefix}&hellip;</code>
+              <strong>{revoking.name}</strong> &middot; {ownerEmailOf(revoking)} &middot;{' '}
+              <code>{revoking.prefix}&hellip;</code>
             </>
           ) : undefined
         }

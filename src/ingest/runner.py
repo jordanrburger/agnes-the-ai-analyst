@@ -20,12 +20,12 @@ from src.ingest.collection_lock import (
 )
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
 from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
-from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, UnsupportedDocument, extract_text
+from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, ScannedPdf, UnsupportedDocument, extract_text
 from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
 logger = logging.getLogger(__name__)
 
-TABULAR_EXTS = {"csv", "tsv", "parquet", "json", "jsonl", "xlsx", "xls"}
+TABULAR_EXTS = {"csv", "tsv", "parquet", "json", "jsonl", "xlsx", "xlsm", "xls"}
 # Only formats the vision API (src/ingest/vision._EXT_MEDIA) can actually read.
 # tif/tiff/bmp would route to vision but always return None → stuck 'pending'
 # with a misleading reason, so they fall through to the text path and get an
@@ -60,6 +60,45 @@ def _image_pending_detail(result) -> dict:
 _VIEW_UNAVAILABLE = "table_view_unavailable"
 _REINGEST_REQUESTED = "reingest requested"
 _PASSING_VIEW_ERRORS = frozenset({"analytics_db_unavailable", "rebuild_failed"})
+EMBED_SLICE_SIZE = 32
+_STOPPED_DETAIL = {"tier": 1, "reason": "ingest stopped because the collection was deleted; reingest the file"}
+
+
+class IngestTargetGone(Exception):
+    pass
+
+
+def _collection_live(corpus_id: str) -> bool:
+    from src.source_anchors import is_anchor_collection
+
+    return is_anchor_collection(corpus_id) or file_corpora_repo().get(corpus_id) is not None
+
+
+def _live_corpus_id(file_id: str) -> str:
+    previous = None
+    while True:
+        current = corpus_files_repo().get(file_id)
+        if not current:
+            raise IngestTargetGone(file_id)
+        corpus_id = current["corpus_id"]
+        if _collection_live(corpus_id):
+            return corpus_id
+        if corpus_id == previous:
+            raise IngestTargetGone(file_id)
+        previous = corpus_id
+
+
+def _embed_while_live(file_id: str, texts: list[str]) -> list | None:
+    from src.ingest.embeddings import embed_texts
+
+    vectors: list = []
+    for start in range(0, len(texts), EMBED_SLICE_SIZE):
+        _live_corpus_id(file_id)
+        part = embed_texts(texts[start : start + EMBED_SLICE_SIZE])
+        if part is None:
+            return None
+        vectors.extend(part)
+    return vectors
 
 
 def mark_reingest_requested(file_id: str, previous_detail: dict | None) -> dict:
@@ -111,7 +150,7 @@ def _tabular_note(table_ids: Sequence[str], skipped: Sequence[str]) -> str:
         loaded = "Loaded as a table."
     parts = [
         loaded,
-        "Its contents are not in collection text search, which finds this file by name only; query the table instead.",
+        "Its contents are not in collection text search; query the table instead.",
     ]
     parts.extend(skipped)
     return " ".join(parts)
@@ -133,16 +172,6 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     Returns ``(chunk_count, embedded)``. Idempotent: clears the file's prior
     chunks first. Embedding is best-effort (optional extra); failure → vectors
     NULL and lexical-only retrieval, never an ingest failure.
-
-    ``corpus_id`` is re-read from the file row here rather than trusted from
-    the caller. ``ingest_file`` reads it once at the top and everything slow
-    happens in between (conversion, OCR, embedding), so a file MOVED to
-    another collection in that window would otherwise have these chunks
-    written under the collection it has already left: the move re-homes the
-    rows that exist when it runs and cannot touch rows written after it, so
-    the ingest would silently restore the very leak the move closed
-    (``app/api/collections.py::move_file``). The passed value stays the
-    fallback for a file row that has since disappeared.
     """
     chunks = chunk_text(source)
     chunks_repo = corpus_chunks_repo()
@@ -161,15 +190,18 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     ]
     embedded = False
     try:
-        from src.ingest.embeddings import embed_texts
-
-        vectors = embed_texts([r["text"] for r in rows]) if rows else None
+        vectors = _embed_while_live(file_id, [str(r["text"]) for r in rows]) if rows else None
         if vectors is not None and len(vectors) == len(rows):
             for r, v in zip(rows, vectors):
                 r["embedding"] = v
             embedded = True
+    except IngestTargetGone:
+        raise
     except Exception:  # pragma: no cover - model runtime issues
         logger.warning("embedding failed for file_id=%s — storing without vectors", file_id)
+    corpus_id = _live_corpus_id(file_id)
+    for r in rows:
+        r["corpus_id"] = corpus_id
     n = chunks_repo.add_many(rows)
     return n, embedded
 
@@ -210,6 +242,29 @@ def _set_unsearchable_status(cf_repo, started_row: dict, *, status: str, detail:
     return status
 
 
+class ScanOcrFailed(Exception):
+    pass
+
+
+def _upload_scan_ocr_enabled() -> bool:
+    from app.switches import switch_value
+    from src.ingest import scan_ocr
+
+    return bool(switch_value("library_upload_scan_ocr")) and scan_ocr.scan_ocr_enabled()
+
+
+def _transcribe_scanned_pdf(storage_path: str, filename: str) -> ExtractResult:
+    from src.ingest import scan_ocr
+
+    try:
+        text = scan_ocr.transcribe_upload_scan(storage_path, source_path=filename)
+    except scan_ocr.ScanOcrUnavailable as exc:
+        raise ScanOcrFailed(f"scan OCR failed: {exc}") from exc
+    if not text.strip():
+        raise ScanOcrFailed("scan OCR read no text on the pages")
+    return ExtractResult(full_text=text)
+
+
 def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count: int = 0) -> str:
     """Ingest one uploaded file. Returns the final ``processing_status``.
 
@@ -245,7 +300,19 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
     if row.get("processing_status") == "rejected":
         return "rejected"  # already rejected at upload (unsupported type)
 
-    corpus_id = row["corpus_id"]
+    try:
+        corpus_id = _live_corpus_id(file_id)
+    except IngestTargetGone:
+        current = cf_repo.get(file_id) or {}
+        guarded = (
+            ("sha256", "processing_status", "updated_at")
+            if row.get("processing_status") == "processing"
+            else ("sha256", "processing_status")
+        )
+        if any(current.get(key) != row.get(key) for key in guarded):
+            return current.get("processing_status") or "missing"
+        cf_repo.set_status(file_id, status="needs_review", detail=_STOPPED_DETAIL)
+        return "needs_review"
     filename = row.get("filename") or ""
     storage_path = row.get("storage_path")
     file_type = row.get("file_type")
@@ -332,10 +399,17 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         # other extension still needs its real transform (e.g. HTML's
         # `_strip_html`), so a mismatched `preloaded_text` there is ignored
         # rather than risking un-transformed content reaching storage.
+        scan_ocr_used = False
         if preloaded_text is not None and (ext in _PLAIN_EXTS or ext == ""):
             result: ExtractResult | str = ExtractResult(full_text=preloaded_text, image_count=image_count)
         else:
-            result = extract_text(storage_path, file_type)
+            try:
+                result = extract_text(storage_path, file_type)
+            except ScannedPdf:
+                if not _upload_scan_ocr_enabled():
+                    raise
+                result = _transcribe_scanned_pdf(storage_path, filename)
+                scan_ocr_used = True
         # 0 for every non-office reader (plain text, HTML, .eml, .epub, PDF)
         # — none of them can ever embed a picture markitdown drops; see
         # `ExtractResult.image_count`'s docstring for why this is the one
@@ -352,13 +426,29 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
                 detail={"tier": 1, "kind": "document", "reason": "extraction produced no text chunks"},
             )
         detail = {"tier": 1, "kind": "document", "chunk_count": n, "embedded": embedded, "image_count": image_count}
+        if scan_ocr_used:
+            detail["scan_ocr"] = True
         if notes:
             detail["note"] = " ".join(notes)
         cf_repo.set_status(file_id, status="indexed", detail=detail)
         return "indexed"
 
+    except IngestTargetGone:
+        logger.info("ingest stopped for file_id=%s: the file or its collection was deleted", file_id)
+        superseded = _superseded_status(cf_repo, row)
+        if superseded is not None:
+            return superseded
+        cf_repo.set_status(file_id, status="needs_review", detail=_STOPPED_DETAIL)
+        return "needs_review"
     except (UnsupportedTabular, UnsupportedDocument) as exc:
         return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": str(exc)})
+    except ScanOcrFailed as exc:
+        return _set_unsearchable_status(
+            cf_repo,
+            row,
+            status="needs_review",
+            detail={"tier": 1, "kind": "document", "reason": f"{exc}; reingest the file to try again"},
+        )
     except EmptyExtraction as exc:
         return _set_unsearchable_status(
             cf_repo,

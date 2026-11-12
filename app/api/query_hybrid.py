@@ -30,6 +30,7 @@ from src.remote_query import RemoteQueryEngine, RemoteQueryError, load_config
 from src.repositories import (
     audit_repo,
 )
+from src.result_rows import max_result_bytes
 from src.source_access.catalog_names import assert_catalog_names_only
 from src.source_access.refusals import (
     refuse_passthrough_bigquery_sql,
@@ -84,6 +85,7 @@ async def hybrid_query(
             max_bq_registration_rows=config.get("max_bq_registration_rows", 500_000),
             max_memory_mb=config.get("max_memory_mb", 2048),
             max_result_rows=config.get("max_result_rows", 100_000),
+            max_result_bytes=max_result_bytes(),
             timeout_seconds=config.get("timeout_seconds", 300),
         )
         for alias, bq_sql in request.register_bq.items():

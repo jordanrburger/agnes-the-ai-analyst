@@ -6,11 +6,14 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+import typer
 
-from cli.commands.search import search_app
+from cli.commands.search import search
 from tests._cli import CliRunner
 
 runner = CliRunner()
+search_app = typer.Typer()
+search_app.command()(search)
 
 CHUNKS = [
     {

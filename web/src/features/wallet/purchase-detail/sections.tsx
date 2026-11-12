@@ -1,8 +1,9 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { FactList, type DetailSection, type Fact, type PageHeaderStatus } from '../../../patterns'
 import { shortHash } from '../format'
 import { SpaLink } from '../purchases/SpaLink'
 import { networkLabel, txExplorerUrl } from '../shell/network'
-import { STATE_COLOR } from '../shell/StatusBadge'
+import { walletStatus } from '../shell/StatusBadge'
 import {
   AgentName,
   CopyButton,
@@ -48,10 +49,7 @@ export function purchaseTitle(purchase: PurchaseDetail): string {
 }
 
 export function purchaseStatus(p: PurchaseDetail): PageHeaderStatus {
-  return {
-    label: stateText(PAYMENT_STATE_TEXT, p.payment_state),
-    color: STATE_COLOR[p.payment_state] ?? 'gray-inverse',
-  }
+  return walletStatus(p.payment_state, stateText(PAYMENT_STATE_TEXT, p.payment_state))
 }
 
 export function purchaseSubtitle(p: PurchaseDetail): string {
@@ -163,9 +161,9 @@ function settlementSection(p: PurchaseDetail): DetailSection {
             value: (
               <span className="tw:inline-flex tw:items-center tw:gap-2">
                 {href ? (
-                  <a href={href} target="_blank" rel="noopener noreferrer">
+                  <AppLink href={href} external>
                     {shortHash(s.tx_hash)}
-                  </a>
+                  </AppLink>
                 ) : (
                   <span>{shortHash(s.tx_hash)}</span>
                 )}

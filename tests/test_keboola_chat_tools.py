@@ -9,7 +9,6 @@ truncated toolset — 33 tools instead of 37, no semantic-layer tools.
 
 from __future__ import annotations
 
-from tests import _ds_page_source
 
 import re
 
@@ -323,38 +322,6 @@ class TestChatToolsEndpoint:
         c = seeded_app["client"]
         conn_id = self._create_keboola(c, seeded_app["admin_token"], name="kbc-chat-anon")
         assert c.post(f"{BASE}/{conn_id}/chat-tools").status_code == 401
-
-
-class TestAuthMethodOptionsAreImplemented:
-    """Every auth method the admin UI offers must be one the outbound client
-    can actually build credentials for.
-
-    ``auth_method='header'`` ("custom header") was offered by both MCP admin
-    templates while ``connectors/mcp/client.py::_build_http_headers`` had no
-    branch for it — picking it produced a source that connected with **no**
-    credential at all, and said nothing.
-    """
-
-    TEMPLATES = (
-        "app/web/templates/admin_mcp_source_detail.html",
-    )
-
-    def test_no_template_offers_an_unimplemented_auth_method(self):
-        import pathlib
-        import re
-
-        implemented = {"", "none", "bearer", "basic", "oauth"}
-        offered: set[str] = set()
-        for rel in self.TEMPLATES:
-            text = pathlib.Path(rel).read_text(encoding="utf-8")
-            for match in re.finditer(r"""id=["'](?:new|edit)-auth-method["'].*?</select>""", text, re.S):
-                offered.update(re.findall(r"""<option value=["']([^"']*)["']""", match.group(0)))
-
-        assert offered, "auth-method selects not found — did the templates move?"
-        assert offered <= implemented, (
-            f"admin UI offers auth methods with no branch in "
-            f"connectors/mcp/client.py::_build_http_headers: {sorted(offered - implemented)}"
-        )
 
 
 class TestDisableLeavesNothingBehind(TestChatToolsEndpoint):
@@ -1024,20 +991,6 @@ class TestDeletingTheConnectionStaysRetryable(TestChatToolsEndpoint):
         # The connection must still be there, so the admin can simply retry.
         assert c.get(f"{BASE}/{conn_id}", headers=_auth(token)).status_code == 200
         assert c.delete(f"{BASE}/{conn_id}", headers=_auth(token)).status_code == 204
-
-
-def test_the_admin_page_renders_a_structured_error_detail():
-    """A FastAPI `detail` is a string on some paths and an object on others.
-
-    Pasting it into a template literal renders "[object Object]" and throws
-    away the one thing the admin needs — which is what the chat-tools toast
-    did with the partial-teardown report. (Devin Review on this PR.)
-    """
-
-    src = _ds_page_source.page_source()
-    assert "function detailMessage(" in src
-    assert "still_present" in src, "the partial-teardown list is never shown"
-    assert 'showToast("Failed: " + (body.detail' not in src, "the chat-tools toast still stringifies an object"
 
 
 class TestTheStoredStackUrlIsValidatedOnTheWayIn:
@@ -1714,13 +1667,6 @@ class TestTheAdviceMatchesTheBehaviour:
         doc = chat_tools.__doc__ or ""
         assert "propagates to the copy on its own" in doc
         assert "Re-run after rotating" not in doc
-
-    def test_the_stale_auth_notice_names_offered_options_only(self):
-        from pathlib import Path
-
-        page = (Path(__file__).resolve().parents[1] / "app/web/templates/admin_mcp_source_detail.html").read_text()
-        assert "Choose none, bearer or oauth" in page
-        assert "basic" not in page.split("no longer implements")[1][:400]
 
 
 class TestToolRegistration(TestChatToolsEndpoint):

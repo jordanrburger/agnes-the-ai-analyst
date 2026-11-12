@@ -169,8 +169,8 @@ export function ToolPanel({ focusSource, ...props }: ToolPanelProps) {
     return () => window.clearTimeout(timer)
   }, [focusSource, item.key])
   return (
-    <div className="tw:flex tw:flex-col tw:gap-6">
-      {item.summary && <p className="tw:text-sm">{item.summary}</p>}
+    <div className="tool-panel">
+      {item.summary && <p className="tool-panel__summary">{item.summary}</p>}
       {item.kind === 'credential' && item.credential ? (
         <SidePanelSection
           title="Your connection"

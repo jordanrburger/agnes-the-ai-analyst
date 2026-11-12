@@ -29,12 +29,13 @@ build order's admin surfaces.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.auth.access import require_admin
+from app.auth.access import require_admin, require_admin_not_agent_token
+from app.cursor import MAX_OFFSET
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.agent_share_notify import notify_decision, notify_shared_with_you
 from app.services.library_sharing import agent_template, close_requests_covered_by_everyone, release_store_review
@@ -49,6 +50,7 @@ from src.repositories import (
     user_groups_repo,
     users_repo,
 )
+from src.service_accounts import refuse_service_account_right
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
 GRANT_SOURCE = "share_request"
@@ -165,7 +167,7 @@ async def list_share_requests(
     resource_type: Optional[str] = None,
     resource_id: Optional[str] = None,
     limit: int = 100,
-    skip: int = 0,
+    skip: Annotated[int, Query(le=MAX_OFFSET)] = 0,
     user: dict = Depends(require_admin),
 ):
     """Comma-separated ``status`` (``pending``/``approved``/``rejected``/``withdrawn``),
@@ -273,6 +275,11 @@ def _decide(
             reason = _stale_reason(pending)
             if reason:
                 raise HTTPException(status_code=409, detail=reason)
+            refuse_service_account_right(
+                pending["requested_group_id"],
+                resource_type=pending["resource_type"],
+                scope=EVERYONE if pending["requested_group_id"] == carrier_group_id() else None,
+            )
     row = share_requests_repo().decide(request_id, status=decision, decided_by=user["id"], note=note)
     if row is None:
         raise HTTPException(status_code=404, detail="share_request_not_found_or_already_decided")
@@ -324,7 +331,7 @@ async def decide_share_request(
     request_id: str,
     payload: ShareRequestDecisionRequest,
     background_tasks: BackgroundTasks,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin_not_agent_token),
 ):
     if payload.decision not in _DECISIONS:
         raise HTTPException(

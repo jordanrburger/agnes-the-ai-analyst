@@ -530,7 +530,7 @@ def _browser_steps(pg: Any, state: dict, shots: Shots, token: str, src: dict, to
             btn.wait_for()
             if btn.get_attribute("aria-pressed") != "true":
                 btn.click()
-        sec.locator("[data-aa-appr-save]").click()
+        pg.locator("#ag-build-actions [data-ag-save]").click()
         pg.wait_for_timeout(1500)
         shots.take(sec, "unattended-approvals")
 
@@ -540,7 +540,7 @@ def _browser_steps(pg: Any, state: dict, shots: Shots, token: str, src: dict, to
         sec.locator('[data-aa-exec-field="maxTurns"]').fill("150")
         sec.locator('[data-aa-exec-field="toolTimeout"]').fill("1200")
         sec.locator('[data-aa-exec-field="budget"]').fill("20")
-        sec.locator("[data-aa-exec-save]").click()
+        pg.locator("#ag-build-actions [data-ag-save]").click()
         pg.wait_for_timeout(1500)
         shots.take(sec, "execution")
 

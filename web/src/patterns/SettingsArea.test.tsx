@@ -241,6 +241,16 @@ describe('SettingsArea', () => {
     expect(await screen.findByLabelText('Keep activity for')).toBeInTheDocument()
   })
 
+  it('disables every control of a read-only area and blames the server only for its own locks', async () => {
+    renderArea(props('look', { readOnly: 'Only a super admin changes these.' }))
+    expect(await screen.findByText('Only a super admin changes these.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Instance name')).toBeDisabled()
+    await userEvent.click(screen.getByText('Limits'))
+    expect(screen.getByLabelText('Query scan cap')).toBeDisabled()
+    expect(screen.getAllByText('Set by the server')).toHaveLength(1)
+    expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull()
+  })
+
   it('shows a locked setting read-only with the reason', async () => {
     renderArea(props('look'))
     await userEvent.click(await screen.findByText('Limits'))

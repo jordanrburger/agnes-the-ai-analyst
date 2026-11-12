@@ -178,7 +178,10 @@ def move_request(
     domain: str = typer.Option(..., "--domain", help="The memory domain it belongs to instead"),
     as_json: bool = typer.Option(False, "--json", help="Print JSON"),
 ):
-    """Move an open request to another domain (owners of both domains, or admins)."""
+    """Move an open request to another domain (owners of both domains, or admins).
+
+    A request about a memory conflict follows the domains of its items and cannot move.
+    """
     _show(_done(api_patch(_path(request_id), json={"domain_id": domain}), as_json), as_json)
 
 
@@ -186,21 +189,34 @@ def move_request(
 def decide_request(
     request_id: str = typer.Argument(..., help="The request id"),
     title: str = typer.Option("", "--title", help="Title of the new decision"),
-    statement: str = typer.Option("", "--statement", help="What was decided"),
+    statement: str = typer.Option(
+        "", "--statement", help="What was decided (with --keep, the chosen statement is used when left out)"
+    ),
     rationale: str = typer.Option("", "--rationale", help="Why"),
     decided_by: str = typer.Option("", "--decided-by", help="User id of the decider, when it is not you"),
     link: str = typer.Option("", "--link", help="Answer with this existing active decision instead"),
+    keep: str = typer.Option(
+        "",
+        "--keep",
+        help="For a conflict in corporate memory: new (apply the newer statement) or current (keep the item)",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON"),
 ):
     """Answer a request with a new company decision, or link an existing one with --link."""
+    if keep and keep not in ("new", "current"):
+        raise typer.BadParameter("use new or current", param_hint="--keep")
     if link:
         body: dict[str, Any] = {"link_decision_id": link}
     else:
-        body = {"title": title, "statement": statement}
+        body = {"title": title}
+        if statement:
+            body["statement"] = statement
         if rationale:
             body["rationale"] = rationale
         if decided_by:
             body["decided_by_user_id"] = decided_by
+    if keep:
+        body["memory_conflict_choice"] = keep
     data = _done(api_post(_path(request_id, "/decision"), json=body), as_json)
     if as_json:
         _print(data)

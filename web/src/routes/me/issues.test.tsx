@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -234,7 +234,7 @@ describe('MyIssuesPage', () => {
     await screen.findByText('Export button does nothing')
     const before = calls.filter((c) => c.query.get('status') === 'active').length
     window.dispatchEvent(new CustomEvent('agnes:issue-reported', { detail: { id: 'i9' } }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(calls.filter((c) => c.query.get('status') === 'active').length).toBeGreaterThan(
         before,
       ),
@@ -248,7 +248,7 @@ describe('MyIssuesPage', () => {
     })
     await screen.findByText('Export button does nothing')
     const row = rowOf('Export button does nothing')
-    expect(within(row).getByText('Waiting for you')).toBeInTheDocument()
+    expect(within(row).getByText('Waiting for your reply')).toBeInTheDocument()
     expect(within(row).queryByText('Waiting on reporter')).toBeNull()
   })
 
@@ -273,7 +273,7 @@ describe('MyIssuesPage', () => {
       await screen.findByText('Export button does nothing')
       const before = calls.filter((c) => c.query.get('status') === 'active').length
       await vi.advanceTimersByTimeAsync(30_000)
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(calls.filter((c) => c.query.get('status') === 'active').length).toBeGreaterThan(
           before,
         ),
@@ -287,6 +287,7 @@ describe('MyIssuesPage', () => {
     mount({ 'GET /api/issues/mine': () => json({ data: [], count: 0 }) })
     await screen.findByText('You haven’t reported anything yet.')
     expect(screen.getByText('Report a problem', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.getByText(/or in the Help menu, to file one/)).toBeInTheDocument()
   })
 
   it('opens the report dialog from the primary action', async () => {
@@ -331,8 +332,11 @@ describe('MyIssuesPage', () => {
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     typeComment(await within(panel).findByLabelText('Add a comment'), 'x'.repeat(8001))
-    await vi.waitFor(() =>
-      expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeDisabled(),
+    await waitFor(() =>
+      expect(within(panel).getByRole('button', { name: 'Post comment' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
     )
     expect(within(panel).getByText('8001 / 8000')).toBeInTheDocument()
   })
@@ -353,19 +357,20 @@ describe('MyIssuesPage', () => {
     const before = calls.filter((c) => c.path === '/api/issues/i1').length
     typeComment(await within(panel).findByLabelText('Add a comment'), 'It is the orders table.')
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(calls.filter((c) => c.path === '/api/issues/i1').length).toBeGreaterThan(before),
     )
     expect(posted).toEqual({ body: 'It is the orders table.', attachment_count: 0 })
-    await vi.waitFor(() =>
-      expect(within(panel).getByLabelText('Add a comment').textContent).toBe(''),
-    )
+    await waitFor(() => expect(within(panel).getByLabelText('Add a comment').textContent).toBe(''))
   })
 
   it('reports a load failure through the shared toast', async () => {
     const view = mount({ 'GET /api/issues/mine': () => json({ detail: 'boom' }, 500) })
     await within(view.container).findByText(/Failed to load/)
-    await toastShown('Failed to load: boom', 'error')
+    await toastShown(
+      'Failed to load: Something went wrong on the server. Reload the page and try again.',
+      'error',
+    )
   })
 })
 
@@ -374,7 +379,10 @@ const REFUSED = { detail: { error: 'replies_closed', message: CLOSED } }
 
 function mountClosed(closed: boolean) {
   mount(
-    { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }) },
+    {
+      'GET /api/issues/i1': () =>
+        json({ ...DETAIL, external_replies_closed: closed, replies_open: !closed }),
+    },
     PILOT + '?report=i1',
   )
 }
@@ -391,7 +399,7 @@ describe('MyIssuesPage closed report', () => {
     expect(within(panel).getByText(CLOSED)).toBeInTheDocument()
     await userEvent.click(within(panel).getByRole('button', { name: 'Report a new problem' }))
     expect(window.AgnesIssueReport?.open).toHaveBeenCalledTimes(1)
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
   it('keeps the sentence without a dead button when the dialog is absent', async () => {
@@ -415,7 +423,8 @@ describe('MyIssuesPage closed report', () => {
     let closed = false
     mount(
       {
-        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }),
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: closed, replies_open: !closed }),
         'POST /api/issues/i1/comments': () => {
           closed = true
           return json(REFUSED, 409)
@@ -440,7 +449,8 @@ describe('MyIssuesPage closed report', () => {
     let closed = false
     mount(
       {
-        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }),
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_replies_closed: closed, replies_open: !closed }),
         'POST /api/issues/i1/comments': () => json({ ...COMMENT, id: 'c2' }, 201),
         'POST /api/issues/i1/comments/c2/uploads': () => {
           closed = true
@@ -460,6 +470,29 @@ describe('MyIssuesPage closed report', () => {
     expect(within(panel).getByText('a.txt')).toBeInTheDocument()
     expect(within(panel).getAllByText(CLOSED).length).toBeGreaterThan(0)
     expect(within(panel).queryByRole('button', { name: 'Retry a.txt' })).toBeNull()
+  })
+})
+
+describe('MyIssuesPage follow-up ticket', () => {
+  it('keeps the reply box on a closed ticket that takes replies and names the ticket it follows', async () => {
+    mount(
+      {
+        'GET /api/issues/i1': () =>
+          json({
+            ...DETAIL,
+            external_key: 'EXT-42',
+            external_key_history: ['EXT-9'],
+            external_replies_closed: true,
+            replies_open: true,
+          }),
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    expect(await within(panel).findByLabelText('Add a comment')).toBeInTheDocument()
+    expect(within(panel).queryByText('Replies closed')).toBeNull()
+    expect(within(panel).queryByText(/This report is closed/)).toBeNull()
+    expect(screen.getByText(/#42 · follows EXT-9 · Reported/)).toBeInTheDocument()
   })
 })
 
@@ -509,7 +542,7 @@ describe('MyIssuesPage attachments', () => {
     await userEvent.upload(picker(), new File(['hello'], 'notes file.txt', { type: 'text/plain' }))
     await within(panel).findByText('notes file.txt')
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(calls.some((c) => c.path === '/api/issues/i1/comments/c2/uploads')).toBe(true),
     )
     expect(posted).toEqual({ body: '', attachment_count: 1 })
@@ -518,7 +551,7 @@ describe('MyIssuesPage attachments', () => {
     const upload = calls.find((c) => c.path === '/api/issues/i1/comments/c2/uploads')
     expect(upload?.query.get('filename')).toBe('notes file.txt')
     expect(upload?.query.get('media_type')).toBe('text/plain')
-    await vi.waitFor(() => expect(within(panel).queryByText('notes file.txt')).toBeNull())
+    await waitFor(() => expect(within(panel).queryByText('notes file.txt')).toBeNull())
   })
 
   it('uploads several files one after another', async () => {
@@ -531,7 +564,7 @@ describe('MyIssuesPage attachments', () => {
       new File(['b'], 'b.txt', { type: 'text/plain' }),
     ])
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(
         calls
           .filter((c) => c.path === '/api/issues/i1/comments/c2/uploads')
@@ -563,7 +596,7 @@ describe('MyIssuesPage attachments', () => {
     ])
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
     try {
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(
           calls
             .filter((c) => c.path === '/api/issues/i1/comments/c2/uploads')
@@ -588,8 +621,8 @@ describe('MyIssuesPage attachments', () => {
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
     await within(panel).findByText('disk full')
     await userEvent.click(within(panel).getByRole('button', { name: 'Retry a.txt' }))
-    await vi.waitFor(() => expect(attempts).toBe(2))
-    await vi.waitFor(() => expect(within(panel).queryByText('a.txt')).toBeNull())
+    await waitFor(() => expect(attempts).toBe(2))
+    await waitFor(() => expect(within(panel).queryByText('a.txt')).toBeNull())
   })
 
   it('drops an unsent file without posting anything', async () => {
@@ -599,7 +632,10 @@ describe('MyIssuesPage attachments', () => {
     expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeEnabled()
     await userEvent.click(within(panel).getByRole('button', { name: 'Remove a.txt' }))
     expect(within(panel).queryByText('a.txt')).toBeNull()
-    expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeDisabled()
+    expect(within(panel).getByRole('button', { name: 'Post comment' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
     expect(postsAndUploads()).toEqual([])
   })
 
@@ -762,7 +798,7 @@ describe('MyIssuesPage attachments', () => {
       const box = await editorIn(panel)
       placeCaretAtEnd(box)
       pasteInto(box, { files: [SHOT()], text: ' cells' })
-      await vi.waitFor(() => expect(box.textContent).toBe('Half a sentence cells'))
+      await waitFor(() => expect(box.textContent).toBe('Half a sentence cells'))
       expect(chipNames()).toEqual([])
     })
 
@@ -777,13 +813,13 @@ describe('MyIssuesPage attachments', () => {
       const box = await editorIn(panel)
       placeCaretAtEnd(box)
       pasteInto(box, { text: ' and more' })
-      await vi.waitFor(() => expect(box.textContent).toBe('Half a sentence and more'))
+      await waitFor(() => expect(box.textContent).toBe('Half a sentence and more'))
       placeCaretAtEnd(box)
       expect(pasteInto(box, { text: '```\nSELECT * FROM t_x\n```' })).toBe(true)
-      await vi.waitFor(() => expect(box.textContent).toContain('SELECT * FROM t_x'))
+      await waitFor(() => expect(box.textContent).toContain('SELECT * FROM t_x'))
       expect(chipNames()).toEqual([])
       await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(posted).toEqual({
           body: 'Half a sentence and more\n\n```\nSELECT * FROM t_x\n```',
           attachment_count: 0,
@@ -994,7 +1030,7 @@ describe('MyIssuesPage attachments', () => {
     const confirm = await screen.findByText('Delete trace.log?')
     expect(confirm).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
-    await vi.waitFor(() => expect(within(panel).queryByText('trace.log')).toBeNull())
+    await waitFor(() => expect(within(panel).queryByText('trace.log')).toBeNull())
     expect(
       calls.some((c) => c.method === 'DELETE' && c.path === '/api/issues/i1/uploads/up1'),
     ).toBe(true)
@@ -1027,6 +1063,14 @@ const THREAD = [
   { ...COMMENT, id: 't2', author_kind: 'admin', author_display_name: 'Grace', body: 'Ours' },
   { ...COMMENT, id: 't3', author_kind: 'support', author_display_name: 'Desk', body: 'Theirs' },
   { ...COMMENT, id: 't4', author_kind: 'constructor', author_display_name: 'Who', body: 'Odd' },
+  {
+    ...COMMENT,
+    id: 't5',
+    author_kind: 'admin',
+    author_team: 'Data team',
+    author_display_name: 'Lin',
+    body: 'Team',
+  },
 ]
 
 function cardOf(panel: HTMLElement, body: string) {
@@ -1058,6 +1102,10 @@ describe('MyIssuesPage thread', () => {
     expect(within(ours).getByText('Admin')).toBeInTheDocument()
     expect(within(theirs).getByText('Support')).toBeInTheDocument()
     expect(within(odd).getByText('Other')).toBeInTheDocument()
+    const team = cardOf(panel, 'Team')
+    expect(team).toHaveClass('tw:self-end')
+    expect(within(team).getByText('Data team')).toBeInTheDocument()
+    expect(within(team).queryByText('Admin')).not.toBeInTheDocument()
   })
 
   it('refreshes an open report every 10 s without losing a draft or a pending file', async () => {
@@ -1109,7 +1157,7 @@ describe('MyIssuesPage thread', () => {
       const panel = await screen.findByRole('dialog')
       await within(panel).findByText('Clicking Export shows a spinner forever.')
       await vi.advanceTimersByTimeAsync(10_000)
-      await vi.waitFor(() => expect(served).toBeGreaterThan(1))
+      await waitFor(() => expect(served).toBeGreaterThan(1))
       expect(
         within(panel).getByText('Clicking Export shows a spinner forever.'),
       ).toBeInTheDocument()
@@ -1118,5 +1166,318 @@ describe('MyIssuesPage thread', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('Assigned to my teams', () => {
+  const TRIAGE = {
+    state: 'decided',
+    version: 3,
+    responder: { id: 'data', name: 'Data team', kind: 'group' },
+    moves: [
+      {
+        move: 'triage',
+        from_name: null,
+        to_name: 'Data team',
+        to_kind: 'group',
+        confidence: 0.9,
+        reason: 'about numbers',
+        actor: null,
+        created_at: '2026-09-20T09:01:00Z',
+      },
+    ],
+    reassign_to: [
+      { id: 'default', name: 'Coordinators', kind: 'group' },
+      { id: 'support', name: 'Support', kind: 'support_tracker' },
+    ],
+  }
+  const queue = (responderQueue: boolean): Record<string, Handler> => ({
+    'GET /api/issues/mine': () => json({ data: [], count: 0, responder_queue: responderQueue }),
+    'GET /api/issues/assigned': () => json({ data: [OPEN_ONE], count: 1, responder_queue: true }),
+  })
+
+  it('offers the scope only to a member of a responder group', async () => {
+    mount(queue(false))
+    await screen.findByText(/You haven/)
+    expect(screen.queryByRole('link', { name: 'Assigned to my teams' })).toBeNull()
+  })
+
+  it('lists the reports assigned to the teams, with their reporter', async () => {
+    mount(queue(true))
+    await userEvent.click(await screen.findByRole('link', { name: 'Assigned to my teams' }))
+    await screen.findByText('Export button does nothing')
+    expect(screen.getByRole('columnheader', { name: 'Reporter' })).toBeInTheDocument()
+    expect(calls.some((c) => c.path === '/api/issues/assigned')).toBe(true)
+  })
+
+  it('reassigns with a reason and the version it read', async () => {
+    let posted: unknown = null
+    mount(
+      {
+        ...queue(true),
+        'GET /api/issues/i1': () => json({ ...DETAIL, triage: TRIAGE }),
+        'POST /api/issues/i1/reassign': async (req) => {
+          posted = await req.json()
+          return json({ number: 42, version: 4, responder: TRIAGE.reassign_to[0] })
+        },
+      },
+      PILOT + '?scope=assigned&report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('With Data team')
+    expect(within(panel).getByText('about numbers')).toBeInTheDocument()
+    const button = within(panel).getByRole('button', { name: 'Reassign' })
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(within(panel).getByRole('combobox', { name: 'Reassign to' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Coordinators' }))
+    await userEvent.type(within(panel).getByLabelText('Reason'), 'not numbers')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Reassign' }))
+    await waitFor(() =>
+      expect(posted).toEqual({ to: 'default', reason: 'not numbers', version: 3 }),
+    )
+    await toastShown('Moved #42 to Coordinators.')
+  })
+
+  it('does not offer a reassign on a report the support tracker holds', async () => {
+    mount(
+      {
+        ...queue(true),
+        'GET /api/issues/i1': () =>
+          json({ ...DETAIL, external_key: 'TRACK-1', triage: { ...TRIAGE, reassign_to: [] } }),
+      },
+      PILOT + '?scope=assigned&report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText(/would withdraw it from support/)
+    expect(within(panel).queryByRole('button', { name: 'Reassign' })).toBeNull()
+  })
+
+  it('withdraws a report from the support tracker and shows the withdraw waiting', async () => {
+    let posted: unknown = null
+    let detail: Record<string, unknown> = {
+      ...DETAIL,
+      external_key: 'TRACK-1',
+      triage: {
+        ...TRIAGE,
+        responder: { id: 'support', name: 'Support', kind: 'support_tracker' },
+        reassign_to: [TRIAGE.reassign_to[0]],
+        withdraws: true,
+        withdrawal: null,
+      },
+    }
+    mount(
+      {
+        ...queue(true),
+        'GET /api/issues/i1': () => json(detail),
+        'POST /api/issues/i1/reassign': async (req) => {
+          posted = await req.json()
+          detail = {
+            ...detail,
+            triage: {
+              ...TRIAGE,
+              version: 4,
+              withdraws: false,
+              withdrawal: {
+                key: 'TRACK-1',
+                state: 'sending',
+                outcome: null,
+                error: null,
+                released_at: '2026-09-20T10:00:00Z',
+                answered_at: null,
+              },
+            },
+          }
+          return json({
+            number: 42,
+            version: 4,
+            responder: TRIAGE.reassign_to[0],
+            withdrawn_key: 'TRACK-1',
+          })
+        },
+      },
+      PILOT + '?scope=assigned&report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText(/support's ticket is closed as withdrawn/)
+    await userEvent.click(within(panel).getByRole('combobox', { name: 'Reassign to' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Coordinators' }))
+    await userEvent.type(within(panel).getByLabelText('Reason'), 'ours')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Reassign' }))
+    await waitFor(() => expect(posted).toEqual({ to: 'default', reason: 'ours', version: 3 }))
+    await toastShown('Moved #42 to Coordinators.')
+  })
+
+  it('marks a duplicate with the original, a reason and the version it read', async () => {
+    let posted: unknown = null
+    let detail: Record<string, unknown> = {
+      ...DETAIL,
+      triage: { ...TRIAGE, marks_duplicate: true },
+    }
+    mount(
+      {
+        ...queue(true),
+        'GET /api/issues/i1': () => json(detail),
+        'POST /api/issues/i1/duplicate': async (req) => {
+          posted = await req.json()
+          detail = {
+            ...DETAIL,
+            status: 'resolved',
+            replies_open: false,
+            duplicate_of: { id: 'i7', number: 7, can_open: true },
+            triage: { ...TRIAGE, version: 4, marks_duplicate: false },
+          }
+          return json({
+            number: 42,
+            version: 4,
+            duplicate_of: { id: 'i7', number: 7 },
+            withdrawn_key: null,
+            added: ['u1'],
+            left_out: [{ user_id: 'u2', email: 'u2@test.com', reason: 'limit' }],
+          })
+        },
+      },
+      PILOT + '?scope=assigned&report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await userEvent.click(await within(panel).findByRole('button', { name: 'Mark as duplicate…' }))
+    const button = within(panel).getByRole('button', { name: 'Mark as duplicate' })
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.type(within(panel).getByLabelText('Duplicate of report'), '#7')
+    await userEvent.type(within(panel).getAllByLabelText('Reason').at(-1)!, 'same table')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Mark as duplicate' }))
+    await waitFor(() => expect(posted).toEqual({ of: '7', reason: 'same table', version: 3 }))
+    await toastShown('Marked #42 a duplicate of #7. 1 person could not join #7.')
+    await within(panel).findByText(/duplicate of #7, where it is tracked/)
+    expect(within(panel).getByRole('button', { name: 'Open #7' })).toBeInTheDocument()
+  })
+
+  it('sends a released report back to the support tracker and shows it waiting', async () => {
+    let posted: unknown = null
+    const support = TRIAGE.reassign_to[1]
+    let detail: Record<string, unknown> = {
+      ...DETAIL,
+      triage: { ...TRIAGE, reassign_to: [support], relinks: true, relink: null },
+    }
+    mount(
+      {
+        ...queue(true),
+        'GET /api/issues/i1': () => json(detail),
+        'POST /api/issues/i1/reassign': async (req) => {
+          posted = await req.json()
+          detail = {
+            ...detail,
+            triage: {
+              ...TRIAGE,
+              version: 4,
+              responder: support,
+              reassign_to: [],
+              relinks: false,
+              moves: [
+                ...TRIAGE.moves,
+                {
+                  move: 'relink',
+                  from_name: 'Data team',
+                  to_name: 'Support',
+                  to_kind: 'support_tracker',
+                  confidence: null,
+                  reason: 'misrouted',
+                  actor: 'coord@test.com',
+                  actor_source: 'agnes',
+                  from_support: false,
+                  created_at: '2026-09-21T10:00:00Z',
+                },
+              ],
+              relink: {
+                from_key: 'TRACK-1',
+                state: 'sending',
+                answered_key: null,
+                error: null,
+                relinked_at: '2026-09-21T10:00:00Z',
+                answered_at: null,
+              },
+            },
+          }
+          return json({ number: 42, version: 4, responder: support, relinked_key: 'TRACK-1' })
+        },
+      },
+      PILOT + '?scope=assigned&report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await userEvent.click(await within(panel).findByRole('combobox', { name: 'Reassign to' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Support' }))
+    await userEvent.type(within(panel).getByLabelText('Reason'), 'misrouted')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Reassign' }))
+    await waitFor(() => expect(posted).toEqual({ to: 'support', reason: 'misrouted', version: 3 }))
+    await toastShown('Sent #42 to support again.')
+  })
+})
+
+describe('Shared with me', () => {
+  const PEOPLE = {
+    max: 20,
+    can_invite: true,
+    can_remove: true,
+    people: [
+      {
+        user_id: 'u2',
+        email: 'bob@example.com',
+        name: 'Bob',
+        active: true,
+        added_by: 'u1',
+        added_by_name: 'Ada',
+        added_at: '2026-09-20T10:00:00Z',
+        you: false,
+      },
+    ],
+  }
+
+  it('lists the reports someone added you to under their own tab', async () => {
+    mount(
+      {
+        'GET /api/issues/mine': () => json({ data: [], count: 0, shared_with_me: true }),
+        'GET /api/issues/shared': () => json({ data: [OPEN_ONE], count: 1, shared_with_me: true }),
+      },
+      PILOT + '?scope=shared',
+    )
+    await screen.findByText('Export button does nothing')
+    expect(screen.getByRole('link', { name: 'Shared with me' })).toBeInTheDocument()
+    expect(calls.some((c) => c.path === '/api/issues/shared')).toBe(true)
+  })
+
+  it('finds someone by name, adds them and removes someone after a confirmation', async () => {
+    let added: unknown = null
+    let removed = ''
+    let searched = ''
+    mount(
+      {
+        'GET /api/issues/i1': () => json({ ...DETAIL, participants: PEOPLE }),
+        'GET /api/issues/i1/participant-search': (req) => {
+          searched = new URL(req.url).searchParams.get('q') ?? ''
+          return json({ data: [{ user_id: 'u3', email: 'carol@example.com', name: 'Carol' }] })
+        },
+        'POST /api/issues/i1/participants': async (req) => {
+          added = await req.json()
+          return json({ added: true, participant: PEOPLE.people[0] })
+        },
+        'DELETE /api/issues/i1/participants/u2': (req) => {
+          removed = new URL(req.url).pathname
+          return new Response(null, { status: 204 })
+        },
+      },
+      PILOT + '?report=i1',
+    )
+    await userEvent.type(
+      await screen.findByRole('combobox', { name: 'Add a participant' }),
+      'carol',
+    )
+    await userEvent.click(await screen.findByRole('option', { name: /Carol/ }))
+    expect(searched).toBe('carol')
+    await waitFor(() => expect(added).toEqual({ email: 'carol@example.com' }))
+    await toastShown('Added carol@example.com to #42.')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    await screen.findByText('Remove Bob?')
+    await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(removed).toBe('/api/issues/i1/participants/u2'))
   })
 })

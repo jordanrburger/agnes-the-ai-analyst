@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from src.company_decisions import notify, request_notify, service
+from src.company_decisions import memory_conflicts, notify, request_notify, service
 from src.company_decisions.contradictions import propose_retirements, qualifying_items
 from src.company_decisions.errors import DecisionError
 from src.company_decisions.request_links import question_upsert
@@ -18,6 +18,7 @@ from src.repositories.decision_requests_pg import (
     OPEN,
     ORIGIN_AGENT,
     ORIGIN_DECISION_REVIEW,
+    ORIGIN_MEMORY_CONFLICT,
     ORIGIN_OPEN_QUESTION,
     ORIGIN_PERSON,
     STATUSES,
@@ -257,6 +258,8 @@ def update_request(caller: Caller, request_id: str, fields: dict[str, Any]) -> d
             raise DecisionError("too_many_readings", 422)
         request = _state(repo.update_text, request_id, text)
     if "domain_id" in fields and fields["domain_id"] != request["domain_id"]:
+        if request["origin"] == ORIGIN_MEMORY_CONFLICT:
+            raise DecisionError("memory_conflict_not_movable", 409)
         target = _domain(fields["domain_id"])
         if not (owns(caller.owned, request["domain_id"]) and owns(caller.owned, target)):
             raise DecisionError("decision_rights_required", 403)
@@ -276,12 +279,22 @@ def _source_refs(request: dict[str, Any], payload: dict[str, Any]) -> list[dict[
     return unique
 
 
+def _closing_hook(request: dict[str, Any], choice: str | None, caller: Caller, decided_by: str | None) -> Any:
+    if choice is None:
+        return question_upsert(request["question_key"], decided_by)
+    return memory_conflicts.resolver(request, choice, caller.person_id, caller.owned)
+
+
 def decide_request(caller: Caller, request_id: str, payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     request = get_request(caller, request_id)
     if not can_decide(caller, request):
         raise DecisionError("decision_rights_required" if request["status"] == OPEN else "not_open", 403)
     repo = decision_requests_repo()
+    choice = payload.get("memory_conflict_choice")
+    memory_conflicts.check_choice(request, choice)
     link_id = payload.get("link_decision_id")
+    if link_id and choice is not None:
+        raise DecisionError("memory_conflict_needs_new_decision", 422)
     if link_id:
         linked = company_decisions_repo().get(link_id)
         if linked is None or not service.can_see_row(caller.user, linked, person_credential=True):
@@ -290,7 +303,7 @@ def decide_request(caller: Caller, request_id: str, payload: dict[str, Any]) -> 
             raise DecisionError("decision_not_active", 409)
         if not owns(caller.owned, linked["domain_id"]):
             raise DecisionError("decision_rights_required", 403)
-        upsert = question_upsert(request["question_key"], linked["decided_by_user_id"])
+        upsert = _closing_hook(request, choice, caller, linked["decided_by_user_id"])
         closed, decision = _state(
             repo.decide,
             request_id,
@@ -302,6 +315,8 @@ def decide_request(caller: Caller, request_id: str, payload: dict[str, Any]) -> 
         notify.linked(decision, closed, caller.person_id, owners_for(decision["domain_id"]).user_ids)
         request_notify.resolved(closed, decision, caller.person_id)
         return closed, decision
+    if choice is not None:
+        payload = memory_conflicts.decision_payload(request, choice, payload)
     record_payload = {
         **payload,
         "domain_id": request["domain_id"],
@@ -310,7 +325,9 @@ def decide_request(caller: Caller, request_id: str, payload: dict[str, Any]) -> 
     row, _predecessor = service.prepare_record(caller.user, record_payload)
     contradicted = qualifying_items(caller.user, row["domain_id"], payload.get("contradicted_item_ids") or [])
     row = {**row, "request_id": request_id, "question_key": request["question_key"]}
-    upsert = question_upsert(request["question_key"], row["decided_by_user_id"])
+    if choice is not None and row["status"] == PENDING:
+        raise DecisionError("memory_conflict_decided_by_self", 422)
+    upsert = _closing_hook(request, choice, caller, row["decided_by_user_id"])
     updated, decision = _state(
         repo.decide,
         request_id,

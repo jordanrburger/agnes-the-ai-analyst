@@ -1,0 +1,13 @@
+{
+  "path": "/workflow-runs/{run_id}/settle",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Settle an action",
+    "chrome": "app",
+    "admin": false,
+    "entity": "workflow_run"
+  }
+}

@@ -26,6 +26,8 @@ import {
   type ResourceKind,
 } from '../../patterns/ResourceChip'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { useLookNext } from '../../patterns/look'
+import { useAvatarLife } from '../../patterns/motion'
 import { SHARING_LABEL, SHARING_PENDING } from '../../patterns/sharing'
 import { runStatus, STATUS_WORDS } from '../../patterns/statusWords'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
@@ -39,6 +41,7 @@ import {
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentReach, AgentRun, AgentsListApi, AgentRunsPage } from './api'
 import {
+  faceState,
   agentDisplayName,
   agentStatus,
   agentStatusLabel,
@@ -46,6 +49,7 @@ import {
   builderHref,
   chatHref,
   isRecipient,
+  runOutcome,
   type AgentIndexRow,
 } from './model'
 import { fixesConnection, plainError } from './errors'
@@ -60,6 +64,7 @@ import {
   type ReachAccess,
 } from './reachWords'
 import { ownerLeftNote } from './UnavailableAgentPane'
+import { canChangeLook, useAgentLook } from './AgentLookDialog'
 import { AgentAccess, agentAccess } from './AgentAccess'
 import { elapsed, sinceDate } from './when'
 import {
@@ -75,6 +80,8 @@ import {
   sortSchedules,
 } from './agentParts'
 import acronyms from './acronyms.json'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
 
 type ReachArea = AgentReach['areas'][number]
 type ReachItem = NonNullable<ReachArea['items']>[number]
@@ -332,6 +339,8 @@ export function AgentDetail({
   const openRunIn = (run: AgentRun, siblings: AgentRun[], total?: number) =>
     setDrawer({ mode: 'run', run, siblings, total })
   const status = agentStatus(agent)
+  const life = useAvatarLife({ running: agent.running, outcome: runOutcome(agent) })
+  const lookNext = useLookNext()
   const name = agentDisplayName(agent, brand)
   const slug = agent.slug ?? ''
   const paused = status.key === 'paused'
@@ -354,13 +363,14 @@ export function AgentDetail({
   })
   const schedulesFailed = !recipient && ownSchedules.isError && schedules.length === 0
   const schedulesPending = schedulesLoading && schedules.length === 0 && agent.counts.schedules > 0
+  const { openLook, lookDialog } = useAgentLook(client, brand)
   const runNow = useMutation({
     mutationFn: (s: ScheduleRow) => scheduleClient.runNow(slug, s.id),
     onSuccess: (_, s) => {
       toast(`Started “${s.name}”. It shows up under Runs as it goes.`, 'success')
       onSchedulesChanged()
     },
-    onError: (e: Error) => toast('Could not start the run: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not start the run: ' + humanError(e), 'error'),
   })
   const toggle = useMutation({
     mutationFn: (s: ScheduleRow) => scheduleClient.update(slug, s.id, { enabled: !s.enabled }),
@@ -368,7 +378,7 @@ export function AgentDetail({
       toast(s.enabled ? `Paused “${s.name}”.` : `Resumed “${s.name}”.`, 'success')
       onSchedulesChanged()
     },
-    onError: (e: Error) => toast('Could not change the schedule: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not change the schedule: ' + humanError(e), 'error'),
   })
   const runStop = useRunStopping(client)
   const stop = useMutation({
@@ -404,7 +414,7 @@ export function AgentDetail({
         next.delete(runId)
         return next
       })
-      toast('Could not dismiss the run: ' + e.message, 'error')
+      toast('Could not dismiss the run: ' + humanError(e), 'error')
     },
   })
   const hideStuck = (runId: string) => {
@@ -827,7 +837,7 @@ export function AgentDetail({
             state="pending"
             stateLabel={
               hiddenActs
-                ? `${actsHidden === 1 ? 'It uses' : 'They use'} ${possessive(actsAs)} account: anything changed through ${actsHidden === 1 ? 'it' : 'them'} happens under ${possessive(actsAs)} account.`
+                ? `${pluralWord(actsHidden, 'It uses', 'They use')} ${possessive(actsAs)} account: anything changed through ${pluralWord(actsHidden, 'it', 'them')} happens under ${possessive(actsAs)} account.`
                 : reachOwner
                   ? `Shared with ${reachOwner}, not with you. Ask ${reachOwner} or an admin for access.`
                   : 'Not shared with you. Ask an admin for access.'
@@ -947,10 +957,10 @@ export function AgentDetail({
       ? [
           {
             id: 'chats',
-            tone: runStatus(chatLast.status, chatLast.report_kind).tone,
+            tone: runStatus(chatLast.status, chatLast.report_kind, chatLast.end_reason).tone,
             title: 'From chats',
             context: 'Runs people started in a chat',
-            outcome: <b>{runLabel(chatLast.status, chatLast.report_kind)}</b>,
+            outcome: <b>{runLabel(chatLast.status, chatLast.report_kind, chatLast.end_reason)}</b>,
             outcomeDetail: chatLast.started_at ? relativeAgo(chatLast.started_at) : undefined,
             open: openSchedules.has('chats'),
             onToggle: () => toggleSchedule('chats'),
@@ -986,7 +996,7 @@ export function AgentDetail({
           titleOf={(r) =>
             r.status === 'needs_input'
               ? `Asked ${ownerFirst} something`
-              : runLabel(r.status, r.report_kind)
+              : runLabel(r.status, r.report_kind, r.end_reason)
           }
           onOpen={openRunIn}
           onAll={() => setDrawer({ mode: 'history', filter: {} })}
@@ -1023,34 +1033,35 @@ export function AgentDetail({
   } = agentAccess(agent)
   const ownerName = agent.ownership.owner_name
 
-  const shareSummary = agent.is_default
-    ? null
-    : recipient
-      ? accessEveryone
-        ? 'Shared with everyone'
-        : accessGroups.length
-          ? `Shared with you via ${accessGroups.join(', ')}`
-          : 'Shared with you'
-      : draft
-        ? STATUS_WORDS.draft
-        : accessEveryone
+  const shareSummary =
+    agent.is_default || agent.personal_agent
+      ? null
+      : recipient
+        ? accessEveryone
           ? 'Shared with everyone'
           : accessGroups.length
-            ? `Shared with ${accessGroups.join(', ')}`
-            : SHARING_LABEL.private
+            ? `Shared with you via ${accessGroups.join(', ')}`
+            : 'Shared with you'
+        : draft
+          ? STATUS_WORDS.draft
+          : accessEveryone
+            ? 'Shared with everyone'
+            : accessGroups.length
+              ? `Shared with ${accessGroups.join(', ')}`
+              : SHARING_LABEL.private
   const pendingCount =
     !recipient && pendingGroups.length > 0
       ? `${pendingGroups.length} ${SHARING_PENDING.toLowerCase()}`
       : null
   const scheduleCount =
     !recipient && !agent.is_default && agent.counts.schedules > 0
-      ? `${agent.counts.schedules} ${agent.counts.schedules === 1 ? 'schedule' : 'schedules'}`
+      ? pluralize(agent.counts.schedules, 'schedule')
       : null
   const ownerWords = agent.is_default
     ? ['Built in', 'Yours']
     : recipient
       ? [ownerName ? possessive(ownerName) : 'Shared with you', draft ? STATUS_WORDS.draft : null]
-      : ['Yours']
+      : [agent.personal_agent ? 'Your personal agent' : 'Yours']
   const meta = [...ownerWords, shareSummary, pendingCount, scheduleCount].filter(
     (part): part is string => Boolean(part),
   )
@@ -1146,17 +1157,35 @@ export function AgentDetail({
         <div className="agent-detail__col">
           <ActorHeader
             face={
-              <AgentAvatar
-                seed={agent.id}
-                kind={agent.is_default ? 'default' : paused ? 'gone' : 'named'}
-                size={56}
-                state={status.avatar}
-                awake
-                track
-                glow={live}
-                flat={!live}
-                outline={draft && !paused}
-              />
+              lookNext ? (
+                <span ref={life.ref} className={life.className}>
+                  <AgentAvatar
+                    seed={agent.id}
+                    kind={agent.is_default ? 'default' : paused ? 'gone' : 'named'}
+                    size={56}
+                    state={faceState(status)}
+                    awake
+                    track
+                    glow={live}
+                    flat={!live}
+                    outline={draft && !paused}
+                    look={agent.avatar}
+                  />
+                </span>
+              ) : (
+                <AgentAvatar
+                  seed={agent.id}
+                  kind={agent.is_default ? 'default' : paused ? 'gone' : 'named'}
+                  size={56}
+                  state={status.avatar}
+                  awake
+                  track
+                  glow={live}
+                  flat={!live}
+                  outline={draft && !paused}
+                  look={agent.avatar}
+                />
+              )
             }
             glow={live}
             name={name}
@@ -1183,6 +1212,9 @@ export function AgentDetail({
             }
             menu={[
               ...(canBuild && !draft ? [{ label: 'Edit', href: builderHref(agent) }] : []),
+              ...(canBuild && canChangeLook(agent)
+                ? [{ label: 'Change look…', onSelect: () => openLook(agent) }]
+                : []),
               ...menuItems,
             ]}
             menuLabel={`Actions for ${name}`}
@@ -1212,6 +1244,7 @@ export function AgentDetail({
               <Note {...note} />
             </div>
           ) : null}
+          {lookDialog}
           {schedulesSection}
           {worksSection}
           {accessSection}

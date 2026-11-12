@@ -108,8 +108,17 @@ export const EmptyChart: Story = {
 }
 
 export const ChartInSection: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(
+      await canvas.findByRole('application', { name: 'Daily sessions, October 6–12' }),
+    ).toBeVisible()
+    const table = canvas.getByRole('table', { name: 'Daily sessions, October 6–12' })
+    await expect(within(table).getByRole('row', { name: 'Oct 6 3' })).toBeInTheDocument()
+  },
   render: () => (
     <Chart
+      label="Daily sessions, October 6–12"
       kind="line"
       data={days}
       xKey="label"

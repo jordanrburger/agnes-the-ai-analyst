@@ -15,7 +15,7 @@
     }
   },
   "resolved_per_platform": {
-    "arm64": [],
+    "arm64": ["cryptography"],
     "x86_64": ["cryptography"]
   }
 }

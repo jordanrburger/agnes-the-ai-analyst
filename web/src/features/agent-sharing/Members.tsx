@@ -1,7 +1,8 @@
-import { Avatar, ButtonInline, TextInput } from '@keboola/design'
+import { AppLink } from '../../patterns/AppLink'
+import { ButtonInline, TextInput } from '@keboola/design'
+import { PersonAvatar } from '../../patterns/PersonAvatar'
 import { Search } from '@keboola/design/icons'
-import { useRouteContext } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { adminAgentsApi } from '../admin-agents/api'
 import { useGroupMembers } from './api'
 import { MEMBER_PEEK, SMALL_GROUP, memberNames, memberView, type Member } from './reviewModel'
@@ -12,7 +13,11 @@ function MemberRow({ member, owner }: { member: Member; owner: boolean }) {
   const off = member.active === false
   return (
     <li className="rv-mem__p" data-off={off ? '' : undefined}>
-      <Avatar user={{ name: member.name ?? undefined, email: member.email }} size={22} />
+      <PersonAvatar
+        aria-hidden
+        user={{ name: member.name ?? undefined, email: member.email }}
+        size={22}
+      />
       <span className="rv-mem__who">
         {member.name || member.email}
         {member.name && <small>{member.email}</small>}
@@ -24,9 +29,13 @@ function MemberRow({ member, owner }: { member: Member; owner: boolean }) {
 
 /** The people in the requested group: the whole list for a small one, search and a
     peek for a big one. Fetched only once it is mounted (the Who line opens it). */
-export function Members({ item }: { item: ShareRequest }) {
-  const { api } = useRouteContext({ from: '__root__' })
-  const client = useMemo(() => adminAgentsApi(api), [api])
+export function Members({
+  item,
+  client,
+}: {
+  item: ShareRequest
+  client: ReturnType<typeof adminAgentsApi>
+}) {
   const query = useGroupMembers(client, item.request.group_id, true)
   const [search, setSearch] = useState('')
   const [all, setAll] = useState(false)
@@ -77,12 +86,12 @@ export function Members({ item }: { item: ShareRequest }) {
           ) : (
             <span />
           )}
-          <a
+          <AppLink
             className="rv-link"
             href={`/admin/access?group=${encodeURIComponent(item.request.group_id ?? '')}`}
           >
             Open group in Access ›
-          </a>
+          </AppLink>
         </div>
       )}
     </div>

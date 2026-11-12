@@ -13,8 +13,8 @@ have not made before.
 
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
-| `artifact_create` | `agnes artifact create --html F [--markdown-source F] \| --markdown F` | `POST /api/artifacts` | any signed-in user |
-| `artifact_update` | `agnes artifact update ID --base-version N --html F ...` | `POST /api/artifacts/{id}/versions` | Editors |
+| `artifact_create` | `agnes artifact create --html F [--markdown-source F] \| --markdown F [--mode M --remote]` | `POST /api/artifacts` | any signed-in user |
+| `artifact_update` | `agnes artifact update ID --base-version N --html F ...` | `POST /api/artifacts/{id}/versions` | Editors, or permitted agent content grant plus current read |
 | `artifact_get` | `agnes artifact show ID` | `GET /api/artifacts/{id}` | readers |
 | `artifact_list` | `agnes artifact list [QUERY]` | `GET /api/artifacts` | anyone |
 | `artifact_versions` | `agnes artifact versions ID` / `show ID --version N` | `GET /api/artifacts/{id}/versions[/{n}]` | readers |
@@ -35,7 +35,130 @@ Fields on both create and update: `html` or `markdown` (exactly one),
 `markdown_source` (with `html` only), `title`, `summary`, `keywords`,
 `design_system` (`<id or slug>@<version>`), `queries` (MCP and REST: the
 array of queries; CLI: a `queries.json` file). Update only: `base_version`
-(required), `note`.
+(required), `note`, `require_head` (default true: a base that is no longer
+the latest version is refused with `409 base_not_head`; false, CLI
+`--no-require-head`, is an Editor-only override for deliberately publishing
+from an older version). Keep the default and re-read/reapply on conflicts.
+Content-grant agents must never use the override.
+
+## Published space curation and effective index
+
+These additions require `artifact_space_reader` under
+`artifact_knowledge_spaces`, Postgres and Artifacts enabled. Existing
+space operations below retain their existing gate. Curation is server
+app-state; it does not change authored versions or independent sharing.
+
+| MCP tool and required arguments | CLI (`agnes artifact …`) | REST relative to `/api/artifacts/{id}` | Who |
+|---|---|---|---|
+| `artifact_space_curation(artifact_id=ID)` | `space curation ID --json` | `GET /space-curation` | readers |
+| `artifact_space_curate(artifact_id=ID, base_revision=N, base_incarnation=TOKEN, home_mode=MODE, index_layout=LAYOUT, members=MEMBERS, navigation_enabled=BOOL, map_initially_open=BOOL)` | `space curate ID --file curation.json [--json]` | `PUT /space-curation` | Editors/manage; new members independently readable |
+| `artifact_space_index(artifact_id=ID, representation="json", limit=50, offset=0, q="")` | `space index ID [QUERY] [--markdown] [--limit N] [--offset N] [--json]` | `GET /space-index?representation=json&limit=50&offset=0` | readers, with each member filtered independently |
+| `artifact_space_map(artifact_id=ID, focus_path="", current_path="", current_page_id=PAGE, current_version=N, limit=50, offset=0, include_links=False)` | `space map ID [--focus-path PATH] [--current-path PATH] [--current-page-id PAGE] [--current-version N] [--limit N] [--offset N] [--include-links] [--json]` | `GET /space-map` | readers; additional map rollout; locked direct-member titles are visible without content access |
+
+Curation GET returns `{home_mode, index_layout, navigation_enabled, map_enabled, map_initially_open, revision, incarnation,
+members: [{id, group_label}], partial}`. PUT JSON is
+`{base_revision, base_incarnation, home_mode, index_layout, members}`.
+Copy both returned tokens unchanged. `home_mode` is `authored` or `index`;
+`index_layout` is `cards`, `compact` or `list`. Optional `navigation_enabled`
+changes the root space header; omission preserves its stored value.
+`map_enabled` reports availability and is not a write input. Optional
+`map_initially_open` changes only the initial map state; omission preserves
+the value, and an explicit write requires the map rollout. It never disables
+the reader's map control. Map paths are comma-separated share IDs including
+the root; use returned URLs and bounded continuations. Cross-links start off.
+The complete member-array order defines
+global order; `group_label` is null or at most 200 characters. Maximum 1000
+members. Never submit replacement from `partial=true`; stale tokens or
+unavailable existing members return `409 space_curation_conflict`.
+Re-read and reapply, without dropping unseen members.
+
+Index `representation` is `json` or `markdown`, `limit` is 1–100 (default 50),
+and visible `offset` is 0–100000 (default 0). Start at zero; follow returned
+`next_offset` only as needed. The response is
+`{artifact_id, title, home_mode, index_layout, revision,
+groups: [{label, items: [{id, title, url, summary, cover_url, group_label}]}],
+partial, next_offset, markdown}`; `markdown` is populated for the Markdown
+representation. Filtering precedes grouping and no hidden identities/counts/
+positions are exposed. More than 1000 source memberships returns
+`409 space_index_too_large` rather than silent truncation. These reads
+are separate from immutable ordinary `artifact_read`/source/version/export
+semantics. Reader-host effective Markdown applies its own reader authority;
+see `reader-host.md`. Existing MCP write approval still applies.
+
+## Pages, spaces and agent content editing grants
+
+All require `artifact_knowledge_spaces` and Postgres; use only available
+tools. HTML Page publication and Page reader URLs additionally require the
+space-reader rollout. These are server app-state, never local pulled files. See
+`knowledge-spaces.md` for authority boundaries and conflict handling.
+`ID` is an artifact reference; `PAGE` is its stable page ID. All page tools
+take `artifact_id`; those targeting a page also require `page_id`.
+
+| MCP tool and additional arguments | CLI (`agnes artifact …`) | REST relative to `/api/artifacts/{id}` |
+|---|---|---|
+| `artifact_page_list(include_trashed=False)` | `page list ID [--include-trashed] [--json]` | `GET /pages?include_trashed=false` |
+| `artifact_page_get(page_id=PAGE)` | `page show ID PAGE [--json]` | `GET /pages/{page_id}` |
+| `artifact_page_read(page_id=PAGE, version=N, offset=0, limit=40000, representation="source_markdown")` | `page read ID PAGE [--version N] [--representation source_html] [--offset N] [--limit N] [--json]` | `GET /pages/{page_id}/content?version=N&representation=source_markdown&offset=0&limit=40000` |
+| `artifact_page_create(title=TITLE, markdown=TEXT, summary=S?, keywords=K?)` or `artifact_page_create(title=TITLE, html=HTML, markdown_source=TEXT)` | `page create ID --title TITLE --markdown FILE [--summary S] [--keywords a,b]` or `--html FILE --markdown-source FILE` | `POST /pages`, body `{title, markdown}` or `{title, html, markdown_source}` |
+| `artifact_page_reserve_ids(count=N)` then `artifact_page_create(..., page_id=ID)` | `page reserve-ids ID --count N [--json]` then `page create ID --page-id PAGE ...` | `POST /pages/reserved-ids`, body `{count}`; then `page_id` on `POST /pages`. Use it before publishing pages that link to each other: each page is then created once |
+| `artifact_page_publish(page_id=PAGE, base_version=N, markdown=TEXT, title=TITLE, note=NOTE, summary=S?, keywords=K?)` or HTML plus `markdown_source` | `page update ID PAGE --markdown FILE --base-version N [--summary S] [--keywords a,b]` or `--html FILE --markdown-source FILE --base-version N` | `POST /pages/{page_id}/versions`, body `{markdown, base_version, title?, note?}` or `{html, markdown_source, base_version, title?, note?}` |
+| `artifact_page_versions(page_id=PAGE)` | `page versions ID PAGE [--json]` | `GET /pages/{page_id}/versions` |
+| `artifact_page_links(page_id=PAGE)` | `page links ID PAGE [--json]` | `GET /pages/{page_id}/links` |
+| `artifact_asset_list(after=SHA?, limit=100)` | `asset list ID [--after SHA] [--limit N] [--json]` | `GET /assets?after=SHA&limit=100` |
+| `artifact_asset_get(sha256=SHA)` | `asset show ID SHA [--json]` | `GET /assets/{sha256}` |
+| `artifact_asset_delete(sha256=SHA)` | `asset delete ID SHA [--json]` | `DELETE /assets/{sha256}` |
+| (CLI only: the file is streamed, never a tool argument) | `asset upload ID FILE [--json]` | `PUT /assets`, raw body, `X-Filename` label |
+| `artifact_page_outline(page_id=PAGE, version=N?)` | `page outline ID PAGE [--version N] [--json]` | `GET /pages/{page_id}/outline` |
+| `artifact_page_section_read(page_id=PAGE, section_id=SEC, version=N?, offset=0, limit=40000)` | `page section ID PAGE SEC [--version N] [--offset N] [--limit N] [--json]` | `GET /pages/{page_id}/sections/{section_id}` |
+| `artifact_page_convert_media(page_id=PAGE, base_version=N, idempotency_key=KEY, note=NOTE?)` | `page convert-media ID PAGE --base-version N [--idempotency-key KEY]` | `POST /pages/{page_id}/convert-media`, body `{base_version, idempotency_key, note?}` |
+| `artifact_page_section_replace(page_id=PAGE, section_id=SEC, expected_sha256=H, markdown=TEXT, base_version=N, idempotency_key=KEY, note=NOTE?, title=T?, summary=S?, keywords=K?)` | `page section-update ID PAGE SEC --markdown FILE --expected-sha256 H --base-version N [--idempotency-key KEY]` | `PUT /pages/{page_id}/sections/{section_id}`, body `{expected_sha256, markdown, base_version, idempotency_key, note?, title?, summary?, keywords?}` |
+| `artifact_page_trash(page_id=PAGE)` | `page trash ID PAGE` | `DELETE /pages/{page_id}` |
+| `artifact_page_restore(page_id=PAGE)` | `page restore ID PAGE` | `POST /pages/{page_id}/restore` |
+| `artifact_page_move(page_id=PAGE, parent_page_id=PARENT or null, position=N?)` | `page move ID PAGE --parent PARENT\|home [--position N]` | `POST /pages/{page_id}/move`, body `{parent_page_id, position?}` |
+| `artifact_space_set(enabled=True)` | `space enable ID` / `space disable ID` | `PUT /space`, body `{enabled}` |
+| `artifact_space_members()` | `space members ID [--json]` | `GET /space-members` |
+| `artifact_space_member_add(member_id=MEMBER, position=N, group_label=G)` | `space add ID MEMBER [--position N] [--group-label G]` | `PUT /space-members/{member_id}`, body `{position, group_label}` |
+| `artifact_space_member_remove(member_id=MEMBER)` | `space remove ID MEMBER` | `DELETE /space-members/{member_id}` |
+| `artifact_spaces()` | `space parents ID [--json]` | `GET /spaces` |
+| `artifact_agent_content_grants()` | `agent-access list ID [--json]` | `GET /agent-content-grants` |
+| `artifact_agent_content_grant(agent_id=AGENT_ID)` | `agent-access grant ID AGENT_ID` | `PUT /agent-content-grants/{agent_id}` |
+| `artifact_agent_content_revoke(agent_id=AGENT_ID)` | `agent-access revoke ID AGENT_ID` | `DELETE /agent-content-grants/{agent_id}` |
+
+All space and grant tools also take `artifact_id`. MCP `member_id`
+accepts an artifact ID, share ID or reader link; REST uses resolved IDs.
+`position` is optional (nonnegative); omit it to append a new member or keep
+an existing member's position. Page read `version` is optional; `limit`
+accepts 1–200000 characters, with `next_offset` to continue. Page publish
+requires `base_version`; `title` and `note` default to null. There is no
+page conflict override. The `version`, `title`, `note` and `position` values shown are examples of
+optional arguments. Other arguments without shown defaults are required.
+
+Readers can read Pages and readable space memberships. Editors and
+agents with an explicit content grant plus independent current read can
+perform permitted page content operations, including recoverable trash.
+Space changes require Editor rights on the space; adding requires
+read access to the member too. Listing/granting/revoking content grants
+requires the human Artifact owner: agents and agent PATs are refused.
+No grant or membership bypasses existing MCP write approval policy.
+
+### Whole-artifact ZIP
+
+Both need `artifact_knowledge_spaces`, and neither has an MCP tool: the file
+is streamed.
+
+| CLI | REST | What it does |
+|---|---|---|
+| `agnes artifact export ID [-o FILE] [--force] [--scope history\|current] [--json]` | `GET /api/artifacts/{id}/archive?scope=history` | Editor or admin. One ZIP that also opens as an Obsidian vault: a home file, one file per Page, `Comments.md` and `Decisions.md` when they have content, the uploaded assets the selected revisions use (an upload no revision uses is left out) and the history under `.agnes/`. `history` (default) keeps every retained revision and the trashed Pages; `current` takes only what each Page displays now. |
+| `agnes artifact import FILE [--as-copy] [--no-wait] [--json]` | `POST /api/artifacts/imports`, body is the ZIP | A person's credential only, not an agent's. Creates a new artifact you own, with its history. Importing the same file twice returns the first import unless `--as-copy`. Read the printed report of what was not carried over. |
+| `agnes artifact import-status ID [--json]` | `GET /api/artifacts/imports/{id}` | A person's credential only. State, progress and report of your import. |
+
+Sharing, public and password links, webhooks and live-data settings are not
+exported; related-artifact and Space references are, with their ids, titles
+and source URLs, so check them before passing a ZIP on. People appear by
+display name only, and imported queries stay not runnable
+until set up again. The readable files are copies: editing, deleting, renaming
+or adding a file next to `Home.md` makes the import refuse the ZIP and name
+the files. Never edit an export to change content; publish instead.
 
 ## Access and settings
 
@@ -74,6 +197,7 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 | `form_responses` | `--form-responses` / `--no-form-responses` | bool, default off | On: the document's form can hand a reader's answer to a confirmation window (`Agnes.respond`); saved as a comment with `origin=form`. Independent of `comments_open` and `comments_visible`. |
 | `reader_menu` | `--reader-menu` / `--no-reader-menu` | bool | The reader page's corner menu. Default set by the instance. |
 | `readership_enabled` | `--readership` / `--no-readership` | bool | Record who opens it (`artifact_reads`); readers see a notice. |
+| `live_cursors` | `--live-cursors` / `--no-live-cursors` | bool | Signed-in readers see each other's cursor and name (default on); `409 live_cursors_disabled` while the instance switch `artifact_live_cursors` is off. |
 | `presentation` | `--presentation` | `off` \| `available` (default) \| `start` | `start` opens the link in presentation mode; `off` hides the Present menu item. |
 | `expires_at` | `--expires` | `YYYY-MM-DD`, ISO datetime, or `none` | "Valid until" date. Only on a final artifact (or with `status="final"` in the same call). |
 | `expiry_reminder_days` | `--remind-days` | 0-365, `off`, `default` | Reminder lead time; refused (409) while an admin enforces one for all. |
@@ -107,10 +231,10 @@ link scrolls to and highlights it). A link grants no access.
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
 | `artifact_decisions` | `agnes artifact decision list ID` | `GET /api/artifacts/{id}/decisions` | readers |
-| `artifact_decision_add` | `agnes artifact decision add ID TITLE [--statement ...]` | `POST /api/artifacts/{id}/decisions` | Editors |
-| `artifact_decision_update` | `agnes artifact decision update ID DECISION_ID ...` | `PATCH /api/artifacts/{id}/decisions/{did}` | Editors |
-| `artifact_decision_delete` | `agnes artifact decision delete ID DECISION_ID` | `DELETE /api/artifacts/{id}/decisions/{did}` | Editors |
-| `artifact_decision_suggest` | `agnes artifact decision suggest ID [--version N]` | `POST /api/artifacts/{id}/versions/{n}/decision-suggestions` | Editors |
+| `artifact_decision_add` | `agnes artifact decision add ID TITLE [--statement ...]` | `POST /api/artifacts/{id}/decisions` | Editors, or permitted agent content grant plus current read |
+| `artifact_decision_update` | `agnes artifact decision update ID DECISION_ID ...` | `PATCH /api/artifacts/{id}/decisions/{did}` | Editors, or permitted agent content grant plus current read |
+| `artifact_decision_delete` | `agnes artifact decision delete ID DECISION_ID` | `DELETE /api/artifacts/{id}/decisions/{did}` | Editors, or permitted agent content grant plus current read |
+| `artifact_decision_suggest` | `agnes artifact decision suggest ID [--version N]` | `POST /api/artifacts/{id}/versions/{n}/decision-suggestions` | Editors, or permitted agent content grant plus current read |
 
 A decision: `title`, `statement`, `rationale`, `outcome` (`accepted`
 default, `rejected`, `deferred`), `decided_by_name` / `decided_by_user_id`,
@@ -125,11 +249,16 @@ in the bin. Errors: `409 llm_not_configured`, `409 nothing_to_suggest`,
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
 | `artifact_links` | `agnes artifact connections ID` | `GET /api/artifacts/{id}/links` | readers |
+| `artifact_knowledge` | `agnes artifact knowledge ID [--max-chars N]` | `GET /api/artifacts/{id}/knowledge` | readers; only where the `artifact_knowledge_spaces` switch is on |
 | `artifact_link_add` | `agnes artifact link add ID TARGET` | `POST /api/artifacts/{id}/related` | Editors of ID; TARGET must be readable |
 | `artifact_link_remove` | `agnes artifact link remove ID TARGET` | `DELETE /api/artifacts/{id}/related/{target_id}` | Editors |
 
 `artifact_list` with `q` also searches the text of the current version;
 each row may carry `search_snippet` and the default sort is `relevance`.
+Where the `better_search` switch is on, the answer also carries
+`search_mode` (`semantic` or `degraded`), `reranked` and `partial`, and a
+search ranked by meaning gives each row `best_section` (`heading`,
+`snippet`, `page_id`, `page_title`).
 A link to another artifact inside a document is recorded as a reference
 automatically.
 
@@ -154,14 +283,16 @@ How to use them: the `artifact-live-data` skill.
 | MCP tool | CLI | REST |
 |---|---|---|
 | `artifact_reads` | `agnes artifact reads ID` | `GET /api/artifacts/{id}/reads` |
-| `artifact_webhook_add` | `agnes artifact webhook add ID --url URL [--events version,comment]` | `POST /api/artifacts/{id}/webhooks` |
+| `artifact_visits` | `agnes artifact visits ID [--include-uninteracted]` | `GET /api/artifacts/{id}/visits` |
+| `artifact_utm_link` | `agnes artifact utm-link ID [--source] [--medium] [--campaign] [--term] [--content]` | computed, no server state |
+| `artifact_webhook_add` | `agnes artifact webhook add ID --url URL [--events version,comment] [--header "Name: value" \| --header-stdin]` | `POST /api/artifacts/{id}/webhooks` |
 | `artifact_webhook_list` | `agnes artifact webhook list ID` | `GET /api/artifacts/{id}/webhooks` |
 | `artifact_webhook_test` | `agnes artifact webhook test ID WEBHOOK_ID` | `POST /api/artifacts/{id}/webhooks/{wid}/test` |
-| `artifact_webhook_test_url` | `agnes artifact webhook test-url ID URL` | `POST /api/artifacts/{id}/webhooks/test-url` |
+| `artifact_webhook_test_url` | `agnes artifact webhook test-url ID URL [--header "Name: value" \| --header-stdin]` | `POST /api/artifacts/{id}/webhooks/test-url` |
 | `artifact_webhook_remove` | `agnes artifact webhook remove ID WEBHOOK_ID` | `DELETE /api/artifacts/{id}/webhooks/{wid}` |
-| `artifact_watch_channel_add` | `agnes artifact channel add NAME --agent SLUG --instruction TEXT \| --url URL` | `POST /api/me/artifact-watch-channels` |
+| `artifact_watch_channel_add` | `agnes artifact channel add NAME --agent SLUG --instruction TEXT \| --url URL [--header "Name: value" \| --header-stdin]` | `POST /api/me/artifact-watch-channels` |
 | `artifact_watch_channel_list` | `agnes artifact channel list` | `GET /api/me/artifact-watch-channels` |
-| `artifact_watch_channel_update` | `agnes artifact channel update ...` | `PATCH /api/me/artifact-watch-channels/{cid}` |
+| `artifact_watch_channel_update` | `agnes artifact channel update ... [--header "Name: value" \| --header-stdin \| --clear-header]` | `PATCH /api/me/artifact-watch-channels/{cid}` |
 | `artifact_watch_channel_test` | `agnes artifact channel test ...` | `POST /api/me/artifact-watch-channels/{cid}/test` |
 | `artifact_watch_channel_remove` | `agnes artifact channel remove ...` | `DELETE /api/me/artifact-watch-channels/{cid}` |
 | `artifact_watch_add` | `agnes artifact watch add ID --channel NAME [--events version,comment]` | `POST /api/artifacts/{id}/watches` |
@@ -171,6 +302,10 @@ How to use them: the `artifact-live-data` skill.
 | `artifact_follow_add` | `agnes artifact follow add ID` | `POST /api/me/artifact-follows` |
 | `artifact_follow_remove` | `agnes artifact follow remove ID` | `DELETE /api/me/artifact-follows/{id}` |
 | `artifact_events` | `agnes artifact events [--after N] [--limit N]` | `GET /api/me/artifact-events` |
+| `artifact_recent` | `agnes artifact recent [--limit N] [--cursor C]` | `GET /api/me/recent-artifacts` |
+| `artifact_recent_remove` | `agnes artifact recent remove ID` | `POST /api/me/recent-artifacts/remove` |
+| `artifact_recent_clear` | `agnes artifact recent clear` | `DELETE /api/me/recent-artifacts` |
+| `artifact_recent_settings` | `agnes artifact recent retention [--days N \| --reset]` | `GET`/`PUT /api/me/recent-artifacts/settings` |
 | `personal_agent_settings` | `agnes artifact follow settings` | `GET /api/me/personal-agent/settings` |
 | `personal_agent_settings_update` | `agnes artifact follow settings [--auto-follow on\|off] [--digest-time HH:MM\|default] [--timezone TZ\|default] [--pause\|--resume]` | `PATCH /api/me/personal-agent/settings` |
 | `personal_agent_status` | `agnes personal-agent runs` | `GET /api/me/personal-agent` |
@@ -202,6 +337,9 @@ The bundle, starter and CSS are reader-host routes: `design-systems.md`.
 |---|---|---|
 | `admin_artifacts_usage` | `agnes admin artifacts usage` | `GET /api/admin/artifacts/usage` |
 | `admin_artifacts_transfer` | `agnes admin artifacts transfer ARTIFACT_ID --to USER_ID` | `POST /api/admin/artifacts/{id}/transfer-ownership` |
+| `admin_artifacts_deactivated_owners` | `agnes admin artifacts deactivated-owners` | `GET /api/admin/artifacts/deactivated-owners` |
+| `admin_artifacts_owned_by` | `agnes admin artifacts owned-by USER` | `GET /api/admin/artifacts/owned-by/{user_id}` |
+| `admin_artifacts_reassign` | `agnes admin artifacts reassign --from USER --to USER [--artifact ID ...]` | `POST /api/admin/artifacts/reassign` |
 | `admin_artifacts_audience` | `agnes admin artifacts audience SERVICE_ACCOUNT_ID [--groups a,b \| --clear]` | `GET` / `PUT /api/admin/service-accounts/{id}/artifact-audience` |
 | `admin_artifacts_code_review` | `agnes admin artifacts code-review ARTIFACT_ID --approve\|--revoke --reason TEXT` | `POST /api/admin/artifacts/{id}/code-review` |
 | `admin_artifacts_gc` | `agnes admin artifacts gc` | `POST /api/admin/artifacts/gc` |

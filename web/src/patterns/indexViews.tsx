@@ -7,9 +7,6 @@ import { ViewTabs, type ViewPlace, type ViewTab } from './ViewTabs'
 export interface IndexViewTab {
   id: string
   label: string
-  /** The page title while this tab is active, when it differs from the tab's
-      label ("Library" over an "All" tab). */
-  title?: string
   lede?: string
   count?: number
   href: string
@@ -53,7 +50,6 @@ export type ViewEditor = ViewBarEditing | null
 export type SetViewEditor = Dispatch<SetStateAction<ViewEditor>>
 
 export interface ViewsHeading {
-  title?: string
   lede?: string
   tooltip?: string
 }
@@ -62,14 +58,13 @@ export function viewsHeading(model: IndexViewsModel): ViewsHeading {
   const saved = model.saved?.views.find((v) => v.id === model.activeId)
   if (saved)
     return {
-      title: saved.name,
       lede: saved.description ?? saved.lede,
       tooltip: saved.description,
     }
   const tab = model.tabs.find((t) => t.id === model.activeId)
-  if (tab) return { title: tab.title ?? tab.label, lede: tab.lede }
+  if (tab) return { lede: tab.lede }
   const place = model.places?.find((p) => p.id === model.activePlaceId)
-  return place ? { title: place.label, lede: place.lede } : {}
+  return place ? { lede: place.lede } : {}
 }
 
 export function focusActiveTab() {

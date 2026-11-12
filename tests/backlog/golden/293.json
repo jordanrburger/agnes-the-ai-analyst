@@ -1,6 +1,5 @@
 {
   "issue": 293,
-  "rules_version": "v3",
   "title": "agnes_sessions internal table exposes session metadata of all users to non-admins",
   "body": "The `agnes_sessions` internal table is queryable by any authenticated user via `agnes query --remote \"SELECT * FROM agnes_sessions\"`. This returns session metadata for **all users** (session file paths, message counts, active time, model used, timestamps) — not just the requesting user's own sessions.\n\nWhile transcript content is correctly protected behind `agnes admin sessions show` (admin-only), the metadata leakage may be undesirable:\n- Session file paths contain user UUIDs, which could be correlated with known users\n- Activity patterns (when users work, how long, how many messages) are exposed across all users\n\n**Expected behavior:** Non-admin users should only see their own rows in `agnes_sessions`, or the table should require admin access entirely.\n\n**Steps to reproduce:**\n1. Log in as a non-admin user\n2. Run: `agnes query --remote \"SELECT * FROM agnes_sessions\"`\n3. Observe sessions from all users returned",
   "kind": "bug",

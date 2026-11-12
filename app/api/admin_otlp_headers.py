@@ -24,6 +24,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.rate_limit import limiter as _rate_limiter
+from app.auth.super_admin import require_super_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.audit_helpers import log_safe
 from src.observability import otel
@@ -86,7 +87,7 @@ def get_otlp_headers(user: dict = Depends(require_admin)) -> dict:
 
 
 @router.put("/otlp-headers", status_code=204)
-def set_otlp_headers(body: OtlpHeadersBody, user: dict = Depends(require_admin)) -> None:
+def set_otlp_headers(body: OtlpHeadersBody, user: dict = Depends(require_super_admin)) -> None:
     """Store (or rotate) the vault row. Write-only: ``value`` is never echoed
     back or logged. A value with no ``key=value`` pair, a key that is not an
     HTTP token, or a value that is not printable ASCII without surrounding
@@ -114,7 +115,7 @@ def set_otlp_headers(body: OtlpHeadersBody, user: dict = Depends(require_admin))
 
 
 @router.delete("/otlp-headers", status_code=204)
-def delete_otlp_headers(user: dict = Depends(require_admin)) -> None:
+def delete_otlp_headers(user: dict = Depends(require_super_admin)) -> None:
     system_secrets_repo().delete(HEADERS_SECRET_NAME)
     log_safe(user_id=user["id"], action="observability.otlp_headers.clear", resource=HEADERS_SECRET_NAME)
 

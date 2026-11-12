@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Decision request",
     "chrome": "app",
     "guard": "company_decisions",

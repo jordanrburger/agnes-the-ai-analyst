@@ -1,10 +1,21 @@
-import { Card, CopyField, DIAGRAM_LANGUAGES, Markdown, TooltipProvider } from '@keboola/design'
-import { Children, isValidElement, useMemo, type ComponentProps, type ReactNode } from 'react'
+import { Card, CopyField, TooltipProvider } from '@keboola/design'
+import { Markdown, remarkHeadingImages } from './markdown'
+import { DIAGRAM_LANGUAGES } from './diagramLanguages'
+import {
+  Children,
+  isValidElement,
+  useMemo,
+  useRef,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
 import { ApiError } from '../api/errors'
 import { Note } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton } from './PageSkeleton'
 import { useScrollToHash } from './scrollToHash'
+import { runReadingOn } from './runReading'
+import { useTableEdgeCue } from './tableEdgeCue'
 import type { QueryLike } from './IndexPage'
 import {
   CapabilityGrid,
@@ -14,6 +25,7 @@ import {
   type ProseDocBlock,
 } from './ProseBlocks'
 import {
+  focusableTablesRemarkPlugin,
   outlineOf,
   proseRemarkPlugin,
   sectionsRemarkPlugin,
@@ -92,14 +104,21 @@ type HeadingTag = 'h2' | 'h3' | 'h4'
 function heading(Tag: HeadingTag) {
   return function ProseHeadingElement({ id, children }: { id?: string; children?: ReactNode }) {
     return (
-      <Tag id={id} className="prose-view__heading">
+      <Tag
+        id={id}
+        className="prose-view__heading"
+        aria-labelledby={id ? `${id}__title` : undefined}
+      >
+        {id ? <span id={`${id}__title`}>{children}</span> : children}
         {id ? (
-          <a className="prose-view__anchor" href={`#${id}`}>
-            {children}
+          <a
+            className="prose-view__anchor"
+            href={`#${id}`}
+            aria-label={`Link to ${textOf(children)}`}
+          >
+            #
           </a>
-        ) : (
-          children
-        )}
+        ) : null}
       </Tag>
     )
   }
@@ -140,13 +159,16 @@ function Section({ children }: { children?: ReactNode }) {
 
 interface CodeProps {
   className?: string
+  alt?: string
   children?: ReactNode
 }
 
 function textOf(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node)
   if (Array.isArray(node)) return node.map(textOf).join('')
-  if (isValidElement<CodeProps>(node)) return textOf(node.props.children)
+  if (isValidElement<CodeProps>(node)) {
+    return node.props.children === undefined ? (node.props.alt ?? '') : textOf(node.props.children)
+  }
   return ''
 }
 
@@ -239,12 +261,19 @@ function ProseMarkdown({ source, outline, layout }: ProseMarkdownProps) {
   const plugins = useMemo(
     () =>
       layout === 'cards'
-        ? [proseRemarkPlugin(outline), sectionsRemarkPlugin()]
-        : [proseRemarkPlugin(outline)],
+        ? [
+            proseRemarkPlugin(outline),
+            focusableTablesRemarkPlugin,
+            sectionsRemarkPlugin(),
+            remarkHeadingImages,
+          ]
+        : [proseRemarkPlugin(outline), focusableTablesRemarkPlugin, remarkHeadingImages],
     [outline, layout],
   )
+  const body = useRef<HTMLDivElement>(null)
+  useTableEdgeCue(body, source, runReadingOn())
   return (
-    <div className={`prose-view__body prose-view__body--${layout}`}>
+    <div ref={body} className={`prose-view__body prose-view__body--${layout}`}>
       <Markdown
         remarkPlugins={plugins}
         components={layout === 'cards' ? CARD_COMPONENTS : COMPONENTS}

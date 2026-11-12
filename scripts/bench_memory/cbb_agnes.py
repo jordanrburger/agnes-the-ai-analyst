@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -134,6 +135,9 @@ class Driver:
         self.add_member(curators, REVIEWER)
         for domain_id in domain_ids.values():
             self.grant(curators, "memory_domain_curation", domain_id)
+        for slug, owners in (tier.company.get("decision_rights") or {}).items():
+            for name in owners:
+                self.grant(group_ids[name], "decision_domain", domain_ids[slug])
         packages, tables = self.provision_data(tier, group_ids)
         return {
             "people": sorted(people),
@@ -199,6 +203,36 @@ class Driver:
     def upload(self, person: Person, conversation_id: str, path: Path) -> None:
         files = {"file": (f"{conversation_id}.jsonl", path.read_bytes(), "application/x-ndjson")}
         self.admin.request("POST", "/api/upload/sessions", token=person.pat, files=files)
+
+    def state_note(self, person: Person, text: str) -> dict:
+        body = {"content": text, "scope": "organization"}
+        return dict(self.admin.request("POST", "/api/me/memory/notes", token=person.pat, json=body).json())
+
+    def _direct(self, wanted: Callable[[dict], bool], what: str) -> dict | None:
+        from src.repositories.memory_signals_pg import EXPLICIT_SIGNAL_KIND
+
+        body = self.call("GET", "/api/memory/signals", params={"limit": SIGNAL_PAGE, "kind": EXPLICIT_SIGNAL_KIND})
+        found = next((row for row in body["signals"] if wanted(row)), None)
+        if found is None and len(body["signals"]) >= SIGNAL_PAGE:
+            raise IngestFailed(f"{what} is not on the first {SIGNAL_PAGE} {EXPLICIT_SIGNAL_KIND} signals")
+        return found
+
+    def direct_signal(self, signal_id: str) -> dict | None:
+        return self._direct(lambda row: row["id"] == signal_id, f"signal {signal_id}")
+
+    def stated_signal(self, user_id: str, text: str) -> dict | None:
+        from src.repositories.improvement_proposals_pg import normalise_statement
+        from src.repositories.memory_signals_pg import ORIGIN_EXPLICIT_CAPTURE
+
+        wanted = normalise_statement(text)
+        return self._direct(
+            lambda row: (
+                row.get("origin") == ORIGIN_EXPLICIT_CAPTURE
+                and row.get("user_id") == user_id
+                and normalise_statement(row.get("statement")) == wanted
+            ),
+            f"{user_id}'s stated note",
+        )
 
     def drain_session_analysis(self, *, busy_wait_s: float = 10.0, max_calls: int = 200) -> list[dict]:
         batches: list[dict] = []
@@ -336,7 +370,7 @@ class Driver:
         return {str(g.get("key")): float(g.get("cost_usd") or 0) for g in body.get("groups", [])}
 
 
-def capture_status(thread_id: str) -> str | None:
+def capture_status(thread_id: str, *, source: str = "analyst") -> str | None:
     import sqlalchemy as sa
 
     from src.db_pg import get_engine
@@ -345,7 +379,7 @@ def capture_status(thread_id: str) -> str | None:
 
     table = MemorySignalCapture.__table__
     stmt = sa.select(table.c.status).where(
-        table.c.source == "analyst",
+        table.c.source == source,
         table.c.thread_id == thread_id,
         table.c.prompt_version == SIGNALS_PROMPT_VERSION,
     )

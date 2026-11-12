@@ -1,13 +1,39 @@
-from importlib.metadata import version
-
 import pytest
 
-from connectors.sharepoint.crawler import _ConvertProcessPool
+from connectors.sharepoint import fork_guard
+
+GUARD_MESSAGE = "os.fork is unsafe while filelock is changing descriptor ownership"
 
 
-def test_forking_convert_pool_runs_on_a_filelock_without_the_fork_audit_hook():
-    start_method = _ConvertProcessPool(1)._ctx.get_start_method()
-    if start_method != "fork":
-        pytest.skip(f"convert pool starts its children with {start_method!r}")
-    major, minor = (int(part) for part in version("filelock").split(".")[:2])
-    assert (major, minor) < (3, 30)
+class _Proc:
+    def __init__(self, failures, error):
+        self.failures = failures
+        self.error = error
+        self.starts = 0
+
+    def start(self):
+        self.starts += 1
+        if self.starts <= self.failures:
+            raise self.error
+
+
+@pytest.mark.parametrize(
+    ("failures", "message", "starts", "raises"),
+    [
+        (0, GUARD_MESSAGE, 1, False),
+        (3, GUARD_MESSAGE, 4, False),
+        (fork_guard.FORK_GUARD_ATTEMPTS, GUARD_MESSAGE, fork_guard.FORK_GUARD_ATTEMPTS, True),
+        (1, "cannot allocate memory", 1, True),
+    ],
+)
+def test_the_convert_pool_waits_out_the_filelock_fork_guard_and_only_that(
+    monkeypatch, failures, message, starts, raises
+):
+    monkeypatch.setattr(fork_guard.time, "sleep", lambda _seconds: None)
+    proc = _Proc(failures, RuntimeError(message))
+    if raises:
+        with pytest.raises(RuntimeError):
+            fork_guard.start_process(proc)
+    else:
+        fork_guard.start_process(proc)
+    assert proc.starts == starts

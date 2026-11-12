@@ -1,16 +1,20 @@
 import { useState, type ReactNode } from 'react'
 import { Badge, Button, Select } from '@keboola/design'
 import {
+  AppLink,
   IndexBody,
   Note,
   RowActions,
+  StatusMark,
   Timestamp,
   type Column,
   type DetailSection,
   type StripFact,
 } from '../../patterns'
+import { ApiError } from '../../api/errors'
 import type { ViewState } from '../../patterns/StateView'
-import { plural } from '../admin-users/format'
+import type { StatusTone } from '../../patterns/statusWords'
+
 import type { AdminGroup, AdminUser } from '../admin-users/types'
 import { LOG_PAGE_SIZE } from './api'
 import type {
@@ -27,20 +31,28 @@ import type {
   UserToken,
   ViaGroup,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface Loaded<T> {
   data: T | undefined
   isPending: boolean
   isError: boolean
+  error?: Error | null
 }
 
-function stateOf<T>(query: Loaded<T>, empty: boolean): ViewState | 'ready' {
+export function refusedFor<T>(query: Loaded<T>, reason: string): boolean {
+  return (
+    query.error instanceof ApiError && query.error.status === 403 && query.error.detail === reason
+  )
+}
+
+export function stateOf<T>(query: Loaded<T>, empty: boolean): ViewState | 'ready' {
   if (query.isPending) return 'loading'
   if (query.isError) return 'failed'
   return empty ? 'empty' : 'ready'
 }
 
-function emptyMessage(title: string, body: ReactNode): ReactNode {
+export function emptyMessage(title: string, body: ReactNode): ReactNode {
   return (
     <>
       <strong>{title}</strong> — {body}
@@ -99,25 +111,32 @@ const SOURCE_LABELS: Record<string, string> = {
   admin: 'Added by an admin',
   google_sync: 'Synced from Google Workspace',
   system_seed: 'System-managed',
+  instance_yaml: 'Listed in instance.yaml',
   auto: 'Auto-joined — everyone here is a member',
 }
 
-function accessHref(groupId?: string): string {
-  return groupId ? `/admin/access?group=${encodeURIComponent(groupId)}` : '/admin/access'
+export function membershipSourceLabel(source: string): string {
+  return SOURCE_LABELS[source] ?? `Added via ${source}`
+}
+
+export function accessHref(groupId?: string): string {
+  return groupId ? `/admin/access?open=${encodeURIComponent(groupId)}` : '/admin/access'
 }
 
 const membershipColumns: Column<Membership>[] = [
   {
     id: 'group',
     header: 'Group',
-    cell: (m) => <a href={accessHref(m.group_id)}>{m.group_name}</a>,
+    cell: (m) => (
+      <AppLink href={accessHref(m.group_id)}>{m.group_display_name || m.group_name}</AppLink>
+    ),
   },
   {
     id: 'how',
     header: 'How they got it',
     cell: (m) => (
       <>
-        <em>{SOURCE_LABELS[m.source] ?? `Added via ${m.source}`}</em>
+        <em>{membershipSourceLabel(m.source)}</em>
         {m.added_at && (
           <>
             {' · '}
@@ -161,20 +180,20 @@ function AddToGroup({ memberships, groups, busy, onAdd }: GroupsProps) {
     <div className="pattern-inline-form">
       <Select
         id="add-group-select"
-        sizing="small"
         aria-label="Group to add"
         placeholder="— Pick a group —"
         value={picked}
         onValueChange={setPicked}
         items={assignable.map((g) => ({
           value: g.id,
-          label: g.name + (g.is_system ? ' (system)' : ''),
+          label: (g.display_name || g.name) + (g.is_system ? ' (system)' : ''),
         }))}
       />
       <Button
         variant="primary"
         size="small"
-        disabled={!picked || busy}
+        disabled={busy}
+        disabledReason={picked ? undefined : 'Pick a group.'}
         onClick={() => {
           onAdd(picked)
           setPicked('')
@@ -188,12 +207,21 @@ function AddToGroup({ memberships, groups, busy, onAdd }: GroupsProps) {
 
 function GroupsBody(props: GroupsProps) {
   const rows = props.memberships.data
+  const admin = props.groups.data?.find((g) => g.is_system && g.name === 'Admin')
+  const adminLabel = admin?.display_name || 'Admin'
   return (
     <>
-      <p>
-        The groups this person belongs to. Adding them to <strong>Admin</strong> grants everything
-        on the instance.
-      </p>
+      {adminLabel === 'Admin' ? (
+        <p>
+          The groups this person belongs to. Adding them to <strong>Admin</strong> grants everything
+          on the instance.
+        </p>
+      ) : (
+        <p>
+          The groups this person belongs to. Only a super admin adds them to{' '}
+          <strong>{adminLabel}</strong>.
+        </p>
+      )}
       <IndexBody
         columns={membershipColumns}
         rows={rows}
@@ -216,7 +244,7 @@ function GroupsBody(props: GroupsProps) {
                   label: 'Remove',
                   tone: 'danger',
                   disabled: props.busy,
-                  ariaLabel: `Remove from ${m.group_name}`,
+                  ariaLabel: `Remove from ${m.group_display_name || m.group_name}`,
                   onClick: () => props.onRemove(m),
                 },
               ]}
@@ -248,7 +276,7 @@ const shareColumns: Column<UserShareItem>[] = [
         <Badge variant="pill" color="gray-inverse">
           {item.kind}
         </Badge>{' '}
-        {item.href ? <a href={item.href}>{item.name}</a> : item.name}
+        {item.href ? <AppLink href={item.href}>{item.name}</AppLink> : item.name}
       </>
     ),
   },
@@ -261,9 +289,9 @@ const shareColumns: Column<UserShareItem>[] = [
         .filter((grant) => grant.group_id)
         .map((grant) => (
           <div key={grant.group_id}>
-            <a
+            <AppLink
               href={accessHref(grant.group_id as string)}
-            >{`${grant.group ?? 'Group'} on Access →`}</a>
+            >{`${grant.group ?? 'Group'} on Access →`}</AppLink>
           </div>
         )),
   },
@@ -286,7 +314,7 @@ function SharesBody({ shares }: { shares: Loaded<UserShares> }) {
     <>
       <p>
         What this person owns, and which groups can use it. Change a share on{' '}
-        <a href="/admin/access">Access</a>.
+        <AppLink href="/admin/access">Access</AppLink>.
       </p>
       <IndexBody
         columns={shareColumns}
@@ -314,7 +342,7 @@ function SharesBody({ shares }: { shares: Loaded<UserShares> }) {
   )
 }
 
-function viaGroups(item: EffectiveAccessItem): ViaGroup[] {
+export function viaGroups(item: EffectiveAccessItem): ViaGroup[] {
   return item.via_groups.flatMap((via) =>
     typeof via.group_id === 'string' && typeof via.group_name === 'string'
       ? [
@@ -344,7 +372,7 @@ const accessColumns: Column<EffectiveAccessItem>[] = [
     cell: (item) => {
       const label = item.name || item.resource_id
       if (item.unresolved) return <em>{`${label} (no longer exists)`}</em>
-      return item.href ? <a href={item.href}>{label}</a> : label
+      return item.href ? <AppLink href={item.href}>{label}</AppLink> : label
     },
   },
   {
@@ -354,20 +382,15 @@ const accessColumns: Column<EffectiveAccessItem>[] = [
       viaGroups(item).map((via, index) => (
         <span key={via.group_id}>
           {index > 0 && ', '}
-          <a href={accessHref(via.kind === 'scope' ? undefined : via.group_id)}>{via.group_name}</a>
+          <AppLink href={accessHref(via.kind === 'scope' ? undefined : via.group_id)}>
+            {via.group_name}
+          </AppLink>
         </span>
       )),
   },
 ]
 
 type VerdictTone = 'ok' | 'no' | 'warn' | 'info'
-
-const VERDICT_COLOR = {
-  ok: 'green',
-  no: 'gray-inverse',
-  warn: 'orange',
-  info: 'blue',
-} as const
 
 const BLOCKED_LABELS: Record<string, string> = {
   mapping_empty: "Blocked — the filter's mapping table is empty",
@@ -394,7 +417,14 @@ function tableVerdict(entry: TableAccess): { label: string; tone: VerdictTone; d
       detail: policy.note ?? undefined,
     }
   const rows = policy.rows_visible
-  return { label: plural(rows, 'row', 'rows'), tone: rows === 0 ? 'no' : 'ok' }
+  return { label: pluralize(rows, 'row', 'rows'), tone: rows === 0 ? 'no' : 'ok' }
+}
+
+function VerdictWord({ verdict }: { verdict: { label: string; tone: VerdictTone } }) {
+  if (verdict.tone === 'warn') return <StatusMark tone="needs-you" label={verdict.label} />
+  if (verdict.tone === 'no')
+    return <span className="tw:text-muted-foreground">{verdict.label}</span>
+  return <>{verdict.label}</>
 }
 
 const tableColumns: Column<TableAccess>[] = [
@@ -406,9 +436,7 @@ const tableColumns: Column<TableAccess>[] = [
       const verdict = tableVerdict(entry)
       return (
         <>
-          <Badge variant="pill" color={VERDICT_COLOR[verdict.tone]}>
-            {verdict.label}
-          </Badge>
+          <VerdictWord verdict={verdict} />
           {verdict.detail ? <div>{verdict.detail}</div> : null}
         </>
       )
@@ -461,15 +489,11 @@ function EffectiveAccessBody({ access }: { access: Loaded<EffectiveAccess> }) {
   )
 }
 
-type TokenTone = 'success' | 'danger' | 'neutral'
-
-const TONE_COLOR = { success: 'green', danger: 'red', neutral: 'gray-inverse' } as const
-
-function tokenStatus(token: UserToken, now: number): { label: string; tone: TokenTone } {
-  if (token.revoked_at) return { label: 'Revoked', tone: 'danger' }
+function tokenStatus(token: UserToken, now: number): { label: string; tone: StatusTone } {
+  if (token.revoked_at) return { label: 'Revoked', tone: 'stopped' }
   if (token.expires_at && new Date(token.expires_at).getTime() < now)
-    return { label: 'Expired', tone: 'neutral' }
-  return { label: 'Active', tone: 'success' }
+    return { label: 'Expired', tone: 'stopped' }
+  return { label: 'Active', tone: 'ready' }
 }
 
 export interface TokensProps {
@@ -505,12 +529,7 @@ function TokensBody({ tokens, now, busy, onRevoke }: TokensProps) {
       id: 'status',
       header: 'Status',
       cell: (t) => {
-        const status = tokenStatus(t, now)
-        return (
-          <Badge variant="pill" color={TONE_COLOR[status.tone]}>
-            {status.label}
-          </Badge>
-        )
+        return <StatusMark {...tokenStatus(t, now)} />
       },
     },
   ]
@@ -571,7 +590,7 @@ function Pager({
       <Button
         variant="secondary"
         size="small"
-        disabled={offset === 0}
+        disabledReason={offset === 0 ? 'This is the first page.' : undefined}
         onClick={() => onOffset(Math.max(0, offset - LOG_PAGE_SIZE))}
       >
         Previous
@@ -579,7 +598,7 @@ function Pager({
       <Button
         variant="secondary"
         size="small"
-        disabled={end >= total}
+        disabledReason={end >= total ? 'This is the last page.' : undefined}
         onClick={() => onOffset(offset + LOG_PAGE_SIZE)}
       >
         Next
@@ -599,6 +618,16 @@ export interface PagedProps<T> {
   page: Loaded<T>
   offset: number
   onOffset: (offset: number) => void
+}
+
+function sessionDownloadHref(userId: string, sessionFile: string): string {
+  const slash = sessionFile.lastIndexOf('/')
+  if (slash < 0) {
+    return `/api/admin/users/${encodeURIComponent(userId)}/sessions/${encodeURIComponent(sessionFile)}/download`
+  }
+  const dir = sessionFile.slice(0, slash)
+  const file = sessionFile.slice(slash + 1)
+  return `/api/admin/sessions/${encodeURIComponent(dir)}/${encodeURIComponent(file)}/download`
 }
 
 function SessionsBody({
@@ -641,7 +670,7 @@ function SessionsBody({
             actions={[
               {
                 label: 'Download',
-                href: `/api/admin/users/${encodeURIComponent(userId)}/sessions/${encodeURIComponent(s.session_file)}/download`,
+                href: sessionDownloadHref(userId, s.session_file),
               },
             ]}
           />
@@ -711,11 +740,14 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
     (t) => tokenStatus(t, inputs.tokens.now).label === 'Active',
   ).length
   const hasSessions = (inputs.sessions.page.data?.pagination.total ?? 0) > 0
-  return [
+  const hidden = new Set<string>()
+  if (refusedFor(inputs.sessions.page, 'transcript_access_required')) hidden.add('sessions')
+  if (refusedFor(inputs.activity.page, 'audit_log_access_required')) hidden.add('activity')
+  const sections: DetailSection[] = [
     {
       id: 'groups',
       title: 'Groups',
-      meta: memberships ? plural(memberships.length, 'group', 'groups') : undefined,
+      meta: memberships ? pluralize(memberships.length, 'group', 'groups') : undefined,
       body: <GroupsBody {...inputs.groups} />,
     },
     {
@@ -734,7 +766,7 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
     {
       id: 'tokens',
       title: 'Access tokens',
-      meta: tokenCount == null ? undefined : plural(tokenCount, 'active token', 'active tokens'),
+      meta: tokenCount == null ? undefined : pluralize(tokenCount, 'active token', 'active tokens'),
       body: <TokensBody {...inputs.tokens} />,
     },
     {
@@ -743,9 +775,9 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
       collapsible: 'closed',
       actions: hasSessions ? (
         <Button variant="secondary" size="small" asChild>
-          <a href={`/api/admin/users/${encodeURIComponent(user.id)}/sessions/download-all`}>
+          <AppLink href={`/api/admin/users/${encodeURIComponent(user.id)}/sessions/download-all`}>
             Download all (.zip)
-          </a>
+          </AppLink>
         </Button>
       ) : undefined,
       body: <SessionsBody userId={user.id} brand={brand} {...inputs.sessions} />,
@@ -756,5 +788,23 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
       collapsible: 'closed',
       body: <ActivityBody {...inputs.activity} />,
     },
+    relatedViewsSection(user.id, brand),
   ]
+  return sections.filter((section) => !hidden.has(section.id))
+}
+
+export function relatedViewsSection(userId: string, brand: string): DetailSection {
+  return {
+    id: 'related-views',
+    title: '',
+    frame: false,
+    body: (
+      <p className="tw:text-sm tw:text-muted-foreground">
+        Groups and their grants live in <AppLink href="/admin/access">Access</AppLink> · every token
+        on the instance in <AppLink href="/admin/tokens">Tokens</AppLink> · what this person
+        actually does with {brand} in{' '}
+        <AppLink href={`/admin/adoption/users/${encodeURIComponent(userId)}`}>Adoption</AppLink>.
+      </p>
+    ),
+  }
 }

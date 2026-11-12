@@ -177,3 +177,19 @@ def test_absolute_connect_url_is_shown_as_sent(render_error, monkeypatch):
     )
     assert "https://x.example/api/source-credentials/bigquery/connect" in out
     assert "cli.example" not in out
+
+
+def test_switch_off_and_not_found_codes_carry_a_next_step(render_error):
+    bodies = [
+        {"detail": {"code": "agent_conversations_disabled"}},
+        {"detail": {"code": "conversation_not_found"}},
+        {"detail": {"code": "feature_disabled", "feature": "agent_run_cancel"}},
+        {"detail": {"kind": "studio_disabled"}},
+    ]
+    assert all("hint:" in render_error(409, body) for body in bodies)
+
+
+def test_error_message_dict_is_not_printed_as_a_raw_structure(render_error):
+    out = render_error(400, {"detail": {"error": "sql_not_parseable", "message": "bad sql"}})
+    assert "sql_not_parseable" in out and "bad sql" in out
+    assert "{'detail'" not in out

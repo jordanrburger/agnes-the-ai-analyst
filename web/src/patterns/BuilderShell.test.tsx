@@ -20,6 +20,7 @@ type Draft = { name: string }
 type Send = (
   request: BuilderTurnRequest<Draft>,
   signal: AbortSignal,
+  stream: (text: string) => void,
 ) => Promise<BuilderTurnReply<Draft>>
 
 function Page({ send }: { send: Send }) {
@@ -92,6 +93,28 @@ describe('BuilderShell', () => {
     expect(screen.getByLabelText('draft name')).toBeEmptyDOMElement()
   })
 
+  it('shows the reply as it streams, then the finished reply', async () => {
+    let finish: (turn: BuilderTurnReply<Draft>) => void = () => {}
+    let stream: (text: string) => void = () => {}
+    const send = vi.fn<Send>((_request, _signal, onStream) => {
+      stream = onStream
+      return new Promise((resolve) => (finish = resolve))
+    })
+    renderShell(send)
+    await ask('Call it Orders')
+    await waitFor(() => expect(send).toHaveBeenCalled())
+    stream('Naming it')
+    expect(await screen.findByText('Naming it')).toBeInTheDocument()
+    finish({
+      reply: 'Named it Orders.',
+      patch: { name: 'Orders' },
+      suggestions: [],
+      engine: 'model',
+    })
+    expect(await screen.findByText('Named it Orders.')).toBeInTheDocument()
+    expect(screen.queryByText('Naming it')).not.toBeInTheDocument()
+  })
+
   it('drops the answer of a stopped turn', async () => {
     let finish: (turn: BuilderTurnReply<Draft>) => void = () => {}
     const send = vi.fn<Send>(() => new Promise((resolve) => (finish = resolve)))
@@ -102,5 +125,68 @@ describe('BuilderShell', () => {
     await waitFor(() => expect(send.mock.calls[0]?.[1].aborted).toBe(true))
     expect(screen.queryByText('Late')).not.toBeInTheDocument()
     expect(screen.getByLabelText('draft name')).toBeEmptyDOMElement()
+  })
+})
+
+function dropOn(element: HTMLElement, file: File) {
+  const dataTransfer = { files: [file], types: ['Files'] }
+  fireEvent.dragEnter(element, { dataTransfer })
+  fireEvent.drop(element, { dataTransfer })
+}
+
+function renderChatDrop(disabled: boolean, onFiles: (files: File[]) => void) {
+  const rootRoute = createRootRoute()
+  const page = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/',
+    component: () => (
+      <BuilderShell
+        header={{ title: 'Builder' }}
+        configLabel="Draft"
+        config={null}
+        chatLabel="Builder conversation"
+        chatDrop={{ onFiles, disabled }}
+        chat={
+          <>
+            <p>Transcript</p>
+            <form aria-label="Composer" onDrop={(event) => event.preventDefault()} />
+          </>
+        }
+      />
+    ),
+  })
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([page]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  render(<RouterProvider router={router} />)
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+describe('BuilderShell chatDrop', () => {
+  it('takes a file dropped anywhere on the conversation pane', async () => {
+    const onFiles = vi.fn()
+    renderChatDrop(false, onFiles)
+    const file = new File(['# Runbook'], 'runbook.md', { type: 'text/markdown' })
+    dropOn(await screen.findByText('Transcript'), file)
+    await waitFor(() => expect(onFiles).toHaveBeenCalledWith([file]))
+    expect(screen.getByRole('region', { name: 'Builder conversation' })).toBeInTheDocument()
+  })
+
+  it('leaves a drop the composer already took to the composer', async () => {
+    const onFiles = vi.fn()
+    renderChatDrop(false, onFiles)
+    dropOn(await screen.findByRole('form', { name: 'Composer' }), new File(['x'], 'x.md'))
+    await settle()
+    expect(onFiles).not.toHaveBeenCalled()
+  })
+
+  it('takes nothing while the drop is off', async () => {
+    const onFiles = vi.fn()
+    renderChatDrop(true, onFiles)
+    dropOn(await screen.findByText('Transcript'), new File(['x'], 'x.md'))
+    await settle()
+    expect(onFiles).not.toHaveBeenCalled()
   })
 })

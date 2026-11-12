@@ -66,6 +66,10 @@ def test_only_a_create_nobody_else_can_open_skips_the_prompt(default_visibility)
     assert approval_policy.skips_prompt("artifact_create", {"title": "Deck"}, OWNER)
     assert approval_policy.skips_prompt("artifact_create", {"visibility": "instance"}, OWNER)
     assert not approval_policy.skips_prompt("artifact_create", {"visibility": "public"}, OWNER)
+    assert not approval_policy.skips_prompt(
+        "artifact_create", {"visibility": "instance", "data_settings": {"data_mode": "viewer"}}, OWNER
+    )
+    assert approval_policy.skips_prompt("artifact_create", {"visibility": "instance", "data_settings": {}}, OWNER)
     assert not approval_policy.skips_prompt("artifact_share", {"artifact_id": "art-1"}, OWNER)
     assert not approval_policy.skips_prompt("artifact_create", {"title": "Deck"}, object())
     assert not approval_policy.skips_prompt("artifact_create", {"title": "Deck"}, None)
@@ -149,6 +153,28 @@ def test_the_manager_allows_a_private_create_without_drawing_a_card(manager, def
         assert not live.pending_approvals
         assert not live.prompt_free_approvals
         assert not [f for f in sink.sent if f.get("type") in ("approval_request", "approval_resolved")]
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("shadowed", [True, False])
+def test_a_shadowed_workspace_never_gets_a_prompt_free_write(manager, default_visibility, shadowed):
+    async def _run():
+        s = await manager.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        sink = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, OWNER["email"], sink)
+        request = {**_create_request("instance"), **({"shadowed": True} if shadowed else {})}
+        await _pump(
+            manager,
+            live,
+            [request, {"type": "token", "text": "done"}],
+            lambda: any(f.get("type") == "token" for f in sink.sent),
+        )
+        decisions = _approval_decisions_written(live.handle)
+        assert live.approvals_shadowed is shadowed
+        assert bool(decisions) is (not shadowed)
+        assert not any("shadowed" in f for f in sink.sent)
+        assert bool([f for f in sink.sent if f.get("type") == "approval_request"]) is shadowed
 
     asyncio.run(_run())
 

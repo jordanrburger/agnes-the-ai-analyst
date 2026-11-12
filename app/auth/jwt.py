@@ -148,6 +148,7 @@ def create_access_token(
     typ: str = "session",
     omit_exp: bool = False,
     extra_claims: Optional[dict] = None,
+    expires_at: Optional[datetime] = None,
 ) -> str:
     """Create a JWT. `typ` is "session" (interactive login) or "pat" (long-lived).
 
@@ -178,8 +179,9 @@ def create_access_token(
         "jti": token_id or uuid.uuid4().hex,
     }
     if not omit_exp:
-        expire = datetime.now(timezone.utc) + (expires_delta or timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS))
-        payload["exp"] = expire
+        payload["exp"] = expires_at or datetime.now(timezone.utc) + (
+            expires_delta or timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)
+        )
     if extra_claims:
         _reserved = {"sub", "email", "typ", "iat", "jti", "exp"}
         for k, v in extra_claims.items():

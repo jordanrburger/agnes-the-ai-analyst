@@ -1,6 +1,8 @@
 import { Badge, Button, Link } from '@keboola/design'
 import { Note } from '../../patterns'
 import type { PendingAction, SemanticModelOverview } from './types'
+import { StatusMark } from '../../patterns/StatusMark'
+import { pluralize } from '../../patterns/pluralize'
 
 function detachedLabel(overview: SemanticModelOverview): string {
   if (overview.source_missing_since) return 'Detached · source no longer has this model'
@@ -15,21 +17,24 @@ export function modelBadges(overview: SemanticModelOverview) {
       <Badge variant="pill" color="gray-inverse">
         {overview.is_imported ? `Imported from ${overview.source_label}` : 'Created in Agnes'}
       </Badge>
-      {overview.status === 'invalid' && (
-        <Badge variant="pill" color="red">
-          Invalid
-        </Badge>
-      )}
+      {overview.status === 'invalid' && <StatusMark tone="failed" label="Invalid" />}
       {count > 0 && (
         <Badge variant="pill" color="amber-inverse">
-          {count} {count === 1 ? 'metric runs' : 'metrics run'} server-side only (warehouse dialect)
+          {pluralize(count, 'metric runs', 'metrics run')} server-side only (warehouse dialect)
         </Badge>
       )}
       {overview.sync_mode === 'detached' && (
         <>
-          <Badge variant="pill" color="amber-inverse" data-sync="detached">
-            {detachedLabel(overview)}
-          </Badge>
+          <span data-sync="detached">
+            <StatusMark
+              tone={
+                overview.source_missing_since || overview.source_changed_since_detach
+                  ? 'needs-you'
+                  : 'paused'
+              }
+              label={detachedLabel(overview)}
+            />
+          </span>
           <Link href={`/api/semantic-models/${encodeURIComponent(overview.slug)}.yaml`}>
             Export detached version
           </Link>

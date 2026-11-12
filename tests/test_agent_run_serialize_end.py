@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
+
 from app.api.agent_runtime import AgentRunDetailOut, AgentRunOut, _serialize_run
 
 
@@ -16,12 +18,13 @@ def _row(**over):
     }
 
 
-def test_a_finished_run_serialises_why_it_ended_without_turn_identity():
+@pytest.mark.parametrize("engine", ["claude-code", "copilot", "kai-agent", "agnes-tools"])
+def test_a_finished_run_serialises_why_it_ended_without_turn_identity(engine):
     row = _row(
         compactions=2,
         end_detail={
             "v": 1,
-            "engine": "claude-code",
+            "engine": engine,
             "turn_id": "t-secret-id",
             "seq": 4,
             "final": True,
@@ -42,6 +45,8 @@ def test_a_finished_run_serialises_why_it_ended_without_turn_identity():
     assert body["end_detail"]["compactions_complete"] is True
     assert "turn_id" not in body["end_detail"] and "seq" not in body["end_detail"]
     parsed = AgentRunDetailOut(**body, prompt=None, outcome=None)
+    listed = AgentRunOut(**body)
+    assert listed.end_detail is not None and listed.end_detail.engine == engine
     assert parsed.end_reason == "background_wait"
     assert parsed.end_detail is not None and parsed.end_detail.num_turns == 5
 

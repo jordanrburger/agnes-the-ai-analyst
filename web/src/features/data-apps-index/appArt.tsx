@@ -56,7 +56,10 @@ const ICON_RULES: readonly (readonly [RegExp, IconComponent])[] = [
 ]
 
 function fold(text: string): string {
-  return text.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  return text
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
 }
 
 export function iconFor(name: string, slug: string, description?: string | null) {
@@ -73,7 +76,7 @@ function shadeOf(text: string): number {
   return hash
 }
 
-const BRAND = 'var(--ds-primary)'
+const BRAND = 'var(--ds-accent)'
 
 function tint(percent: number, base = 'white'): string {
   return `color-mix(in srgb, ${BRAND} ${percent}%, ${base})`

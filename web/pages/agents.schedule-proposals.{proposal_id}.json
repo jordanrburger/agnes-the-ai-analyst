@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Schedule proposal",
     "chrome": "app",
     "guard": "agent_profiles",

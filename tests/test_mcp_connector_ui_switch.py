@@ -19,6 +19,8 @@ other stays broken.
 
 from __future__ import annotations
 
+from tests._page_refusal import closed_guard
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -32,7 +34,7 @@ class TestAiConnectorRouteRedirect:
     is hidden."""
 
     def test_redirects_home_when_disabled(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
+        monkeypatch.setattr("app.web.server_routes.get_mcp_connector_ui_enabled", lambda: False)
         c = seeded_app["client"]
         resp = c.get(
             "/me/ai-connector",
@@ -53,7 +55,7 @@ class TestAiConnectorRouteRedirect:
             follow_redirects=False,
         )
         assert resp.status_code == 302
-        assert resp.headers["location"] == "/how-it-works#connect"
+        assert resp.headers["location"] == "/home#connect"
 
 
 class TestMcpConnectPage:
@@ -63,14 +65,8 @@ class TestMcpConnectPage:
         monkeypatch.setitem(spa.GUARDS, "mcp_connector_ui", lambda: False)
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get(
-            "/mcp-connect",
-            headers=_auth(token),
-            cookies={"access_token": token},
-            follow_redirects=False,
-        )
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/"
+        guard = closed_guard(c, "/mcp-connect", headers=_auth(token), cookies={"access_token": token})
+        assert guard == "mcp_connector_ui"
 
     def test_still_renders_by_default(self, seeded_app):
         c = seeded_app["client"]
@@ -82,19 +78,6 @@ class TestMcpConnectPage:
             follow_redirects=False,
         )
         assert resp.status_code == 200
-
-
-class TestHowItWorksConnectTab:
-    """`/how-it-works` is the general orientation page — the switch must hide
-    only the MCP mode-tab inside its `#connect` section, not the whole page
-    (CLI / chat / privacy content stays)."""
-
-    def test_ai_tool_surface_card_hidden_when_disabled(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
-        c = seeded_app["client"]
-        body = c.get("/how-it-works", headers=_auth(seeded_app["analyst_token"])).text
-        assert "Your own AI tool" not in body
-        assert "Three ways in, one knowledge layer" in body
 
 
 class TestNavEntriesHiddenOnBothContextBuilders:
@@ -125,75 +108,3 @@ class TestNavEntriesHiddenOnBothContextBuilders:
         monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
         body = c.get("/settings/connections", headers=_auth(token)).text
         assert '"href": "/mcp-connect"' not in body
-
-
-class TestUserMenuKeepsAnOrientationEntry:
-    """Original concern (Devin Review on #1024): the topnav's default
-    (non-paper) chrome rendered an MCP-only "AI Connector" row where paper
-    rendered "Learn how it works" — gating the connector row alone left the
-    default chrome with an entry to NEITHER surface, so hiding MCP silently
-    took `/how-it-works` (which also carries the CLI setup, the
-    first-session narrative and the privacy content) out of the user menu as
-    a side effect.
-
-    Wave 0 (2026-08 legacy retirement) deleted that topnav chrome along with
-    the "AI Connector"/"Learn how it works" fallback branch it required —
-    rail is the only chrome now, and its user menu carries ONE unconditional
-    "How {brand} works" → /how-it-works entry with no
-    `can_mcp_connector_ui` gate at all (confirmed: no such conditional
-    wraps it in `_app_rail.html`, and it predates this wave — present since
-    the original #896 redesign commit). There is no fallback branch left to
-    regress, but the switch-independence itself is worth pinning so it
-    cannot quietly grow one back."""
-
-    def test_orientation_entry_survives_the_switch_either_way(self, seeded_app, monkeypatch):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-
-        def _rail_orientation_entry_present() -> bool:
-            body = c.get("/how-it-works", headers=_auth(token)).text
-            rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-            return 'href="/how-it-works"' in rail and "<span>How Agnes works</span></a>" in rail
-
-        assert _rail_orientation_entry_present(), "orientation entry must be present with the switch on"
-
-        monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
-        assert _rail_orientation_entry_present(), (
-            "orientation entry must survive the MCP connector switch being turned off — "
-            "this is the #1024 regression class, now guarded by construction (no shared "
-            "conditional), not by a fallback branch"
-        )
-
-
-class TestInPageConnectorReferencesFollowTheSwitch:
-    """`/how-it-works` keeps serving with the switch off, so its own copy must
-    not keep pointing at the block the switch removed."""
-
-    def test_plugin_packages_note_drops_the_connector_pointer(self, seeded_app, monkeypatch):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-
-        body = c.get("/how-it-works", headers=_auth(token)).text
-        assert "use the connector above instead" in body
-
-        monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
-        body = c.get("/how-it-works", headers=_auth(token)).text
-        assert "use the connector above instead" not in body
-        # The rest of the note — the part that is true either way — stays.
-        assert "one package per zip" in body
-
-    def test_connector_troubleshooting_entries_are_hidden(self, seeded_app, monkeypatch):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-
-        body = c.get("/how-it-works", headers=_auth(token)).text
-        assert "MCP endpoint not found" in body
-        assert "Can't add a custom connector on Claude.ai?" in body
-
-        monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
-        body = c.get("/how-it-works", headers=_auth(token)).text
-        assert "MCP endpoint not found" not in body
-        assert "Can't add a custom connector on Claude.ai?" not in body
-        # Transport-agnostic entries are not connector-specific and stay.
-        assert "First question errors right after sign-in?" in body
-        assert "VS Code sign-in stuck?" in body

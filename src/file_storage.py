@@ -31,6 +31,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from src.corpus_allowlist import MAX_UPLOAD_BYTES
 from src.db import _get_data_dir
+from src.filenames import bounded_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +118,7 @@ def _safe_ext(filename: str) -> str:
         return ""
     # Use only the basename to neutralise path-traversal sequences.
     name = Path(filename).name
-    return Path(name).suffix.lower()
+    return bounded_suffix(name).lower()
 
 
 async def store_corpus_file(

@@ -13,8 +13,10 @@ import sys
 import time
 from pathlib import Path
 
+import httpx
 import typer
 
+from cli.lib.user_input import read_user_text
 from cli.v2_client import (
     V2ClientError,
     api_delete,
@@ -94,7 +96,7 @@ def publish_markdown(
     payload: dict = {
         "type": type,
         "name": name,
-        "skill_md": skill_md.read_text(encoding="utf-8"),
+        "skill_md": read_user_text(skill_md),
     }
     if description:
         payload["description"] = description
@@ -173,7 +175,7 @@ def edit_markdown(
         raise typer.Exit(1)
     payload: dict = {
         "name": name or current.get("name") or "",
-        "skill_md": skill_md.read_text(encoding="utf-8"),
+        "skill_md": read_user_text(skill_md),
     }
     if description:
         payload["description"] = description
@@ -189,7 +191,7 @@ def edit_markdown(
         typer.echo(str(e), err=True)
         raise typer.Exit(1)
     typer.echo(f"Updated: id={body['id']} name={body['name']} version={body['version']}")
-    if body.get("visibility_status") == "pending":
+    if body.get("visibility_status") == "pending" or _review_in_flight(body["id"]):
         typer.echo(f"Held for automated review — check progress with: agnes store status {body['id']} --wait")
 
 
@@ -391,6 +393,14 @@ def _print_review_findings(sub: dict) -> None:
                 typer.echo(f"      fix: {issue['hint']}")
 
 
+def _review_in_flight(entity_id: str) -> bool:
+    try:
+        status = api_get_json(f"/api/store/entities/{entity_id}/status")
+    except (V2ClientError, httpx.TransportError):
+        return False
+    return (status.get("submission") or {}).get("status") in ("pending_inline", "pending_llm")
+
+
 def _print_status(body: dict) -> str:
     sub = body.get("submission") or {}
     status = sub.get("status") or body.get("visibility_status") or "unknown"
@@ -415,8 +425,11 @@ def entity_status(
     """Show the review-pipeline status of your uploaded entity.
 
     After `agnes store upload` the guardrail review runs asynchronously
-    server-side; the entity stays hidden (`visibility: pending`) until it
-    passes. Use `--wait` to block until the verdict lands. Exit codes:
+    server-side; an item shared with everyone stays hidden
+    (`visibility: pending`) until it passes. A Private item
+    (`visibility: hidden`) stays Private after it passes: only you and groups
+    it is shared with can install it; `agnes store update <id> --access
+    everyone` publishes it. Use `--wait` to block until the verdict lands. Exit codes:
     0 = live (approved/overridden), 1 = blocked or review error,
     2 = still pending (timeout with --wait, or non-terminal without).
 

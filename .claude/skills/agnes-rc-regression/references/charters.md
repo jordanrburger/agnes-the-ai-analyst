@@ -31,7 +31,7 @@ precondition the instance cannot meet is recorded once as
   persona that should see it (200, page chrome present, no console error, no
   endless loading), and returns the same refusal as `<prev>` for those that
   should not.
-- React pages and their `/_legacy` twins show the same data as the API they read.
+- React pages show the same data as the API they read.
 - New pages from the changelog: reachable from their entry points, correct empty states.
 - Pages of disabled features are not listed and not reachable.
 - SPA assets: hashed names, immutable caching, hard reload works.
@@ -116,7 +116,7 @@ scenario that exercises the invariant:
 
 - axe (WCAG 2.2 AA) on the new and changed pages; keyboard-only paths through
   the main flows; focus visible; names on controls.
-- Chromium, WebKit and Firefox; 375 px width without horizontal scroll.
+- Chromium, WebKit and Firefox at 1280 px and 768 px. Phone widths are out of scope until the mobile interface is supported.
 - A short heuristic usability pass on the new flows: wording, empty states, errors.
 
 ## W2C — Performance

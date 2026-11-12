@@ -28,8 +28,8 @@ public enum Vocabulary {
     public static let connections = "/settings/connections"
     public static let documentation = "/documentation"
     public static let featuresWhatsNew = "/features/whats-new"
-    public static let howItWorks = "/how-it-works"
-    public static let howItWorksConnect = "/how-it-works#connect"
+    public static let howItWorks = "/documentation/getting-started"
+    public static let howItWorksConnect = "/home#connect"
     public static let inbox = "/inbox"
     public static let memories = "/settings/memory"
     public static let myReports = "/me/issues"
@@ -82,35 +82,14 @@ public enum Vocabulary {
   public static let chatCopyTranscript = "Copy transcript"
   public static let chatCopyMessage = "Copy"
   public static let chatAskAgain = "Ask again"
-  public static let libraryTitle = "Library"
-  public static let libraryLede = "Everything here is what your agents can draw on. Your admin decides what data you can reach; you choose what your agents can do with it."
-  public static let libraryDefinitions = "Definitions"
-  public static let libraryBrowseDefinitions = "Browse definitions →"
-  public static let librarySearchPlaceholder = "Search library…"
-  public static let libraryFilter = "Filter"
-  public static let libraryFilterNotAdded = "Not added yet"
-  public static let libraryAgentsUseIt = "Agents use it"
-  public static let libraryAddMenu = "+ Add"
-  public static let libraryUploadFile = "Upload a file"
-  public static let libraryBuildSkill = "Build a skill"
-  public static let libraryBuildPlugin = "Build a plugin"
-  public static let libraryColumnName = "Name"
-  public static let libraryColumnOwner = "Owner"
-  public static let libraryColumnSharing = "Sharing"
-  public static let libraryColumnAccess = "Access"
-  public static let libraryAccessAdd = "Add to my agents"
-  public static let libraryAccessRemove = "Remove"
-  public static let libraryAccessInStack = "Agents can query this"
-  public static let libraryEmpty = "Your library is empty"
-  public static let libraryEmptyFiltered = "Nothing matches these filters"
   public static let agentsTitle = "Agents"
   public static let agentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready; Schedules shows what your agents have been doing on their own."
   public static let agentsReady = "Ready"
   public static let agentsReadyLede = "Click one to open its builder — Chat starts a conversation."
   public static let agentsDrafts = "Drafts"
   public static let agentsDraftsLede = "Still being built — click one to keep going."
-  public static let agentsStatusReady = "● Ready"
-  public static let agentsStatusDraft = "○ Draft"
+  public static let agentsStatusReady = "Ready"
+  public static let agentsStatusDraft = "Draft"
   public static let agentsUntitled = "Untitled"
   public static let agentsNoRole = "No role yet — open to configure."
   public static let agentsChat = "Chat"
@@ -125,37 +104,20 @@ public enum Vocabulary {
   public static let agentsEmptyLede = "Build your first agent — pick what it knows from what you have, what it can do from your plugins, and where it runs."
   public static let agentsBuildOne = "+ Build an agent"
   public static let agentsNew = "New agent"
-  public static let chatsShowArchived = "Archived"
   public static let chatsPin = "Pin"
   public static let chatsUnpin = "Unpin"
   public static let chatsRename = "Rename"
   public static let chatsArchive = "Archive"
   public static let chatsUnarchive = "Restore"
   public static let chatsDelete = "Delete"
-  public static func chatsDeletePermanentlyConfirmation(name: CustomStringConvertible) -> String {
-    "\"\(name)\" and every message in it will be permanently deleted. Archive it instead to keep it and take it out of your list."
-  }
   public static let searchNoResults = "No matches."
   public static let searchPartialFailure = "Some results could not be loaded. Try again."
-  public static let librarySortRecentlyAdded = "Recently added"
-  public static let librarySortOldestFirst = "Oldest first"
-  public static let librarySortNameAsc = "Name A–Z"
-  public static let librarySortNameDesc = "Name Z–A"
-  public static let librarySortOwnerAsc = "Owner A–Z"
-  public static let librarySortOwnerDesc = "Owner Z–A"
-  public static let librarySortSharingAsc = "Sharing A–Z"
-  public static let librarySortSharingDesc = "Sharing Z–A"
-  public static let libraryTabKnowledge = "Knowledge"
-  public static let libraryTabCapabilities = "Capabilities"
   public static let libraryDetailSkills = "Skills"
   public static let libraryDetailAgents = "Agents"
   public static let libraryDetailCommands = "Commands"
   public static let libraryDetailMcpServers = "MCP servers"
   public static let libraryDetailUseCases = "When to use it"
   public static let libraryDetailTables = "Tables in this package"
-  public static func chatsDefaultAgent(brandShort: CustomStringConvertible) -> String {
-    "\(brandShort)"
-  }
   public static let commonTimeJustNow = "just now"
   public static func commonTimeMinutesAgo(minutes: CustomStringConvertible) -> String {
     "\(minutes)m ago"
@@ -168,7 +130,6 @@ public enum Vocabulary {
   }
   public static let chatStop = "Stop"
   public static let chatUploadTableNamePlaceholder = "Table name (optional, defaults to filename)"
-  public static let chatUploadConfirm = "Upload"
   public static let searchSearching = "Searching…"
   public static func searchAsk(brandShort: CustomStringConvertible) -> String {
     "Ask \(brandShort)"
@@ -312,6 +273,45 @@ public enum Vocabulary {
   public static let channelsKindPerson = "Person"
   public static let channelsLoadFailed = "Could not load this channel. Try again."
 
+  public static let chatUploadConfirm = "Upload"
+  public static let libraryTitle = "Library"
+  public static let libraryLede = "Everything here is what your agents can draw on. Your admin decides what data you can reach; you choose what your agents can do with it."
+  public static let libraryDefinitions = "Definitions"
+  public static let libraryBrowseDefinitions = "Browse definitions →"
+  public static let librarySearchPlaceholder = "Search library…"
+  public static let libraryFilter = "Filter"
+  public static let libraryFilterNotAdded = "Not added yet"
+  public static let libraryAgentsUseIt = "Agents use it"
+  public static let libraryAddMenu = "+ Add"
+  public static let libraryUploadFile = "Upload a file"
+  public static let libraryBuildSkill = "Build a skill"
+  public static let libraryBuildPlugin = "Build a plugin"
+  public static let libraryColumnName = "Name"
+  public static let libraryColumnOwner = "Owner"
+  public static let libraryColumnSharing = "Sharing"
+  public static let libraryColumnAccess = "Access"
+  public static let libraryAccessAdd = "Add to my agents"
+  public static let libraryAccessRemove = "Remove"
+  public static let libraryAccessInStack = "Agents can query this"
+  public static let libraryEmpty = "Your library is empty"
+  public static let libraryEmptyFiltered = "Nothing matches these filters"
+  public static let librarySortRecentlyAdded = "Recently added"
+  public static let librarySortOldestFirst = "Oldest first"
+  public static let librarySortNameAsc = "Name A–Z"
+  public static let librarySortNameDesc = "Name Z–A"
+  public static let librarySortOwnerAsc = "Owner A–Z"
+  public static let librarySortOwnerDesc = "Owner Z–A"
+  public static let librarySortSharingAsc = "Sharing A–Z"
+  public static let librarySortSharingDesc = "Sharing Z–A"
+  public static let libraryTabKnowledge = "Knowledge"
+  public static let libraryTabCapabilities = "Capabilities"
+  public static let chatsShowArchived = "Archived"
+  public static func chatsDefaultAgent(brandShort: CustomStringConvertible) -> String {
+    "\(brandShort)"
+  }
+  public static func chatsDeletePermanentlyConfirmation(name: CustomStringConvertible) -> String {
+    "\"\(name)\" and every message in it will be permanently deleted. Archive it instead to keep it and take it out of your list."
+  }
   public static let menuChangePassword = "Change password"
   public static let menuMyConnections = "My connections"
   public static let menuWhatAgnesRemembers = "What Agnes remembers"
@@ -847,6 +847,41 @@ public enum Vocabulary {
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
+    VocabularyException(key: "chat.upload_confirm", text: "Upload", rationale: "The native composer's upload panel confirms a picked file with a button; the web composer attaches a picked file straight away as a chip and has no confirm step."),
+    VocabularyException(key: "library.title", text: "Library", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.lede", text: "Everything here is what your agents can draw on. Your admin decides what data you can reach; you choose what your agents can do with it.", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.definitions", text: "Definitions", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.browse_definitions", text: "Browse definitions →", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.search_placeholder", text: "Search library…", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.filter", text: "Filter", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.filter_not_added", text: "Not added yet", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.agents_use_it", text: "Agents use it", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.add_menu", text: "+ Add", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.upload_file", text: "Upload a file", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.build_skill", text: "Build a skill", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.build_plugin", text: "Build a plugin", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.column_name", text: "Name", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.column_owner", text: "Owner", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.column_sharing", text: "Sharing", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.column_access", text: "Access", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.access_add", text: "Add to my agents", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.access_remove", text: "Remove", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.access_in_stack", text: "Agents can query this", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.empty", text: "Your library is empty", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.empty_filtered", text: "Nothing matches these filters", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.sort_recently_added", text: "Recently added", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.sort_oldest_first", text: "Oldest first", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.sort_name_asc", text: "Name A–Z", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.sort_name_desc", text: "Name Z–A", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.sort_owner_asc", text: "Owner A–Z", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.sort_owner_desc", text: "Owner Z–A", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.sort_sharing_asc", text: "Sharing A–Z", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.sort_sharing_desc", text: "Sharing Z–A", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.tab_knowledge", text: "Knowledge", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "library.tab_capabilities", text: "Capabilities", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "chats.show_archived", text: "Archived", rationale: "The web's /chats page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "chats.default_agent", text: "{brand_short}", rationale: "The web's /chats page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
+    VocabularyException(key: "chats.delete_permanently_confirmation", text: "\"{name}\" and every message in it will be permanently deleted. Archive it instead to keep it and take it out of your list.", rationale: "The web's /chats page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
     VocabularyException(key: "menu.change_password", text: "Change password", rationale: "The web account menu no longer has a Change password item; password accounts change it from the Password row in Settings › Profile. The desktop menu keeps its own entry."),
     VocabularyException(key: "menu.my_connections", text: "My connections", rationale: "The web account menu folded My connections into Settings › Connections. The desktop menu keeps its own entry, which opens the same page."),
     VocabularyException(key: "menu.what_agnes_remembers", text: "What Agnes remembers", rationale: "The web account menu folded this into Settings › Memory. The desktop menu keeps its own entry, which opens the same page."),

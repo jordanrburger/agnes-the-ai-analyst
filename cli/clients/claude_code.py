@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
+from cli.lib.client_launch import resolve_client
 from src.clients import CLAUDE_CODE
 
 from .base import ArtifactState, Installed, Report
@@ -15,7 +15,7 @@ class ClaudeCode:
     definition = CLAUDE_CODE
 
     def detect(self) -> Installed | None:
-        found = shutil.which("claude")
+        found = resolve_client("claude")
         if not found:
             return None
         return Installed(binary=found, version="", config_home=Path.home() / ".claude")
@@ -57,7 +57,7 @@ class ClaudeCode:
         return Report(
             rows=[
                 ArtifactState(self.definition.id, "hooks", "ok", "workspace settings.json"),
-                ArtifactState(self.definition.id, "commands", "ok", "workspace slash commands"),
+                ArtifactState(self.definition.id, "commands", "ok", "slash commands"),
             ]
         )
 

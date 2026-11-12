@@ -18,6 +18,15 @@ Review, Corporate memory and Conflicts tabs from the Improvement row in the main
 - `/admin/users` — accounts: who has signed in, their groups, per-user
   detail pages (where an admin can also edit the person's display name).
 - `/admin/tokens` — API tokens (PATs) across the instance.
+- `/admin/artifact-handover` — Artifact handover: deactivated people who
+  still own artifacts, with how many each owns. Open one to see what a move
+  changes for each artifact (live data, workflows, pins) and hand over all or
+  some of them to one active person; the result is listed per artifact.
+- `/admin/service-accounts/{id}` — one service account (when service
+  accounts for automations is on; its name on `/admin/users` opens it): owner
+  group, purpose, its groups and grants, and its tokens with what each can do
+  and when it expires. Edit, deactivate, mint a token (read-only by default)
+  and revoke one here.
 
 ### Data
 
@@ -50,9 +59,17 @@ who receives it:
 
 ### Access
 
+- `/admin/access/resources` — Access by resource: every grantable thing with
+  the groups that hold it; open one to change a group's tier, revoke a grant
+  or share it with more groups.
+- `/admin/access/people` — Access by person: pick a person to see the groups
+  they are in and everything those groups let them use, with the group each
+  one comes through. **View as them** opens the product read-only as that
+  person; exiting returns to the same person here.
 - `/admin/access` — the groups workspace: members and grants side by side.
-  The *Simulate a person* tab (`/admin/access?lens=simulate`) answers "what
-  exactly does this user see?". Switching to the by-resource lens lists every
+  A person's page (`/admin/users/<id>`) answers "what
+  exactly does this user see?". The by-resource view now lives at
+  `/admin/access/resources` (above) and lists every
   grantable thing on the instance including *Collections* and *Files in
   collections* — each naming its owner and, for a collection, its file count,
   so "what files exist here and whose are they" is answerable without opening
@@ -91,6 +108,10 @@ who receives it:
     disagreement between items.
   - Source gaps (`/admin/improvement/source-gaps`, admins only): open
     semantic-layer proposals and the annotations already written.
+  - Data requests (`/admin/improvement/data-requests`, admins only, when Can't-Answer
+    Reports are on): data that is not in Agnes, one request per missing thing,
+    gathered from what agents reported when they could not answer. Resolve one
+    as added, a duplicate or declined.
   - Open questions (`/admin/improvement/questions`, admins only): what people
     needed the organisation to have decided, grouped from conversations. An
     answer goes to Review as a proposal after the next improvement run; a
@@ -102,8 +123,30 @@ who receives it:
     kind of signal, and whether retrieval is on the lexical fallback.
   - Impact (`/admin/improvement/impact`, admins only): proposals created and
     approved, the share their memory checks verified, items delivered, and the
-    success rate of chat conversations that used an item beside comparable
-    ones that did not.
+    success rate of chat and analyst conversations an item reached beside ones
+    none reached (in the same Topics when topic clustering has an active run),
+    per Conversation Theme, Category and Topic. This is not a measure of effect:
+    who an item reaches isn't random.
+  - Unless the `improvement_five_tabs` switch is off there are five tabs: Conflicts
+    is Review filtered on the Resolve conflict action (an Items involved
+    column appears), and Loop health and Impact are one Health & impact tab
+    (`/admin/improvement/health`, "Is it running" and "Is it helping"). The
+    old Conflicts and Impact paths redirect there.
+  - Topic Findings (`/admin/improvement/findings`, admins only, while
+    session analysis is on): the Conversation Topics and
+    Categories a daily check found with low success, recurring missing
+    knowledge or repeated teaching, open ones apart from closed ones. Dismiss
+    one from its row; a finding closes itself once its condition stays clear
+    for a full window. With `agent_instruction_proposals` also on, it lists
+    named agents with low success on the same Topics too, each with whether it
+    qualifies for an Instruction Proposal. `agnes admin session-analysis
+    findings list|dismiss` does the same from the CLI.
+  - Skill proposals (on the Improvement list, admins only, while
+    `session_analysis.skill_proposals.enabled` is on): skills drafted from a
+    low-success Topic Finding whose failures are procedural, marked Skill.
+    They are never applied automatically; for now an admin reads the draft
+    and can only reject it. The Skill column on Topic Findings says what was
+    decided for each Topic and why.
   The same work is in the CLI as `agnes admin memory
   proposals|items|questions|pipeline|impact`.
 
@@ -116,6 +159,10 @@ who receives it:
 - `/admin/store` — store moderation: approve or reject published items. Hidden
   by default (`features.store_moderation_enabled`); redirects home when off.
 - `/admin/store/submissions` — community submissions queue.
+- `/admin/apps` — every app on the instance, whoever owns it, with its state, last
+  use and opens. A row's menu moves the app to another owner (it must then be
+  redeployed) or deletes it, with a choice to delete the tables it collected;
+  Remove unused apps previews and deletes apps nobody has used for a while.
 - `/admin/agents` — every agent people have built, whoever owns it: owner,
   how much of the owner's access it reaches, which groups can use it and
   whether agent tokens are still live for it. Flags agents whose owner has
@@ -133,6 +180,10 @@ who receives it:
   Postgres app-state backend (issue reports are a Postgres-only table
   pair) — no sidebar row and the page redirects home on a DuckDB-backed
   instance.
+  While the `issue_triage` switch is on, its menu opens **Issue triage**:
+  each responder's open reports and how long the oldest has waited, the
+  reports waiting for triage, and how often triage was unsure or failed
+  over the last 7 days.
 Four pages in this section are **hidden by default** — they redirect home and
 have no sidebar row unless the instance turned them back on, so do not send
 anyone to one without checking `/admin/server-config` first. Each is one flag
@@ -196,7 +247,7 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
 
 - `/admin/activity` — the audit log; also the cross-source "what failed
   today?" view.
-- `/admin/telemetry` — usage telemetry, query telemetry and the LLM cost table (every workload, priced at write time).
+- `/admin/telemetry` — usage telemetry, query telemetry and the LLM cost table (every workload, priced at write time). With the telemetry health switch on, its menu opens the Telemetry health page: whether session telemetry was refused, how close the receiver is to its limit, how far the reports are behind and who is covered.
 - `/admin/sessions` — session transcripts, with tokens, cost and the
   session-analysis Outcome per session, and filters for surface (Claude Code
   vs exported web chat) and outcome. The Outcome chip opens the full analysis;
@@ -207,6 +258,11 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   good/bad call, with a queue fed by the analysis pipeline's own flags. A
   filter set can be saved by name and re-applied from the Saved view control.
 - `/admin/chat` — web-chat session transcripts.
+- `/admin/app-usage` — the Apps tab of the Activity center: how often each app was
+  opened, by how many different people, and when it was last opened, for a window
+  of today (since midnight UTC) to 365 days, with search, an owner and an opened filter and ordering.
+  Counts only, no names. Hidden until the app opens switch is on; answers 404 while
+  it is off.
 - `/admin/adoption` — adoption overview per user.
 - `/admin/session-analysis` — conversation facet analysis: task categories,
   why conversations failed, sentiment, and success rate across both the

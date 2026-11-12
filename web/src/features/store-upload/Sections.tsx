@@ -22,7 +22,10 @@ const DOCS = {
 }
 
 export type ReadState =
-  { kind: 'idle' } | { kind: 'reading' } | { kind: 'read' } | { kind: 'error'; message: string }
+  | { kind: 'idle' }
+  | { kind: 'reading' }
+  | { kind: 'read' }
+  | { kind: 'error'; message: string }
 
 export type LintState =
   | { kind: 'idle' }

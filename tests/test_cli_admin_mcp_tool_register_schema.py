@@ -115,7 +115,7 @@ def test_input_schema_reaches_the_stored_tool(seeded_app):
 
 def test_input_schema_file_that_is_not_utf8_is_refused(tmp_path):
     schema_file = tmp_path / "schema.json"
-    schema_file.write_bytes(b"\xff\xfe{")
+    schema_file.write_bytes(b"\xff\xff{")
     result, posted = _register(["--input-schema", f"@{schema_file}"])
     assert result.exit_code == 2
     assert posted == []

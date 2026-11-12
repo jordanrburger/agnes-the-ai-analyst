@@ -6,7 +6,7 @@ import { meProfileApi, profileKeys } from '../../features/me-profile/api'
 import { myConnectionsApi } from '../../features/my-connections/api'
 import { accessSections } from '../../features/me-profile/sections'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
-import { DetailPage } from '../../patterns'
+import { DetailPage, useLookNext } from '../../patterns'
 
 export const Route = createFileRoute('/settings/access')({
   pendingComponent: SettingsPending,
@@ -14,6 +14,7 @@ export const Route = createFileRoute('/settings/access')({
 })
 
 function SettingsAccessRoute() {
+  const lookNext = useLookNext()
   const { api: client, bootstrap } = Route.useRouteContext()
   const api = meProfileApi(client)
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand
@@ -41,7 +42,7 @@ function SettingsAccessRoute() {
       failed="Your access could not be loaded. Reload to try again."
       notFound={query.error instanceof ApiError && query.error.status === 404}
       header={() => ({
-        eyebrow: 'Settings',
+        eyebrow: lookNext ? undefined : 'Settings',
         title: 'Access',
         subtitle: `What you can reach in ${brand}, and why.`,
       })}

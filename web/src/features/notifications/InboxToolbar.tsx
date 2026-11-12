@@ -77,7 +77,6 @@ export function DisplayMenu({
             <span className="tw:w-36">
               <Select
                 aria-labelledby={`${id}-ordering`}
-                sizing="small"
                 items={ORDERING_ITEMS}
                 value={display.ordering}
                 onValueChange={(next) => {
@@ -94,7 +93,6 @@ export function DisplayMenu({
             <span className="tw:w-36">
               <Select
                 aria-labelledby={`${id}-grouping`}
-                sizing="small"
                 items={groupingItems}
                 value={display.grouping}
                 onValueChange={(next) => {
@@ -110,7 +108,6 @@ export function DisplayMenu({
             </Label>
             <Switch
               id={`${id}-unread`}
-              size="small"
               checked={display.unreadFirst}
               onCheckedChange={(unreadFirst) => onChange({ ...display, unreadFirst })}
             />

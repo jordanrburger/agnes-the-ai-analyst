@@ -1,18 +1,23 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import Any, cast
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.db_pg import bounded_statements, exceeded_statement_bound
 from src.models.sharepoint_access import SpAclSet, SpDrive
 from src.repositories.sharepoint_fence_pg import (
     STREAM_COLUMNS,
     write_stream_cursor,
     write_stream_round,
 )
+from src.sharepoint_access.settings import drive_lock_wait_ms
 from src.sharepoint_access.store_types import Stream
+
+logger = logging.getLogger(__name__)
 
 _SYNC_COLUMNS = (
     "connection_id",
@@ -123,8 +128,18 @@ class SharePointDriveSyncPgRepository:
             .values(requested_gen=d.c.requested_gen + 1)
             .returning(d.c.requested_gen)
         )
-        with self._engine.begin() as conn:
-            gen = conn.execute(stmt).scalar_one_or_none()
+        try:
+            with bounded_statements(drive_lock_wait_ms()), self._engine.begin() as conn:
+                gen = conn.execute(stmt).scalar_one_or_none()
+        except sa.exc.OperationalError as exc:
+            if not exceeded_statement_bound(exc):
+                raise
+            logger.info(
+                "sharepoint delta request for drive %s skipped: timed out or cancelled (sqlstate %s)",
+                drive_id,
+                getattr(getattr(exc, "orig", exc), "sqlstate", None),
+            )
+            return None
         return int(gen) if gen is not None else None
 
     def acquire_stream(self, connection_id: str, drive_id: str, stream: Stream) -> int:

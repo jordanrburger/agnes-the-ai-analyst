@@ -55,6 +55,28 @@ def comment_author_key(artifact_id: str, user_id: str | None) -> str | None:
     return digest[:_AUTHOR_KEY_HEX_CHARS]
 
 
+_PAGE_ID_DOMAIN = b"agnes-artifacts:reserved-page-id:v1"
+
+
+def _page_id_mac(artifact_id: str, nonce: str) -> str:
+    message = b"\x00".join([_PAGE_ID_DOMAIN, str(artifact_id).encode(), nonce.encode()])
+    return hmac.new(get_signing_secret().encode(), message, hashlib.sha256).hexdigest()[:16]
+
+
+def reserved_page_id(artifact_id: str) -> str:
+    nonce = _secrets.token_hex(8)
+    return f"ap_{nonce}{_page_id_mac(artifact_id, nonce)}"
+
+
+def is_reserved_page_id(artifact_id: str, page_id: str) -> bool:
+    if not isinstance(page_id, str) or len(page_id) != 35 or not page_id.startswith("ap_"):
+        return False
+    body = page_id[3:]
+    if any(c not in "0123456789abcdef" for c in body):
+        return False
+    return hmac.compare_digest(body[16:], _page_id_mac(artifact_id, body[:16]))
+
+
 def password_active(artifact: dict) -> bool:
     """Whether the artifact's stored password gates anything right now.
 
@@ -76,6 +98,15 @@ UNLOCK_TOKEN_TYPE = "pubunlock"
 #: viewer cookie can never be replayed as a data token and vice versa.
 DATA_TOKEN_TYPE = "artdata"
 
+ASSET_TOKEN_TYPE = "artasset"
+
+ENGAGEMENT_TOKEN_TYPE = "artengage"
+ENGAGEMENT_TOKEN_TTL_SECONDS = 24 * 60 * 60
+PRESENCE_TOKEN_TYPE = "artpresence"
+PRESENCE_TOKEN_TTL_SECONDS = 15 * 60
+PRESENCE_TICKET_TYPE = "artpresticket"
+PRESENCE_TICKET_TTL_SECONDS = 30
+
 #: The host-binding claim. NOT the reserved ``aud``, deliberately: PyJWT
 #: validates ``aud`` automatically and the shared ``verify_token`` decodes
 #: without an ``audience=``, so any token carrying ``aud`` comes back as
@@ -93,6 +124,7 @@ _HANDOFF_KEY_PREFIX = "artifacts:handoff:"
 #: Coordination-backend key prefix for a pending one-time embed code (the
 #: compare modal's side-by-side preview; ``POST /api/artifacts/{id}/embed-codes``).
 _EMBED_KEY_PREFIX = "artifacts:embed:"
+_PREVIEW_KEY_PREFIX = "artifacts:wc-preview:"
 
 #: One hasher for the process. ``PasswordHasher`` holds only parameters and
 #: is safe to share; constructing one per call would be pure overhead.
@@ -330,6 +362,10 @@ def embed_code_key(code: str) -> str:
     return _EMBED_KEY_PREFIX + hashlib.sha256(code.encode("utf-8")).hexdigest()
 
 
+def preview_code_key(code: str) -> str:
+    return _PREVIEW_KEY_PREFIX + hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+
 def nonce_hash(nonce: str) -> str:
     """SHA-256 of the host-only handoff nonce, as it travels in the URL.
 
@@ -347,6 +383,85 @@ def read_data_token(value: str) -> dict[str, Any] | None:
     claims rather than trusting them.
     """
     return _payload(value, DATA_TOKEN_TYPE)
+
+
+def mint_engagement_token(
+    artifact: dict,
+    *,
+    visit_id: str,
+    version_number: int | None,
+    page_id: str | None,
+    utm: dict[str, str],
+    named: bool = False,
+) -> str:
+    claims: dict[str, Any] = {
+        "art": str(artifact["id"]),
+        "shr": str(artifact["share_id"]),
+        "gen": int(artifact.get("share_generation") or 0),
+        "pep": int(artifact.get("password_epoch") or 0),
+        "vis": visit_id,
+        "pag": page_id,
+        "ver": int(version_number) if version_number is not None else None,
+        "utm": dict(utm),
+    }
+    if named:
+        claims["nam"] = True
+    return create_access_token(
+        "", "", timedelta(seconds=ENGAGEMENT_TOKEN_TTL_SECONDS), typ=ENGAGEMENT_TOKEN_TYPE, extra_claims=claims
+    )
+
+
+def read_engagement_token(value: str) -> dict[str, Any] | None:
+    return _payload(value, ENGAGEMENT_TOKEN_TYPE)
+
+
+def mint_presence_token(
+    artifact: dict,
+    *,
+    user_id: str,
+    version_number: int,
+    page_id: str | None,
+    binding: dict[str, Any],
+) -> str:
+    claims: dict[str, Any] = {
+        "art": str(artifact["id"]),
+        "shr": str(artifact["share_id"]),
+        "gen": int(artifact.get("share_generation") or 0),
+        "pep": int(artifact.get("password_epoch") or 0),
+        "usr": str(user_id),
+        "ver": int(version_number),
+        "pag": page_id or "",
+        "bnd": dict(binding),
+    }
+    return create_access_token(
+        "", "", timedelta(seconds=PRESENCE_TOKEN_TTL_SECONDS), typ=PRESENCE_TOKEN_TYPE, extra_claims=claims
+    )
+
+
+def read_presence_token(value: str) -> dict[str, Any] | None:
+    return _payload(value, PRESENCE_TOKEN_TYPE)
+
+
+def mint_presence_ticket(claims: dict[str, Any]) -> str:
+    return create_access_token(
+        "",
+        "",
+        timedelta(seconds=PRESENCE_TICKET_TTL_SECONDS),
+        token_id=_secrets.token_urlsafe(18),
+        typ=PRESENCE_TICKET_TYPE,
+        extra_claims=dict(claims),
+    )
+
+
+def read_presence_ticket(value: str) -> dict[str, Any] | None:
+    return _payload(value, PRESENCE_TICKET_TYPE)
+
+
+def read_asset_token(value: str, host: str) -> dict[str, Any] | None:
+    payload = _payload(value, ASSET_TOKEN_TYPE)
+    if payload is None or payload.get(HOST_CLAIM) != host:
+        return None
+    return payload
 
 
 # ---------------------------------------------------------------------------

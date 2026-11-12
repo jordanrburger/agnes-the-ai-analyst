@@ -3,6 +3,8 @@ import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 
 export type TelemetryKpis = components['schemas']['UsageKpisResponse']
+export type QuietTelemetry = components['schemas']['QuietTelemetryResponse']
+export type QuietMember = components['schemas']['QuietMemberRow']
 
 export const TELEMETRY_WINDOWS = ['1440', '10080', '43200', '129600', '525600'] as const
 export type TelemetryWindow = (typeof TELEMETRY_WINDOWS)[number]
@@ -65,6 +67,9 @@ export interface QueryTelemetry {
 export interface LlmGroup {
   key?: string | null
   calls?: number | null
+  failed_calls?: number | null
+  incomplete_calls?: number | null
+  error_types?: string[] | null
   input_tokens?: number | null
   output_tokens?: number | null
   cache_read_tokens?: number | null
@@ -75,7 +80,12 @@ export interface LlmGroup {
 }
 
 export interface LlmCost {
-  totals: { cost_usd?: number | null; calls?: number | null }
+  totals: {
+    cost_usd?: number | null
+    calls?: number | null
+    failed_calls?: number | null
+    incomplete_calls?: number | null
+  }
   groups: LlmGroup[]
 }
 
@@ -173,6 +183,7 @@ export function telemetryApi(api: ApiClient) {
       )
       return response.query_telemetry as QueryTelemetry
     },
+    quiet: (): Promise<QuietTelemetry> => unwrap(api.GET('/api/admin/telemetry/quiet')),
     llmCost: async (window: LlmWindow): Promise<LlmCost> => {
       const response = await unwrap(
         api.GET('/api/admin/telemetry/llm-cost', { params: { query: { window, by: 'workload' } } }),

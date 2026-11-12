@@ -15,7 +15,7 @@ it('opens the source conversation of a memory in the same tab', async () => {
   const source = noteColumns([row]).find((c) => c.id === 'source')
   const history = createMemoryHistory({ initialEntries: ['/'] })
   const router = createRouter({
-    routeTree: createRootRoute({ component: () => <>{source?.cell(row)}</> }),
+    routeTree: createRootRoute({ component: () => <>{source?.cell(row, new Set(['source']))}</> }),
     history,
   })
   render(<RouterProvider router={router} />)

@@ -99,7 +99,7 @@ def test_sidebar_row_and_its_page_agree_on_the_name(seeded_app, monkeypatch, lab
     # harness can never make true for real. Patched directly, the same way
     # tests/test_issue_dialog_template.py does for the same gate; harmless for
     # every other row.
-    monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+    monkeypatch.setattr("app.web.router.issue_reporting_available", lambda: True)
     from app import switches
     from app.web import spa
 
@@ -107,7 +107,11 @@ def test_sidebar_row_and_its_page_agree_on_the_name(seeded_app, monkeypatch, lab
     monkeypatch.setitem(spa.GUARDS, "corporate_memory_v2", lambda: True)
 
     real_switch = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "wallet" else real_switch(name))
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: True if name in ("wallet", "open_counts") else real_switch(name),
+    )
     monkeypatch.setattr("src.repositories.wallet_repo", lambda: object())
 
     resp = seeded_app["client"].get(href, headers=_auth(seeded_app["admin_token"]))

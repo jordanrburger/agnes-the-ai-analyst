@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
@@ -112,6 +111,62 @@ def _render(row: dict[str, Any]) -> tuple[dict[str, Any], str | None] | None:
     return share_notice(str(row["artifact_id"]), str(row["user_id"]), str(row["level"] or ""), row["actor_user_id"])
 
 
+def _owner_can_read(user_id: str, dep: dict[str, Any]) -> bool:
+    from src.personal_agent.owner_reads import deps_readable_by
+    from src.repositories import users_repo
+
+    person = users_repo().get_by_id(user_id)
+    return person is not None and deps_readable_by({**person, "is_admin": False}, [dep])
+
+
+def _share_content(row: dict[str, Any]) -> str | None:
+    from app.artifacts.access import role_name
+    from src.artifacts.feed import artifact_url
+    from src.artifacts.service import service
+    from src.personal_agent import messages
+    from src.repositories import artifacts_repo, users_repo
+
+    user_id = str(row["user_id"])
+    artifact_id = str(row["artifact_id"])
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None or not _owner_can_read(user_id, {"artifact_id": artifact_id}):
+        return None
+    sharer = (users_repo().get_by_id(str(row["actor_user_id"])) if row["actor_user_id"] else None) or {}
+    level = str(row["level"] or "")
+    summary = service().head_summary(artifact)["head_summary"]
+    return messages.share_message(
+        str(sharer.get("name") or sharer.get("email") or "Someone"),
+        artifact.get("title"),
+        artifact_url(artifact),
+        role_name(level) or level,
+        summary,
+    )
+
+
+def _mention_content(row: dict[str, Any]) -> str | None:
+    from app.worker.kinds_artifact_mentions import mention_hint
+    from src.artifacts.feed import artifact_url
+    from src.personal_agent import messages
+    from src.repositories import artifacts_repo
+
+    user_id = str(row["user_id"])
+    hint = mention_hint(str(row["mention_id"] or ""))
+    artifact_id = str((hint or {}).get("artifact_id") or "")
+    artifact = artifacts_repo().get(artifact_id) if artifact_id else None
+    if hint is None or artifact is None or not _owner_can_read(user_id, {"artifact_id": artifact_id}):
+        return None
+    thread_id = str(hint["thread_id"])
+    reply_id = hint.get("reply_id")
+    full = {"artifact_id": artifact_id, "thread_ids": [thread_id], "reply_ids": [str(reply_id)] if reply_id else []}
+    if _owner_can_read(user_id, full):
+        return messages.mention_message(hint["sender"], artifact.get("title"), hint["link"], hint["short"])
+    return messages.mention_message(hint["sender"], artifact.get("title"), artifact_url(artifact), "")
+
+
+def conversation_content(row: dict[str, Any]) -> str | None:
+    return _mention_content(row) if row["kind"] == "mention" else _share_content(row)
+
+
 def deliver_fallback(row: dict[str, Any]) -> str:
     from app.notifications import inbox_envelope, publish_notification
     from src.artifacts.share_notify import send_user_chat
@@ -156,10 +211,12 @@ def _fallback_into_conversation(
     envelope = inbox_envelope(payload)
     if envelope is None:
         raise ValueError("fallback notice rejected by the inbox")
-    title = re.sub(r"([\\\[\]`*_<>])", r"\\\1", envelope["title"])
-    body = neutralize_foreign_links(envelope["body"] or envelope["title"], own_hosts())
-    url = envelope["url"] and envelope["url"].replace("(", "%28").replace(")", "%29")
-    content = f"[{title}]({url})\n\n{body}" if url else f"{title}\n\n{body}"
+    composed = conversation_content(row)
+    if composed is None:
+        with repo.engine.begin() as conn:
+            repo.claim_on(conn, str(row["id"]), "cancelled")
+        return "cancelled"
+    content = neutralize_foreign_links(composed, own_hosts())
     with repo.engine.begin() as conn:
         if not repo.claim_on(conn, str(row["id"]), "fallback"):
             return "claimed"

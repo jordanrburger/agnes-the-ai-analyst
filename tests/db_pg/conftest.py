@@ -20,6 +20,7 @@ process per test, with equivalent observable behavior.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import os
 import re
 import shutil
@@ -317,6 +318,20 @@ def _start_pgserver(testrun_uid: str, worker_id: str) -> Iterator[str]:
 # is created by this package but suffered by every later run on the machine.
 
 
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    _clone_db.S.node = item
+
+
+def pytest_runtest_logfinish(nodeid: str, location: tuple) -> None:
+    _clone_db.S.node = None
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _app_modules_bind_the_real_repository_factories() -> None:
+    with _clone_db.outside_item_timeout():
+        importlib.import_module("app.main")
+
+
 @pytest.fixture(scope="session")
 def pg_backend() -> str:
     """Expose the resolved backend name to tests that want to assert it."""
@@ -427,10 +442,16 @@ def pg_engine_with_schema(_pg_engine_session) -> Engine:
 
 @pytest.fixture(autouse=True)
 def _truncate_pg_user_tables(request) -> Iterator[None]:
-    yield
     if "pg_engine_with_schema" not in request.fixturenames:
+        yield
         return
     engine: Engine = request.getfixturevalue("pg_engine_with_schema")
+    _truncate_user_tables(engine)
+    yield
+    _truncate_user_tables(engine)
+
+
+def _truncate_user_tables(engine: Engine) -> None:
     with engine.begin() as conn:
         tables = [
             row[0]
@@ -820,3 +841,32 @@ def registered_table_both(seeded_app_both):
     )
 
     yield {"table_id": table_id, "source_name": source_name, "data_dir": data_dir}
+
+
+@pytest.fixture
+def data_app_table_rebuilds(monkeypatch, isolated_data_app_debounce):
+    import asyncio
+
+    from app.worker import runtime
+    from app.worker.kinds import register_all_kinds
+    from app.worker.registry import JOB_KINDS
+    from src.data_apps import tables_service
+    from src.repositories import jobs_repo
+
+    monkeypatch.setattr(tables_service, "_DEBOUNCE_INTERVAL_S", 0.0)
+    register_all_kinds()
+    kind = JOB_KINDS[tables_service.REBUILD_JOB_KIND]
+
+    def run_queued() -> int:
+        ran = 0
+        while (job := jobs_repo().claim_next(kinds=[kind.name], worker_id="test")) is not None:
+            asyncio.run(runtime._run_one(job, kind, "test", {}))
+            ran += 1
+        return ran
+
+    return run_queued
+
+
+@pytest.fixture
+def corporate_memory_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.api.memory_review.delivery_enabled", lambda: True)

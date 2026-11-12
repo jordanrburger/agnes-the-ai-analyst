@@ -7,6 +7,8 @@ tests/test_auth_provider_defaults.py; this file keeps the allowlist mechanics
 import pytest
 from fastapi.testclient import TestClient
 
+from tests._page_refusal import closed_guard
+
 
 @pytest.fixture
 def make_client(tmp_path, monkeypatch, shared_app):
@@ -137,8 +139,8 @@ class TestLockoutRescue:
         # the lockout scenario. Login page must still offer usable methods and
         # the shared-router password grant must answer.
         client = make_client("keboola")
-        html = client.get("/_legacy/login").text
-        assert "Sign in with Email Link" in html
+        labels = [p["label"] for p in client.get("/api/auth/login-options").json()["providers"]]
+        assert "Sign in with Email Link" in labels
         resp = client.post("/auth/token", data={"email": "nobody@example.com", "password": "x"})
         assert resp.status_code != 404
 
@@ -155,14 +157,14 @@ class TestEndpointGating:
         resp = client.post("/auth/token", data={"email": "a@b.c", "password": "x"})
         assert resp.status_code == 404
         # Login sub-page is gated too.
-        assert client.get("/login/password").status_code == 404
+        assert closed_guard(client, "/login/password") == "password_login"
 
     def test_email_endpoints_404_when_excluded(self, make_client):
         # Symmetric to the password case: excluding `email` must 404 both the
         # magic-link sub-page and its form/JSON send-link endpoints, so an
         # instance can't be narrowed to a provider whose door still answers.
         client = make_client("password")
-        assert client.get("/login/email").status_code == 404
+        assert closed_guard(client, "/login/email") == "email_login"
         assert client.post("/auth/email/send-link/web", data={"email": "a@b.c"}).status_code == 404
         assert client.post("/auth/email/send-link", json={"email": "a@b.c"}).status_code == 404
 
@@ -179,6 +181,6 @@ class TestEndpointGating:
 
     def test_login_page_hides_excluded_buttons(self, make_client):
         client = make_client("email")
-        html = client.get("/_legacy/login").text
-        assert "Sign in with Email Link" in html
-        assert "Sign in with Email &amp; Password" not in html and "Sign in with Email & Password" not in html
+        labels = [p["label"] for p in client.get("/api/auth/login-options").json()["providers"]]
+        assert "Sign in with Email Link" in labels
+        assert "Sign in with Email & Password" not in labels

@@ -186,9 +186,10 @@ admin approves by hand).
 
 **Switches and settings.** `artifacts.chat.enabled` (Ask Agnes, default off)
 and `features.artifacts_list_preview` (default off) are editable in
-`/admin/server-config`. An artifact holds at most 50 live versions by
+`/admin/server-config`. An artifact holds at most 9999 live versions by
 default (`artifacts.limits.max_live_versions`); a publish past the cap is
-refused with `409 retention_full` and a hint, never silently evicted.
+refused with `409 retention_full` and a hint, never silently evicted. An admin can change it, and the daily publish
+limit, in `/admin/server-config`.
 
 **Comments, forms and agents.** A form answer is stored as a comment. The
 document's code never holds a write credential; an Agnes-owned confirmation
@@ -236,12 +237,13 @@ agnes artifact share <id> --user someone@example.com --level reader
 agnes artifact comments <id> --status open
 ```
 
-Publish version 2, refusing to overwrite a version someone else published
-in the meantime:
+Publish version 2. If someone else published a version in the meantime,
+the update is refused (`409 base_not_head`) instead of overwriting it;
+`--no-require-head` publishes on purpose from an older version:
 
 ```bash
 agnes artifact update <id> --markdown q3-review.md --base-version 1 \
-    --require-head --summary "Q3 revenue by region, EMEA added."
+    --summary "Q3 revenue by region, EMEA added."
 ```
 
 Expected result: `v2 — live` and the reader link.
@@ -281,7 +283,7 @@ curl -X POST https://<your-agnes>/api/artifacts \
 
 curl -X POST https://<your-agnes>/api/artifacts/<id>/versions \
   -H "Authorization: Bearer $AGNES_TOKEN" -H "Content-Type: application/json" \
-  -d '{"markdown": "# Q3 review\n\nRevenue grew 9%.", "base_version": 1, "require_head": true}'
+  -d '{"markdown": "# Q3 review\n\nRevenue grew 9%.", "base_version": 1}'
 ```
 
 Other routes under `/api/artifacts/{id}`: `PATCH` (settings), `/visibility`,

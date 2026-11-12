@@ -19,6 +19,7 @@ PENDING_REVIEW = ("pending_inline", "pending_llm")
 REVIEW_ERROR = "review_error"
 PRIVATE_SUBMISSION = "unpublished"
 UPLOADED_ID_RX = re.compile(r"Uploaded: id=([0-9a-f]{32})")
+VALIDATION_ISSUE_RX = re.compile(r"[a-z_]+(?::[a-z_]+)?")
 STORE_IDS = [e["entity_type"] for e in content.store_entries()]
 
 
@@ -27,8 +28,29 @@ def _body(response) -> dict:
     return body if isinstance(body, dict) else {}
 
 
+def _validation_issues(response) -> list[str]:
+    detail = _body(response).get("detail")
+    checks = detail.get("checks") if isinstance(detail, dict) else None
+    if not isinstance(checks, dict):
+        return []
+    issues = [
+        issue.get("code") if isinstance(issue, dict) else issue
+        for check in ("manifest", "content")
+        if isinstance(checks.get(check), dict)
+        for issue in checks[check].get("issues") or []
+    ]
+    return sorted(
+        issue if isinstance(issue, str) and VALIDATION_ISSUE_RX.fullmatch(issue) else "unnamed" for issue in issues
+    )
+
+
 def _entry(kind: str) -> dict:
     return next(e for e in content.store_entries() if e["entity_type"] == kind)
+
+
+def _plugin_name(prefix: str, variant: str) -> str:
+    digest = content.sha256(f"{prefix}:{variant}".encode())[:8]
+    return f"s-{digest}"
 
 
 def _track(seeder, admin: RemoteClient, entity_id: str, label: str) -> None:
@@ -107,7 +129,8 @@ def _create(client: RemoteClient, entry: dict, tmp: Path, prefix: str, *, name: 
         },
     )
     assert response.status_code == 201, (
-        f"store: POST /entities must create the {entry['entity_type']}; {brief(response)}"
+        f"store: POST /entities must create the {entry['entity_type']}; {brief(response)} "
+        f"issues={_validation_issues(response)}"
     )
     return _body(response)
 
@@ -120,7 +143,11 @@ def store_items(analyst_a, admin, seeder, remote_config, tmp_path_factory):
         if kind not in cache:
             entry = _entry(kind)
             tmp = tmp_path_factory.mktemp(f"store-{kind}")
-            name = content.store_name(entry, prefix=remote_config.prefix)
+            name = (
+                _plugin_name(remote_config.prefix, kind)
+                if kind == "plugin"
+                else content.store_name(entry, prefix=remote_config.prefix)
+            )
             body = _create(analyst_a, entry, tmp, remote_config.prefix, name=name)
             _track(seeder, admin, body["id"], f"store {kind} ({body['id']})")
             cache[kind] = {"entry": entry, "body": body, "name": name, "tmp": tmp}
@@ -132,7 +159,11 @@ def store_items(analyst_a, admin, seeder, remote_config, tmp_path_factory):
 @pytest.mark.parametrize("kind", STORE_IDS)
 def test_preview_and_dryrun_write_nothing(kind, analyst_a, remote_config, tmp_path):
     entry = _entry(kind)
-    name = content.prefixed_slug(remote_config.prefix, f"dry-{entry['name']}")
+    name = (
+        _plugin_name(remote_config.prefix, f"dry-{kind}")
+        if kind == "plugin"
+        else content.prefixed_slug(remote_config.prefix, f"dry-{entry['name']}")
+    )
     before = _owned_ids(analyst_a)
     bundle = content.store_bundle_zip(entry, tmp_path, prefix=remote_config.prefix)
     preview = analyst_a.post(
@@ -336,7 +367,14 @@ def test_contributed_skill_create_read_delete(admin, seeder, personas, remote_co
     group = f"{remote_config.prefix}A"
     created = admin.post("/api/admin/contributed-skills", json={"skill_md": text, "grant_group": group})
     assert created.status_code == 201, f"contributed skill: admin must publish the corpus SKILL.md; {brief(created)}"
-    seeder.register_cleanup(f"contributed skill {name}", delete_action(admin, f"/api/admin/contributed-skills/{name}"))
+    stored = str(_body(created).get("plugin_name") or "") or name
+    seeder.register_cleanup(
+        f"contributed skill {stored}", delete_action(admin, f"/api/admin/contributed-skills/{stored}")
+    )
+    assert name.startswith(stored), (
+        f"contributed skill: the stored name must be the submitted one cut to fit; {brief(created)}"
+    )
+    name = stored
     listed = admin.get("/api/admin/contributed-skills")
     assert listed.status_code == 200, f"contributed skill: the list must answer; {brief(listed)}"
     row = next((p for p in _body(listed).get("plugins") or [] if p.get("name") == name), None)

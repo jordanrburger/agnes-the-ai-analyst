@@ -35,10 +35,8 @@ class RecordedTurnExecutor:
         cost: float = 0.01,
         prefix: str = "s",
         on_call=None,
-        chat_capped: bool = False,
     ):
         self.marker, self.right, self.wrong = marker, right, wrong
-        self.chat_capped = chat_capped
         self.errors = errors or {}
         self.cost = cost
         self.prefix = prefix
@@ -46,9 +44,6 @@ class RecordedTurnExecutor:
         self.calls = 0
         self.sessions: list[str] = []
         self._lock = threading.Lock()
-
-    def chat_cap_reached(self):
-        return self.chat_capped
 
     def run(self, *, question, on_session_created, timeout_s):
         from app.chat.check_executor import TurnOutcome
@@ -76,8 +71,9 @@ class RecordedTurnExecutor:
 
 
 class DraftingExtractor:
-    def __init__(self, checks=None, *, states_claim_when="is_bench"):
+    def __init__(self, checks=None, *, states_claim_when="is_bench", revised=None):
         self.checks = [DRAFT] if checks is None else checks
+        self.revised = revised or []
         self.states_claim_when = states_claim_when
         self.calls = 0
         self.judged = 0
@@ -96,11 +92,11 @@ class DraftingExtractor:
                 self.judged += 1
                 head, answer = kwargs["prompt"].split("\nANSWER:\n", 1)
                 claim = head.split("EXPECTED CLAIM:\n", 1)[1]
-                drafted = {DRAFT["must_state"], *(c.get("must_state") for c in self.checks)}
+                drafted = {DRAFT["must_state"], *(c.get("must_state") for c in [*self.checks, *self.revised])}
                 states = self.states_claim_when in answer if claim in drafted else claim.casefold() in answer.casefold()
                 return {"states_claim": states, "reason": "recorded"}
             self.calls += 1
-        return {"checks": [dict(c) for c in self.checks]}
+        return {"checks": [dict(c) for c in self.checks], "revised": [dict(r) for r in self.revised]}
 
 
 def grant_everyone(domain_id: str) -> None:

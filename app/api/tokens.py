@@ -4,16 +4,25 @@ import hashlib
 import logging
 import uuid
 from datetime import datetime, timezone, timedelta
+from collections.abc import Callable, Sequence
 from typing import Optional, List
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import require_admin
-from app.auth.dependencies import require_session_token, require_person_credential, get_current_user, _get_db
+from app.auth.dependencies import (
+    require_session_token,
+    require_person_credential,
+    get_current_user,
+    request_credential_lineage_claims,
+    _get_db,
+)
 from app.auth.jwt import create_access_token
-from app.auth.pat_resolver import TELEMETRY_SCOPE
+from app.auth.pat_resolver import TELEMETRY_SCOPE, TOKEN_SCOPES_CLAIM
+from app.auth.super_admin import guard_protected_account
+from app.cursor import MAX_OFFSET
 
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -25,7 +34,9 @@ from src.repositories import (
 logger = logging.getLogger(__name__)
 
 MAX_PAT_TTL_DAYS = 365
+DEFAULT_PAT_TTL_DAYS = 90
 _MAX_PAT_TTL_SECONDS = MAX_PAT_TTL_DAYS * 86400
+SELF_SERVICE_SCOPES = frozenset({"general", "bootstrap-analyst"})
 
 router = APIRouter(prefix="/auth/tokens", tags=["tokens"])
 admin_router = APIRouter(prefix="/auth/admin/tokens", tags=["tokens-admin"])
@@ -33,7 +44,7 @@ admin_router = APIRouter(prefix="/auth/admin/tokens", tags=["tokens-admin"])
 
 class CreateTokenRequest(BaseModel):
     name: str
-    expires_in_days: Optional[int] = 90
+    expires_in_days: Optional[int] = DEFAULT_PAT_TTL_DAYS
     # Informational tag carried in the JWT (`scope` claim) and the audit log.
     # The special value "bootstrap-analyst" force-clamps the resolved TTL to
     # at most 1 hour regardless of the requested lifetime, so the bootstrap
@@ -46,6 +57,14 @@ class CreateTokenRequest(BaseModel):
     # (catalog/query follow the owner's stack even for admins; the value is
     # inert for non-admins, whose read surface is stack-scoped regardless).
     surface: str = "all"
+    scopes: list[str] | None = Field(
+        default=None,
+        description=(
+            "Token scopes: the routes the token may call, never wider than its account's grants (`read:data`). "
+            "Only a service account's token takes them; on `POST /auth/tokens` any "
+            "scope answers `422 token_scopes_service_accounts_only`."
+        ),
+    )
 
 
 MAX_ACTIVE_TELEMETRY_TOKENS = 20
@@ -68,6 +87,7 @@ class CreateTokenResponse(BaseModel):
     token: str  # raw token — returned exactly once
     expires_at: Optional[str]
     created_at: str
+    scopes: list[str] = Field(default_factory=list, description="The token scopes; empty when the token has none.")
 
 
 class TokenListItem(BaseModel):
@@ -127,7 +147,15 @@ def _row_to_admin_item(row: dict) -> AdminTokenItem:
     )
 
 
-def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTokenResponse:
+def mint_pat(
+    user_id: str,
+    email: str,
+    payload: CreateTokenRequest,
+    *,
+    store: Callable[..., None] | None = None,
+    lineage: dict | None = None,
+    scopes: Sequence[str] = (),
+) -> CreateTokenResponse:
     """The one PAT-creation pipeline (validation → JWT mint → DB row).
 
     Shared by ``create_token`` (an interactive caller minting their OWN
@@ -179,6 +207,9 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
 
     repo = access_token_repo()
     token_id = str(uuid.uuid4())
+    claims: dict[str, object] = {"scope": payload.scope, **(lineage or {})}
+    if scopes:
+        claims[TOKEN_SCOPES_CLAIM] = list(scopes)
     # Build the JWT that embeds jti=token_id and typ=pat
     jwt_token = create_access_token(
         user_id=user_id,
@@ -187,7 +218,7 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
         typ="pat",
         expires_delta=expires_delta,
         omit_exp=never_expires,
-        extra_claims={"scope": payload.scope},
+        extra_claims=claims,
     )
     # Prefix: first 8 chars of the jti (UUID) — uniquely identifies the token in UI
     # without exposing JWT headers (which all start with "eyJhbGci…" and are useless
@@ -195,16 +226,19 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
     prefix = token_id.replace("-", "")[:8]
     # token_hash = sha256(raw JWT). Used in verify_token as defense-in-depth.
     token_hash = hashlib.sha256(jwt_token.encode()).hexdigest()
-    repo.create(
-        id=token_id,
-        user_id=user_id,
-        name=payload.name.strip(),
-        token_hash=token_hash,
-        prefix=prefix,
-        expires_at=expires_at,
-        surface=payload.surface,
-        scopes=payload.scope,
-    )
+    row: dict[str, object] = {
+        "id": token_id,
+        "user_id": user_id,
+        "name": payload.name.strip(),
+        "token_hash": token_hash,
+        "prefix": prefix,
+        "expires_at": expires_at,
+        "surface": payload.surface,
+        "scopes": payload.scope,
+    }
+    if scopes:
+        row["token_scopes"] = list(scopes)
+    (store or repo.create)(**row)
     return CreateTokenResponse(
         id=token_id,
         name=payload.name.strip(),
@@ -212,6 +246,7 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
         token=jwt_token,  # returned EXACTLY ONCE; never retrievable again
         expires_at=None if expires_at is None else str(expires_at),
         created_at=str(datetime.now(timezone.utc)),
+        scopes=list(scopes),
     )
 
 
@@ -221,6 +256,23 @@ async def create_token(
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    if payload.scope not in SELF_SERVICE_SCOPES:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "scope must be 'general' or 'bootstrap-analyst'; a telemetry token is issued only by "
+                "POST /auth/tokens/telemetry (agnes telemetry enable)"
+            ),
+        )
+    if payload.scopes:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "token_scopes_service_accounts_only",
+                "message": "Token scopes are set only on a service account's token: "
+                "POST /api/admin/service-accounts/{service_account_id}/tokens.",
+            },
+        )
     result = mint_pat(user["id"], user["email"], payload)
     _audit(
         conn,
@@ -232,7 +284,7 @@ async def create_token(
     return result
 
 
-def _require_session_store() -> None:
+def _require_session_store(user: dict = Depends(get_current_user)) -> None:
     client_sessions_repo()
 
 
@@ -242,31 +294,31 @@ def _require_session_store() -> None:
     status_code=201,
     dependencies=[Depends(_require_session_store)],
 )
-async def create_telemetry_token(
+def create_telemetry_token(
     payload: CreateTelemetryTokenRequest,
+    request: Request,
     user: dict = Depends(require_person_credential),
 ):
     name = f"{TELEMETRY_NAME_PREFIX}{payload.device}"
-    repo = access_token_repo()
-    telemetry_rows = [
-        row
-        for row in repo.list_for_user(user["id"], include_revoked=False)
-        if row.get("scopes") == TELEMETRY_SCOPE
-    ]
-    same_device = [row for row in telemetry_rows if row["name"] == name]
-    if len(telemetry_rows) - len(same_device) >= MAX_ACTIVE_TELEMETRY_TOKENS:
-        raise HTTPException(
-            status_code=409,
-            detail="too many active telemetry tokens; revoke unused ones with agnes auth token revoke or the token page",
-        )
+    replaced = 0
+
+    def _store_replacing_device_token(**row) -> None:
+        nonlocal replaced
+        count = access_token_repo().create_replacing_device_token(cap=MAX_ACTIVE_TELEMETRY_TOKENS, **row)
+        if count is None:
+            raise HTTPException(
+                status_code=409,
+                detail="too many active telemetry tokens; revoke unused ones with agnes auth token revoke or the token page",
+            )
+        replaced = count
+
     result = mint_pat(
         user["id"],
         user["email"],
         CreateTokenRequest(name=name, scope=TELEMETRY_SCOPE, expires_in_days=None),
+        store=_store_replacing_device_token,
+        lineage=request_credential_lineage_claims(request),
     )
-    for row in same_device:
-        repo.revoke(row["id"])
-    replaced = len(same_device)
     log_safe(
         user_id=user["id"],
         action="token.create",
@@ -302,7 +354,7 @@ async def get_token(
     return _row_to_item(row)
 
 
-def _disable_push_devices(token_id: str, reason: str) -> None:
+def disable_push_devices(token_id: str, reason: str) -> None:
     from src.repositories import RequiresPostgresBackend, push_devices_repo
 
     try:
@@ -324,7 +376,7 @@ async def revoke_token(
     if not row or row["user_id"] != user["id"]:
         raise HTTPException(status_code=404, detail="Token not found")
     repo.revoke(token_id)
-    _disable_push_devices(token_id, "token_revoked")
+    disable_push_devices(token_id, "token_revoked")
     _audit(conn, user["id"], "token.revoke", token_id)
 
 
@@ -334,7 +386,7 @@ async def revoke_token(
 @admin_router.get("", response_model=List[AdminTokenItem])
 async def admin_list_tokens(
     limit: int = Query(default=1000, ge=1, le=10000),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -353,6 +405,7 @@ async def admin_revoke_token(
     row = repo.get_by_id(token_id)
     if not row:
         raise HTTPException(status_code=404, detail="Token not found")
+    guard_protected_account(row["user_id"], user, conn)
     repo.revoke(token_id)
-    _disable_push_devices(token_id, "token_revoked_by_admin")
+    disable_push_devices(token_id, "token_revoked_by_admin")
     _audit(conn, user["id"], "token.admin_revoke", token_id, {"owner_id": row["user_id"]})

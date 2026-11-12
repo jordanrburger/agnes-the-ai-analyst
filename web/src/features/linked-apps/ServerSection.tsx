@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { useState } from 'react'
 import { ListSearch, Note, StateView, matchesAllTerms } from '../../patterns'
@@ -11,14 +12,14 @@ export interface ServerSectionProps {
   failed: boolean
   onRetry: () => void
   chosenId: string | null
-  disabled: boolean
+  pending: boolean
   onChoose: (id: string | null) => void
 }
 
 function ConnectAnother() {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
-      <a href="/admin/mcp-sources?add=1">Connect a tool</a>
+      <AppLink href="/admin/mcp-sources?add=1">Connect a tool</AppLink>
       <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
         This opens the source builder, so you will leave this page. You can publish the new server's
         apps there — it carries this same panel — or come back here afterwards and pick it from the
@@ -38,7 +39,7 @@ export function ServerSection({
   failed,
   onRetry,
   chosenId,
-  disabled,
+  pending,
   onChoose,
 }: ServerSectionProps) {
   const [term, setTerm] = useState('')
@@ -56,7 +57,7 @@ export function ServerSection({
         <StateView
           state="empty"
           message="No server is connected yet. Apps are cataloged from a connected tool server that can list them."
-          action={<a href="/admin/mcp-sources?add=1">Connect a tool</a>}
+          action={<AppLink href="/admin/mcp-sources?add=1">Connect a tool</AppLink>}
         />
       )
     const visible = term.trim()
@@ -83,7 +84,8 @@ export function ServerSection({
                 actions={
                   <Button
                     variant="secondary"
-                    disabled={disabled || reason !== null}
+                    disabled={pending}
+                    disabledReason={reason ?? undefined}
                     onClick={() => onChoose(isChosen ? null : server.id)}
                   >
                     {isChosen ? '✓ Chosen' : 'Choose'}

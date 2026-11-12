@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from src.corporate_memory.scope import MemoryReader
-
 from datetime import UTC, datetime
 
 import pytest
+
+from src.corporate_memory.scope import MemoryReader
 
 pytestmark = pytest.mark.pg
 
@@ -73,8 +73,12 @@ def test_listing_by_domain_hides_unassigned_unless_asked(repo):
     unassigned = repo.create(action="create", subject="c", payload=_payload(()))
     ids = lambda rows: {r["id"] for r in rows}
     assert ids(repo.list(reader=MemoryReader.organisation())) == {finance["id"], data["id"], unassigned["id"]}
-    assert ids(repo.list(domain_ids=["md_finance"], include_unassigned=False, reader=MemoryReader.organisation())) == {finance["id"]}
-    assert ids(repo.list(status="drafted", domain_ids=["md_data"], include_unassigned=True, reader=MemoryReader.organisation())) == {
+    assert ids(repo.list(domain_ids=["md_finance"], include_unassigned=False, reader=MemoryReader.organisation())) == {
+        finance["id"]
+    }
+    assert ids(
+        repo.list(status="drafted", domain_ids=["md_data"], include_unassigned=True, reader=MemoryReader.organisation())
+    ) == {
         data["id"],
         unassigned["id"],
     }
@@ -84,8 +88,14 @@ def test_listing_by_domain_tolerates_a_null_domain_ids_payload(repo):
     payload = _payload()
     payload["domain_ids"] = None
     nulled = repo.create(action="create", subject="d", payload=payload)
-    assert nulled["id"] in {r["id"] for r in repo.list(domain_ids=["md_finance"], include_unassigned=True, reader=MemoryReader.organisation())}
-    assert nulled["id"] not in {r["id"] for r in repo.list(domain_ids=["md_finance"], include_unassigned=False, reader=MemoryReader.organisation())}
+    assert nulled["id"] in {
+        r["id"]
+        for r in repo.list(domain_ids=["md_finance"], include_unassigned=True, reader=MemoryReader.organisation())
+    }
+    assert nulled["id"] not in {
+        r["id"]
+        for r in repo.list(domain_ids=["md_finance"], include_unassigned=False, reader=MemoryReader.organisation())
+    }
 
 
 def test_lock_returns_the_row_whatever_its_status(repo):
@@ -202,7 +212,9 @@ def test_handled_statements_use_the_python_normalisation_for_non_ascii_text(repo
 
     statement = "Η ΟΔΟΣ means a\x1fb street."
     repo.create(action="create", subject="a", payload=_payload(), evidence=[_signal("u1", "c1", statement)])
-    assert repo.handled_statements(source="chat", thread_id="c1", reader=MemoryReader.organisation()) == {normalise_statement(statement)}
+    assert repo.handled_statements(source="chat", thread_id="c1", reader=MemoryReader.organisation()) == {
+        normalise_statement(statement)
+    }
 
 
 def test_a_confirmed_capture_is_kept_beside_session_analysis_evidence_of_the_same_thread(repo):
@@ -221,3 +233,14 @@ def test_a_confirmed_capture_is_kept_beside_session_analysis_evidence_of_the_sam
     rows = sorted(stored["evidence"], key=lambda e: e["confirmed_by_user"] is True)
     assert [(e["thread_id"], e["confirmed_by_user"]) for e in rows] == [("c1", None), ("c1", True)]
     assert stored["support_distinct_users"] == 1
+
+
+def test_cosign_holds_only_for_the_statement_and_domains_it_was_given(repo):
+    proposal = repo.create(action="create", subject="s", payload=_payload(("md_finance", "md_sales")))
+    statement = proposal["payload"]["statement"]
+    assert repo.add_cosign(proposal["id"], "md_sales", {"user_id": "u1"}, statement=statement)
+    assert repo.add_cosign(proposal["id"], "md_finance", {"user_id": "u2"}, statement=statement)
+    assert not repo.add_cosign(proposal["id"], "md_hr", {"user_id": "u3"}, statement=statement)
+    assert not repo.add_cosign(proposal["id"], "md_sales", {"user_id": "u4"}, statement="Something else.")
+    stored = repo.get(proposal["id"], reader=MemoryReader.organisation())
+    assert stored["payload"]["cosigns"] == {"md_sales": {"user_id": "u1"}, "md_finance": {"user_id": "u2"}}

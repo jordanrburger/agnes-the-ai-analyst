@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Alert, Button } from '@keboola/design'
 import { Fragment } from 'react'
 import { FeatureCards } from './FeatureCards'
@@ -60,7 +61,7 @@ export function LoginPage({
           <Fragment key={provider.name}>
             {index > 0 ? <Divider /> : null}
             <Button asChild block variant={provider.variant}>
-              <a href={provider.url}>{provider.label}</a>
+              <AppLink href={provider.url}>{provider.label}</AppLink>
             </Button>
           </Fragment>
         ))

@@ -25,6 +25,7 @@ from typing import Any
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, field_validator
+from sqlalchemy import exc as sa_exc
 
 from app.api.data_packages import _validate_color, _validate_status
 from app.auth.access import _allowed_ids_for_user, can_access, is_user_admin, require_admin
@@ -331,7 +332,7 @@ async def create_recipe(
             status=payload.status or "prod",
             created_by=user.get("email") or user["id"],
         )
-    except duckdb.ConstraintException:
+    except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
     _audit(conn, user["id"], "recipe.create", f"recipe:{recipe_id}", {"slug": payload.slug, "title": payload.title})
     return {"id": recipe_id}

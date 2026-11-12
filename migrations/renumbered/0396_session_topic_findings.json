@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0396_orphan_resource_grants"
+  ],
+  "stamp": "0397_session_topic_findings"
+}

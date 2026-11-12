@@ -34,9 +34,11 @@ export function headingSlug(text: string): string {
   )
 }
 
+const INLINE_LINK = /!?\[([^\]]*)\]\([^)]*\)/g
+
 export function headingLabel(raw: string): string {
   return raw
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(INLINE_LINK, '$1')
     .replace(/[`*_~]/g, '')
     .trim()
 }
@@ -73,7 +75,7 @@ export function outlineOf(
     headings.push({
       level,
       line,
-      id: next(raw, headings.length === 0 ? firstId : undefined),
+      id: next(raw.replace(INLINE_LINK, '$1'), headings.length === 0 ? firstId : undefined),
       text: headingLabel(raw),
     })
   }
@@ -172,6 +174,15 @@ export function proseRemarkPlugin(outline: readonly ProseHeading[]) {
         taken.add(id)
       }
       node.data = { ...node.data, hProperties: { ...node.data?.hProperties, id } }
+    })
+  }
+}
+
+export function focusableTablesRemarkPlugin() {
+  return (tree: MdNode) => {
+    visit(tree, (node) => {
+      if (node.type !== 'table') return
+      node.data = { ...node.data, hProperties: { ...node.data?.hProperties, tabIndex: 0 } }
     })
   }
 }

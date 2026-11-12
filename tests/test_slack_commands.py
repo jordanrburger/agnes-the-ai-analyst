@@ -45,6 +45,7 @@ def test_send_ephemeral_posts_to_response_url(monkeypatch):
     asyncio.run(snd.send_ephemeral("https://hooks.slack/r/1", "hi", blocks=None))
     assert posted["url"] == "https://hooks.slack/r/1"
     assert posted["json"]["response_type"] == "ephemeral"
+    assert posted["json"]["replace_original"] is False
     assert posted["json"]["text"] == "hi"
     assert "blocks" not in posted["json"]
 
@@ -147,7 +148,7 @@ def _agnes_app(monkeypatch, *, bound=True, can_chat=True):
     from types import SimpleNamespace
     from src.db import _ensure_schema, get_system_db
     from app.chat.persistence import ChatRepository
-    from app.chat.types import ChatSession, Surface
+    from app.chat.types import ChatSession
     from datetime import datetime, timezone
     from services.slack_bot.binding import _ensure_table
 

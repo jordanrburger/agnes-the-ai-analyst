@@ -18,6 +18,11 @@ export type DataAppDeploymentDetail = components['schemas']['DataAppDeploymentDe
 export type DataAppFile = components['schemas']['DataAppFileOut']
 export type DataAppFilesList = components['schemas']['DataAppFilesOut']
 export type DataAppFilePutResult = components['schemas']['DataAppFilePutOut']
+export type DataAppJob = components['schemas']['DataAppJobOut']
+export type DataAppJobsList = components['schemas']['DataAppJobsOut']
+export type DataAppJobRun = components['schemas']['DataAppJobRunOut']
+export type DataAppJobRunsList = components['schemas']['DataAppJobRunsOut']
+export type DataAppJobRunDetail = components['schemas']['DataAppJobRunDetailOut']
 
 export interface DataAppUsage {
   slug: string
@@ -32,6 +37,56 @@ export interface DataAppUsage {
     opens: number
     last_opened_at: string | null
   }[]
+  paths?: {
+    path: string
+    opens: number
+    unique_viewers: number
+    share: number
+    last_opened_at: string | null
+  }[]
+}
+
+export type QueryCostPeriod =
+  | 'today'
+  | 'yesterday'
+  | 'last_7_days'
+  | 'last_30_days'
+  | 'last_90_days'
+
+export interface DataAppQueryCost {
+  slug: string
+  period: QueryCostPeriod
+  since: string
+  until: string
+  data_identity: 'owner' | 'viewer' | 'service_account'
+  summary: {
+    queries: number
+    failed: number
+    bytes_scanned: number
+    bytes_billed: number
+    duration_ms: number
+    people: number
+  }
+  daily: {
+    day: string
+    queries: number
+    bytes_billed: number
+    duration_ms: number
+  }[]
+  by_user: {
+    user_id: string
+    name: string
+    email: string | null
+    queries: number
+    bytes_scanned: number
+    bytes_billed: number
+    duration_ms: number
+    share: number
+  }[]
+}
+
+export function queryCostEnabledOf(app: object): boolean {
+  return (app as { query_cost_enabled?: boolean | null }).query_cost_enabled === true
 }
 
 export function usageTrackingOf(app: object): boolean {

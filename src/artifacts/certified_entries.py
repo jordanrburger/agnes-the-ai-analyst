@@ -136,6 +136,42 @@ def _lapse(
     return reason
 
 
+def refreshable_on_open(
+    query: Query, now: datetime, row: dict[str, Any] | None, registry_rows: list[dict[str, Any]]
+) -> bool:
+    from src.repositories import certified_queries_repo
+
+    definition = certified_queries_repo().get(str((query.pin or {}).get("certified_query_id") or ""))
+    if definition is None or not definition.get("refresh_on_open"):
+        return False
+    definition, cert, check, superseded = _load(query)
+    if cert is None or _lapse(query, definition, cert, superseded) is not None:
+        return False
+    if evaluate_health(definition, cert, check, now).state != HEALTHY:
+        return False
+    return _source_is_newer_than_result(query, now, row, registry_rows)
+
+
+def _source_is_newer_than_result(
+    query: Query, now: datetime, row: dict[str, Any] | None, registry_rows: list[dict[str, Any]]
+) -> bool:
+    current = provenance.read_versions(query.pinned_tables, registry_rows)
+    data_as_of, unverified = provenance.summarize(list(current.values()))
+    if data_as_of is None or unverified is not None:
+        return False
+    if _aware(datetime.fromisoformat(data_as_of)) + OVERDUE_AFTER <= _aware(now):
+        return False
+    evidence = (row or {}).get("evidence")
+    if not isinstance(evidence, dict) or evidence.get("kind") != KIND:
+        return True
+    stored = {str(d.get("table_id")): d.get("as_of") for d in evidence.get("dependencies") or []}
+    return any(
+        stored.get(table_id) is None
+        or _aware(datetime.fromisoformat(entry["as_of"])) > _aware(datetime.fromisoformat(stored[table_id]))
+        for table_id, entry in current.items()
+    )
+
+
 def resolve_for_run(query: Query) -> Resolution:
     from src.repositories import users_repo
 

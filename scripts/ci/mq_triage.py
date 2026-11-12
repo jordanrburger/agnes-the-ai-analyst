@@ -126,9 +126,11 @@ TEST = "test"
 CRASH = "crash"
 KILLED = "killed"
 STEP = "step"
+LOG_UNAVAILABLE = "log_unavailable"
 
 _TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
-_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\x1b[ -/]*[0-~]")
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _PYTEST_SUMMARY = re.compile(r"^=+ short test summary info =+$")
 _PYTEST_RESULT = re.compile(r"^(FAILED|ERROR) (\S+)(?: - (.*))?$")
 _PYTEST_END = re.compile(r"^=+ .*\bin [0-9.]+s\b.*=+$")
@@ -261,7 +263,7 @@ class Verdict:
 
 
 def clean_line(line: str) -> str:
-    return _ANSI.sub("", _TIMESTAMP.sub("", line.rstrip("\r\n")))
+    return _CONTROL.sub("", _ANSI.sub("", _TIMESTAMP.sub("", line.rstrip("\r\n"))))
 
 
 def job_base(name: str) -> str:
@@ -529,6 +531,8 @@ def assess(
     *,
     head_green: bool,
 ) -> Verdict:
+    if failure.kind == LOG_UNAVAILABLE:
+        return Verdict(UNKNOWN, "low", evidence=[f"{failure.job} / {failure.step}: {failure.detail}"])
     hits = _groups_with(failure.signature, groups)
     others = [g for g in hits if g.head_sha != target.head_sha]
     entries = sorted({g.entry_pr for g in hits})
@@ -741,6 +745,7 @@ class GitHub:
     def __init__(self, repo: str) -> None:
         self.repo = repo
         self.owner, self.name = repo.split("/", 1)
+        self._raw = ["--allow-escape-sequences"] if "--allow-escape-sequences" in self._gh("api", "--help") else []
 
     @staticmethod
     def _gh(*args: str) -> str:
@@ -757,7 +762,7 @@ class GitHub:
         return [json.loads(line) for line in out.splitlines() if line.strip()]
 
     def text(self, path: str) -> str:
-        return self._gh("api", path)
+        return self._gh("api", *self._raw, path)
 
     def graphql(self, query: str, **variables: object) -> dict:
         args = ["api", "graphql", "-f", f"query={query}"]
@@ -985,7 +990,22 @@ def _run_failures(gh: GitHub, run: dict, cfg: Config) -> list[Failure]:
     jobs = gh.rest_lines(f"repos/{gh.repo}/actions/runs/{run['id']}/jobs?per_page=100", ".jobs[]")
     out: list[Failure] = []
     for job, step in failing_jobs(jobs, cfg):
-        log = gh.text(f"repos/{gh.repo}/actions/jobs/{job['id']}/logs")
+        try:
+            log = gh.text(f"repos/{gh.repo}/actions/jobs/{job['id']}/logs")
+        except RuntimeError as exc:
+            if "HTTP 404" not in str(exc):
+                raise
+            out.append(
+                Failure(
+                    LOG_UNAVAILABLE,
+                    f"log-unavailable:{job_base(job['name'])}/{job_base(step['name'])}",
+                    job["name"],
+                    step["name"],
+                    detail="the job log is not available (HTTP 404)",
+                    completed_at=step.get("completed_at") or "",
+                )
+            )
+            continue
         out.extend(
             parse_job_log(log, job=job["name"], step=step["name"], completed_at=step.get("completed_at") or "", cfg=cfg)
         )

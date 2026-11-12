@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 import cli.commands.global_scope as gs_module
+from cli.lib.user_scope import GLOBAL_CONTEXT_HOOK_CMD, GLOBAL_UPDATE_HOOK_CMD
 from tests._cli import CliRunner
 from tests._marketplace_clone import use_clone
 
@@ -37,6 +38,8 @@ def env(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg_dir))
+    (tmp_path / "ws" / ".claude").mkdir(parents=True)
+    (tmp_path / "ws" / ".claude" / "init-complete").write_text("x\n", encoding="utf-8")
 
     claude_md = tmp_path / "user-claude" / "CLAUDE.md"
     settings = tmp_path / "user-claude" / "settings.json"
@@ -111,8 +114,8 @@ def test_enable_converges_all_artifacts(env):
     cfg = json.loads(env["settings"].read_text(encoding="utf-8"))
     cmds = [h["command"] for entry in cfg["hooks"]["SessionStart"] for h in entry["hooks"]]
     assert cmds == [
-        gs_module.GLOBAL_UPDATE_HOOK_CMD,
-        gs_module.GLOBAL_CONTEXT_HOOK_CMD,
+        GLOBAL_UPDATE_HOOK_CMD,
+        GLOBAL_CONTEXT_HOOK_CMD,
     ], "update + context hooks installed by default (spec §13.2)"
     conf = yaml.safe_load((env["cfg_dir"] / "config.yaml").read_text(encoding="utf-8"))
     assert conf["global_scope"] is True and conf["global_hook"] is True
@@ -232,6 +235,22 @@ def test_status_reports_each_artifact(env):
     assert "plugins" in rows
 
 
+def test_enable_and_status_name_the_anchored_workspace_and_flag_it_once_gone(env, tmp_path):
+    workspace = str((tmp_path / "ws").resolve())
+    assert workspace in CliRunner().invoke(gs_module.global_app, ["enable"]).output
+
+    def workspace_row() -> dict:
+        result = CliRunner().invoke(gs_module.global_app, ["status", "--json"])
+        return next(r for r in json.loads(result.output)["artifacts"] if r["artifact"] == "workspace")
+
+    row = workspace_row()
+    assert row["state"] == "ok"
+    assert row["detail"] == workspace
+    (tmp_path / "ws" / ".claude" / "init-complete").unlink()
+    assert workspace_row()["state"] == "drifted"
+    assert workspace in CliRunner().invoke(gs_module.global_app, ["enable"]).output
+
+
 def test_same_name_foreign_mcp_with_mcp_args_is_not_ours(env):
     """Review finding: the ours-detection must key on the command BASENAME,
     not on the literal 'agnes' (always present — it is the lookup name)."""
@@ -247,7 +266,7 @@ def test_same_name_foreign_mcp_with_mcp_args_is_not_ours(env):
             ),
         ),
     )
-    state, cmd = gs_module._mcp_entry_info()
+    state, cmd, _failure = gs_module._mcp_entry_info()
     assert state == "foreign"
     result = CliRunner().invoke(gs_module.global_app, ["disable"])
     assert result.exit_code == 0
@@ -344,7 +363,7 @@ def test_project_scoped_entry_is_not_mistaken_for_the_global_one(monkeypatch, en
             args=[], returncode=0, stdout=_mcp_get_stdout("Project config (shared via .mcp.json)"), stderr=""
         ),
     )
-    assert gs_module._mcp_entry_info() == ("absent", None)
+    assert gs_module._mcp_entry_info() == ("absent", None, "")
 
 
 def test_local_scoped_entry_is_also_absent(monkeypatch, env):
@@ -355,7 +374,7 @@ def test_local_scoped_entry_is_also_absent(monkeypatch, env):
             args=[], returncode=0, stdout=_mcp_get_stdout("Local config (private to you in this project)"), stderr=""
         ),
     )
-    assert gs_module._mcp_entry_info() == ("absent", None)
+    assert gs_module._mcp_entry_info() == ("absent", None, "")
 
 
 def test_missing_scope_line_reads_as_unclassified_not_as_ours(monkeypatch, env):
@@ -389,7 +408,7 @@ def test_user_scoped_agnes_entry_is_still_ours(monkeypatch, env):
             stderr="",
         ),
     )
-    state, cmd = gs_module._mcp_entry_info()
+    state, cmd, _failure = gs_module._mcp_entry_info()
     assert state == "ours"
     assert cmd == str(env["agnes_bin"])
 
@@ -716,7 +735,7 @@ def test_missing_server_exits_nonzero_and_reads_as_absent(monkeypatch, env):
             stderr="",
         ),
     )
-    assert gs_module._mcp_entry_info() == ("absent", None)
+    assert gs_module._mcp_entry_info() == ("absent", None, "")
 
 
 def test_other_nonzero_exit_reads_as_unknown_not_absent(monkeypatch, env):
@@ -734,7 +753,7 @@ def test_other_nonzero_exit_reads_as_unknown_not_absent(monkeypatch, env):
             args=[], returncode=1, stdout="", stderr="Error: connection refused\n"
         ),
     )
-    assert gs_module._mcp_entry_info() == ("unknown", None)
+    assert gs_module._mcp_entry_info() == ("unknown", None, "exited 1: Error: connection refused")
 
 
 def test_probe_timeout_reads_as_unknown(monkeypatch, env):
@@ -742,7 +761,7 @@ def test_probe_timeout_reads_as_unknown(monkeypatch, env):
         raise subprocess.TimeoutExpired(cmd="claude mcp get agnes", timeout=1)
 
     monkeypatch.setattr(gs_module.subprocess, "run", _boom)
-    assert gs_module._mcp_entry_info() == ("unknown", None)
+    assert gs_module._mcp_entry_info() == ("unknown", None, "`claude mcp get` timed out after 120s (2 attempts)")
 
 
 def test_probe_is_bounded_by_a_timeout(monkeypatch, env):
@@ -761,7 +780,7 @@ def test_probe_is_bounded_by_a_timeout(monkeypatch, env):
 def test_claude_missing_reads_as_unknown(monkeypatch, env):
     """No CLI means no answer — the same distinction, from the other end."""
     monkeypatch.setattr(gs_module, "_claude_cmd", lambda: None)
-    assert gs_module._mcp_entry_info() == ("unknown", None)
+    assert gs_module._mcp_entry_info() == ("unknown", None, "`claude` CLI not on PATH")
 
 
 def test_disable_does_not_flip_the_flag_when_the_probe_did_not_answer(env, monkeypatch):
@@ -773,7 +792,7 @@ def test_disable_does_not_flip_the_flag_when_the_probe_did_not_answer(env, monke
     off, `agnes update` stops converging it, so nothing would ever remove it.
     """
     CliRunner().invoke(gs_module.global_app, ["enable"])
-    monkeypatch.setattr(gs_module, "_mcp_entry_state", lambda: "unknown")
+    monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda: ("unknown", None, "probe broke"))
 
     result = CliRunner().invoke(gs_module.global_app, ["disable"])
 
@@ -784,7 +803,7 @@ def test_disable_does_not_flip_the_flag_when_the_probe_did_not_answer(env, monke
 
 def test_status_does_not_traceback_on_an_unknown_probe(env, monkeypatch):
     """`agnes global status` reports what it saw; it must not raise."""
-    monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda: ("unknown", None))
+    monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda: ("unknown", None, "probe broke"))
     result = CliRunner().invoke(gs_module.global_app, ["status", "--json"])
     assert result.exit_code in (0, 1), result.output
     doc = json.loads(result.stdout)
@@ -804,7 +823,7 @@ def test_an_unclassifiable_entry_is_not_replaced_without_force(monkeypatch, env)
     for state in ("unknown", "unclassified"):
         rec = env["rec"]
         before = len(rec.calls)
-        monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda s=state: (s, None))
+        monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda s=state: (s, None, ""))
         CliRunner().invoke(gs_module.global_app, ["enable"])
         touched = [c for c in rec.calls[before:] if c[1:3] in (["mcp", "remove"], ["mcp", "add"])]
         assert not touched, f"state {state!r} reached the replace arm: {touched}"
@@ -812,7 +831,7 @@ def test_an_unclassifiable_entry_is_not_replaced_without_force(monkeypatch, env)
 
 def test_force_still_replaces_an_unclassifiable_entry(monkeypatch, env):
     """The other half — `--force` is how an operator says "do it anyway"."""
-    monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda: ("unclassified", "/usr/bin/other"))
+    monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda: ("unclassified", "/usr/bin/other", ""))
     rec = env["rec"]
     before = len(rec.calls)
     CliRunner().invoke(gs_module.global_app, ["enable", "--force"])
@@ -864,7 +883,7 @@ def test_disable_keeps_the_flag_on_for_every_indeterminate_state(env, monkeypatc
     left the other to find it.
     """
     CliRunner().invoke(gs_module.global_app, ["enable"])
-    monkeypatch.setattr(gs_module, "_mcp_entry_state", lambda: state)
+    monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda: (state, None, ""))
 
     result = CliRunner().invoke(gs_module.global_app, ["disable"])
 
@@ -882,7 +901,7 @@ def test_force_repairs_an_entry_whose_probe_never_answered(monkeypatch, env):
     replace arm and not gated on `force` leaves `claude mcp remove` by hand as
     the only repair.
     """
-    monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda: ("unknown", None))
+    monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda: ("unknown", None, "probe broke"))
     rec = env["rec"]
     before = len(rec.calls)
     CliRunner().invoke(gs_module.global_app, ["enable", "--force"])
@@ -966,7 +985,7 @@ def test_enable_replaces_our_http_entry_pointing_at_another_server(env, tmp_path
 
 def test_a_project_scope_http_hit_is_not_ours(env):
     _script_http_get(env, _http_get_stdout("Project config (shared via .mcp.json)", "http://localhost:9/api/mcp/http"))
-    assert gs_module._http_mcp_info() == ("absent", None)
+    assert gs_module._http_mcp_info() == ("absent", None, "")
 
 
 def test_a_foreign_user_scope_http_entry_is_skipped_unless_forced(env):
@@ -1139,7 +1158,7 @@ def _recorded_workspace(env, monkeypatch, tmp_path):
     from tests._upload_recorder import install_recorder
 
     workspace = tmp_path / "ws"
-    (workspace / ".claude").mkdir(parents=True)
+    (workspace / ".claude").mkdir(parents=True, exist_ok=True)
     (workspace / ".claude" / "init-complete").write_text("x\n", encoding="utf-8")
     (workspace / ".claude" / "CLAUDE.local.md").write_text("notes\n", encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-cfg"))
@@ -1425,7 +1444,7 @@ def test_probe_retries_once_after_a_timeout(monkeypatch, env):
         return subprocess.CompletedProcess(args=[], returncode=1, stdout='No MCP server named "agnes".', stderr="")
 
     monkeypatch.setattr(gs_module.subprocess, "run", flaky)
-    assert gs_module._mcp_entry_info() == ("absent", None)
+    assert gs_module._mcp_entry_info() == ("absent", None, "")
     assert len(calls) == 2
 
 
@@ -1437,7 +1456,7 @@ def test_probe_gives_up_after_the_second_timeout(monkeypatch, env):
         raise subprocess.TimeoutExpired(cmd=cmd, timeout=1)
 
     monkeypatch.setattr(gs_module.subprocess, "run", hung)
-    assert gs_module._mcp_entry_info() == ("unknown", None)
+    assert gs_module._mcp_entry_info() == ("unknown", None, "`claude mcp get` timed out after 120s (2 attempts)")
     assert len(calls) == 2
 
 
@@ -1459,12 +1478,49 @@ def test_add_gets_a_single_attempt_and_a_timeout_fails_the_stage(monkeypatch, en
 
 
 def test_unverifiable_entry_is_a_failed_stage_and_a_nonzero_exit(monkeypatch, env):
-    monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda: ("unknown", None))
+    monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda: ("unknown", None, "probe broke"))
     result = CliRunner().invoke(gs_module.global_app, ["enable", "--json"])
     assert result.exit_code == 1, result.output
     stage = next(r for r in json.loads(result.output)["report"] if r["stage"] == "mcp")
     assert stage["status"] == "error"
     assert "left untouched" in stage["detail"]
+
+
+def test_teag_472_update_global_step_keeps_the_failure_detail(monkeypatch, env):
+    import cli.commands.doctor as doctor_module
+    import cli.commands.update as update_module
+
+    def reconcile_fails(**_kw):
+        raise RuntimeError("plugin list failed")
+
+    monkeypatch.setattr("cli.commands.refresh_marketplace._verify_profile_marketplace", lambda: None)
+    monkeypatch.setattr("cli.commands.refresh_marketplace.run_user_scope_reconcile", reconcile_fails)
+    env["rec"].scripts.insert(
+        0,
+        (
+            ("claude", "mcp", "get"),
+            subprocess.CompletedProcess(
+                args=[], returncode=3, stdout="", stderr="starting\nError: probe broke token=sekret-value-1\n"
+            ),
+        ),
+    )
+    (env["cfg_dir"] / "config.yaml").write_text(
+        f"server: http://localhost:9\nworkspace_root: {env['cfg_dir'].parent / 'ws'}\nglobal_scope: true\n",
+        encoding="utf-8",
+    )
+
+    report: list[dict] = []
+    update_module._step_global(report=report, quiet=True)
+
+    assert report[0]["status"] == "error"
+    assert "plugins=error (RuntimeError: plugin list failed)" in report[0]["detail"]
+    assert "exited 3: starting Error: probe broke" in report[0]["detail"]
+    assert "RuntimeError: plugin list failed" in (env["cfg_dir"] / "last-error.log").read_text(encoding="utf-8")
+    assert "sekret-value-1" not in report[0]["detail"]
+    mcp_row = next(
+        r for r in doctor_module._collect_clients() if (r["client"], r["capability"]) == ("claude-code", "mcp")
+    )
+    assert "exited 3: starting Error: probe broke" in mcp_row["detail"]
 
 
 def _payload_helper(monkeypatch, platform, binary, profile="default"):

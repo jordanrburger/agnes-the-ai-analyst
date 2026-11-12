@@ -79,7 +79,7 @@ BASE_VARS: dict = {
     "kai_agent_image": "",
     "kai_agent_jwt_secret": "",
     "kai_agent_model": "claude-opus-5-5",
-    "kai_agent_utility_model": "claude-haiku-4-5",
+    "kai_agent_utility_model": "claude-haiku-5-5",
     "extraction_worker_enabled": False,
     "extraction_worker_image": "",
     "extraction_worker_mem_limit": "1g",

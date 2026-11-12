@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   IndexBody,
   KpiTiles,
   ListSearch,
+  Note,
   StateView,
   matchesAllTerms,
   type Column,
@@ -13,13 +15,19 @@ import {
   formatAbsolute,
 } from '../../patterns'
 import type { AdoptionWindow } from '../admin-adoption/api'
-import { WINDOW_OPTIONS, formatCount, formatUsd } from '../admin-adoption/sections'
+import {
+  UPLOAD_ONLY_HINT,
+  WINDOW_OPTIONS,
+  formatCount,
+  formatUsd,
+} from '../admin-adoption/sections'
 import {
   adoptionUserApi,
   type AdoptionUserDay,
   type AdoptionUserDetail,
   type AdoptionUserKpis,
 } from './api'
+import { pluralWord } from '../../patterns/pluralize'
 
 const TOP = 10
 const SKILLS = { one: 'skill', other: 'skills' }
@@ -28,7 +36,7 @@ const TOOLS = { one: 'tool', other: 'tools' }
 function costFootnote(kpis: AdoptionUserKpis): string {
   const unpriced = kpis.cost_unpriced_sessions
   if (!unpriced) return 'those tokens, priced'
-  const sessions = `${formatCount(unpriced)} legacy session${unpriced === 1 ? '' : 's'}`
+  const sessions = `${formatCount(unpriced)} legacy ${pluralWord(unpriced, 'session')}`
   const tokens = kpis.cost_unpriced_tokens
     ? ` (${formatCount(kpis.cost_unpriced_tokens)} tokens)`
     : ''
@@ -55,6 +63,11 @@ function kpiTiles(kpis: AdoptionUserKpis): KpiTile[] {
       value: formatCount(kpis.tool_calls),
       footnote: `${formatCount(kpis.tool_errors)} errors`,
     },
+    {
+      label: 'Connector activity',
+      value: formatCount(kpis.connector_calls),
+      footnote: 'tool calls from Claude connectors',
+    },
     { label: 'Distinct skills', value: formatCount(kpis.distinct_skills), footnote: 'used' },
     { label: 'Distinct tools', value: formatCount(kpis.distinct_tools), footnote: 'used' },
     { label: 'Primary model', value: kpis.models[0]?.model ?? '—', footnote: 'most used' },
@@ -70,6 +83,7 @@ const TRENDS: { metric: TrendMetric; label: string; format: (value: number) => s
   { metric: 'tokens', label: 'Tokens / day', format: formatCount },
   { metric: 'tool_calls', label: 'Tool calls / day', format: formatCount },
   { metric: 'skill_invocations', label: 'Skill invocations / day', format: formatCount },
+  { metric: 'connector_calls', label: 'Connector activity / day', format: formatCount },
 ]
 
 function trendTiles(days: AdoptionUserDay[]): KpiTile[] {
@@ -169,6 +183,19 @@ export interface AdoptionUserContext {
   setToolTerm: (term: string) => void
 }
 
+export function adoptionUserNotes({ kpis }: AdoptionUserDetail): ReactNode {
+  if (!kpis.upload_only) return null
+  return (
+    <Note
+      tone="warn"
+      heading="These numbers count only uploaded sessions"
+      actions={[{ label: 'About session telemetry', href: '/documentation/session-telemetry' }]}
+    >
+      {UPLOAD_ONLY_HINT}
+    </Note>
+  )
+}
+
 export function adoptionUserSections(
   { kpis }: AdoptionUserDetail,
   context: AdoptionUserContext,
@@ -186,7 +213,7 @@ export function adoptionUserSections(
     {
       id: 'trends',
       title: 'Daily trends',
-      meta: 'last 30 days · per day',
+      meta: 'last 30 calendar days (UTC) · per day',
       frame: false,
       body: <Trends api={api} userId={userId} />,
     },

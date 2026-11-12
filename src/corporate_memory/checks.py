@@ -13,6 +13,7 @@ from src.repository_errors import RequiresPostgresBackend
 logger = logging.getLogger(__name__)
 
 BUDGET_REASON = "budget_exhausted"
+AUDIENCE_REASON = "audience_not_checkable"
 RETRY_REASONS = frozenset({"error", "stale", "no_checks"})
 MAX_EVALUATIONS_WAITING_ON_BUDGET = 3
 
@@ -31,7 +32,7 @@ def _rerun_allowed(proposal_id: str, latest: Mapping | None, config: Mapping, ch
         return True
     reason = latest.get("reason")
     if reason == BUDGET_REASON:
-        return CheckBudget(config).has_room()
+        return not CheckBudget(config).spent()
     if reason in RETRY_REASONS:
         return checks.evaluation_count(proposal_id, reader=MemoryReader.organisation()) < MAX_EVALUATIONS_PER_PROPOSAL
     return False
@@ -39,21 +40,23 @@ def _rerun_allowed(proposal_id: str, latest: Mapping | None, config: Mapping, ch
 
 def _eligible(proposal_ids: Sequence[str], config: Mapping) -> tuple[list[dict], list[str]]:
     from src.repositories import improvement_proposals_repo, memory_checks_repo
+    from src.session_analysis.skill_checks import checked_target_kinds
 
     proposals, checks = improvement_proposals_repo(), memory_checks_repo()
     eligible: list[dict] = []
     skipped: list[str] = []
+    kinds = checked_target_kinds()
     for proposal_id in dict.fromkeys(proposal_ids):
         proposal = proposals.get(proposal_id, reader=MemoryReader.organisation())
         status = (proposal or {}).get("status")
-        if proposal is None or (proposal.get("target_kind") or "memory") != "memory":
+        if proposal is None or (proposal.get("target_kind") or "memory") not in kinds:
             skipped.append(proposal_id)
         elif status == "drafted":
             eligible.append(proposal)
         elif (
             status in ("unverified", "verified")
             and _rerun_allowed(proposal_id, checks.latest_evaluation(proposal_id, reader=MemoryReader.organisation()), config, checks)
-            and proposals.requeue_for_evaluation(proposal_id, statuses=("unverified", "verified"))
+            and proposals.requeue_for_evaluation(proposal_id, statuses=("unverified", "verified"), target_kinds=kinds)
         ):
             eligible.append(proposals.get(proposal_id, reader=MemoryReader.organisation()))
         else:
@@ -62,41 +65,108 @@ def _eligible(proposal_ids: Sequence[str], config: Mapping) -> tuple[list[dict],
 
 
 def check_queue() -> list[dict]:
+    from src.corporate_memory.check_recovery import recovery_on
     from src.repositories import improvement_proposals_repo
+    from src.session_analysis.skill_checks import checked_target_kinds
 
     return improvement_proposals_repo().check_queue(
         waiting_reason=BUDGET_REASON,
         max_evaluations=MAX_EVALUATIONS_WAITING_ON_BUDGET,
         reader=MemoryReader.organisation(),
+        target_kinds=checked_target_kinds(),
+        recovering=recovery_on(),
     )
 
 
 def requeue_budget_waiting(limit: int) -> list[str]:
     from src.repositories import improvement_proposals_repo
+    from src.session_analysis.skill_checks import checked_target_kinds
     from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED
 
     proposals = improvement_proposals_repo()
     head = [row["id"] for row in check_queue() if row["status"] == STATUS_UNVERIFIED][:limit]
-    return [pid for pid in head if proposals.requeue_for_evaluation(pid, statuses=(STATUS_UNVERIFIED,))]
+    kinds = checked_target_kinds()
+    return [
+        pid
+        for pid in head
+        if proposals.requeue_for_evaluation(pid, statuses=(STATUS_UNVERIFIED,), target_kinds=kinds)
+    ]
+
+
+def requeue_now_checkable(limit: int, *, max_evaluations: int) -> list[str]:
+    from src.corporate_memory.check_sessions import check_audience, runner_domain_ids
+    from src.repositories import improvement_proposals_repo
+    from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED
+    from src.session_analysis.skill_checks import checked_target_kinds
+
+    proposals = improvement_proposals_repo()
+    kinds = checked_target_kinds()
+    waiting = [
+        row["id"]
+        for row in proposals.check_queue(
+            waiting_reason=AUDIENCE_REASON,
+            max_evaluations=max_evaluations,
+            reader=MemoryReader.organisation(),
+            target_kinds=kinds,
+        )
+        if row["status"] == STATUS_UNVERIFIED
+    ]
+    if not waiting:
+        return []
+    domain_ids = runner_domain_ids()
+    requeued: list[str] = []
+    for proposal_id in waiting:
+        if len(requeued) >= limit:
+            break
+        proposal = proposals.get(proposal_id, reader=MemoryReader.organisation())
+        if (
+            proposal is not None
+            and check_audience(proposal.get("payload") or {}, domain_ids=domain_ids) is not None
+            and proposals.requeue_for_evaluation(proposal_id, statuses=(STATUS_UNVERIFIED,), target_kinds=kinds)
+        ):
+            logger.info("memory checks: %s can now be checked; requeued", proposal_id)
+            requeued.append(proposal_id)
+    return requeued
 
 
 def check_waits(proposal_ids: Sequence[str], config: Mapping, now: datetime) -> dict[str, dict]:
     from src.corporate_memory.check_budget import CheckBudget, budget_usd, fits_a_check, next_reset
 
+    from src.repositories import memory_checks_repo
+
     if budget_usd(config) <= 0:
         return {}
     wanted = set(proposal_ids)
+    parked = memory_checks_repo().budget_waiting_evaluations(reader=MemoryReader.organisation())
     queue = check_queue()
-    if not wanted.intersection(row["id"] for row in queue):
+    if not wanted.intersection([*(e["proposal_id"] for e in parked), *(row["id"] for row in queue)]):
         return {}
-    too_small = not fits_a_check(config, now)
-    blocked = too_small or not CheckBudget(config, clock=lambda: now).has_room()
-    runs_at = next_reset(now) if blocked and not too_small else None
-    return {
-        row["id"]: {"position": index, "runs_at": runs_at, "budget_spent": blocked, "budget_too_small": too_small}
-        for index, row in enumerate(queue, start=1)
-        if row["id"] in wanted and (blocked or row["status"] != "drafted")
+    waits = {
+        e["proposal_id"]: {
+            "position": index,
+            "runs_at": e["lease_expires_at"],
+            "budget_spent": False,
+            "budget_too_small": False,
+        }
+        for index, e in enumerate(parked, start=1)
+        if e["proposal_id"] in wanted
     }
+    too_small = not fits_a_check(config, now)
+    blocked = too_small or CheckBudget(config, clock=lambda: now).spent()
+    runs_at = next_reset(now) if blocked and not too_small else None
+    waits.update(
+        {
+            row["id"]: {
+                "position": len(parked) + index,
+                "runs_at": runs_at,
+                "budget_spent": blocked,
+                "budget_too_small": too_small,
+            }
+            for index, row in enumerate(queue, start=1)
+            if row["id"] in wanted and (blocked or row["status"] != "drafted")
+        }
+    )
+    return waits
 
 
 def _enqueue(proposals: Sequence[Mapping]) -> dict | None:
@@ -113,16 +183,24 @@ def _ids(proposal_ids: Any) -> list[str]:
         return []
 
 
-def _request(ids: list[str]) -> dict:
+def checks_disabled_reason() -> str | None:
     config = get_memory_config()
     if config is None:
-        return {"status": "disabled", "reason": "corporate_memory_v2 disabled", "proposal_ids": ids}
+        return "corporate_memory_v2 disabled"
     try:
         _require_postgres()
     except RequiresPostgresBackend:
-        return {"status": "disabled", "reason": "requires the Postgres app-state backend", "proposal_ids": ids}
+        return "requires the Postgres app-state backend"
     if float(config.get("check_daily_budget_usd") or 0.0) <= 0:
-        return {"status": "disabled", "reason": "check budget is 0", "proposal_ids": ids}
+        return "check budget is 0"
+    return None
+
+
+def _request(ids: list[str]) -> dict:
+    disabled = checks_disabled_reason()
+    if disabled is not None:
+        return {"status": "disabled", "reason": disabled, "proposal_ids": ids}
+    config = get_memory_config() or {}
     eligible, skipped = _eligible(ids, config)
     if not eligible:
         return {"status": "none", "proposal_ids": [], "skipped": skipped}

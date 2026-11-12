@@ -112,7 +112,10 @@ def test_envelope_keys(seeded):
         "add_menu",
         "narrowed",
         "lede",
+        "destination",
         "folder_peek",
+        "knowledge_map",
+        "knowledge",
         "is_admin",
         "user_id",
     }
@@ -189,6 +192,97 @@ def test_narrowed_mode(seeded, monkeypatch):
     assert body["add_menu"]["build"] is False and body["add_menu"]["source"] is False
     assert body["add_menu"]["upload"] is True
     assert "shelf" in body["lede"]
+
+
+@pytest.mark.parametrize(
+    ("destination", "sections", "package"),
+    [
+        ("data_packages", {"data_package", "recipe"}, True),
+        ("memory", {"memory_domain"}, False),
+        ("marketplace", {"skill", "plugin", "mcp_source"}, False),
+    ],
+)
+def test_named_destination(seeded, monkeypatch, destination, sections, package):
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: True)
+    r = seeded["client"].get(
+        "/api/library/page", params={"destination": destination}, headers=_auth(seeded["admin_token"])
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["narrowed"] is True
+    assert {s["key"] for s in body["sections"]} <= sections
+    assert body["destination"]["key"] == destination
+    assert body["destination"]["empty"]["title"]
+    assert body["add_menu"]["package"] is package and body["add_menu"]["upload"] is False
+    if destination != "memory":
+        assert body["destination"]["received_items"] is None
+
+
+def test_destination_is_refused_when_unknown_or_switched_off(seeded, monkeypatch):
+    def get(destination):
+        return seeded["client"].get(
+            "/api/library/page", params={"destination": destination}, headers=_auth(seeded["admin_token"])
+        )
+
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: False)
+    assert get("data_packages").status_code == 404
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: True)
+    assert get("agents").status_code == 422
+
+
+def test_knowledge_flag_is_false_by_default(seeded):
+    assert _page(seeded)["knowledge"] is False
+
+
+def test_knowledge_drops_memory_from_the_plain_page_only(seeded, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_knowledge_enabled", lambda: True)
+    body = _page(seeded, "admin_token")
+    assert body["knowledge"] is True
+    assert "memory_domain" not in {s["key"] for s in body["sections"]}
+    r = seeded["client"].get(
+        "/api/library/page", params={"destination": "memory"}, headers=_auth(seeded["admin_token"])
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["destination"]["key"] == "memory"
+    r = seeded["client"].get(
+        "/api/library/page", params={"destination": "data_packages"}, headers=_auth(seeded["admin_token"])
+    )
+    assert r.status_code == 404
+
+
+def test_knowledge_makes_tabs_counts_and_definitions_consistent(seeded, monkeypatch):
+    before = _page(seeded, "admin_token")
+    monkeypatch.setattr("app.instance_config.get_knowledge_enabled", lambda: True)
+    body = _page(seeded, "admin_token")
+    memory = sum(s["count"] for s in before["sections"] if s["key"] == "memory_domain")
+    by_key = {t["key"]: t["count"] for t in before["tabs"]}
+    assert {t["key"]: t["count"] for t in body["tabs"]}["knowledge"] == by_key["knowledge"] - memory
+    assert body["counts"]["knowledge"] == before["counts"]["knowledge"] - memory
+    assert body["definitions"] is None
+
+
+def test_knowledge_keeps_the_narrowed_library_when_named_destinations_are_on(seeded, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_knowledge_enabled", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: True)
+    body = _page(seeded, "admin_token")
+    assert body["narrowed"] is True and body["knowledge"] is True
+    assert {s["key"] for s in body["sections"]} <= {"files", "data_app"}
+
+
+@pytest.mark.parametrize(
+    ("key", "switch", "expected"),
+    [
+        ("data_packages_named", False, "/library?section=data_package"),
+        ("memory_named", False, "/library?section=memory_domain"),
+        ("data_packages_named", True, None),
+        ("memory_named", True, None),
+    ],
+)
+def test_destination_pages_fall_back_to_the_library_band(key, switch, expected, monkeypatch):
+    from app.web.spa import REDIRECTS
+
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: switch)
+    assert REDIRECTS[key](None, None) == expected
 
 
 def test_mark_journey_fires(seeded, monkeypatch):
@@ -275,10 +369,66 @@ def test_facets_alias(seeded, monkeypatch):
     assert set(alias.json()) == {"values"}
 
 
-def test_legacy_mirror_serves_the_jinja_page(seeded):
-    r = seeded["client"].get("/_legacy/library", headers=_auth(seeded["analyst_token"]))
-    assert r.status_code == 200
-    assert "<html" in r.text.lower()
+@pytest.mark.parametrize(
+    ("named", "plugins", "query", "expected"),
+    [
+        (False, True, "sel=mcp_source%3Alin", None),
+        (False, False, "view=plugins&sel=plugin%3Ax", "/library?view=skills&sel=plugin%3Ax"),
+        (True, True, "sel=mcp_source%3Alin&connected=lin", "/settings/connections?source=lin&connected=lin"),
+        (True, False, "view=skills&q=lint", "/marketplace?view=skills&q=lint"),
+    ],
+)
+def test_plugins_keeps_the_named_destinations_layout(named, plugins, query, expected, monkeypatch):
+    from starlette.requests import Request
+
+    from app.web.spa import REDIRECTS
+
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: named)
+    monkeypatch.setattr("app.web.spa.get_plugins_destination_enabled", lambda: plugins)
+    request = Request(
+        {"type": "http", "method": "GET", "path": "/plugins", "query_string": query.encode(), "headers": []}
+    )
+    assert REDIRECTS["plugins_named"](request, None) == expected
+
+
+@pytest.mark.parametrize(
+    ("named", "plugins", "query", "expected"),
+    [
+        (True, False, "", None),
+        (True, False, "tab=my", "/marketplace?stack=in_stack"),
+        (True, False, "section=plugin&avail=Not+added", "/marketplace?view=plugins&avail=Not+added"),
+        (False, True, "tab=my", "/plugins?avail=Added%2CAlways+on"),
+        (False, False, "", "/library?scope=available"),
+    ],
+)
+def test_marketplace_is_the_plugins_page_only_with_named_destinations(named, plugins, query, expected, monkeypatch):
+    from starlette.requests import Request
+
+    from app.web.spa import REDIRECTS
+
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: named)
+    monkeypatch.setattr("app.web.spa.get_plugins_destination_enabled", lambda: plugins)
+    request = Request(
+        {"type": "http", "method": "GET", "path": "/marketplace", "query_string": query.encode(), "headers": []}
+    )
+    assert REDIRECTS["marketplace_named"](request, None) == expected
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [("section=skill", "/plugins?view=skills"), ("view=apps", "/apps"), ("section=files", None)],
+)
+def test_old_library_links_open_plugins_when_it_is_on(query, expected, monkeypatch):
+    from starlette.requests import Request
+
+    from app.web.spa import REDIRECTS
+
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: False)
+    monkeypatch.setattr("app.web.spa.get_plugins_destination_enabled", lambda: True)
+    request = Request(
+        {"type": "http", "method": "GET", "path": "/library", "query_string": query.encode(), "headers": []}
+    )
+    assert REDIRECTS["library_named"](request, None) == expected
 
 
 @pytest.mark.parametrize(

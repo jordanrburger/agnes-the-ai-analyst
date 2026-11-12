@@ -8,9 +8,20 @@ requires: agent_topics
 
 ## What a topic is
 
-Next to your main conversation with an agent you can keep **topics**: a client, a project, a recurring question. Each topic has its own title, its own history and its own unread mark, and the agent keeps the topics apart. A topic is private to you in the same way the main conversation is: the agent's owner cannot read it.
+Next to your main conversation with an agent you can keep **topics**: a client, a project, a recurring question. Each topic has its own title, its own history and its own unread mark, and the agent keeps the topics apart. A title is plain text of up to 120 characters: line breaks, control characters and invisible formatting marks such as right-to-left overrides are refused, emoji are fine. A topic is private to you in the same way the main conversation is: the agent's owner cannot read it.
 
 You open a topic yourself, or the agent opens one when you ask it to or when it meets a new matter while it works on its own, for example in a schedule. You can have a limited number of open topics with one agent; your administrator sets it, 20 by default. When you reach it, mark a resolved topic done to free a place.
+
+If your administrator enables lightweight conversations, a new private web
+topic with an agent you own can use the smaller model for its conversation.
+An explicitly chosen agent model takes precedence. The topic keeps its history
+across reconnects and runtime changes; see [Automatic model choice](/documentation/chats#automatic-model-choice)
+for how this mode differs from switching tiers during an answer.
+
+Where enabled, a topic can keep
+[background work](/documentation/background-runs) running while you continue
+talking. The result returns to the originating topic, and its run details
+keep the delivery state of task changes.
 
 ## Marking done and reopening
 
@@ -38,6 +49,8 @@ agnes chat topics revenue-analyst --closed
 agnes chat topic reopen <topic id>
 ```
 
+Where an agent was shared with you, use the slug `agnes chat conversations` shows for it. If you own an agent with the same slug, the slug means yours; pass the shared agent's id to use that one instead. A slug that two shared agents have asks you to pass the id.
+
 `agnes chat topics` marks topics with something you have not read with a `*`.
 `agnes chat topic read <topic id> --seq N` marks one topic read up to the
 agent's post number `N`, and leaves your main conversation and other topics as
@@ -46,7 +59,7 @@ one list.
 
 ## The agent writes to you
 
-An agent can post a message to you without you typing to it: when a schedule it runs finishes, when a trigger fires, or when you ask it in a chat to put something into another topic. The message goes to your main conversation or to the topic it names, and a new matter can get a new topic of its own. It never goes into a done topic, and never into the conversation the agent is answering, where its reply already is. Posting is limited per run, so one run cannot flood you.
+An agent can post a message to you without you typing to it: when a schedule it runs finishes, when a trigger fires, or when you ask it in a chat to put something into another topic. The message goes to your main conversation or to the topic it names, and a new matter can get a new topic of its own. It never goes into a done topic. A run answering directly in a conversation does not also post a second copy of that answer; separately accepted background work can return its result while you continue another answer. Posting is limited per run, so one run cannot flood you.
 
 The next time you write in that conversation or topic, the agent is shown what it posted since your last message, up to the ten most recent and with long posts shortened, so you can answer a post without repeating it. Say again anything that matters if you suspect it was cut.
 

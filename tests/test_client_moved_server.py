@@ -50,6 +50,25 @@ class TestMovedServerHook:
         # And a remedy the user can actually run.
         assert "AGNES_SERVER" in err
 
+    @pytest.mark.parametrize(
+        "location",
+        [
+            "https://team.cloudflareaccess.com/cdn-cgi/access/login/agnes.old.example?kid=1",
+            "https://agnes.old.example/cdn-cgi/access/login",
+        ],
+    )
+    def test_access_gateway_login_redirect_is_not_reported_as_a_move(self, location, monkeypatch):
+        from cli.client import _check_moved_server
+        from cli.server_moved import classify_redirect, edge_auth_message, redirect_target
+
+        monkeypatch.setenv("AGNES_SERVER", "https://agnes.old.example")
+        resp = _redirect_response(302, location, "https://agnes.old.example/api/v1/agents")
+        with pytest.raises(RedirectHardStop) as exc:
+            _check_moved_server(resp)
+        assert exc.value.user_message == edge_auth_message(302, "https://agnes.old.example")
+        assert classify_redirect(location, "https://agnes.old.example")[0] == "edge_auth_required"
+        assert redirect_target(location, "https://agnes.old.example") == ""
+
     def test_success_response_is_untouched(self):
         from cli.client import _check_moved_server
 

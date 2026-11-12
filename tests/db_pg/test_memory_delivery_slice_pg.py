@@ -321,7 +321,7 @@ def test_a_staff_domain_proposal_gets_a_verdict_and_reaches_no_real_session(worl
 def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
     import sqlalchemy as sa
 
-    from app.api.kai import _memory_rule_members
+    from app.api.kai import _session_memory_members
     from app.chat.memory_rules import materialize_memory_rules
     from src.corporate_memory.check_runner import Catalog, run_checks
     from src.db_pg import get_engine
@@ -359,5 +359,5 @@ def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
     materialize_memory_rules(RUNNER, workspace)
     written = [p.read_text(encoding="utf-8") for p in workspace.rglob("*") if p.is_file()]
     assert not any(marker in body for body in written)
-    engine = b"\n".join(_memory_rule_members(_runner_session("chk-group"), None, None).values()).decode()
+    engine = b"\n".join(_session_memory_members(_runner_session("chk-group"), None, None).values()).decode()
     assert marker not in engine

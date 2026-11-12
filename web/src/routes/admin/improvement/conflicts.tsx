@@ -1,4 +1,4 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import { IndexPage, SectionTabs, ViewTabs } from '../../../patterns'
@@ -9,15 +9,18 @@ import {
   inConflictView,
   type ConflictView,
 } from '../../../features/improvement/conflict-columns'
-import { CONFLICTS_PATH, improvementTabs, proposalPath } from '../../../features/improvement/paths'
-import { proposalSearchText } from '../../../features/improvement/proposal-columns'
 import {
-  listSearch,
-  useListState,
-  viewHref,
-  type ListSearch,
-} from '../../../features/improvement/listState'
+  CONFLICT_FILTER,
+  CONFLICTS_PATH,
+  fiveTabsOn,
+  improvementTabs,
+  REVIEW_GUIDE_MENU,
+  proposalPath,
+} from '../../../features/improvement/paths'
+import { proposalSearchText } from '../../../features/improvement/proposal-columns'
+import { listSearch, useListState, viewHref, type ListSearch } from '../../../patterns/listState'
 import type { ProposalSummary } from '../../../features/improvement/types'
+import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
 const SUBTITLE =
   'Where memory items disagree with each other or with what people said. Open one to choose the statement that wins; the others are retired.'
@@ -32,6 +35,19 @@ function viewSearch(raw: Record<string, unknown>): { view?: ConflictView } {
 
 export const Route = createFileRoute('/admin/improvement/conflicts')({
   validateSearch,
+  beforeLoad: ({ context, search: routed }) => {
+    if (!fiveTabsOn(context.bootstrap)) return
+    const search = validateSearch(routed)
+    throw redirect({
+      to: '/admin/improvement',
+      search: {
+        ...(search.view === 'settled' ? { view: 'applied' as const } : {}),
+        ...(search.q ? { q: search.q } : {}),
+        f: { ...search.f, ...CONFLICT_FILTER },
+      },
+      replace: true,
+    })
+  },
   component: ConflictsRoute,
 })
 
@@ -39,7 +55,8 @@ function ConflictsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const view = search.view ?? 'open'
   const update = useCallback(
     (patch: ListSearch) =>
@@ -54,7 +71,7 @@ function ConflictsRoute() {
 
   const conflicts = useQuery({
     queryKey: ['improvement', 'proposals', 'conflicts'],
-    queryFn: () => client.proposals({ target_kind: 'memory', action: 'resolve_conflict' }),
+    queryFn: () => client.proposals({ target_kind: 'memory', action: ['resolve_conflict'] }),
   })
   const itemIds = useMemo(
     () =>
@@ -78,7 +95,11 @@ function ConflictsRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, CONFLICTS_PATH)} />}
       views={
         <ViewTabs

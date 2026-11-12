@@ -43,6 +43,7 @@ def _app_row(**overrides: object) -> dict:
         "description_override": None,
         "last_request_at": now,
         "last_deploy_at": now,
+        "trashed_at": None,
         "created_at": now,
         "updated_at": now,
     }
@@ -55,11 +56,16 @@ def test_data_app_out_keeps_every_field_serialize_returns():
     expected = {
         **_serialize(row, {"subdomain_base": ""}),
         "owner_email": "owner@example.com",
+        "owner_name": "Owner Person",
+        "visibility": "workspace",
+        "sent_to_me": False,
         "cover_url": None,
+        "visible_as_admin": False,
         "my_role": "owner",
         "can_edit": True,
         "opens_total": None,
         "opens_unique": None,
+        "my_labels": None,
     }
 
     dumped = DataAppOut.model_validate(expected).model_dump()

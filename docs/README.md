@@ -52,16 +52,20 @@ Deploying, configuring, and running an Agnes instance.
 - [`runbooks/892-spurious-rollback.md`](runbooks/892-spurious-rollback.md) — incident runbook: a post-merge smoke test that failed for reasons other than the image
 - [`runbooks/wal-recovery.md`](runbooks/wal-recovery.md) — incident runbook: recovering `system.duckdb` from a WAL-replay failure
 - [`runbooks/incident-bundle.md`](runbooks/incident-bundle.md) — incident runbook: collecting a redacted evidence bundle (restarts, OOM, stalls, Postgres, audit log) for a time window on the VM
+- [`runbooks/querying-production-db.md`](runbooks/querying-production-db.md) — runbook: `EXPLAIN` first, read-only and with a `statement_timeout`, before any query on a production database
 - [`runbooks/desktop-web-chat-gap.md`](runbooks/desktop-web-chat-gap.md) — runbook: measure from `llm_calls` whether the desktop client's better answers are an agent-profile difference
+- [`runbooks/maintainer-access.md`](runbooks/maintainer-access.md) — runbook: enabling Maintainer access for a person and revoking it
 - [`branding.md`](branding.md) — rebranding an instance with a brand file (`AGNES_BRAND_FILE` / `instance.brand_file`): colours, shell, logos, the contrast warnings
 - [`../SECURITY.md`](../SECURITY.md) — threat model, trust boundaries, known limitations, operator security checklist
 - [`RBAC.md`](RBAC.md) — access control: groups, members, resource grants
 - [`embedded-pages.md`](embedded-pages.md) — the reviewed list of older pages Agnes may frame inside its own Inbox pane, and the rule that keeps every other page unframeable
 - [`facts-fragmentation-audit.md`](facts-fragmentation-audit.md) — read-only report on duplicate nodes in the fact graph: surplus nodes per type, which clusters span disjoint collections, and what today's ingest rules already catch
+- [`facts-quality-report.md`](facts-quality-report.md) — read-only before-and-after measure of Knowledge Graph quality: counts, known Entities, named checks and a capped evidence sample, with what each number can't tell you
 - [`table-access-policies.md`](table-access-policies.md) — per-table SQL policies: row filtering + column masking by caller identity
 - [`source-permissions.md`](source-permissions.md) — BigQuery passthrough: reads under each person's own Google credential, refusals and their next steps
 - [`user-documentation.md`](user-documentation.md) — the end-user guide shipped in every instance (`app/user_docs/`, served at `/documentation`): page format, the per-instance rules, and how to keep it true
 - [`artifacts.md`](artifacts.md) — publish self-contained HTML/Markdown documents to a stable link: enabling (host, DNS, bucket), sharing, versions/proposals/review, design systems, agent surfaces, security model, GC
+- [`workflows.md`](workflows.md) — declarative workflows stored as Artifacts: the language, the action contracts, the validator, and the data-model rules (identity, approvals, receipts, budget, lifecycle) behind the `agent_workflows` switch
 - [`sharepoint-extraction.md`](sharepoint-extraction.md) — operator walkthrough: SharePoint from zero to the first crawl (enable, connect, preview redaction, run, scale, optional LLM stages)
 - [`sharepoint-delta-and-permissions.md`](sharepoint-delta-and-permissions.md) — empirical reference: what the Graph delta feeds (drive, folder, list, sites) report for every content and permission action, what they hide, how to reconcile, and the SharePoint permission model (principals, roles, layers)
 - [`anonymization.md`](anonymization.md) — file-source anonymize-in-front pipeline: what the connect wizard's checkbox does, the per-instance key, and "requested" vs. "declared" badge semantics
@@ -73,6 +77,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md) — Microsoft Entra ID OAuth setup, single-tenant enforcement + trust model
 - [`auth-sso-entra.md`](auth-sso-entra.md) — external SSO sign-in (runtime-configured OIDC; the `entra` preset): setup checklist, trust model, identity capture
 - [`auth-sso-okta.md`](auth-sso-okta.md) — external SSO sign-in through Okta (the `okta` preset, and `generic` for any other OIDC issuer): Okta-side setup, issuer pinning, `sub` as the identity, how it combines with Google sign-in and the Okta group source
+- [`auth-mcp-edge-identity.md`](auth-mcp-edge-identity.md) — an identity-aware edge proxy (e.g. Cloudflare Access) in front of the MCP endpoint: assertion header, `mcp_edge_identity` keys, read-only tool profile, audit, trust model
 - [`auth-groups.md`](auth-groups.md) — Google Workspace group sync
 - [`auth-group-sources.md`](auth-group-sources.md) — Okta and Microsoft Entra ID group sources: service app setup, identity matching, outcomes
 - [`admin/query-modes.md`](admin/query-modes.md) — table registration query modes, and `server_only` for queryable-but-never-distributed tables
@@ -92,6 +97,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`corporate-memory-v2.md`](corporate-memory-v2.md) — corporate memory (the only store since the legacy `knowledge_items` store was removed in M7 part B, #3838): the item store, the review queue, the `memory_domain_curation` grant, the hourly improvement agent and delivery. The legacy governance design and v1 ADR are in [`archive/`](archive/README.md)
 - [`gcp-logging.md`](gcp-logging.md) — shipping container logs to Google Cloud Logging (fluentd driver + Ops Agent)
 - [`datadog-logging.md`](datadog-logging.md) — shipping container logs to Datadog instead (json-file driver + host agent)
+- [`otel-collector.md`](otel-collector.md) — sending VM monitoring to an OpenTelemetry backend, next to Datadog
 - [`load-testing.md`](load-testing.md) — measuring a live instance under concurrent load: throwaway identities, a journey driven over the web-chat WebSocket, and the server-side capture the dashboards cannot see
 - [`operator/news-content-guide.md`](operator/news-content-guide.md) — editorial guidelines for in-app news content
 - [Cloud-hosted Claude Code](cloud-chat.md) — zero-install web + Slack
@@ -115,16 +121,17 @@ Working on the Agnes codebase.
 - [`diagrams/`](diagrams/) — the architecture figures: three layered views (platform, analyst loop, query routing) and five [C4](https://c4model.com/) views (context, containers, and components for the application, data plane and agent runtime), all generated by [`../scripts/dev/gen_architecture_diagrams.py`](../scripts/dev/gen_architecture_diagrams.py)
 - [`architecture.md`](architecture.md) — detailed architecture reference (module map, extract.duckdb contract, components)
 - [`product/vision.md`](product/vision.md) — product vision and design envelope (MVP draft): observed facts plus the open product decisions V1–V11
-- [`../CLAUDE.md`](../CLAUDE.md) — project instructions for AI agents working in this repo
+- [`../CLAUDE.md`](../CLAUDE.md) — hard rules and a routing map for AI agents changing this repo
 - [`codex-development.md`](codex-development.md) — developing Agnes with Codex: trust, hooks in worktrees, the generated kit layer, known gaps
 - [`development.md`](development.md) — logging, request correlation, debug toolbar
 - [`feature-flags.md`](feature-flags.md) — canonical feature-flag convention (`feature_enabled`, the `FEATURE_FLAGS` registry, admin inventory)
 - [`superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md`](superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md) — the web frontend direction: language-agnostic contracts (brand schema, UI vocabulary, typed OpenAPI) under a React + TypeScript SPA replacing Jinja pages route by route
 - [`local-development.md`](local-development.md) — `LOCAL_DEV_MODE` setup (what's mocked vs. real)
-- [`frontend-gates.md`](frontend-gates.md) — the frontend parity and accessibility gates (`web/gates/`): the rendering contract, the gate manifest in `web/pages/`, the shrink-only a11y allowlist, running them locally
+- [`frontend-gates.md`](frontend-gates.md) — the frontend accessibility, layout and guard gates (`web/gates/`): the rendering contract, the gate manifest in `web/pages/`, the shrink-only a11y allowlist, running them locally
 - [`RELEASING.md`](RELEASING.md) — release process, deploy workflows, CI quirks
+- [`container-images.md`](container-images.md) — the private registries every image comes from, how a bumped version reaches them, the approved manual-copy procedure and the references still to migrate
 - [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) — pre-merge checks for bootstrap-path changes
-- [`frontend-spa.md`](frontend-spa.md) — React SPA pages: the shell, `web/pages/`, the `/_legacy` twin, adding or flipping a page.
+- [`frontend-spa.md`](frontend-spa.md) — React SPA pages: the shell, `web/pages/`, the patterns, adding a page.
 - [`ux-principles/`](ux-principles/) — UX principles: user-facing rules every UI change follows, one entry per principle with its enforcement and known gaps; the agent index is `.claude/rules/ux-principles.md`.
 - [`marketplace.md`](marketplace.md) — Claude Code marketplace ingestion + re-serving internals
 - [`global-distribution.md`](global-distribution.md) — Agnes skills + data in every repository (user-scope layer, remote MCP, fleet managed settings)

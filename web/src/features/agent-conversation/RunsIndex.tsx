@@ -1,5 +1,6 @@
 import { Button, ButtonInline, SearchInput } from '@keboola/design'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { runReadingOn } from '../../patterns/runReading'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ActivityList,
   FacetChips,
@@ -10,7 +11,6 @@ import {
   type FacetSelection,
 } from '../../patterns'
 import { applyFacets } from '../../patterns/facets'
-import { Muted } from '../agents-list/agentParts'
 import {
   matchesTerm,
   runFoldKey,
@@ -32,6 +32,7 @@ export function RunsIndex({
   onSelection,
   scheduleNameOf,
   selectedId,
+  selectedPanel,
   onSelect,
   hasMore,
   fetchingMore,
@@ -44,6 +45,7 @@ export function RunsIndex({
   onSelection: (next: FacetSelection) => void
   scheduleNameOf: (run: IndexRun) => string | undefined
   selectedId: string | null
+  selectedPanel?: ReactNode
   onSelect: (run: IndexRun) => void
   hasMore: boolean
   fetchingMore: boolean
@@ -78,8 +80,8 @@ export function RunsIndex({
   }, [all, hasMore, fetchingMore, onMore, runs.length])
 
   if (state === 'loading') return <StateView state="loading" message="Loading runs…" />
-  if (state === 'error') return <Muted>Runs could not be loaded.</Muted>
-  if (runs.length === 0) return <Muted>No runs yet.</Muted>
+  if (state === 'error') return <StateView state="failed" message="Runs could not be loaded." />
+  if (runs.length === 0) return <StateView state="empty" message="No runs yet." />
 
   const feed = (items: IndexRun[], recent: boolean) => (
     <ActivityList
@@ -93,9 +95,10 @@ export function RunsIndex({
       tag={scheduleFiltered ? undefined : scheduleNameOf}
       foldKey={runFoldKey}
       selectedId={selectedId}
+      selectedPanel={selectedPanel}
       onActivate={onSelect}
       clamp={1}
-      grouped={!recent}
+      grouped={runReadingOn() || !recent}
       limit={recent ? RECENT : undefined}
     />
   )
@@ -121,7 +124,6 @@ export function RunsIndex({
         <div className="run-index__controls">
           <SearchInput
             type="search"
-            sizing="small"
             className="run-index__search"
             placeholder="Search runs"
             aria-label="Search runs"
@@ -154,7 +156,11 @@ export function RunsIndex({
       {term.trim() && hasMore ? (
         <p className="run-index__note">Searching the last {runs.length} runs</p>
       ) : null}
-      {shown.length === 0 ? <Muted>Nothing matches.</Muted> : feed(shown, false)}
+      {shown.length === 0 ? (
+        <StateView state="nothing_found" message="No runs match." />
+      ) : (
+        feed(shown, false)
+      )}
       {hasMore ? (
         <div ref={sentinel}>
           <Button variant="invisible" size="small" onClick={onMore} disabled={fetchingMore}>

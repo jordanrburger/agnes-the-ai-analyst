@@ -92,7 +92,12 @@ def _reason(tool: dict[str, Any], source: dict[str, Any], caller_view: Any) -> s
         return "source_hidden"
     from app.auth.access import _user_group_ids
 
-    if not tool_registry_repo().is_granted_to_groups(tool.get("tool_id"), list(_user_group_ids(caller_id))):
+    groups = sorted(_user_group_ids(caller_id))
+    granted_ids = memoized(
+        ("granted_tool_ids", tuple(groups)),
+        lambda: tool_registry_repo().granted_tool_ids_for_groups(groups),
+    )
+    if tool.get("tool_id") not in granted_ids:
         return "no_grant"
     return "source_hidden"
 
@@ -380,9 +385,10 @@ def _resolve_engine(
     rows = tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=False)
     scope = connection_scope_ids(authority)
 
+    person_callable = _admin_callable(rows, sources) if _person_is_admin(person_id) else frozenset()
     tools: list[ToolRowOut] = []
     hidden = 0
-    for row in _candidates(rows, members, scope, authority):
+    for row in _candidates(rows, members, scope, authority, person_callable):
         source = sources.get(row["source_id"])
         member = row["tool_id"] in members
         status, code, asks_approval = _row_status(
@@ -397,7 +403,7 @@ def _resolve_engine(
             access_verdict=passthrough_access_verdict,
             forward_verdict=passthrough_forward_verdict,
         )
-        if not _disclosable(viewer, person_id, row, code, member):
+        if row["tool_id"] not in person_callable and not _disclosable(viewer, person_id, row, code, member):
             hidden += 1
             continue
         source_name = (source or {}).get("name") or row["source_id"]
@@ -437,11 +443,32 @@ def _resolve_engine(
     )
 
 
+def _person_is_admin(person_id: str) -> bool:
+    from app.auth.elevation import admin_reach
+    from app.switches import switch_value
+
+    return bool(person_id) and bool(switch_value("connection_agent_tool_grants")) and admin_reach(person_id, rolling_out=True)
+
+
+def _admin_callable(rows: list[dict[str, Any]], sources: dict[str, dict[str, Any]]) -> frozenset:
+    from src.wallet.access_classify import without_purchased
+
+    usable = [
+        row
+        for row in rows
+        if row.get("enabled", True)
+        and row["source_id"] in sources
+        and sources[row["source_id"]].get("enabled", True)
+    ]
+    return frozenset(row["tool_id"] for row in without_purchased(usable, key="source_id"))
+
+
 def _candidates(
     rows: list[dict[str, Any]],
     members: dict[str, dict[str, Any]],
     scope: frozenset | None,
     authority: Any,
+    person_callable: frozenset = frozenset(),
 ) -> list[dict[str, Any]]:
     if scope is not None:
         return [row for row in rows if row["source_id"] in scope]
@@ -457,7 +484,7 @@ def _candidates(
     granted = {tool["tool_id"] for tool in repo.list_passthrough_for_groups(group_ids)}
     out = []
     for row in rows:
-        if row["tool_id"] in members or row["tool_id"] in granted:
+        if row["tool_id"] in members or row["tool_id"] in granted or row["tool_id"] in person_callable:
             out.append(row)
         elif not row.get("enabled", True) and repo.is_granted_to_groups(row["tool_id"], group_ids):
             out.append(row)

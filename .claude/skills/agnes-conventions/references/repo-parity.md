@@ -19,7 +19,7 @@ instantiate a repo class directly.
    - add a `_REGISTRY` entry with **only** the `PG` backend:
      `"<name>": {PG: ("src.repositories.<name>_pg", "<Name>PgRepository")}`;
    - add the factory fn `def <name>_repo() -> Any: return _build("<name>")`.
-3. No test of its own by default; add `tests/db_pg/test_<name>_pg.py` only for non-obvious logic (constraints, concurrency) per `CLAUDE.md` → *Tests are the exception, not the default*.
+3. No test of its own by default; add `tests/db_pg/test_<name>_pg.py` only for non-obvious logic (constraints, concurrency) per `CONTRIBUTING.md` → *Tests are the exception, not the default*.
 4. A route that can reach this repo while the active backend is DuckDB
    raises `src.repositories.RequiresPostgresBackend` automatically (the
    factory does this for any PG-only entry) — the app-wide handler in

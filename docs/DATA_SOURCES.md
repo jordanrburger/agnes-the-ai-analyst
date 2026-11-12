@@ -616,11 +616,15 @@ Two details worth knowing:
   Spark permits duplicate column names, so the returned column list is checked
   and the rows are refused rather than handed over.
 
-`/api/v2/scan` is the one surface that still refuses a policied Databricks
-table (`policy_unsupported_on_scan_engine`). It has no caller-authored
-statement to substitute a policy into — it builds one from `table_id` +
-`select` + `where` — so it points you at `agnes query --remote`, which does
-enforce, or at a materialized row whose scan reads a local parquet.
+`/api/v2/scan` refuses a policied Databricks table
+(`policy_unsupported_on_scan_engine`) unless the `access_policy_remote_surfaces`
+switch is on and the Unity Catalog attach below is enabled. It has no
+caller-authored statement to substitute a policy into — it builds one from
+`table_id` + `select` + `where` — so with the switch off it points you at
+`agnes query --remote`, which does enforce, or at a materialized row whose scan
+reads a local parquet; with it on, the built statement runs through the same
+policied warehouse execution `--from-query` uses, and the estimate counts the
+policied rows the same way.
 
 ### Unity Catalog ATTACH (experimental, off by default)
 

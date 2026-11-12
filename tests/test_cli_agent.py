@@ -697,3 +697,48 @@ class TestMemorySuggest:
             result = runner.invoke(app, ["agent", "memory", "suggest", "research", "mem_1"])
         assert result.exit_code == 1
         assert "organization_scope_unavailable" in result.output
+
+
+class TestAskWithoutSlug:
+    @pytest.fixture(autouse=True)
+    def _no_discovery(self):
+        with patch("cli.commands.agent._list_accessible_agents", return_value=None):
+            yield
+
+    def test_a_prompt_alone_asks_the_chief_of_staff(self):
+        mine = _resp(200, {"id": "ag_cos", "slug": "chief-of-staff", "name": "Chief of Staff"})
+        with (
+            patch("cli.lib.chief_of_staff.api_get", return_value=mine) as got,
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as posted,
+        ):
+            result = runner.invoke(app, ["ask", "what is on today?"])
+        assert result.exit_code == 0, result.output
+        assert got.call_args.args[0] == "/api/v1/me/chief-of-staff"
+        assert posted.call_args.args[0] == "/api/v1/agents/chief-of-staff/responses"
+        assert posted.call_args.kwargs["json"]["input"] == "what is on today?"
+
+    def test_switch_off_names_an_agent_instead(self):
+        off = _resp(404, {"detail": {"code": "chief_of_staff_disabled"}})
+        with patch("cli.lib.chief_of_staff.api_get", return_value=off), patch("cli.commands.agent.api_post") as posted:
+            result = runner.invoke(app, ["agent", "ask", "what is on today?"])
+        assert result.exit_code == 1
+        assert "agnes agent ask <slug>" in result.output
+        posted.assert_not_called()
+
+    def test_a_lone_slug_is_not_sent_as_a_prompt(self):
+        with patch("cli.lib.chief_of_staff.api_get") as got, patch("cli.commands.agent.api_post") as posted:
+            result = runner.invoke(app, ["agent", "ask", "research"])
+        assert result.exit_code == 2
+        assert 'agnes agent ask research "<prompt>"' in result.output
+        got.assert_not_called()
+        posted.assert_not_called()
+
+
+class TestResolveAgentById:
+    def test_an_id_is_read_directly_so_an_admin_reaches_another_owners_agent(self):
+        from cli.commands.agent import _resolve_agent
+
+        agent_id = "6f1c2f6e-2b0b-4f0e-9d63-0d3b7a1f0a11"
+        with patch("cli.commands.agent.api_get", return_value=_resp(200, {"id": agent_id})) as mock_get:
+            assert _resolve_agent(agent_id)["id"] == agent_id
+        assert [c.args[0] for c in mock_get.call_args_list] == [f"/api/v1/agents/{agent_id}"]

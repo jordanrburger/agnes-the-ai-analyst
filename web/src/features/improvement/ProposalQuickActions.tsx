@@ -1,33 +1,46 @@
 import { Button } from '@keboola/design'
-import { InfoTip } from '../../patterns'
 import { proposalTitle } from './proposal-columns'
-import type { ProposalSummary } from './types'
+import type { Domain, ProposalSummary } from './types'
+import { needsDeciderText } from './who-decides'
 
 export interface ProposalQuickActionsProps {
   proposal: ProposalSummary
+  domains: readonly Domain[]
   onApprove: (proposal: ProposalSummary) => void
   onReject: (proposal: ProposalSummary) => void
+  statusShown?: boolean
+  holdApprove?: boolean
 }
 
-export function ProposalQuickActions({ proposal, onApprove, onReject }: ProposalQuickActionsProps) {
-  const title = proposalTitle(proposal)
+export function ProposalQuickActions({
+  proposal,
+  domains,
+  onApprove,
+  onReject,
+  statusShown = false,
+  holdApprove = false,
+}: ProposalQuickActionsProps) {
+  const title = proposalTitle(proposal, statusShown)
+  if (!proposal.can_decide && statusShown) return null
   if (!proposal.can_decide)
     return (
-      <InfoTip label={`Why you cannot decide ${title}`}>
-        Only an admin, or a curator of every domain this proposal names, can decide it.
-      </InfoTip>
+      <span>
+        {proposal.who_decides ? needsDeciderText(proposal.who_decides, domains) : 'Needs an admin'}
+      </span>
     )
   return (
     <>
-      <Button
-        type="button"
-        size="small"
-        variant="secondary"
-        aria-label={`Approve ${title}`}
-        onClick={() => onApprove(proposal)}
-      >
-        Approve
-      </Button>
+      {proposal.target_kind !== 'skill' && !holdApprove && (
+        <Button
+          type="button"
+          size="small"
+          variant="secondary"
+          aria-label={`Approve ${title}`}
+          onClick={() => onApprove(proposal)}
+        >
+          Approve
+        </Button>
+      )}
       <Button
         type="button"
         size="small"

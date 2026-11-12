@@ -2,6 +2,18 @@
 
 # Deployment Guide
 
+**Runtime shape.** Every deployment path below runs Agnes as **one app process**
+(`AGNES_ROLE=all`, one uvicorn worker), behind Caddy when the proxy runs
+(the `tls` profile; otherwise on port 8000 directly), with the **in-memory
+coordination backend and no Redis**. The shipped configurations add Redis
+in two opt-in shapes only: the extraction worker lane, which adds
+`extraction-worker` containers that run jobs while the web stays one
+process, and the `mtier` role-split profile, the only shipped shape with
+more than one web process behind the proxy. The
+table and the design rule that follows from it are in
+[`architecture.md` → *Runtime shape*](architecture.md#runtime-shape);
+[*Multi-process*](#multi-process) below covers the two opt-in shapes.
+
 Agnes supports two deployment paths. Pick the one that matches your use case.
 
 ## 1. Terraform — managed, multi-customer (recommended)
@@ -50,7 +62,7 @@ matches a bigger or smaller `machine_type`. Re-derived on EVERY boot
 | Postgres `random_page_cost` | fixed `1.1` (every data disk is `pd-ssd`) |
 | Postgres `max_parallel_workers_per_gather` | `min(4, vCPU / 8)` |
 | Postgres `jit` | fixed `off` (measured slower on this app's visibility CTEs) |
-| Postgres `shm_size` (Docker's `/dev/shm`) | `2% of RAM`, floored at `256 MiB` |
+| Postgres `shm_size` (Docker's `/dev/shm`) | `maintenance_work_mem + 2% of RAM`, floored at `256 MiB`: room for one parallel index build (HNSW included) on top of the earlier 2% allowance for parallel queries |
 | Postgres `max_connections` | `max(100, 15 + 15 + extraction_worker_replicas × 16 + 40)` — see *Sizing an extraction instance* below |
 
 Set an explicit value (e.g. `app_mem_limit = "8g"`) to override `"auto"`
@@ -198,7 +210,7 @@ What runs on the host:
 | `http_check` | `/readyz` (status code), `/api/health` (body — that endpoint is always 200), and the port-80 ACME redirect |
 | `tls` | certificate expiry for the domain and any alias |
 | `postgres` | both side-cars, via Autodiscovery on the `postgres` image: liveness, connection headroom, database size, XID wraparound |
-| `openmetrics` | the app's chat start latency (`agnes.chat.first_token_seconds`, `agnes.chat.model_start_seconds`) from its `/metrics`, configured by the `com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`, so it changes with the app image, not with the module |
+| `openmetrics` | the app's chat start latency (`agnes.chat.first_token_seconds`, `agnes.chat.model_start_seconds`) and per-endpoint HTTP latency and request counts (`agnes.http.request.duration.sum` / `.count`) and 5xx counts (`agnes.http.requests.count`) from its `/metrics`, configured by the `com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`, so it changes with the app image (the upgrader refreshes `docker-compose.yml` from it), not with the module |
 
 Three things to know:
 
@@ -244,10 +256,12 @@ The Postgres side-car check needs a monitoring role inside each container. A
 root-owned timer (`agnes-datadog-pg-role.timer`, every 15 min) creates a
 `datadog` role with `pg_monitor`, renders the check config with its password,
 and re-converges after a side-car volume is recreated. Verify a VM with
-`sudo datadog-agent status`. The check attributes its series to the side-car's
-container IP rather than the VM host, so the module renders `env:` and the
-VM's tag list into the check's instance tags — scope Postgres monitors by
-`env` and `compose_service`, never by `host`.
+`sudo datadog-agent status`. The check reports under the VM's own hostname
+(`exclude_hostname: true`), not under the side-car's container IP: that IP
+(`172.18.0.3`) is the same on every VM of the fleet, so series attributed to
+it mixed several instances' databases. The module also renders `env:` and the
+VM's tag list into the check's instance tags. Scope Postgres monitors by `env`
+and tell the side-cars apart by `compose_service`.
 
 ### VM capacity during a replacement
 
@@ -482,7 +496,7 @@ AGNES_PG_EFFECTIVE_CACHE_SIZE=19660MB
 AGNES_PG_WORK_MEM=64MB
 AGNES_PG_MAINTENANCE_WORK_MEM=2048MB
 AGNES_PG_MAX_PARALLEL_WORKERS_PER_GATHER=1
-AGNES_PG_SHM_SIZE=655m
+AGNES_PG_SHM_SIZE=2703m
 AGNES_PG_MAX_CONNECTIONS=100
 EOF
 ```
@@ -536,7 +550,7 @@ All three run the same `Caddyfile` and the same `tls` compose profile; nothing e
 
 #### What the mode does to the analyst install prompt
 
-The install prompt on `/home` (and `/setup`) adapts to the served certificate on its own — there is no switch to flip. `app/web/setup_instructions.py` renders a leading **"0) Trust the Agnes TLS certificate"** step only when `app/web/router.py`'s `_read_agnes_ca_pem` decides the client needs a trust bootstrap. That helper reads the fullchain at `AGNES_TLS_FULLCHAIN_PATH` (default `/data/state/certs/fullchain.pem`) and returns the PEM only when the chain cannot be proven publicly trusted:
+The install prompt on `/home` (and `/setup`) adapts to the served certificate on its own — there is no switch to flip. `app/web/setup_instructions.py` renders a leading **"0) Trust the Agnes TLS certificate"** step only when `app/web/tls_trust.py`'s `read_agnes_ca_pem` decides the client needs a trust bootstrap. That helper reads the fullchain at `AGNES_TLS_FULLCHAIN_PATH` (default `/data/state/certs/fullchain.pem`) and returns the PEM only when the chain cannot be proven publicly trusted:
 
 - **Let's Encrypt (mode A)** — nothing is written to that path at all (Caddy keeps issued certs in its own storage — the `caddy_data` volume on the plain compose chain, the host directory `/data/caddy` on a Terraform-deployed VM), and a chain that *is* placed there terminates in a root `certifi` already ships. Either way the helper returns nothing and the prompt renders **without** the trust block: shorter prompt, no `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` exports on analyst machines.
 - **Corporate CA (mode B) or self-signed** — the leaf is self-signed, or the chain terminates in a root no public trust store carries, so the PEM is inlined and the trust block is emitted automatically.
@@ -588,6 +602,12 @@ Run these after the first `up -d` with `CADDY_TLS` set:
 
 ##### Custom domain: when someone else holds the DNS zone
 
+The admin-facing walkthrough of the same move (what the DNS owner adds, what
+users notice, the sign-in redirect addresses) is the user documentation page
+[`admin-custom-domain`](../app/user_docs/admin-custom-domain.md), served on
+every instance at `/documentation/admin-custom-domain`; send that to the
+customer's IT.
+
 A hostname on a domain the operator does not run — the customer's own domain,
 say — needs nothing from its registrar and no zone credential. ACME proves
 **control of the hostname**, not ownership of the domain: HTTP-01 and
@@ -625,6 +645,15 @@ keeps renewing, so settle these with them before `DOMAIN` changes:
   `agnes.example.com` that covers the instance and its apps; on `example.com`
   it is every host anyone ever creates under the domain. Moving off the apex
   later is another full domain migration.
+- **App subdomains trust app authors with viewers' sessions.** With
+  `subdomain_base` set, an app's own script can plant a second `access_token`
+  cookie for a parent domain. That signs a viewer out, or into the author's
+  account. With a dedicated hostname the planted session cookie reaches the
+  main host through its parent domain; with an apex `DOMAIN`, it reaches only
+  the other app hosts. Turn
+  subdomains on only when app authors are trusted that far; see
+  [Hosted Data Apps](architecture.md#hosted-data-apps) → *Session cookie on app
+  subdomains*.
 - **Google sign-in needs the domain verified.** The OAuth consent screen's
   *Authorized domains* must list the redirect URI's registrable domain, and
   Google's brand verification requires proving ownership of it in Search
@@ -704,6 +733,12 @@ to the hostname you are leaving and Caddy serves it too, with its own cert:
   itself — issuer, token endpoint, every URL inside the discovery documents —
   stays canonical on both hostnames; only the *resource* identifier follows
   whichever hostname the client dialled.
+- **Session telemetry** (`/api/otlp/*`) is passed to the app as well. The
+  OTLP exporters in Claude Code and Codex do not follow redirects, so a 308
+  would drop every batch from a machine still configured with the old address.
+  Repoint `OTEL_EXPORTER_OTLP_ENDPOINT` (and Codex's `endpoint`) at `DOMAIN`
+  anyway: the alias keeps telemetry arriving until then, it does not replace
+  the change.
 - **Everything else** — other API clients, the CLI, `agnes pull` — gets a
   **308** (permanent, method- and body-preserving; a 301 would turn a `POST`
   into a `GET` with the body dropped, breaking `agnes push`).
@@ -997,7 +1032,7 @@ supported responses, pick one:
      complete "Claude as my assistant" experience despite being VPN-only,
      expose `/api/mcp/http*` and `/.well-known/*` instead — the same
      general, OAuth-authenticated MCP connector already documented as the
-     normal manual-connector flow at `/how-it-works#connect` (any signed-in
+     normal manual-connector flow at `/home#connect` (any signed-in
      user, full RBAC access as that user). This is the option that actually
      shows up in Claude Desktop/Claude.ai's own connector settings (Option
      A's plain REST endpoint does not); once connected, the signed-in user
@@ -1011,13 +1046,32 @@ supported responses, pick one:
    set `mcp.connector_ui_enabled: false` in `instance.yaml` (or
    `AGNES_MCP_CONNECTOR_UI_ENABLED=0`) — see [`CONFIGURATION.md`](CONFIGURATION.md).
    This hides the user-facing install instructions (`/me/ai-connector`,
-   `/mcp-connect`, the MCP tab of `/how-it-works#connect`, and their nav
+   `/mcp-connect`, the MCP tab of `/home#connect`, and their nav
    entries) so users on a private-network-only instance are never shown a
    setup path that cannot work for them. **UI only** — the MCP endpoints
    themselves keep serving in-network clients exactly as before; this does
    not disable the MCP protocol.
 
 ### Upgrades (manual)
+
+The operator of the instance owns upgrade and activation. Check the instance's
+actual application digest, schema, compose overlays and update owner first;
+a tag in `.env` alone does not establish the running release. A sealed native
+release or runtime overlay may intentionally disable the ordinary upgrade tick:
+use that deployment repository's native upgrade procedure, preserving its backup
+and restore gates, rather than recreating its VM or bypassing the overlay.
+
+For ordinary releases, prepare the candidate sandbox and matching `apps-runner`
+first when Docker chat is configured. The sidecar must report integer
+`container_identity_protocol: 1` to the candidate gateway. Then run the candidate
+image's `python -m app.db_migrate` with the deployment's Postgres connection
+before replacing serving containers (the Postgres compose chain provides the
+`migrate` one-shot service). Stop on any failed preparation, capability probe or
+migration; an arbitrary cached sandbox or older overridden sidecar is not a
+fallback. [Schema rehearsal and rollback](migrations.md#copilot-upgrade-and-rollback)
+apply before upgrade even if the Copilot rollout is off.
+
+After those preflights, the source-checkout path is:
 
 ```bash
 cd /opt/agnes
@@ -1026,7 +1080,29 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
-Or set up a cron job — see `infra/modules/customer-instance/startup-script.sh.tpl` for the reference implementation.
+For a source-less host, extract host artifacts from the same immutable image;
+see the [on-prem upgrade sequence](on-prem-deployment.md#upgrades). The managed
+cron path uses `agnes-auto-upgrade.sh` and the startup template in
+`infra/modules/customer-instance`; it already runs candidate migrations before
+serving adoption. It does not replace a deployment repository's sealed-native
+upgrade procedure.
+
+For Copilot rollout, the instance operator first deploys and checks a branch
+canary, then verifies the normal development-channel adoption, and only then
+advances customer release channels through their release/RC checks. A merge that
+publishes the application's `:stable` build can update an instance configured to
+follow that tag; it does not advance a fleet `release_channel: stable` manifest.
+Branch-following test instances use the existing `follow_tag` contract, not a
+manual candidate-image copy for each push. Keep these decisions in the
+repository that owns the instance; changes to this reusable module do not change
+external instances by themselves.
+
+Activation uses [one validated admin save](CONFIGURATION.md#copilot-model-routing)
+for the selected Docker/Copilot engine and its independent prerequisites, followed
+by the existing process restart targets. Check ordinary chat, model pins,
+preparation, queued Stop, background completion, live-off/re-enable and retained
+usage before advancing the rollout. The rollout switch does not hide schema or
+Docker transport compatibility changes.
 
 ### Health checks & external monitoring
 
@@ -1089,11 +1165,23 @@ that first embeds loads the model and holds about 600 MB more memory: the
 worker for topic clustering, and the API process for Collections search.
 
 Chunks indexed before an instance had the extra have no vector. The
-`corpus-chunks-embed` job fills them in every 15 minutes, for up to a minute
-per run. That is about 10–20 chunks a second on two CPUs, or roughly 2,400–4,800
-chunks an hour, so 10,000 chunks take two to four hours and 100,000 take one
-to two days, with no re-ingest. Each run holds one of the two LIGHT-lane
-slots for at most about a minute.
+`corpus-chunks-embed` job fills them in, with no re-ingest. The scheduler
+starts it every 15 minutes, and each run lasts up to a minute. While chunks
+are still missing a vector, a run queues the next one as soon as it ends,
+carrying on from the last chunk it reached. When a pass that began partway
+through the table reaches its end, it goes back to the beginning once, so a
+chunk added behind it in the meantime is not missed. The follow-up run has a lower
+priority than other queued jobs, so the backfill runs back to back until
+it is done and other LIGHT-lane jobs still go first. Each run holds one of
+the two LIGHT-lane slots for at most about a minute.
+
+The model encodes on half the CPUs of the container it runs in, at most
+four threads: one thread on the default two-CPU app container, four on a
+container with eight or more. One thread embeds about 10–20 chunks a second,
+or roughly 36,000–72,000 an hour. So 10,000 chunks take about 10–20 minutes,
+100,000 take two to three hours and a million take about a day. Four
+threads are roughly twice as fast. While a backlog drains, those threads
+stay busy.
 
 One capability stays an optional extra, because it adds layout models on
 top of torch:
@@ -1156,6 +1244,13 @@ everywhere.
 
 ## Multi-process
 
+Opt-in only. The default is one `all`-role process with the `memory`
+coordination backend, and nothing in this section applies to it. Two
+shapes use it: the extraction worker lane (`extraction_worker_enabled`,
+where the web stays one process) and the `mtier` role-split profile
+(`docker-compose.mtier.yml`, two `api` processes and a `gateway` behind
+`deploy/caddy/Caddyfile.mtier`).
+
 `AGNES_ROLE` (env or `instance.yaml::deployment.role`) selects which planes a
 process serves: `api`, `gateway`, `worker`, or `all` (default — today's
 single-process behavior, no new requirements).
@@ -1170,6 +1265,23 @@ The app refuses to start otherwise, naming what is missing. Probes:
 `/healthz` (liveness), `/readyz` (readiness — background write-canary with
 hysteresis; point LB health checks here). `/api/health` is unchanged.
 Try it: `./scripts/dev/mtier-smoke.sh`.
+
+With hosted data apps on, something on the `agnes-dataapps-internal` network
+must answer the name `app` on port 8000: app containers clone their
+repository from `http://app:8000` and send their Agnes API calls there
+(`src/data_apps/spec.py::AGNES_INTERNAL_URL`). A split that retires the `app`
+service gives every service that runs the `api` role an `app` alias on that
+network (`api` below; `api1` and `api2` under `docker-compose.mtier.yml`, where
+both replicas take the alias and Docker DNS returns either):
+
+```yaml
+api:
+  networks:
+    agnes-dataapps-internal:
+      aliases: [app]
+```
+
+Without it every deploy fails with `Could not resolve host: app`.
 
 The `worker` role runs the durable job queue's worker runtime instead of
 handling HTTP traffic: three lanes — heavy (`data-refresh`, `jira-refresh`),
@@ -1278,15 +1390,16 @@ leaf a deployment pins via an env var; no `extraction` leaf is one today.
 (env) selects the `CoordinationBackend` implementation everything above
 (and several other cross-process concerns) rides on: `memory` (default)
 or `redis`, pointed at `redis.url` / `AGNES_REDIS_URL`. `memory` is
-process-local — fine for `all`-role, single-process deployments, and it's
-what every non-multi-process topology uses today. `redis` is required as
-soon as any process is split by role or `UVICORN_WORKERS > 1` — it is
-itself one of the three conditions `is_multi_process()` checks (alongside
-`DATABASE_URL`/`database.backend` and `UVICORN_WORKERS > 1`), so
-configuring it alone is enough to opt a topology into the multi-process
-startup guards even before an actual role split.
+process-local and is what a default one-process instance runs. `redis` is
+required as soon as any process is split by role or `UVICORN_WORKERS > 1`:
+the shipped extraction worker lane and `mtier` role-split profile, and any
+hand-built split or multi-worker topology.
+It is itself one of the three conditions `is_multi_process()` checks
+(alongside a role split and `UVICORN_WORKERS > 1`), so configuring it alone
+is enough to opt a topology into the multi-process startup guards even
+before an actual role split.
 
-In `redis` mode the backend carries:
+In `redis` mode (extraction worker lane or `mtier` profile only) the backend carries:
 
 - WS auth tickets (chat stream/join and the admin tail route) — single-use,
   60 s TTL, visible to whichever replica the client's next request lands on;
@@ -1547,6 +1660,16 @@ one runs nginx + supervisord, which write to `/var/run`, `/var/log` and
 on only after booting your image with it and extending that list from the real
 failures, or every app crash-loops.
 
+**Jobs.** With the `data_app_jobs` switch on, an app runs the commands its
+`agnes-config/jobs.json` declares in one-off containers through the same
+`apps-runner`, with the same hardening and memory admission as its web
+container; no other service or profile is needed. The `data-app-jobs-due`
+worker job starts and reaps them every minute, so on a role split the worker
+needs the app's `APPS_RUNNER_TOKEN` (and `APPS_RUNNER_URL` when the runner is
+not `http://apps-runner:8600`) and a route to the runner; the shipped Compose
+files give it both through `.env`. A run's time limit is enforced inside its
+container as well, so a run still ends when no worker is running.
+
 **Subdomain routing (optional).** By default apps are reached at
 `/apps/<slug>/` on the main host. Setting `data_apps.subdomain_base` (e.g.
 `apps.example.com`) additionally serves each app at `<slug>.apps.example.com`
@@ -1714,10 +1837,44 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
 - **`agnes-db-backup.sh` covers the on-VM Postgres side-car.** When
   `instance.yaml::database.backend == side_car` and the container is
   actually running, the daily backup also `pg_dump`s the control-plane DB
-  into the same dated backup directory and restore-canaries it (restore
-  into a throwaway database, run a sanity query, drop) before declaring
-  success — same retention and webhook alerting as the existing
+  into the same dated backup directory and runs a quick restore check before
+  declaring success — same retention and webhook alerting as the existing
   `system.duckdb` path. DuckDB-only deployments are unaffected.
+- **The Postgres dump is checked at two depths.**
+  - **Daily quick check.** `pg_restore -f /dev/null` reads and decompresses the
+    whole dump. A scratch database then receives the schema, indexes and every
+    table's rows except those named in
+    `backup.quick_check_skip_table_data` (default `corpus_chunks`). A table that
+    references a skipped table through a foreign key must be listed too, or
+    restoring the constraint fails on a healthy dump. The outcome is
+    `PG_STATUS` in the dated directory.
+  - **Full restore test.** `agnes-db-restore-full.service` restores the newest
+    dump with `PG_STATUS=OK` completely into `agnes_backup_canary`, runs the
+    sanity query and drops the database. Its schedule is
+    `backup.full_restore_schedule` (default `Sun 19:00:00`, weekly). It needs
+    free disk about the size of the database while it runs. The outcome and the
+    last run's log are `PG_FULL_RESTORE_STATUS` and `pg-full-restore.log` in
+    `/var/lib/agnes-db-backup`, which the containers cannot write to. Stopping
+    the unit, as maintenance does, ends the restore inside Postgres by dropping
+    its scratch database.
+  - **A failed or interrupted full restore** fails
+    `agnes-db-backup.service` every night until a later restore passes, and a
+    retry in progress does not clear it, so the
+    release checks and the existing monitor both see it. The final retention
+    sweep still runs. Run another restore with
+    `sudo systemctl start --no-block agnes-db-restore-full.service`. A scratch
+    database left by an interrupted run is dropped by the next daily run.
+    If the job cannot even write its state, for example on a full boot disk, only
+    the failed unit records it, and starting a retry clears that.
+  - **Schedules are systemd calendar expressions** in the VM's time zone (UTC
+    unless the expression names one). `agnes-db-backup-schedule.timer` re-reads
+    `backup.daily_schedule` and `backup.full_restore_schedule` every 5 minutes.
+    A monitor on the backup heartbeat has to allow for a daily schedule that
+    runs less often than once a day, or it reports the job as stopped.
+    A value the host's systemd rejects logs a warning, the default applies and
+    `agnes-db-backup-schedule.service` fails, which Datadog reports. Moving a schedule
+    to a time before the next run can start a missed run straight away, because
+    both timers are persistent.
 - **Daily-backup retention is `retention.daily_backups_days`** (default 8,
   the number the earlier fixed `-mtime +7` sweep kept; at least 1), editable in `/admin/server-config`. It counts dated backup
   directories, the one being taken included: `1` keeps only the newest, `3`
@@ -1731,16 +1888,16 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
     A save applies at the next run with no restart.
   - **Order.** The sweep runs in two passes, and today's directory is never
     removed:
-    1. Before the new dump and restore canary, it keeps the newest `N`
+    1. Before the new dump and quick check, it keeps the newest `N`
        earlier backups and removes the rest. At least one earlier backup
        therefore always survives this pass, and lowering the limit on a
        nearly full disk frees space for that same night's dump.
-    2. Only once the dump and every canary pass, it applies the limit with
-       today's backup counted, keeping `N` in total. If the dump or a canary
+    2. Only once the dump and the daily checks pass, it applies the limit with
+       today's backup counted, keeping `N` in total. If the dump or a check
        fails, this pass is skipped, so a failed night never removes the last
        verified backup.
 
-    Lower the limit when the dumps grow: the canary restores into scratch
+    Lower the limit when the dumps grow: the full restore test uses scratch
     space on the same disk and is the first thing to fail when the dumps no
     longer fit beside the database.
   - **Failure.** A sweep that cannot list the backup directory or remove a
@@ -1749,19 +1906,23 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
 - **`agnes-auto-upgrade.sh` does a sequential `/readyz`-gated rolling
   recreate** when it detects a role-split (m-tier) topology (dedicated
   `worker` + `gateway` services alongside 2+ named `api` replicas in the
-  resolved compose config): it pulls the new image, recreates
-  `worker`+`gateway` first, then walks the `api` replicas one at a time,
+  resolved compose config). Before serving adoption it prepares the required
+  Docker sandbox, updates and probes `apps-runner` when Docker chat uses it,
+  and runs the candidate's existing Postgres pre-migration guard. Any failed
+  preparation aborts before replacing gateway/API replicas. It then recreates
+  `worker`+`gateway`, followed by the `api` replicas one at a time,
   waiting for each to report `/readyz` ready before touching the next. A
   hard failure of the initial `worker`+`gateway` recreate, or any single
   replica that never becomes ready within the bounded timeout, **aborts the
   whole rollout** (webhook alert, non-zero exit) without touching the
   remaining replicas, which stay on the previous image and keep serving.
-  Single-container deployments are unaffected — they keep the exact
-  one-shot `docker compose up -d` recreate. The script's sync-in-flight
+  Single-container deployments use the same applicable preparation and
+  pre-migration guards before their one-shot `docker compose up -d` recreate. The script's sync-in-flight
   defer probe also now queries `GET /api/jobs?kind=data-refresh&status=running`
   (authenticated with `SCHEDULER_API_TOKEN`) alongside the existing
   `/api/sync/status` check, so it defers correctly when sync runs in a
   separate `worker` container.
+- **`agnes-watchdog.sh` grows the `/data` filesystem onto its device.** Raising `data_disk_gb` resizes the disk in place; on every 5-minute tick the watchdog compares the ext4 size with the device and, when the device is more than 64 MiB larger, runs `resize2fs` online (it is a no-op otherwise, and skipped when `/data` is not mounted from `/dev/disk/by-id/google-data` or the device is not ext4). A success is an info line, a failure raises `DISK-GROW` with the `disk-grow` marker. The script reaches a VM through its startup script, which the VM resource ignores after creation, so a VM created by an older module version keeps the manual `resize2fs` until it is replaced.
 - **`agnes-watchdog.sh` monitors every role container**, not just a single
   hardcoded `app` — services are enumerated via `docker compose ps`
   (`app`, `worker`, `gateway`, `api<N>`; falls back to the legacy
@@ -1972,7 +2133,10 @@ the chat surfaces to gateway-role upstreams:
   into the gateway role in wave-2F);
 - `/api/slack/*` — **when Slack runs in webhook mode** (Socket Mode opens
   an outbound connection from the gateway leader and needs no inbound
-  route); and
+  route);
+- `/api/teams/messages` — the Microsoft Teams bot's messaging endpoint,
+  which the Bot Framework Connector calls from the internet (only with the
+  `teams_bot` switch on); and
 - `/api/v1/chat-channel-threads/*/messages` — posting into a Chat Channel
   thread, which starts the agent's turn and so needs a `ChatManager` (on an
   api replica the post is stored and answered `503 chat_disabled`);
@@ -2023,6 +2187,20 @@ already owns its session) meaningfully reduces how often that cost is
 paid. Put plainly: **no stickiness is REQUIRED for correctness — affinity
 is RECOMMENDED for UX** (fewer needless takeovers, fewer dropped in-flight
 turns on an ordinary reconnect).
+
+### Live cursors in a multi-replica deployment
+
+Live cursors on artifact documents (switch `artifact_live_cursors`,
+[`artifacts.md`](artifacts.md) → *Live cursors*) keep their rooms in the memory
+of one app process; nothing about cursors goes through the coordination
+backend apart from spending each one-shot ticket. A role-split deployment
+therefore routes the reader host's `/p/*/presence/*` paths (ticket,
+visibility, choice page and socket) to the gateway, the same way the main site
+pins chat and notifications: both `Caddyfile` and
+`deploy/caddy/Caddyfile.mtier` carry an `@presence` matcher in their reader-host
+block. Readers only see each other when their sockets sit in the same process,
+so the gateway that serves them runs one uvicorn worker. A restart closes every
+cursor socket with `1012` and the readers' pages reconnect on their own.
 
 ### Chat LLM credential failures (runbook)
 

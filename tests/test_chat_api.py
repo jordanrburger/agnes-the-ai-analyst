@@ -29,6 +29,15 @@ from tests._wait import wait_until
 TEST_USER = {"id": "user1", "email": "alice@test.com", "is_admin": False}
 
 
+def _receive_delivery_frame(ws):
+    for _ in range(4):
+        frame = ws.receive_json()
+        if frame.get("type") != "ready":
+            return frame
+        assert frame.get("heartbeat") is True or isinstance(frame.get("steering_supported"), bool), frame
+    raise AssertionError("Expected a delivery response after readiness metadata")
+
+
 def _make_mock_manager(repo: ChatRepository) -> ChatManager:
     """Return a ChatManager wired to a real repo but with a no-op provider."""
     from app.chat.workdir import WorkdirManager
@@ -148,6 +157,48 @@ def test_list_sessions(api_client: TestClient, logged_in_user):
     arr = r.json()
     assert len(arr) == 1
     assert arr[0]["surface"] == "web"
+
+
+def test_list_sessions_collapses_repeated_questions_and_says_which_were_answered(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    repo = api_client.app.state.chat_repo
+
+    def ask(question: str) -> str:
+        chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+        repo.append_message(session_id=chat_id, role="user", content=question)
+        return chat_id
+
+    older = ask("Summarize a document")
+    newer = ask("Summarize a document")
+    answered = ask("Which region sells more?")
+    repo.append_message(session_id=answered, role="assistant", content="North.")
+
+    classic = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
+    overview = {row["id"]: row for row in api_client.get("/api/chat/overview").json()["rows"]}
+
+    assert {older, newer, answered} <= set(classic)
+    assert "answered" not in classic[answered]
+    assert overview[answered]["last_message_preview"] == ""
+    assert "north" not in overview[answered]["search"]
+
+    monkeypatch.setattr("app.api.chat.look_next", lambda request: True)
+    rows = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
+    overview = {row["id"]: row for row in api_client.get("/api/chat/overview").json()["rows"]}
+
+    assert overview[answered]["last_message_preview"] == "North."
+    assert "north" in overview[answered]["search"]
+
+    assert older not in rows
+    assert rows[newer]["answered"] is False
+    assert rows[answered]["answered"] is True
+    assert rows[answered]["title"] == "Which region sells more"
+
+    plain = {row["id"]: row for row in api_client.get("/api/chat/sessions").json()}
+
+    assert {older, newer, answered} <= set(plain)
+    assert plain[answered]["answered"] is True
+    assert plain[answered]["title"] == "Which region sells more"
 
 
 def test_created_session_and_its_list_row_say_whether_memory_is_off(api_client: TestClient, logged_in_user):
@@ -623,7 +674,7 @@ def test_ws_stream_closes_4503_on_coordination_unavailable(fake_provider_client:
     def _raise(_ticket: str):
         raise CoordinationUnavailable("redis blip")
 
-    monkeypatch.setattr(chat_mod, "_consume_ticket", _raise)
+    monkeypatch.setattr(chat_mod, "_consume_session_ticket", _raise)
 
     with pytest.raises(WebSocketDisconnect) as excinfo, fake_provider_client.websocket_connect(ws_url) as ws:
         ws.receive_json()
@@ -661,7 +712,7 @@ def test_ws_stream_answers_delivery_failed_on_an_unexpected_send_error(fake_prov
         frame = ws.receive_json()
         assert frame["type"] == "ready"
         ws.send_json({"type": "user_msg", "text": "hello"})
-        err = ws.receive_json()
+        err = _receive_delivery_frame(ws)
         assert err["type"] == "error"
         assert err["kind"] == "delivery_failed"
         # Fixed copy only — nothing from the exception leaks to the client.
@@ -678,29 +729,58 @@ def test_ws_stream_answers_delivery_failed_on_an_unexpected_send_error(fake_prov
     assert calls["n"] == 2
 
 
-def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(fake_provider_client: TestClient, monkeypatch):
-    """Devin Review on #2701: the client needs ONE frame it may take as proof
-    this submit was persisted — `runner_ready` or another turn's frames are
-    not it. The ack carries the submit's own client_msg_id."""
+@pytest.mark.parametrize("joiner", [False, True], ids=["owner", "co-driver"])
+@pytest.mark.parametrize(
+    ("client_msg_id", "expected_id"),
+    [
+        pytest.param("submit-abc", "submit-abc", id="short-id"),
+        pytest.param("submit-" + "x" * 121 + "overflow", "submit-" + "x" * 121, id="id-capped-at-128"),
+    ],
+)
+def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(
+    fake_provider_client: TestClient, monkeypatch, joiner, client_msg_id, expected_id
+):
+    from contextlib import ExitStack
+
+    from app.api.chat import _issue_ticket
+
     app = fake_provider_client.app
-    mgr = app.state.chat_manager
+    repo = app.state.chat_repo
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     chat_id = created["id"]
+    sender = "driver@example.com" if joiner else TEST_USER["email"]
     ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
 
-    async def _persisted(*args, **kwargs):
-        return "msg-row-1"
-
-    monkeypatch.setattr(mgr, "send_user_message", _persisted)
-
-    with fake_provider_client.websocket_connect(ws_url) as ws:
+    with ExitStack() as sockets:
+        ws = sockets.enter_context(fake_provider_client.websocket_connect(ws_url))
         assert ws.receive_json()["type"] == "ready"
-        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-abc"})
-        frame = ws.receive_json()
-        while frame["type"] != "user_message_ack":
-            frame = ws.receive_json()
-        assert frame["client_msg_id"] == "submit-abc"
-        assert frame["message_id"] == "msg-row-1"
+        if joiner:
+            monkeypatch.setattr("app.api.chat.mark_driven_by_foreign_principal", lambda _chat_id: None)
+            repo.add_session_participant(session_id=chat_id, user_email=sender, user_id="driver", role="participant")
+            ticket = _issue_ticket(chat_id, sender)
+            ws = sockets.enter_context(
+                fake_provider_client.websocket_connect(f"/api/chat/sessions/{chat_id}/join?ticket={ticket}")
+            )
+            assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": client_msg_id})
+        frame = _receive_delivery_frame(ws)
+        rows = repo.list_messages(chat_id)
+        assert [(row.role, row.content, row.sender_email) for row in rows] == [("user", "hello", sender)]
+        assert frame == {"type": "user_message_ack", "client_msg_id": expected_id, "message_id": rows[0].id}
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": expected_id})
+        for _ in range(8):
+            duplicate = _receive_delivery_frame(ws)
+            if duplicate["type"] == "user_message_ack":
+                break
+            assert duplicate["type"] in {"user_msg", "session_renamed"}
+        else:
+            pytest.fail("Expected the repeated submit's acknowledgement")
+        assert duplicate == {
+            "type": "user_message_ack",
+            "client_msg_id": expected_id,
+            "duplicate": True,
+        }
+        assert [row.id for row in repo.list_messages(chat_id)] == [rows[0].id]
 
 
 def test_ws_stream_reports_a_persisted_but_undelivered_submit_without_inviting_a_retry(
@@ -1447,7 +1527,7 @@ def test_ws_stream_closes_4512_on_chat_shutting_down(fake_provider_client: TestC
         frame = ws.receive_json()
         assert frame["type"] == "ready"
         ws.send_json({"type": "user_msg", "text": "hello"})
-        ws.receive_json()
+        _receive_delivery_frame(ws)
     assert excinfo.value.code == 4512
 
 
@@ -2269,43 +2349,6 @@ def test_builder_lookup_answers_an_array(api_client: TestClient, logged_in_user)
     assert r.json() == []
 
 
-def test_a_restored_builder_turn_shows_what_the_owner_typed():
-    import re
-    import shutil
-    import subprocess
-    from pathlib import Path
-
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
-    page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html").read_text(
-        encoding="utf-8"
-    )
-    consts = [
-        re.search(r"var " + name + r" = '[^']+';", page).group(0)
-        for name in ("ATTACHED_MARK", "HAND_EDIT_NOTE", "RESUMED_NOTE")
-    ]
-    helper_start = page.index("function ownWords(text) {")
-    helper = page[helper_start : page.index("\n  }\n", helper_start) + 4]
-
-    typed = "Potřebuji agenta na denní pozdrav"
-    plain = "Jak Builder: funguje, a co Edited by hand since your last reply?"
-    script = f"""{chr(10).join(consts)}
-{helper}
-const typed = {json.dumps(typed)};
-console.log(JSON.stringify([
-  ownWords(typed + '\\n\\n(Builder: call the tool first.)'),
-  ownWords(typed + '\\n\\n(' + HAND_EDIT_NOTE + ': role → "Answers (finance) questions")\\n\\n(Builder: …)'),
-  ownWords(typed + '\\n\\n(' + RESUMED_NOTE + ': tone → "friendly")'),
-  ownWords(typed + ATTACHED_MARK + ': notes.md)'),
-  ownWords({json.dumps(plain)}),
-]));
-"""
-    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
-    assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout.strip().splitlines()[-1]) == [typed, typed, typed, typed, plain]
-
-
 def test_ws_stream_closes_4409_when_a_companion_cannot_be_made_live(fake_provider_client: TestClient, monkeypatch):
     """A companion whose binding no longer holds is refused at attach (spawn,
     resume, takeover). A dedicated close code — chat.js lists 4409 in
@@ -2359,7 +2402,7 @@ def test_ws_stream_nacks_a_companion_refusal_raised_by_the_send_path_spawn(
     with fake_provider_client.websocket_connect(ws_url) as ws:
         assert ws.receive_json()["type"] == "ready"
         ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-life"})
-        frames = [ws.receive_json(), ws.receive_json()]
+        frames = [_receive_delivery_frame(ws), _receive_delivery_frame(ws)]
         kinds = {(f.get("type"), f.get("kind"), f.get("reason")) for f in frames}
         assert ("error", "companion_access", "companion_pin_changed") in kinds
         assert ("user_message_nack", None, "companion_access") in kinds
@@ -2597,13 +2640,11 @@ def test_a_reload_resolves_each_artifact_once_per_request(api_client: TestClient
 
 def test_the_reload_projection_runs_off_the_event_loop():
     """`_message_rows` runs a verdict pass plus repository lookups per row."""
-    import pathlib
+    import inspect
 
-    src = (pathlib.Path(__file__).resolve().parents[1] / "app" / "api" / "chat.py").read_text(encoding="utf-8")
-    body = src[src.index("async def list_messages(") : src.index("async def archive_session(")]
-    assert body.count("await asyncio.to_thread(") >= 3 and "_message_rows(" not in body.replace(
-        "asyncio.to_thread(\n            _message_rows,", ""
-    ).replace("asyncio.to_thread(_message_rows,", ""), "every _message_rows call in the route goes through to_thread"
+    from app.api.chat import list_messages
+
+    assert not inspect.iscoroutinefunction(list_messages), "FastAPI runs a sync route in its threadpool"
 
 
 def test_the_strip_window_is_the_newest_slice_like_the_live_path():
@@ -2816,3 +2857,112 @@ def test_create_session_refuses_two_uploads_with_the_same_name(api_client, carri
 
     assert r.status_code == 409
     assert _session_count(api_client) == before
+
+
+@pytest.mark.parametrize("joiner", [False, True], ids=["owner", "co-driver"])
+def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(api_client, monkeypatch, joiner):
+    import asyncio
+    from threading import Event
+
+    from app.api.chat import _issue_ticket
+    from app.chat.early_admission import request_digest
+    from src.repositories.chat_turns_pg import Admission
+
+    repo = api_client.app.state.chat_repo
+    mgr = api_client.app.state.chat_manager
+    chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+    sender = "driver@example.com" if joiner else TEST_USER["email"]
+    if joiner:
+        repo.add_session_participant(session_id=chat_id, user_email=sender, user_id="driver", role="participant")
+    ticket = _issue_ticket(chat_id, sender)
+    route = "join" if joiner else "stream"
+    entered = Event()
+    release = Event()
+    calls = []
+    wakes = []
+    legacy = repo.append_message(
+        session_id=chat_id, role="user", content="saved earlier", sender_email=sender, client_msg_id="legacy"
+    )
+
+    async def attach(_chat_id, gate, *_args, **_kwargs):
+        entered.set()
+        assert await asyncio.to_thread(release.wait, 3)
+        await gate.send_json({"type": "ready", "turn_in_flight": False})
+
+    async def admit(received_chat, text, **kwargs):
+        assert entered.is_set() and not release.is_set()
+        if kwargs["client_msg_id"] == "legacy":
+            return Admission("duplicate", turn_id="legacy-turn", message_id=legacy.id)
+        calls.append((received_chat, text, kwargs))
+        message_id = repo.append_message(
+            session_id=received_chat,
+            role="user",
+            content=text,
+            sender_email=kwargs["sender_email"],
+            client_msg_id=kwargs["client_msg_id"],
+        )
+        return Admission("accepted", "turn-queued", message_id.id, 1, "pending")
+
+    monkeypatch.setattr(mgr, "early_admission_available", lambda: True, raising=False)
+    monkeypatch.setattr(mgr, "admit_user_message", admit, raising=False)
+    monkeypatch.setattr(mgr, "schedule_pending_dispatch", lambda cid: wakes.append(cid), raising=False)
+    monkeypatch.setattr(mgr, "attach", attach)
+    monkeypatch.setattr(mgr, "add_sink", attach)
+    try:
+        with api_client.websocket_connect(f"/api/chat/sessions/{chat_id}/{route}?ticket={ticket}") as ws:
+            assert ws.receive_json() == {"type": "admission_ready", "protocol": 1}
+            assert entered.wait(3)
+            ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "early", "admission_protocol": True})
+            assert ws.receive_json() == {
+                "type": "user_message_nack",
+                "client_msg_id": "early",
+                "reason": "invalid_submit",
+            }
+            ws.send_json(
+                {
+                    "type": "user_msg",
+                    "text": "hello",
+                    "client_msg_id": "early",
+                    "admission_protocol": 1,
+                    "sender_email": "untrusted@example.com",
+                }
+            )
+            ack = ws.receive_json()
+            assert ack == {
+                "type": "user_message_ack",
+                "client_msg_id": "early",
+                "message_id": repo.list_messages(chat_id)[-1].id,
+                "turn_id": "turn-queued",
+                "state": "queued",
+            }
+            assert calls == [
+                (
+                    chat_id,
+                    "hello",
+                    {
+                        "sender_email": sender,
+                        "client_msg_id": "early",
+                        "request_digest": request_digest("hello", {}),
+                        "dispatch_options": {},
+                    },
+                )
+            ]
+            assert wakes == [chat_id]
+            ws.send_json(
+                {"type": "user_msg", "text": "saved earlier", "client_msg_id": "legacy", "admission_protocol": 1}
+            )
+            assert ws.receive_json() == {
+                "type": "user_message_ack",
+                "client_msg_id": "legacy",
+                "message_id": legacy.id,
+                "turn_id": "legacy-turn",
+                "state": "saved",
+                "duplicate": True,
+            }
+            assert len(repo.list_messages(chat_id)) == 2
+            release.set()
+            ws.send_json({"type": "ping"})
+            while ws.receive_json()["type"] != "pong":
+                pass
+    finally:
+        release.set()

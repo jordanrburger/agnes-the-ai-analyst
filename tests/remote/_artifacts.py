@@ -14,7 +14,7 @@ ARTIFACTS_PATH = "/api/artifacts"
 ARTIFACT_TOOL_PREFIXES = ("artifact_", "design_system_", "admin_artifacts_")
 ARTIFACT_PLUGIN = "artifact-publisher"
 ARTIFACT_API_PATHS = ("/api/artifacts", "/api/artifacts/tags", "/api/me/artifact-watches", "/api/artifacts/people?q=ab")
-ARTIFACT_MENU_MARKER = 'data-upload-action="artifact"'
+ARTIFACT_MENU_PROBE = "/api/artifacts?view=mine&limit=1"
 ARTIFACT_APPROVAL_PREFIX = "agnes:artifact_"
 ARTIFACT_APPROVAL_PROBE = "agnes:artifact_create"
 READER_HOST_PREFIX = "artifacts."
@@ -83,12 +83,12 @@ def put_tool_approvals(owner_session: RemoteClient, agent_id: str, approvals: li
     return owner_session.put(f"/api/v1/agents/{agent_id}/tool-approvals", json={"approvals": approvals})
 
 
-def _remove_artifact(admin: RemoteClient, artifact_id: str) -> Callable[[], None]:
+def remove_artifact(client: RemoteClient, artifact_id: str) -> Callable[[], None]:
     def run() -> None:
-        trashed = admin.delete(f"{ARTIFACTS_PATH}/{artifact_id}")
+        trashed = client.delete(f"{ARTIFACTS_PATH}/{artifact_id}")
         if trashed.status_code not in CLEANUP_OK_STATUSES:
             raise SeedError(brief(trashed))
-        purged = admin.delete(f"{ARTIFACTS_PATH}/{artifact_id}/purge")
+        purged = client.delete(f"{ARTIFACTS_PATH}/{artifact_id}/purge")
         if purged.status_code not in CLEANUP_OK_STATUSES:
             raise SeedError(brief(purged))
 
@@ -104,5 +104,5 @@ def create_artifact(client: RemoteClient, seeder: Seeder, title: str, markdown: 
     created = json_or_none(response) or {}
     artifact_id = created.get("id")
     assert isinstance(artifact_id, str) and artifact_id, "artifact create returned no id"
-    seeder.register_cleanup(f"artifact {title} ({artifact_id})", _remove_artifact(seeder.admin, artifact_id))
+    seeder.register_cleanup(f"artifact {title} ({artifact_id})", remove_artifact(seeder.admin, artifact_id))
     return created

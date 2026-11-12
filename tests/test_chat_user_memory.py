@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 import app.chat.user_memory as um
+from app.api.agent_memory import ORGANIZATION_CORRECTION_HINT
 
 
 def test_a_switch_that_cannot_be_read_means_unavailable(monkeypatch):
@@ -143,16 +144,26 @@ def test_a_personal_call_reports_whether_the_line_may_offer_suggest(chat, monkey
 def test_remember_for_the_organization_is_refused_while_corporate_memory_is_off(chat, monkeypatch):
     stored, audited = _real_write(monkeypatch, capture_on=False)
     out = um.remember_from_chat("Bearer t", content="Litres.", scope="organization")
-    assert out == {"ok": False, "code": "organization_scope_unavailable"}
+    assert (out["ok"], out["code"]) == (False, "organization_scope_unavailable")
     assert stored == []
     assert [row["result"] for row in audited] == ["denied:organization_scope_unavailable"]
 
 
-@pytest.mark.parametrize("extra", [{"origin": "observed", "reason": "asked twice"}, {"replaces": "m1"}])
-def test_an_organization_note_must_be_stated_and_new(chat, monkeypatch, extra):
+def test_an_organization_note_must_be_stated(chat, monkeypatch):
     stored, _ = _real_write(monkeypatch)
-    out = um.remember_from_chat("Bearer t", content="Our fiscal year starts in July.", scope="organization", **extra)
+    out = um.remember_from_chat(
+        "Bearer t", content="Our fiscal year starts in July.", scope="organization", origin="observed", reason="asked"
+    )
     assert out == {"ok": False, "code": "invalid_organization_note"}
+    assert stored == []
+
+
+def test_correcting_an_organization_item_is_told_to_suggest_the_fact_without_replaces(chat, monkeypatch):
+    stored, _ = _real_write(monkeypatch)
+    out = um.remember_from_chat(
+        "Bearer t", content="Our fiscal year starts in July.", scope="organization", replaces="mem_1"
+    )
+    assert out == {"ok": False, "code": "invalid_organization_note", "hint": ORGANIZATION_CORRECTION_HINT}
     assert stored == []
 
 
@@ -322,9 +333,9 @@ def active_notes(monkeypatch):
 
 
 def test_the_note_count_is_what_fits_the_budget(active_notes):
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS
+    from src.corporate_memory.allocation import PERSONAL, RulesBudget, quota
 
-    size = _MEMORY_BUDGET_CHARS // 2 - 10
+    size = quota(RulesBudget.default(), PERSONAL) * 4 // 2 - 50
     active_notes.rows = [{"id": f"m{i}", "content": "x" * size} for i in range(3)]
     assert len(um._notes_a_new_conversation_would_load("u1")) == 2
 

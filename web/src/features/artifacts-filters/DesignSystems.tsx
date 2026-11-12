@@ -1,10 +1,18 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, Button, FormGroup, Label, Tooltip } from '@keboola/design'
-import { ExternalLink, X } from '@keboola/design/icons'
+import { X } from '@keboola/design/icons'
 import { useEffect, useState, type MouseEvent } from 'react'
-import { IndexBody, matchesAllTerms, SidePanel, StateView } from '../../patterns'
+import { IndexBody, matchesAllTerms, SidePanel, StateView, StatusMark } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
 import { T } from './styles'
 import { dateText } from './columns'
+import { readableName } from '../library/ask'
+import { useLookNext } from '../../patterns/look'
+
+const ownerOf = (row: Pick<DesignSystemRow, 'owner_name' | 'owner_email'>, readable: boolean) =>
+  readable
+    ? row.owner_name || (row.owner_email ? readableName(row.owner_email) : '')
+    : (row.owner_email ?? '')
 
 export interface DesignSystemRow {
   id: string
@@ -12,6 +20,7 @@ export interface DesignSystemRow {
   name?: string | null
   description?: string | null
   owner_email?: string | null
+  owner_name?: string | null
   guide_url?: string | null
   head_version?: number | null
   forked_from?: Record<string, unknown> | null
@@ -44,7 +53,7 @@ export function useDesignSystemFonts(links: readonly string[] = []) {
       ),
     )
     for (const href of JSON.parse(hrefs) as string[]) {
-      if (loaded.has(href) || !/^(https:\/\/|\/static\/)[^\s]*$/.test(href)) continue
+      if (loaded.has(href) || !/^\/static\/[^\s]*$/.test(href)) continue
       const link = document.createElement('link')
       link.rel = 'stylesheet'
       link.href = href
@@ -91,6 +100,7 @@ function Specimen({ swatches, large = false }: { swatches: Swatches; large?: boo
         {large && (
           <span
             className="tw:truncate"
+            title="The quick brown fox jumps over the lazy dog"
             style={{
               fontFamily: swatch(swatches, 'font_body'),
               fontSize: 14,
@@ -143,7 +153,7 @@ function VersionCell({ row }: { row: DesignSystemRow }) {
       {row.head_version ? (
         <Badge color="gray-inverse">v{row.head_version}</Badge>
       ) : (
-        <Badge color="amber-inverse">No version yet</Badge>
+        <StatusMark tone="draft" label="No version yet" />
       )}
       {row.forked_from && <Badge color="gray-inverse">Forked</Badge>}
     </span>
@@ -153,17 +163,15 @@ function VersionCell({ row }: { row: DesignSystemRow }) {
 function GuideLink({ row }: { row: DesignSystemRow }) {
   if (!row.guide_url || !row.head_version) return null
   return (
-    <a
+    <AppLink
       href={row.guide_url}
-      target="_blank"
-      rel="noopener noreferrer"
+      external
       className="tw:inline-flex tw:items-center tw:gap-1 tw:whitespace-nowrap tw:text-sm"
       style={{ color: T.link }}
       data-row-activate-ignore
     >
       Open style guide
-      <ExternalLink aria-hidden size={14} />
-    </a>
+    </AppLink>
   )
 }
 
@@ -200,7 +208,8 @@ export function DesignSystemCard({
   selected: boolean
   onSelect: () => void
 }) {
-  const { label, title } = dateText(row.updated_at)
+  const lookNext = useLookNext()
+  const { label, title } = dateText(row.updated_at, undefined, lookNext)
   return (
     <div className="tw:flex tw:h-full tw:flex-col tw:gap-2">
       {row.swatches ? (
@@ -220,7 +229,7 @@ export function DesignSystemCard({
       )}
       <div className="tw:flex tw:items-start tw:justify-between tw:gap-3">
         <h3 className="tw:min-w-0 tw:text-base tw:font-semibold" style={{ margin: 0 }}>
-          <a
+          <AppLink
             href={designSystemHref(row)}
             aria-current={selected ? 'true' : undefined}
             data-row-title={designSystemSel(row)}
@@ -234,18 +243,22 @@ export function DesignSystemCard({
             style={{ textDecoration: 'none' }}
           >
             {row.name || row.slug}
-          </a>
+          </AppLink>
         </h3>
         <VersionCell row={row} />
       </div>
       {row.description && (
-        <p className="tw:line-clamp-2 tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+        <p
+          className="tw:line-clamp-2 tw:text-sm"
+          title={row.description}
+          style={{ color: T.textSecondary, margin: 0 }}
+        >
           {row.description}
         </p>
       )}
       <span className="tw:mt-auto tw:truncate tw:text-xs" style={{ color: T.textMuted }}>
         <span title={title}>Updated {label}</span>
-        {row.owner_email && ` · ${row.owner_email}`}
+        {ownerOf(row, lookNext) && ` · ${ownerOf(row, lookNext)}`}
       </span>
     </div>
   )
@@ -333,7 +346,8 @@ export function DesignSystemDetails({
   onUse: (row: DesignSystemRow) => void
 }) {
   useDesignSystemFonts(row.font_links ?? [])
-  const { label, title } = dateText(row.updated_at)
+  const lookNext = useLookNext()
+  const { label, title } = dateText(row.updated_at, undefined, lookNext)
   const published = Boolean(row.head_version)
   return (
     <div className="tw:flex tw:flex-col tw:gap-6">
@@ -346,14 +360,7 @@ export function DesignSystemDetails({
             {published && row.guide_url && (
               <Tooltip tooltip="Open style guide" triggerAsChild>
                 <Button asChild variant="invisible" size="small">
-                  <a
-                    href={row.guide_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="Open style guide"
-                  >
-                    <ExternalLink aria-hidden size={16} />
-                  </a>
+                  <AppLink href={row.guide_url} external aria-label="Open style guide"></AppLink>
                 </Button>
               </Tooltip>
             )}
@@ -410,11 +417,15 @@ export function DesignSystemDetails({
         <dd className="tw:font-mono" style={{ color: T.text, margin: 0 }}>
           {row.slug}
         </dd>
-        {row.owner_email && (
+        {ownerOf(row, lookNext) && (
           <>
             <dt style={{ color: T.textMuted }}>Owner</dt>
-            <dd className="tw:truncate" style={{ color: T.text, margin: 0 }}>
-              {row.owner_email}
+            <dd
+              className="tw:truncate"
+              style={{ color: T.text, margin: 0 }}
+              title={lookNext ? (row.owner_email ?? undefined) : undefined}
+            >
+              {ownerOf(row, lookNext)}
             </dd>
           </>
         )}
@@ -479,7 +490,6 @@ export function NewDesignSystemPanel({
   const [description, setDescription] = useState('')
   const effectiveSlug = slugEdited ? slug : slugFrom(name)
   const slugValid = SLUG_PATTERN.test(effectiveSlug)
-  const canCreate = name.trim() !== '' && slugValid && !submitting
   return (
     <SidePanel
       open={open}
@@ -494,7 +504,14 @@ export function NewDesignSystemPanel({
           <Button
             type="button"
             variant="primary"
-            disabled={!canCreate}
+            disabled={submitting}
+            disabledReason={
+              name.trim() === ''
+                ? 'Enter a name.'
+                : slugValid
+                  ? undefined
+                  : 'Enter a valid slug: lowercase letters, digits and hyphens.'
+            }
             onClick={() =>
               onCreate({
                 slug: effectiveSlug,

@@ -127,6 +127,62 @@ class RedisCoordinationBackend(CoordinationBackend):
         except _REDIS_ERRORS as exc:
             raise CoordinationUnavailable(f"redis incr failed: {exc}") from exc
 
+    def permit_add(self, key: str, *, ttl_s: int) -> int:
+        try:
+            pipe = self._client.pipeline(transaction=True)
+            pipe.incrby(key, 1)
+            pipe.expire(key, ttl_s)
+            held, _ = pipe.execute()
+            return int(held)
+        except _REDIS_ERRORS as exc:
+            raise CoordinationUnavailable(f"redis permit_add failed: {exc}") from exc
+
+    def permit_take(self, key: str) -> bool:
+        try:
+            with self._client.pipeline() as pipe:
+                for _ in range(_MAX_CAS_RETRIES):
+                    try:
+                        pipe.watch(key)
+                        raw = pipe.get(key)
+                        if raw is None or int(raw) <= 0:
+                            pipe.unwatch()
+                            return False
+                        pipe.multi()
+                        if int(raw) == 1:
+                            pipe.delete(key)
+                        else:
+                            pipe.decrby(key, 1)
+                        pipe.execute()
+                        return True
+                    except redis_lib.exceptions.WatchError:
+                        continue
+                raise CoordinationUnavailable(
+                    f"redis permit_take on {key!r} did not converge after {_MAX_CAS_RETRIES} retries"
+                )
+        except _REDIS_ERRORS as exc:
+            raise CoordinationUnavailable(f"redis permit_take failed: {exc}") from exc
+
+    def incr_existing(self, key: str, *, amount: int) -> Optional[int]:
+        try:
+            with self._client.pipeline() as pipe:
+                for _ in range(_MAX_CAS_RETRIES):
+                    try:
+                        pipe.watch(key)
+                        if not pipe.exists(key):
+                            pipe.unwatch()
+                            return None
+                        pipe.multi()
+                        pipe.incrby(key, amount)
+                        (new_value,) = pipe.execute()
+                        return int(new_value)
+                    except redis_lib.exceptions.WatchError:
+                        continue
+                raise CoordinationUnavailable(
+                    f"redis incr_existing on {key!r} did not converge after {_MAX_CAS_RETRIES} retries"
+                )
+        except _REDIS_ERRORS as exc:
+            raise CoordinationUnavailable(f"redis incr_existing failed: {exc}") from exc
+
     # -- Leases -------------------------------------------------------------------
 
     def lease_acquire(self, name: str, holder_id: str, *, ttl_s: int) -> bool:
@@ -321,14 +377,12 @@ class RedisCoordinationBackend(CoordinationBackend):
     # bounded by ``maxlen`` itself (~1000 for the chat-out replay stream),
     # which is cheap enough not to matter.
 
-    def stream_append(self, key: str, entry: dict, *, maxlen: int) -> str:
+    def stream_append(self, key: str, entry: dict, *, maxlen: int, ttl_s: int) -> str:
         try:
-            entry_id = self._client.xadd(
-                key,
-                {"data": json.dumps(entry)},
-                maxlen=maxlen,
-                approximate=False,
-            )
+            pipe = self._client.pipeline(transaction=True)
+            pipe.xadd(key, {"data": json.dumps(entry)}, maxlen=maxlen, approximate=False)
+            pipe.expire(key, ttl_s)
+            entry_id, _ = pipe.execute()
         except _REDIS_ERRORS as exc:
             raise CoordinationUnavailable(f"redis stream_append failed: {exc}") from exc
         return entry_id

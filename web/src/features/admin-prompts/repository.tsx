@@ -1,4 +1,6 @@
-import { Badge, Button, Combobox, FormGroup, Label } from '@keboola/design'
+import { AppLink } from '../../patterns/AppLink'
+import { StatusMark } from '../../patterns/StatusMark'
+import { Button, Combobox, FormGroup, Label } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ApiError } from '../../api/errors'
@@ -59,16 +61,8 @@ const AGENT_COLUMNS: Column<AgentBinding>[] = [
       a.git_path ? (
         <span className="tw:flex tw:items-center tw:gap-2">
           <code>{a.git_path}</code>
-          {a.drifted && (
-            <Badge variant="pill" color="amber-inverse">
-              Drifted
-            </Badge>
-          )}
-          {!a.resolvable && (
-            <Badge variant="pill" color="red">
-              Missing
-            </Badge>
-          )}
+          {a.drifted && <StatusMark tone="needs-you" label="Drifted" />}
+          {!a.resolvable && <StatusMark tone="failed" label="Missing" />}
         </span>
       ) : (
         'Not bound'
@@ -203,12 +197,16 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
               </Button>
               {repo?.last_commit_sha ? (
                 <Button asChild variant="secondary" size="small">
-                  <a href={ZIP_URL} download>
+                  <AppLink href={ZIP_URL} download>
                     Download zip
-                  </a>
+                  </AppLink>
                 </Button>
               ) : (
-                <Button variant="secondary" size="small" disabled>
+                <Button
+                  variant="secondary"
+                  size="small"
+                  disabledReason="Sync the repository first; there is no commit to download yet."
+                >
                   Download zip
                 </Button>
               )}
@@ -283,6 +281,7 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
                   {
                     label: a.git_path ? 'Change file' : 'Bind',
                     disabled: !configured || busy,
+                    disabledReason: configured ? undefined : 'Link a template repository first.',
                     onClick: () => openBind(a),
                   },
                   ...(a.git_path
@@ -337,7 +336,11 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
             <Button variant="invisible" onClick={() => setBinding(null)} disabled={busy}>
               Cancel
             </Button>
-            <Button onClick={bind} disabled={busy || !chosenFile}>
+            <Button
+              onClick={bind}
+              disabled={busy}
+              disabledReason={chosenFile ? undefined : 'Pick a file to bind.'}
+            >
               {busy ? 'Binding…' : 'Bind'}
             </Button>
           </>

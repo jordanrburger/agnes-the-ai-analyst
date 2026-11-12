@@ -256,8 +256,30 @@
     });
   }
 
+  function screenshotBlocked() {
+    var paths = [];
+    try {
+      paths = JSON.parse(dlg.getAttribute("data-no-screenshot-paths") || "[]");
+    } catch (e) {
+      paths = [];
+    }
+    var here = window.location.pathname || "";
+    return paths.some(function (prefix) {
+      return here.indexOf(prefix) === 0;
+    });
+  }
+
+  function syncScreenshotBox() {
+    var box = document.getElementById("issue-screenshot");
+    if (!box) return;
+    var blocked = screenshotBlocked();
+    if (blocked) box.checked = false;
+    else if (box.disabled) box.checked = true;
+    box.disabled = blocked;
+  }
+
   function open() {
-    if (!widget()) {
+    if (!widget() || screenshotBlocked()) {
       openDialog();
       return;
     }
@@ -283,6 +305,7 @@
       // dialog can have been dismissed.
       var fallback = document.getElementById("issue-fallback");
       if (fallback) fallback.hidden = true;
+      syncScreenshotBox();
       dlg.style.display = "";
       dlg.classList.add("is-open");
       var title = document.getElementById("issue-title");
@@ -372,7 +395,7 @@
     }
     var bodyEl = document.getElementById("issue-body");
     var body = (bodyEl.value || "").trim();
-    var wantShot = document.getElementById("issue-screenshot").checked;
+    var wantShot = document.getElementById("issue-screenshot").checked && !screenshotBlocked();
     var btn = document.getElementById("issue-submit");
     btn.disabled = true;
 

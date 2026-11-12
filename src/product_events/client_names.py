@@ -11,6 +11,16 @@ from src.product_events.schema import MAX_ATTR_CHARS, normalise_client, normalis
 logger = logging.getLogger(__name__)
 
 
+def available() -> bool:
+    try:
+        from src.repositories import use_pg
+
+        return bool(use_pg())
+    except Exception:
+        logger.debug("MCP client names: could not tell the app-state backend", exc_info=True)
+        return False
+
+
 def _pat_key(raw: str) -> str:
     return f"pat:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
 
@@ -59,9 +69,11 @@ def remember(
         from src.product_events import emit
         from src.repositories import product_events_repo
 
-        if not emit.enabled():
+        if not available():
             return
-        agent = (user_agent or "")[:MAX_ATTR_CHARS] or None
+        agent = None
+        if emit.enabled():
+            agent = (user_agent or "")[:MAX_ATTR_CHARS] or None
         product_events_repo().upsert_client_name(
             credential_key=credential_key,
             client_name=normalise_client(client_name, user_agent),
@@ -75,10 +87,9 @@ def remember(
 
 def lookup(credential_key: str) -> dict[str, Any] | None:
     try:
-        from src.product_events import emit
         from src.repositories import product_events_repo
 
-        if not emit.enabled():
+        if not available():
             return None
         return product_events_repo().client_name_for(credential_key)
     except Exception:

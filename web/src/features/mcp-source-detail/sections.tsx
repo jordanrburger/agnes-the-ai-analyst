@@ -1,11 +1,13 @@
+import { AppLink } from '../../patterns/AppLink'
 import type { ReactNode } from 'react'
-import { Badge, Button } from '@keboola/design'
+import { Button } from '@keboola/design'
 import {
   EditableRows,
   FactList,
   IndexBody,
   Note,
   RowActions,
+  StatusMark,
   type Column,
   type DetailSection,
   type EditableRowEntry,
@@ -22,7 +24,10 @@ import {
   staleAuthMessage,
   TRANSPORT_OPTIONS,
 } from './settings'
-import { creatorLabel, sourceStatus, type SourceStatus } from '../mcp-sources/status'
+import { creatorLabel, sourceStatus } from '../mcp-sources/status'
+import { DISPLAY_NAME_MAX, mcpDisplayNamesOn } from '../mcp-sources/displayName'
+import { listerCandidates } from '../linked-apps/lister'
+import { sourceStatusMark } from '../mcp-sources/columns'
 import {
   authLabel,
   endpointText,
@@ -39,6 +44,7 @@ import {
   vaultStatus,
 } from './copy'
 import { initialValues, validateExposedName, validateSchedule } from './tools'
+import { instructionsSection, type InstructionsContext } from './instructions'
 import type {
   MCPSourceDetail,
   MCPToolProposal,
@@ -46,22 +52,14 @@ import type {
   MySecretStatus,
   PerUserSecretCoverage,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 function Muted({ children }: { children: ReactNode }) {
   return <p className="tw:text-sm tw:text-muted-foreground">{children}</p>
 }
 
-const STATUS_COLOR: Record<SourceStatus['dot'], PageHeaderStatus['color']> = {
-  success: 'green-inverse',
-  warning: 'orange-inverse',
-  info: 'gray-inverse',
-  destructive: 'red',
-  neutral: 'gray-inverse',
-}
-
 export function headerStatus(source: MCPSourceDetail): PageHeaderStatus {
-  const status = sourceStatus(source)
-  return { label: status.label, color: STATUS_COLOR[status.dot] }
+  return sourceStatusMark(source)
 }
 
 export function headerFacts(source: MCPSourceDetail): PageHeaderFact[] {
@@ -90,7 +88,9 @@ export function TestConnectionButton({
 export function EditInBuilderButton({ sourceId }: { sourceId: string }) {
   return (
     <Button asChild variant="secondary">
-      <a href={`/admin/mcp-sources/${encodeURIComponent(sourceId)}/edit`}>Edit in builder</a>
+      <AppLink href={`/admin/mcp-sources/${encodeURIComponent(sourceId)}/edit`}>
+        Edit in builder
+      </AppLink>
     </Button>
   )
 }
@@ -167,6 +167,7 @@ export interface SourceSectionsContext {
     onDirtyChange: (dirty: boolean) => void
   }
   onSaveSettings: (values: FormValues) => Promise<unknown>
+  instructions: InstructionsContext
   tools: {
     onMaterialize: (tool: MCPToolSummary) => void
     onDelete: (tool: MCPToolSummary) => void
@@ -224,7 +225,7 @@ function coverageSection(source: MCPSourceDetail): DetailSection {
   return {
     id: 'per-user-coverage',
     title: 'Per-user secret coverage',
-    meta: `${count} user${count === 1 ? '' : 's'}`,
+    meta: pluralize(count, 'user'),
     body: (
       <IndexBody
         columns={COVERAGE_COLUMNS}
@@ -526,7 +527,7 @@ const TOOL_COLUMNS: Column<MCPToolSummary>[] = [
         {!t.enabled && (
           <span title={DISABLED_TITLE}>
             {' '}
-            <Badge color="gray-inverse">disabled</Badge>
+            <StatusMark tone="stopped" label="Disabled" />
           </span>
         )}
       </>
@@ -552,6 +553,7 @@ function toolActions(tool: MCPToolSummary, ctx: SourceSectionsContext): RowActio
     actions.push({
       label: ctx.tools.busyToolId === tool.tool_id ? 'Materializing…' : 'Materialize now',
       disabled: !tool.enabled || ctx.tools.busyToolId === tool.tool_id,
+      disabledReason: tool.enabled ? undefined : 'Enable the tool first.',
       onClick: () => ctx.tools.onMaterialize(tool),
     })
   }
@@ -581,13 +583,57 @@ function registeredToolsSection(
   }
 }
 
+function linkedAppsSection(source: MCPSourceDetail): DetailSection {
+  return {
+    id: 'linked-apps',
+    title: 'Apps this server lists',
+    actions: (
+      <RowActions
+        actions={[
+          {
+            label: 'Publish its apps',
+            href: `/admin/linked-apps?source=${encodeURIComponent(source.id)}`,
+          },
+        ]}
+      />
+    ),
+    body: (
+      <Muted>
+        This server lists apps. Read its list and choose the apps and the groups that get them on
+        Publish apps.
+      </Muted>
+    ),
+  }
+}
+
+function nameFields(source: MCPSourceDetail): FormSection['fields'] {
+  if (!mcpDisplayNamesOn()) return [{ kind: 'text', name: 'name', label: 'Display name' }]
+  return [
+    {
+      kind: 'text',
+      name: 'display_name',
+      label: 'Display name',
+      placeholder: (source.name ?? '').replace(/_/g, ' '),
+      maxLength: DISPLAY_NAME_MAX,
+      help: 'What people see in lists, connections and chat.',
+    },
+    {
+      kind: 'readonly',
+      name: 'identifier',
+      label: 'Technical name',
+      value: source.name ?? source.id,
+      help: 'Names the source’s tables and tools. It does not change when you rename the source.',
+    },
+  ]
+}
+
 function settingsSection(source: MCPSourceDetail, ctx: SourceSectionsContext): DetailSection {
   const stdio = (values: FormValues) => values.transport === 'stdio'
   const section: FormSection = {
     id: 'advanced-settings',
     title: 'Advanced settings',
     fields: [
-      { kind: 'text', name: 'name', label: 'Display name' },
+      ...nameFields(source),
       { kind: 'select', name: 'transport', label: 'Transport', options: TRANSPORT_OPTIONS },
       { kind: 'text', name: 'command', label: 'Command', visibleWhen: stdio },
       {
@@ -652,10 +698,11 @@ export function mainSections(source: MCPSourceDetail, ctx: SourceSectionsContext
   if (showsPerUserCoverage(source)) sections.push(coverageSection(source))
   if (isOauth(source)) sections.push(oauthSection(source, ctx))
   if (isPerUser(source)) sections.push(myConnectionSection(source, ctx))
-  sections.push(
-    discoverSection(source, ctx),
-    registeredToolsSection(source, ctx),
-    settingsSection(source, ctx),
-  )
+  sections.push(discoverSection(source, ctx), registeredToolsSection(source, ctx))
+  if (listerCandidates(source.tools).length > 0) sections.push(linkedAppsSection(source))
+  if (source.instructions) {
+    sections.push(instructionsSection(source, source.instructions, ctx.instructions))
+  }
+  sections.push(settingsSection(source, ctx))
   return sections
 }

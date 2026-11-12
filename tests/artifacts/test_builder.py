@@ -12,6 +12,8 @@ import random
 import re
 import time
 
+import pytest
+
 from src.artifacts.builder import (
     DEFAULT_TITLE,
     _strip_tags,
@@ -20,6 +22,7 @@ from src.artifacts.builder import (
     build_from_html,
     build_from_markdown,
 )
+from src.artifacts.slides import author_slide_count
 
 # --------------------------------------------------------------------------
 # build_from_html
@@ -62,6 +65,99 @@ class TestBuildFromMarkdown:
         assert "<table>" in result.html
         assert "<th>a</th>" in result.html
         assert "<td>1</td>" in result.html
+
+    @pytest.mark.parametrize("width", ["10", "50", "100"])
+    def test_image_width_after_an_image_becomes_a_percent_style(self, width):
+        result = build_from_markdown(f"![a](x.png){{width={width}%}} tail\n", sized_images=True)
+        assert f'style="width:{width}%"' in result.html
+        assert "{width=" not in result.html
+
+    @pytest.mark.parametrize("attr", ["{width=9%}", "{width=101%}", "{width=abc}", "{width=50px}", "{width=050%}"])
+    def test_invalid_image_width_is_left_as_text(self, attr):
+        result = build_from_markdown(f"![a](x.png){attr}\n", sized_images=True)
+        assert "style=" not in result.html
+        assert attr in result.html
+
+    def test_image_attribute_cannot_inject_anything_else(self):
+        result = build_from_markdown(
+            '![a](x.png){width=50% style="x" .cls #id onerror=alert(1)}\n![b](y.png){width=50%}{.cls}\n',
+            sized_images=True,
+        )
+        images = re.findall(r"<img[^>]*>", result.html)
+        assert images == [
+            '<img src="x.png" alt="a" />',
+            '<img src="y.png" alt="b" style="width:50%" />',
+        ]
+        assert "{width=50% style=" in result.html
+        assert "{.cls}" in result.html
+
+    def test_width_attribute_outside_an_image_stays_text(self):
+        result = build_from_markdown("Some text {width=50%} and [link](u){width=50%}\n", sized_images=True)
+        assert "style=" not in result.html
+        assert result.html.count("{width=50%}") == 2
+
+    def test_escaped_width_after_an_image_stays_text_and_other_image_forms_are_sized(self):
+        result = build_from_markdown(
+            "![a](x.png)\\{width=40%}\n\n![b](y.png 't'){width=50%}\n\n![c [d] e](<z w.png>){width=60%}\n",
+            sized_images=True,
+        )
+        assert "{width=40%}" in result.html
+        assert result.html.count('style="width:') == 2
+        assert 'style="width:50%"' in result.html
+        assert 'style="width:60%"' in result.html
+
+    def test_image_width_stays_literal_text_while_the_switch_is_off(self):
+        result = build_from_markdown("![a](x.png){width=50%}\n")
+        assert "style=" not in result.html
+        assert "{width=50%}" in result.html
+
+    def test_embed_suffix_marks_inline_titled_and_reference_links_and_is_removed(self):
+        result = build_from_markdown(
+            "[Demo](https://youtu.be/dQw4w9WgXcQ){embed} tail\n\n"
+            '[Titled](https://youtu.be/dQw4w9WgXcQ "x"){embed}\n\n'
+            "[Ref][r]{embed}\n\n[r]: https://vimeo.com/76979871\n"
+        )
+        from src.artifacts.embeds import embed_refs
+
+        refs = embed_refs(result.html)
+        assert [(ref.provider, ref.fields["id"]) for ref in refs] == [
+            ("youtube", "dQw4w9WgXcQ"),
+            ("youtube", "dQw4w9WgXcQ"),
+            ("vimeo", "76979871"),
+        ]
+        assert "{embed}" not in result.html
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "[t](https://youtu.be/dQw4w9WgXcQ)\\{embed}",
+            "[t](https://youtu.be/dQw4w9WgXcQ)&#123;embed}",
+            "<https://youtu.be/dQw4w9WgXcQ>{embed}",
+            "![a](x.png){embed}",
+            "plain {embed}",
+            "`[t](https://youtu.be/dQw4w9WgXcQ){embed}`",
+            "[t](https://youtu.be/dQw4w9WgXcQ) {embed}",
+        ],
+    )
+    def test_embed_suffix_stays_literal_text_where_it_does_not_follow_a_link(self, source):
+        result = build_from_markdown(source + "\n")
+        assert "data-agnes-embed" not in result.html
+        assert "{embed}" in result.html
+
+    def test_embed_suffix_on_page_and_media_links_is_removed_without_a_marker(self):
+        from src.artifacts.builder import _render_fragment
+
+        media = "agnes-asset:" + "a" * 64
+        other = "agnes-asset:" + "b" * 64
+        html, _ = _render_fragment(
+            f"[P](agnes-page:home){{embed}} [M]({media}){{embed}} [F]({other}){{embed}} [X](mailto:a@b.test){{embed}}\n",
+            page_links="n0nce",
+            media=lambda hashes: {found: "video" for found in hashes if found == "a" * 64},
+        )
+        assert "agnes-media-player" in html
+        assert f'href="{other}"' in html
+        assert "data-agnes-embed" not in html
+        assert "{embed}" not in html
 
     def test_mermaid_fence_becomes_pre_mermaid(self):
         md = "```mermaid\ngraph TD;\nA-->B;\n```\n"
@@ -515,3 +611,72 @@ class TestMarkdownH1MatchesTheOldRegex:
             with_title += expected is not None
             assert _title_from_markdown(md) == expected, repr(md)
         assert with_title > 300, "the generator stopped producing titles; the comparison proves little"
+
+
+SLIDES_FRONT_MATTER = "---\ntitle: Deck\nagnes:\n  mode: slides\n---\n"
+
+
+def _pages(html: str) -> int:
+    return author_slide_count(html) or 0
+
+
+def test_slides_front_matter_wraps_each_part_between_top_level_breaks():
+    md = SLIDES_FRONT_MATTER + "# One\n\nfirst\n\n---\n\n# Two\n\nsecond\n\n***\n\nthird\n"
+    html = build_from_markdown(md, slides=True).html
+    assert author_slide_count(html) == 3
+    assert "title: Deck" not in html
+
+
+def test_slides_ignore_breaks_inside_fences_raw_html_lists_and_quotes():
+    md = (
+        SLIDES_FRONT_MATTER
+        + "intro\n\n```\n---\n```\n\n<div>\n---\n</div>\n\n- item\n\n  ---\n\n> quote\n>\n> ---\n\n---\n\nlast\n"
+    )
+    html = build_from_markdown(md, slides=True).html
+    assert author_slide_count(html) == 2
+    assert "<pre><code>---" in html
+
+
+def test_slides_need_the_opt_in_key_and_the_flag():
+    plain = "# A\n\n---\n\n# B\n"
+    assert _pages(build_from_markdown(plain, slides=True).html) == 0
+    assert _pages(build_from_markdown(SLIDES_FRONT_MATTER + plain).html) == 0
+    other = "---\nagnes:\n  mode: document\nmode: slides\n---\n# A\n\n---\n\n# B\n"
+    assert _pages(build_from_markdown(other, slides=True).html) == 0
+
+
+def test_a_one_page_deck_is_not_counted_as_a_deck_by_the_slide_contract():
+    html = build_from_markdown(SLIDES_FRONT_MATTER + "# Only\n", slides=True).html
+    assert author_slide_count(html) is None
+
+
+def test_slides_front_matter_accepts_flow_style_and_ignores_unrelated_mode_keys():
+    flow = "---\nagnes: {mode: slides}\n---\n# A\n\n---\n\n# B\n"
+    assert author_slide_count(build_from_markdown(flow, slides=True).html) == 2
+    for text in (
+        "---\nother:\n  mode: slides\n---\n# A\n\n---\n\n# B\n",
+        "---\nagnes:\n  nested:\n    mode: slides\n---\n# A\n\n---\n\n# B\n",
+        "---\n- agnes\n---\n# A\n",
+    ):
+        assert _pages(build_from_markdown(text, slides=True).html) == 0
+
+
+def test_slides_front_matter_that_would_blow_the_yaml_parser_is_not_slides():
+    deep = "[" * 5000 + "]" * 5000
+    within_cap = "[" * 2000 + "]" * 2000
+    for text in (
+        f"---\nagnes: {deep}\n---\n# A\n",
+        f"---\nagnes: {within_cap}\n---\n# A\n",
+        "---\nagnes:\n  mode: slides\n  pad: " + "x" * 5000 + "\n---\n# A\n",
+    ):
+        built = build_from_markdown(text, slides=True)
+        assert _pages(built.html) == 0
+
+
+def test_slides_front_matter_with_anchors_aliases_or_merge_keys_is_not_slides():
+    bomb = "a0: &a0 {x: 1}\n" + "".join(f"a{i}: &a{i} {{<<: *a{i - 1}, k{i}: *a{i - 1}}}\n" for i in range(1, 20))
+    for extra in (bomb, "base: &b {mode: slides}\nagnes:\n  <<: *b\n"):
+        text = f"---\nagnes:\n  mode: slides\n{extra}---\n# A\n\n---\n\n# B\n"
+        assert _pages(build_from_markdown(text, slides=True).html) == 0
+    plain = "---\nagnes: {mode: slides}\n---\n# A\n\n---\n\n# B\n"
+    assert author_slide_count(build_from_markdown(plain, slides=True).html) == 2

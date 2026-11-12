@@ -16,6 +16,7 @@ export interface SourceCardProps {
   name: string
   href: string
   kind: string
+  detail?: string | null
   logo?: { src?: string | null; seed?: string }
   status?: StatusTone
   reason?: string
@@ -27,6 +28,7 @@ export function SourceCard({
   name,
   href,
   kind,
+  detail,
   logo,
   status,
   reason,
@@ -41,7 +43,7 @@ export function SourceCard({
           <a className="source-card__name" href={href} data-card-title="">
             {name}
           </a>
-          <span className="source-card__kind">{kind}</span>
+          <span className="source-card__kind">{detail ? `${kind} · ${detail}` : kind}</span>
         </div>
         {status && !SETTLED_TONES.has(status) && (
           <span className="source-card__status">

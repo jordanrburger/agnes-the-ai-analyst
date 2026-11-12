@@ -122,12 +122,14 @@ function mount(overrides: Record<string, Handler> = {}) {
 }
 
 describe('KnowledgeDigestsPage', () => {
-  it('renders one row per digest with the legacy status pills', async () => {
+  it('renders one row per digest with status marks', async () => {
     mount()
     await screen.findByText('Architecture')
-    expect(screen.getByText('Fresh')).toHaveClass('status-pill', 'status-fresh')
-    expect(screen.getByText('Stale')).toHaveAttribute('title', 'source changed')
-    expect(screen.getByText('Pending')).toHaveClass('status-pending')
+    expect(screen.getByText('Fresh', { selector: '.status-mark__label' })).toBeInTheDocument()
+    expect(
+      screen.getByText('Stale', { selector: '.status-mark__label' }).closest('[title]'),
+    ).toHaveAttribute('title', 'source changed')
+    expect(screen.getByText('Pending', { selector: '.status-mark__label' })).toBeInTheDocument()
     expect(screen.queryByText('Loading digests…')).toBeNull()
     expect(screen.getAllByText('never')).toHaveLength(2)
   })

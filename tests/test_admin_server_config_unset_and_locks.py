@@ -62,6 +62,33 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
     assert "skip_unchanged" not in (_overlay().get("data_source") or {}).get("keboola", {})
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "artifact_editor_assistant",
+        "artifact_editor_diagrams",
+        "artifact_editor_message_routing",
+        "copilot_harness",
+        "copilot_model_routing",
+        "copilot_fast_conversation",
+        "copilot_conversation_prewarm",
+        "copilot_conversation_background_runs",
+    ],
+)
+def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):
+    path = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump({"features": {key: True}}))
+    assert key not in _get(seeded_app)["sections"].get("features", {})
+    exported = seeded_app["client"].get("/api/admin/server-config/overlay", headers=_auth(seeded_app)).json()
+    assert key not in exported["sections"].get("features", {}) and f"features.{key}" in exported["retired_keys"]
+    assert exported["hidden_retired_keys"] == [f"features.{key}"]
+    refused = _post(seeded_app, {"features": {key: True}})
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "retired_key"
+    assert _post(seeded_app, {"features": {key: None}}).status_code == 200
+    assert key not in (_overlay().get("features") or {})
+
+
 def test_retired_key_does_not_block_its_siblings(seeded_app):
     response = _post(seeded_app, {"data_source": {"keboola": {"stack_url": "https://connection.keboola.com"}}})
     assert response.status_code == 200, response.text
@@ -76,9 +103,9 @@ def test_null_removes_the_overlay_leaf_and_empty_parents(seeded_app):
 
 
 def test_null_keeps_the_siblings_of_the_removed_leaf(seeded_app):
-    assert _post(seeded_app, {"features": {"news_enabled": True, "studio_enabled": True}}).status_code == 200
+    assert _post(seeded_app, {"features": {"news_enabled": True, "agnes_features": True}}).status_code == 200
     assert _post(seeded_app, {"features": {"news_enabled": None}}).status_code == 200
-    assert _overlay()["features"] == {"studio_enabled": True}
+    assert _overlay()["features"] == {"agnes_features": True}
 
 
 def test_null_on_a_key_that_was_never_set_is_a_no_op(seeded_app):
@@ -403,3 +430,67 @@ def test_the_locked_inbound_triggers_switch_stays_refused_inside_the_agents_sect
     assert response.status_code == 422, response.text
     assert response.json()["detail"]["error"] == "switch_locked"
     assert "agents" not in _overlay()
+
+
+def test_apply_skips_retired_keys_with_their_siblings_kept():
+    from cli.commands.admin_config import _drop_retired_keys
+
+    sections = {"features": {"artifact_editor_assistant": True, "artifact_editor_diagrams": None, "news_enabled": True}}
+    skipped = _drop_retired_keys(
+        sections,
+        [
+            "features.artifact_editor_assistant",
+            "features.artifact_editor_diagrams",
+            "data_source.keboola.skip_unchanged",
+        ],
+    )
+    assert skipped == ["features.artifact_editor_assistant"]
+    assert sections == {"features": {"artifact_editor_diagrams": None, "news_enabled": True}}
+
+
+@pytest.mark.parametrize(
+    "change", ["activate", "pause", "cancel", "durable", "jobs", "paused-policy", "pause-with-policy"]
+)
+def test_copilot_activation_is_atomic_and_does_not_prevent_live_pause(seeded_app, change):
+    path = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    initial = {
+        "chat": {"enabled": True, "provider": "docker", "harness": "copilot"},
+        "features": {
+            "copilot_conversations": change in {"pause", "pause-with-policy"},
+            "chat_durable_turns": True,
+            "agent_job_durable_runs": True,
+            "agent_run_cancel": True,
+        },
+    }
+    controls = {"cancel": "agent_run_cancel", "durable": "chat_durable_turns", "jobs": "agent_job_durable_runs"}
+    if change in controls:
+        initial["features"][controls[change]] = False
+    path.write_text(yaml.safe_dump(initial))
+    before = path.read_bytes()
+    if change in controls:
+        sections = {"features": {controls[change]: True}}
+    elif change in {"pause", "pause-with-policy"}:
+        sections = {"features": {"agent_job_durable_runs": False}}
+    elif change == "paused-policy":
+        sections = {}
+    else:
+        sections = {"features": {"copilot_conversations": True}}
+    if change in {"paused-policy", "pause-with-policy"}:
+        sections["chat"] = {"copilot": {"routing": {"max_changes": 0}}}
+    response = _post(seeded_app, sections)
+    if change == "activate":
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"]["error"] == "copilot_postgres_required"
+        assert path.read_bytes() == before
+    else:
+        assert response.status_code == 200, response.text
+        saved = _overlay()
+        assert response.json()["restart_required"] is False
+        if change in controls:
+            assert saved["features"][controls[change]] is True
+            assert saved["features"]["copilot_conversations"] is False
+        elif change in {"pause", "pause-with-policy"}:
+            assert saved["features"]["agent_job_durable_runs"] is False
+        if change in {"paused-policy", "pause-with-policy"}:
+            assert saved["chat"]["copilot"]["routing"]["max_changes"] == 0

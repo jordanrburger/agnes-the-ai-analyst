@@ -905,6 +905,12 @@ class TestFire:
         assert r.status_code == 404
         assert _jobs(env) == []
 
+    def test_creating_a_trigger_with_the_flag_off_is_a_403(self, trig_env, monkeypatch):
+        monkeypatch.setenv("AGNES_AGENT_INBOUND_TRIGGERS_ENABLED", "0")
+        r = _create(trig_env)
+        assert r.status_code == 403
+        assert r.json()["detail"]["code"] == "inbound_triggers_disabled"
+
     def test_a_disabled_trigger_is_a_404(self, trig_env):
         env = trig_env
         t = _created(env)

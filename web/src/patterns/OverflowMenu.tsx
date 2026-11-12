@@ -9,6 +9,7 @@ export interface OverflowMenuItem {
   onSelect?: () => void
   danger?: boolean
   disabled?: boolean
+  disabledReason?: string
   external?: boolean
   separator?: boolean
   keepFocus?: boolean
@@ -16,8 +17,11 @@ export interface OverflowMenuItem {
 
 export interface OverflowMenuProps {
   label: string
+  tooltip?: string
   items: OverflowMenuItem[]
   variant?: 'secondary' | 'invisible'
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 function Item({ item, onKeepFocus }: { item: OverflowMenuItem; onKeepFocus: () => void }) {
@@ -39,26 +43,41 @@ function Item({ item, onKeepFocus }: { item: OverflowMenuItem; onKeepFocus: () =
     <DropdownMenu.Item
       className={className}
       disabled={item.disabled}
+      title={item.disabled ? item.disabledReason : undefined}
       onSelect={() => {
         if (item.keepFocus) onKeepFocus()
         item.onSelect?.()
       }}
       asModalTrigger
     >
-      {item.label}
+      {item.disabled && item.disabledReason ? (
+        <span className="pattern-menu__labelled">
+          {item.label}
+          <span className="pattern-menu__reason">{item.disabledReason}</span>
+        </span>
+      ) : (
+        item.label
+      )}
     </DropdownMenu.Item>
   )
 }
 
-export function OverflowMenu({ label, items, variant = 'secondary' }: OverflowMenuProps) {
+export function OverflowMenu({
+  label,
+  tooltip,
+  items,
+  variant = 'secondary',
+  open,
+  onOpenChange,
+}: OverflowMenuProps) {
   const keepFocus = useRef(false)
   if (items.length === 0) return null
   const safe = items.filter((item) => !item.danger)
   const danger = items.filter((item) => item.danger)
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>
-        <IconButton variant={variant} size="icon" label={label}>
+        <IconButton variant={variant} size="icon" label={label} tooltip={tooltip}>
           <EllipsisIcon aria-hidden size={16} />
         </IconButton>
       </DropdownMenu.Trigger>

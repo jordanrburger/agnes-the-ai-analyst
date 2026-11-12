@@ -16,7 +16,8 @@ from app.middleware.frame_embedding import (
     pane_patterns,
 )
 from app.middleware.security_headers import SecurityHeadersMiddleware
-from app.web.page_registry import routes_document
+from app.web.spa import SPA_ROUTES
+from tests._page_refusal import refused_with
 
 REPO = Path(__file__).resolve().parent.parent
 REVIEW_DOC = REPO / "docs" / "embedded-pages.md"
@@ -63,23 +64,14 @@ def test_review_keys_are_unique():
 
 
 @pytest.mark.parametrize("page", EMBEDDABLE_PAGES, ids=lambda p: p.route)
-def test_embeddable_page_is_still_a_jinja_page(page):
-    routes = routes_document()["routes"]
-    flipped = {r["path"] for r in routes if r.get("spa")}
-    assert page.route not in flipped, (
-        f"{page.route} now renders in React, so the Inbox pane shows it natively. "
-        "Remove it from EMBEDDABLE_PAGES and its section from docs/embedded-pages.md."
-    )
-
-
-@pytest.mark.parametrize("page", EMBEDDABLE_PAGES, ids=lambda p: p.route)
 def test_embeddable_page_is_a_get_html_route_of_the_app(page, shared_app):
     matches = [
         r
         for r in shared_app.routes
         if getattr(r, "path", None) == page.route and "GET" in (getattr(r, "methods", None) or ())
     ]
-    assert matches, f"{page.route} is not a GET route of the app"
+    listed = any(route.spa and route.path == page.route for route in SPA_ROUTES)
+    assert listed or matches, f"{page.route} is not a page of the app"
     assert all(getattr(r, "response_class", None) is HTMLResponse for r in matches)
 
 
@@ -109,7 +101,7 @@ def test_embed_requested(query, expected):
         ("/admin/store/submissions?status=blocked_llm", None),
         ("/marketplace/flea/e%201", "/marketplace/flea/e%201?embedded=1"),
         ("/admin/store/submissions/s1", None),
-        ("/chat?agent=a1", None),
+        ("/chat?agent=a1", "/chat?agent=a1&embedded=1"),
         ("/admin/users", None),
         ("/agents/schedules?show=attention", None),
         ("/artifacts/abc/ask", None),
@@ -134,24 +126,6 @@ def test_pane_patterns_stay_within_a_section():
     assert not any(p.match("/admin/users") for p in patterns)
     artifact = page_for_path("/artifacts/abc")
     assert [re.compile(p).match("/artifacts/other") is not None for p in pane_patterns(artifact)] == [True]
-
-
-def _submission_column_labels() -> list[str]:
-    template = (REPO / "app" / "web" / "templates" / "admin_store_submissions.html").read_text(encoding="utf-8")
-    thead = template.split("<thead>", 1)[1].split("</thead>", 1)[0]
-    labels = []
-    for cell in re.findall(r"<th[^>]*>(.*?)</th>", thead, flags=re.DOTALL):
-        sortable = re.search(r'sort_link\("[^"]+", "([^"]+)"\)', cell)
-        labels.append(sortable.group(1) if sortable else re.sub(r"<[^>]+>|\{\{.*?\}\}", "", cell).strip())
-    return labels
-
-
-def test_hidden_submission_columns_are_the_reviewed_ones():
-    pane = (REPO / "app" / "web" / "templates" / "_embedded_pane.html").read_text(encoding="utf-8")
-    rule = next(line for line in pane.splitlines() if ".subs-table" in line and "display: none" in line)
-    hidden = [int(n) for n in re.findall(r"nth-child\((\d+)\)", rule)]
-    labels = _submission_column_labels()
-    assert [labels[n - 1] for n in hidden] == ["Hash", "Size", "Findings", "Model"]
 
 
 def _probe_app() -> FastAPI:
@@ -262,11 +236,10 @@ def test_real_page_outside_the_list_ignores_the_flag(seeded_app):
     assert 'class="rail' in response.text
 
 
-def test_a_missing_page_in_the_pane_says_so_to_the_inbox(seeded_app):
-    client = seeded_app["client"]
-    response = client.get(
-        "/marketplace/flea/does-not-exist?embedded=1",
-        headers={**_auth(seeded_app["admin_token"]), "Accept": "text/html"},
-    )
-    assert response.status_code == 404
-    assert '<meta name="agnes-page-error" content="404">' in response.text
+def test_a_missing_page_in_the_pane_is_framed_and_refused(seeded_app):
+    client, auth = seeded_app["client"], _auth(seeded_app["admin_token"])
+    response = client.get("/marketplace/flea/does-not-exist?embedded=1", headers={**auth, "Accept": "text/html"})
+    assert response.status_code == 200
+    assert response.headers["content-security-policy"] == SELF_CSP
+    assert 'data-embedded="pane"' in response.text
+    assert refused_with(client, "/marketplace/flea/does-not-exist", headers=auth) == 404

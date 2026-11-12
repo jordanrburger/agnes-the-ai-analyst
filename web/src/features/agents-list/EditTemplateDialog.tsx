@@ -153,7 +153,17 @@ export function EditTemplateDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={() => onSave(changes)} disabled={busy || !valid || !dirty}>
+          <Button
+            onClick={() => onSave(changes)}
+            disabled={busy}
+            disabledReason={
+              !valid
+                ? 'Enter a name and a description.'
+                : !dirty
+                  ? 'Nothing to save yet.'
+                  : undefined
+            }
+          >
             {busy ? 'Saving…' : 'Save'}
           </Button>
         </>
@@ -214,7 +224,6 @@ export function EditTemplateDialog({
             <Select
               id={id('tone')}
               aria-label="Tone"
-              sizing="medium"
               items={toneItems}
               value={draft.tone || NO_TONE}
               onValueChange={(tone) => set({ tone: tone === NO_TONE ? '' : tone })}
@@ -225,7 +234,6 @@ export function EditTemplateDialog({
           <Select
             id={id('category')}
             aria-label="Category"
-            sizing="medium"
             items={[
               { value: NO_CATEGORY, label: 'No category' },
               ...categories.map((c) => ({ value: c, label: c })),

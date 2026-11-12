@@ -1,6 +1,8 @@
+import { AppLink } from '../../patterns/AppLink'
 import type { ReactNode } from 'react'
 import {
   KindGlyph,
+  StatusMark,
   type ActionsColumn,
   type Column,
   type Facet,
@@ -8,25 +10,7 @@ import {
   type FlatOrdering,
 } from '../../patterns'
 import type { OverviewDomain, OverviewPackage, OverviewShare } from './types'
-
-function WarnGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M12 4.5 21 19.5H3L12 4.5Z"
-        stroke="currentColor"
-        strokeWidth={1.8}
-        strokeLinejoin="round"
-      />
-      <path
-        d="M12 10v3.5M12 16.4v.2"
-        stroke="currentColor"
-        strokeWidth={1.8}
-        strokeLinecap="round"
-      />
-    </svg>
-  )
-}
+import { pluralWord } from '../../patterns/pluralize'
 
 function NameCell({
   href,
@@ -40,7 +24,7 @@ function NameCell({
   description: string
 }) {
   return (
-    <a className="adp-row__name" href={href}>
+    <AppLink className="adp-row__name" href={href}>
       <span className={`adp-row__glyph adp-row__glyph--${glyph}`} aria-hidden="true">
         <KindGlyph kind={glyph} />
       </span>
@@ -53,7 +37,7 @@ function NameCell({
           </>
         ) : null}
       </span>
-    </a>
+    </AppLink>
   )
 }
 
@@ -64,11 +48,10 @@ export function shareReadout(shares: OverviewShare[]): ReactNode {
   if (shares.length === 0) {
     return (
       <span
-        className="fbar-card__access fbar-card__access--fixed adp-share--none"
+        className="fbar-card__access fbar-card__access--fixed"
         title="No group has been granted this — it appears in nobody's Library"
       >
-        <WarnGlyph />
-        <span>Not shared</span>
+        <StatusMark tone="needs-you" label="Not shared" />
       </span>
     )
   }
@@ -103,14 +86,12 @@ export const PACKAGE_COLUMNS: Column<OverviewPackage>[] = [
     // is shared, and the link is the fix.
     cell: (p) =>
       p.table_count === 0 ? (
-        <a
-          className="adp-chip adp-chip--warn"
+        <AppLink
           href={`/admin/tables?assign_to=${encodeURIComponent(p.id)}`}
           title="This package carries no tables — nothing is delivered until it does"
         >
-          <WarnGlyph />
-          <span>None</span>
-        </a>
+          <StatusMark tone="needs-you" label="None" />
+        </AppLink>
       ) : (
         <span className="adp-num">{p.table_count}</span>
       ),
@@ -146,13 +127,13 @@ export const PACKAGE_ACTIONS_COLUMN: ActionsColumn = {
 /** Edit goes to the builder — the same place "+ New package" goes. */
 export function packageRowActions(p: OverviewPackage): ReactNode {
   return (
-    <a
+    <AppLink
       className="btn btn-secondary btn-sm"
       href={`/admin/data-packages/${encodeURIComponent(p.id)}/edit?from=admin`}
       title="Edit name, description, category and tables"
     >
       Edit
-    </a>
+    </AppLink>
   )
 }
 
@@ -172,8 +153,8 @@ export const DOMAIN_COLUMNS: Column<OverviewDomain>[] = [
     col: { width: '14%' },
     cell: (d) =>
       d.items_count === 0 ? (
-        <span className="adp-chip adp-chip--warn" title="This domain holds no memory items yet">
-          <span>None</span>
+        <span title="This domain holds no memory items yet">
+          <StatusMark tone="needs-you" label="None" />
         </span>
       ) : (
         <span className="adp-num">{d.items_count}</span>
@@ -241,28 +222,20 @@ export const FLAT_COLUMNS: Column<FlatEntry>[] = [
     col: { width: '14%' },
     cell: (e) =>
       e.contents === 0 && e.package ? (
-        <a
-          className="adp-chip adp-chip--warn"
+        <AppLink
           href={`/admin/tables?assign_to=${encodeURIComponent(e.package.id)}`}
           title="This package carries no tables — nothing is delivered until it does"
         >
-          <WarnGlyph />
-          <span>None</span>
-        </a>
+          <StatusMark tone="needs-you" label="None" />
+        </AppLink>
       ) : e.contents === 0 ? (
-        <span className="adp-chip adp-chip--warn">
-          <span>None</span>
-        </span>
+        <StatusMark tone="needs-you" label="None" />
       ) : (
         <span className="adp-num">
           {e.contents}{' '}
           {e.kind === 'Data package'
-            ? e.contents === 1
-              ? 'table'
-              : 'tables'
-            : e.contents === 1
-              ? 'item'
-              : 'items'}
+            ? pluralWord(e.contents, 'table')
+            : pluralWord(e.contents, 'item')}
         </span>
       ),
   },

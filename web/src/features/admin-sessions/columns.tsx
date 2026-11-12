@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, ButtonInline } from '@keboola/design'
 import {
   TitleCell,
@@ -16,6 +17,8 @@ import {
   tokensTitle,
   toolCallsTitle,
 } from './format'
+import { StatusMark } from '../../patterns/StatusMark'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export const QUICK_VIEWS = [
   { id: 'all', label: 'All', patch: { only_errors: false, sort: 'started_at:desc' } },
@@ -175,7 +178,8 @@ function outcomeTitle(o: NonNullable<SessionRow['outcome']>): string {
   const bits: string[] = []
   if (o.label) bits.push(o.label)
   if (o.category) bits.push(`category: ${o.category}`)
-  if (o.confidence != null) bits.push(`confidence: ${o.confidence.toFixed(2)}`)
+  if (o.confidence != null)
+    bits.push(`confidence: ${formatNumber(o.confidence, { digits: 2, fixed: true })}`)
   if (o.decided_by) bits.push(`decided by: ${o.decided_by}`)
   bits.push(`corpus: ${o.source ?? '—'}`)
   return `${bits.join(' · ')} — open the full analysis`
@@ -187,11 +191,9 @@ function OutcomeCell({ row }: { row: SessionRow }) {
   const text = o.succeeded ? 'Succeeded' : o.failure_type ? `Failed · ${o.failure_type}` : 'Failed'
   const href = `/admin/session-analysis?thread=${encodeURIComponent(row.session_id ?? '')}&source=${encodeURIComponent(o.source ?? '')}`
   return (
-    <a href={href} title={outcomeTitle(o)}>
-      <Badge variant="pill" color={o.succeeded ? 'green-inverse' : 'red'}>
-        {text}
-      </Badge>
-    </a>
+    <AppLink href={href} title={outcomeTitle(o)}>
+      <StatusMark tone={o.succeeded ? 'found' : 'failed'} label={text} />
+    </AppLink>
   )
 }
 
@@ -206,15 +208,9 @@ function ReviewCell({ row, onAnnotate }: { row: SessionRow; onAnnotate: (r: Sess
   if (a?.note) parts.push('note')
   return (
     <span title={title}>
-      {a?.review_state === 'reviewed' && (
-        <Badge variant="pill" color="green-inverse">
-          reviewed
-        </Badge>
-      )}
+      {a?.review_state === 'reviewed' && <StatusMark tone="ready" label="Reviewed" />}
       {a?.review_state === 'needs_review' && (
-        <Badge variant="pill" color="amber-inverse">
-          needs review
-        </Badge>
+        <StatusMark tone="needs-you" label="Needs review" />
       )}{' '}
       <ButtonInline color="link" onClick={() => onAnnotate(row)}>
         {parts.length ? parts.join(' · ') : 'annotate'}
@@ -263,14 +259,7 @@ export function sessionColumns(opts: {
     {
       id: 'errors',
       header: 'Errors',
-      cell: (r) =>
-        r.tool_errors ? (
-          <Badge variant="pill" color="red">
-            {fmtN(r.tool_errors)}
-          </Badge>
-        ) : (
-          '0'
-        ),
+      cell: (r) => (r.tool_errors ? <StatusMark tone="failed" label={fmtN(r.tool_errors)} /> : '0'),
     },
   ]
   if (opts.outcomesAvailable)

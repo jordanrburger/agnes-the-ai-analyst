@@ -1,4 +1,4 @@
-import { Badge } from '@keboola/design'
+import { StatusMark } from '../../patterns/StatusMark'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
@@ -13,6 +13,7 @@ import {
   StateView,
   TimeRange,
   Timestamp,
+  TitleCell,
   UrlTabs,
   useFacetMenu,
   type Column,
@@ -37,6 +38,8 @@ import {
   type LlmGroup,
   type LlmWindow,
   type QueryTableRow,
+  type QuietMember,
+  type QuietTelemetry,
   type SummaryWindow,
   type TelemetryFacets,
   type TelemetryFilters,
@@ -44,6 +47,7 @@ import {
   type TelemetryWindow,
   type UsageQuery,
 } from './api'
+import { formatBytes, formatPercent, formatUsd as dollars } from '../../patterns/numberFormat'
 
 const EVENTS = { one: 'event', other: 'events' }
 
@@ -119,18 +123,6 @@ const GROUP_TITLES: Record<GroupBy, string> = {
   raw: 'Raw events',
 }
 
-export function formatBytes(value: number | null | undefined): string {
-  let n = Number(value) || 0
-  if (n < 1024) return `${n} B`
-  const units = ['KB', 'MB', 'GB', 'TB', 'PB']
-  let i = -1
-  do {
-    n /= 1024
-    i++
-  } while (n >= 1024 && i < units.length - 1)
-  return `${n.toFixed(1)} ${units[i]}`
-}
-
 function count(value: number | null | undefined): string {
   return value == null ? '—' : formatCount(value)
 }
@@ -168,7 +160,7 @@ function kpiTiles(
     },
     {
       label: 'Error rate',
-      value: `${(kpis.error_rate * 100).toFixed(2)}%`,
+      value: `${formatPercent(kpis.error_rate, { digits: 2, fixed: true })}`,
       footnote: `${count(kpis.errors)} of ${count(kpis.events_total)} tool events`,
       href: hrefFor({ only_errors: filters.only_errors ? undefined : '1' }),
       current: filters.only_errors === true,
@@ -230,12 +222,7 @@ const RAW_COLUMNS: Column<EventRow>[] = [
   {
     id: 'error',
     header: 'Err?',
-    cell: (row) =>
-      row.is_error ? (
-        <Badge variant="pill" color="amber-inverse">
-          Error
-        </Badge>
-      ) : null,
+    cell: (row) => (row.is_error ? <StatusMark tone="failed" label="Error" /> : null),
   },
 ]
 
@@ -330,9 +317,9 @@ const QUERY_COLUMNS: Column<QueryTableRow>[] = [
       <span className="tw:flex tw:items-center tw:gap-2">
         {row.table_id ?? '—'}
         {row.registered === false && (
-          <Badge variant="pill" color="amber-inverse" title="Not in the table registry">
-            unregistered
-          </Badge>
+          <span title="Not in the table registry">
+            <StatusMark tone="draft" label="Unregistered" />
+          </span>
         )}
       </span>
     ),
@@ -341,7 +328,7 @@ const QUERY_COLUMNS: Column<QueryTableRow>[] = [
   { id: 'failed', header: 'Failed', cell: (row) => count(row.failed) },
   { id: 'remote', header: 'Remote', cell: (row) => count(row.remote) },
   { id: 'local', header: 'Local', cell: (row) => count(row.local) },
-  { id: 'scan', header: 'Scan bytes', cell: (row) => formatBytes(row.scan_bytes) },
+  { id: 'scan', header: 'Scan bytes', cell: (row) => formatBytes(row.scan_bytes ?? 0) },
 ]
 
 function QueryTelemetryTable({ api, window }: { api: ApiClient; window: TelemetryWindow }) {
@@ -357,7 +344,7 @@ function QueryTelemetryTable({ api, window }: { api: ApiClient; window: Telemetr
         <FactStrip
           label="Query totals"
           facts={[
-            { label: 'Scanned', value: formatBytes(data.total_scan_bytes) },
+            { label: 'Scanned', value: formatBytes(data.total_scan_bytes ?? 0) },
             { label: 'Remote queries', value: count(data.remote_queries) },
             { label: 'Local queries', value: count(data.local_queries) },
             { label: 'Snapshots', value: count(data.snapshot_creates) },
@@ -391,6 +378,15 @@ function QueryTelemetryTable({ api, window }: { api: ApiClient; window: Telemetr
 const LLM_COLUMNS: Column<LlmGroup>[] = [
   { id: 'workload', header: 'Workload', cell: (row) => row.key || '—' },
   { id: 'calls', header: 'Calls', cell: (row) => count(row.calls) },
+  {
+    id: 'failed',
+    header: 'Failed',
+    cell: (row) => {
+      const failed = row.failed_calls ?? 0
+      const types = row.error_types ?? []
+      return types.length > 0 ? `${count(failed)} (${types.join(', ')})` : count(failed)
+    },
+  },
   { id: 'input', header: 'Input', cell: (row) => count(row.input_tokens) },
   { id: 'output', header: 'Output', cell: (row) => count(row.output_tokens) },
   { id: 'read', header: 'Cache read', cell: (row) => count(row.cache_read_tokens) },
@@ -399,9 +395,11 @@ const LLM_COLUMNS: Column<LlmGroup>[] = [
     id: 'share',
     header: 'Cached %',
     cell: (row) =>
-      row.cached_input_share == null ? 'n/a' : `${(row.cached_input_share * 100).toFixed(1)}%`,
+      row.cached_input_share == null
+        ? 'n/a'
+        : `${formatPercent(row.cached_input_share, { digits: 1, fixed: true })}`,
   },
-  { id: 'cost', header: 'Cost (USD)', cell: (row) => `$${(row.cost_usd ?? 0).toFixed(4)}` },
+  { id: 'cost', header: 'Cost (USD)', cell: (row) => dollars(row.cost_usd ?? 0, 4) },
   { id: 'priced', header: 'Priced as', cell: (row) => (row.priced_models ?? []).join(', ') },
 ]
 
@@ -420,8 +418,9 @@ function LlmCostTable({ api, window }: { api: ApiClient; window: LlmWindow }) {
         <FactStrip
           label="LLM cost totals"
           facts={[
-            { label: 'Spend', value: `$${(totals.cost_usd ?? 0).toFixed(4)}` },
+            { label: 'Spend', value: dollars(totals.cost_usd ?? 0, 4) },
             { label: 'Calls', value: count(totals.calls) },
+            { label: 'Failed calls', value: count(totals.failed_calls) },
           ]}
         />
       )}
@@ -450,6 +449,66 @@ function LlmCostTable({ api, window }: { api: ApiClient; window: LlmWindow }) {
       />
     </>
   )
+}
+
+function lastActive(row: QuietMember): string | null {
+  return row.last_upload_at ?? null
+}
+
+const QUIET_COLUMNS: Column<QuietMember>[] = [
+  {
+    id: 'person',
+    header: 'Person',
+    cell: (row) => (
+      <TitleCell
+        href={`/admin/users/${encodeURIComponent(row.user_id)}`}
+        title={row.name || row.email}
+        description={row.name ? row.email : null}
+      />
+    ),
+  },
+  {
+    id: 'received',
+    header: 'Last telemetry',
+    cell: (row) => <Timestamp value={row.last_received_at} empty="None retained" />,
+  },
+  { id: 'active', header: 'Last active', cell: (row) => <Timestamp value={lastActive(row)} /> },
+  {
+    id: 'token',
+    header: 'Telemetry token since',
+    cell: (row) => <Timestamp value={row.token_minted_at} />,
+  },
+]
+
+function QuietTable({ quiet }: { quiet: QuietTelemetry }) {
+  return (
+    <IndexBody<QuietMember>
+      columns={QUIET_COLUMNS}
+      rows={quiet.members}
+      rowKey={(row) => row.user_id}
+      state={quiet.members.length > 0 ? 'ready' : 'empty'}
+      tableClassName="ds-table"
+      messages={{
+        loading: 'Loading…',
+        empty: `Telemetry arrived from everyone with a telemetry token who was active in the last ${quiet.quiet_after_hours} hours.`,
+      }}
+    />
+  )
+}
+
+function quietSection(quiet: QuietTelemetry): DetailSection {
+  return {
+    id: 'quiet',
+    title: 'Telemetry gone quiet',
+    meta: `Sessions uploaded in the last ${quiet.quiet_after_hours} hours, but no Claude Code or Codex telemetry arrived · ${quiet.members.length} of ${quiet.token_holders} people with a telemetry token`,
+    body: <QuietTable quiet={quiet} />,
+    footer: (
+      <>
+        Active: a Claude Code or Codex session transcript was uploaded; CLI use alone does not
+        count. Also: <code>agnes admin telemetry quiet</code>.
+      </>
+    ),
+  }
 }
 
 function facetsFor(facets: TelemetryFacets | undefined): Facet<never>[] {
@@ -531,11 +590,12 @@ export interface TelemetryContext {
   setTerm: (term: string) => void
   llmWindow: LlmWindow
   onLlmWindowChange: (window: LlmWindow) => void
+  quiet?: QuietTelemetry
 }
 
 export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext): DetailSection[] {
   const { api, filters, group, page, setFilters, hrefFor, onWindowChange, term, setTerm } = context
-  const { llmWindow, onLlmWindowChange } = context
+  const { llmWindow, onLlmWindowChange, quiet } = context
   return [
     {
       id: 'overview',
@@ -546,6 +606,7 @@ export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext
       ),
       body: <KpiOverview api={api} filters={filters} group={group} hrefFor={hrefFor} />,
     },
+    ...(quiet ? [quietSection(quiet)] : []),
     {
       id: 'events',
       title: 'Usage events',

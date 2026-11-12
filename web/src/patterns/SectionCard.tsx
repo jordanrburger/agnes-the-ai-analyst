@@ -7,6 +7,7 @@ export interface SectionCardProps {
   title: string
   badges?: ReactNode
   meta?: ReactNode
+  description?: ReactNode
   actions?: ReactNode
   tone?: 'danger'
   collapsible?: 'open' | 'closed'
@@ -15,6 +16,8 @@ export interface SectionCardProps {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   divider?: boolean
+  titleAs?: 'h2' | 'h3'
+  density?: 'compact'
   children: ReactNode
 }
 
@@ -23,6 +26,7 @@ export function SectionCard({
   title,
   badges,
   meta,
+  description,
   actions,
   tone,
   collapsible,
@@ -31,6 +35,8 @@ export function SectionCard({
   open: controlledOpen,
   onOpenChange,
   divider = true,
+  titleAs = 'h3',
+  density,
   children,
 }: SectionCardProps) {
   const [ownOpen, setOwnOpen] = useState(collapsible === 'open')
@@ -53,7 +59,7 @@ export function SectionCard({
     </span>
   ) : null
   const heading = collapsible ? (
-    <Card.Title>
+    <Card.Title as={titleAs}>
       <Collapsible.Trigger className="pattern-section__toggle">
         {mark}
         {title}
@@ -61,7 +67,7 @@ export function SectionCard({
       </Collapsible.Trigger>
     </Card.Title>
   ) : (
-    <Card.Title>
+    <Card.Title as={titleAs}>
       {mark}
       {title}
     </Card.Title>
@@ -83,6 +89,7 @@ export function SectionCard({
           heading
         )}
         {meta && <div className="pattern-section__meta">{meta}</div>}
+        {description && <p className="pattern-section__description">{description}</p>}
       </div>
       {actions && <div className="pattern-section__actions">{actions}</div>}
     </Card.Header>
@@ -100,6 +107,7 @@ export function SectionCard({
       className="pattern-section"
       data-tone={tone}
       data-divider={divider ? undefined : 'false'}
+      data-density={density}
     >
       {collapsible ? (
         <Collapsible open={open} onOpenChange={setOpen} className="pattern-section__collapsible">

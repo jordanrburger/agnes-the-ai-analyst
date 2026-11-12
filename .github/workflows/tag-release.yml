@@ -31,12 +31,12 @@ on:
         type: string
         required: true
       target:
-        description: "Commit SHA to tag. Must be reachable from main. Defaults to main's HEAD."
+        description: "Commit SHA to tag. Must be reachable from main, or from release/<YYYY.W> for a vYYYY.W.P tag. Defaults to main's HEAD."
         type: string
         required: false
         default: ""
   push:
-    branches: [main]
+    branches: [main, "release/**"]
     paths:
       - pyproject.toml
 
@@ -105,20 +105,39 @@ jobs:
           fetch-depth: 0 # ancestry check needs history
           fetch-tags: true # the existing-tag guard must see server-side tags
 
-      - name: Validate inputs against main
+      - name: Validate inputs against main or the tag's release branch
         id: validate
         env:
           TAG: ${{ needs.detect.outputs.tag }}
           TARGET: ${{ needs.detect.outputs.target }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag must look like vX.Y.Z, got '$TAG'"; exit 1; }
           SHA="${TARGET:-$(git rev-parse origin/main)}"
           SHA=$(git rev-parse --verify "${SHA}^{commit}") || { echo "::error::target '$TARGET' is not a commit"; exit 1; }
-          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not reachable from main"; exit 1; }
+          RELEASE_BRANCH="release/$(sed -E 's/^v([0-9]+)\.([0-9]+)\..*/\1.\2/' <<< "$TAG")"
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            [[ "$TAG" =~ ^v[1-9][0-9]{3}\.([1-9]|[1-4][0-9]|5[0-3])\.(0|[1-9][0-9]*)$ ]] \
+              || { echo "::error::$SHA is not on main, and only a vYYYY.W.P tag may come from a release branch"; exit 1; }
+            if ! git rev-parse -q --verify "refs/remotes/origin/$RELEASE_BRANCH" >/dev/null \
+              || ! git merge-base --is-ancestor "$SHA" "origin/$RELEASE_BRANCH"; then
+              echo "::error::$SHA is reachable neither from main nor from $RELEASE_BRANCH"
+              exit 1
+            fi
+            echo "tagging $SHA on $RELEASE_BRANCH"
+          fi
           if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
             EXISTING=$(git rev-parse "refs/tags/$TAG^{commit}")
-            if [ "$EXISTING" != "$SHA" ]; then
+            version_at() { git show "$1:pyproject.toml" | awk -F'"' '/^version = /{print $2; exit}'; }
+            if [ "$EXISTING" != "$SHA" ] && [ "$EVENT" = push ] && git merge-base --is-ancestor "$EXISTING" "$SHA" \
+              && ! git merge-base --is-ancestor "$EXISTING" "$SHA^" \
+              && [ "$(version_at "$SHA")" = "${TAG#v}" ] \
+              && [ "$(printf '%s\n%s\n' "$(version_at "$SHA^")" "${TAG#v}" | sort -V | tail -1)" = "${TAG#v}" ] \
+              && [ "$(version_at "$SHA^")" != "${TAG#v}" ]; then
+              echo "$TAG is already the release-branch cut $EXISTING, an ancestor of $SHA: the push is its back-merge, so $TAG stays where it is"
+              SHA="$EXISTING"
+            elif [ "$EXISTING" != "$SHA" ]; then
               echo "::error::$TAG already exists at $EXISTING (wanted $SHA) — refusing to move a release tag"
               exit 1
             fi

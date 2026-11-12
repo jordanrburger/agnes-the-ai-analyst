@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { render, within } from '@testing-library/react'
-import { Markdown, TooltipProvider, getChatInlineIconName } from '@keboola/design'
+import { TooltipProvider, getChatInlineIconName } from '@keboola/design'
+import { Markdown } from '../../patterns/markdown'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IssueMarkdown, type Components } from './IssueMarkdown'
 import { MAX_NESTING, limitMarkdown } from './markdownLimits'
@@ -212,10 +213,13 @@ describe('IssueMarkdown links and images', () => {
     expect(renderIssue('\\*not emphasis\\*').querySelector('p')?.innerHTML).toBe('*not emphasis*')
   })
 
-  it('draws a remote image', () => {
-    expect(
-      renderIssue('![x](https://example.com/x.png)').querySelector('img')?.getAttribute('src'),
-    ).toBe('https://example.com/x.png')
+  it('links a remote image instead of loading it', () => {
+    const container = renderIssue('![x](https://example.com/x.png)')
+    expect(container.querySelector('img')).toBeNull()
+    expect(within(container).getByRole('link', { name: 'x' })).toHaveAttribute(
+      'href',
+      'https://example.com/x.png',
+    )
   })
 
   it('draws a minted attachment image that opens at full size', () => {
@@ -347,16 +351,16 @@ const RUNAWAY_BODIES = [
 ]
 
 describe('IssueMarkdown runaway nesting', () => {
-  it('flattens every kind of nesting past the limit', () => {
-    for (const make of RUNAWAY_BODIES) {
-      for (const length of [8000, 65_536]) {
-        const container = renderIssue(make(length))
-        expect(container.textContent).toContain('x')
-        expect(deepest(container, 'blockquote, li')).toBeLessThanOrEqual(MAX_NESTING)
-        expect(deepest(container, 'em, strong, del')).toBeLessThanOrEqual(MAX_NESTING)
-      }
-    }
-  }, 60_000)
+  const cases = RUNAWAY_BODIES.flatMap((make, body) =>
+    [8000, 65_536].map((length) => ({ body, length, make })),
+  )
+
+  it.each(cases)('flattens nesting past the limit: body $body at $length', ({ length, make }) => {
+    const container = renderIssue(make(length))
+    expect(container.textContent).toContain('x')
+    expect(deepest(container, 'blockquote, li')).toBeLessThanOrEqual(MAX_NESTING)
+    expect(deepest(container, 'em, strong, del')).toBeLessThanOrEqual(MAX_NESTING)
+  })
 })
 
 const THROW_ON_STRONG: Components = {
@@ -388,5 +392,15 @@ describe('IssueMarkdown when a comment cannot be rendered', () => {
     )
     expect(container.querySelector('em')).toHaveTextContent('edited')
     reportError.mockClear()
+  })
+})
+
+describe('IssueMarkdown heading images', () => {
+  it('keeps an attachment image in a heading expandable', () => {
+    const container = renderIssue('## ![shot.png](/api/issues/i1/attachments/a1)')
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(
+      '/api/issues/i1/attachments/a1',
+    )
+    expect(within(container).getByRole('button', { name: /shot\.png/ })).toBeInTheDocument()
   })
 })

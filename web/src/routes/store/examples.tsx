@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
@@ -28,7 +29,7 @@ function StoreExamplesRoute() {
       })}
       source={examplesMarkdown}
       toc={false}
-      footer={() => <a href="/store/new">← Back to upload</a>}
+      footer={() => <AppLink href="/store/new">← Back to upload</AppLink>}
       loading="Loading submission examples…"
       failed={<StateView state="failed" message="Failed to load the submission limits." />}
       notFound={<StateView state="not_found" message="Submission examples not found." />}

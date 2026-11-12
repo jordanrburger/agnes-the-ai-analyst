@@ -6,6 +6,7 @@ import datetime as _dt
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -55,14 +56,24 @@ def parse_version(version: str) -> _Version:
     return _Version(major, minor, patch)
 
 
-def check_version(version: str, *, previous_version: str, today: _dt.date) -> None:
+def check_version(version: str, *, previous_version: str, today: _dt.date, patch: bool = False) -> None:
     if not _CALENDAR_VERSION_RE.fullmatch(version):
         raise ValueError(
             f"version {version!r} is not YYYY.W.P: the ISO year and week of the cut's date without a "
             f"leading zero, then the cut number in that week from 0 (e.g. 2026.42.0)"
         )
-    year, week, _ = today.isocalendar()
     new = parse_version(version)
+    if patch:
+        previous = parse_version(previous_version)
+        if (new.major, new.minor) != (previous.major, previous.minor):
+            raise ValueError(
+                f"version {version} is not a patch of {previous_version}: a --patch cut keeps the week "
+                f"{previous.major}.{previous.minor}"
+            )
+        if new.patch != previous.patch + 1:
+            raise ValueError(f"version {version} is not the next patch of {previous_version}")
+        return
+    year, week, _ = today.isocalendar()
     if (new.major, new.minor) != (year, week):
         raise ValueError(
             f"version {version} names week {new.major}.{new.minor}, but today ({today.isoformat()}, "
@@ -542,6 +553,7 @@ def plan_release_cut(
     today: _dt.date,
     date: str,
     fragments: Mapping[str, str] | None = None,
+    patch: bool = False,
 ) -> ReleaseCutPlan:
     """Compute the cut without writing anything.
 
@@ -551,7 +563,7 @@ def plan_release_cut(
     """
     assert_no_duplicate_headings(changelog_text)
     previous_version = read_pyproject_version(pyproject_text)
-    check_version(version, previous_version=previous_version, today=today)
+    check_version(version, previous_version=previous_version, today=today, patch=patch)
     merged = merge_fragments(changelog_text, fragments or {})
     bullets = tuple(unreleased_bullets(merged))
 
@@ -586,6 +598,19 @@ def plan_release_cut(
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+
+
+def _patch_branch_refusal(version: str, checkout: Path) -> str | None:
+    if not _CALENDAR_VERSION_RE.fullmatch(version):
+        return f"version {version!r} is not YYYY.W.P"
+    new = parse_version(version)
+    wanted = f"release/{new.major}.{new.minor}"
+    branch = subprocess.run(
+        ["git", "-C", str(checkout), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    if branch != wanted:
+        return f"--patch cuts {version} only on {wanted}, but the checkout is on {branch or 'no branch'}"
+    return None
 
 
 def _today() -> _dt.date:
@@ -674,7 +699,9 @@ def _apply_plan(plan: ReleaseCutPlan, args: argparse.Namespace) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Cut an Agnes release: fold changelog.d into CHANGELOG.md and set the version.")
+    parser = argparse.ArgumentParser(
+        description="Cut an Agnes release: fold changelog.d into CHANGELOG.md and set the version."
+    )
     parser.add_argument("--changelog", type=Path, default=Path("CHANGELOG.md"))
     parser.add_argument("--pyproject", type=Path, default=Path("pyproject.toml"))
     parser.add_argument("--server-json", type=Path, default=Path("server.json"))
@@ -704,10 +731,16 @@ def main(argv: list[str] | None = None) -> int:
         "--version",
         default=None,
         help="the version this cut ships, YYYY.W.P: the ISO year and week of today in Europe/Prague and the cut "
-        "number in that week from 0; required unless --rebaseline",
+        "number in that week from 0 (with --patch: the next patch of pyproject.toml's version); required unless "
+        "--rebaseline",
     )
     parser.add_argument(
         "--date", default=None, help="CHANGELOG heading date, YYYY-MM-DD, default: today (Europe/Prague)"
+    )
+    parser.add_argument(
+        "--patch",
+        action="store_true",
+        help="cut the next patch of the version pyproject.toml carries, in its own week; only on its release/YYYY.W branch",
     )
     parser.add_argument("--dry-run", action="store_true", help="compute and print the plan, write nothing")
     parser.add_argument("--json", action="store_true", help="machine-readable plan on stdout")
@@ -732,6 +765,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.version is None:
         parser.error("--version is required unless --rebaseline")
 
+    if args.patch:
+        refusal = _patch_branch_refusal(args.version, args.pyproject.parent)
+        if refusal:
+            print(f"release_cut: {refusal}", file=sys.stderr)
+            return 1
+
     today = _today()
     date = args.date or today.isoformat()
 
@@ -753,6 +792,7 @@ def main(argv: list[str] | None = None) -> int:
             today=today,
             date=date,
             fragments=read_fragments(args.fragments_dir),
+            patch=args.patch,
         )
     except (ChangelogFormatError, ValueError, OSError) as exc:
         print(f"release_cut: {exc}", file=sys.stderr)

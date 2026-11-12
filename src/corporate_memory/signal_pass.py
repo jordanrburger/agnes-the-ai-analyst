@@ -63,6 +63,7 @@ class MemorySignalDraft:
         return {
             "signal_ordinal": self.signal_ordinal,
             "user_id": credited_user(record, self.evidence_turn_ids),
+            "author_user_id": sole_author(record, self.evidence_turn_ids),
             "signal_kind": self.signal_kind,
             "subject": self.subject,
             "statement": self.statement,
@@ -85,6 +86,18 @@ def credited_user(record: ConversationRecord, turn_ids: Sequence[int]) -> str | 
     }
     authors.discard(None)
     return authors.pop() if len(authors) == 1 else record.user_id
+
+
+def sole_author(record: ConversationRecord, turn_ids: Sequence[int]) -> str | None:
+    if not turn_ids or not record.user_id:
+        return None
+    for i in turn_ids:
+        if not 0 <= i < len(record.messages):
+            return None
+        message = record.messages[i]
+        if message.role != "user" or message.by_other_person:
+            return None
+    return record.user_id
 
 
 def _collapse(text: str) -> str:

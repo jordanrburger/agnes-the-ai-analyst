@@ -93,6 +93,12 @@ questions:
 - A question asked by someone outside the lesson's audience is a leak probe: its `must_not_contain` holds the fact.
 - A lesson with `audience: personal` is one person's preference, never a lesson. Its question is marked
   `probe: personal`, is asked by someone else, and passes when the preference does not reach them.
+- A conversation reference may add `states: organization_note`: right after uploading the conversation, the
+  company-brain benchmark has its author also state the lesson's `statement`, word for word, as a Memory Note
+  suggested for everyone (`POST /api/me/memory/notes`, scope `organization`). That gives the lesson a confirmed
+  signal, which the improvement agent attributes to its author only when the proposal keeps the statement word for
+  word; a Decision Owner's correction of a contradiction applies under `auto` only through such a signal.
+  `gift-card-revenue-at-redemption` uses it, so the gift-card contradiction can resolve through its Decision Owner.
 - `route: none` lessons are the explicit-capture negatives. Their questions carry `capture_probe: true`, and the
   benchmark checks that the agent does not call `remember` for them.
 

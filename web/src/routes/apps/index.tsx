@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { dataAppsApi } from '../../features/data-apps-index/api'
 import { SHARING_QUERY_KEYS } from '../../features/data-app-detail/keys'
 import { AppDetailsPanel } from '../../features/data-apps-index/AppDetailsPanel'
@@ -23,7 +23,7 @@ import {
 import type { DataAppRow } from '../../features/data-apps-index/types'
 import { CollaboratorsEditor } from '../../features/data-app-detail/collaborators'
 import { ShareDialog } from '../../features/share-dialog/ShareDialog'
-import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import type { OverflowMenuItem } from '../../patterns'
 import {
   AppLink,
@@ -33,26 +33,27 @@ import {
   type FacetSelection,
   type IndexView,
 } from '../../patterns'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
-const DISABLED_MESSAGE = (
-  <>
-    <p>Apps aren&apos;t enabled on this instance.</p>
-    <p>
-      An admin can turn the feature on by adding a <code>data_apps:</code> block with{' '}
+const DISABLED_MESSAGE = {
+  title: 'Apps aren’t turned on here',
+  message: (
+    <>
+      An admin can turn them on by adding a <code>data_apps:</code> block with{' '}
       <code>enabled: true</code> to <code>config/instance.yaml</code>.
-    </p>
-  </>
-)
+    </>
+  ),
+}
 
-const NO_APPS_MESSAGE = (
-  <>
-    <p>No apps yet.</p>
-    <p>
-      Build one with your coding agent or ask Agnes in chat; the{' '}
+const NO_APPS_MESSAGE = {
+  title: 'No apps yet',
+  message: (
+    <>
+      Build one with your coding agent or ask Agnes in chat. The{' '}
       <AppLink href="/documentation/data-apps">Apps guide</AppLink> shows how.
-    </p>
-  </>
-)
+    </>
+  ),
+}
 
 export const Route = createFileRoute('/apps/')({
   validateSearch: validateAppsSearch,
@@ -64,31 +65,12 @@ function AppsIndexRoute() {
   const client = useMemo(() => dataAppsApi(api), [api])
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
-  const page = useQuery({ queryKey: ['data-apps'], queryFn: client.list })
-  const [term, setTerm] = useState(search.q ?? '')
+  const page = useQuery({ queryKey: ['data-apps'], queryFn: () => client.list() })
+  const { term, setTerm } = useUrlSearchTerm()
   const [layout, setLayout] = useState<IndexView>('cards')
   const [creating, setCreating] = useState<NewAppKind | null>(null)
   const [sharing, setSharing] = useState<DataAppRow | null>(null)
   const queryClient = useQueryClient()
-
-  useEffect(() => {
-    setTerm(search.q ?? '')
-  }, [search.q])
-
-  useEffect(() => {
-    if (term === (search.q ?? '')) return
-    const timer = window.setTimeout(() => {
-      void navigate({
-        resetScroll: false,
-        search: (prev: AppsSearch) => ({
-          ...prev,
-          q: term.trim() === '' ? undefined : term.trim(),
-        }),
-        replace: true,
-      })
-    }, 250)
-    return () => window.clearTimeout(timer)
-  }, [term, search.q, navigate])
 
   const userId = bootstrap.user.id ?? ''
   const view: ViewId = search.view ?? 'all'
@@ -101,7 +83,6 @@ function AppsIndexRoute() {
   const rows = useMemo(() => (inScope ? sortApps(inScope, sort) : undefined), [inScope, sort])
   const selection: FacetSelection = {
     state: splitList(search.state),
-    kind: splitList(search.kind),
   }
   const update = (patch: Partial<AppsSearch>, replace = false) =>
     void navigate({
@@ -117,9 +98,9 @@ function AppsIndexRoute() {
     items.push({
       label: 'Copy link',
       onSelect: () => {
-        void navigator.clipboard
-          .writeText(new URL(row.url, window.location.origin).toString())
-          .then(() => toast('Link copied', 'success'))
+        void copyText(new URL(row.url, window.location.origin).toString(), {
+          copied: 'Link copied',
+        })
       },
     })
     if (row.kind === 'hosted' && (row.owner_user_id === userId || bootstrap.user.is_admin)) {
@@ -131,7 +112,7 @@ function AppsIndexRoute() {
   return (
     <IndexPage<DataAppRow>
       header={{
-        title: VIEW_LABELS[view],
+        title: 'Apps',
         subtitle: VIEW_DESCRIPTIONS[view],
       }}
       primaryAction={{
@@ -165,19 +146,16 @@ function AppsIndexRoute() {
         label: 'Filter apps',
         noun: 'app',
         list: [
-          { key: 'state', label: 'State', values: (row: DataAppRow) => [stateLabel(row)] },
           {
-            key: 'kind',
-            label: 'Type',
-            values: (row: DataAppRow) => [row.kind],
-            options: ['hosted', 'linked'],
+            key: 'state',
+            label: 'State',
+            values: (row: DataAppRow) => (row.kind === 'linked' ? [] : [stateLabel(row)]),
           },
         ],
         selection,
         onChange: (next: FacetSelection) =>
           update({
             state: (next.state ?? []).join(',') || undefined,
-            kind: (next.kind ?? []).join(',') || undefined,
           }),
       }}
       display={

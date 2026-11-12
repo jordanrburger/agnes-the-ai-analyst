@@ -6,7 +6,7 @@ import { meProfileApi, profileKeys } from '../../features/me-profile/api'
 import { usePhoneQueries } from '../../features/me-profile/phone'
 import { notificationSections } from '../../features/me-profile/sections'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
-import { DetailPage } from '../../patterns'
+import { DetailPage, useLookNext } from '../../patterns'
 import { useFormSections } from '../../patterns/FormPage'
 
 export const Route = createFileRoute('/settings/notifications')({
@@ -15,6 +15,7 @@ export const Route = createFileRoute('/settings/notifications')({
 })
 
 function SettingsNotificationsRoute() {
+  const lookNext = useLookNext()
   const { api: client, bootstrap } = Route.useRouteContext()
   const api = meProfileApi(client)
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand
@@ -35,7 +36,7 @@ function SettingsNotificationsRoute() {
       failed="Your notification settings could not be loaded. Reload to try again."
       notFound={query.error instanceof ApiError && query.error.status === 404}
       header={() => ({
-        eyebrow: 'Settings',
+        eyebrow: lookNext ? undefined : 'Settings',
         title: 'Notifications',
         subtitle: `How ${brand} reaches you, and what is allowed to.`,
       })}

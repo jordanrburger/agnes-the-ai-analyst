@@ -38,9 +38,15 @@ of the developer's attention. See ``CONTRIBUTING.md`` → *Verification loop*.
 
 from __future__ import annotations
 
+import datetime
+import faulthandler
 import json
 import os
+import platform
+import socket
 import statistics
+import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -76,7 +82,7 @@ argon2.PasswordHasher = _TestPasswordHasher
 # than the previous one and put that valley at 180-200 ms (it was 200-260 ms,
 # hence the old 250). A regeneration that moves the scale again moves this
 # number too; `tests/test_test_lanes.py` says when.
-DEFAULT_LANE_BUDGET_MS = 200.0
+DEFAULT_LANE_BUDGET_MS = 70.0
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -85,10 +91,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--lane",
         action="store",
         default="full",
-        choices=("full", "fast", "impacted", "smoke"),
+        choices=("full", "fast", "impacted", "smoke", "guards"),
         help=(
             "full (default) = every collected test. "
             "smoke = the curated smoke set (scripts/dev/impacted_tests.py), the local gate. "
+            "guards = the cheap whole-surface guards and registry sweeps listed in scripts/dev/guards_lane.txt "
+            "(files or node ids), the pre-PR gate. "
             "fast = only tests whose recorded duration is under --lane-budget-ms, "
             "plus every test with no recorded duration in a file this branch changed; "
             "an unrecorded test elsewhere is judged by its file's or directory's recorded tests. "
@@ -154,7 +162,7 @@ def _broad_local_run(config: pytest.Config) -> str | None:
     if arg is None:
         return None
     lane = config.getoption("--lane")
-    if lane == "smoke":
+    if lane in ("smoke", "guards"):
         return None
     if lane == "impacted":
         files, reason = _impacted_files(config)
@@ -184,7 +192,7 @@ def pytest_configure(config: pytest.Config) -> None:
         return
     raise pytest.UsageError(
         f"refusing a broad local test run: {reason}.\n"
-        "Locally run the smoke lane: `pytest tests/ connectors/ --lane smoke -n 4 -q`, "
+        "Locally run the smoke lane: `pytest tests/ connectors/ --lane smoke -n 4 -q` or the guards lane (`--lane guards`), "
         "`--lane impacted` for the tests your diff touches, or the test files you changed by path. "
         "CI runs the smoke set plus the impacted tests (or a stratified sample) on every pull request "
         "and the full suite in the merge queue, so push and read the result there.\n"
@@ -295,6 +303,8 @@ def _lane_collect_files(config: pytest.Config) -> frozenset[Path] | None:
     lane = config.getoption("--lane")
     if lane == "smoke":
         return frozenset((config.rootpath / path).resolve() for path in _smoke_files(config))
+    if lane == "guards":
+        return frozenset((config.rootpath / entry.split("::", 1)[0]).resolve() for entry in _guards_entries(config))
     if lane != "impacted":
         return None
     if _IMPACTED_FILES not in config.stash:
@@ -457,6 +467,12 @@ def _smoke_files(config: pytest.Config) -> list[str]:
     return smoke_tests(config.rootpath)
 
 
+def _guards_entries(config: pytest.Config) -> list[str]:
+    from scripts.dev.impacted_tests import guards_tests
+
+    return guards_tests(config.rootpath)
+
+
 def _impacted_files(config: pytest.Config) -> tuple[list[str] | None, str]:
     """``(test files, reason)`` for --lane impacted; ``None`` = too broad."""
     if _IMPACTED_SELECTION not in config.stash:
@@ -498,6 +514,13 @@ def pytest_collection_modifyitems(
         wanted = set(_smoke_files(config))
         keep = {item.nodeid for item in items if item.nodeid.split("::")[0] in wanted}
         notes.append(f"smoke: {len(wanted)} test files")
+
+    if lane == "guards":
+        from scripts.dev.impacted_tests import guards_selects
+
+        entries = _guards_entries(config)
+        keep = {item.nodeid for item in items if guards_selects(entries, item.nodeid)}
+        notes.append(f"guards: {len(entries)} entries")
 
     if lane == "impacted":
         files, reason = _impacted_files(config)
@@ -555,3 +578,117 @@ def pytest_terminal_summary(terminalreporter) -> None:  # type: ignore[no-untype
     report = terminalreporter.config.stash.get(_LANE_REPORT, None)
     if report:
         terminalreporter.write_line(report)
+
+
+_STALL_LEAD_SECONDS = 10.0
+
+
+_HOST_FACTS_LOGGED = False
+
+
+def _ci_stall_dump_enabled() -> bool:
+    return _running_in_ci() or os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true"
+
+
+def _cgroup_cpu_quota() -> str:
+    for path in ("/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/cpu/cpu.cfs_quota_us"):
+        try:
+            with open(path) as fh:
+                return fh.read().strip().replace("\n", " ")
+        except OSError:
+            continue
+    return "unreadable"
+
+
+def _duckdb_default_threads() -> str:
+    try:
+        import duckdb
+
+        con = duckdb.connect(":memory:")
+        try:
+            return str(con.execute("select current_setting('threads')").fetchone()[0])
+        finally:
+            con.close()
+    except Exception as exc:
+        return f"unavailable({type(exc).__name__})"
+
+
+def _cpu_model() -> str:
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("model name"):
+                    return line.partition(":")[2].strip() or "unavailable"
+    except OSError:
+        return "unavailable"
+    return "unavailable"
+
+
+def _host_facts_line() -> str:
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    node = os.environ.get("NODE_NAME") or os.environ.get("KUBERNETES_NODE_NAME") or "unset"
+    return (
+        f"ci-host-facts worker={worker} host={socket.gethostname()} node={node} "
+        f"os_cpu_count={os.cpu_count()} sched_affinity="
+        f"{len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else 'n/a'} "
+        f"cgroup_cpu_max={_cgroup_cpu_quota()} duckdb_threads={_duckdb_default_threads()} "
+        f"python={platform.python_version()} cpu_model={_cpu_model()}"
+    )
+
+
+def _stall_timeout_seconds(item: pytest.Item) -> float | None:
+    config = item.config
+    marker = item.get_closest_marker("timeout")
+    if marker is not None:
+        raw = marker.args[0] if marker.args else marker.kwargs.get("timeout")
+    else:
+        raw = config.getoption("timeout", None)
+        if raw is None:
+            raw = config.getini("timeout")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _dump_all_threads(config: pytest.Config, nodeid: str, delay: float) -> None:
+    capman = config.pluginmanager.get_plugin("capturemanager")
+    out = sys.__stderr__
+    if capman is not None:
+        capman.suspend_global_capture()
+    try:
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        out.write(
+            f"\n=== ci-stall-dump {stamp} worker={os.environ.get('PYTEST_XDIST_WORKER', 'main')} "
+            f"pid={os.getpid()} test={nodeid} still running after {delay:.0f}s ===\n"
+        )
+        out.flush()
+        faulthandler.dump_traceback(file=out, all_threads=True)
+        out.write("=== end ci-stall-dump ===\n")
+        out.flush()
+    finally:
+        if capman is not None:
+            capman.resume_global_capture()
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):  # type: ignore[no-untyped-def]
+    global _HOST_FACTS_LOGGED
+    timer: threading.Timer | None = None
+    if _ci_stall_dump_enabled():
+        if not _HOST_FACTS_LOGGED:
+            _HOST_FACTS_LOGGED = True
+            sys.__stderr__.write(_host_facts_line() + "\n")
+            sys.__stderr__.flush()
+        timeout = _stall_timeout_seconds(item)
+        if timeout is not None:
+            delay = max(timeout - _STALL_LEAD_SECONDS, timeout / 2)
+            timer = threading.Timer(delay, _dump_all_threads, args=(item.config, item.nodeid, delay))
+            timer.daemon = True
+            timer.start()
+    try:
+        return (yield)
+    finally:
+        if timer is not None:
+            timer.cancel()

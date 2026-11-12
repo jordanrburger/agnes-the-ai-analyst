@@ -7,7 +7,7 @@ OWNED_BY_U1 = {"c1": ChatAccess(owner_email="u1@test.com", owner_id="u1", transc
 
 
 def _url(row, *, viewer="u2@test.com", admin=False, chats=OWNED_BY_U1):
-    return conversation_url(row, viewer_email=viewer, viewer_is_admin=admin, chats=chats)
+    return conversation_url(row, viewer_email=viewer, viewer_reads_transcripts=admin, chats=chats)
 
 
 def test_owner_gets_the_chat_and_admin_the_transcript_under_the_chat_owner():

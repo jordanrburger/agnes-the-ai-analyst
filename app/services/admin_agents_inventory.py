@@ -30,7 +30,9 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
+
+from app.agent_looks import AgentAvatarLook, avatars_enabled, looks_for_agents
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +166,17 @@ class AdminAgentRow(BaseModel):
     last_failure: AdminAgentFailure | None = Field(
         default=None, description="Why the newest unhandled failed run failed, while `failed` is set."
     )
+    avatar: AgentAvatarLook | None = Field(
+        default=None,
+        description="The agent's glass-bot look. Present only while the avatar switch is on.",
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_avatar(self, handler):
+        data = handler(self)
+        if "avatar" not in self.model_fields_set:
+            data.pop("avatar", None)
+        return data
 
 
 class AdminAgentsInventory(BaseModel):
@@ -234,79 +247,6 @@ def reach_of(agent: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-_OPEN_AREA_WORDS = (
-    ("tables_mode", "data"),
-    ("plugins_mode", "skills"),
-    ("connections_mode", "connections"),
-    ("memory_mode", "memory"),
-)
-
-REACH_FACETS = {
-    "all": "Everything the owner can reach",
-    "attached": "Only what was attached",
-    "areas": "Everything in some areas",
-    "none": "Nothing attached yet",
-}
-
-
-def _plural(n: int, one: str, many: str) -> str:
-    return f"{n} {one if n == 1 else many}"
-
-
-def _list_words(parts: List[str]) -> str:
-    if len(parts) <= 1:
-        return "".join(parts)
-    return f"{', '.join(parts[:-1])} and {parts[-1]}"
-
-
-def _reach_owner(row: Dict[str, Any]) -> str:
-    name = row.get("owner_name") or ""
-    if not name:
-        return "the owner"
-    return name if row.get("owner_state") == "system" else name.split(" ")[0]
-
-
-def _attached_parts(reach: Dict[str, Any]) -> List[str]:
-    data = (reach.get("packages") or 0) + (reach.get("collections") or 0)
-    counts = (
-        (data, "data source", "data sources"),
-        (reach.get("memory_domains") or 0, "memory domain", "memory domains"),
-        (reach.get("skills") or 0, "skill", "skills"),
-        (reach.get("connections") or 0, "connection", "connections"),
-    )
-    typed = [_plural(n, one, many) for n, one, many in counts if n]
-    if typed:
-        return typed
-    total = (reach.get("knowledge") or 0) + (reach.get("plugins") or 0)
-    return [_plural(total, "item", "items")] if total else []
-
-
-def _reach_shape(row: Dict[str, Any]) -> tuple[str, List[str], List[str]]:
-    reach = row.get("reach") or {}
-    open_areas = [word for mode, word in _OPEN_AREA_WORDS if reach.get(mode) == "all"]
-    attached = _attached_parts(reach)
-    if reach.get("kind") == "all":
-        return "all", open_areas, attached
-    if attached:
-        return "attached", open_areas, attached
-    return ("areas" if open_areas else "none"), open_areas, attached
-
-
-def reach_words(row: Dict[str, Any]) -> Dict[str, str | None]:
-    owner = _reach_owner(row)
-    branch, open_areas, attached = _reach_shape(row)
-    areas = f"{owner} can reach in {_list_words(open_areas)}" if open_areas else ""
-    facet = REACH_FACETS[branch]
-    if branch == "all":
-        return {"text": f"Everything {owner} can reach", "extra": None, "facet": facet}
-    if branch == "attached":
-        extra = f"Plus everything {areas}" if areas else None
-        return {"text": f"Only what {owner} attached: {', '.join(attached)}", "extra": extra, "facet": facet}
-    if branch == "areas":
-        return {"text": f"Everything {areas}, nothing else", "extra": None, "facet": facet}
-    return {"text": "Nothing attached yet", "extra": None, "facet": facet}
-
-
 def _attachment_name_lookup() -> Dict[str, Dict[str, str]]:
     """``{kind: {id: display name}}`` for what owners attach to agents
     (``knowledge`` is the union of ``package``, ``domain`` and ``collection``).
@@ -354,7 +294,28 @@ def _owner_sign_ins(agent_ids: List[str]) -> Dict[str, set[str]]:
     }
 
 
-_ACRONYMS = frozenset({"ai", "api", "bi", "crm", "csv", "kpi", "mrr", "pdf", "sql", "ui", "url"})
+_ACRONYMS = frozenset(
+    {
+        "ai",
+        "api",
+        "arr",
+        "bi",
+        "crm",
+        "csv",
+        "kpi",
+        "mrr",
+        "nps",
+        "pdf",
+        "q1",
+        "q2",
+        "q3",
+        "q4",
+        "roi",
+        "sql",
+        "ui",
+        "url",
+    }
+)
 _SLUG = re.compile(r"^[a-z0-9]+(?:[-_][a-z0-9]+)+$")
 
 
@@ -620,6 +581,12 @@ def build_inventory() -> Dict[str, Any]:
     failures = _last_failures(sorted(runs.failed))
     attachment_names: Dict[str, Dict[str, str]] | None = None
     owner_sign_ins: Dict[str, set[str]] | None = None
+    looks: Dict[str, Dict[str, str]] = {}
+    if avatars_enabled():
+        try:
+            looks = looks_for_agents(raw_rows, allow_ai=False)
+        except Exception:
+            logger.warning("admin agents: avatars unavailable", exc_info=True)
     rows: List[Dict[str, Any]] = []
     for raw in raw_rows:
         knowledge, plugins = _hydrate_builder_axes(
@@ -682,6 +649,7 @@ def build_inventory() -> Dict[str, Any]:
         rows.append(
             {
                 "id": raw["id"],
+                **({"avatar": looks.get(str(raw["id"]))} if looks else {}),
                 "name": raw.get("name") or raw["id"],
                 "slug": raw.get("slug"),
                 "role": raw.get("role") or "",

@@ -58,7 +58,18 @@ _BATCH_KEY = "_batch"
 #: letting its job retry.
 DELIVERY_LOCK_TIMEOUT_MS = 60_000
 
-_CHANNEL_UPDATABLE = frozenset({"name", "instruction", "deliver_to", "digest_minutes", "active"})
+_CHANNEL_UPDATABLE = frozenset(
+    {
+        "name",
+        "url",
+        "instruction",
+        "deliver_to",
+        "digest_minutes",
+        "active",
+        "auth_header_name",
+        "auth_header_value_enc",
+    }
+)
 
 
 def _decode(row: dict[str, Any], *keys: str) -> dict[str, Any]:
@@ -110,13 +121,16 @@ class ArtifactWatchesPgRepository:
         deliver_to: str = "agnes",
         digest_minutes: int = 15,
         cap: int | None = None,
+        channel_id: str | None = None,
+        auth_header_name: str | None = None,
+        auth_header_value_enc: bytes | None = None,
     ) -> dict[str, Any] | None:
         """Insert one channel; ``None`` when the user already has ``cap``.
         A duplicate name raises ``IntegrityError`` (the service answers 409).
 
         The count and the insert run under one per-user advisory lock, the
         same shape as ``ArtifactWebhooksPgRepository.create``."""
-        channel_id = prefixed("awc")
+        channel_id = channel_id or prefixed("awc")
         with self._engine.begin() as conn:
             if cap is not None:
                 conn.execute(
@@ -134,9 +148,9 @@ class ArtifactWatchesPgRepository:
                         """
                         INSERT INTO artifact_watch_channels
                           (id, user_id, name, target_kind, url, signing_key, agent_id, agent_slug,
-                           instruction, deliver_to, digest_minutes)
+                           instruction, deliver_to, digest_minutes, auth_header_name, auth_header_value_enc)
                         VALUES (:id, :uid, :name, :kind, :url, :hash, :agent_id, :agent_slug,
-                                :instruction, :deliver_to, :digest)
+                                :instruction, :deliver_to, :digest, :hname, :henc)
                         RETURNING *
                         """
                     ),
@@ -152,6 +166,8 @@ class ArtifactWatchesPgRepository:
                         "instruction": instruction,
                         "deliver_to": deliver_to,
                         "digest": int(digest_minutes),
+                        "hname": auth_header_name,
+                        "henc": auth_header_value_enc,
                     },
                 )
                 .mappings()
@@ -212,7 +228,9 @@ class ArtifactWatchesPgRepository:
         if bad:
             raise ValueError(f"cannot update field(s): {sorted(bad)}")
         sets = [f"{col} = :{col}" for col in fields]
-        if fields.get("active") is True:
+        if "url" in fields:
+            sets += ["failure_count = 0", "last_status = NULL", "last_error = NULL", "last_delivery_at = NULL"]
+        elif fields.get("active") is True:
             sets.append("failure_count = 0")
         if not sets:
             return self.find_channel(user_id, channel_id)

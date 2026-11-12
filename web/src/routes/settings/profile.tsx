@@ -6,7 +6,7 @@ import { meProfileApi, profileKeys } from '../../features/me-profile/api'
 import { accountSections, DisplayNameDialog } from '../../features/me-profile/sections'
 import { legacyProfileTarget } from '../../features/settings/legacy'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
-import { DetailPage } from '../../patterns'
+import { DetailPage, useLookNext } from '../../patterns'
 
 export const Route = createFileRoute('/settings/profile')({
   beforeLoad: ({ location }) => {
@@ -18,6 +18,7 @@ export const Route = createFileRoute('/settings/profile')({
 })
 
 function SettingsProfileRoute() {
+  const lookNext = useLookNext()
   const { api: client, bootstrap } = Route.useRouteContext()
   const api = meProfileApi(client)
   const query = useQuery({ queryKey: profileKeys.profile, queryFn: api.profile })
@@ -36,7 +37,7 @@ function SettingsProfileRoute() {
       failed="Your profile could not be loaded. Reload to try again."
       notFound={query.error instanceof ApiError && query.error.status === 404}
       header={() => ({
-        eyebrow: 'Settings',
+        eyebrow: lookNext ? undefined : 'Settings',
         title: 'Profile',
         subtitle: 'Who you are in Agnes and how you sign in.',
       })}

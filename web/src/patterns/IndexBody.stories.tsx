@@ -2,7 +2,14 @@ import { Badge, Button } from '@keboola/design'
 import { Pin } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
-import { IndexBody, IndexResults, type CardContext, type Column } from './IndexBody'
+import {
+  IndexBody,
+  IndexResults,
+  QuietActions,
+  selectColumn,
+  type CardContext,
+  type Column,
+} from './IndexBody'
 import { ResourceName } from './ResourceName'
 import { DATASETS, formatRows, type Dataset } from './fixtures/catalog'
 
@@ -86,6 +93,32 @@ export const QuietRowActions: Story = {
       ],
     },
   },
+}
+
+export const SharedQuietActions: Story = {
+  render: () => (
+    <>
+      {DATASETS.slice(0, 1).map((dataset) => (
+        <QuietActions
+          key={dataset.id}
+          row={dataset}
+          view="table"
+          spec={{
+            label: (row) => `Actions for ${row.name}`,
+            quick: (row) => (
+              <Button variant="invisible" size="small" aria-label={`Preview ${row.name}`}>
+                Preview
+              </Button>
+            ),
+            menu: (row) => [
+              { label: `Manage ${row.name}`, onSelect: fn() },
+              { label: `Remove ${row.name}`, onSelect: fn(), danger: true },
+            ],
+          }}
+        />
+      ))}
+    </>
+  ),
 }
 
 export const QuietRowActionsInCards: Story = {
@@ -228,4 +261,32 @@ export const CustomResults: Story = {
       )}
     />
   ),
+}
+
+const TIER_OPTIONS = [
+  { value: 'available', label: 'Optional' },
+  { value: 'required', label: 'Automatic' },
+] as const
+
+export const ImmediateSaveSelect: Story = {
+  args: {
+    columns: [
+      ...DATASET_COLUMNS.slice(0, 1),
+      selectColumn<Dataset, 'available' | 'required'>({
+        id: 'tier',
+        header: 'Tier',
+        options: TIER_OPTIONS,
+        value: (d) => (d.id.length % 2 ? 'required' : 'available'),
+        label: (d) => `Tier for ${d.id}`,
+        onSave: (d) =>
+          new Promise((resolve, reject) =>
+            setTimeout(
+              () => (d.id.length > 12 ? reject(new Error('refused')) : resolve(null)),
+              600,
+            ),
+          ),
+        failed: (d) => `Could not change the tier for ${d.id}`,
+      }),
+    ],
+  },
 }

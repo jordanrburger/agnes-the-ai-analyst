@@ -1,0 +1,28 @@
+{
+  "apply": [
+    "0374_knowledge_repository_leases",
+    "0375_artifact_auth_headers",
+    "0376_org_snapshot",
+    "0377_directory_attributes",
+    "0378_users_managed_by",
+    "0379_agnes_ops_views",
+    "0380_knowledge_repository_index",
+    "0381_user_comment_emails",
+    "0382_usage_events_file_idx",
+    "0383_artifact_working_copies",
+    "0384_agent_avatars",
+    "0385_agent_avatar_shape",
+    "0386_home_pins",
+    "0387_home_layout",
+    "0388_ops_export_state",
+    "0389_artifact_assist_spend",
+    "0390_marketplace_first_sync",
+    "0391_marketplace_history",
+    "0392_marketplace_history_owner",
+    "0393_usage_turn_days",
+    "0394_assist_turn_outcome",
+    "0395_assist_followup",
+    "0396_orphan_resource_grants"
+  ],
+  "stamp": "0397_session_topic_findings"
+}

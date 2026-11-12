@@ -7,7 +7,14 @@ export function auraPhase(seed: string) {
 }
 
 export type AuraState =
-  'idle' | 'thinking' | 'working' | 'responding' | 'success' | 'attention' | 'error' | 'offline'
+  | 'idle'
+  | 'thinking'
+  | 'working'
+  | 'responding'
+  | 'success'
+  | 'attention'
+  | 'error'
+  | 'offline'
 
 export const AURA_STATES: readonly AuraState[] = [
   'idle',

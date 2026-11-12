@@ -1,4 +1,4 @@
-import { Badge, ButtonInline } from '@keboola/design'
+import { ButtonInline } from '@keboola/design'
 import type { UseQueryResult } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import {
@@ -8,17 +8,22 @@ import {
   ResourceChip,
   ResourceGroup,
   SidePanel,
+  StatusMark,
   StateView,
   Timestamp,
   type ResourceKind,
 } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { glassEnabled } from '../../patterns/glass/glassLooks'
+import { adminAvatarState } from './avatarState'
 import { SHARING_FIELD, SHARING_PENDING } from '../../patterns/sharing'
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { actsAsWords, reachLine, reachWords, type ReachAccess } from '../agents-list/reachWords'
 import { adminAgentStatus, agentName } from './columns'
 import { PendingBlock, firstName, ownerLabel } from './PendingBlock'
 import type { AdminAgentRow, AdminAgentShare, AgentShareEvent, AgentShareHistory } from './types'
+import { pluralize } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
 
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -42,16 +47,15 @@ export function reachSummary(row: AdminAgentRow): ReactNode {
   if (reach.kind === 'all') return `Everything ${owner} can reach`
   const open = OPEN_AREAS.filter(([field]) => reach[field] === 'all').map(([, label]) => label)
   const parts: string[] = []
-  const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
   const lead = open.length > 0 ? 'Also attached' : null
   if (reach.knowledge_names.length > 0)
     parts.push(`${lead ?? 'Knowledge'}: ${reach.knowledge_names.join(', ')}`)
   else if (reach.knowledge > 0)
-    parts.push(counted(reach.knowledge, 'knowledge source', 'knowledge sources'))
+    parts.push(pluralize(reach.knowledge, 'knowledge source', 'knowledge sources'))
   if (reach.plugin_names.length > 0)
     parts.push(`${lead ?? 'Skills and connections'}: ${reach.plugin_names.join(', ')}`)
   else if (reach.plugins > 0)
-    parts.push(counted(reach.plugins, 'skill or connection', 'skills and connections'))
+    parts.push(pluralize(reach.plugins, 'skill or connection', 'skills and connections'))
   const everything =
     open.length > 0
       ? `All of ${owner}’s ${open.length < 2 ? open.join('') : `${open.slice(0, -1).join(', ')} and ${open[open.length - 1]}`}`
@@ -238,9 +242,7 @@ function HistoryItem({ event, ownerName }: { event: AgentShareEvent; ownerName: 
         {event.pending && (
           <>
             {' '}
-            <Badge variant="pill" color="orange-inverse">
-              {SHARING_PENDING}
-            </Badge>
+            <StatusMark tone="needs-you" label={SHARING_PENDING} />
           </>
         )}
       </span>
@@ -272,7 +274,10 @@ export function History({
   if (query.isPending) return <StateView state="loading" message="Loading history…" />
   if (query.isError)
     return (
-      <StateView state="failed" message={`Could not load the history: ${query.error.message}`} />
+      <StateView
+        state="failed"
+        message={`Could not load the history: ${humanError(query.error)}`}
+      />
     )
   // Oldest first, so it reads as a story; an ask sorts before its decision when they tie.
   const rank = (e: AgentShareEvent) => (e.kind === 'requested' ? 0 : 1)
@@ -343,7 +348,19 @@ export function AgentPanel({ row, brand, history, viewerId, onClose }: AgentPane
       onOpenChange={(open) => !open && onClose()}
       lead={
         row ? (
-          <AgentAvatar seed={row.id} kind={row.is_default ? 'default' : 'named'} size={40} />
+          <AgentAvatar
+            seed={row.id}
+            kind={
+              row.is_default
+                ? 'default'
+                : glassEnabled() && row.owner_state === 'deactivated'
+                  ? 'gone'
+                  : 'named'
+            }
+            size={40}
+            state={glassEnabled() ? adminAvatarState(row) : undefined}
+            look={row.avatar}
+          />
         ) : undefined
       }
       title={row ? agentName(row, brand) : ''}
@@ -354,7 +371,7 @@ export function AgentPanel({ row, brand, history, viewerId, onClose }: AgentPane
       }
       footer={
         <ButtonInline asChild variant="link">
-          <a href="/admin/access">Change who can use it on Access</a>
+          <AppLink href="/admin/access">Change who can use it on Access</AppLink>
         </ButtonInline>
       }
     >

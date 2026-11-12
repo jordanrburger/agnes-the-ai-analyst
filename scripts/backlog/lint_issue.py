@@ -35,6 +35,7 @@ REQUIRED_SECTIONS_ID = "required-sections"
 RULE_SECTIONS = {
     "B2-cause": "Cause",
     "F2-ears": "Acceptance criteria",
+    "F5-feature-switch": "Feature switch",
     "T1-done-when": "Done when",
     "P1-sweep-table": "Sweep result",
     "P2-children": "Sweep result",
@@ -629,6 +630,7 @@ CHECKERS: dict[str, Checker] = {
     "B2-cause": check_section_pattern,
     "F2-ears": check_section_min_matches,
     "F4-feature-label": check_feature_label,
+    "F5-feature-switch": check_section_pattern,
     "T1-done-when": check_task_items,
     "P1-sweep-table": check_sweep_table,
     "P2-children": check_sweep_children,
@@ -646,6 +648,7 @@ REQUIRED_PARAMS: dict[str, tuple[str, ...]] = {
     "C13-agent-footer": ("applies_if",),
     "B2-cause": ("pattern",),
     "F2-ears": ("pattern", "min_matches"),
+    "F5-feature-switch": ("pattern",),
     "T1-done-when": ("pattern", "min_matches"),
 }
 

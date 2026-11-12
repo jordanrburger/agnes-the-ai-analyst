@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from 'react'
 import { toast as designToast, Toaster } from '@keboola/design'
+import { CircleCheck, Info } from '@keboola/design/icons'
 
 export type ToastKind = 'success' | 'warning' | 'error' | 'info' | ''
 
@@ -36,9 +37,17 @@ function dismissShownErrors(): void {
 function show(text: string, kind: ToastKind = '', options: ToastOptions = {}): Dismiss {
   const { action, timeout, id, description } = options
   if (kind === 'success' || kind === 'error') dismissShownErrors()
+  const calm =
+    (kind === 'success' || kind === 'info') &&
+    typeof document !== 'undefined' &&
+    document.documentElement.dataset.look === 'next'
   const shown = designToast({
     title: text,
-    variant: kind || 'default',
+    variant: calm ? 'default' : kind || 'default',
+    ...(calm && kind === 'success'
+      ? { icon: <CircleCheck className="toast-icon toast-icon--success" /> }
+      : {}),
+    ...(calm && kind === 'info' ? { icon: <Info className="toast-icon toast-icon--info" /> } : {}),
     ...(id !== undefined ? { id } : {}),
     ...(description !== undefined ? { description } : {}),
     ...(timeout !== undefined ? { duration: timeout } : {}),

@@ -1,17 +1,25 @@
-import { Timestamp, type Column } from '../../patterns'
+import { AppLink } from '../../patterns/AppLink'
+import { Badge } from '@keboola/design'
+import { StatusMark, Timestamp, type Column } from '../../patterns'
+import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import type { StoreSubmissionAdminItem } from './types'
+import { formatBytes } from '../../patterns/numberFormat'
 
-const STATUS_LABEL: Record<string, string> = {
-  pending_inline: 'In review',
-  pending_llm: 'In review',
-  approved: 'Approved',
-  blocked_inline: 'Blocked',
-  blocked_llm: 'Blocked',
-  review_error: 'Review error',
-  overridden: 'Overridden',
-  archived: 'Archived',
-  deleted: 'Deleted',
-  unpublished: 'Unpublished',
+const STATUS: Record<string, { tone: StatusTone; label: string }> = {
+  pending_inline: { tone: 'running', label: 'In review' },
+  pending_llm: { tone: 'draft', label: 'In review' },
+  approved: { tone: 'ready', label: 'Approved' },
+  blocked_inline: { tone: 'failed', label: 'Blocked' },
+  blocked_llm: { tone: 'failed', label: 'Blocked' },
+  review_error: { tone: 'failed', label: 'Review error' },
+  overridden: { tone: 'ready', label: 'Overridden' },
+  archived: { tone: 'stopped', label: 'Archived' },
+  deleted: { tone: 'stopped', label: 'Deleted' },
+  unpublished: { tone: 'paused', label: 'Unpublished' },
+}
+
+export function submissionStatus(status: string): { tone: StatusTone; label: string } {
+  return STATUS[status] ?? { tone: 'draft', label: sentenceWord(status) }
 }
 
 export function storeDisplayName(name: string): string {
@@ -19,10 +27,7 @@ export function storeDisplayName(name: string): string {
 }
 
 export function fmtSize(bytes: number | null | undefined): string {
-  if (bytes === null || bytes === undefined) return '—'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return bytes == null ? '—' : formatBytes(bytes)
 }
 
 interface InlineChecksShape {
@@ -113,9 +118,9 @@ export function submissionColumns(
       cell: (s) => (
         <>
           <span style={{ color: 'var(--text-secondary, #6b7280)', fontSize: 11 }}>{s.type}</span>{' '}
-          <a href={`/admin/store/submissions/${s.id}`}>
+          <AppLink href={`/admin/store/submissions/${s.id}`}>
             <strong>{storeDisplayName(s.name)}</strong>
-          </a>
+          </AppLink>
         </>
       ),
     },
@@ -129,9 +134,9 @@ export function submissionColumns(
           <>
             <strong>v{s.version_no}</strong>
             {s.entity_version_no && s.entity_version_no === s.version_no ? (
-              <span className="badge approved" style={{ marginLeft: 4 }}>
-                current
-              </span>
+              <Badge variant="pill" color="blue-inverse" className="tw:ml-1">
+                Current
+              </Badge>
             ) : null}
           </>
         ) : (
@@ -147,8 +152,8 @@ export function submissionColumns(
       id: 'status',
       header: sortHeader('Status', 'status'),
       cell: (s) => (
-        <span className={`badge ${s.status}`} title={s.status}>
-          {STATUS_LABEL[s.status] ?? s.status}
+        <span title={s.status}>
+          <StatusMark {...submissionStatus(s.status)} />
         </span>
       ),
     },

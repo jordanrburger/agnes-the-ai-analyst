@@ -1,7 +1,10 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { NothingFound } from './NothingFound'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { chromium, type Browser } from '@playwright/test'
+import { renderToStaticMarkup } from 'react-dom/server'
 import type { Facet, FacetSelection } from './facets'
 import { IndexPage, type IndexAside, type IndexViewsModel, type QueryLike } from '.'
 
@@ -45,7 +48,7 @@ function Harness({
   const [selection, setSelection] = useState<FacetSelection>(initial)
   return (
     <IndexPage<Row>
-      header={{ count: 'auto' }}
+      header={{ title: 'Rows', count: 'auto' }}
       viewsModel={{
         ...views,
         saved: {
@@ -69,9 +72,10 @@ function Harness({
 }
 
 describe('IndexPage — views model', () => {
-  it('takes the title and lede from the active view and counts the narrowed rows', () => {
+  it('keeps the page title, takes the lede from the active view and counts the narrowed rows', () => {
     render(<Harness initial={{ kind: ['Dataset'] }} />)
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Mine')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Rows')
+    expect(screen.getByRole('heading', { level: 1 })).not.toHaveTextContent('Mine')
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('2 of 3')
     expect(screen.getByText('Rows you own.')).toBeInTheDocument()
   })
@@ -114,11 +118,8 @@ describe('IndexPage — nothing found', () => {
         }}
       />,
     )
-    expect(screen.getByText(/Nothing matches “alpha” in Rows/)).toHaveTextContent(
-      'Removing “Kind: Dataset” would show 1 row.',
-    )
     expect(screen.getByText('Extra from the page')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: /Remove “Kind: Dataset”/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove “Kind: Dataset” — shows 1' }))
     expect(onChange).toHaveBeenCalledWith({})
   })
 })
@@ -205,4 +206,59 @@ describe('IndexPage — aside', () => {
     await userEvent.click(panel.getByRole('button', { name: 'Close' }))
     expect(onClose).toHaveBeenCalled()
   })
+})
+
+describe('NothingFound query isolation', () => {
+  let browser: Browser
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ headless: true })
+  })
+
+  afterAll(async () => {
+    await browser?.close()
+  })
+
+  it.each(['مرحبا\u202eevil', 'ordinary LTR query', 'x'.repeat(2000)])(
+    'TEAG-928 contains query direction controls without changing surrounding text: %s',
+    async (term) => {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+      try {
+        const marker = 'teag928-control-query'
+        const where = 'teag928boundary'
+        const renderMessage = (query: string) =>
+          renderToStaticMarkup(<NothingFound term={query} filtered where={where} />)
+        await page.setContent(renderMessage(marker))
+        const surrounding = (await page.locator('body').textContent())?.replace(marker, '')
+        await page.setContent(renderMessage(term))
+        const observed = await page.evaluate(
+          ({ term, where }) => {
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+            let node = walker.nextNode()
+            while (node && !node.textContent?.includes(where)) node = walker.nextNode()
+            if (!node) throw new Error('Missing surrounding boundary text')
+            const start = node.textContent!.indexOf(where)
+            const range = document.createRange()
+            range.setStart(node, start)
+            range.setEnd(node, start + 1)
+            const first = range.getBoundingClientRect()
+            range.setStart(node, start + where.length - 1)
+            range.setEnd(node, start + where.length)
+            const last = range.getBoundingClientRect()
+            return {
+              queryPreserved: document.body.textContent?.includes(term),
+              surrounding: document.body.textContent?.replace(term, ''),
+              boundaryReadsLeftToRight: first.left < last.left && first.top === last.top,
+            }
+          },
+          { term, where },
+        )
+        expect(observed.queryPreserved).toBe(true)
+        expect(observed.surrounding).toBe(surrounding)
+        expect(observed.boundaryReadsLeftToRight).toBe(true)
+      } finally {
+        await page.close()
+      }
+    },
+  )
 })

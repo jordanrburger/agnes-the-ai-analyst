@@ -5,11 +5,11 @@ description: Rules for opening a PR, the CHANGELOG fragment, the release-cut PR,
 
 # Agnes release process
 
-Source of truth for the rules in `CLAUDE.md § Release process` and
-`docs/RELEASING.md`. This skill is invoked by the main agent during planning,
-by `agnes-reviewer-rules` during review, and by `agnes-releaser` during a
-manual/emergency release-cut. When the rules below conflict with the master
-documents above, the master documents win — update this skill.
+Working summary of the rules in `docs/RELEASING.md`, the master document.
+This skill is invoked by the main agent during planning, by
+`agnes-reviewer-rules` during review, and by `agnes-releaser` during a
+manual/emergency release-cut. When the rules below conflict with
+`docs/RELEASING.md`, that document wins — update this skill.
 
 ## When this skill applies
 
@@ -18,6 +18,18 @@ documents above, the master documents win — update this skill.
 - Handling `.github/workflows/daily-cut.yml`'s PR, or cutting an emergency
   release by hand
 - Post-merge tagging + GitHub Release
+
+## Ticket before PR creation
+
+Before creating any PR, including a draft or a manual release-cut, follow
+`CONTRIBUTING.md` → [PR ticket requirement](../../../CONTRIBUTING.md#pr-ticket-requirement).
+Use the ticket already established in the task. If it is missing or ambiguous,
+explicitly ask the user which ticket the PR belongs to and wait for the answer.
+If no ticket exists, require ticket creation unless a concrete exception
+justifies proceeding without one. Every PR body includes `## Ticket` with
+the full Linear ticket link or `No ticket — <specific reason for the
+exception>` in place of the link, in that same section. Use
+`.github/pull_request_template.md` even when passing a custom PR body.
 
 ## CHANGELOG discipline
 
@@ -55,10 +67,10 @@ labeled `release-cut`. Starting a release and taking it to every instance is
 the `agnes-release` skill in keboola/agnes-fleet; it is what dispatches the
 cut. It does not arm auto-merge — `release-cut-approve.yml`
 approves the PR once its content verifies and starts its parked CI run; a
-human then queues it (`gh pr merge <N> --merge`), which pins the queue entry
+human then queues it once its required checks are green (`gh pr merge <N> --merge --match-head-commit <approved sha>`), which pins the queue entry
 to that commit. Without `RELEASE_CUT_APPROVE_TOKEN` the human also approves
-it and starts the run. It cuts one at a time, but an open cut older
-than three days is closed by the next run and re-cut on current `main`: a
+it and starts the run. It cuts one at a time, but an open cut of an untagged version older
+than three days is closed by the next run and re-cut on current `main` (a released back-merge from `release-branch-cut.yml` is never closed): a
 bot-authored PR can never clear `main`'s approval rule on its own, and one
 unnoticed cut used to freeze every following one (#2330).
 
@@ -108,7 +120,13 @@ Dispatch `gh workflow run daily-cut.yml -f version=2026.42.0` (or run
 `scripts/release_cut.py --version 2026.42.0` directly). The script refuses a
 version that is not `YYYY.W.P`, whose year and week are not today's in
 Europe/Prague, or that is not above the current `pyproject.toml` version. The
-cut ships the entire current `[Unreleased]` content and every fragment.
+cut ships the entire current `[Unreleased]` content and every fragment. A
+hotfix on `release/YYYY.W` uses `--patch --version YYYY.W.P`: the next patch of
+the branch's version, in its own week, refused on any other branch.
+A patch that carries an Alembic revision whose parent is not the release's head
+needs that revision lifted on `main` first, never a plain cherry-pick or a
+re-parent on the release branch only:
+`docs/migrations.md` § A migration a patch release carries.
 
 ## Landing PRs: the merge queue
 
@@ -138,10 +156,10 @@ apply): for an organization member's PR a clean Devin verdict supplies it
 automatically; an outside collaborator's PR needs a human approval, and the
 cut PR is approved by `release-cut-approve.yml` (a human only while its token
 is missing). `main` no longer requires an up-to-date branch, so never merge `main` into a PR
-because `main` moved. The cut PR rides the same queue: queue it after the
-feature PRs you want in that version; a fragment merged later rides the next
-cut. If a cut PR conflicts with `main`, close it and re-dispatch
-`daily-cut.yml` rather than resolving by hand. Full text:
+because `main` moved. The cut PR rides the same queue, queued by hand (never `--auto`) once its checks
+are green: queue it after the feature PRs you want in that version; a fragment merged later rides the next
+cut. If a cut PR of an untagged version conflicts with `main`, close it and re-dispatch
+`daily-cut.yml` rather than resolving by hand; a released back-merge is resolved by merging `main` into it, never closed. Full text:
 `docs/RELEASING.md` → *Landing PRs through the merge queue*.
 
 ## Post-merge sequence
@@ -178,7 +196,7 @@ whose tag passed, so the repaired one only if none higher did.
 When `build-image` timed out, the `release.yml` run it started (linked in its
 summary) is still running: wait for it rather than dispatching another.
 
-Never tag or release before merge.
+Never tag or release before merge, except through `release-branch-cut.yml`, which tags the cut on its release branch and back-merges it after.
 
 ## Post-merge auto-rollback
 

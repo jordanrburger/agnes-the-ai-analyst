@@ -9,7 +9,7 @@ unreachable, full stop.
 
 So the guard is re-aimed at the thing itself. It reads the user-facing,
 template-rendering routes out of ``app/web/router.py`` and requires each to be
-reachable, where reachable means a literal href in ``_app_rail.html`` OR in
+reachable, where reachable means a literal href in the React rail OR in
 ``library.html`` (the Library is a rail destination and its "+ Add" menu is the
 rail's designated home for browse/install paths) OR the global search box —
 restored to the rail in the same wave — OR an explicit entry in one of the two
@@ -33,9 +33,17 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-RAIL = Path("app/web/templates/_app_rail.html")
-LIBRARY = Path("app/web/templates/library.html")
-ROUTER = Path("app/web/router.py")
+RAIL_SOURCES = (
+    *sorted(p for p in Path("web/src/chrome").rglob("*.tsx") if ".test." not in p.name),
+    Path("app/web/rail_model.py"),
+)
+OVERLAYS = Path("app/web/templates/_app_rail_overlays.html")
+
+
+def _rail_text() -> str:
+    return "\n".join(p.read_text(encoding="utf-8") for p in RAIL_SOURCES)
+
+ROUTER = Path("app/web/server_routes.py")
 
 #: Pages the chrome reaches through a RESOLVER rather than a literal href, so
 #: no static scan can see them. Each is one indirection, named here so the
@@ -43,14 +51,6 @@ ROUTER = Path("app/web/router.py")
 DYNAMIC_CHROME_LINKS = {
     # The rail logo's href is `{{ home_route or '/dashboard' }}`.
     "/home",
-    # Two real doors, neither a literal the scan above can see: the Agents
-    # tab strip (`macros/_agent_tabs.html`, which passes the href to
-    # `ds.tabs` in a dict) and the attention notice on /agents (which passes
-    # it to `ds.button`). `tests/test_web_agents_schedules.py` asserts both
-    # render, so this is an exemption from the TEXTUAL sweep only — the doors
-    # themselves stay proven.
-    "/agents/schedules",
-    "/agents/build",
 }
 
 # Live user-facing pages deliberately absent from the chrome. Each needs a
@@ -104,8 +104,9 @@ def _user_facing_page_routes() -> set[str]:
     Scoped the same way `test_web_admin_nav.py` scopes its own sweep, with the
     boundaries that matter:
 
-    * the body window stops at the NEXT ``@router.`` decorator, so a redirect
-      handler cannot inherit the following route's ``TemplateResponse``;
+    * the body window stops at the next top-level definition or decorator, so a
+      redirect handler cannot inherit a following route's or helper's
+      ``TemplateResponse``;
     * ``get_current_user`` is required, which drops the pre-auth pages
       (``/login/*``, ``/``, ``/first-time-setup``) — those are reached before
       any chrome exists;
@@ -125,7 +126,12 @@ def _user_facing_page_routes() -> set[str]:
         m = _ROUTE_RE.search(lines[i])
         if not m:
             continue
-        stop = decorator_idx[n + 1] if n + 1 < len(decorator_idx) else len(lines)
+        next_decorator = decorator_idx[n + 1] if n + 1 < len(decorator_idx) else len(lines)
+        def_idx = next((k for k in range(i, next_decorator) if re.match(r"(async )?def ", lines[k])), next_decorator)
+        stop = next(
+            (k for k in range(def_idx + 1, next_decorator) if re.match(r"(@|def |async def |class )", lines[k])),
+            next_decorator,
+        )
         body = "\n".join(lines[i:stop])
         if "require_admin" in body:
             continue  # test_web_admin_nav.py owns these
@@ -137,7 +143,7 @@ def _user_facing_page_routes() -> set[str]:
         # Matching only the literal `templates.TemplateResponse(` let those
         # three ship invisible to this sweep: real pages with no door would
         # have passed as "just redirects".
-        if "templates.TemplateResponse(" not in body and not re.search(r"\b_render_library\s*[(,]", body):
+        if "templates.TemplateResponse(" not in body and not re.search(r"\b(_render_library|_chat_page_response)\s*[(,]", body):
             continue  # a bare redirect is not a page
         path = m.group(1).rstrip("/") or "/"
         if path.startswith("/_debug/") and "_is_debug()" in body:
@@ -152,17 +158,15 @@ def _reachable_links() -> set[str]:
     The chrome doors first — these are what a caller has without already being
     somewhere:
 
-    * ``_app_rail.html`` — the rail's own rows and account menu;
-    * ``library.html`` — the Library is a rail destination and its "+ Add"
-      menu is the rail's designated home for browse/install paths;
+    * the React rail (``web/src/chrome``, ``rail_model.py``) — its rows and account menu;
     * ``admin_nav.py`` — the admin sidebar's inventory, which carries a few
       non-``/admin/*`` rows (the API-docs group).
     """
-    rail = RAIL.read_text()
+    rail = _rail_text()
     links = set(_hrefs(rail))
-    links |= {h.split("?", 1)[0].split("#", 1)[0] for h in re.findall(r"'href':\s*'(/[^']*)'", rail)}
-    links |= set(_hrefs(LIBRARY.read_text()))
-    links |= {h.split("?", 1)[0].split("#", 1)[0] for h in re.findall(r"_sp\([^\n]*?,\s*'(/[^']*)'", rail)}
+    links |= {h.split("?", 1)[0].split("#", 1)[0] for h in re.findall(r"""['"]?href['"]?:\s*['"](/[^'"]*)['"]""", rail)}
+    overlays = OVERLAYS.read_text(encoding="utf-8")
+    links |= {h.split("?", 1)[0].split("#", 1)[0] for h in re.findall(r"_sp\([^\n]*?,\s*'(/[^']*)'", overlays)}
 
     from app.web.admin_nav import ADMIN_NAV_DOCS, ADMIN_NAV_SECTIONS, _section_entries
 
@@ -275,7 +279,7 @@ def test_a_retired_browse_page_is_folded_not_stranded(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
     resp = c.get("/marketplace", headers=headers, follow_redirects=False)
     assert resp.status_code == 200, "/marketplace must render, not redirect, once the switch is on"
-    assert 'href="/marketplace"' in RAIL.read_text(), "/marketplace needs a rail row once it is a real page"
+    assert 'href="/marketplace"' in _rail_text(), "/marketplace needs a rail row once it is a real page"
     resp = c.get("/catalog", headers=headers, follow_redirects=False)
     assert resp.status_code == 302, "/catalog must still fold — into Data packages, not render itself"
     assert resp.headers["location"] == "/data-packages"
@@ -289,10 +293,10 @@ RAIL_DESTINATIONS = ("/chat", "/chats", "/library", "/agents", "/admin")
 
 
 def test_rail_carries_its_core_destinations():
-    rail = RAIL.read_text()
-    missing = [h for h in RAIL_DESTINATIONS if f'href="{h}"' not in rail]
+    rail = _rail_text()
+    missing = [h for h in RAIL_DESTINATIONS if f'href="{h}"' not in rail and f"href: '{h}'" not in rail]
     assert not missing, (
-        f"_app_rail.html no longer links {missing}. These are the rail's own rows — "
+        f"the React rail no longer links {missing}. These are the rail's own rows — "
         "losing one leaves the surface reachable only from page bodies, which is how "
         "the first rail generation stranded five destinations."
     )
@@ -300,10 +304,10 @@ def test_rail_carries_its_core_destinations():
 
 def test_global_search_is_a_reachability_path():
     """Search is the catch-all door the rail deliberately leans on — the IA
-    note in _app_rail.html cites it when explaining why a surface can lose its
+    note in the rail cites it when explaining why a surface can lose its
     row. It only counts while the box is actually there (it was missing for
     the whole first rail generation, which is what made those five pages
     unreachable rather than merely unlisted)."""
-    rail = RAIL.read_text()
+    rail = OVERLAYS.read_text()
     assert 'id="global-search"' in rail
     assert 'id="globalSearchResults"' in rail

@@ -56,14 +56,6 @@ def test_sprite_symbols_match_canonical_list():
 # ---------------------------------------------------------------------------
 
 
-def test_js_allowlist_matches_inline_names():
-    js = _JS_MODULE.read_text(encoding="utf-8")
-    m = re.search(
-        r"export const CHAT_INLINE_ICON_NAMES = \[(.*?)\];", js, flags=re.DOTALL
-    )
-    assert m, "CHAT_INLINE_ICON_NAMES array not found in chat_icons.js"
-    js_names = re.findall(r'"([a-z0-9-]+)"', m.group(1))
-    assert js_names == list(CHAT_INLINE_ICON_NAMES)
 
 
 # ---------------------------------------------------------------------------

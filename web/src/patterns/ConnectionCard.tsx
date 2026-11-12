@@ -1,7 +1,8 @@
 import { Button, PasswordInput, Textarea, TextInput } from '@keboola/design'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction } from './ConfirmAction'
-import { Tag } from './settingsParts'
+import { StatusMark } from './StatusMark'
+import type { StatusTone } from './statusWords'
 import './patterns.css'
 
 export type ConnectionTone = 'ok' | 'warn' | 'bad' | 'off'
@@ -46,21 +47,24 @@ export interface ConnectionCardProps {
   status: { tone: ConnectionTone; text: string }
   statusNote?: string
   onTested?: (result: { ok: boolean; text: string }) => void
+  outdated?: boolean
   facts?: { label: string; value: ReactNode }[]
   fields?: ConnectionField[]
   keyField?: ConnectionKey
   keyFields?: ConnectionKey[]
   test?: ConnectionTest
   note?: ReactNode
+  actions?: ReactNode
+  footer?: ReactNode
   unavailable?: string
   defaultOpen?: boolean
 }
 
-const TONE: Record<ConnectionTone, 'ok' | 'warn' | 'danger' | 'muted'> = {
-  ok: 'ok',
-  warn: 'warn',
-  bad: 'danger',
-  off: 'muted',
+const TONE: Record<ConnectionTone, StatusTone> = {
+  ok: 'ready',
+  warn: 'needs-you',
+  bad: 'failed',
+  off: 'paused',
 }
 
 type Result = { ok: boolean; text: string }
@@ -133,12 +137,15 @@ export function ConnectionCard({
   status,
   statusNote,
   onTested,
+  outdated,
   facts,
   fields,
   keyField,
   keyFields,
   test,
   note,
+  actions,
+  footer,
   unavailable,
   defaultOpen,
 }: ConnectionCardProps) {
@@ -159,6 +166,10 @@ export function ConnectionCard({
   useEffect(() => {
     if (needsFixing && !touched.current) setOpen(true)
   }, [needsFixing])
+
+  useEffect(() => {
+    if (outdated) setTested(null)
+  }, [outdated])
 
   useEffect(() => {
     if (window.location.hash === `#${id}`) setOpen(true)
@@ -221,6 +232,9 @@ export function ConnectionCard({
   }
   const removing = asking === null ? undefined : keys[asking]
 
+  const needsSetup = keys.length > 0 || !!fields?.length
+  const hasBody = needsSetup || !!test || !!facts?.length || !!note || !!footer
+
   const shown: { tone: ConnectionTone; text: string } = tested
     ? { tone: tested.ok ? 'ok' : 'bad', text: tested.ok ? 'Working' : 'Test failed' }
     : status
@@ -231,7 +245,7 @@ export function ConnectionCard({
         <div className="connection__head">
           <div className="connection__title">
             <strong>{title}</strong>
-            <Tag tone="muted">{notAvailableText}</Tag>
+            <StatusMark tone="unavailable" label={notAvailableText} />
           </div>
         </div>
         <p className="connection__about">{about}</p>
@@ -248,40 +262,46 @@ export function ConnectionCard({
       <div className="connection__head">
         <div className="connection__title">
           <strong>{title}</strong>
-          <Tag tone={TONE[shown.tone]}>{shown.text}</Tag>
+          <StatusMark tone={TONE[shown.tone]} label={shown.text} />
           {tested ? (
             <span className="settings__hint">just now</span>
           ) : (
             statusNote && <span className="settings__hint">{statusNote}</span>
           )}
         </div>
-        <Button
-          variant="secondary"
-          size="small"
-          aria-expanded={open}
-          aria-controls={bodyId}
-          onClick={() => {
-            touched.current = true
-            if (open) {
-              setValues({})
-              setTestAfterSave(false)
-            }
-            setOpen((o) => !o)
-          }}
-        >
-          {open
-            ? 'Hide'
-            : shown.tone === 'warn' || shown.tone === 'bad'
-              ? 'Fix'
-              : shown.tone === 'ok' ||
-                  keys.some((k) => k.stored) ||
-                  (fields ?? []).some((f) => f.value.trim())
-                ? 'Manage'
-                : 'Set up'}
-        </Button>
+        <div className="connection__actions">
+          {actions}
+          {hasBody && (
+            <Button
+              variant="secondary"
+              size="small"
+              aria-expanded={open}
+              aria-controls={bodyId}
+              onClick={() => {
+                touched.current = true
+                if (open) {
+                  setValues({})
+                  setTestAfterSave(false)
+                }
+                setOpen((o) => !o)
+              }}
+            >
+              {open
+                ? 'Hide'
+                : shown.tone === 'warn' || shown.tone === 'bad'
+                  ? 'Fix'
+                  : shown.tone === 'ok' ||
+                      keys.some((k) => k.stored) ||
+                      (fields ?? []).some((f) => f.value.trim()) ||
+                      (!needsSetup && (!!actions || !!footer))
+                    ? 'Manage'
+                    : 'Set up'}
+            </Button>
+          )}
+        </div>
       </div>
       <p className="connection__about">{about}</p>
-      <div className="connection__body" id={bodyId} hidden={!open}>
+      <div className="connection__body" id={bodyId} hidden={!open || !hasBody}>
         {note && <div className="connection__note">{note}</div>}
         {facts && facts.length > 0 && (
           <dl className="connection__facts">
@@ -314,9 +334,10 @@ export function ConnectionCard({
                 <label className="settings__label" htmlFor={inputId}>
                   {key.label}
                 </label>
-                <Tag tone={key.stored ? 'ok' : 'muted'}>
-                  {key.statusText ?? (key.stored ? 'Saved' : 'Not set')}
-                </Tag>
+                <StatusMark
+                  tone={key.stored ? 'ready' : 'draft'}
+                  label={key.statusText ?? (key.stored ? 'Saved' : 'Not set')}
+                />
               </div>
               {key.lockedReason ? (
                 <p className="settings__hint">{key.lockedReason}</p>
@@ -402,6 +423,7 @@ export function ConnectionCard({
             </span>
           </div>
         )}
+        {footer && <div className="connection__actions">{footer}</div>}
       </div>
       {keys.some((k) => k.onRemove) && (
         <ConfirmAction

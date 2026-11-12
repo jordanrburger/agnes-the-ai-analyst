@@ -18,7 +18,6 @@ address, and the login page advertises the SSO button anyway).
 
 from __future__ import annotations
 
-import re
 import secrets as _secrets
 from datetime import datetime, timezone
 
@@ -28,6 +27,9 @@ from cryptography.fernet import Fernet
 
 from app.auth.token_hash import hash_token
 from tests.db_pg._parity_sweep_util import build_seeded_client
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
+
+_LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
 
 TENANT_GUID = "11111111-2222-3333-4444-555555555555"
 FORCED_DOMAIN = "fabrikam.com"
@@ -128,10 +130,9 @@ def test_password_login_json_still_works_outside_forced_domains(forced_env):
 def test_auth_token_refused_for_forced_domain(forced_env):
     client, _ = forced_env
     r = client.post("/auth/token", json={"email": FORCED_EMAIL, "password": PASSWORD})
-    # This endpoint already answers "external authentication" for hash-less
-    # accounts; a forced address gets the same copy.
-    assert r.status_code == 401
-    assert "external authentication" in r.json()["detail"]
+    unknown = client.post("/auth/token", json={"email": f"ghost@{OTHER_DOMAIN}", "password": PASSWORD})
+    assert r.status_code == unknown.status_code == 401
+    assert r.json() == unknown.json()
 
 
 def test_auth_token_still_works_outside_forced_domains(forced_env):
@@ -149,14 +150,15 @@ def test_auth_token_unknown_forced_address_matches_unknown_elsewhere(forced_env)
     inside = client.post("/auth/token", json={"email": f"ghost@{FORCED_DOMAIN}", "password": PASSWORD})
     outside = client.post("/auth/token", json={"email": f"ghost@{OTHER_DOMAIN}", "password": PASSWORD})
     assert inside.status_code == outside.status_code == 401
-    assert inside.json()["detail"] == outside.json()["detail"]
+    assert inside.json() == outside.json()
 
 
 def test_password_login_web_redirects_forced_domain_to_sso(forced_env):
     client, _ = forced_env
     r = client.post(
         "/auth/password/login/web",
-        data={"email": FORCED_EMAIL, "password": PASSWORD, "next": "/catalog"},
+        data={"email": FORCED_EMAIL, "password": PASSWORD, "next": "/catalog", "csrf_token": _LOGIN_CSRF},
+        cookies={"web_csrf": _LOGIN_CSRF},
         follow_redirects=False,
     )
     assert r.status_code == 303
@@ -168,7 +170,8 @@ def test_password_login_web_still_works_outside_forced_domains(forced_env):
     client, _ = forced_env
     r = client.post(
         "/auth/password/login/web",
-        data={"email": FREE_EMAIL, "password": PASSWORD, "next": ""},
+        data={"email": FREE_EMAIL, "password": PASSWORD, "next": "", "csrf_token": _LOGIN_CSRF},
+        cookies={"web_csrf": _LOGIN_CSRF},
         follow_redirects=False,
     )
     assert r.status_code == 302
@@ -235,6 +238,7 @@ def test_reset_confirm_refuses_link_minted_before_domain_was_forced(forced_env):
             "confirm_password": "brand-new-password-1",
         },
         follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
     )
     assert r.status_code == 303
     assert r.headers["location"] == "/auth/sso/login"
@@ -254,6 +258,7 @@ def test_reset_confirm_still_works_outside_forced_domains(forced_env):
             "confirm_password": "brand-new-password-1",
         },
         follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
     )
     assert r.status_code == 302
     assert "access_token" in r.headers.get("set-cookie", "")
@@ -272,6 +277,21 @@ def test_setup_page_with_link_redirects_forced_domain_to_sso(forced_env):
     )
     assert r.status_code == 302
     assert r.headers["location"] == "/auth/sso/login"
+
+
+def test_invite_to_forced_domain_links_to_sso_and_mints_no_setup_token(forced_env):
+    client, admin_token = forced_env
+    from src.repositories import users_repo
+
+    r = client.post(
+        "/api/users",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"email": f"invited@{FORCED_DOMAIN}", "name": "Invited", "send_invite": True},
+    )
+
+    assert r.status_code == 201
+    assert r.json()["invite_url"].endswith("/login")
+    assert not users_repo().get_by_email_ci(f"invited@{FORCED_DOMAIN}").get("setup_token")
 
 
 def test_setup_request_forced_domain_redirects_and_mints_nothing(forced_env):
@@ -308,6 +328,7 @@ def test_setup_confirm_refuses_invite_minted_before_domain_was_forced(forced_env
             "name": "Invited",
         },
         follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
     )
     assert r.status_code == 303
     assert r.headers["location"] == "/auth/sso/login"
@@ -332,9 +353,6 @@ def test_setup_json_refuses_invite_for_forced_domain(forced_env):
 
 
 def test_setup_json_unknown_forced_address_matches_unknown_elsewhere(forced_env):
-    """Same rule on the JSON setup leg: unknown addresses keep this
-    endpoint's pre-existing unknown-address response (404) on both sides of
-    the allowlist — no domain oracle for arbitrary strings."""
     client, _ = forced_env
     inside = client.post(
         "/auth/password/setup",
@@ -344,8 +362,8 @@ def test_setup_json_unknown_forced_address_matches_unknown_elsewhere(forced_env)
         "/auth/password/setup",
         json={"email": f"ghost@{OTHER_DOMAIN}", "token": "whatever", "password": "brand-new-password-1"},
     )
-    assert inside.status_code == outside.status_code == 404
-    assert inside.json()["detail"] == outside.json()["detail"] == "User not found"
+    assert inside.status_code == outside.status_code == 400
+    assert inside.json() == outside.json()
 
 
 def test_setup_json_still_works_outside_forced_domains(forced_env):
@@ -369,25 +387,11 @@ def test_setup_json_still_works_outside_forced_domains(forced_env):
 
 
 def _csrf_headers(client, session_token: str) -> dict:
-    resp = client.get("/_legacy/auth/password/change", headers={"Authorization": f"Bearer {session_token}"})
+    resp = client.get("/auth/password/change", headers={"Authorization": f"Bearer {session_token}"})
     assert resp.status_code == 200, resp.text
-    m = re.search(r'data-csrf="([^"]+)"', resp.text)
-    assert m, "no CSRF token embedded in the change-password page"
-    return {"X-CSRF-Token": m.group(1)}
-
-
-def test_change_page_shows_sso_state_for_forced_account(forced_env):
-    client, _ = forced_env
-    from app.auth.jwt import create_access_token
-
-    token = create_access_token("forced1", FORCED_EMAIL)
-    r = client.get("/_legacy/auth/password/change", headers={"Authorization": f"Bearer {token}"})
-    assert r.status_code == 200
-    # The account HOLDS a hash, but the door is forced shut — the page must
-    # render the single-sign-on state, not the change form. (The page's JS
-    # block renders unconditionally, so probe for the form field itself.)
-    assert "single sign-on" in r.text
-    assert 'name="current_password"' not in r.text
+    token = client.cookies.get("web_csrf")
+    assert token, resp.headers
+    return {"X-CSRF-Token": token}
 
 
 def test_change_refused_for_forced_account_with_correct_password(forced_env):
@@ -497,12 +501,27 @@ def test_verify_get_redirects_forced_domain_to_sso_without_cookie(email_env):
     assert "access_token" not in r.headers.get("set-cookie", "")
 
 
-def test_verify_get_still_works_outside_forced_domains(email_env):
+def _confirm_link(client, body: dict):
+    client.cookies.set("web_csrf", "forced-csrf")
+    return client.post("/auth/email/verify/confirm", json=body, headers={"X-CSRF-Token": "forced-csrf"})
+
+
+def test_verify_confirm_redirects_forced_domain_to_sso_without_cookie(email_env):
+    client, _ = email_env
+    _set_config([OTHER_DOMAIN])
+    tok = _mint_reset_token("forced1")
+    _set_config([FORCED_DOMAIN])
+
+    r = _confirm_link(client, {"email": FORCED_EMAIL, "token": tok, "next": "/catalog"})
+    assert r.status_code == 200
+    assert r.json()["redirect"] == "/auth/sso/login?next=%2Fcatalog"
+    assert "access_token" not in r.headers.get("set-cookie", "")
+    assert _row("forced1").get("reset_token") == hash_token(tok)
+
+
+def test_verify_confirm_still_works_outside_forced_domains(email_env):
     client, _ = email_env
     tok = _mint_reset_token("free1")
-    r = client.get(
-        f"/auth/email/verify?email={FREE_EMAIL}&token={tok}",
-        follow_redirects=False,
-    )
-    assert r.status_code == 302
+    r = _confirm_link(client, {"email": FREE_EMAIL, "token": tok})
+    assert r.status_code == 200
     assert "access_token" in r.headers.get("set-cookie", "")

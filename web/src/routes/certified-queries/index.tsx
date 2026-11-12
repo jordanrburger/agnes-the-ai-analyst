@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { IndexPage, ViewTabs, type FacetSelection } from '../../patterns'
 import { certifiedQueriesApi } from '../../features/certified-queries/api'
@@ -9,6 +9,7 @@ import { OWNER_FACET_VALUE, STATE_VIEWS } from '../../features/certified-queries
 import type { CertifiedQuery, QuerySearch } from '../../features/certified-queries/types'
 import { CERTIFIED_QUERIES_PATH, certifiedQueryPath } from '../../features/certified-queries/url'
 import { DefinitionsTabs } from '../../features/metrics/DefinitionsTabs'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const OWNERS = ['mine'] as const
 const STATES = ['certified', 'stale', 'uncertified'] as const
@@ -37,26 +38,11 @@ function viewHref(search: QuerySearch, state: string): string {
 function CertifiedQueriesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => certifiedQueriesApi(api), [api])
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const navigate = Route.useNavigate()
   const ownerSelection: FacetSelection = search.owner ? { owner: [OWNER_FACET_VALUE] } : {}
-  const [term, setTerm] = useState(search.q ?? '')
-
-  useEffect(() => {
-    setTerm(search.q ?? '')
-  }, [search.q])
-
-  useEffect(() => {
-    if (term === (search.q ?? '')) return
-    const timer = window.setTimeout(() => {
-      void navigate({
-        resetScroll: false,
-        search: (prev) => ({ ...prev, q: term.trim() === '' ? undefined : term.trim() }),
-        replace: true,
-      })
-    }, 250)
-    return () => window.clearTimeout(timer)
-  }, [term, search.q, navigate])
+  const { term, setTerm } = useUrlSearchTerm()
 
   const list = useInfiniteQuery({
     queryKey: ['certified-queries', 'list', search],
@@ -142,11 +128,9 @@ function CertifiedQueriesRoute() {
         messages: {
           loading: 'Loading…',
           empty:
-            Object.keys(search).length > 0 ? (
-              <p>No certified queries match these filters.</p>
-            ) : (
-              <p>No certified queries have been created yet.</p>
-            ),
+            Object.keys(search).length > 0
+              ? 'No certified queries match these filters.'
+              : 'No certified queries have been created yet.',
           failed: list.error ? 'Failed to load: ' + list.error.message : undefined,
         },
         footer: list.hasNextPage ? (

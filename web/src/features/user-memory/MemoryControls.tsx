@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button, Label, RadioGroup, Textarea } from '@keboola/design'
 import { useId, useState } from 'react'
 import type { WriteMode } from './api'
@@ -62,7 +63,11 @@ export function AddNoteForm({
   const text = draft.trim()
 
   const submit = () => {
-    if (text === '' || adding) return
+    if (text === '') {
+      document.getElementById(noteId)?.focus()
+      return
+    }
+    if (adding) return
     const submitted = text
     onAdd(submitted).then(
       () => setDraft((current) => (current.trim() === submitted ? '' : current)),
@@ -82,14 +87,8 @@ export function AddNoteForm({
         placeholder="Something Agnes should know about you, for example: I report in CZK."
       />
       <div>
-        <Button
-          type="button"
-          variant="primary"
-          size="small"
-          disabled={text === '' || adding}
-          onClick={submit}
-        >
-          Add
+        <Button type="button" variant="primary" size="small" disabled={adding} onClick={submit}>
+          {adding ? 'Adding…' : 'Add'}
         </Button>
       </div>
     </div>
@@ -99,7 +98,7 @@ export function AddNoteForm({
 export function StartConversationLink() {
   return (
     <Button asChild variant="primary" size="small">
-      <a href="/chat">Start a conversation</a>
+      <AppLink href="/chat">Start a conversation</AppLink>
     </Button>
   )
 }

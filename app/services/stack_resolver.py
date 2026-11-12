@@ -252,16 +252,31 @@ class StackResolver:
 
     # -- Group + grant lookups (private) -----------------------------------
 
+    def _request_read(self, key, compute):
+        if self._use_local_conn():
+            return compute()
+        from src.request_memo import memoized
+
+        return memoized(key, compute)
+
     def _user_group_ids(self, user_id: str) -> list[str]:
         if not self._memoize_reads:
-            return self._members_repo().list_groups_for_user(user_id)
+            return sorted(
+                self._request_read(
+                    ("group_ids", user_id),
+                    lambda: set(self._members_repo().list_groups_for_user(user_id)),
+                )
+            )
         if user_id not in self._group_ids_by_user:
             self._group_ids_by_user[user_id] = list(self._members_repo().list_groups_for_user(user_id))
         return list(self._group_ids_by_user[user_id])
 
     def _grants_for_groups(self, group_ids, resource_type: ResourceType) -> list[dict]:
         if not self._memoize_reads:
-            return self._grants_repo().list_for_groups(list(group_ids), str(resource_type))
+            return self._request_read(
+                ("stack_grant_rows", tuple(group_ids), str(resource_type)),
+                lambda: list(self._grants_repo().list_for_groups(list(group_ids), str(resource_type))),
+            )
         key = (tuple(sorted(group_ids)), str(resource_type))
         if key not in self._grant_rows:
             self._grant_rows[key] = list(self._grants_repo().list_for_groups(list(group_ids), str(resource_type)))
@@ -330,7 +345,12 @@ class StackResolver:
             return {}
 
     def _subscribed_ids(self, user_id: str, resource_type: ResourceType) -> set:
-        return set(self._subscriptions_repo().list_for_user(user_id, str(resource_type)))
+        return set(
+            self._request_read(
+                ("stack_subscribed_ids", user_id, str(resource_type)),
+                lambda: set(self._subscriptions_repo().list_for_user(user_id, str(resource_type))),
+            )
+        )
 
     # -- Public API --------------------------------------------------------
 
@@ -371,10 +391,9 @@ class StackResolver:
         raw_subscribed = self._subscribed_ids(user_id, resource_type)
         # Admin god-mode: zombie-subscription protection doesn't apply —
         # admin sees all their actual subscriptions even without a grant.
-        from app.auth.access import is_user_admin
-        from app.auth.elevation import elevation_paused
+        from app.auth.elevation import admin_reach
 
-        admin_bypass = is_user_admin(user_id, self.conn) and not elevation_paused(user_id)
+        admin_bypass = admin_reach(user_id, self.conn)
         materialized_ids = raw_subscribed if admin_bypass else (raw_subscribed & available_ids)
         from app.instance_config import get_stack_auto_membership
 
@@ -594,9 +613,17 @@ class StackResolver:
         # repos' ``list()`` (``deleted_at IS NULL``), so a grant whose
         # target was deleted via /admin/* doesn't pull the row back.
         if resource_type == ResourceType.DATA_PACKAGE:
-            rows = [r for r in self._data_packages_repo().list(limit=100000) if r["id"] in ids]
+            all_rows = self._request_read(
+                ("stack_registry_rows", str(resource_type)),
+                lambda: self._data_packages_repo().list(limit=100000),
+            )
+            rows = [r for r in all_rows if r["id"] in ids]
         elif resource_type == ResourceType.MEMORY_DOMAIN:
-            rows = [r for r in self._memory_domains_repo().list(limit=100000) if r["id"] in ids]
+            all_rows = self._request_read(
+                ("stack_registry_rows", str(resource_type)),
+                lambda: self._memory_domains_repo().list(limit=100000),
+            )
+            rows = [r for r in all_rows if r["id"] in ids]
         else:
             raise ValueError(f"StackResolver does not support resource_type={resource_type!r}")
 

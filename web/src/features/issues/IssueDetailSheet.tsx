@@ -1,3 +1,4 @@
+import { hostedIn } from '../../patterns/leaveGuard'
 import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   Alert,
@@ -14,7 +15,9 @@ import {
   ConfirmAction,
   ExpandableImage,
   FactList,
+  Note,
   StateView,
+  StatusMark,
   Timestamp,
   formatTimestamp,
   type Fact,
@@ -43,6 +46,8 @@ import {
 import { isInlineImage, uploadUrl } from './uploads'
 import { useReplyFileDrop } from './useReplyFileDrop'
 
+hostedIn('SidePanel')
+
 const IssueCommentEditor = lazy(() =>
   import('./IssueCommentEditor').then((module) => ({ default: module.IssueCommentEditor })),
 )
@@ -57,6 +62,7 @@ interface CommentFacet {
 
 const COMMENT_FACETS = new Map<string, CommentFacet>([
   ['reporter', { label: 'Reporter', align: 'tw:self-start', style: COMMENT }],
+  ['participant', { label: 'Participant', align: 'tw:self-start', style: COMMENT }],
   ['admin', { label: 'Admin', align: 'tw:self-end', style: COMMENT }],
   ['support', { label: 'Support', align: 'tw:self-end', style: COMMENT_SUPPORT }],
 ])
@@ -77,8 +83,13 @@ export function issueDetailSubtitle(detail: IssueDetail | undefined): string | u
   if (detail.source_surface) parts.push(detail.source_surface)
   if (detail.last_activity_at)
     parts.push('last activity ' + formatTimestamp(detail.last_activity_at))
-  const prefix = detail.external_key ? '#' + detail.number + ' · ' : ''
-  return prefix + parts.join(' · ')
+  const prefix: string[] = []
+  if (detail.external_key) {
+    prefix.push('#' + detail.number)
+    const history = detail.external_key_history ?? []
+    if (history.length > 0) prefix.push('follows ' + [...history].reverse().join(', '))
+  }
+  return [...prefix, ...parts].join(' · ')
 }
 
 function text(value: unknown): string | null {
@@ -221,7 +232,7 @@ function CommentItem({
     <li className={'tw:flex tw:flex-col tw:gap-1 ' + facet.align} style={facet.style}>
       <div className="tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
         <span style={COMMENT_AUTHOR}>{authorName(comment)}</span>
-        <Badge variant="pill">{facet.label}</Badge>
+        <Badge variant="pill">{comment.author_team ?? facet.label}</Badge>
         <Timestamp value={comment.created_at} />
       </div>
       {comment.body ? (
@@ -342,6 +353,34 @@ function RepliesClosed({ admin, onReportNew }: { admin: boolean; onReportNew?: (
   )
 }
 
+function TrackedElsewhere({
+  original,
+  onOpenReport,
+}: {
+  original: NonNullable<IssueDetail['duplicate_of']>
+  onOpenReport?: (id: string) => void
+}) {
+  const id = original.can_open ? original.id : null
+  return (
+    <Note
+      tone="neutral"
+      id="iss-tracked-in"
+      actions={
+        onOpenReport && id
+          ? [{ label: 'Open #' + original.number, onClick: () => onOpenReport(id) }]
+          : undefined
+      }
+    >
+      {'This report is a duplicate of #' +
+        original.number +
+        ', where it is tracked.' +
+        (id
+          ? ' Reply there.'
+          : ' You were not added to it: report a new problem if you still need help.')}
+    </Note>
+  )
+}
+
 export interface IssueDetailSheetBodyProps {
   detail: IssueDetail | undefined
   loading: boolean
@@ -349,7 +388,9 @@ export interface IssueDetailSheetBodyProps {
   composer: CommentComposer
   viewer?: IssueViewer
   adminPanel?: ReactNode
+  participantsPanel?: ReactNode
   onReportNew?: () => void
+  onOpenReport?: (id: string) => void
 }
 
 export function IssueDetailSheetBody({
@@ -359,7 +400,9 @@ export function IssueDetailSheetBody({
   composer,
   viewer = 'reporter',
   adminPanel,
+  participantsPanel,
   onReportNew,
+  onOpenReport,
 }: IssueDetailSheetBodyProps) {
   const [deleting, setDeleting] = useState<IssueCommentUpload | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
@@ -392,7 +435,7 @@ export function IssueDetailSheetBody({
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
           {statusBadge(detail, viewer)}
-          {detail.external_replies_closed && <span className="badge">Replies closed</span>}
+          {detail.replies_open === false && <StatusMark tone="stopped" label="Replies closed" />}
         </div>
 
         {reply && (
@@ -404,7 +447,7 @@ export function IssueDetailSheetBody({
         {detail.body ? (
           <IssueMarkdown>{detail.body}</IssueMarkdown>
         ) : (
-          <p className="tw:text-neutral-500">No description.</p>
+          <p className="tw:text-muted-foreground">No description.</p>
         )}
 
         {facts.length > 0 && (
@@ -438,12 +481,14 @@ export function IssueDetailSheetBody({
 
         {adminPanel}
 
+        {participantsPanel}
+
         <section className="tw:flex tw:flex-col tw:gap-3">
           <h3 className="tw:text-sm tw:font-semibold">
             Comments{detail.comments.length > 0 ? ' (' + detail.comments.length + ')' : ''}
           </h3>
           {detail.comments.length === 0 ? (
-            <p className="tw:text-neutral-500">No comments yet.</p>
+            <StateView state="empty" message="No comments yet." />
           ) : (
             <ul className="tw:flex tw:flex-col tw:gap-3">
               {detail.comments.map((comment) => (
@@ -453,9 +498,13 @@ export function IssueDetailSheetBody({
           )}
         </section>
 
-        {detail.external_replies_closed ? (
+        {detail.replies_open === false ? (
           <div className="tw:flex tw:flex-col tw:gap-2">
-            <RepliesClosed admin={reply} onReportNew={onReportNew} />
+            {detail.duplicate_of ? (
+              <TrackedElsewhere original={detail.duplicate_of} onOpenReport={onOpenReport} />
+            ) : (
+              <RepliesClosed admin={reply} onReportNew={onReportNew} />
+            )}
             <PendingChips attachments={attachments} closed />
           </div>
         ) : (
@@ -481,7 +530,11 @@ export function IssueDetailSheetBody({
                   if (canSend) composer.submit()
                 }}
                 placeholder={
-                  reply ? 'Reply to the reporter…' : 'Add more detail, or answer a question…'
+                  detail.external_replies_closed
+                    ? 'Support closed this ticket. A reply opens a follow-up ticket.'
+                    : reply
+                      ? 'Reply to the reporter…'
+                      : 'Add more detail, or answer a question…'
                 }
                 maxLength={COMMENT_MAX_LENGTH}
               />
@@ -495,7 +548,17 @@ export function IssueDetailSheetBody({
               </FileUpload>
             </div>
             <div>
-              <Button type="submit" disabled={!canSend}>
+              <Button
+                type="submit"
+                disabled={composer.posting}
+                disabledReason={
+                  canSend || composer.posting
+                    ? undefined
+                    : composer.draft.length > COMMENT_MAX_LENGTH
+                      ? `Keep it under ${COMMENT_MAX_LENGTH} characters.`
+                      : 'Write a comment first.'
+                }
+              >
                 {composer.posting ? 'Posting…' : reply ? 'Send reply' : 'Post comment'}
               </Button>
             </div>

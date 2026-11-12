@@ -52,24 +52,66 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import sys
 import time
 import uuid
+from enum import StrEnum
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
-import click
 import typer
 from typer.core import TyperGroup
 
+from cli.chat_cost_format import format_chat_cost
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import conversation_link
 from cli.error_render import agent_not_found_access_hint, render_error
+from cli.lib.user_input import read_user_text
 from cli.session_handoff import announce_session, session_files
 from cli.toolset_render import render_toolset
 from cli.v2_client import V2ClientError, api_get_stream
+
+
+class AgentStatusChoice(StrEnum):
+    draft = "draft"
+    ready = "ready"
+
+
+class GraphModeChoice(StrEnum):
+    all = "all"
+    none = "none"
+
+
+class RuntimeChoice(StrEnum):
+    sandbox = "sandbox"
+    tools = "tools"
+
+
+class RunReviewChoice(StrEnum):
+    off = "off"
+    background = "background"
+    always = "always"
+
+
+class MemoryWriteModeChoice(StrEnum):
+    off = "off"
+    propose = "propose"
+    auto = "auto"
+
+
+class ScopeModeChoice(StrEnum):
+    all = "all"
+    selected = "selected"
+
+
+class VoiceLanguageChoice(StrEnum):
+    auto = "auto"
+    cs = "cs"
+    en = "en"
+
 
 agent_app = typer.Typer(help="Create and run agents, and manage their access, schedules and memory.")
 _SECTION_AGENTS = "Agents"
@@ -102,6 +144,10 @@ from cli.commands.agent_instructions import instructions_app  # noqa: E402
 
 agent_app.add_typer(instructions_app, name="instructions", rich_help_panel=_SECTION_MEMORY)
 
+from cli.commands.agent_revisions import revisions_app  # noqa: E402
+
+agent_app.add_typer(revisions_app, name="revisions", rich_help_panel=_SECTION_MEMORY)
+
 from cli.commands.agent_task import task_app  # noqa: E402
 
 agent_app.add_typer(task_app, name="task", rich_help_panel=_SECTION_RUNS)
@@ -110,6 +156,10 @@ from cli.commands.agent_contact import contact_app, question_app  # noqa: E402
 
 agent_app.add_typer(contact_app, name="contact", rich_help_panel=_SECTION_ACCESS)
 agent_app.add_typer(question_app, name="question", rich_help_panel=_SECTION_RUNS)
+
+from cli.commands.agent_exchange import exchange_app
+
+agent_app.add_typer(exchange_app, name="exchange", rich_help_panel=_SECTION_RUNS)
 
 credential_app = typer.Typer(help="Manage the credentials an agent holds in its own right.")
 agent_app.add_typer(credential_app, name="credential", rich_help_panel=_SECTION_ACCESS)
@@ -124,6 +174,7 @@ _MEMORY_STATUS_VALUES = ("pending", "active", "archived")
 # help text only (the server applies this default when `--event` is
 # omitted; not re-implemented here).
 _DEFAULT_WEBHOOK_EVENTS = ("job.completed", "job.failed")
+_DEFAULT_WEBHOOK_EVENTS_LIST = ", ".join(_DEFAULT_WEBHOOK_EVENTS)
 
 # Server default (`CreateAgentTokenRequest.expires_in_days = 90`) mirrored
 # here so the CLI's own default matches what omitting the flag would give
@@ -167,13 +218,10 @@ def _fail(resp, *, agent_not_found_hint: bool = False) -> None:
 
 
 def _resolve_agent(slug: str) -> dict:
-    """Find an agent by slug via the list endpoint.
-
-    The management API has no get-by-slug route (only get-by-id), so every
-    slug-addressed subcommand pays one list round trip. Exits with a
-    next-step hint on a miss, matching the command-UX standard's "not
-    found must point forward" rule.
-    """
+    if _is_uuid(slug):
+        direct = api_get(f"/api/v1/agents/{slug}")
+        if direct.status_code == 200:
+            return direct.json()
     resp = api_get("/api/v1/agents")
     if resp.status_code != 200:
         _fail(resp)
@@ -217,17 +265,17 @@ def _segment(value: str, what: str) -> str:
     return quote(value, safe="")
 
 
-def _resolve_runtime_ref(ref: str) -> str:
+def resolve_agent_ref(ref: str) -> str:
     ref = ref.strip()
-    segment = _segment(ref, "agent reference")
+    _segment(ref, "agent reference")
     if _is_uuid(ref):
-        return segment
+        return ref
     rows = _list_accessible_agents()
     if rows is None:
-        return segment
+        return ref
     matches = [r for r in rows if ref in (r.get("id"), r.get("slug"), r.get("owner_slug"))]
     if not matches:
-        return segment
+        return ref
     owned = [r for r in matches if r.get("mine")]
     others = [r for r in matches if not r.get("mine")]
     if len(owned) == 1:
@@ -238,7 +286,7 @@ def _resolve_runtime_ref(ref: str) -> str:
                 "pass that id to use it instead.",
                 err=True,
             )
-        return segment
+        return ref
     if len(matches) > 1:
         typer.echo(f"'{ref}' matches {len(matches)} agents you can use. Pass the id of the one you mean:", err=True)
         for r in matches:
@@ -247,8 +295,12 @@ def _resolve_runtime_ref(ref: str) -> str:
         raise typer.Exit(2)
     match = matches[0]
     if not match.get("id"):
-        return segment
-    return quote(str(match["id"]), safe="")
+        return ref
+    return str(match["id"])
+
+
+def _resolve_runtime_ref(ref: str) -> str:
+    return quote(resolve_agent_ref(ref), safe="")
 
 
 def _print_agent(row: dict) -> None:
@@ -280,6 +332,18 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"memory_mode:       {row.get('memory_mode')}")
     typer.echo(f"memory_write_mode: {row.get('memory_write_mode')}")
     typer.echo(f"graph_mode:        {row.get('graph_mode') or 'all'}")
+    runtime = row.get("runtime") or "sandbox"
+    effective = row.get("effective_runtime") or runtime
+    typer.echo(
+        f"runtime:           {runtime}"
+        + ("" if effective == runtime else f" (runs use {effective}: the tools runtime is off on this instance)")
+    )
+    run_review = row.get("run_review") or "off"
+    reviewed = row.get("effective_run_review") or run_review
+    typer.echo(
+        f"run_review:        {run_review}"
+        + ("" if reviewed == run_review else " (not reviewed now: needs the tools runtime and Route AI calls by task)")
+    )
     typer.echo(
         f"sign_in_modes:     {', '.join(f'{k}={v}' for k, v in sorted((row.get('sign_in_modes') or {}).items())) or '(each person)'}"
     )
@@ -348,6 +412,7 @@ def list_agents(as_json: bool = typer.Option(False, "--json")):
         typer.echo(
             f"{r.get('id', ''):<36}  {r.get('slug', ''):<{slug_w}}  {r.get('name', ''):<{name_w}}  "
             f"{r.get('model') or 'server default (no model policy)'}"
+            + ("  [personal agent]" if r.get("personal_agent") else "")
         )
 
 
@@ -443,6 +508,7 @@ _LEFT_OUT_NOUN = {
     "data_package": ("data package", "data packages"),
     "memory_domain": ("memory domain", "memory domains"),
     "collection": ("collection", "collections"),
+    "table": ("table", "tables"),
     "connection": ("connection", "connections"),
     "skill": ("skill", "skills"),
 }
@@ -462,9 +528,12 @@ def duplicate_agent(
 ):
     """Make your own copy of an agent you can use, including one shared with you.
 
-    Keeps the role, instructions, tone, greeting and the data you have access to.
-    Schedules and sharing are never copied. Needs an interactive (web) sign-in;
-    the server refuses personal access tokens.
+    Keeps the role, instructions, tone, greeting, the data you have access to and
+    the plugins, connections, tables and memory scope modes (`all` reaches what you can).
+    Schedules and sharing are never copied. Works with your own personal token
+    when the instance has chat agent setup on; otherwise it needs an
+    interactive (web) sign-in. An agent with an `all` mode needs a full-surface
+    personal token or the web UI.
     """
     agent_ref = _resolve_runtime_ref(slug)
     rows = _list_accessible_agents() or []
@@ -592,7 +661,7 @@ def edit_agent_template(
         if value is not None:
             body[key] = value
     if instructions_file is not None:
-        body["instructions"] = instructions_file.read_text(encoding="utf-8")
+        body["instructions"] = read_user_text(instructions_file)
     if data or clear_data:
         body["suggested_data"] = [] if clear_data else list(data)
     if not body:
@@ -656,6 +725,25 @@ def delete_agent_template(
     typer.echo(f"Deleted template {template_id}")
 
 
+def _parsed_surfaces(entries: list[str]) -> dict[str, bool]:
+    surfaces: dict[str, bool] = {}
+    for entry in entries:
+        key, _, value = entry.partition("=")
+        if not key.strip() or value.strip().lower() not in {"on", "off"}:
+            typer.echo(f"Error: --surface takes NAME=on or NAME=off, got '{entry}'.", err=True)
+            raise typer.Exit(2)
+        surfaces[key.strip()] = value.strip().lower() == "on"
+    return surfaces
+
+
+def _scope_lists(knowledge: list[str], plugins: list[str], connections: list[str], surfaces: list[str]) -> dict:
+    lists = {"knowledge": knowledge, "plugins": plugins, "connections": connections}
+    out: dict = {key: value for key, value in lists.items() if value}
+    if surfaces:
+        out["surfaces"] = _parsed_surfaces(surfaces)
+    return out
+
+
 def _read_prompt_file(prompt_file: str) -> str:
     if prompt_file == "-":
         return sys.stdin.read().strip()
@@ -663,39 +751,55 @@ def _read_prompt_file(prompt_file: str) -> str:
     if not path.exists():
         typer.echo(f"Error: prompt file not found: {path}", err=True)
         raise typer.Exit(2)
-    return path.read_text(encoding="utf-8").strip()
+    return read_user_text(path).strip()
 
 
 @agent_app.command("create", rich_help_panel=_SECTION_AGENTS)
 def create_agent(
-    name: str = typer.Argument(..., help="Display name"),
+    name: str = typer.Argument("", help="Display name (a generated one when omitted)"),
     slug: str | None = typer.Option(None, "--slug", help="Lowercase kebab-case unique id (auto-derived when omitted)"),
     description: str | None = typer.Option(None, "--description", help="Agent description"),
     prompt_file: str | None = typer.Option(None, "--prompt-file", help="System prompt file (- reads stdin)"),
     model: str | None = typer.Option(
         None, "--model", help="Model override (omit for server default — no model policy)"
     ),
-    budget: int | None = typer.Option(None, "--budget", help="Monthly token budget"),
+    budget: int | None = typer.Option(None, "--budget", min=0, max=2**63 - 1, help="Monthly token budget"),
     role: str | None = typer.Option(None, "--role", help="Agent role"),
     tone: str | None = typer.Option(None, "--tone", help="Response tone"),
     greeting: str | None = typer.Option(None, "--greeting", help="Agent greeting"),
-    status: str | None = typer.Option(None, "--status", click_type=click.Choice(["draft", "ready"])),
+    status: AgentStatusChoice | None = typer.Option(None, "--status"),
     template: str | None = typer.Option(None, "--template", help="Agent template id (see `agnes agent templates`)"),
-    graph_mode: str | None = typer.Option(
+    graph_mode: GraphModeChoice | None = typer.Option(
         None,
         "--graph-mode",
-        click_type=click.Choice(["all", "none"]),
         help="Knowledge graph access: all (default) or none",
     ),
+    runtime: RuntimeChoice | None = typer.Option(
+        None,
+        "--runtime",
+        help="Where unattended runs execute: sandbox (default) or tools (Agnes tools only, no sandbox)",
+    ),
+    run_review: RunReviewChoice | None = typer.Option(
+        None,
+        "--run-review",
+        help="Review answers before delivery: off (default), background (runs nobody waits for) or always",
+    ),
+    instructions: str | None = typer.Option(None, "--instructions", help="What the agent should keep doing"),
+    knowledge: list[str] = typer.Option([], "--knowledge", help="Data package, collection or memory domain id"),
+    plugin: list[str] = typer.Option([], "--plugin", help="Plugin id (repeatable)"),
+    connection: list[str] = typer.Option([], "--connection", help="Connection id (repeatable)"),
+    surface: list[str] = typer.Option([], "--surface", help="Surface switch as NAME=on|off (repeatable)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a new agent.
 
-    New agents default all four scope modes (plugins/connections/tables/
-    memory) to `selected` server-side — use `agnes agent scope set` to grant
-    specific resources.
+    Only a name is needed, and even that is optional: without one the agent
+    gets a generated name you can change. New agents default all four scope
+    modes (plugins/connections/tables/memory) to `selected` server-side and
+    never reach anything you cannot use yourself.
 
-    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    Works with your own personal token when the instance has chat agent
+    setup on; otherwise it needs an interactive (web) sign-in.
     """
     payload: dict = {"name": name}
     fields = {
@@ -709,8 +813,12 @@ def create_agent(
         "status": status,
         "template_entity_id": template,
         "graph_mode": graph_mode,
+        "runtime": runtime,
+        "run_review": run_review,
+        "instructions": instructions,
     }
     payload.update({key: value for key, value in fields.items() if value is not None})
+    payload.update(_scope_lists(knowledge, plugin, connection, surface))
     if prompt_file is not None:
         payload["system_prompt"] = _read_prompt_file(prompt_file)
 
@@ -732,32 +840,49 @@ def update_agent(
     prompt_file: str | None = typer.Option(None, "--prompt-file", help="System prompt file (- reads stdin)"),
     model: str | None = typer.Option(None, "--model", help="Model override"),
     clear_model: bool = typer.Option(False, "--clear-model", help="Use the server default model"),
-    budget: int | None = typer.Option(None, "--budget", help="Monthly token budget"),
+    budget: int | None = typer.Option(None, "--budget", min=0, max=2**63 - 1, help="Monthly token budget"),
     clear_budget: bool = typer.Option(False, "--clear-budget", help="Remove the monthly token budget"),
     role: str | None = typer.Option(None, "--role", help="Agent role"),
     tone: str | None = typer.Option(None, "--tone", help="Response tone"),
     greeting: str | None = typer.Option(None, "--greeting", help="Agent greeting"),
-    status: str | None = typer.Option(None, "--status", click_type=click.Choice(["draft", "ready"])),
-    memory_write_mode: str | None = typer.Option(
-        None, "--memory-write-mode", click_type=click.Choice(["off", "propose", "auto"])
-    ),
-    plugins_mode: str | None = typer.Option(None, "--plugins-mode", click_type=click.Choice(["all", "selected"])),
-    connections_mode: str | None = typer.Option(
-        None, "--connections-mode", click_type=click.Choice(["all", "selected"])
-    ),
-    tables_mode: str | None = typer.Option(None, "--tables-mode", click_type=click.Choice(["all", "selected"])),
-    memory_mode: str | None = typer.Option(None, "--memory-mode", click_type=click.Choice(["all", "selected"])),
-    graph_mode: str | None = typer.Option(
+    status: AgentStatusChoice | None = typer.Option(None, "--status"),
+    memory_write_mode: MemoryWriteModeChoice | None = typer.Option(None, "--memory-write-mode"),
+    plugins_mode: ScopeModeChoice | None = typer.Option(None, "--plugins-mode"),
+    connections_mode: ScopeModeChoice | None = typer.Option(None, "--connections-mode"),
+    tables_mode: ScopeModeChoice | None = typer.Option(None, "--tables-mode"),
+    memory_mode: ScopeModeChoice | None = typer.Option(None, "--memory-mode"),
+    graph_mode: GraphModeChoice | None = typer.Option(
         None,
         "--graph-mode",
-        click_type=click.Choice(["all", "none"]),
         help="Knowledge graph access: all (default) or none",
     ),
+    runtime: RuntimeChoice | None = typer.Option(
+        None,
+        "--runtime",
+        help="Where unattended runs execute: sandbox or tools (Agnes tools only, no sandbox)",
+    ),
+    run_review: RunReviewChoice | None = typer.Option(
+        None,
+        "--run-review",
+        help="Review answers before delivery: off, background (runs nobody waits for) or always",
+    ),
+    instructions: str | None = typer.Option(None, "--instructions", help="What the agent should keep doing"),
+    knowledge: list[str] = typer.Option(
+        [], "--knowledge", help="Data package, collection or memory domain id; replaces the list"
+    ),
+    plugin: list[str] = typer.Option([], "--plugin", help="Plugin id; replaces the list"),
+    connection: list[str] = typer.Option([], "--connection", help="Connection id; replaces the list"),
+    surface: list[str] = typer.Option([], "--surface", help="Surface switch as NAME=on|off (repeatable)"),
+    clear_knowledge: bool = typer.Option(False, "--clear-knowledge", help="Remove all knowledge"),
+    clear_plugins: bool = typer.Option(False, "--clear-plugins", help="Remove all plugins"),
+    clear_connections: bool = typer.Option(False, "--clear-connections", help="Remove all connections"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Update an agent's settings.
+    """Update an agent's settings. Changes save at once.
 
-    Works with an interactive session or your own full-surface personal token.
+    Works with an interactive session or your own personal token.
+    Sign-in modes and the action policy have their own commands:
+    `agnes agent sign-ins` and `agnes agent action-policy`.
     """
     for value, clear, option in ((model, clear_model, "model"), (budget, clear_budget, "budget")):
         if value is not None and clear:
@@ -778,8 +903,22 @@ def update_agent(
         "tables_mode": tables_mode,
         "memory_mode": memory_mode,
         "graph_mode": graph_mode,
+        "runtime": runtime,
+        "run_review": run_review,
+        "instructions": instructions,
     }
     payload = {key: value for key, value in fields.items() if value is not None}
+    payload.update(_scope_lists(knowledge, plugin, connection, []))
+    for given, clear, key in (
+        (knowledge, clear_knowledge, "knowledge"),
+        (plugin, clear_plugins, "plugins"),
+        (connection, clear_connections, "connections"),
+    ):
+        if given and clear:
+            typer.echo(f"Error: a --{key} value and --clear-{key} cannot be used together.", err=True)
+            raise typer.Exit(2)
+        if clear:
+            payload[key] = []
     if description == "":
         payload["description"] = None
     if clear_model:
@@ -788,15 +927,19 @@ def update_agent(
         payload["token_budget_monthly"] = None
     if prompt_file is not None:
         payload["system_prompt"] = _read_prompt_file(prompt_file)
-    if not payload:
+    if not payload and not surface:
         typer.echo(
             "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
             "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
-            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode.",
+            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime, --run-review, "
+            "--instructions, --knowledge, --plugin, --connection, --surface, --clear-knowledge, --clear-plugins, "
+            "--clear-connections.",
             err=True,
         )
         raise typer.Exit(2)
     agent = _resolve_agent(slug)
+    if surface:
+        payload["surfaces"] = {**(agent.get("surfaces") or {}), **_parsed_surfaces(surface)}
     resp = api_put(f"/api/v1/agents/{agent['id']}", json=payload)
     if resp.status_code != 200:
         _fail(resp)
@@ -1168,6 +1311,12 @@ def _fmt_cost(value) -> str:
     return f"${float(value):.4f}" if value is not None else "-"
 
 
+def _fmt_run_cost(row: dict) -> str:
+    if row.get("cost_complete") is not None or row.get("cost_accounting") is not None:
+        return format_chat_cost(row)
+    return _fmt_cost(row.get("cost_usd"))
+
+
 def _fmt_duration(ms) -> str:
     if ms is None:
         return "-"
@@ -1194,6 +1343,26 @@ def _fmt_compactions(body: dict) -> str:
     return str(count)
 
 
+def _review_tag(review: dict) -> str:
+    status = str(review.get("status"))
+    verdicts = review.get("verdicts") or []
+    if review.get("revised"):
+        if status != "reviewed":
+            return f"revised, review {status}"
+        return "revised, flagged again" if verdicts[1:2] == ["revise"] else "revised"
+    if verdicts[:1] == ["revise"]:
+        return "sent back"
+    return "approved" if status == "reviewed" else status
+
+
+def _fmt_review(review: dict) -> str:
+    verdicts = " then ".join(review.get("verdicts") or []) or "no verdict"
+    return (
+        f"{_review_tag(review)} ({verdicts}) by {review.get('reviewer') or 'an unknown model'}, "
+        f"{_fmt_cost(review.get('cost_usd'))}, {_fmt_duration(review.get('duration_ms'))}"
+    )
+
+
 def _print_run_row(row: dict) -> None:
     """One run as a single scannable line, attention first.
 
@@ -1211,7 +1380,7 @@ def _print_run_row(row: dict) -> None:
     started = (row.get("started_at") or "")[:19].replace("T", " ")
     typer.echo(
         f"{marker} {started:<19}  {row.get('status', ''):<12} {trigger:<28} "
-        f"{_fmt_duration(row.get('duration_ms')):>8} {_fmt_cost(row.get('cost_usd')):>10}  "
+        f"{_fmt_duration(row.get('duration_ms')):>8} {_fmt_run_cost(row):>10}  "
         f"{_run_row_text(row)}"
     )
     link = conversation_link(row.get("url"), row.get("session_id"))
@@ -1227,9 +1396,10 @@ def _run_row_text(row: dict) -> str:
         return "(started by someone else — content withheld)"
     summary = row.get("summary") or ""
     reason = row.get("attention_reason") or ""
+    review = f"[review: {_review_tag(row['review'])}] " if row.get("review") else ""
     if row.get("status") == "needs_attention" and reason:
-        return f"{reason} — {summary}" if summary else reason
-    return summary or reason
+        return review + (f"{reason} — {summary}" if summary else reason)
+    return review + (summary or reason)
 
 
 @agent_app.command("runs", rich_help_panel=_SECTION_RUNS)
@@ -1366,13 +1536,15 @@ def agent_run_show(
         typer.echo("tokens:      withheld")
         typer.echo("content:     withheld — someone else started this run")
     else:
-        typer.echo(f"cost:        {_fmt_cost(body.get('cost_usd'))}")
+        typer.echo(f"cost:        {_fmt_run_cost(body)}")
         usage = body.get("usage") or {}
         typer.echo(
             "tokens:      in "
             f"{usage.get('input') or 0}, out {usage.get('output') or 0}, "
             f"cache read {usage.get('cache_read') or 0}, cache write {usage.get('cache_creation') or 0}"
         )
+    if body.get("review"):
+        typer.echo(f"review:      {_fmt_review(body['review'])}")
     if body.get("session_id"):
         typer.echo(f"session:     {body.get('session_id')}")
     if body.get("attention_reason"):
@@ -1538,7 +1710,9 @@ def agent_run_outcome(
         payload["url"] = url
     if note:
         payload["note"] = note
-    resp = api_post(f"/api/v1/agents/{_segment(slug, 'agent reference')}/runs/{_segment(run_id, 'run id')}/outcome", json=payload)
+    resp = api_post(
+        f"/api/v1/agents/{_segment(slug, 'agent reference')}/runs/{_segment(run_id, 'run id')}/outcome", json=payload
+    )
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -1721,10 +1895,18 @@ def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> 
     raise typer.Exit(1)
 
 
+_LONE_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
 @agent_app.command("ask", rich_help_panel=_SECTION_RUNS)
 def ask(
-    slug: str = typer.Argument(..., help="Agent slug, or the id of an agent shared with you"),
-    prompt: str = typer.Argument(..., help="Prompt to send"),
+    ctx: typer.Context,
+    slug: str = typer.Argument(
+        ...,
+        help="Agent slug, or the id of an agent shared with you; give only the prompt to ask your Chief of Staff",
+        metavar="[SLUG]",
+    ),
+    prompt: str | None = typer.Argument(None, help="Prompt to send", show_default=False, metavar="PROMPT"),
     background: bool = typer.Option(
         False, "--background", help="Start the run, print its job and run ids and exit without waiting"
     ),
@@ -1747,7 +1929,10 @@ def ask(
 ):
     """Ask an agent one question and print its answer.
 
-    One-shot request/response over an agent (`POST /responses`).
+    One-shot request/response over an agent (`POST /responses`). With only
+    a prompt (`agnes ask "<question>"`) it asks your Chief of Staff, the
+    personal agent bound to you, which answers with your own context,
+    connections and memory.
 
     A `200` is the answer, ready now. A `202` means the sync wait outran
     the timeout (or the server degraded immediately) — this command polls
@@ -1761,12 +1946,25 @@ def ask(
     start = time.monotonic()
     total_timeout = _DEFAULT_ASK_TIMEOUT_S if timeout is None else max(1, timeout)
     server_timeout = min(total_timeout, _MAX_ASK_TIMEOUT_S)
+    if prompt is None and ctx.parent is not None and ctx.parent.info_name == "agent" and _LONE_SLUG.fullmatch(slug):
+        typer.echo(
+            f'Error: give a prompt: agnes agent ask {shlex.quote(slug)} "<prompt>". '
+            'To ask your Chief of Staff, use agnes ask "<question>".',
+            err=True,
+        )
+        raise typer.Exit(2)
+    if prompt is None:
+        from cli.lib.chief_of_staff import chief_of_staff_slug
+
+        prompt, slug, retry_cmd = slug, chief_of_staff_slug(), "agnes ask"
+    else:
+        retry_cmd = f"agnes agent ask {shlex.quote(slug)}"
     target = _resolve_runtime_ref(slug)
     key = idempotency_key or str(uuid.uuid4())
     payload: dict = {"input": prompt, "timeout_s": server_timeout}
     if background:
         payload["background"] = True
-    retry = f"agnes agent ask {shlex.quote(slug)} <the same message> --idempotency-key {key}"
+    retry = f"{retry_cmd} <the same message> --idempotency-key {key}"
     if timeout is not None:
         retry += f" --timeout {timeout}"
     if background:
@@ -2012,7 +2210,7 @@ def webhooks_add(
     event: list[str] = typer.Option(
         [],
         "--event",
-        help=f"Event to subscribe (repeatable); default: {', '.join(_DEFAULT_WEBHOOK_EVENTS)}",
+        help=f"Event to subscribe (repeatable); default: {_DEFAULT_WEBHOOK_EVENTS_LIST}",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -2080,8 +2278,8 @@ def webhooks_delete(
 def _memory_in_budget_marker(row: dict) -> str:
     """`in_budget` is only present on `active` rows (see `_serialize_memory`
     in `app/api/agents_admin.py`) — C4: an approved memory can still be
-    shadowed behind newer active content past the ~6000-token materialize
-    budget, so "active" alone doesn't mean "in effect"."""
+    shadowed behind newer active content past the agent's share of the
+    session memory budget, so "active" alone doesn't mean "in effect"."""
     if row.get("status") != "active":
         return "-"
     return "in effect" if row.get("in_budget") else "shadowed"
@@ -2101,7 +2299,11 @@ def _print_memory(row: dict) -> None:
     typer.echo(f"created_at: {row.get('created_at')}")
 
 
-@memory_app.command("list")
+_MEMORY_NOTES = "Notes"
+_MEMORY_SHARING = "Sharing"
+
+
+@memory_app.command("list", rich_help_panel=_MEMORY_NOTES)
 def memory_list(
     slug: str = typer.Argument(..., help="Agent slug"),
     status: str | None = typer.Option(
@@ -2111,10 +2313,10 @@ def memory_list(
 ):
     """List an agent's private memory notebook.
 
-    Every `active` row is marked "in effect" or "shadowed" — the same
-    newest-first, ~6000-token materialize-budget split the server applies
-    when spawning a fresh session, so an owner who just approved a memory
-    can tell whether it will actually land in the agent's next run.
+    Every `active` row is marked "in effect" or "shadowed" — newest first,
+    within the notebook's guaranteed share of the session memory budget a
+    fresh session receives, so an owner who just approved a memory can tell
+    whether it will actually land in the agent's next run.
     """
     row = _resolve_agent(slug)
     params: dict = {}
@@ -2137,7 +2339,7 @@ def memory_list(
         _print_memory(r)
 
 
-@memory_app.command("approve")
+@memory_app.command("approve", rich_help_panel=_MEMORY_NOTES)
 def memory_approve(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2165,7 +2367,7 @@ def memory_approve(
     typer.echo(f"Memory {memory_id} approved (status={body.get('status')})")
 
 
-@memory_app.command("revert")
+@memory_app.command("revert", rich_help_panel=_MEMORY_NOTES)
 def memory_revert(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2188,7 +2390,7 @@ def memory_revert(
     typer.echo(f"Memory {memory_id} reverted (status={body.get('status')})")
 
 
-@memory_app.command("archive")
+@memory_app.command("archive", rich_help_panel=_MEMORY_NOTES)
 def memory_archive(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2225,7 +2427,7 @@ def _set_memory_shared(slug: str, memory_id: str, action: str, as_json: bool) ->
     typer.echo(f"Memory {memory_id} {verdict}")
 
 
-@memory_app.command("share")
+@memory_app.command("share", rich_help_panel=_MEMORY_SHARING)
 def memory_share(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2239,7 +2441,7 @@ def memory_share(
     _set_memory_shared(slug, memory_id, "share", as_json)
 
 
-@memory_app.command("unshare")
+@memory_app.command("unshare", rich_help_panel=_MEMORY_SHARING)
 def memory_unshare(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2252,7 +2454,7 @@ def memory_unshare(
     _set_memory_shared(slug, memory_id, "unshare", as_json)
 
 
-@memory_app.command("suggest")
+@memory_app.command("suggest", rich_help_panel=_MEMORY_SHARING)
 def memory_suggest(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2279,7 +2481,70 @@ def memory_suggest(
     typer.echo(f"Memory {memory_id} suggested for everyone (queued for review)")
 
 
-@memory_app.command("add")
+@memory_app.command("promote", rich_help_panel=_MEMORY_SHARING)
+def memory_promote(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    statement: str | None = typer.Option(
+        None, "--statement", help="The statement to suggest; without it Agnes drafts one for you to confirm"
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Suggest the draft without asking"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Suggest an active note for everyone; the note stays in the notebook.
+
+    Only the statement goes to the organisation's reviewers. Without --statement, Agnes drafts one from the note
+    and asks you to confirm it. Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    row = _resolve_agent(slug)
+    path = f"/api/v1/agents/{row['id']}/memories/{memory_id}"
+    if statement is None and as_json and not yes:
+        typer.echo("With --json, pass --statement or confirm the draft with --yes.", err=True)
+        raise typer.Exit(2)
+    if statement is None:
+        drafted = api_post(f"{path}/promotion-draft", json={})
+        if drafted.status_code != 200:
+            _fail(drafted)
+        statement = drafted.json().get("statement")
+        if not statement:
+            typer.echo("Agnes could not draft this note for everyone; write it yourself with --statement.", err=True)
+            raise typer.Exit(2)
+        if not yes:
+            typer.echo(f"Agnes drafted, for everyone: {statement}")
+            if not typer.confirm("Send it to your organization's reviewers?"):
+                raise typer.Abort()
+    resp = api_patch(path, json={"action": "promote", "content": statement})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} suggested for everyone; it stays in the notebook while a reviewer decides")
+
+
+@memory_app.command("withdraw", rich_help_panel=_MEMORY_SHARING)
+def memory_withdraw(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Take back a note suggested for everyone while it still waits for review.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    row = _resolve_agent(slug)
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "withdraw"})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} is no longer waiting for review")
+
+
+@memory_app.command("add", rich_help_panel=_MEMORY_NOTES)
 def memory_add(
     slug: str = typer.Argument(..., help="Agent slug"),
     content: str = typer.Argument(..., help="The note text"),
@@ -2300,7 +2565,7 @@ def memory_add(
     typer.echo(f"Memory {body.get('id')} added (status={body.get('status')})")
 
 
-@memory_app.command("edit")
+@memory_app.command("edit", rich_help_panel=_MEMORY_NOTES)
 def memory_edit(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2312,9 +2577,7 @@ def memory_edit(
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     row = _resolve_agent(slug)
-    resp = api_patch(
-        f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "edit", "content": content}
-    )
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "edit", "content": content})
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -2324,7 +2587,7 @@ def memory_edit(
     typer.echo(f"Memory {memory_id} edited")
 
 
-@memory_app.command("restore")
+@memory_app.command("restore", rich_help_panel=_MEMORY_NOTES)
 def memory_restore(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list --status archived`)"),
@@ -2345,7 +2608,7 @@ def memory_restore(
     typer.echo(f"Memory {memory_id} restored (status={body.get('status')})")
 
 
-@memory_app.command("delete")
+@memory_app.command("delete", rich_help_panel=_MEMORY_NOTES)
 def memory_delete(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2423,6 +2686,9 @@ def credential_list(
         repos = (r.get("config") or {}).get("allowed_repos")
         if repos:
             line += f"  repos: {', '.join(repos)}"
+        app = (r.get("config") or {}).get("github_app")
+        if app:
+            line += f"  github app {app.get('app_id')} (installation {app.get('installation_id')})"
         line += f"  updated {r.get('updated_at')}"
         typer.echo(line)
 
@@ -2440,11 +2706,28 @@ def credential_set(
         "--value",
         help="Credential value. Omit to read it from stdin or a hidden prompt (keeps it out of shell history).",
     ),
+    github_app_id: str | None = typer.Option(
+        None, "--github-app-id", help="GitHub App ID or client ID: the git credential is that App, not a token"
+    ),
+    github_app_installation_id: int | None = typer.Option(
+        None, "--github-app-installation-id", help="Installation ID of the GitHub App on the repository owner"
+    ),
+    private_key_file: Path | None = typer.Option(
+        None,
+        "--private-key-file",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="PEM private key of the GitHub App (with --github-app-id)",
+    ),
 ):
     """Store or rotate a credential the agent uses instead of yours.
 
     MCP source: the agent's passthrough calls to that source forward this
     credential. Git host: used by the git broker, limited to --allow-repo.
+    With --github-app-id, --github-app-installation-id and --private-key-file
+    the git credential is a GitHub App: the broker mints a short-lived token
+    for each request and pushes are attributed to the App.
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
@@ -2456,6 +2739,23 @@ def credential_set(
     if kind == "mcp_source" and repos:
         typer.echo("--allow-repo applies to --git-host credentials only.", err=True)
         raise typer.Exit(2)
+    app_options = (github_app_id, github_app_installation_id, private_key_file)
+    github_app = any(o is not None for o in app_options)
+    if github_app:
+        if kind != "git":
+            typer.echo("--github-app-* and --private-key-file apply to --git-host credentials only.", err=True)
+            raise typer.Exit(2)
+        if any(o is None for o in app_options):
+            typer.echo(
+                "A GitHub App credential needs --github-app-id, --github-app-installation-id and --private-key-file.",
+                err=True,
+            )
+            raise typer.Exit(2)
+        if value is not None:
+            typer.echo("--value and --private-key-file are exclusive.", err=True)
+            raise typer.Exit(2)
+        assert private_key_file is not None
+        value = read_user_text(private_key_file)
     if value is None:
         value = _read_secret_value()
     if not value:
@@ -2465,6 +2765,8 @@ def credential_set(
     body: dict = {"value": value}
     if kind == "git":
         body["config"] = {"allowed_repos": repos}
+        if github_app:
+            body["config"]["github_app"] = {"app_id": github_app_id, "installation_id": github_app_installation_id}
     resp = api_put(f"/api/v1/agents/{row['id']}/credentials/{kind}/{ref}", json=body)
     if resp.status_code not in (200, 204):
         _fail(resp)
@@ -3025,9 +3327,7 @@ def agent_voice_settings(
     slug: str = typer.Argument(..., help="Agent slug"),
     enabled: bool | None = typer.Option(None, "--enabled/--disabled", help="Turn calls to the agent on or off"),
     voice: str | None = typer.Option(None, "--voice", help="Voice name; an empty value restores the default voice"),
-    language: str | None = typer.Option(
-        None, "--language", click_type=click.Choice(["auto", "cs", "en"]), help="Language the agent expects"
-    ),
+    language: VoiceLanguageChoice | None = typer.Option(None, "--language", help="Language the agent expects"),
     twilio_number: str | None = typer.Option(
         None, "--twilio-number", help="E.164 phone number that reaches the agent; an empty value removes it"
     ),

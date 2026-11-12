@@ -11,6 +11,7 @@ export type TokenItem = components['schemas']['TokenListItem']
 export type PhoneCall = components['schemas']['PhoneCall']
 export type PhoneNumber = components['schemas']['PhoneNumber']
 export type PhonePin = components['schemas']['PhonePin']
+export type ApprovalLevel = components['schemas']['ApprovalLevel']['level']
 
 export interface RefetchResult {
   soft_failed: boolean
@@ -46,6 +47,7 @@ export const profileKeys = {
   phoneNumbers: ['me', 'profile', 'phone-numbers'] as const,
   phoneCalls: ['me', 'profile', 'phone-calls'] as const,
   phonePin: ['me', 'profile', 'phone-pin'] as const,
+  googleChat: ['me', 'preferences', 'google-chat-notifications'] as const,
 }
 
 export function meProfileApi(api: ApiClient) {
@@ -107,6 +109,24 @@ export function meProfileApi(api: ApiClient) {
       ),
     setLanguage: (language: 'cs' | 'en' | null) =>
       unwrap(api.PUT('/api/me/preferences/language', { body: { language } })),
+    setArtifactCommentEmails: (value: 'all' | 'mentions' | 'none') =>
+      unwrap(
+        api.PUT('/api/me/preferences/artifact-comment-emails', {
+          body: { artifact_comment_emails: value },
+        }),
+      ),
+    googleChatNotifications: () =>
+      unwrap(api.GET('/api/me/preferences/google-chat-notifications')).then(
+        (r) => r.google_chat_notifications,
+      ),
+    setGoogleChatNotifications: (on: boolean) =>
+      unwrap(
+        api.PUT('/api/me/preferences/google-chat-notifications', {
+          body: { google_chat_notifications: on },
+        }),
+      ),
+    setApprovalLevel: (level: ApprovalLevel) =>
+      unwrap(api.PUT('/api/me/preferences/approval-level', { body: { level } })),
     setPin: (pin: string) => unwrap(api.PUT('/api/me/phone-pin', { body: { pin } })),
     removePin: async () => {
       const { error, response } = await api.DELETE('/api/me/phone-pin')

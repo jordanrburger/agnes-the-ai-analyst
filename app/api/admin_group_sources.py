@@ -10,6 +10,8 @@ from app.auth.access import require_admin
 from app.auth.group_sources import okta, okta_config, okta_keys
 from app.auth.group_sources.types import AdminGroupReport as DirectoryAdminGroupReport
 from app.auth.rate_limit import limiter as _rate_limiter
+from app.auth.super_admin import require_super_admin
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/admin/group-sources/okta", tags=["admin-group-sources"])
@@ -255,7 +257,7 @@ def get_okta_source(user: dict = Depends(require_admin)) -> OktaSourceStatus:
 
 
 @router.put("/config", response_model=OktaSourceStatus)
-def put_okta_config(body: OktaConfigBody, user: dict = Depends(require_admin)) -> OktaSourceStatus:
+def put_okta_config(body: OktaConfigBody, user: dict = Depends(require_super_admin)) -> OktaSourceStatus:
     """Save the Okta domain, client ID, group prefix, membership mode, optional fallback group IDs and optional admin group. Changing the domain, client ID, mode or group IDs turns the source off. Mode `group` discovers groups by prefix and reads their members; `user` (the default) reads each user's groups. `admin_group` is an Okta group ID: its members get the Admin role (a membership the source writes and removes with the group's); changing it does not turn the source off and takes effect at each person's next refresh. Omitted `groups`, `membership_mode` and `admin_group` stay as they are; an empty `admin_group` clears it."""
     _repo()
     domain = body.domain.strip()
@@ -311,7 +313,7 @@ def put_okta_config(body: OktaConfigBody, user: dict = Depends(require_admin)) -
 
 
 @router.post("/key", response_model=OktaSourceStatus)
-def rotate_okta_key(user: dict = Depends(require_admin)) -> OktaSourceStatus:
+def rotate_okta_key(user: dict = Depends(require_super_admin)) -> OktaSourceStatus:
     """Generate a new signing key, store the private part in the vault and return the public part. Turns the source off."""
     from app.secrets_vault import VaultKeyNotConfiguredError
     from src.repositories import system_secrets_repo
@@ -383,7 +385,7 @@ def _turn_off(user: dict) -> OktaStateResult:
 @router.put("/state", response_model=OktaStateResult)
 @_rate_limiter.limit("20/hour")
 def set_okta_source_state(
-    request: Request, body: OktaStateBody, user: dict = Depends(require_admin)
+    request: Request, body: OktaStateBody, user: dict = Depends(require_super_admin)
 ) -> OktaStateResult:
     """Turn the source on or off. On runs the test for the caller's own login and enables only if it passes; off removes every membership the source wrote, groups and their grants stay."""
     _repo()
@@ -394,7 +396,7 @@ def set_okta_source_state(
 def list_okta_bindings(
     only_conflicts: bool = False,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     user: dict = Depends(require_admin),
 ) -> OktaBindings:
     """Accounts bound to an Okta user, or only those in conflict."""
@@ -409,7 +411,7 @@ def list_okta_bindings(
 
 
 @router.delete("/bindings/{user_id}", status_code=204)
-def unlink_okta_binding(user_id: str, user: dict = Depends(require_admin)) -> None:
+def unlink_okta_binding(user_id: str, user: dict = Depends(require_super_admin)) -> None:
     """Forget an account's Okta binding and remove its Okta memberships; the next refresh matches by login again."""
     if not _repo().unlink(user_id, okta.SOURCE):
         raise HTTPException(status_code=404, detail="binding_not_found")

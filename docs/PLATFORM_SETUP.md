@@ -12,8 +12,7 @@ Operator playbook for bootstrapping and running an Agnes instance with full tele
   email domains allowed to sign in). Google OAuth is optional — set `GOOGLE_CLIENT_ID` /
   `GOOGLE_CLIENT_SECRET` in `.env` (they have no YAML keys) to enable it alongside
   password sign-in, which works with no external service. The email magic link is
-  opt-in only (`auth.providers: [..., email]`) — its single-use verify link can be
-  silently burned by a corporate mail scanner before the human clicks.
+  opt-in only (`auth.providers: [..., email]`).
 - Seed admin: env vars `SEED_ADMIN_EMAIL` + `SEED_ADMIN_PASSWORD` (optional — analyst can also bootstrap via `/auth/bootstrap` on first login).
 - First boot: schema migrates automatically to the current version (defined in `src/db.py`). With no existing data this is fast — expect < 5 seconds.
 - Register tables via the admin UI or `POST /api/admin/register-table`. Tables store `source_type`, `bucket`, `source_table`, `query_mode` in the `table_registry` DuckDB table.
@@ -115,7 +114,7 @@ agnes admin ask "which users haven't run anything in 14 days"
 agnes admin ask "top tools by error rate this month"
 ```
 
-The server translates the question to SELECT SQL, runs it read-only, and returns the SQL + result table. A SELECT-only validator blocks any mutating statement. Both the question and the generated SQL are audit-logged with row count.
+The server translates the question to SELECT SQL, checks it reads only the `usage_*` telemetry tables through allowlisted functions, runs it in a read-only transaction with a 30-second timeout and a 1,000-row cap, and returns the SQL + result table. The audit row records a SHA-256 of the SQL, the tables read and the row count, never the question or the SQL text. Details: [`HOWTO/04-feedback-and-ask.md`](HOWTO/04-feedback-and-ask.md#whats-enforced-server-side).
 
 ### Manual reprocess
 
@@ -131,7 +130,7 @@ This clears `session_processor_state` rows for `processor_name IN ('usage', 'mar
 
 ## 6. Privacy posture
 
-- **Per-session opt-out**: `agnes mark-private` excludes the current Claude Code session from `agnes push`. The CLI statusline shows 🔒 when a session is marked private. The server does not keep that session's JSONL.
+- **Per-session opt-out**: `agnes mark-private` excludes the current Claude Code session from `agnes push`. The CLI statusline shows 🔒 when a session is marked private. The server does not keep that session's JSONL: on Postgres app-state it also refuses an upload of a session its uploader marked private, from any workspace or CLI version.
 - **Per-user opt-out**: not implemented in v1. If needed: env var or a `users.telemetry_opt_out` column — design parked for v2.
 - **What "private" means**: the JSONL for that session is not uploaded, and a copy `agnes push` or `agnes update` already uploaded is removed.
 
@@ -140,6 +139,7 @@ This clears `session_processor_state` rows for `processor_name IN ('usage', 'mar
   > - A server that predates the `session-retract` capability cannot do this; the CLI says so, and an operator must delete the JSONL from `${SESSION_DATA_DIR}/<user>/` **and** run `agnes admin telemetry reprocess`.
 - **Audit log**: every admin action, every telemetry export, and every `agnes admin ask` query is written to `audit_log`. Visible at `/admin/activity`.
 - **Structured logs**: one JSON object per line on stdout (`severity`, `message`, `time`, `service`, `env`, `request_id`), so whatever already collects the container's output can filter them. No telemetry account to configure — see [`observability.md`](observability.md).
+- **Maintainer access**: off by default (`maintainer_ops`; turning it on applies after a restart, turning it off at once). When on, a person in the Maintainer group can query the `agnes_ops_*` tables: mostly totals per day plus a few lists of recent calls and sessions with opaque ids, never account ids, e-mail addresses or message text (on an instance with one active person a day's totals are that person's numbers). The instance sends nothing; turn it on only by agreement with the organization that owns the instance. See [`observability.md`](observability.md#maintainer-ops-tables--operating-numbers-pulled-by-the-operator) and [`runbooks/maintainer-access.md`](runbooks/maintainer-access.md).
 
 ## 7. Operator daily routine
 

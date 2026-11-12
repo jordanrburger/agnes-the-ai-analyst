@@ -14,10 +14,11 @@ import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import { StatusMark } from '../../patterns/StatusMark'
 import { appliedCount, type Facet } from '../../patterns/facets'
 import { PHONE_QUERY, useNarrow } from '../../patterns/useNarrow'
+import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import { AgentRow, onListKeys } from './AgentRow'
 import {
   AGENT_FACETS,
-  AGENT_VIEWS,
+  agentTabs,
   GROUPINGS,
   ORDERINGS,
   isRecipient,
@@ -100,6 +101,7 @@ export function AgentsList({
   templateFilter,
   mainOpen = true,
   under,
+  canChat = false,
 }: {
   brand: string
   rows: AgentIndexRow[]
@@ -135,8 +137,10 @@ export function AgentsList({
   templateFilter?: TemplateFilter
   mainOpen?: boolean
   under?: (agent: AgentIndexRow) => ReactNode
+  canChat?: boolean
 }) {
   const phone = useNarrow(PHONE_QUERY)
+  const nextLook = useMotionEnv().look
   const menu = useFacetMenu()
   const templateMenu = useFacetMenu()
   const scheduledView = view === 'scheduled'
@@ -146,7 +150,7 @@ export function AgentsList({
     ? [...scheduledAgents.active.map((i) => i.agent), ...scheduledAgents.paused]
     : arranged
   const focusId = shown.some((a) => a.id === openId) ? openId : shown[0]?.id
-  const pills = AGENT_VIEWS.map((v) => ({
+  const pills = agentTabs(!nextLook).map((v) => ({
     value: v.value,
     label: v.label,
     count: v.value === 'needs_you' && needsYou > 0 ? needsYou : undefined,
@@ -196,7 +200,7 @@ export function AgentsList({
           }
         />
       )
-    if (all && rows.length === 0) return <NoAgentsYet onNew={onNew} />
+    if (all && rows.length === 0) return <NoAgentsYet onNew={onNew} canChat={canChat} />
     if (shown.length === 0) {
       if (!term && emptyMine && onlyOwner(selection, OWNER_MINE)) return emptyMine
       if (!term && !scheduledView && rows.length > 0 && onlyOwner(selection, OWNER_SHARED))
@@ -204,7 +208,9 @@ export function AgentsList({
       if (term || (!scheduledView && appliedCount(selection) > 0))
         return <NoMatches term={term} onClear={onClearSearch} />
       if (visible.length > 0 && all) return <NoMatches onClear={onResetDisplay} />
-      return <EmptyView view={view} onNew={onNew} hasShared={rows.some(isRecipient)} />
+      return (
+        <EmptyView view={view} onNew={onNew} hasShared={rows.some(isRecipient)} canChat={canChat} />
+      )
     }
     if (scheduledView)
       return (

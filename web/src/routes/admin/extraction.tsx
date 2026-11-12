@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
@@ -30,6 +31,7 @@ import { BreakdownControls } from '../../features/admin-extraction/BreakdownCont
 import { CompletenessPanel } from '../../features/admin-extraction/CompletenessPanel'
 import { fmtCost, fmtNum, fmtRate } from '../../features/admin-extraction/format'
 import type { FleetRow, ProviderCondition, Scope } from '../../features/admin-extraction/types'
+import { humanError } from '../../api/errorMessages'
 
 const FLEET_KEY = ['admin-extraction', 'fleet'] as const
 const BREAKDOWN_KEY = ['admin-extraction', 'breakdown'] as const
@@ -136,7 +138,7 @@ function AdminExtractionRoute() {
       toast(result ? queuedMessage(label, result) : `${label}: done`, 'success')
       return refresh()
     },
-    onError: (e: Error, { label }) => toast(`${label} failed: ${e.message}`, 'error'),
+    onError: (e: Error, { label }) => toast(`${label} failed: ${humanError(e)}`, 'error'),
   })
 
   const setSearch = (patch: Partial<ExtractionSearch>) =>
@@ -184,6 +186,7 @@ function AdminExtractionRoute() {
       actions.push({
         label: 'Re-run',
         disabled: live || act.isPending,
+        disabledReason: live ? 'Wait for the current run to finish.' : undefined,
         onClick: () => act.mutate({ label: 'Re-run', run: () => client.rerun(id) }),
       })
     }
@@ -191,6 +194,7 @@ function AdminExtractionRoute() {
       actions.push({
         label: `Retry failed (${row.failed_items_count})`,
         disabled: live || act.isPending,
+        disabledReason: live ? 'Wait for the current run to finish.' : undefined,
         onClick: () => act.mutate({ label: 'Retry failed', run: () => client.retryFailed(id) }),
       })
     }
@@ -198,6 +202,7 @@ function AdminExtractionRoute() {
       actions.push({
         label: `Retry empty (${row.empty_items_count})`,
         disabled: live || act.isPending,
+        disabledReason: live ? 'Wait for the current run to finish.' : undefined,
         onClick: () => act.mutate({ label: 'Retry empty', run: () => client.retryEmpty(id) }),
       })
     }
@@ -231,7 +236,7 @@ function AdminExtractionRoute() {
           <>
             One screen for every SharePoint connection's crawl and fact-graph pass: is it on pace,
             is anything stuck, what is it costing. Connections live at{' '}
-            <a href="/admin/data-sources">Sources</a>.
+            <AppLink href="/admin/data-sources">Sources</AppLink>.
           </>
         ),
       }}

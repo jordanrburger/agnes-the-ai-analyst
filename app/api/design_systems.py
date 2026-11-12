@@ -25,25 +25,31 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import exc as sa_exc
 
 from app.api.artifacts_models import (
+    DesignSystemCreated,
     DesignSystemDetail,
     DesignSystemExampleOut,
     DesignSystemExamplesResponse,
     DesignSystemOut,
+    DesignSystemResolved,
     DesignSystemsListResponse,
     DesignSystemVersionCreated,
 )
 from app.artifacts.access import human_id, require_artifacts_enabled, require_person
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
+from app.resource_types import ResourceType
 from src.artifacts.designs import BundleError, DesignLimits, validate_bundle
 from src.audit_helpers import log_safe
+from src.repositories import resource_grants_repo
 
 router = APIRouter(
     prefix="/api/design-systems", tags=["design-systems"], dependencies=[Depends(require_artifacts_enabled)]
@@ -128,23 +134,9 @@ def _bundle_preview(store: Any, bundle_key: str) -> tuple[dict[str, Any], tuple[
 
 
 def _app_font_links(hrefs: tuple[str, ...]) -> list[str]:
-    from urllib.parse import urlsplit
-
     from src.artifacts.designs import BUNDLED_FONTS_HREF
 
-    hosts = _limits().font_hosts
-    links: list[str] = []
-    for href in hrefs:
-        if href == BUNDLED_FONTS_HREF:
-            link = APP_FONTS_HREF
-        else:
-            parts = urlsplit(href)
-            if any(c.isspace() or ord(c) < 32 for c in href) or parts.scheme != "https" or parts.hostname not in hosts:
-                continue
-            link = href
-        if link not in links:
-            links.append(link)
-    return links
+    return [APP_FONTS_HREF] if BUNDLED_FONTS_HREF in hrefs else []
 
 
 def head_preview(meta: dict, repo: Any = None) -> dict[str, Any] | None:
@@ -192,15 +184,29 @@ def _require_owner(user: Any, row: dict) -> None:
         raise HTTPException(status_code=403, detail={"error": "insufficient_level", "message": "owner or Admin only"})
 
 
+def _visible_name(name: str | None) -> str | None:
+    if name is None:
+        return None
+    name = name.strip()
+    if all(ch.isspace() or unicodedata.category(ch) == "Cf" for ch in name):
+        raise ValueError("a design system needs a name with at least one visible character")
+    return name
+
+
 class DesignSystemCreate(BaseModel):
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")
     name: str = Field(max_length=200)
     description: str | None = Field(default=None, max_length=2000)
+    bundle: dict | None = None
+
+    _name_visible = field_validator("name")(_visible_name)
 
 
 class DesignSystemUpdate(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
+
+    _name_visible = field_validator("name")(_visible_name)
 
 
 class BundleSubmit(BaseModel):
@@ -211,6 +217,25 @@ class ForkRequest(BaseModel):
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")
     name: str = Field(max_length=200)
     description: str | None = Field(default=None, max_length=2000)
+
+    _name_visible = field_validator("name")(_visible_name)
+
+
+@functools.cache
+def _fixed_route_segments() -> frozenset[str]:
+    first_segments = (route.path.removeprefix(router.prefix).strip("/").split("/")[0] for route in router.routes)
+    return frozenset(segment for segment in first_segments if segment and "{" not in segment)
+
+
+def _refuse_reserved_slug(slug: str) -> None:
+    if slug in _fixed_route_segments():
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "slug_reserved",
+                "message": f"slug '{slug}' is reserved because /api/design-systems/{slug} is a fixed route",
+            },
+        )
 
 
 def _enqueue_deletions(repo: Any, keys: list[str]) -> None:
@@ -234,9 +259,11 @@ def _enrich_rows(rows: list[dict], repo: Any = None) -> list[dict]:
     from src.repositories import users_repo
 
     cfg = artifacts_config()
-    emails = users_repo().get_by_ids(list({row["owner_user_id"] for row in rows}))
+    owners = users_repo().get_info_by_ids(list({row["owner_user_id"] for row in rows}))
     for row in rows:
-        row["owner_email"] = emails.get(row["owner_user_id"]) or row["owner_user_id"]
+        owner = owners.get(row["owner_user_id"]) or {}
+        row["owner_email"] = owner.get("email") or row["owner_user_id"]
+        row["owner_name"] = owner.get("name") or None
         row["guide_url"] = (
             f"{artifacts_origin(cfg['host'])}/ds/{row['slug']}" if cfg.get("host") and row.get("head_version") else None
         )
@@ -247,41 +274,123 @@ def _enrich_rows(rows: list[dict], repo: Any = None) -> list[dict]:
     return rows
 
 
+def _fold(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+
+
+def search_rows(rows: list[dict], q: str) -> list[dict]:
+    terms = _fold(q).split()
+    return [
+        row for row in rows if all(term in _fold(f"{row.get('name') or ''} {row.get('slug') or ''}") for term in terms)
+    ]
+
+
 @router.get("", response_model=DesignSystemsListResponse, response_model_exclude_unset=True)
 def list_design_systems(
-    owner: str | None = None, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
+    owner: str | None = None,
+    q: str | None = None,
+    limit: int = Query(200, ge=1, le=1000),
+    order: Literal["updated", "id"] = "updated",
+    after: str | None = Query(None, max_length=200),
+    user: Any = Depends(get_current_user),
+    repo: Any = Depends(_repo),
 ) -> dict:
     from app.instance_config import artifacts_config
 
+    if after is not None and order != "id":
+        raise HTTPException(status_code=422, detail={"error": "invalid_request", "message": "after needs order=id"})
     owner_id = human_id(user) if owner == "me" else None
+    if _fold(q or "").split():
+        found = search_rows(repo.list_all(owner_user_id=owner_id), q or "")
+        if order == "id":
+            found = sorted((row for row in found if row["id"] > (after or "")), key=lambda row: row["id"])
+        found = found[:limit]
+    elif order == "id":
+        found = repo.list_by_id(owner_user_id=owner_id, after=after, limit=limit)
+    else:
+        found = repo.list(owner_user_id=owner_id, limit=limit)
     return {
-        "data": _enrich_rows(repo.list(owner_user_id=owner_id), repo),
+        "data": _enrich_rows(found, repo),
         "reader_host_configured": bool(artifacts_config().get("host")),
     }
 
 
-@router.post("", status_code=201, response_model=DesignSystemOut, response_model_exclude_unset=True)
+def _require_web_editor() -> None:
+    from app.switches import switch_value
+
+    if not switch_value("artifact_web_editor"):
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+
+
+@router.get(
+    "/resolve",
+    response_model=DesignSystemResolved,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(_require_web_editor)],
+)
+def resolve_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> dict:
+    from src.artifacts.errors import DesignSystemInvalid
+    from src.artifacts.page_design import load_page_design
+
+    try:
+        design = load_page_design(ref.strip(), repo, _store_or_503())
+    except DesignSystemInvalid as exc:
+        raise HTTPException(status_code=404, detail={"error": exc.code, "message": exc.message}) from exc
+    ds_id, _, number = design.ref.partition("@")
+    meta = repo.get(ds_id) or {}
+    return {
+        "ref": design.ref,
+        "name": design.name,
+        "version": int(number),
+        "head_version": meta.get("head_version"),
+        "page_fonts": design.fonts,
+    }
+
+
+@router.post("", status_code=201, response_model=DesignSystemCreated, response_model_exclude_unset=True)
 def create_design_system(
     body: DesignSystemCreate, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
     uid = require_person(user)
+    _refuse_reserved_slug(body.slug)
     limits = _limits()
     if repo.count_for_owner(uid) >= limits.max_per_owner:
         raise HTTPException(
             status_code=429,
             detail={"error": "quota_exceeded", "message": f"you already own {limits.max_per_owner} design systems"},
         )
+    bundle = None
+    warnings = []
+    store = None
+    if body.bundle is not None:
+        try:
+            bundle, warnings = validate_bundle(body.bundle, limits=limits)
+        except BundleError as exc:
+            raise _bundle_error(exc) from exc
+        store = _store_or_503()
     try:
         ds = repo.create(slug=body.slug, name=body.name, description=body.description, owner_user_id=uid)
-    except Exception as exc:  # duplicate slug -> IntegrityError from the DB driver
-        raise HTTPException(status_code=409, detail={"error": "slug_taken", "message": str(exc)}) from exc
+    except sa_exc.IntegrityError:
+        raise HTTPException(
+            status_code=409, detail={"error": "slug_taken", "message": f"slug '{body.slug}' is already in use"}
+        ) from None
+    if bundle is not None:
+        version = _add_first_version(repo, store, ds["id"], _bundle_payload(bundle), uid)
+        ds = {**repo.get(ds["id"]), "version": {**version, "warnings": warnings}}
+        log_safe(
+            user_id=uid,
+            action="design_system.version",
+            resource=ds["id"],
+            params={"number": version["number"], "warnings": len(warnings)},
+        )
     log_safe(user_id=uid, action="design_system.create", resource=ds["id"], params={"slug": ds["slug"]})
     return ds
 
 
 @router.get("/{ref}", response_model=DesignSystemDetail, response_model_exclude_unset=True)
 def get_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> dict:
-    ds = _get_or_404(repo, ref)
+    ds = _enrich_rows([_get_or_404(repo, ref)], repo)[0]
     return {
         **ds,
         "versions": [
@@ -308,6 +417,9 @@ def delete_design_system(ref: str, user: Any = Depends(get_current_user), repo: 
     _require_owner(user, ds)
     keys = repo.delete(ds["id"])
     _enqueue_deletions(repo, keys)
+    grants = resource_grants_repo()
+    for resource_id in {ds["id"], ds["slug"]}:
+        grants.delete_by_resource(ResourceType.DESIGN_SYSTEM.value, resource_id)
     log_safe(user_id=human_id(user), action="design_system.delete", resource=ds["id"], params={"slug": ds["slug"]})
 
 
@@ -317,9 +429,6 @@ def delete_design_system(ref: str, user: Any = Depends(get_current_user), repo: 
 def submit_bundle_version(
     ref: str, body: BundleSubmit, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
-    import hashlib
-    import json
-
     ds = _get_or_404(repo, ref)
     _require_owner(user, ds)
     limits = _limits()
@@ -335,28 +444,12 @@ def submit_bundle_version(
         bundle, warnings = validate_bundle(body.bundle, limits=limits)
     except BundleError as exc:
         raise _bundle_error(exc) from exc
-    store = _store_or_503()
-    payload = json.dumps(bundle, ensure_ascii=False).encode("utf-8")
-    sha = hashlib.sha256(payload).hexdigest()
-    md5 = hashlib.md5(payload, usedforsecurity=False).hexdigest()
-    with repo.engine.begin() as conn:
-        number = repo.allocate_version_number(conn, ds["id"])
-        key = f"design-systems/{ds['id']}/v{number}/bundle.json"
-        store.put_bytes(key, payload, md5)
-        version = repo.add_version(
-            conn,
-            ds["id"],
-            number,
-            bundle_key=key,
-            bundle_sha256=sha,
-            bundle_bytes=len(payload),
-            author_user_id=human_id(user),
-        )
+    version = _add_bundle_version(repo, _store_or_503(), ds["id"], _bundle_payload(bundle), human_id(user))
     log_safe(
         user_id=human_id(user),
         action="design_system.version",
         resource=ds["id"],
-        params={"number": number, "warnings": len(warnings)},
+        params={"number": version["number"], "warnings": len(warnings)},
     )
     return {**version, "warnings": warnings}
 
@@ -365,9 +458,8 @@ def submit_bundle_version(
 def fork_design_system(
     ref: str, body: ForkRequest, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
-    import json
-
     uid = require_person(user)
+    _refuse_reserved_slug(body.slug)
     source = _get_or_404(repo, ref)
     if source.get("head_version") is None:
         raise HTTPException(
@@ -391,23 +483,11 @@ def fork_design_system(
             owner_user_id=uid,
             forked_from={"slug": source["slug"], "version": source["head_version"]},
         )
-    except Exception as exc:
-        raise HTTPException(status_code=409, detail={"error": "slug_taken", "message": str(exc)}) from exc
-    import hashlib
-
-    with repo.engine.begin() as conn:
-        number = repo.allocate_version_number(conn, fork["id"])
-        key = f"design-systems/{fork['id']}/v{number}/bundle.json"
-        store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
-        repo.add_version(
-            conn,
-            fork["id"],
-            number,
-            bundle_key=key,
-            bundle_sha256=hashlib.sha256(payload).hexdigest(),
-            bundle_bytes=len(payload),
-            author_user_id=uid,
-        )
+    except sa_exc.IntegrityError:
+        raise HTTPException(
+            status_code=409, detail={"error": "slug_taken", "message": f"slug '{body.slug}' is already in use"}
+        ) from None
+    _add_first_version(repo, store, fork["id"], payload, uid)
     log_safe(
         user_id=uid,
         action="design_system.fork",
@@ -438,7 +518,9 @@ def delete_bundle_version(
 # an operator surface wears here, cf. `app/api/artifacts_admin.py`), not
 # under the catalogue's own `/api/design-systems`.
 admin_router = APIRouter(
-    prefix="/api/admin/design-systems", tags=["design-systems"], dependencies=[Depends(require_artifacts_enabled)]
+    prefix="/api/admin/design-systems",
+    tags=["design-systems"],
+    dependencies=[Depends(require_admin), Depends(require_artifacts_enabled)],
 )
 
 
@@ -558,7 +640,7 @@ def import_example_design_systems(
     if to_upgrade:
         store = _store_or_503()
     for ds, bundle in to_upgrade:
-        _add_bundle_version(repo, store, ds["id"], bundle, uid)
+        _add_bundle_version(repo, store, ds["id"], _bundle_payload(bundle), uid)
         log_safe(user_id=uid, action="design_system.version", resource=ds["id"], params={"slug": ds["slug"]})
         upgraded.append(ds["slug"])
     if not pending:
@@ -586,7 +668,7 @@ def import_example_design_systems(
             # "skip what exists" wants, so record it and carry on.
             skipped.append(example["slug"])
             continue
-        _add_bundle_version(repo, store, ds["id"], bundle, uid)
+        _add_first_version(repo, store, ds["id"], _bundle_payload(bundle), uid)
         # One row per created design system, under the same cataloged action
         # the ordinary create path writes — an admin bootstrap is still ten
         # creations, not one unnamed bulk event.
@@ -610,15 +692,18 @@ def _upgrade_outcome(repo: Any, slug: str, current_digest: str, shipped: dict[st
     return "conflict"
 
 
-def _add_bundle_version(repo: Any, store: Any, ds_id: str, bundle: dict, uid: str) -> None:
+def _bundle_payload(bundle: dict) -> bytes:
+    return json.dumps(bundle, ensure_ascii=False).encode("utf-8")
+
+
+def _add_bundle_version(repo: Any, store: Any, ds_id: str, payload: bytes, uid: str) -> dict:
     import hashlib
 
-    payload = json.dumps(bundle, ensure_ascii=False).encode("utf-8")
     with repo.engine.begin() as conn:
         number = repo.allocate_version_number(conn, ds_id)
         key = f"design-systems/{ds_id}/v{number}/bundle.json"
         store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
-        repo.add_version(
+        return repo.add_version(
             conn,
             ds_id,
             number,
@@ -627,6 +712,14 @@ def _add_bundle_version(repo: Any, store: Any, ds_id: str, bundle: dict, uid: st
             bundle_bytes=len(payload),
             author_user_id=uid,
         )
+
+
+def _add_first_version(repo: Any, store: Any, ds_id: str, payload: bytes, uid: str) -> dict:
+    try:
+        return _add_bundle_version(repo, store, ds_id, payload, uid)
+    except Exception:
+        repo.delete_if_unversioned(ds_id)
+        raise
 
 
 __all__ = ["admin_router", "router"]

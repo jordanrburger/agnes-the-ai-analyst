@@ -93,6 +93,9 @@ def _enable(monkeypatch, mod, memory=False, **cfg_overrides):
         def rows_for_threads(self, source, thread_ids):
             return {t: self.rows[t] for t in thread_ids if t in self.rows}
 
+        def pending_correct_refusal_checks(self, limit, *, extracted_since=None):
+            return []
+
         def update_reconciliation(
             self, *, source, thread_id, expected_conversation_end, expected_prompt_version, extracted_at, **verdict
         ):
@@ -135,6 +138,9 @@ def _enable(monkeypatch, mod, memory=False, **cfg_overrides):
 
         def set(self, name, watermark, cursor_id):
             self.values[name] = (watermark, cursor_id)
+
+        def set_if_absent(self, name, watermark, cursor_id):
+            self.values.setdefault(name, (watermark, cursor_id))
 
     class FakeFeedbackRepo:
         def __init__(self):
@@ -181,7 +187,8 @@ def _enable(monkeypatch, mod, memory=False, **cfg_overrides):
 
     import connectors.llm as llm_mod
 
-    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: FakeExtractor())
+    for name in ("create_routed_extractor", "create_extractor_from_env_or_config"):
+        monkeypatch.setattr(llm_mod, name, lambda *_a, **_k: FakeExtractor())
     return facets, marks
 
 
@@ -369,7 +376,8 @@ def test_no_call_starts_below_the_floor(monkeypatch):
             calls.append(kwargs)
             return {}
 
-    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: CountingExtractor())
+    for name in ("create_routed_extractor", "create_extractor_from_env_or_config"):
+        monkeypatch.setattr(llm_mod, name, lambda *_a, **_k: CountingExtractor())
 
     out = run_session_facets({})
     assert calls == [], "the extractor must never be invoked below the floor"
@@ -418,7 +426,8 @@ def test_a_call_near_the_deadline_gets_only_the_remainder(monkeypatch):
                 "explicit_feedback": "",
             }
 
-    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: RecordingExtractor())
+    for name in ("create_routed_extractor", "create_extractor_from_env_or_config"):
+        monkeypatch.setattr(llm_mod, name, lambda *_a, **_k: RecordingExtractor())
 
     out = run_session_facets({})
 
@@ -614,24 +623,6 @@ def test_recovered_session_is_not_forced_into_a_technical_failure():
     out = reconcile(rec, compute_deterministic(rec), llm)
     assert out.task_succeeded is True
     assert out.success_signal_source != "recorded_error"
-
-
-def test_extractor_config_merges_pinned_model_onto_the_ai_block(monkeypatch):
-    import app.worker.kinds_session_facets as mod
-
-    monkeypatch.setattr(
-        "app.instance_config.load_instance_config",
-        lambda **_kwargs: {"ai": {"provider": "anthropic", "api_key": "test-key", "model": "default-model"}},
-    )
-    ai_config = mod.resolve_ai_config("pinned-model")
-    assert ai_config == {"provider": "anthropic", "api_key": "test-key", "model": "pinned-model"}
-
-
-def test_extractor_config_is_none_without_an_ai_block(monkeypatch):
-    import app.worker.kinds_session_facets as mod
-
-    monkeypatch.setattr("app.instance_config.load_instance_config", lambda **_kwargs: {})
-    assert mod.resolve_ai_config("pinned-model") is None
 
 
 def test_pool_threads_inherit_the_worker_s_llm_context(monkeypatch):
@@ -1389,7 +1380,8 @@ def test_the_sweep_runs_even_when_the_extractor_cannot_be_built(monkeypatch):
     def _boom(*_a, **_k):
         raise RuntimeError("no provider credentials")
 
-    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", _boom)
+    for name in ("create_routed_extractor", "create_extractor_from_env_or_config"):
+        monkeypatch.setattr(llm_mod, name, _boom)
 
     with pytest.raises(RuntimeError, match="no provider credentials"):
         run_session_facets({})
@@ -1417,7 +1409,8 @@ def test_an_extractor_failure_still_fails_the_job(monkeypatch):
     def _boom(*_a, **_k):
         raise RuntimeError("no provider credentials")
 
-    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", _boom)
+    for name in ("create_routed_extractor", "create_extractor_from_env_or_config"):
+        monkeypatch.setattr(llm_mod, name, _boom)
 
     with pytest.raises(RuntimeError, match="no provider credentials"):
         run_session_facets({})

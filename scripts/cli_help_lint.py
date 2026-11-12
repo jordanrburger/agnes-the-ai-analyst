@@ -27,6 +27,10 @@ RULES = {
         f"a group with more than {SECTION_THRESHOLD} visible subcommands puts every one "
         "in a named section (rich_help_panel)"
     ),
+    "help-markup": (
+        "help text holds no Rich markup: typer drops a [word] it reads as a style tag, "
+        "so a literal bracket is written \\["
+    ),
 }
 
 _INTERNAL_WORDS = re.compile(r"(?<![\w/])/(?:api|v\d+)/|\bspec\b|§|`|\bapp-state\b|\bserver-only\b", re.IGNORECASE)
@@ -55,6 +59,18 @@ def summary_violations(summary: str) -> list[str]:
     return found
 
 
+def has_markup(text: str | None) -> bool:
+    if not text or "[" not in text:
+        return False
+    from rich.errors import MarkupError
+    from rich.text import Text
+
+    try:
+        return bool(Text.from_markup(text).spans)
+    except MarkupError:
+        return True
+
+
 def _visible(group) -> list[tuple[str, object]]:
     return [(name, sub) for name, sub in group.commands.items() if not sub.hidden]
 
@@ -74,7 +90,18 @@ def collect(root, root_name: str = "agnes") -> list[str]:
             for name, sub in subs:
                 walk(sub, f"{path} {name}")
 
+    def walk_markup(command, path: str) -> None:
+        if any(has_markup(text) for text in (command.help, command.short_help, command.epilog)):
+            found.append(f"help-markup {path}")
+        found.extend(
+            f"help-markup {path} {param.name}" for param in command.params if has_markup(getattr(param, "help", None))
+        )
+        if isinstance(command, click.Group):
+            for name, sub in command.commands.items():
+                walk_markup(sub, f"{path} {name}")
+
     walk(root, root_name)
+    walk_markup(root, root_name)
     return sorted(set(found))
 
 

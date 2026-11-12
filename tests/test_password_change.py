@@ -17,6 +17,7 @@ from datetime import UTC
 
 import pytest
 from fastapi.testclient import TestClient
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
 
 
 @pytest.fixture
@@ -80,13 +81,11 @@ def _csrf_headers_and_cookies(client: TestClient, session_token: str) -> dict:
     return the header a subsequent POST must carry. The cookie itself rides
     the client's own cookie jar (TestClient persists Set-Cookie across
     requests on the same instance)."""
-    resp = client.get("/_legacy/auth/password/change", headers=_auth(session_token))
+    resp = client.get("/auth/password/change", headers=_auth(session_token))
     assert resp.status_code == 200, resp.text
-    import re
-
-    m = re.search(r'data-csrf="([^"]+)"', resp.text)
-    assert m, f"no CSRF token embedded in the change-password page: {resp.text[:500]}"
-    return {"X-CSRF-Token": m.group(1)}
+    token = client.cookies.get("web_csrf")
+    assert token, resp.headers
+    return {"X-CSRF-Token": token}
 
 
 class TestPasswordChange:
@@ -166,6 +165,7 @@ class TestPasswordChange:
                 "password": "another-password-789",
                 "confirm_password": "another-password-789",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert "Invalid or expired" in confirm.text
 

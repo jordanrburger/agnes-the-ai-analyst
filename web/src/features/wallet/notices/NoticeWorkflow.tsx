@@ -1,18 +1,18 @@
-import { Badge, Button, Textarea } from '@keboola/design'
+import { Button, Textarea } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
 import { ConfirmAction } from '../../../patterns'
 import { NOTE_MAX, noticesApi, noticesKeys, type WalletNotice } from '../api/notices'
 import { errorText } from '../format'
-import { MUTED } from '../shell/StatusBadge'
+import { MUTED, WalletStatus } from '../shell/StatusBadge'
 import { useInvalidateWallet } from '../shell/WalletHeaderActions'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { PersonName, utcText } from '../ui'
 
-const STATUS_BADGE = {
-  open: { label: 'Open', color: 'amber-inverse' },
-  acknowledged: { label: 'Acknowledged', color: 'gray-inverse' },
-  resolved: { label: 'Resolved', color: 'green' },
+const STATUS_WORD = {
+  open: 'Open',
+  acknowledged: 'Acknowledged',
+  resolved: 'Resolved',
 } as const
 
 function Who({
@@ -38,11 +38,11 @@ function Who({
 }
 
 export function NoticeStatus({ notice }: { notice: WalletNotice }) {
-  const badge = STATUS_BADGE[notice.status] ?? STATUS_BADGE.open
+  const status = notice.status in STATUS_WORD ? notice.status : 'open'
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <span>
-        <Badge color={badge.color}>{badge.label}</Badge>
+        <WalletStatus value={status} label={STATUS_WORD[status]} />
       </span>
       <dl className="tw:m-0 tw:flex tw:flex-col tw:gap-1">
         {notice.acknowledged_by && (

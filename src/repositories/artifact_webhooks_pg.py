@@ -57,6 +57,9 @@ class ArtifactWebhooksPgRepository:
         events: list[str],
         created_by: str,
         cap: int | None = None,
+        webhook_id: str | None = None,
+        auth_header_name: str | None = None,
+        auth_header_value_enc: bytes | None = None,
     ) -> dict[str, Any] | None:
         """Register one webhook; ``None`` when ``cap`` is already reached.
 
@@ -66,7 +69,7 @@ class ArtifactWebhooksPgRepository:
         two concurrent creates both take the last slot. A transaction-scoped
         advisory lock per artifact serializes creates, so the count and the
         insert below see the same set of rows."""
-        webhook_id = prefixed("awh")
+        webhook_id = webhook_id or prefixed("awh")
         with self._engine.begin() as conn:
             if cap is not None:
                 conn.execute(
@@ -84,8 +87,9 @@ class ArtifactWebhooksPgRepository:
                     sa.text(
                         """
                         INSERT INTO artifact_webhooks
-                          (id, artifact_id, url, signing_key, events, created_by)
-                        VALUES (:id, :pid, :url, :hash, CAST(:events AS JSONB), :by)
+                          (id, artifact_id, url, signing_key, events, created_by,
+                           auth_header_name, auth_header_value_enc)
+                        VALUES (:id, :pid, :url, :hash, CAST(:events AS JSONB), :by, :hname, :henc)
                         RETURNING *
                         """
                     ),
@@ -96,6 +100,8 @@ class ArtifactWebhooksPgRepository:
                         "hash": signing_key,
                         "events": json.dumps(list(events)),
                         "by": created_by,
+                        "hname": auth_header_name,
+                        "henc": auth_header_value_enc,
                     },
                 )
                 .mappings()

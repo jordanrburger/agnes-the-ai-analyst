@@ -26,3 +26,11 @@ export const Large: Story = {
 export const BrokenImageFallsBack: Story = {
   args: { name: 'Notion', seed: 'notion', src: '/missing-logo.svg' },
 }
+
+export const DarkMarkOnLightPlate: Story = {
+  args: { name: 'GitHub', seed: 'github', src: '/static/icons/mcp/github.svg', size: 40 },
+}
+
+export const PaleMarkOnDarkPlate: Story = {
+  args: { name: 'Intercom', seed: 'intercom', src: '/static/icons/mcp/intercom.svg', size: 40 },
+}

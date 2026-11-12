@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+from src.session_analysis.record import PERSONAL_SIGNALS_PROMPT_VERSION, SIGNALS_PROMPT_VERSION
 
 pytestmark = pytest.mark.pg
 
@@ -110,7 +110,7 @@ def stack(pg_engine, monkeypatch):
         lambda: {"model": "m", "corpora": ("chat",), "max_conversations_per_run": 10, "max_concurrent": 2},
     )
     extractor = Scripted()
-    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: extractor)
+    monkeypatch.setattr(llm_mod, "create_routed_extractor", lambda *_a, **_k: extractor)
     monkeypatch.setattr(worker, "build_memory_extractor", lambda: extractor)
 
     CURRENT.clear()
@@ -333,7 +333,7 @@ def test_a_conversation_read_at_the_personal_prompt_version_is_still_swept(stack
     monkeypatch.setattr(worker, "capture_memory_signals", _down)
     assert worker.run_session_facets({})["processed"] == 1
     with engine.connect() as conn:
-        assert conn.execute(sa.text("SELECT prompt_version FROM session_facets")).scalar_one() == 6
+        assert conn.execute(sa.text("SELECT prompt_version FROM session_facets")).scalar_one() == PERSONAL_SIGNALS_PROMPT_VERSION
 
     monkeypatch.setattr(worker, "capture_memory_signals", real_capture)
     monkeypatch.setattr(capture, "UNCAPTURED_GRACE", timedelta(0))

@@ -8,6 +8,7 @@ from typing import Any
 from src.artifacts import summaries
 from src.artifacts.decisions import DECISION_OUTCOMES, MAX_DECISION_TITLE_CHARS
 from src.artifacts.errors import TooLarge
+from src.artifacts.pages import home_page_id
 from src.artifacts.summaries import SuggestionUnavailable
 
 log = logging.getLogger(__name__)
@@ -76,7 +77,7 @@ def _relevant_threads(svc: Any, artifact_id: str, number: int) -> list[dict]:
     ]
     next_published = min(later) if later else None
     chosen = []
-    for thread in svc.comments.list_threads(artifact_id):
+    for thread in svc.comments.list_threads(artifact_id, page_id=home_page_id(artifact_id)):
         if thread.get("addressed_in_version") == number:
             chosen.append(thread)
         elif thread.get("status") == "dismissed" and thread.get("version_number") == number:
@@ -200,7 +201,7 @@ def suggest_decisions(svc: Any, *, actor: dict, artifact_id: str, number: int, t
     svc.decisions.require_editor(actor, artifact_id)
     version = svc._require_version(artifact_id, number, servable=True)
     try:
-        extractor = summaries._extractor()
+        extractor = summaries._extractor("artifact_decision_suggest")
     except ValueError as exc:
         raise SuggestionUnavailable(
             409, "llm_not_configured", "No server-side model is configured — an admin sets one in the AI config."
@@ -231,7 +232,13 @@ def suggest_decisions(svc: Any, *, actor: dict, artifact_id: str, number: int, t
         ):
             result = extractor.extract_json(
                 prompt=build_prompt(
-                    str(version.get("title") or ""), number, note=note, diff=diff, document=document, threads=threads, recorded=recorded
+                    str(version.get("title") or ""),
+                    number,
+                    note=note,
+                    diff=diff,
+                    document=document,
+                    threads=threads,
+                    recorded=recorded,
                 ),
                 max_tokens=MAX_OUTPUT_TOKENS,
                 json_schema=DECISION_SCHEMA,

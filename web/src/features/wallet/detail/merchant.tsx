@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -35,7 +36,7 @@ import {
 import { validId } from '../purchases/search'
 import { ControlResultDialog } from '../shell/ControlResultDialog'
 import { networkLabel } from '../shell/network'
-import { MUTED, STATE_COLOR } from '../shell/StatusBadge'
+import { MUTED, walletStatus } from '../shell/StatusBadge'
 import { useInvalidateWallet } from '../shell/WalletHeaderActions'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { Address, AgentName, ContainmentDialog, PersonName, money, utcText } from '../ui'
@@ -66,10 +67,9 @@ export function Origin({ origin }: { origin: string }) {
   const href = safeOriginHref(origin)
   if (!href) return <span className="tw:break-all">{origin}</span>
   return (
-    <a className="tw:break-all" href={href} target="_blank" rel="noopener noreferrer">
+    <AppLink className="tw:break-all" href={href} external>
       {origin}
-      <span className="tw:sr-only"> (opens in a new tab)</span>
-    </a>
+    </AppLink>
   )
 }
 
@@ -112,11 +112,7 @@ const ACTION_LABEL: Record<MerchantAction, string> = {
 }
 
 export function merchantStatusBadge(merchant: Merchant): PageHeaderStatus {
-  const status = merchantStatus(merchant)
-  return {
-    label: statusText(merchant),
-    color: status ? STATE_COLOR[status] : STATE_COLOR.observed,
-  }
+  return walletStatus(merchantStatus(merchant) ?? 'observed', statusText(merchant))
 }
 
 export function useMerchantControls(merchant: Merchant | undefined, canControl: boolean) {
@@ -172,7 +168,7 @@ export function useMerchantControls(merchant: Merchant | undefined, canControl: 
     .map((action) => ({
       label: ACTION_LABEL[action],
       danger: action === 'block',
-      disabled: update.isPending,
+      pending: update.isPending,
       onSelect: () => start(action),
     }))
   const dialogs = merchant ? (

@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from app.auth.super_admin import can_read_transcripts
 from src.repositories import chat_session_repo, users_repo
 
 STARTERLESS_KINDS = frozenset({"schedule", "webhook", "task"})
@@ -53,12 +54,12 @@ def run_provenance(
     )
 
 
-def transcript_basis(provenance: RunProvenance, caller_id: str, caller_is_admin: bool) -> str | None:
+def transcript_basis(provenance: RunProvenance, caller_id: str, conn: Any = None) -> str | None:
     if provenance.clear and caller_id == provenance.starter_id == provenance.principal_id:
         return BASIS_STARTER
     if provenance.clear and caller_id == provenance.owner_id == provenance.principal_id:
         return BASIS_OWNER
-    if caller_is_admin:
+    if can_read_transcripts(caller_id, conn) and getattr(provenance.session, "knowledge_repository_touched_at", None) is None:
         return BASIS_ADMIN
     return None
 

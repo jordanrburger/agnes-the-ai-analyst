@@ -6,31 +6,59 @@ type Schemas = components['schemas']
 
 export type Summary = Schemas['SessionAnalysisSummary']
 export type CategoryRow = Schemas['CategoryRow']
+export type ThemeRow = Schemas['ThemeRow']
+export type TaxonomyAvailability = Schemas['TaxonomyAvailability']
 export type FailureTypeRow = Schemas['FailureTypeRow']
 export type SentimentRow = Schemas['SentimentRow']
 export type SourceRow = Schemas['SourceRow']
 export type FacetRow = Schemas['FacetRow']
+export type StartedBy = NonNullable<FacetRow['started_by']>
+export type StartedByRow = Schemas['StartedByRow']
 export type FacetFlag = NonNullable<FacetRow['flags']>[number]
 export type FacetPage = Schemas['FacetPage']
 export type Audit = Schemas['SessionAnalysisAudit']
 export type ToolUsageRow = Schemas['ToolUsageRow']
 export type Status = Schemas['SessionAnalysisStatus']
 export type RunResult = Schemas['RunResult']
+export type RunEstimate = Schemas['BackfillEstimate']
 export type PromptDisclosure = Schemas['PromptDisclosure']
 export type Extraction =
-  Schemas['FaithfulExtraction'] | Schemas['StaleExtraction'] | Schemas['GoneExtraction']
+  | Schemas['FaithfulExtraction']
+  | Schemas['StaleExtraction']
+  | Schemas['GoneExtraction']
 export type TopicsOverview = Schemas['TopicsOverview']
 export type Topic = Schemas['Topic']
 export type TopicConversation = Schemas['TopicConversation']
 export type TopicConversations = Schemas['TopicConversations']
 export type RefitResult = Schemas['RefitResult']
+export type TaxonomyTree = Schemas['TaxonomyTree']
+export type TaxonomyNode = Schemas['TaxonomyNode']
+export type TaxonomyLevel = TaxonomyNode['level']
+export type TaxonomyNodeHealth = Schemas['TaxonomyNodeHealth']
+export type TaxonomyNodeDetail = Schemas['TaxonomyNodeDetail']
+export type TaxonomyConversation = Schemas['TaxonomyConversation']
+export type TaxonomyEvent = Schemas['TaxonomyEvent']
+export type TaxonomyEditResult = Schemas['TaxonomyEditResult']
+export type RebuildResult = Schemas['RebuildResult']
+export type LiveFindings = Schemas['TopicFindings']
+
+export const MEMORY_SIGNALS = [
+  'knowledge_missing',
+  'source_gap',
+  'user_corrected',
+  'user_taught',
+] as const
+export type MemorySignalKind = (typeof MEMORY_SIGNALS)[number]
 
 export const WINDOWS = ['7', '30', '90'] as const
 export type Window = (typeof WINDOWS)[number]
 export const CORPORA = ['all', 'chat', 'analyst'] as const
 export type Corpus = (typeof CORPORA)[number]
-export const UNCLASSIFIED = '__unclassified__'
+export const UNPLACED = '__unplaced__'
+export const UNPLACED_LABEL = 'Unplaced'
 export const PAGE_SIZE = 20
+export const NODE_SAMPLE = 10
+export const EVENTS_LIMIT = 1000
 export const FLAGGED_PAGE_SIZE = 25
 
 export interface FacetQuery {
@@ -38,12 +66,27 @@ export interface FacetQuery {
   source?: string
   category?: string
   succeeded?: boolean
+  correct_refusal?: boolean
   sentiment?: string
   failure_type?: string
   flag?: 'any' | FacetFlag
   thread_id?: string
+  q?: string
+  theme?: string
+  topic?: string
+  started_by?: StartedBy
+  user_id?: string
+  agent_id?: string
+  signal?: MemorySignalKind
+  memory_reached?: boolean
   limit: number
   offset: number
+}
+
+export interface Audience {
+  started_by?: StartedBy
+  user_id?: string
+  agent_id?: string
 }
 
 function corpusParam(corpus: Corpus): string | undefined {
@@ -52,10 +95,10 @@ function corpusParam(corpus: Corpus): string | undefined {
 
 export function sessionAnalysisApi(api: ApiClient) {
   return {
-    summary: (days: number, corpus: Corpus): Promise<Summary> =>
+    summary: (days: number, corpus: Corpus, audience: Audience = {}): Promise<Summary> =>
       unwrap(
         api.GET('/api/admin/session-analysis/summary', {
-          params: { query: { days, source: corpusParam(corpus) } },
+          params: { query: { days, source: corpusParam(corpus), ...audience } },
         }),
       ),
     tools: (days: number, corpus: Corpus): Promise<ToolUsageRow[]> =>
@@ -79,6 +122,12 @@ export function sessionAnalysisApi(api: ApiClient) {
       unwrap(
         api.POST('/api/admin/session-analysis/run', { params: { query: { corpus: 'both' } } }),
       ),
+    runEstimate: (conversations: number): Promise<RunEstimate> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/backfill/estimate', {
+          params: { query: { conversations } },
+        }),
+      ),
     extraction: (source: string, threadId: string): Promise<Extraction> =>
       unwrap(
         api.GET('/api/admin/session-analysis/facets/{source}/{thread_id}/extraction', {
@@ -98,7 +147,72 @@ export function sessionAnalysisApi(api: ApiClient) {
           params: { path: { topic_id: topicId }, query: { limit: 20 } },
         }),
       ),
-    refit: (): Promise<RefitResult> => unwrap(api.POST('/api/admin/session-analysis/topics/refit')),
+    refit: (cold = false): Promise<RefitResult> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/topics/refit', {
+          params: { query: cold ? { cold } : {} },
+        }),
+      ),
+    taxonomy: (days: number): Promise<TaxonomyTree> =>
+      unwrap(
+        api.GET('/api/admin/session-analysis/taxonomy', {
+          params: { query: { days, trend: true } },
+        }),
+      ),
+    node: (nodeId: string, days: number): Promise<TaxonomyNodeDetail> =>
+      unwrap(
+        api.GET('/api/admin/session-analysis/taxonomy/nodes/{node_id}', {
+          params: { path: { node_id: nodeId }, query: { days, limit: NODE_SAMPLE } },
+        }),
+      ),
+    events: (query: {
+      since?: string
+      until?: string
+      node_id?: string
+      limit?: number
+    }): Promise<TaxonomyEvent[]> =>
+      unwrap(api.GET('/api/admin/session-analysis/taxonomy/events', { params: { query } })).then(
+        (response) => response.events,
+      ),
+    rename: (
+      nodeId: string,
+      name: string,
+      description: string | null,
+    ): Promise<TaxonomyEditResult> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/taxonomy/nodes/{node_id}/rename', {
+          params: { path: { node_id: nodeId } },
+          body: { name, description },
+        }),
+      ),
+    move: (nodeId: string, parentId: string): Promise<TaxonomyEditResult> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/taxonomy/nodes/{node_id}/move', {
+          params: { path: { node_id: nodeId } },
+          body: { parent_id: parentId },
+        }),
+      ),
+    merge: (nodeId: string, intoId: string): Promise<TaxonomyEditResult> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/taxonomy/nodes/{node_id}/merge', {
+          params: { path: { node_id: nodeId } },
+          body: { into_id: intoId },
+        }),
+      ),
+    retire: (nodeId: string): Promise<TaxonomyEditResult> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/taxonomy/nodes/{node_id}/retire', {
+          params: { path: { node_id: nodeId } },
+        }),
+      ),
+    liveFindings: (): Promise<LiveFindings['findings']> =>
+      unwrap(
+        api.GET('/api/admin/session-analysis/taxonomy/findings', {
+          params: { query: { status: ['open', 'acted'], limit: 200 } },
+        }),
+      ).then((response) => response.findings),
+    rebuild: (): Promise<RebuildResult> =>
+      unwrap(api.POST('/api/admin/session-analysis/taxonomy/rebuilds')),
   }
 }
 

@@ -13,8 +13,7 @@ never a crash.
 Consultancies routinely keep several byte-identical copies of the same
 document (v1/v2/final in different folders). ``cache_key`` is a sha256 of
 the document's content hash + the model id + the effective prompt/ontology
-fingerprint — the same three-way identity ``is_up_to_date`` already uses to
-decide whether a document needs re-extraction — plus a call-kind suffix so
+fingerprint plus a call-kind suffix so
 the ONE corrective retry's response is cached under a key distinct from the
 first-pass response. A hit skips the API call entirely: the stored reply
 runs through the exact same parse -> verbatim-gate -> ingest path a fresh

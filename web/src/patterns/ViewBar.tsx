@@ -1,11 +1,15 @@
 import { Button, FormGroup, TextInput } from '@keboola/design'
 import { Layers } from '@keboola/design/icons'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { AppliedFilters } from './AppliedFilters'
 import { ConfirmAction } from './ConfirmAction'
+import { LeaveGuard } from './leaveGuard'
+import { useLookNext } from './look'
 import { MAX_VIEW_DESCRIPTION, MAX_VIEW_NAME, type ViewDraft } from './savedViews'
 
 export type ViewBarEditing =
-  { mode: 'create' } | { mode: 'edit'; view: { id: string; name: string; description?: string } }
+  | { mode: 'create' }
+  | { mode: 'edit'; view: { id: string; name: string; description?: string } }
 
 export interface ViewBarActions {
   open: boolean
@@ -28,6 +32,7 @@ export interface ViewBarProps {
   onCancel: () => void
   onSubmit: (draft: ViewDraft) => void
   onDelete?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 function ViewBarButtons({ actions }: { actions: ViewBarActions }) {
@@ -71,10 +76,12 @@ export function ViewBar({
   onCancel,
   onSubmit,
   onDelete,
+  onDirtyChange,
 }: ViewBarProps) {
+  const lookNext = useLookNext()
   const showActions = Boolean(actions?.open)
   if (!editing && !hasChips && !showActions) return null
-  if (!editing) {
+  if (!editing && !lookNext) {
     return (
       <div className="index-viewbar">
         <div
@@ -90,6 +97,16 @@ export function ViewBar({
           {actions && showActions && <ViewBarButtons actions={actions} />}
         </div>
       </div>
+    )
+  }
+  if (!editing) {
+    return (
+      <AppliedFilters
+        chips={chips}
+        hasChips={hasChips}
+        note={note ?? emptyHint}
+        end={actions && showActions ? <ViewBarButtons actions={actions} /> : null}
+      />
     )
   }
   return (
@@ -112,6 +129,7 @@ export function ViewBar({
         onCancel={onCancel}
         onSubmit={onSubmit}
         onDelete={onDelete}
+        onDirtyChange={onDirtyChange}
       />
       <div className="index-viewbar__chiprow">
         <div className="fbar-viewbar index-viewbar__chipbar">
@@ -134,6 +152,7 @@ function ViewForm({
   onCancel,
   onSubmit,
   onDelete,
+  onDirtyChange,
 }: {
   editing: ViewBarEditing
   takenNames: readonly string[]
@@ -142,12 +161,20 @@ function ViewForm({
   onCancel: () => void
   onSubmit: (draft: ViewDraft) => void
   onDelete?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }) {
   const initial = editing.mode === 'edit' ? editing.view : { name: '', description: undefined }
   const [name, setName] = useState(initial.name)
   const [description, setDescription] = useState(initial.description ?? '')
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const trimmed = name.trim()
+  const dirty =
+    trimmed !== initial.name.trim() || description.trim() !== (initial.description ?? '').trim()
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
   const clash =
     trimmed !== '' && trimmed.toLowerCase() !== initial.name.trim().toLowerCase()
       ? takenNames.find((n) => n.trim().toLowerCase() === trimmed.toLowerCase())
@@ -162,7 +189,14 @@ function ViewForm({
         if (trimmed && !taken)
           onSubmit({ name: trimmed, description: description.trim() || undefined })
       }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !dirty) return
+        if ((event.target as HTMLElement).closest('[role="dialog"], [role="menu"]')) return
+        event.stopPropagation()
+        setConfirmDiscard(true)
+      }}
     >
+      <LeaveGuard dirty={dirty} samePage />
       <span aria-hidden hidden={narrow} className="index-viewbar__icon">
         <Layers size={16} />
       </span>
@@ -228,6 +262,19 @@ function ViewForm({
           }}
         />
       )}
+      <ConfirmAction
+        open={confirmDiscard}
+        title="Discard your changes to this view?"
+        body="The name and description you typed are lost."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        busy={false}
+        onCancel={() => setConfirmDiscard(false)}
+        onConfirm={() => {
+          setConfirmDiscard(false)
+          onCancel()
+        }}
+      />
     </form>
   )
 }

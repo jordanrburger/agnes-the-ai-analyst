@@ -44,7 +44,11 @@ export function TagDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={() => onSubmit(source, type, resource.trim())} disabled={!ready || busy}>
+          <Button
+            onClick={() => onSubmit(source, type, resource.trim())}
+            disabled={busy}
+            disabledReason={ready ? undefined : 'Pick a source and type, and enter a resource.'}
+          >
             Tag
           </Button>
         </>
@@ -54,7 +58,6 @@ export function TagDialog({
         <Label htmlFor="sl-tag-source">Data source</Label>
         <Select
           id="sl-tag-source"
-          sizing="medium"
           items={context.sources.map((option) => ({ value: option.id, label: option.name }))}
           value={source}
           onValueChange={(value) => setSource(String(value ?? ''))}
@@ -64,7 +67,6 @@ export function TagDialog({
         <Label htmlFor="sl-tag-type">What it is</Label>
         <Select
           id="sl-tag-type"
-          sizing="medium"
           items={context.tag_types.map((option) => ({ value: option.key, label: option.label }))}
           value={type}
           onValueChange={(value) => {
@@ -78,7 +80,6 @@ export function TagDialog({
         {resources.length > 0 ? (
           <Select
             id="sl-tag-resource"
-            sizing="medium"
             items={resources.map((option) => ({ value: option.resource_id, label: option.label }))}
             value={resource}
             onValueChange={(value) => setResource(String(value ?? ''))}
@@ -131,7 +132,8 @@ export function MuteDialog({
                 until ? new Date(`${until}T23:59:59`).toISOString() : null,
               )
             }
-            disabled={!scope || busy}
+            disabled={busy}
+            disabledReason={scope ? undefined : 'Pick what to mute.'}
           >
             {scope ? `Mute ${scope}` : 'Mute'}
           </Button>
@@ -142,7 +144,6 @@ export function MuteDialog({
         <Label htmlFor="sl-mute-source">Data source</Label>
         <Select
           id="sl-mute-source"
-          sizing="medium"
           items={[
             { value: ANY, label: 'Any source' },
             ...context.mute_sources.map((option) => ({ value: option.id, label: option.label })),
@@ -155,7 +156,6 @@ export function MuteDialog({
         <Label htmlFor="sl-mute-domain">Domain</Label>
         <Select
           id="sl-mute-domain"
-          sizing="medium"
           items={[
             { value: ANY, label: 'Any domain' },
             ...context.domains.map((option) => ({ value: option.key, label: option.label })),
@@ -204,7 +204,11 @@ export function ResolveDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={() => onSubmit(note.trim())} disabled={!note.trim() || busy}>
+          <Button
+            onClick={() => onSubmit(note.trim())}
+            disabled={busy}
+            disabledReason={note.trim() ? undefined : 'Enter a resolution note.'}
+          >
             Resolve
           </Button>
         </>

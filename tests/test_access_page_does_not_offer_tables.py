@@ -53,8 +53,11 @@ def test_table_is_not_offered_in_the_access_picker():
     # `artifact` too (PR #2969): an artifact is shared through the sharing
     # API only, and `POST /api/admin/grants` refuses the type.
     assert ResourceType.ARTIFACT not in offered, "artifacts are shared via /api/sharing/artifact, not the picker"
-    assert len(offered) == len(enabled_resource_types()) - 3, (
-        "exactly three types (table, design_system, artifact) should be withheld from the picker"
+    assert ResourceType.TRANSCRIPT_ACCESS not in offered, "the internal-data rights are granted by a super admin only"
+    assert ResourceType.AUDIT_LOG_ACCESS not in offered, "the internal-data rights are granted by a super admin only"
+    assert len(offered) == len(enabled_resource_types()) - 5, (
+        "exactly five types (table, design_system, artifact, transcript_access, audit_log_access) "
+        "should be withheld from the picker"
     )
 
 

@@ -81,9 +81,14 @@ class TableRegistryRow(BaseModel):
     effective_enforcement_mode: Literal["service", "passthrough"] | None = None
     enforcement_error: str | None = None
     enforcement_shared_with: list[str] | None = None
+    retired_at: RegistryStamp | None = None
+    replaced_by: str | None = None
+    retired_note: str | None = None
 
     last_sync_status: str
     last_sync_error: str | None = None
+    last_sync_wait_until: str | None = None
+    precision_notice: list[str] | None = None
     last_sync: str | None = None
     last_sync_display: str | None = None
     rows: int | None = None

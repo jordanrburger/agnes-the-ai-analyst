@@ -1,4 +1,4 @@
-import { Badge } from '@keboola/design'
+import { StatusMark } from '../../patterns/StatusMark'
 import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import {
@@ -10,6 +10,8 @@ import {
   type Column,
   type DetailSection,
   type KpiTile,
+  byUrgency,
+  type NoteItem,
 } from '../../patterns'
 import {
   dashboardApi,
@@ -29,13 +31,10 @@ function signalTile(signal: DashboardSignal, verb: string): KpiTile {
   }
   return {
     label: signal.title,
-    value: signal.href ? (
-      <AppLink href={signal.href} aria-label={`${verb}: ${signal.title} (${signal.count})`}>
-        {signal.count}
-      </AppLink>
-    ) : (
-      signal.count
-    ),
+    value: signal.count,
+    valueLink: signal.href
+      ? { href: signal.href, label: `${verb}: ${signal.title} (${signal.count})` }
+      : undefined,
     footnote: signal.blurb,
   }
 }
@@ -80,29 +79,10 @@ function NeedsFixing({ api }: { api: ApiClient }) {
 }
 
 function stepMark(step: SetupStep) {
-  if (step.failed)
-    return (
-      <Badge variant="pill" color="amber-inverse">
-        Not checked
-      </Badge>
-    )
-  if (step.done)
-    return (
-      <Badge variant="pill" color="green-inverse">
-        ✓ Done
-      </Badge>
-    )
-  if (step.current)
-    return (
-      <Badge variant="pill" color="blue-inverse">
-        Do this next
-      </Badge>
-    )
-  return (
-    <Badge variant="pill" color="gray-inverse">
-      Step {step.n}
-    </Badge>
-  )
+  if (step.failed) return <StatusMark tone="needs-you" label="Not checked" />
+  if (step.done) return <StatusMark tone="ready" label="Done" />
+  if (step.current) return <span className="tw:font-medium">Next</span>
+  return <span className="tw:text-muted-foreground">Step {step.n}</span>
 }
 
 const STEP_COLUMNS: Column<SetupStep>[] = [
@@ -126,14 +106,19 @@ function SetupBody({ setup }: { setup: SetupChain }) {
   const gaps = setup.steps.filter(
     (step) => step.health?.level === 'warn' && step.health.href && !step.failed,
   )
-  return (
-    <>
-      {current && (
-        <Note
-          tone="neutral"
-          heading={`Next: ${current.title}`}
-          action={{ label: `${current.cta} →`, href: current.href }}
-        >
+  const items: NoteItem[] = gaps.map((step) => ({
+    id: `gap-${step.key}`,
+    tone: 'warn',
+    title: step.health?.text,
+    action: { label: 'Open', href: step.health?.href ?? step.href },
+  }))
+  if (current)
+    items.push({
+      id: 'next-step',
+      tone: 'neutral',
+      title: `Next: ${current.title}`,
+      detail: (
+        <>
           {current.why}
           {current.aside && (
             <>
@@ -141,17 +126,13 @@ function SetupBody({ setup }: { setup: SetupChain }) {
               <AppLink href={current.aside.href}>{current.aside.label} →</AppLink>
             </>
           )}
-        </Note>
-      )}
-      {gaps.map((step) => (
-        <Note
-          key={step.key}
-          tone="warn"
-          action={{ label: 'Open →', href: step.health?.href ?? step.href }}
-        >
-          {step.health?.text}
-        </Note>
-      ))}
+        </>
+      ),
+      action: { label: current.cta, href: current.href },
+    })
+  return (
+    <>
+      {items.length > 0 && <Note items={byUrgency(items)} />}
       <IndexBody<SetupStep>
         columns={STEP_COLUMNS}
         rows={setup.steps}

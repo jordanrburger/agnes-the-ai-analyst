@@ -19,6 +19,32 @@ def _hit(item: Mapping, score: float) -> dict:
         "domain": None,
         "domain_ids": list(item.get("domain_ids") or []),
         "score": score,
+        "origin": "organisation",
+        "origin_label": "organisation",
+        **({"disputed": True} if item.get("disputed") else {}),
+    }
+
+
+NOTE_TITLE_CHARS = 80
+
+
+def _note_title(content: object) -> str:
+    flat = " ".join(str(content or "").split())
+    return flat if len(flat) <= NOTE_TITLE_CHARS else f"{flat[: NOTE_TITLE_CHARS - 1].rstrip()}…"
+
+
+def _note_hit(note: Mapping, score: float, origin: str, label: str) -> dict:
+    return {
+        "type": "knowledge",
+        "id": note["id"],
+        "title": _note_title(note.get("content")),
+        "snippet": str(note.get("content") or "")[:SNIPPET_CHARS],
+        "domain": None,
+        "domain_ids": [],
+        "score": score,
+        "origin": origin,
+        "origin_label": label,
+        **({"agent_id": note["agent_id"]} if origin == "agent" and note.get("agent_id") else {}),
     }
 
 
@@ -36,7 +62,21 @@ def rank_items(items: Sequence[Mapping], query: str, *, k: int) -> list[dict]:
     return [_hit(item, score) for score, item in scored[:k]]
 
 
+def rank_notes(notes: Sequence[Mapping], query: str, *, k: int, origin: str, label: str) -> list[dict]:
+    wanted = tokens(query or "")
+    if not wanted:
+        return []
+    scored = []
+    for note in notes:
+        overlap = len(wanted & tokens(str(note.get("content") or "")))
+        score = overlap / len(wanted)
+        if overlap and score >= MIN_LEXICAL_SCORE:
+            scored.append((score, note))
+    scored.sort(key=lambda pair: (-pair[0], str(pair[1]["id"])))
+    return [_note_hit(note, score, origin, label) for score, note in scored[:k]]
+
+
 def search_items(
     audience: DeliveryAudience, query: str, *, k: int, overlay: CandidateOverlay | None = None
 ) -> list[dict]:
-    return rank_items(select_items(audience, overlay=overlay), query, k=k)
+    return rank_items(select_items(audience, overlay=overlay, disputed=True), query, k=k)

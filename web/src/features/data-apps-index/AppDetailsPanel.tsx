@@ -15,13 +15,14 @@ import type { ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import { AppLink, OverflowMenu, SidePanel, Timestamp, type OverflowMenuItem } from '../../patterns'
-import { toast } from '../../patterns/toast'
-import { STATUS_INK } from '../../theme/status-ink'
+import { copyText } from '../../patterns/useCopy'
 import { dataAppDetailApi } from '../data-app-detail/api'
+import { GRANTS_WORDS, identityKind } from '../data-app-detail/identityCopy'
 import type { DataAppDeployment, DataAppDetail } from '../data-app-detail/types'
 import { AppThumb } from './appArt'
-import { STATE_TONE, stateLabel } from './columns'
-import { opensOf, type DataAppRow } from './types'
+import { stateBadge } from './columns'
+import { opensOf, ownerOf, type DataAppRow } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const ICON = 16
 
@@ -34,8 +35,8 @@ const SECTION_STYLE = {
 } as const
 
 function dataAndFiles(row: DataAppRow, fileCount: number | undefined): string {
-  const parts = [row.data_identity === 'viewer' ? "Each viewer's own grants" : "The owner's grants"]
-  if (fileCount !== undefined) parts.push(fileCount === 1 ? '1 file' : `${fileCount} files`)
+  const parts = [GRANTS_WORDS[identityKind(row.data_identity)]]
+  if (fileCount !== undefined) parts.push(pluralize(fileCount, 'file'))
   return parts.join(' · ')
 }
 
@@ -134,6 +135,7 @@ export function AppDetailsPanel({
   const app = detail.data
   const access = accessOf(app)
   const opens = row ? opensOf(row) : null
+  const owner = row ? ownerOf(row) : null
 
   const activity: ActivityItem[] = []
   if (hosted) {
@@ -146,9 +148,7 @@ export function AppDetailsPanel({
 
   const copyLink = () => {
     if (!row) return
-    void navigator.clipboard
-      .writeText(new URL(row.url, window.location.origin).toString())
-      .then(() => toast('Link copied', 'success'))
+    void copyText(new URL(row.url, window.location.origin).toString(), { copied: 'Link copied' })
   }
   const menu: OverflowMenuItem[] = row
     ? [
@@ -225,22 +225,20 @@ export function AppDetailsPanel({
               rowGap: 16,
             }}
           >
-            <Property label="Status">
-              <span style={STATUS_INK[STATE_TONE[row.state] ?? 'neutral']}>{stateLabel(row)}</span>
-            </Property>
+            <Property label="Status">{stateBadge(row)}</Property>
             {access && (
               <Property label="Access">
                 {access.icon}
                 {access.label}
               </Property>
             )}
-            <Property label="Owner">{row.kind === 'linked' ? 'Keboola' : row.owner_email}</Property>
+            {owner && <Property label="Owner">{owner}</Property>}
             {hosted && (
               <Property label="Data and files">{dataAndFiles(row, files.data?.count)}</Property>
             )}
             {opens && (
               <Property label="Opens">
-                {opens.total} · {opens.people} {opens.people === 1 ? 'person' : 'people'}
+                {opens.total} · {pluralize(opens.people, 'person', 'people')}
               </Property>
             )}
             <Property label="Edited">

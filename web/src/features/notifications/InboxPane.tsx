@@ -6,7 +6,7 @@ import { StateView } from '../../patterns'
 import type { ApiClient } from '../../api/client'
 import type { NotificationItem } from './api'
 import type { PaneContent } from './paneContent'
-import { KindTile } from './KindTile'
+import { InboxMark } from './InboxMark'
 import { displayTitle } from './kinds'
 import { NativePage, UNAVAILABLE_TEXT } from './NativePage'
 import { FramedPage } from './FramedPage'
@@ -22,6 +22,7 @@ export interface InboxPaneProps {
   loading: boolean
   content: PaneContent
   fullScreen: boolean
+  agentProfiles: boolean
   now: Date
   onClose: () => void
   onOpenPage: (item: NotificationItem, href: string) => void
@@ -62,6 +63,7 @@ export function InboxPane({
   loading,
   content,
   fullScreen,
+  agentProfiles,
   now,
   onClose,
   onOpenPage,
@@ -144,12 +146,11 @@ export function InboxPane({
           </Button>
         )}
         {item && (
-          <KindTile
+          <InboxMark
             kind={item.kind}
             targetType={item.target_type}
             size={20}
-            glyph={12}
-            radius={6}
+            classic={{ size: 20, glyph: 12, radius: 6 }}
           />
         )}
         {item && (
@@ -258,6 +259,7 @@ export function InboxPane({
               api={api}
               item={item}
               panel={content.panel}
+              agentProfiles={agentProfiles}
               now={now}
               onMarkRead={onMarkRead}
               onViewDetails={setDetailsId}

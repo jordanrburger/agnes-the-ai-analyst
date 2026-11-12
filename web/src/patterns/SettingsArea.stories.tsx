@@ -1,12 +1,16 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 import { StateView } from '.'
+import { ConnectionCard } from './ConnectionCard'
 import {
+  MODEL_ITEMS,
+  UPLOAD_ITEMS,
   WORKSPACE_ITEMS,
   workspaceIndex,
   workspaceNav,
   type WorkspaceSettings,
 } from './fixtures/settings'
+import { SectionCard } from './SectionCard'
 import { SettingsArea, type SettingsAreaProps } from './SettingsArea'
 
 const DATA: WorkspaceSettings = { items: WORKSPACE_ITEMS }
@@ -18,8 +22,14 @@ function Page(props: Partial<SettingsAreaProps<WorkspaceSettings>> & { area?: st
       query={{ isPending: false, isError: false, data: DATA }}
       header={() => ({
         eyebrow: 'Workspace settings',
-        title: area === 'access' ? 'Sign-in & access' : 'Look & feel',
-        subtitle: area === 'access' ? 'Who can sign in and how.' : 'Name, menu and limits.',
+        title:
+          area === 'access' ? 'Sign-in & access' : area === 'models' ? 'Models' : 'Look & feel',
+        subtitle:
+          area === 'access'
+            ? 'Who can sign in and how.'
+            : area === 'models'
+              ? 'Which model each use runs on.'
+              : 'Name, menu and limits.',
       })}
       nav={() => workspaceNav(area)}
       settings={(d) => d.items.filter((i) => i.area === area)}
@@ -62,6 +72,48 @@ export const Review: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Review and save' }))
     const page = within(canvasElement.ownerDocument.body)
     await expect(await page.findByRole('dialog', { name: 'Review 1 change' })).toBeInTheDocument()
+  },
+}
+
+export const Uploads: Story = {
+  args: {
+    query: {
+      isPending: false,
+      isError: false,
+      data: { items: [...WORKSPACE_ITEMS, ...UPLOAD_ITEMS] },
+    },
+  },
+}
+
+export const ConnectionsFirst: Story = {
+  args: {
+    connectionsFirst: true,
+    connections: () => (
+      <SectionCard id="connections" title="Services" meta="What this area connects to">
+        <ConnectionCard
+          id="card-mail"
+          title="Mail service"
+          about="Sends invitations and alerts."
+          status={{ tone: 'ok', text: 'Working' }}
+        />
+      </SectionCard>
+    ),
+  },
+}
+
+export const PickOnlyOptions: Story = {
+  args: {
+    area: 'models',
+    query: {
+      isPending: false,
+      isError: false,
+      data: { items: [...WORKSPACE_ITEMS, ...MODEL_ITEMS] },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.queryByPlaceholderText('Or type another model name')).toBeNull()
+    await expect(canvas.getByRole('radio', { name: /gpt-5-mini/ })).toBeDisabled()
   },
 }
 

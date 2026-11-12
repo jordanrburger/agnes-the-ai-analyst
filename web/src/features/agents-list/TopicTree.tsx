@@ -1,8 +1,10 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { PlusIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState, type MouseEvent } from 'react'
+import { Fragment, useEffect, useState, type MouseEvent } from 'react'
 import {
+  BranchItem,
+  BranchList,
   ListRow,
   ListSearch,
   matchesAllTerms,
@@ -12,6 +14,7 @@ import {
 } from '../../patterns'
 import { conversationApi, DONE_TOPICS_KEY } from '../agent-conversation/api'
 import type { TopicItem } from '../agent-conversation/model'
+import { useLookNext } from '../../patterns/look'
 
 export const topicHref = (agentId: string, sessionId: string) =>
   `/agents?${new URLSearchParams({ open: agentId, session: sessionId })}`
@@ -91,6 +94,7 @@ export function TopicTree({
   onNew: () => void
   actions: TopicActions
 }) {
+  const lookNext = useLookNext()
   const [showDone, setShowDone] = useState(false)
   const done = useQuery({
     queryKey: [DONE_TOPICS_KEY, agentId],
@@ -112,66 +116,92 @@ export function TopicTree({
   useEffect(() => {
     if (viewingDone) setShowDone(true)
   }, [viewingDone])
-  return (
-    <div className="agents-topics" role="group" aria-label={`Topics with ${agentName}`}>
-      {searchable ? (
-        <div className="agents-topics__search">
-          <ListSearch
-            count={allOpen.length + (showDone || needle ? allDone.length : 0)}
-            noun={{ one: 'topic', other: 'topics' }}
-            value={term}
-            onChange={setTerm}
+  const searchNode = searchable ? (
+    <div className="agents-topics__search">
+      <ListSearch
+        count={allOpen.length + (showDone || needle ? allDone.length : 0)}
+        noun={{ one: 'topic', other: 'topics' }}
+        value={term}
+        onChange={setTerm}
+      />
+    </div>
+  ) : null
+  const emptyNode =
+    needle && open.length === 0 && doneTopics.length === 0 ? (
+      <p className="agents-topics__empty">No topics match</p>
+    ) : null
+  const topicRow = (t: TopicItem) => (
+    <TopicRow
+      agentId={agentId}
+      topic={t}
+      current={t.session_id === sessionId}
+      onOpen={onOpen}
+      actions={actions}
+    />
+  )
+  const actionsNode = (
+    <div className="agents-topics__actions">
+      <Button type="button" variant="invisible" size="small" onClick={onNew}>
+        <PlusIcon aria-hidden size={14} />
+        New topic
+      </Button>
+      {doneTopics.length > 0 ? (
+        <ButtonInline
+          color="muted"
+          aria-expanded={expanded}
+          aria-label={expanded ? 'Hide done topics' : `Show ${doneTopics.length} done topics`}
+          onClick={() => {
+            setShowDone(!expanded)
+            setHiddenFor(expanded && needle ? needle : null)
+          }}
+        >
+          {expanded ? 'Hide done' : `${doneTopics.length} done`}
+        </ButtonInline>
+      ) : null}
+    </div>
+  )
+  const doneNode =
+    expanded && doneTopics.length > 0 ? (
+      <div className="agents-topics__done" role="group" aria-label="Done topics">
+        <p className="agents-topics__label">Done</p>
+        {doneTopics.map((t) => (
+          <TopicRow
+            key={t.session_id}
+            agentId={agentId}
+            topic={t}
+            current={t.session_id === sessionId}
+            done
+            onOpen={onOpen}
+            actions={actions}
           />
-        </div>
-      ) : null}
-      {needle && open.length === 0 && doneTopics.length === 0 ? (
-        <p className="agents-topics__empty">No topics match</p>
-      ) : null}
-      {open.map((t) => (
-        <TopicRow
-          key={t.session_id}
-          agentId={agentId}
-          topic={t}
-          current={t.session_id === sessionId}
-          onOpen={onOpen}
-          actions={actions}
-        />
-      ))}
-      <div className="agents-topics__actions">
-        <Button type="button" variant="invisible" size="small" onClick={onNew}>
-          <PlusIcon aria-hidden size={14} />
-          New topic
-        </Button>
-        {doneTopics.length > 0 ? (
-          <ButtonInline
-            color="muted"
-            aria-expanded={expanded}
-            aria-label={expanded ? 'Hide done topics' : `Show ${doneTopics.length} done topics`}
-            onClick={() => {
-              setShowDone(!expanded)
-              setHiddenFor(expanded && needle ? needle : null)
-            }}
-          >
-            {expanded ? 'Hide done' : `${doneTopics.length} done`}
-          </ButtonInline>
-        ) : null}
+        ))}
       </div>
-      {expanded && doneTopics.length > 0 ? (
-        <div className="agents-topics__done" role="group" aria-label="Done topics">
-          <p className="agents-topics__label">Done</p>
-          {doneTopics.map((t) => (
-            <TopicRow
-              key={t.session_id}
-              agentId={agentId}
-              topic={t}
-              current={t.session_id === sessionId}
-              done
-              onOpen={onOpen}
-              actions={actions}
-            />
-          ))}
-        </div>
-      ) : null}
+    ) : null
+  if (!lookNext)
+    return (
+      <div className="agents-topics" role="group" aria-label={`Topics with ${agentName}`}>
+        {searchNode}
+        {emptyNode}
+        {open.map((t) => (
+          <Fragment key={t.session_id}>{topicRow(t)}</Fragment>
+        ))}
+        {actionsNode}
+        {doneNode}
+      </div>
+    )
+  return (
+    <div className="agents-topics">
+      <BranchList label={`Topics with ${agentName}`}>
+        {searchNode ? <BranchItem through>{searchNode}</BranchItem> : null}
+        {emptyNode ? <BranchItem through>{emptyNode}</BranchItem> : null}
+        {open.map((t) => (
+          <BranchItem key={t.session_id} current={t.session_id === sessionId}>
+            {topicRow(t)}
+          </BranchItem>
+        ))}
+        <BranchItem>{actionsNode}</BranchItem>
+      </BranchList>
+      {doneNode}
     </div>
   )
 }

@@ -18,22 +18,28 @@ on:
     outputs:
       available:
         description: "'true' when the app was packaged and uploaded as the macos-app artifact; 'false' when the ref predates the packaging script"
-        value: ${{ jobs.package.outputs.available }}
+        value: ${{ jobs.reuse.outputs.available }}
 
 permissions:
   contents: read
 
 jobs:
-  package:
-    name: Universal macOS app
-    runs-on: macos-15
-    timeout-minutes: 45
+  reuse:
+    name: Reuse the macOS app main already packaged from the same sources
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
     outputs:
       available: ${{ steps.probe.outputs.available }}
+      key: ${{ steps.key.outputs.key }}
+      hit: ${{ steps.check.outputs.hit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
+          persist-credentials: false
 
       - name: Check that this ref can package the app
         id: probe
@@ -47,14 +53,112 @@ jobs:
             echo "::notice::clients/macos/scripts/package-app.sh is not in $SOURCE_SHA; this ref predates the macOS app download, so its image carries no app"
           fi
 
-      - name: Install uv
+      - name: Key the app by the trees and files it is built from
+        id: key
         if: steps.probe.outputs.available == 'true'
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        env:
+          APP_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          inputs=(app src connectors cli services config clients/macos clients/shared pyproject.toml uv.lock README.md LICENSE docs/api-reference.md scripts/ci/stamp_build_version.py .github/workflows/macos-app.yml)
+          key=$(
+            {
+              echo "version $APP_VERSION"
+              for path in "${inputs[@]}"; do
+                echo "$path $(git rev-parse --verify --quiet "HEAD:$path" || echo absent)"
+              done
+            } | sha256sum | cut -d' ' -f1
+          )
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "macOS app key $key"
+
+      - name: Download the app of the newest main run with the same key
+        id: find
+        if: steps.probe.outputs.available == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.key.outputs.key }}
+        run: |
+          set -uo pipefail
+          dist="$RUNNER_TEMP/desktop-dist"
+          for run_id in $(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=macos-app-key-$KEY&per_page=20" --jq '.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main") | .workflow_run.id' 2>/dev/null); do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '"\(.path) \(.event) \(.head_branch)"' 2>/dev/null) || continue
+            if [ "$run" != ".github/workflows/release.yml push main" ]; then
+              continue
+            fi
+            rm -rf "$dist"
+            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name macos-app --dir "$dist" 2>/dev/null; then
+              echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+              echo "macOS app from run $run_id"
+              exit 0
+            fi
+          done
+          rm -rf "$dist"
+          echo "no unexpired macOS app on main has key $KEY; packaging it"
+
+      - name: Check the downloaded app against its metadata and this version
+        id: check
+        if: steps.find.outputs.run_id != ''
+        env:
+          DESKTOP_DIST: ${{ runner.temp }}/desktop-dist
+          MACOS_APP_AVAILABLE: "true"
+          MACOS_APP_RESULT: reused
+          APP_VERSION: ${{ inputs.version }}
+          REUSED_RUN: ${{ steps.find.outputs.run_id }}
+        run: |
+          set -uo pipefail
+          verdict="$RUNNER_TEMP/verdict.txt"
+          GITHUB_OUTPUT="$verdict" scripts/ci/check_desktop_dist.sh >/dev/null
+          version=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$DESKTOP_DIST/Agnes-macOS.json" 2>/dev/null || true)
+          if grep -qx 'in_image=true' "$verdict" && [ "$version" = "$APP_VERSION" ]; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::the macOS app of run $REUSED_RUN failed its checks; packaging it again"
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload the reused app
+        if: steps.check.outputs.hit == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-app
+          path: ${{ runner.temp }}/desktop-dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: Record the key of the reused app
+        if: steps.check.outputs.hit == 'true'
+        env:
+          KEY: ${{ steps.key.outputs.key }}
+        run: echo "$KEY" > "$RUNNER_TEMP/macos-app-key.txt"
+
+      - name: Upload the key marker
+        if: steps.check.outputs.hit == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-app-key-${{ steps.key.outputs.key }}
+          path: ${{ runner.temp }}/macos-app-key.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: Universal macOS app
+    needs: reuse
+    if: needs.reuse.outputs.available == 'true' && needs.reuse.outputs.hit != 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.12.19"
 
       - name: Make sure x86_64 code can run, for the bundled CLI smoke test
-        if: steps.probe.outputs.available == 'true'
         run: |
           if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
             sudo softwareupdate --install-rosetta --agree-to-license
@@ -62,7 +166,6 @@ jobs:
           arch -x86_64 /usr/bin/true
 
       - name: Build, verify and package the app
-        if: steps.probe.outputs.available == 'true'
         env:
           APP_VERSION: ${{ inputs.version }}
           BUILD_ID: ${{ inputs.build_id }}
@@ -80,11 +183,23 @@ jobs:
             --out "$RUNNER_TEMP/desktop-dist"
 
       - name: Upload the packaged app
-        if: steps.probe.outputs.available == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-app
           path: ${{ runner.temp }}/desktop-dist/
           if-no-files-found: error
           compression-level: 0
+          retention-days: 7
+
+      - name: Record the key of the packaged app
+        env:
+          KEY: ${{ needs.reuse.outputs.key }}
+        run: echo "$KEY" > "$RUNNER_TEMP/macos-app-key.txt"
+
+      - name: Upload the key marker
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-app-key-${{ needs.reuse.outputs.key }}
+          path: ${{ runner.temp }}/macos-app-key.txt
+          if-no-files-found: error
           retention-days: 7

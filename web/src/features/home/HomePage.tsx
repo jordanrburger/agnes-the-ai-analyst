@@ -1,15 +1,16 @@
 import { Button, Collapsible } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
+import { useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { errorDetail } from '../../api/errors'
 import { Note, PageSkeleton, StateView } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { AgentSetup } from './AgentSetup'
+import { ConnectSection } from './ConnectSection'
 import type { HomeApi, HomePage as HomeData } from './api'
 import { Explore, WhatsNew } from './Explore'
 import { FirstSession } from './FirstSession'
 import { Hero, type SupportPart } from './Hero'
-import { ManualSetup } from './ManualSetup'
 import { OsProvider } from './parts'
 import { StatusFrame } from './StatusFrame'
 import { Surfaces } from './Surfaces'
@@ -22,6 +23,7 @@ export interface HomePageProps {
   brandShort: string
   support: SupportPart[]
   installed: boolean
+  tool: string | null
 }
 
 export function HomePage(props: HomePageProps) {
@@ -46,12 +48,27 @@ function HomeView({
   brandShort,
   support,
   installed,
+  tool,
 }: HomePageProps & { data: HomeData }) {
+  const hash = useRouterState({ select: (state) => state.location.hash })
+  const deepLinked = hash === 'connect' || hash === 'cli' || tool !== null
   const reload = () => window.location.reload()
   const markOnboarded = async () => {
     await client.setOnboarded(true, 'self_acknowledged')
     reload()
   }
+
+  const connect = (
+    <ConnectSection
+      client={client}
+      data={data}
+      brand={brand}
+      brandShort={brandShort}
+      initialTool={tool}
+      deepLinked={deepLinked}
+      onMarkOnboarded={markOnboarded}
+    />
+  )
 
   return (
     <OsProvider>
@@ -68,15 +85,18 @@ function HomeView({
         {data.onboarded ? (
           <>
             <OffboardStrip client={client} onDone={reload} />
-            <AnotherMachine open={installed}>
-              <AgentSetup
-                client={client}
-                brand={brand}
-                agents={data.agents}
-                workspaceDir={data.workspace_dir}
-                onboarded
-                examplePrompts={data.example_prompts}
-              />
+            <AnotherMachine open={installed || deepLinked}>
+              <div className="tw:flex tw:flex-col tw:gap-12">
+                <AgentSetup
+                  client={client}
+                  brand={brand}
+                  agents={data.agents}
+                  workspaceDir={data.workspace_dir}
+                  onboarded
+                  examplePrompts={data.example_prompts}
+                />
+                {connect}
+              </div>
             </AnotherMachine>
           </>
         ) : (
@@ -89,14 +109,7 @@ function HomeView({
               onboarded={false}
               examplePrompts={data.example_prompts}
             />
-            <ManualSetup
-              client={client}
-              brandShort={brandShort}
-              workspaceDir={data.workspace_dir}
-              automode={data.automode}
-              setupScript={data.setup_script}
-              onMarkOnboarded={markOnboarded}
-            />
+            {connect}
           </div>
         )}
         <FirstSession
@@ -136,8 +149,8 @@ function OffboardStrip({ client, onDone }: { client: HomeApi; onDone: () => void
         tone="neutral"
         action={{ label: busy ? 'Resetting…' : 'Mark me as offboarded', onClick: offboard }}
       >
-        Setting up another machine? <AppLink href="/how-it-works#cli">The install guide</AppLink>{' '}
-        has the login step. Wiped this workspace and need the full setup view back?
+        Setting up another machine? <AppLink href="/home#cli">The install guide</AppLink> has the
+        login step. Wiped this workspace and need the full setup view back?
       </Note>
       {error ? <StateView state="failed" message={error} /> : null}
     </div>
@@ -148,7 +161,9 @@ function AnotherMachine({ open, children }: { open: boolean; children: React.Rea
   const [isOpen, setIsOpen] = useState(open)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (open) ref.current?.scrollIntoView({ behavior: 'smooth' })
+    if (!open) return
+    setIsOpen(true)
+    ref.current?.scrollIntoView({ behavior: 'smooth' })
   }, [open])
   return (
     <div ref={ref}>

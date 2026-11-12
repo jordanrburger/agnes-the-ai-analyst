@@ -243,7 +243,9 @@ def test_a_reclaim_after_dispatch_resolves_without_resending(env):
     assert env.provider.spawned == []
     job = env.jobs.get(job_id)
     assert job["status"] == "failed"
-    assert "outcome unknown" in job["error"]
+    from src.repositories.agent_job_protocol_pg import SERVER_RESTART_ERROR
+
+    assert job["error"] == SERVER_RESTART_ERROR
     assert env.runs.get("run_1")["error_code"] == "outcome_unknown"
     assert len(_deliveries(env, job_id)) == 2
 

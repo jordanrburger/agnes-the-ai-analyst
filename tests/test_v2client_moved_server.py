@@ -281,6 +281,11 @@ class TestTheCodeNamesWhatHappened:
         assert detail["code"] == "server_moved"
         assert detail["moved_to"] == "https://new.example.com"
 
+    def test_an_access_gateway_sign_in_is_named_and_is_not_a_move(self):
+        detail = self._body("https://team.cloudflareaccess.com/cdn-cgi/access/login/agnes.example.com")
+        assert detail["code"] == "edge_auth_required"
+        assert "moved_to" not in detail
+
     def test_a_same_origin_redirect_is_not(self):
         detail = self._body("https://agnes.example.com/api/v1/agents/")
         assert detail["code"] == "unexpected_redirect", detail

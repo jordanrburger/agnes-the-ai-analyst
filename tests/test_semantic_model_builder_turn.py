@@ -99,13 +99,19 @@ class TestItProposesAndNeverWrites:
 
 
 class TestAnyoneSignedInMayDraft:
-    """Drafting is not admin-gated, even though `apply` (Save) treats the two
-    roles differently — matching the apply endpoint's own asymmetry."""
-
-    def test_a_non_admin_can_run_a_turn(self, client):
+    def test_a_non_admin_can_run_a_turn_while_the_studio_is_on(self, client, monkeypatch):
+        monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
         c, _, analyst = client
         r = _turn(client, token=analyst)
         assert r.status_code == 200, r.text
+
+    def test_a_non_admin_is_refused_while_the_studio_is_off_and_an_admin_is_not(self, client, monkeypatch):
+        monkeypatch.delenv("AGNES_STUDIO_ENABLED", raising=False)
+        c, _, analyst = client
+        r = _turn(client, token=analyst)
+        assert r.status_code == 403
+        assert r.json()["detail"]["kind"] == "studio_disabled"
+        assert _turn(client).status_code == 200
 
     def test_an_anonymous_caller_is_refused(self, shared_app):
         r = TestClient(shared_app).post("/api/semantic-models/builder/turn", json={"message": "hi"})

@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { SparklesIcon } from '@keboola/design/icons'
 import { chatHref, type PageHeaderProps } from '../../patterns'
@@ -19,10 +20,10 @@ export function headerActions({
   return {
     secondaryAction: canChat ? (
       <Button asChild variant="secondary">
-        <a className="page-header__action-button" href={chatHref(ask)}>
+        <AppLink className="page-header__action-button" href={chatHref(ask)}>
           <SparklesIcon className="tw:size-4" aria-hidden="true" />
           Ask {brand}
-        </a>
+        </AppLink>
       </Button>
     ) : undefined,
     primaryAction: (

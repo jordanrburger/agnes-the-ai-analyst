@@ -340,8 +340,11 @@ def test_m2_plugin_browser_fallback_matches_hreffor(monkeypatch):
     with_marketplace = ks._result_web_path({"type": "plugin", "marketplace_id": "curated-mp", "name": "billing-helper"})
     assert with_marketplace == "/marketplace/curated/curated-mp/billing-helper"
 
+    monkeypatch.setattr("app.instance_config.get_plugins_destination_enabled", lambda: False)
     without_marketplace = ks._result_web_path({"type": "plugin", "name": "billing-helper"})
     assert without_marketplace == "/library?section=plugin"
+    monkeypatch.setattr("app.instance_config.get_plugins_destination_enabled", lambda: True)
+    assert ks._result_web_path({"type": "plugin", "name": "billing-helper"}) == "/plugins?view=plugins"
 
 
 def test_m5_open_less_native_fallback_prints_nothing(monkeypatch):

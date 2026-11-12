@@ -45,7 +45,7 @@ CLIENT_KINDS = (
 )
 
 
-def log_safe(**kwargs) -> None:
+def log_safe(**kwargs) -> str | None:
     """``audit_repo().log(**kwargs)``, never raising.
 
     The audit trail is best-effort by policy: a failed audit write must not
@@ -57,9 +57,10 @@ def log_safe(**kwargs) -> None:
     from src.repositories import audit_repo
 
     try:
-        audit_repo().log(**kwargs)
+        return audit_repo().log(**kwargs)
     except Exception:
         logger.exception("audit_log write failed for %s; continuing", kwargs.get("action", "<unknown action>"))
+        return None
 
 
 # One scheduler rule for the whole codebase — the same predicate
@@ -146,6 +147,27 @@ def client_kind_from_user(user) -> str:
     if user.get("token_type") in ("pat", "keboola_token"):
         return "cli"
     return "web"
+
+
+def data_app_slug_of(user) -> str | None:
+    from app.switches import switch_value
+
+    if not switch_value("data_app_query_cost"):
+        return None
+    from app.auth.session_principal import DataAppViewerPrincipal
+
+    if isinstance(user, DataAppViewerPrincipal):
+        return user.slug or None
+    if isinstance(user, dict):
+        return user.get("data_app_slug") or None
+    return None
+
+
+def with_data_app_slug(params: dict, user) -> dict:
+    slug = data_app_slug_of(user)
+    if slug:
+        params["data_app_slug"] = slug
+    return params
 
 
 def identity_for_audit(user) -> tuple:

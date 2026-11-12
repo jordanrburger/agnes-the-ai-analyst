@@ -169,25 +169,20 @@ def test_bundled_changelog_parses():
     assert sum(1 for v in versions if v.sections) > 100
 
 
-@pytest.fixture
-def client(seeded_app):
-    c = seeded_app["client"]
-    c.cookies.set("access_token", seeded_app["viewer_token"])
-    return c
+def _link_destinations(rendered: str) -> set[str]:
+    from app import documentation
+
+    return {m["href"] for m in documentation.ANCHOR_RE.finditer(rendered)}
 
 
-def test_long_release_hides_changes_past_the_preview(client, monkeypatch):
-    """A release shows its first PREVIEW_ENTRIES changes; the rest sit behind
-    one "Show N more" button (CSS hides `.wn-over` until it is clicked)."""
-    monkeypatch.setenv("AGNES_VERSION", whats_new.load_versions()[0].version)
-    body = client.get("/_legacy/whats-new").text
-    long_release = next(
-        v for v in whats_new.load_versions()
-        if v.entry_count > whats_new.PREVIEW_ENTRIES
-    )
-    hidden = long_release.entry_count - whats_new.PREVIEW_ENTRIES
-    if whats_new.load_versions().index(long_release) < 9:  # on page 1
-        assert f"Show {hidden} more" in body
-    assert "data-wn-more" in body
-    assert "wn-over" in body
-    assert "Your version" in body
+def test_release_notes_unlink_this_products_private_repository():
+    text = "See [issue](https://github.com/keboola/agnes-the-ai-analyst/issues/1) and [docs](https://example.com/x)."
+    assert _link_destinations(whats_new._render_entry(text)) == {"https://example.com/x"}
+
+
+def test_curated_markdown_drops_relative_and_bracketed_dead_links(monkeypatch):
+    from app import documentation
+
+    monkeypatch.setitem(documentation.FEATURE_GATES, "artifacts", lambda: False)
+    rendered = documentation.render_curated("[repo file](docs/a.md) and [an [inner] bracket](/artifacts)")
+    assert _link_destinations(rendered) == set()

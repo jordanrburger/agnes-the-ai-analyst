@@ -156,6 +156,7 @@ export function uploadError(error: unknown): string {
         .filter(Boolean)
         .join('\n')
     if (code && MESSAGES[code]) return MESSAGES[code]
+    if (code === 'plugin_name_too_long' && text(detail.message)) return text(detail.message)
     return `Upload failed: ${code || JSON.stringify(detail)}`
   }
   const raw = String(detail)
@@ -184,6 +185,8 @@ export function lintFindings(run: DryRun): LintFinding[] | null {
 export function reviewRejection(run: DryRun): string | null {
   if (run.llm_safe !== false || run.llm_error) return null
   const verdict = bag(run.llm_findings)
+  const gates = list(verdict.blocked_by).map(text)
+  if (gates.length > 0) return gateRejection(verdict, gates)
   const findings = list(verdict.findings)
   if (findings.length > 0)
     return `AI review failed: ${findings
@@ -193,6 +196,23 @@ export function reviewRejection(run: DryRun): string | null {
   if (issues.length > 0) return `AI review failed: ${issues.map(String).join(' ')}`
   if (verdict.summary) return `AI review failed: ${text(verdict.summary)}`
   return 'AI review did not pass.'
+}
+
+function gateRejection(verdict: Bag, gates: string[]): string | null {
+  const parts: string[] = []
+  if (gates.includes('security'))
+    parts.push(
+      `Security check failed: ${list(verdict.findings)
+        .map((f) => [text(bag(f).explanation), text(bag(f).fix_hint)].filter(Boolean).join(' — '))
+        .join(' ')}`,
+    )
+  if (gates.includes('content_quality'))
+    parts.push(
+      `Content-quality check failed: ${list(bag(verdict.content_quality).issues)
+        .map((i) => [text(bag(i).issue), text(bag(i).hint)].filter(Boolean).join(' — '))
+        .join(' ')}`,
+    )
+  return parts.length > 0 ? parts.join(' ') : null
 }
 
 const PREVIEW_FIELD: Record<string, string> = {

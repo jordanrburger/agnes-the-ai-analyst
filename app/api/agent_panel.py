@@ -9,10 +9,13 @@ from pydantic import BaseModel
 from app.agents_model import is_admin_manageable_system_agent, may_manage_agent
 from app.api.agents_admin import AgentReachResponse, _load_agent
 from app.api.agents_builder_shared import _granted_agent_ids
-from app.auth.access import is_user_admin, require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, require_person_credential
+from app.auth.access import require_agent_profiles_enabled, unrestricted_admin_reaches
+from app.auth.dependencies import _get_db, get_current_user, require_person_credential
+from app.auth.elevation import admin_reach
+from app.auth.super_admin import admin_reaches_item
 from app.services.agent_recipient_reach import build_recipient_reach
 from src.personal_agent.provisioning import is_personal_agent
+from src.rbac import _credential_surface
 from src.repositories import RequiresPostgresBackend, chat_channel_repo, use_pg
 from src.request_memo import request_memo_scope
 from src.standing_instructions import settings as standing_settings
@@ -20,7 +23,7 @@ from src.standing_instructions import settings as standing_settings
 DISABLED_CODE = "agent_panel_disabled"
 
 
-def require_agent_panel_enabled() -> None:
+def require_agent_panel_enabled(user: Any = Depends(get_current_user)) -> None:
     from app.switches import switch_value
 
     if not bool(switch_value("agent_panel")):
@@ -33,7 +36,7 @@ router = APIRouter(
     dependencies=[Depends(require_agent_profiles_enabled), Depends(require_agent_panel_enabled)],
 )
 
-PanelTab = Literal["about", "schedules", "instructions"]
+PanelTab = Literal["about", "schedules", "instructions", "handoffs"]
 
 
 class PanelChannel(BaseModel):
@@ -97,7 +100,15 @@ def panel_tabs(relation: str, kind: str) -> list[PanelTab]:
         tabs.append("schedules")
     if relation in ("owner", "recipient") and kind != "default" and standing_settings.enabled() and use_pg():
         tabs.append("instructions")
+    if relation in ("owner", "recipient") and kind != "default" and handoff_chains_enabled():
+        tabs.append("handoffs")
     return tabs
+
+
+def handoff_chains_enabled() -> bool:
+    from src.agent_handoffs.settings import chains_enabled
+
+    return chains_enabled()
 
 
 @router.get("/{agent_id}/panel", response_model=AgentPanelOut, dependencies=[Depends(request_memo_scope)])
@@ -109,14 +120,19 @@ def get_agent_panel(
     """What the agent panel shows for this agent, scoped to the caller's relationship to it. The owner gets the management links and the names of the team channels they belong to with the agent. Someone the agent is shared with gets its details and reach only. An admin gets the same inspection rights as everywhere else. Anyone else, a channel-only member included, gets `404 agent_not_found`."""
     agent = _load_agent(agent_id, user, conn, require_owner=False)
     uid = user["id"]
-    is_admin = is_user_admin(uid, conn)
+    is_admin = admin_reach(uid, conn) and admin_reaches_item(agent["owner_user_id"], uid, conn)
     relation = _relation(agent, uid, is_admin)
     kind = _kind(agent)
     owner = relation == "owner"
     reach = None
     owner_name = None
     if kind != "default":
-        reach = build_recipient_reach(agent, caller_id=uid, caller_is_admin=is_admin)
+        reach = build_recipient_reach(
+            agent,
+            caller_id=uid,
+            caller_is_admin=unrestricted_admin_reaches(user, agent["owner_user_id"], conn),
+            caller_surface=_credential_surface(user),
+        )
         owner_name = reach.get("owner_name")
     channels, other = _owner_channels(agent["id"], uid) if owner and kind != "default" else ([], 0)
     can_manage = may_manage_agent(agent, uid=uid, is_admin=is_admin) and kind != "default"

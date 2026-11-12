@@ -69,6 +69,12 @@ function AdminTelemetryRoute() {
     queryKey: ['admin-telemetry', 'kpis', window, ''],
     queryFn: () => telemetryApi(api).kpis({ window, q: '' }),
   })
+  const quiet = useQuery({
+    queryKey: ['admin-telemetry', 'quiet'],
+    queryFn: () => telemetryApi(api).quiet(),
+    enabled: bootstrap.quiet_telemetry === true,
+    retry: false,
+  })
 
   useEffect(() => {
     document.title = `Telemetry — ${bootstrap.instance.name}`
@@ -85,7 +91,12 @@ function AdminTelemetryRoute() {
         title: 'Telemetry',
         subtitle:
           'Tool and skill invocations from Claude Code and chat. Analysts can query their own via the agnes_telemetry table. For server-side admin and API audit events, see the audit log.',
-        menu: [{ label: 'Audit log', href: '/admin/activity' }],
+        menu: [
+          { label: 'Audit log', href: '/admin/activity' },
+          ...(bootstrap.telemetry_health === true
+            ? [{ label: 'Telemetry health', href: '/admin/telemetry/health' }]
+            : []),
+        ],
       })}
       sections={(kpis) =>
         telemetrySections(kpis, {
@@ -105,6 +116,7 @@ function AdminTelemetryRoute() {
             }),
           llmWindow,
           onLlmWindowChange: setLlmWindow,
+          quiet: quiet.data,
         })
       }
       wide

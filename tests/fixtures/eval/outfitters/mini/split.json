@@ -1,0 +1,40 @@
+{
+  "seed": 20261016,
+  "train": {
+    "documents": [
+      "doc-catalog-tents",
+      "doc-club-terms",
+      "doc-finance-margins",
+      "doc-policy-returns",
+      "doc-store-harbor-street",
+      "doc-store-pine-hollow",
+      "doc-supplier-northpeak-gear"
+    ],
+    "facts": [
+      "annual_fee/trail-club",
+      "gross_margin/northpeak-gear",
+      "list_price/ridgeline-2",
+      "manages/harbor-street",
+      "manages/pine-hollow",
+      "opens_at/harbor-street",
+      "payment_terms/northpeak-gear",
+      "return_window/returns",
+      "stocks/harbor-street",
+      "stocks/pine-hollow",
+      "supplies/northpeak-gear"
+    ]
+  },
+  "heldout": {
+    "documents": [
+      "doc-campaign-spring-trail",
+      "doc-finance-payroll",
+      "doc-supplier-granite-works"
+    ],
+    "facts": [
+      "lead_time/granite-works",
+      "monthly_payroll/harbor-street",
+      "starts_on/spring-trail",
+      "supplies/granite-works"
+    ]
+  }
+}

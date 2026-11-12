@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { AppLink, Note, PanelStepsIndicator } from '../../patterns'
-import type { AdminTablesClient } from '../admin-tables/api'
+import type { RegisterClient } from '../admin-tables/registerApi'
 import { RegisterPanel, type RegisterForm } from '../admin-tables/RegisterPanel'
 import { errorText, registerPicked } from '../admin-tables/register'
 import { ConfirmationRequired, type FirstTimeSetupApi, type SourceSettings } from './api'
@@ -13,6 +13,9 @@ import {
   DEFAULT_SOURCE,
   type AdminFields,
 } from './steps'
+import { pluralize } from '../../patterns/pluralize'
+import { LeaveGuard } from '../../patterns/leaveGuard'
+import { toast } from '../../patterns/toast'
 
 const STEPS = ['Admin account', 'Data source', 'Tables', 'First sync'] as const
 const ADMIN = 0
@@ -23,7 +26,7 @@ const SYNC = 3
 interface Props {
   brand: string
   client: FirstTimeSetupApi
-  tablesClient: (token: string) => AdminTablesClient
+  tablesClient: (token: string) => RegisterClient
 }
 
 /**
@@ -32,6 +35,12 @@ interface Props {
  * - The admin's bearer token lives in state only; the browser gets no session.
  * - The last step sends the admin to /login to sign in with the new account.
  */
+const LEAVE_COPY = {
+  title: 'Leave the setup?',
+  body: 'What you entered in these steps is lost. An admin account you already created stays, and you finish the setup in Admin after signing in.',
+  confirmLabel: 'Leave',
+}
+
 export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
   const [step, setStep] = useState(ADMIN)
   const [skipped, setSkipped] = useState<number[]>([])
@@ -52,6 +61,7 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
     failed: boolean
   } | null>(null)
   const tables = useMemo(() => (token ? tablesClient(token) : null), [token, tablesClient])
+  const unfinished = token === null ? admin.email !== '' || admin.password !== '' : !synced
 
   async function run(work: () => Promise<void>) {
     setError(null)
@@ -110,9 +120,10 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
     setRegisterBusy(true)
     const outcome = await registerPicked(tables, form, { sync: false })
     setRegisterBusy(false)
+    for (const warning of outcome.warnings) toast(warning, 'warning')
     const count = (registered?.count ?? 0) + outcome.registered.length
     const failure = outcome.failed[0]
-    const tablesWord = count === 1 ? '1 table' : `${count} tables`
+    const tablesWord = pluralize(count, 'table')
     setRegistered({
       count,
       failed: failure !== undefined,
@@ -135,6 +146,7 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
   if (step === ADMIN) {
     body = (
       <StepForm
+        dirty={unfinished}
         title={`Setup ${brand}`}
         lead="Create your admin account to get started."
         onSubmit={createAdmin}
@@ -148,6 +160,7 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
   } else if (step === SOURCE) {
     body = (
       <StepForm
+        dirty={unfinished}
         title="Data Source"
         lead="Connect to your data source."
         onSubmit={(event) => {
@@ -187,9 +200,10 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
       </StepForm>
     )
   } else if (step === TABLES) {
-    const canBrowse = source.dataSource === 'keboola' && verified && tables !== null
+    const canBrowse = verified && tables !== null
     body = (
       <StepForm
+        dirty={unfinished}
         title="Discover Tables"
         lead="Browse your data source and register the tables you want. Use “Select all” for the fast path."
       >
@@ -223,6 +237,7 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
         {tables && canBrowse ? (
           <RegisterPanel
             open={browsing}
+            source={source.dataSource}
             onOpenChange={setBrowsing}
             client={tables}
             busy={registerBusy}
@@ -233,7 +248,11 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
     )
   } else {
     body = (
-      <StepForm title="Almost Done" lead={`Start syncing data and open ${brand}.`}>
+      <StepForm
+        dirty={unfinished}
+        title="Almost Done"
+        lead={`Start syncing data and open ${brand}.`}
+      >
         {synced ? (
           <>
             <Note tone="neutral">Sync started! Sign in with the admin account you created.</Note>
@@ -275,11 +294,13 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
 }
 
 function StepForm({
+  dirty,
   title,
   lead,
   onSubmit,
   children,
 }: {
+  dirty: boolean
   title: string
   lead: string
   onSubmit?: (event: FormEvent) => void
@@ -287,6 +308,7 @@ function StepForm({
 }) {
   return (
     <form className="tw:flex tw:flex-col tw:gap-4" onSubmit={onSubmit} noValidate>
+      <LeaveGuard dirty={dirty} copy={LEAVE_COPY} />
       <div>
         <h1>{title}</h1>
         <p>{lead}</p>

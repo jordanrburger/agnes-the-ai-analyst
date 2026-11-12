@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0400_issue_external_key_history"
+  ],
+  "stamp": "0401_open_counts_for_every_item"
+}

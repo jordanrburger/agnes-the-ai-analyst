@@ -46,7 +46,7 @@ class TestMcpToolBatches:
         from app.api.mcp.foundation_tools import register_foundation_tools
 
         mcp = _RecordingMcp()
-        register_foundation_tools(mcp, base_url="http://x", headers_fn=lambda: {})
+        register_foundation_tools(mcp, base_url="http://x", headers_fn=dict)
         assert "get_semantic_context" in mcp.tools, sorted(mcp.tools)[:5]
         return mcp.tools["get_semantic_context"]
 
@@ -67,6 +67,9 @@ class TestMcpToolBatches:
                 return None
 
         class _Client:
+            def __init__(self, **kwargs):
+                pass
+
             async def __aenter__(self):
                 return self
 

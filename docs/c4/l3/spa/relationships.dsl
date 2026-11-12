@@ -4,6 +4,10 @@ spaShell -> caddy "Same-origin JSON REST with the session cookie and X-CSRF-Toke
 spaWallet -> apiWalletApi "/api/v1/wallet and /api/v1/wallet/finance" "HTTPS"
 spaWallet -> spaPatterns "Page patterns" "in-process"
 
+spaWorkflows -> apiWorkflows "Workflows, their versions, readiness, activation, consents, deputies and handover" "HTTPS"
+spaWorkflows -> apiArtifacts "Searches people to name as deputy or new owner" "HTTPS"
+spaWorkflows -> spaPatterns "Page patterns" "in-process"
+
 spaAdminData -> apiInstanceAdmin "Registry, database state and jobs" "HTTPS"
 spaAdminData -> apiManifest "Sync status and trigger" "HTTPS"
 spaAdminData -> apiStackApi "Data packages" "HTTPS"
@@ -35,6 +39,7 @@ spaCatalog -> spaPatterns "Page patterns" "in-process"
 spaCatalog -> apiInstanceAdmin "Advanced setup guide" "HTTPS"
 
 spaArtifacts -> apiArtifacts "Artifacts, design systems and content systems" "HTTPS"
+spaArtifacts -> apiArtifactKnowledgeSpaces "Page reading, editing and history, plus independently shared Space membership" "HTTPS"
 spaArtifacts -> gwChatApi "Deck island reads a session's deck file" "HTTPS"
 spaArtifacts -> spaPatterns "Page patterns" "in-process"
 spaArtifacts -> apiStackApi "Sharing" "HTTPS"
@@ -45,3 +50,4 @@ spaPersonal -> apiArtifacts "Personal artifact agent status, settings, digests a
 spaPersonal -> apiOnboarding "Notification inbox" "HTTPS"
 spaPersonal -> spaPatterns "Page patterns" "in-process"
 spaPersonal -> gwAgentSessions "Schedule overview, agent runs and run attention" "HTTPS"
+spaAdminData -> gravatar "Avatar images of the people listed in a share request, on the admin People and Adoption pages" "HTTPS"

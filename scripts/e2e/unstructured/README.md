@@ -26,7 +26,7 @@ not instead of them. Run this pack when you need to know whether a
 - An admin bearer token (PAT or scheduler shared secret) for that instance.
 - Python 3.11+ with this repo's own dependencies installed (`httpx` is a
   base dependency — see `pyproject.toml`; no extra install needed beyond
-  what `uv pip install ".[dev,server]"` already gives you).
+  what `uv sync --frozen --extra dev --extra server` already gives you).
 - For probe 03 (visibility): two non-admin persona accounts with issued
   bearer tokens, and one of them's Agnes group id.
 - For probe 05 (extraction): `sharepoint.enabled` on, and a SharePoint

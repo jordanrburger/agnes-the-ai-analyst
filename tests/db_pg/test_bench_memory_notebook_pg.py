@@ -9,7 +9,7 @@ pytestmark = pytest.mark.pg_only
 
 @pytest.fixture
 def bench_user(pg_engine_at_head, monkeypatch, tmp_path):
-    import app.api.kai as kai_mod
+    import app.chat.user_memory as um
     from scripts.bench_memory.agnes import BenchUser
     from src import db_pg
     from src.repositories import agents_repo, users_repo
@@ -17,7 +17,7 @@ def bench_user(pg_engine_at_head, monkeypatch, tmp_path):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     db_pg.dispose()
-    monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: True)
+    monkeypatch.setattr(um, "chat_user_memory_available", lambda: True)
     users_repo().create(id="u1", email="bench-user-1@bench.invalid", name="bench")
     agent = agents_repo().get_or_create_default("u1")
     agents_repo().update(agent["id"], memory_write_mode="auto")
@@ -53,10 +53,10 @@ def test_b1_reads_the_notebook_a_new_conversation_receives(bench_user):
 
 
 def test_b1_stops_when_the_notebook_would_not_reach_the_model(bench_user, monkeypatch):
-    import app.api.kai as kai_mod
+    import app.chat.user_memory as um
     from scripts.bench_memory import agnes
 
-    monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: False)
+    monkeypatch.setattr(um, "chat_user_memory_available", lambda: False)
 
     with pytest.raises(agnes.NotebookNotDelivered):
         agnes.read_notebook(bench_user)

@@ -285,8 +285,21 @@ def _model_loop(
     summary: RunSummary,
     deadline: float,
 ) -> _Stop:
+    from connectors.llm.runtime import runtime_enabled
     from src.repositories import personal_agent_batches_repo
 
+    if runtime_enabled():
+        from src.personal_agent.runtime_loop import run_wake_loop
+
+        return run_wake_loop(
+            ctx,
+            agent=agent,
+            model=model,
+            system=system,
+            first_message=first_message,
+            summary=summary,
+            deadline=deadline,
+        )
     max_calls = int(setting("max_model_calls"))
     max_tools = int(setting("max_tool_calls"))
     max_in = int(setting("max_input_tokens"))

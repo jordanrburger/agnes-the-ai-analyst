@@ -28,10 +28,9 @@ def pg_state(pg_engine_at_head, tmp_path, monkeypatch):
     """Postgres app-state backend, migrated to head, repos routed to it."""
     import importlib
 
-
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -54,6 +53,23 @@ def _connection(conn_id: str, *, source_type: str, name: str, is_default: bool =
         created_by="test",
     )
     return conn_id
+
+
+def _agent(agent_id: str) -> str:
+    from src.repositories import agents_repo
+
+    agents_repo().create(id=agent_id, owner_user_id="owner1", name=agent_id, slug=agent_id)
+    return agent_id
+
+
+def _plugin(marketplace_id: str, name: str) -> str:
+    from src.repositories import marketplace_plugins_repo, marketplace_registry_repo
+
+    marketplace_registry_repo().register(
+        id=marketplace_id, name=marketplace_id, url=f"https://example.test/{marketplace_id}.git"
+    )
+    marketplace_plugins_repo().replace_for_marketplace(marketplace_id, [{"name": name, "version": "1.0"}])
+    return f"{marketplace_id}/{name}"
 
 
 def _table(table_id: str, *, connection_id, source_type: str = "keboola") -> None:
@@ -233,7 +249,7 @@ class TestSemantic:
         assert "semantic source" in semantic["detail"]
 
     def test_a_native_adapter_source_with_an_imported_model_is_ok(self, pg_state):
-        from datetime import datetime, timezone
+        from datetime import UTC, datetime
 
         from src.repositories import semantic_model_repo, semantic_source_repo
         from src.semantic.coverage import compute_cross_domain_coverage
@@ -259,7 +275,7 @@ class TestSemantic:
             source_ref="ss_1",
             status="valid",
             validation_errors=None,
-            validated_at=datetime.now(timezone.utc),
+            validated_at=datetime.now(UTC),
         )
 
         semantic = _domains(compute_cross_domain_coverage(), "conn-sf")["semantic"]
@@ -284,7 +300,7 @@ class TestSemantic:
         assert "semantic source" in semantic["detail"]
 
     def test_a_databricks_connection_with_an_imported_model_is_ok(self, pg_state):
-        from datetime import datetime, timezone
+        from datetime import UTC, datetime
 
         from src.repositories import semantic_model_repo, semantic_source_repo
         from src.semantic.coverage import compute_cross_domain_coverage
@@ -310,7 +326,7 @@ class TestSemantic:
             source_ref="ss_dbx",
             status="valid",
             validation_errors=None,
-            validated_at=datetime.now(timezone.utc),
+            validated_at=datetime.now(UTC),
         )
 
         semantic = _domains(compute_cross_domain_coverage(), "conn-dbx")["semantic"]
@@ -450,6 +466,7 @@ class TestTagBackedDomains:
         from src.semantic.coverage import compute_cross_domain_coverage
 
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _plugin("mkt-1", "revenue-skill")
         resource_source_tags_repo().create(
             resource_type="marketplace_plugin",
             resource_id="mkt-1/revenue-skill",
@@ -469,6 +486,7 @@ class TestTagBackedDomains:
 
         _connection("conn-a", source_type="bigquery", name="A")
         _connection("conn-b", source_type="bigquery", name="B")
+        _agent("ag-1")
         resource_source_tags_repo().create(resource_type="agent", resource_id="ag-1", source_id="conn-a", tagged_by="x")
 
         report = compute_cross_domain_coverage()
@@ -554,6 +572,7 @@ class TestTheEndpointOnPostgres:
         if state_backend != "pg":
             pytest.skip("PG-only surface")
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _agent("ag-1")
         auth = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
         client = seeded_app_both["client"]
 
@@ -576,6 +595,7 @@ class TestTheEndpointOnPostgres:
         if state_backend != "pg":
             pytest.skip("PG-only surface")
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _agent("ag-1")
         auth = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
         client = seeded_app_both["client"]
         payload = {"resource_type": "agent", "resource_id": "ag-1", "source_id": "conn-a"}
@@ -648,7 +668,7 @@ class TestTheCli:
         # … and, beneath it, what to do about each gap. A grid alone is a
         # scoreboard, and this report is not one.
         assert "metrics:" in result.output
-        assert "/admin/studio/semantic-layer" in result.output
+        assert "/semantic-layer/new" in result.output
 
     @PG_ONLY
     def test_json_emits_the_endpoint_payload(self, state_backend, cli_client_both):
@@ -693,6 +713,7 @@ class TestTheCli:
         import json
 
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _agent("ag-1")
 
         tagged = cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"])
         assert tagged.exit_code == 0, tagged.output
@@ -725,9 +746,11 @@ class TestTheCli:
         if state_backend != "pg":
             pytest.skip("PG-only surface")
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _agent("ag-1")
 
         assert (
-            cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"]).exit_code == 0
+            cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"]).exit_code
+            == 0
         )
         again = cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"])
         assert again.exit_code == 1

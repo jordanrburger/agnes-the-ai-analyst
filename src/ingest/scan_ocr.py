@@ -130,7 +130,7 @@ logger = logging.getLogger(__name__)
 
 #: Model default when neither instance.yaml nor the environment says otherwise.
 #: A cheap vision-capable tier: this runs over every page of every scan.
-FALLBACK_MODEL = "claude-haiku-4-5"
+FALLBACK_MODEL = "claude-haiku-5-5"
 
 #: Pages transcribed per document unless ``extraction.scan_ocr.max_pages``
 #: says otherwise. 50 pages is ~$0.2-0.5 at the default model — a bounded,
@@ -286,6 +286,12 @@ def _config_value(*path: str, default: Any = None) -> Any:
 
 
 def default_model() -> str:
+    from connectors.llm.routing import route_model
+
+    return route_model("ocr", "scan_ocr", legacy_model=legacy_default_model())
+
+
+def legacy_default_model() -> str:
     """Resolve the transcription model.
 
     ``extraction.scan_ocr.model`` (this feature's own knob) wins, then the
@@ -1006,6 +1012,8 @@ class _PermanentProviderRefusal(RuntimeError):
 #: piece of module-level run state this file publishes).
 _RUN_DISABLED: Optional[dict[str, str]] = None
 
+_RUN_ANSWERED_PROVIDER: Optional[str] = None
+
 #: Whether :func:`_log_provider_once` has already logged for this run —
 #: reset alongside :data:`_RUN_DISABLED` by :func:`reset_run_usage`.
 _PROVIDER_LOGGED = False
@@ -1087,8 +1095,11 @@ class ScanTranscriber:
         client: Any | None = None,
         sleep: Callable[[float], None] = time.sleep,
         source_path: str | None = None,
+        run_scoped: bool = True,
     ) -> None:
         self.settings = settings or load_settings()
+        self.run_scoped = run_scoped
+        self.page_text_found = False
         #: The document's drive-relative path — used ONLY for stage-0 pattern
         #: matching (:func:`stage0_decision`) and the per-document log line;
         #: never sent to the model, never persisted by this module. ``None``
@@ -1162,6 +1173,7 @@ class ScanTranscriber:
             response = client.messages.create(
                 model=model,
                 max_tokens=self.settings.max_output_tokens,
+                thinking={"type": "disabled"},
                 # The rules ride the system channel with a cache breakpoint:
                 # byte-identical for every page of every document, which is the
                 # shape a cache can serve. Whether it DOES is model dependent — a
@@ -1271,6 +1283,8 @@ class ScanTranscriber:
                 continue
 
             self._record(response)
+            if self.run_scoped:
+                _note_provider_answered(self._resolved_provider or "anthropic")
             return _reply_text(response).strip()
 
         if last_error is not None:
@@ -1461,7 +1475,7 @@ class ScanTranscriber:
         self.last_usage = dict(_empty_usage(), model=self.settings.model, concurrency=self.concurrency)
         self.total_usage["concurrency"] = max(self.total_usage["concurrency"], self.concurrency)
 
-        if run_disabled() is not None:
+        if self.run_scoped and run_disabled() is not None:
             return ""
 
         pdfium = _import_pdfium()
@@ -1504,6 +1518,8 @@ class ScanTranscriber:
                     )
                 return self._transcribe_full(pdf, total, limit)
             except _PermanentProviderRefusal as exc:
+                if not self.run_scoped:
+                    raise ScanOcrUnavailable(f"the provider refused ({exc.reason}): {exc}") from exc
                 self._mark_disabled(exc)
                 return ""
         finally:
@@ -1520,6 +1536,7 @@ class ScanTranscriber:
         (an explicit ``full_path_patterns`` match, or ``min_pages``) reaches
         too, with no preview and no classify call."""
         chunks = self._dispatch(pdf, limit)
+        self.page_text_found = any(chunk.strip() for chunk in chunks)
 
         if int(self.last_usage["transcribed_pages"]) == 0 and limit > 0:  # type: ignore[arg-type]
             raise ScanOcrUnavailable(
@@ -1572,6 +1589,7 @@ class ScanTranscriber:
                 response = client.messages.create(
                     model=model,
                     max_tokens=TRIAGE_MAX_OUTPUT_TOKENS,
+                    thinking={"type": "disabled"},
                     system=[
                         {
                             "type": "text",
@@ -1609,6 +1627,7 @@ class ScanTranscriber:
             return ""
 
         preview_chunks = self._dispatch(pdf, preview_n)
+        self.page_text_found = any(chunk.strip() for chunk in preview_chunks)
 
         if int(self.last_usage["transcribed_pages"]) == 0:  # type: ignore[arg-type]
             raise ScanOcrUnavailable(
@@ -1636,6 +1655,7 @@ class ScanTranscriber:
 
         if verdict.should_continue and limit > preview_n:
             rest_chunks = self._dispatch(pdf, limit, begin=preview_n)
+            self.page_text_found = self.page_text_found or any(chunk.strip() for chunk in rest_chunks)
             pages_this_document += limit - preview_n
             markdown = (
                 f"{_triage_marker(preview_pages=preview_n, total_pages=total, verdict=verdict)}\n\n"
@@ -1649,11 +1669,12 @@ class ScanTranscriber:
                     f"{MAX_PAGES_CEILING}) to transcribe more]"
                 )
 
-        _record_triage_document(
-            continued=verdict.should_continue,
-            pages=pages_this_document,
-            stop_category=None if verdict.should_continue else _stop_category(verdict.reason),
-        )
+        if self.run_scoped:
+            _record_triage_document(
+                continued=verdict.should_continue,
+                pages=pages_this_document,
+                stop_category=None if verdict.should_continue else _stop_category(verdict.reason),
+            )
         logger.info(
             "scan OCR triage: %s doc_type=%s continue=%s pages=%d/%d reason=%s",
             self.source_path or "<document>",
@@ -1675,6 +1696,7 @@ class ScanTranscriber:
 _NON_ADDITIVE_USAGE = frozenset({"concurrency"})
 
 _USAGE_LOCK = threading.Lock()
+_CONDITION_LOCK = threading.Lock()
 _LAST_USAGE: dict[str, int | str] = dict(_empty_usage())
 _RUN_USAGE: dict[str, int] = _empty_usage()
 
@@ -1801,28 +1823,52 @@ def _mark_run_disabled(*, reason: str, message: str, provider: str, model: str, 
     so the prefix would only be noise there.
     """
     global _RUN_DISABLED
-    with _USAGE_LOCK:
-        if _RUN_DISABLED is not None:
-            return
-        _RUN_DISABLED = {"disabled_reason": reason, "provider_error": message}
-    logger.warning(
-        "scan OCR: provider refused (%s) — pausing scan OCR for the rest of this run: %s",
-        reason,
-        message,
-    )
-    try:
-        from connectors.sharepoint.facts_extraction import record_provider_limit_condition
-
-        record_provider_limit_condition(
-            reason=f"ocr_{reason}",
-            provider=provider,
-            model=model,
-            region=region,
-            message=message,
-            retry_after_s=None,
+    with _CONDITION_LOCK:
+        with _USAGE_LOCK:
+            if _RUN_DISABLED is not None:
+                return
+            _RUN_DISABLED = {"disabled_reason": reason, "provider_error": message}
+        logger.warning(
+            "scan OCR: provider refused (%s) — pausing scan OCR for the rest of this run: %s",
+            reason,
+            message,
         )
-    except Exception:  # noqa: BLE001 — observability, never load-bearing
-        logger.debug("scan OCR: could not persist the provider_limit condition — continuing", exc_info=True)
+        try:
+            from connectors.sharepoint.facts_extraction import record_provider_limit_condition
+
+            record_provider_limit_condition(
+                reason=f"ocr_{reason}",
+                provider=provider,
+                model=model,
+                region=region,
+                message=message,
+                retry_after_s=None,
+            )
+        except Exception:  # noqa: BLE001 — observability, never load-bearing
+            logger.debug("scan OCR: could not persist the provider_limit condition — continuing", exc_info=True)
+
+
+def _note_provider_answered(provider: str) -> None:
+    global _RUN_ANSWERED_PROVIDER
+    with _USAGE_LOCK:
+        if _RUN_ANSWERED_PROVIDER is not None or _RUN_DISABLED is not None:
+            return
+    with _CONDITION_LOCK:
+        with _USAGE_LOCK:
+            if _RUN_ANSWERED_PROVIDER is not None or _RUN_DISABLED is not None:
+                return
+        try:
+            from src.repositories import RequiresPostgresBackend, extraction_conditions_repo
+
+            try:
+                extraction_conditions_repo().clear_for_provider(provider, reason_prefix="ocr_")
+            except RequiresPostgresBackend:
+                pass
+        except Exception:  # noqa: BLE001
+            logger.debug("scan OCR: could not clear the provider_limit conditions — retrying", exc_info=True)
+            return
+        with _USAGE_LOCK:
+            _RUN_ANSWERED_PROVIDER = provider
 
 
 def _log_provider_once(*, provider: str, model: str, region: Optional[str]) -> None:
@@ -1843,12 +1889,13 @@ def reset_run_usage() -> None:
     """Zero the run totals (token/call usage, triage decision counters, AND
     the permanent-refusal pause state). A crawl calls this once, before its
     first file."""
-    global _RUN_USAGE, _LAST_USAGE, _TRIAGE_RUN, _RUN_DISABLED, _PROVIDER_LOGGED
+    global _RUN_USAGE, _LAST_USAGE, _TRIAGE_RUN, _RUN_DISABLED, _PROVIDER_LOGGED, _RUN_ANSWERED_PROVIDER
     with _USAGE_LOCK:
         _RUN_USAGE = _empty_usage()
         _LAST_USAGE = dict(_empty_usage())
         _TRIAGE_RUN = _empty_triage_usage()
         _RUN_DISABLED = None
+        _RUN_ANSWERED_PROVIDER = None
         _PROVIDER_LOGGED = False
 
 
@@ -1891,6 +1938,12 @@ def transcribe_scan(
         _publish(transcriber.last_usage)
 
 
+def transcribe_upload_scan(path: Path | str, *, source_path: str | None = None) -> str:
+    transcriber = ScanTranscriber(source_path=source_path, run_scoped=False)
+    text = transcriber.transcribe(path)
+    return text if transcriber.page_text_found else ""
+
+
 __all__ = [
     "ABORT_AFTER_LEADING_FAILURES",
     "DEFAULT_CONCURRENCY",
@@ -1914,5 +1967,6 @@ __all__ = [
     "scan_ocr_enabled",
     "stage0_decision",
     "transcribe_scan",
+    "transcribe_upload_scan",
     "triage_run_usage",
 ]

@@ -165,3 +165,33 @@ def test_deps_fail_when_a_read_thread_was_withdrawn(env, pg_engine):
             {"id": thread["id"], "note": WITHDRAWN_NOTE},
         )
     assert not deps_still_valid(PERSON, reads.deps_for(pub["id"]))
+
+
+def test_deps_fail_when_the_page_of_a_read_thread_is_trashed_or_the_switch_goes_off(env, pg_engine, monkeypatch):
+    from app import switches
+    from src.artifacts.pages import ArtifactPagesService
+    from src.personal_agent.owner_reads import OwnerReads, deps_still_valid
+
+    real = switches.switch_value
+    state = {"knowledge": True}
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: state["knowledge"] if name == "artifact_knowledge_spaces" else real(name),
+    )
+    pub = _artifact(env)
+    pages = ArtifactPagesService(env)
+    page = pages.create(actor={"id": OWNER}, artifact_id=pub["id"], title="Notes", markdown="More text")
+    env.create_comment(actor={"id": OTHER}, artifact_id=pub["id"], body="On a page", page_id=page["id"])
+    reads = OwnerReads(PERSON, _batch(pg_engine, PERSON))
+    assert [c["page_id"] for c in reads.comments(pub["id"])] == [page["id"]]
+    deps = reads.deps_for(pub["id"])
+    assert deps_still_valid(PERSON, deps)
+
+    state["knowledge"] = False
+    assert not deps_still_valid(PERSON, deps)
+    state["knowledge"] = True
+    assert deps_still_valid(PERSON, deps)
+    pages.trash(actor={"id": OWNER}, artifact_id=pub["id"], page_id=page["id"])
+    assert not deps_still_valid(PERSON, deps)
+    assert OwnerReads(PERSON, _batch(pg_engine, PERSON, "pab_two")).comments(pub["id"]) == []

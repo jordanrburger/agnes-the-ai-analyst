@@ -81,6 +81,7 @@ jobs:
           workload_identity_provider: ${{ vars.AR_WIF_PROVIDER }}
           service_account: ${{ vars.AR_WRITER_SA }}
           token_format: access_token
+          create_credentials_file: false
 
       - name: Log in to Artifact Registry
         if: steps.gcp_auth.outcome == 'success'

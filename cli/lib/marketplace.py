@@ -85,3 +85,16 @@ def configured_marketplace_origin() -> Optional[str]:
     if not parsed.scheme or not parsed.hostname:
         return None
     return f"{parsed.scheme}://{parsed.netloc.split('@', 1)[-1]}"
+
+
+UNDELIVERED_REASONS = {
+    "no_grant": "no grant for any of your groups reaches it; an admin has to grant it to one of your groups",
+    "unavailable": "disabled, removed or not synced on this server",
+}
+
+
+def undelivered_lines(rows: list[dict]) -> list[str]:
+    return [
+        f"  {row['marketplace_id']}/{row['plugin_name']}: {UNDELIVERED_REASONS.get(row['reason'], row['reason'])}"
+        for row in rows
+    ]

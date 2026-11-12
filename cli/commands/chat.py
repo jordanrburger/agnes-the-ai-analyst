@@ -59,10 +59,19 @@ from typer.core import TyperGroup
 
 from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError, emit
+from cli.chat_cost_format import format_chat_cost
 from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_post_sse
 from cli.client import api_delete as _sandbox_api_delete
+from cli.commands.agent import resolve_agent_ref
 from cli.config import conversation_link
-from cli.error_render import agent_not_found_access_hint, render_error
+from cli.error_render import (
+    AGENT_NOT_FOUND_ACCESS_HINT,
+    agent_not_found_access_hint,
+    refusal_sentence,
+    render_error,
+    render_response_error,
+    validation_errors_text,
+)
 from cli.lib.upload_name import safe_upload_name
 from cli.query_hints import chat_session_not_found_hint
 from cli.session_handoff import announce_session
@@ -134,16 +143,25 @@ class _ChatGroup(TyperGroup):
             else:
                 sid, rest = args[0][len("--session=") :], args[1:]
             return super().parse_args(ctx, ["_repl", "--session", sid, *rest])
-        if args and args[0] not in self.commands and not args[0].startswith("-"):
+        if (
+            not args
+            or args[0].split("=", 1)[0] in _CHIEF_OF_STAFF_OPTIONS
+            or (args[0] not in self.commands and not args[0].startswith("-"))
+        ):
             args = ["_repl", *args]
         return super().parse_args(ctx, args)
+
+
+_CHIEF_OF_STAFF_OPTIONS = frozenset({"--once", "--json", "--jsonl", "--protocol", "--new"})
 
 
 chat_app = typer.Typer(
     cls=_ChatGroup,
     help="Streaming terminal chat with a composed agent, plus the skills/commands catalog.",
     epilog=(
-        'Usage: agnes chat <slug> [--once "<prompt>" [--json]]\n\n'
+        'Usage: agnes chat [<slug>] [--once "<prompt>" [--json]]\n\n'
+        "Without <slug>, agnes chat talks to your Chief of Staff, the personal "
+        "agent bound to you.\n\n"
         "Starts an interactive REPL against agent <slug> over its streaming "
         "session API; --once sends one prompt non-interactively (scriptable) "
         "and exits. If <slug> collides with a subcommand name (e.g. an agent "
@@ -173,13 +191,7 @@ chat_app = typer.Typer(
 
 
 def _fail(resp) -> None:
-    try:
-        body = resp.json()
-    except Exception:
-        body = {}
-    detail = body.get("detail") if isinstance(body, dict) else None
-    msg = detail if isinstance(detail, str) and detail else (resp.text or f"HTTP {resp.status_code}")
-    typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
+    typer.echo(render_response_error(resp), err=True)
     raise typer.Exit(1)
 
 
@@ -316,7 +328,7 @@ def chat_cost(
     share_str = f"{share:.1%}" if isinstance(share, (int, float)) else "n/a"
     typer.echo(f"Conversation {chat_id} — window {data.get('window', window)}")
     typer.echo(
-        f"  total: ${t.get('cost_usd', 0):.4f}   "
+        f"  total: {format_chat_cost(t)}   "
         f"in {t.get('input_tokens', 0):,}   out {t.get('output_tokens', 0):,}   "
         f"cache read {t.get('cache_read_tokens', 0):,}   cache write {t.get('cache_creation_tokens', 0):,}"
     )
@@ -340,7 +352,7 @@ def chat_cost(
             typer.echo(
                 f"  {str(row.get('model') or '-')[:19]:<20} "
                 f"{row.get('messages', 0):>5} "
-                f"${row.get('cost_usd', 0):>9.4f}  {row.get('cache_accounting', '?')}"
+                f"{format_chat_cost(row, table=True)}  {row.get('cache_accounting', '?')}"
             )
 
     for note in data.get("notes") or []:
@@ -1423,6 +1435,21 @@ def _post_conversation(slug: str) -> Any:
 
 
 def _open_agent_session(slug: str, *, new: bool) -> tuple[str, bool, None] | tuple[None, bool, tuple[int, Any, str]]:
+    result = _open_agent_session_once(slug, new=new)
+    err = result[2]
+    if err is not None and agent_not_found_access_hint(err[0], err[1]) is not None:
+        try:
+            resolved = resolve_agent_ref(slug)
+        except typer.Exit:
+            return result
+        if resolved != slug:
+            return _open_agent_session_once(resolved, new=new)
+    return result
+
+
+def _open_agent_session_once(
+    slug: str, *, new: bool
+) -> tuple[str, bool, None] | tuple[None, bool, tuple[int, Any, str]]:
     if not new:
         resp = _post_conversation(slug)
         if 200 <= resp.status_code < 300:
@@ -2138,7 +2165,7 @@ def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[
             ):
                 _render_turn_error(result, session_id=session_id)
             elif not result.answer:
-                typer.echo("(no answer)")
+                typer.echo(_empty_turn_line(result))
     finally:
         # C8: `/exit`, EOF, or an unhandled error all still free the
         # sandbox on the way out — but only for a session THIS invocation
@@ -2230,15 +2257,22 @@ def _repl(
     turn's completion could not be confirmed (connection lost, stream cut):
     the session is kept so `agnes chat transcript <id>` can show what it saved.
     """
+    if once is not None and not once.replace("\ufeff", "").strip():
+        typer.echo("Nothing to send: the --once message is empty.", err=True)
+        raise typer.Exit(2)
     if topic is not None:
         if slug is None or session is not None or new:
             typer.echo("Error: --topic needs an agent slug and cannot be combined with --session or --new.", err=True)
             raise typer.Exit(2)
         session = _resolve_topic_session(slug, topic)
         slug = None
-    if (slug is None) == (session is None):
+    if slug is not None and session is not None:
         typer.echo("Error: give exactly one of an agent slug or --session <id>.", err=True)
         raise typer.Exit(2)
+    if slug is None and session is None:
+        from cli.lib.chief_of_staff import chief_of_staff_slug
+
+        slug = chief_of_staff_slug()
     if jsonl and (once is not None or as_json):
         typer.echo("Error: --jsonl cannot be combined with --once or --json.", err=True)
         raise typer.Exit(2)
@@ -2358,8 +2392,14 @@ def _single_turn_exit_code(result: TurnResult, *, as_json: bool, session_id: str
             _render_turn_error(result, session_id=session_id)
         return 1
     if not as_json and not result.answer:
-        typer.echo("(no answer)")
+        typer.echo(_empty_turn_line(result))
     return 0
+
+
+def _empty_turn_line(result: TurnResult) -> str:
+    if any(event.get("type") == "CONTEXT_CLEARED" for event in result.events):
+        return "Context cleared. The agent no longer sees the earlier messages."
+    return "(no answer)"
 
 
 def _without_one_trailing_newline(text: str) -> str:
@@ -2411,6 +2451,21 @@ def _typed_error(code: str, message: str, *, as_json: bool, reason: str | None =
     raise typer.Exit(1)
 
 
+def _agent_refusal_message(code: str, ref: str | None) -> str | None:
+    if code == "agent_not_found":
+        subject = f": {ref}" if ref else ""
+        return f"Agent not found{subject}. List your agents with: agnes agent list\n{AGENT_NOT_FOUND_ACCESS_HINT}"
+    if not ref:
+        return refusal_sentence(code)
+    if code == "agent_paused":
+        return f"Agent {ref} is paused. Its owner can resume it with: agnes agent resume {ref}"
+    if code == "agent_owner_deactivated":
+        return f"Agent {ref} is paused: its owner's account is deactivated."
+    if code == "default_agent_has_chats":
+        return f"{ref} is your default agent: it keeps separate chats, not one conversation."
+    return refusal_sentence(code)
+
+
 def _unwrap_chat_error(exc: V2ClientError) -> tuple[str, str, str | None]:
     """(code, message, reason) from a server error on the chat session routes.
 
@@ -2428,17 +2483,24 @@ def _unwrap_chat_error(exc: V2ClientError) -> tuple[str, str, str | None]:
     raw = exc.body if isinstance(exc.body, dict) else {}
     detail = raw.get("detail")
     body = detail if isinstance(detail, dict) else {}
+    hint = body.get("hint") if isinstance(body.get("hint"), str) else None
     if "error" in body:
-        return body.get("error") or "request_failed", body.get("message") or str(exc), body.get("reason")
+        code = body.get("error") or "request_failed"
+        return code, body.get("message") or _agent_refusal_message(code, hint) or str(exc), body.get("reason")
     if "kind" in body:
-        return body.get("kind") or "request_failed", body.get("hint") or str(exc), None
+        code = body.get("kind") or "request_failed"
+        return code, _agent_refusal_message(code, hint) or hint or str(exc), None
     if "code" in body:
-        return body.get("code") or "request_failed", body.get("message") or body.get("code") or str(exc), None
+        code = body.get("code") or "request_failed"
+        return code, body.get("message") or _agent_refusal_message(code, None) or code or str(exc), None
     if exc.status_code == 404:
         message = detail if isinstance(detail, str) and detail else chat_session_not_found_hint()
         return "not_found", message, None
     if isinstance(detail, str) and detail:
         return "request_failed", detail, None
+    validation = validation_errors_text(detail)
+    if validation is not None:
+        return "request_failed", validation, None
     return "request_failed", str(exc), None
 
 
@@ -2473,47 +2535,35 @@ def _mutate(as_json: bool, fn, summary) -> None:
         typer.echo(summary(body))
 
 
+def _is_agent_not_found(exc: V2ClientError) -> bool:
+    if exc.status_code != 404 or not isinstance(exc.body, dict):
+        return False
+    detail = exc.body.get("detail")
+    return isinstance(detail, dict) and "agent_not_found" in (detail.get("code"), detail.get("kind"))
+
+
+def _for_agent(ref: str, call):
+    try:
+        return call(ref)
+    except V2ClientError as exc:
+        if not _is_agent_not_found(exc):
+            raise
+        resolved = resolve_agent_ref(ref)
+        if resolved == ref:
+            raise
+        return call(resolved)
+
+
 def _conversation_path(agent: str) -> str:
     return f"/api/chat/agents/{encode_segment(agent)}/conversation"
-
-
-@chat_app.command("conversation")
-def chat_conversation(
-    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
-    as_json: bool = typer.Option(False, "--json"),
-) -> None:
-    """Your one ongoing conversation with an agent. Never creates one: 404 until your first message starts it."""
-    _mutate(
-        as_json,
-        lambda: api_get_json(_conversation_path(agent)),
-        _conversation_summary,
-    )
 
 
 def _conversation_summary(body: dict) -> str:
     session = body.get("session") or {}
     sid = session.get("id", "")
     link = conversation_link(None, sid)
-    return f"{sid}  {link}" if link else str(sid)
-
-
-@chat_app.command("conversations")
-def chat_conversations(
-    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
-    as_json: bool = typer.Option(False, "--json"),
-) -> None:
-    """Your earlier conversations with an agent, newest first."""
-
-    def summary(body: dict) -> str:
-        rows = body.get("items") or []
-        lines = [
-            f"{'*' if r.get('live') else ' '} {r.get('id', ''):20s} {r.get('title') or '(untitled)':40.40s} "
-            f"msgs={r.get('message_count', 0)}{'  archived' if r.get('archived') else ''}"
-            for r in rows
-        ]
-        return "\n".join(lines) or "No conversations."
-
-    _mutate(as_json, lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/conversations"), summary)
+    line = f"{sid}  {link}" if link else str(sid)
+    return f"{line}\nsource: server"
 
 
 @chat_app.command("conversation-runs")
@@ -2522,7 +2572,7 @@ def chat_conversation_runs(
     session: str | None = typer.Option(
         None,
         "--session",
-        help="Conversation id (see `agnes chat conversations`). Leave out before your first conversation "
+        help="Conversation id (see `agnes chat conversations <agent>`). Leave out before your first conversation "
         "with the agent to see the runs it will start with",
     ),
     as_json: bool = typer.Option(False, "--json"),
@@ -2540,7 +2590,7 @@ def chat_conversation_runs(
 
     _mutate(
         as_json,
-        lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/runs", **params),
+        lambda: _for_agent(agent, lambda ref: api_get_json(f"/api/chat/agents/{encode_segment(ref)}/runs", **params)),
         summary,
     )
 
@@ -2593,7 +2643,7 @@ def chat_topics(
     if cursor:
         params["cursor"] = cursor
     try:
-        body = api_get_json(f"/api/v1/agents/{encode_segment(slug)}/threads", **params)
+        body = _for_agent(slug, lambda ref: api_get_json(f"/api/v1/agents/{encode_segment(ref)}/threads", **params))
     except (V2ClientError, AuthError) as exc:
         _render_chat_error(exc, as_json=as_json)
         return
@@ -2621,7 +2671,9 @@ def chat_topic_new(
     """Open a topic with an agent; continue it with `agnes chat <agent> --topic <id>`."""
     _mutate(
         as_json,
-        lambda: api_post_json(f"/api/v1/agents/{encode_segment(slug)}/topics", {"title": title}),
+        lambda: _for_agent(
+            slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/topics", {"title": title})
+        ),
         lambda body: f"Opened topic {body.get('session_id')}: {body.get('title')}",
     )
 
@@ -2694,9 +2746,18 @@ def chat_topic_read(
     _print_read(body, as_json=as_json, what=f"topic {topic_id}")
 
 
+class _ConversationGroup(TyperGroup):
+    def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:
+        if args and args[0] not in self.commands and args[0] not in self.get_help_option_names(ctx):
+            args = ["show", *args]
+        return super().parse_args(ctx, args)
+
+
 conversation_app = typer.Typer(
+    cls=_ConversationGroup,
     help=(
-        "Your main conversation with an agent — mark what you have read. "
+        "Show your main conversation with an agent, or mark it read.\n\n"
+        "`agnes chat conversation <agent>` is short for `agnes chat conversation show <agent>`. "
         "Server-only: conversations are server app-state. Where agent conversations are off the server answers "
         "`agent_conversations_disabled`."
     ),
@@ -2704,10 +2765,28 @@ conversation_app = typer.Typer(
 chat_app.add_typer(conversation_app, name="conversation")
 
 
+@conversation_app.command("show")
+def chat_conversation(
+    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show your ongoing conversation with an agent.
+
+    Never creates one: 404 until your first message starts it.
+
+    Server-only: conversations are server app-state, never pulled locally, so there is no --scope.
+    """
+    _mutate(
+        as_json,
+        lambda: _for_agent(agent, lambda ref: api_get_json(_conversation_path(ref))),
+        _conversation_summary,
+    )
+
+
 def _render_read_error(exc: V2ClientError | AuthError, *, as_json: bool, hint: str) -> None:
     if isinstance(exc, V2ClientError) and exc.status_code == 404:
-        code, _message, _reason = _unwrap_chat_error(exc)
-        _typed_error(code, hint, as_json=as_json)
+        code, message, _reason = _unwrap_chat_error(exc)
+        _typed_error(code, message if code == "agent_not_found" else hint, as_json=as_json)
     _render_chat_error(exc, as_json=as_json)
 
 
@@ -2727,13 +2806,39 @@ def chat_conversation_read(
 ) -> None:
     """Mark your main conversation with an agent read up to the agent post `--seq` you showed the user; topics are not touched."""
     try:
-        body = api_post_json(f"/api/v1/agents/{encode_segment(slug)}/conversation/read", {"seq": seq})
+        body = _for_agent(
+            slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/conversation/read", {"seq": seq})
+        )
     except (V2ClientError, AuthError) as exc:
         _render_read_error(
             exc, as_json=as_json, hint=f"No conversation with {slug} to mark read. See: agnes chat conversations"
         )
         return
     _print_read(body, as_json=as_json, what=f"your conversation with {slug}")
+
+
+@conversation_app.command("unread")
+def chat_conversation_unread(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Mark your main conversation with an agent unread again.
+
+    The Agents list then shows its dot until you open it. Needs the simple agents list.
+    """
+    try:
+        body = _for_agent(
+            slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/conversation/unread", {})
+        )
+    except (V2ClientError, AuthError) as exc:
+        _render_read_error(
+            exc, as_json=as_json, hint=f"No conversation with {slug} to mark unread. See: agnes chat conversations"
+        )
+        return
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Marked your conversation with {slug} unread.")
 
 
 def _with_link(row: dict, url: str) -> dict:
@@ -2763,17 +2868,33 @@ def _conversation_rows(body: object) -> list[dict]:
 
 @chat_app.command("conversations")
 def chat_conversations(
+    agent: str | None = typer.Argument(
+        None, help="Agent slug or id: list your earlier conversations with that one agent instead"
+    ),
     as_json: bool = typer.Option(
-        False, "--json", help="Emit {data: [...], source: server}; each row adds main_unread and a relative url"
+        False,
+        "--json",
+        help="Emit {data: [...], source: server}, each row with main_unread and a relative url; "
+        "with an agent, the server's {live_session_id, items}",
     ),
 ) -> None:
-    """Your main conversation with each agent you can run, with its open topics; `*` marks unread.
+    """List your conversations with agents, or your earlier ones with one agent.
+
+    Without an agent: your main conversation with each agent you can run, with
+    its open topics; `*` marks what you have not read. With an agent: your
+    conversations with that agent, newest first, with the id
+    `agnes chat conversation-runs --session` takes; `*` marks the live one.
+    Where agent conversations are on, that is your main conversation with it;
+    otherwise every web chat you had with it.
 
     Server-only: conversations are server app-state, never pulled locally, so
     there is no --scope; the output ends with `source: server`. A row's
     `unread` covers the main conversation and its open topics, `main_unread`
     the main conversation alone.
     """
+    if agent is not None:
+        _agent_conversation_history(agent, as_json=as_json)
+        return
     try:
         body = api_get_json("/api/v1/agent-conversations")
     except (V2ClientError, AuthError) as exc:
@@ -2802,6 +2923,24 @@ def chat_conversations(
                 typer.echo(f"        {topic_link}")
     typer.echo("Open one: agnes chat <agent>  ·  a topic: agnes chat <agent> --topic <id>")
     typer.echo("source: server")
+
+
+def _agent_conversation_history(agent: str, *, as_json: bool) -> None:
+    def summary(body: dict) -> str:
+        rows = body.get("items") or []
+        lines = [
+            f"{'*' if r.get('live') else ' '} {r.get('id', ''):20s} {r.get('title') or '(untitled)':40.40s} "
+            f"msgs={r.get('message_count', 0)}{'  archived' if r.get('archived') else ''}"
+            for r in rows
+        ]
+        listing = "\n".join(lines) or f"No conversations with {agent} yet. Start one: agnes chat {agent}"
+        return f"{listing}\nsource: server"
+
+    _mutate(
+        as_json,
+        lambda: _for_agent(agent, lambda ref: api_get_json(f"/api/chat/agents/{encode_segment(ref)}/conversations")),
+        summary,
+    )
 
 
 def _paged_rows(body: object, key: str) -> tuple[list[dict], str | None]:
@@ -2944,6 +3083,36 @@ def chat_sessions_rename(
         as_json,
         lambda: api_put_json(f"/api/chat/sessions/{encode_segment(chat_id)}/title", {"title": title}),
         lambda body: f'Renamed {chat_id} to "{body.get("title", title)}".',
+    )
+
+
+@sessions_app.command("model")
+def chat_sessions_model(
+    chat_id: str = typer.Argument(..., help="Conversation id"),
+    model: str | None = typer.Argument(None, help="Model to hold the conversation to; leave out to list the choices"),
+    auto: bool = typer.Option(False, "--auto", help="Clear the choice; the instance picks the model again"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Choose a conversation's model, or list the models you may choose.
+
+    Server-only: the models an admin allows and a conversation's choice are
+    server app-state, never pulled locally, so there is no --scope; the list
+    ends with `source: server`.
+    """
+    path = f"/api/chat/sessions/{encode_segment(chat_id)}/model"
+    if auto or model:
+        _mutate(
+            as_json,
+            lambda: api_put_json(path, {"model": None if auto else model}),
+            lambda body: f"{chat_id} runs on {body['model']}." if body.get("model") else f"{chat_id} is on automatic.",
+        )
+        return
+    _mutate(
+        as_json,
+        lambda: api_get_json("/api/chat/models"),
+        lambda body: (
+            ("\n".join(body.get("models") or []) or "No model can be chosen on this instance.") + "\nsource: server"
+        ),
     )
 
 
@@ -3173,6 +3342,7 @@ _TOOL_LABELS: dict[str, str] = {
     "graph_search": "Searched the knowledge graph",
     "graph_neighbors": "Walked related nodes",
     "graph_edges": "Listed relationships",
+    "graph_aggregate": "Worked out an exact number",
     "graph_claims": "Read the evidence",
     # TRANSCRIPT COMPATIBILITY -- not missed migration sites. The `fact_*`
     # names the 2026-09-22 vocabulary alignment retired, kept deliberately: a

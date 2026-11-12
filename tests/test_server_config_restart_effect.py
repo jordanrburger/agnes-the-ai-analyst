@@ -72,6 +72,28 @@ class TestServerConfigRestartRequiredHonesty:
         assert data["restart_required"] is False
         assert data["sections_effect"] == {"instance": "live", "theme": "live"}
 
+    def test_email_sender_save_is_live_and_used_by_the_next_send(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.delenv("SMTP_FROM", raising=False)
+        monkeypatch.delenv("EMAIL_FROM_ADDRESS", raising=False)
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"email": {"from_address": "agnes@example.com"}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["restart_required"] is False
+        assert data["sections_effect"] == {"email": "live"}
+        assert data["restart_targets"] == []
+
+        from app.auth._common import smtp_from_address
+
+        assert smtp_from_address() == "agnes@example.com"
+
     def test_chat_patch_requires_restart(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
@@ -159,7 +181,19 @@ class TestServerConfigRestartEffectIsPerKey:
 
     def test_chat_keys_read_per_call_need_no_restart(self, seeded_app, tmp_path, monkeypatch):
         self._isolate(tmp_path, monkeypatch)
-        data = self._save(seeded_app, {"chat": {"concurrency_per_user": 7, "companion_copy_stale_after_seconds": 600}})
+        data = self._save(
+            seeded_app,
+            {
+                "chat": {
+                    "concurrency_per_user": 7,
+                    "companion_copy_stale_after_seconds": 600,
+                    "copilot": {
+                        "conversation": {"model": "claude-sonnet-5-5", "reasoning_effort": "low"},
+                        "work": {"model": "claude-opus-5-5", "reasoning_effort": "high"},
+                    },
+                }
+            },
+        )
         assert data["restart_required"] is False, data
         assert data["sections_effect"] == {"chat": "live"}
         assert data["restart_targets"] == []

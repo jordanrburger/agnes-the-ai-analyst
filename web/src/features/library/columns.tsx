@@ -1,9 +1,15 @@
-import { Avatar, Tooltip } from '@keboola/design'
-import { Building2, Lock, User } from '@keboola/design/icons'
-import { displayName, isOrganizationOwner, ORGANIZATION_OWNER } from './display'
+import { Tooltip } from '@keboola/design'
+import { Lock } from '@keboola/design/icons'
+import {
+  displayName,
+  isOrganizationOwner,
+  ORGANIZATION_OWNER,
+  publishedByOrganization,
+} from './display'
 import { Fragment, type MouseEvent, type ReactNode } from 'react'
 import {
   AccessCell,
+  AppLink,
   AuthorTrust,
   KindTile,
   TagChip,
@@ -11,12 +17,14 @@ import {
   SHARING_PENDING,
   SIGN_IN_WORDS,
   SignInStatus,
-  StatusLabel,
+  STATUS_WORDS,
+  StatusMark,
   type CardContext,
   type Column,
   type DisplayField,
   type KindGlyphProps,
   type OverflowMenuItem,
+  type TrustLevel,
   shortDate,
   toDate,
 } from '../../patterns'
@@ -25,6 +33,7 @@ import { McpIcon, mcpLogoSrc } from '../mcp-sources/McpIcon'
 import { accessLabel, accessProps, canMakePrivate, inReview, ownerLine } from './sharing'
 import { isChild, isFolder, isMovable, signInState, type Entry, type ViewId } from './types'
 import { formatAbsolute } from '../../patterns/timeFormat'
+import { pluralize } from '../../patterns/pluralize'
 
 type FieldId =
   | 'kind'
@@ -38,6 +47,7 @@ type FieldId =
   | 'access'
   | 'added'
   | 'usage'
+  | 'tags'
 
 const FIELD_ORDER: readonly FieldId[] = [
   'kind',
@@ -50,6 +60,7 @@ const FIELD_ORDER: readonly FieldId[] = [
   'owner',
   'sharing',
   'access',
+  'tags',
   'added',
 ]
 
@@ -65,22 +76,31 @@ const FIELD_LABELS: Record<FieldId, { label: string; hint?: string }> = {
   access: { label: 'Access' },
   added: { label: 'Added' },
   usage: { label: 'Usage', hint: 'Last 30 days' },
+  tags: { label: 'Tags' },
 }
 
-const VIEW_FIELDS: Record<ViewId, { defaults: FieldId[]; extra: FieldId[] }> = {
-  all: { defaults: ['kind', 'owner', 'sharing'], extra: ['access', 'usage', 'added'] },
-  data: { defaults: ['kind'], extra: ['owner', 'sharing', 'access', 'added'] },
-  files: { defaults: ['format', 'owner', 'sharing'], extra: ['added'] },
-  memory: { defaults: ['items'], extra: ['access', 'added'] },
-  skills: {
-    defaults: ['kind', 'owner', 'sharing'],
-    extra: ['trust', 'usage', 'marketplace', 'added'],
+export type FieldScope = ViewId | 'all'
+
+const VIEW_FIELDS: Record<FieldScope, { defaults: FieldId[]; extra: FieldId[] }> = {
+  all: {
+    defaults: ['kind'],
+    extra: ['format', 'items', 'owner', 'sharing', 'access', 'tags', 'added'],
   },
-  apps: { defaults: ['owner', 'sharing'], extra: ['added'] },
-  connections: { defaults: ['status'], extra: ['owner', 'access', 'added'] },
+  data: { defaults: ['kind'], extra: ['owner', 'sharing', 'access', 'tags', 'added'] },
+  files: { defaults: ['format', 'owner', 'sharing'], extra: ['tags', 'added'] },
+  memory: { defaults: ['items'], extra: ['access', 'tags', 'added'] },
+  skills: {
+    defaults: ['owner', 'sharing'],
+    extra: ['trust', 'usage', 'marketplace', 'tags', 'added'],
+  },
+  plugins: {
+    defaults: ['owner', 'sharing'],
+    extra: ['trust', 'usage', 'marketplace', 'tags', 'added'],
+  },
+  connections: { defaults: ['status'], extra: ['owner', 'access', 'tags', 'added'] },
 }
 
-export function fieldDefs(view: ViewId, byKind: boolean): DisplayField[] {
+export function fieldDefs(view: FieldScope, byKind: boolean): DisplayField[] {
   const { defaults, extra } = VIEW_FIELDS[view]
   const offered = new Set<FieldId>([...defaults, ...extra])
   if (byKind) offered.delete('kind')
@@ -91,7 +111,7 @@ export function fieldDefs(view: ViewId, byKind: boolean): DisplayField[] {
 }
 
 export function fieldsShown(
-  view: ViewId,
+  view: FieldScope,
   byKind: boolean,
   chosen: readonly string[] | null,
 ): string[] {
@@ -134,7 +154,7 @@ export function glyphOf(entry: Entry): Glyph {
 
 export interface ColumnContext {
   instanceName: string
-  view: ViewId
+  view: FieldScope
   fields: readonly string[]
   rows: readonly Entry[]
   byKind: boolean
@@ -159,7 +179,7 @@ export function connectionMark(entry: Entry, size: number): ReactNode {
   return (
     <McpIcon
       slug={entry.connection?.catalog_slug}
-      name={entry.connection?.catalog_name || entry.name}
+      name={entry.connection?.catalog_name || displayName(entry)}
       size={size}
     />
   )
@@ -194,6 +214,7 @@ const setBySelf = (entry: Entry) =>
   entry.page.visibility === 'private'
 function trustText(entry: Entry, showUnverified: boolean): string {
   const { page } = entry
+  if (publishedByOrganization(entry)) return 'Organization'
   if (page.verified) return 'Verified'
   if (showUnverified && page.trust_level === 'unverified') return 'Community'
   return ''
@@ -202,7 +223,12 @@ function trustText(entry: Entry, showUnverified: boolean): string {
 const isConnected = (entry: Entry) => entry.connection?.state === 'connected'
 
 const statusText = (entry: Entry) =>
-  entry.page.status_label || (isConnected(entry) ? 'Connected' : '')
+  entry.page.status_label ||
+  (isConnected(entry)
+    ? signInState(entry) === 'connected'
+      ? SIGN_IN_WORDS.connected
+      : STATUS_WORDS.ready
+    : '')
 
 function facts(
   entry: Entry,
@@ -232,10 +258,12 @@ function facts(
     covered.has('sharing') || !setBySelf(entry) || !accessLabel(entry) ? (
       ''
     ) : (
-      <AccessCell
-        {...accessProps(entry, { instanceName, onShare: noop, onMakePrivate: noop })}
-        size="inline"
-      />
+      <span data-share-info>
+        <AccessCell
+          {...accessProps(entry, { instanceName, onShare: noop, onMakePrivate: noop })}
+          size="inline"
+        />
+      </span>
     ),
   ].filter((fact, i, all) => fact && all.indexOf(fact) === i)
 }
@@ -266,7 +294,7 @@ function withReview(entry: Entry, text: ReactNode): ReactNode {
   return (
     <>
       <span className="tw:inline-flex tw:items-center tw:whitespace-nowrap">
-        <StatusLabel status="warning" label={SHARING_PENDING} />
+        <StatusMark tone="draft" label={SHARING_PENDING} />
       </span>
       {text && <> · {text}</>}
     </>
@@ -337,14 +365,10 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
   items: { width: '120px', text: (entry) => entry.page.meta_text },
   trust: {
     width: '130px',
-    text: (entry, ctx) =>
-      trustText(entry, ctx.showUnverifiedTrust) ||
-      (entry.page.trust_level === 'org' ? 'Organization' : ''),
+    text: (entry, ctx) => trustText(entry, ctx.showUnverifiedTrust),
     cell: (entry, ctx) =>
       trustText(entry, ctx.showUnverifiedTrust) ? (
         <TrustBadge entry={entry} showUnverified={ctx.showUnverifiedTrust} />
-      ) : entry.page.trust_level === 'org' ? (
-        muted('Organization')
       ) : (
         muted('—')
       ),
@@ -358,10 +382,9 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
       if (signIn) return <SignInStatus state={signIn} quiet />
       const text = statusText(entry)
       return text ? (
-        <StatusLabel
-          status={entry.page.status_label ? 'warning' : isConnected(entry) ? 'success' : 'neutral'}
+        <StatusMark
+          tone={entry.page.status_label ? 'needs-you' : isConnected(entry) ? 'ready' : 'draft'}
           label={text}
-          size="large"
         />
       ) : null
     },
@@ -387,11 +410,11 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
   sharing: {
     width: '190px',
     text: (entry) => accessLabel(entry),
-    cell: (entry, ctx) =>
-      ownsIt(entry) && accessLabel(entry) ? <AccessCell {...accessProps(entry, ctx)} /> : null,
+    cell: (entry, ctx) => <SharingBadge entry={entry} ctx={ctx} anchor="data-share" />,
   },
   access: { width: '130px', text: (entry) => entry.page.requirement_label },
   added: { width: '130px', text: (entry) => addedText(entry.page.added_iso) },
+  tags: { width: '200px', text: (entry) => cardTopics(entry).join(', ') },
   usage: {
     width: '250px',
     text: (entry) => entry.page.usage_text,
@@ -404,6 +427,9 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
 
 const AGENTS_COLUMN_WIDTH = '160px'
 
+const shownOnly = (covered: ReadonlySet<string>, shown: ReadonlySet<string>) =>
+  new Set([...covered].filter((key) => shown.has(key)))
+
 export function makeColumns(ctx: ColumnContext): Column<Entry>[] {
   const present = ctx.fields.filter((key): key is FieldId => {
     const field = FIELD_COLUMNS[key as FieldId]
@@ -415,7 +441,9 @@ export function makeColumns(ctx: ColumnContext): Column<Entry>[] {
       id: 'name',
       header: 'Name',
       className: 'tw:w-full',
-      cell: (entry) => <NameCell entry={entry} ctx={ctx} covered={covered} />,
+      cell: (entry, shown) => (
+        <NameCell entry={entry} ctx={ctx} covered={shownOnly(covered, shown)} />
+      ),
     },
   ]
   for (const key of FIELD_ORDER) {
@@ -461,11 +489,10 @@ export function overflowItems(entry: Entry, ctx: ColumnContext): OverflowMenuIte
   return items
 }
 
-export const TABLE_CLASS = 'tw:table-fixed'
+export const TABLE_CLASS = 'tw:table-fixed library-table'
 export const ACTIONS_COLUMN = { col: { width: '56px' } }
 
 const MAX_CARD_TAGS = 2
-const ICON = { size: 16, 'aria-hidden': true, style: { color: 'var(--ds-text-muted)' } } as const
 
 export function cardKind(entry: Entry): string {
   const { page } = entry
@@ -477,7 +504,7 @@ export function cardKind(entry: Entry): string {
   }
   if (entry.section.key === 'plugin') {
     const n = entry.page.skill_count
-    return n ? `Bundle of ${n} ${n === 1 ? 'skill' : 'skills'}` : 'Bundle of skills'
+    return n ? `Bundle of ${pluralize(n, 'skill')}` : 'Bundle of skills'
   }
   return kindText(entry)
 }
@@ -486,6 +513,23 @@ export function cardWho(entry: Entry): string {
   if (entry.page.owner_label === 'You') return 'You'
   if (isOrganization(entry)) return ORGANIZATION_OWNER
   return personOwner(entry)
+}
+
+function SharingBadge({
+  entry,
+  ctx,
+  anchor,
+}: {
+  entry: Entry
+  ctx: ColumnContext
+  anchor: 'data-share' | 'data-card-share'
+}) {
+  if (!ownsIt(entry) || !accessLabel(entry)) return null
+  return (
+    <span {...{ [anchor]: '' }}>
+      <AccessCell {...accessProps(entry, ctx)} />
+    </span>
+  )
 }
 
 const ownsIt = (entry: Entry) =>
@@ -502,68 +546,27 @@ export function cardAttention(entry: Entry): string {
   return signIn && signIn !== 'connected' ? SIGN_IN_WORDS[signIn] : ''
 }
 
-function WhoMark({ who }: { who: string }) {
-  if (who === 'You') return <User {...ICON} />
-  if (who === ORGANIZATION_OWNER) return <Building2 {...ICON} />
-  return <Avatar user={{ name: who, email: undefined }} size={20} />
-}
-
-function trustLevel(entry: Entry, showUnverified: boolean): 'verified' | 'community' | null {
+function trustLevel(entry: Entry, showUnverified: boolean): TrustLevel | null {
+  if (publishedByOrganization(entry)) return 'org'
   if (entry.page.verified) return 'verified'
   if (entry.page.owner_label === 'You' || ownsIt(entry)) return null
   if (showUnverified && entry.page.trust_level === 'unverified') return 'community'
   return null
 }
 
-function CardFooter({ entry, ctx }: { entry: Entry; ctx: ColumnContext }) {
-  const who = cardWho(entry)
+function CardState({ entry }: { entry: Entry }) {
   const attention = cardAttention(entry)
   const signIn = signInState(entry)
-  const trust = trustLevel(entry, ctx.showUnverifiedTrust)
-  const muted = { color: 'var(--ds-text-muted)' }
+  if (attention)
+    return signIn ? <SignInStatus state={signIn} /> : <StatusMark tone="draft" label={attention} />
+  if (!isAddedByAdmin(entry)) return null
   return (
-    <span
-      className="tw:flex tw:min-h-6 tw:items-center tw:justify-between tw:gap-3 tw:text-sm"
-      style={{ color: 'var(--ds-text-secondary)' }}
-    >
-      <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-1.5 tw:overflow-hidden tw:whitespace-nowrap">
-        {who && (
-          <span className="tw:inline-flex tw:shrink-0">
-            <WhoMark who={who} />
-          </span>
-        )}
-        <span className="tw:min-w-0 tw:truncate">{who}</span>
-        {trust && (
-          <span className="tw:inline-flex tw:shrink-0">
-            <AuthorTrust level={trust} />
-          </span>
-        )}
+    <Tooltip tooltip="Your admin added this for you. Your agents always use it." triggerAsChild>
+      <span className="library-card__state">
+        <Lock aria-hidden size={14} />
+        Always on
       </span>
-      {attention ? (
-        <span className="tw:shrink-0 tw:whitespace-nowrap">
-          {signIn ? (
-            <SignInStatus state={signIn} />
-          ) : (
-            <StatusLabel status="warning" label={attention} />
-          )}
-        </span>
-      ) : isAddedByAdmin(entry) ? (
-        <Tooltip tooltip="Your admin added this for you. Your agents always use it." triggerAsChild>
-          <span className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:whitespace-nowrap">
-            <Lock {...ICON} />
-            Always on
-          </span>
-        </Tooltip>
-      ) : (
-        <span
-          className="tw:shrink-0 tw:whitespace-nowrap"
-          style={muted}
-          title={entry.page.added_iso ? `Added ${addedText(entry.page.added_iso)}` : undefined}
-        >
-          {cardWhen(entry)}
-        </span>
-      )}
-    </span>
+    </Tooltip>
   )
 }
 
@@ -591,10 +594,11 @@ export function cardTopics(entry: Entry): string[] {
 
 function CardTopics({ entry }: { entry: Entry }) {
   const all = cardTopics(entry)
+  if (all.length === 0) return null
   const shown = all.slice(0, MAX_CARD_TAGS)
   const more = all.slice(MAX_CARD_TAGS)
   return (
-    <span className="tw:flex tw:min-h-6 tw:items-center tw:gap-1.5 tw:overflow-hidden tw:whitespace-nowrap">
+    <span className="library-card__tags">
       {shown.map((tag) => (
         <TagChip key={tag}>{tag}</TagChip>
       ))}
@@ -613,28 +617,49 @@ export function detailsLink(entry: Entry, ctx: ColumnContext) {
   }
 }
 
+export function cardLine(entry: Entry): string {
+  return cardDescription(entry) || cardKind(entry)
+}
+
+export function cardMeta(entry: Entry, now: Date = new Date()): string {
+  const who = cardWho(entry)
+  return [who === ORGANIZATION_OWNER ? '' : who, cardWhen(entry, now)].filter(Boolean).join(' · ')
+}
+
 export function card(ctx: ColumnContext) {
-  return (entry: Entry, { actions }: CardContext) => (
-    <ResourceName
-      variant="card"
-      kind={glyphOf(entry)}
-      tone={toneOf(entry)}
-      mark={connectionMark(entry, 40)}
-      title={displayName(entry)}
-      subtitle={cardKind(entry)}
-      href={ctx.detailsHref(entry)}
-      linkProps={detailsLink(entry, ctx)}
-      titleLines={2}
-      metaLines={2}
-      meta={cardDescription(entry) || undefined}
-      actions={actions}
-      pinDetail
-      detail={
-        <>
-          <CardTopics entry={entry} />
-          <CardFooter entry={entry} ctx={ctx} />
-        </>
-      }
-    />
-  )
+  return (entry: Entry, { actions }: CardContext) => {
+    const trust = trustLevel(entry, false)
+    return (
+      <div className="library-card">
+        <div className="library-card__head">
+          <EntryMark entry={entry} size={40} />
+          <span className="library-card__text">
+            <span className="library-card__name">
+              <AppLink href={ctx.detailsHref(entry)} data-card-title {...detailsLink(entry, ctx)}>
+                {displayName(entry)}
+              </AppLink>
+              {trust && trust !== 'community' && <AuthorTrust level={trust} iconOnly />}
+            </span>
+            <span className="library-card__line" title={cardLine(entry)}>
+              {cardLine(entry)}
+            </span>
+          </span>
+        </div>
+        {ctx.fields.includes('tags') && <CardTopics entry={entry} />}
+        <div className="library-card__meta">
+          <span
+            className="library-card__facts"
+            title={entry.page.added_iso ? `Added ${addedText(entry.page.added_iso)}` : undefined}
+          >
+            {cardMeta(entry)}
+          </span>
+          <span className="library-card__end">
+            <SharingBadge entry={entry} ctx={ctx} anchor="data-card-share" />
+            <CardState entry={entry} />
+            {actions}
+          </span>
+        </div>
+      </div>
+    )
+  }
 }

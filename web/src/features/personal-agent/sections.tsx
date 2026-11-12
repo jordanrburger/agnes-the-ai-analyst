@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import {
@@ -14,7 +15,7 @@ import {
   type Fact,
 } from '../../patterns'
 import type { FormSection, FormSections, FormValues, SelectOption } from '../../patterns/FormPage'
-import { plural } from '../admin-users/format'
+
 import type { AgentSettings, AgentStatus, Digest, Rule } from './api'
 import {
   agentState,
@@ -24,6 +25,8 @@ import {
   settingsValues,
   wakeStateText,
 } from './format'
+import { pluralize } from '../../patterns/pluralize'
+import { formatUsd } from '../../patterns/numberFormat'
 
 export function agentHeader(
   status: AgentStatus,
@@ -66,7 +69,7 @@ export function agentNotes(status: AgentStatus) {
 }
 
 function usd(amount: number): string {
-  return amount > 0 && amount < 0.01 ? 'under $0.01' : `$${amount.toFixed(2)}`
+  return amount > 0 && amount < 0.01 ? 'under $0.01' : formatUsd(amount)
 }
 
 function statusFacts(status: AgentStatus): Fact[] {
@@ -180,10 +183,10 @@ function rulesBody(
         </>
       )}
       {live.length === 0 ? (
-        <p>
-          No standing rules. Ask your agent in a chat to propose one, for example “tell me when the
-          pricing artifact changes”.
-        </p>
+        <StateView
+          state="empty"
+          message="No standing rules. Ask your agent in a chat to propose one, for example “tell me when the pricing artifact changes”."
+        />
       ) : (
         <>
           <FactList
@@ -202,7 +205,7 @@ function rulesBody(
 }
 
 function wakesBody(status: AgentStatus) {
-  if (status.batches.length === 0) return <p>No checks yet.</p>
+  if (status.batches.length === 0) return <StateView state="empty" message="No checks yet." />
   return (
     <FactList
       layout="columns"
@@ -210,7 +213,7 @@ function wakesBody(status: AgentStatus) {
         label: wakeStateText(wake),
         value: (
           <>
-            <Timestamp value={wake.created_at} /> — {plural(wake.events, 'event', 'events')}:{' '}
+            <Timestamp value={wake.created_at} /> — {pluralize(wake.events, 'event', 'events')}:{' '}
             {dispositionText(wake.dispositions)}
           </>
         ),
@@ -223,7 +226,11 @@ function wakesBody(status: AgentStatus) {
 function itemFacts(digest: Digest): Fact[] {
   return digest.items.map((item) => ({
     label: item.artifact_title ?? item.artifact_id,
-    value: item.artifact_url ? <a href={item.artifact_url}>{item.summary}</a> : item.summary,
+    value: item.artifact_url ? (
+      <AppLink href={item.artifact_url}>{item.summary}</AppLink>
+    ) : (
+      item.summary
+    ),
     key: item.id,
   }))
 }
@@ -285,7 +292,7 @@ function digestDetail(
         })}
       {digest.unavailable_count > 0 && (
         <p>
-          {plural(
+          {pluralize(
             digest.unavailable_count,
             'item no longer available',
             'items no longer available',
@@ -323,7 +330,12 @@ function digestsBody(
   if (digests.isPending || digests.data === undefined)
     return <StateView state="loading" message="Loading digests…" />
   if (digests.data.length === 0)
-    return <p>No digests yet. One arrives on a day your agent has something to report.</p>
+    return (
+      <StateView
+        state="empty"
+        message="No digests yet. One arrives on a day your agent has something to report."
+      />
+    )
   return (
     <LongList
       rows={digests.data}

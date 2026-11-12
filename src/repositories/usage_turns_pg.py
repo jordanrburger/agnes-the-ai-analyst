@@ -11,9 +11,7 @@ DuckDB-backed instance raises
 feature (post-A3)". Reach it only through
 ``src.repositories.usage_turns_repo()``, never by instantiating this class.
 
-This repository is deliberately narrow: it stores turns and answers four
-questions about them (one session's rows, one session's cache totals, one
-user's per-model totals, and a whole page of users' per-model totals). Cost is NOT computed here — pricing is a read-time
+Cost is NOT computed here: pricing is a read-time
 concern (``src/pricing.py``), so a price change re-prices history instead of
 freezing yesterday's rate into a stored column.
 
@@ -26,13 +24,15 @@ same rows.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+
+from src.llm_pricing import crosses_long_prompt, lowest_long_prompt_tokens
 
 #: Columns :meth:`insert_batch` writes, in statement order. ``extracted_at``
 #: is omitted on purpose — it is the row's arrival stamp and belongs to the
@@ -53,7 +53,11 @@ _INSERT_COLUMNS: Sequence[str] = (
     "occurred_at",
     "processor_version",
     "agent",
+    "long_prompt",
+    "prompts",
 )
+
+CLAUDE_CODE_SURFACE = "claude_code"
 
 #: Defaults for the columns a caller may legitimately not know. They mirror
 #: the table's own server defaults so a row written through this repository
@@ -61,7 +65,7 @@ _INSERT_COLUMNS: Sequence[str] = (
 _INSERT_DEFAULTS: dict[str, Any] = {
     "session_id": None,
     "user_id": None,
-    "surface": "claude_code",
+    "surface": CLAUDE_CODE_SURFACE,
     "parent_uuid": None,
     "model": None,
     "input_tokens": 0,
@@ -71,6 +75,7 @@ _INSERT_DEFAULTS: dict[str, Any] = {
     "occurred_at": None,
     "processor_version": 0,
     "agent": None,
+    "prompts": None,
 }
 
 _INSERT_SQL = sa.text(
@@ -78,7 +83,105 @@ _INSERT_SQL = sa.text(
     f"VALUES ({', '.join(f':{c}' for c in _INSERT_COLUMNS)}) ON CONFLICT (session_file, turn_uuid) DO NOTHING"
 )
 
+_PROMPTS_UPDATE_SQL = sa.text(
+    "UPDATE usage_turns u SET prompts = v.prompts "
+    "FROM unnest(CAST(:files AS text[]), CAST(:turn_uuids AS text[]), CAST(:prompts AS integer[])) "
+    "AS v(session_file, turn_uuid, prompts) "
+    "WHERE u.session_file = v.session_file AND u.turn_uuid = v.turn_uuid AND u.prompts IS DISTINCT FROM v.prompts"
+)
+
 _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+
+_TURN_DAYS_LOCK_NAMESPACE = 6130
+
+_TURN_DAYS_LOCK_KEYS_SQL = sa.text(
+    "SELECT DISTINCT hashtext(f) AS k FROM unnest(CAST(:files AS text[])) AS f ORDER BY k"
+)
+
+_TURN_DAYS_DELETE_SQL = sa.text("DELETE FROM usage_turn_days WHERE session_file = ANY(CAST(:files AS text[]))")
+
+LONG_PROMPT_TOKEN_COLUMNS = tuple(f"long_prompt_{c}" for c in _TOKEN_COLUMNS)
+
+
+LONG_PROMPT_AGGREGATES = ", ".join(
+    f"SUM(CASE WHEN long_prompt THEN {c} ELSE 0 END) AS {long_c}"
+    for c, long_c in zip(_TOKEN_COLUMNS, LONG_PROMPT_TOKEN_COLUMNS, strict=True)
+)
+
+TURN_DAY_AGGREGATES = (
+    "CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day, COUNT(*) AS turns, COUNT(occurred_at) AS placed, "
+    + ", ".join(f"SUM({c}) AS {c}" for c in _TOKEN_COLUMNS)
+    + ", "
+    + LONG_PROMPT_AGGREGATES
+    + ", CASE WHEN COUNT(prompts) = COUNT(*) THEN SUM(prompts) END AS prompts"
+)
+
+_TURN_DAYS_INSERT_SQL = sa.text(
+    "INSERT INTO usage_turn_days (session_file, user_id, model, day, turns, placed, "
+    f"{', '.join(_TOKEN_COLUMNS + LONG_PROMPT_TOKEN_COLUMNS)}, prompts) "
+    f"SELECT session_file, user_id, COALESCE(model, ''), {TURN_DAY_AGGREGATES} "
+    "FROM usage_turns WHERE session_file = ANY(CAST(:files AS text[])) GROUP BY 1, 2, 3, 4"
+)
+
+_TURN_DAYS_NEXT_FILES_SQL = sa.text(
+    "SELECT DISTINCT session_file FROM usage_turns WHERE session_file > :after ORDER BY session_file LIMIT :limit"
+)
+
+_TURN_DAYS_UNMODELLED_FILES_SQL = sa.text(
+    "SELECT DISTINCT session_file FROM usage_turn_days WHERE model IS NULL ORDER BY session_file LIMIT :limit"
+)
+
+_TURN_DAYS_HEAL_BATCH = 100
+
+_TURN_DAYS_ORPHAN_FILES_SQL = sa.text(
+    "SELECT DISTINCT d.session_file FROM usage_turn_days d "
+    "WHERE NOT EXISTS (SELECT 1 FROM usage_turns t WHERE t.session_file = d.session_file)"
+)
+
+
+def _long_prompt_call(row: Mapping[str, Any]) -> bool:
+    return row["surface"] == CLAUDE_CODE_SURFACE and crosses_long_prompt(
+        row["model"],
+        input_tokens=int(row["input_tokens"] or 0),
+        cache_read_tokens=int(row["cache_read_tokens"] or 0),
+        cache_creation_tokens=int(row["cache_creation_tokens"] or 0),
+    )
+
+
+def refresh_long_prompt_flags_in(conn: sa.Connection, session_files: Sequence[str]) -> None:
+    lowest = lowest_long_prompt_tokens()
+    rows = conn.execute(
+        sa.text(
+            "SELECT id, surface, model, input_tokens, cache_read_tokens, cache_creation_tokens, long_prompt "
+            "FROM usage_turns WHERE session_file = ANY(CAST(:files AS text[])) AND (long_prompt OR "
+            "input_tokens + cache_read_tokens + cache_creation_tokens > :lowest)"
+        ),
+        {"files": list(session_files), "lowest": -1 if lowest is None else lowest},
+    ).mappings()
+    changed = [{"id": r["id"], "flag": not r["long_prompt"]} for r in rows if _long_prompt_call(r) != r["long_prompt"]]
+    if changed:
+        conn.execute(sa.text("UPDATE usage_turns SET long_prompt = :flag WHERE id = :id"), changed)
+
+
+def refresh_turn_days_in(conn: sa.Connection, session_files: Iterable[str]) -> None:
+    wanted = {f for f in session_files if f}
+    if not wanted:
+        return
+    wanted.update(conn.execute(_TURN_DAYS_UNMODELLED_FILES_SQL, {"limit": _TURN_DAYS_HEAL_BATCH}).scalars())
+    files = list(wanted)
+    for key in conn.execute(_TURN_DAYS_LOCK_KEYS_SQL, {"files": files}).scalars().all():
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(:ns, :key)"), {"ns": _TURN_DAYS_LOCK_NAMESPACE, "key": key})
+    conn.execute(_TURN_DAYS_DELETE_SQL, {"files": files})
+    conn.execute(_TURN_DAYS_INSERT_SQL, {"files": files})
+
+
+def delete_turns_in(conn: sa.Connection, session_files: Sequence[str]) -> int:
+    deleted = conn.execute(
+        sa.text("DELETE FROM usage_turns WHERE session_file = ANY(CAST(:files AS text[]))"),
+        {"files": list(session_files)},
+    ).rowcount
+    refresh_turn_days_in(conn, session_files)
+    return deleted or 0
 
 
 def _coerce_dt(value: Any) -> datetime | None:
@@ -127,7 +230,9 @@ class UsageTurnsPgRepository:
         if not materialized:
             return 0
         with self._engine.begin() as conn:
-            return self._insert(conn, materialized)
+            inserted = self._insert(conn, materialized)
+            refresh_turn_days_in(conn, [row["session_file"] for row in materialized])
+            return inserted
 
     def supersede_for_session_file(
         self,
@@ -170,6 +275,7 @@ class UsageTurnsPgRepository:
                 },
             ).fetchall()
             inserted = self._insert(conn, kept)
+            refresh_turn_days_in(conn, [session_file])
         return {"inserted": inserted, "removed": len(removed), "elsewhere": sorted(elsewhere)}
 
     def replace_for_session_file_in(
@@ -180,6 +286,8 @@ class UsageTurnsPgRepository:
         *,
         surface: str,
         user_id: str | None = None,
+        since: datetime | None = None,
+        recheck: Iterable[str] = (),
     ) -> dict[str, Any]:
         materialized = [dict(r) for r in rows]
         for row in materialized:
@@ -191,13 +299,19 @@ class UsageTurnsPgRepository:
         if user_id is not None:
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"usage_turns:{user_id}"})
             elsewhere = self._recorded_elsewhere(
-                conn, session_file, [row["turn_uuid"] for row in materialized], user_id=user_id, surface=surface
+                conn,
+                session_file,
+                [row["turn_uuid"] for row in materialized] + list(recheck),
+                user_id=user_id,
+                surface=surface,
             )
+        window = " AND occurred_at >= :since" if since else ""
         removed = conn.execute(
-            sa.text("DELETE FROM usage_turns WHERE session_file = :session_file RETURNING 1"),
-            {"session_file": session_file},
+            sa.text("DELETE FROM usage_turns WHERE session_file = :session_file" + window + " RETURNING 1"),
+            {"session_file": session_file, "since": since},
         ).fetchall()
         inserted = self._insert(conn, [row for row in materialized if row["turn_uuid"] not in elsewhere])
+        refresh_turn_days_in(conn, [session_file])
         return {"inserted": inserted, "removed": len(removed), "elsewhere": sorted(elsewhere)}
 
     def turns_recorded_elsewhere(
@@ -234,28 +348,71 @@ class UsageTurnsPgRepository:
             values = {**_INSERT_DEFAULTS, **row}
             values["id"] = row.get("id") or str(uuid4())
             values["occurred_at"] = _coerce_dt(values.get("occurred_at"))
+            values["long_prompt"] = _long_prompt_call(values)
             params.append({column: values[column] for column in _INSERT_COLUMNS})
         if not params:
             return 0
-        return conn.execute(_INSERT_SQL, params).rowcount
+        inserted = conn.execute(_INSERT_SQL, params).rowcount
+        if inserted == len(params):
+            return inserted
+        counted = {
+            (row["session_file"], row["turn_uuid"]): row["prompts"]
+            for row in reversed(params)
+            if row["prompts"] is not None
+        }
+        if counted:
+            conn.execute(
+                _PROMPTS_UPDATE_SQL,
+                {
+                    "files": [key[0] for key in counted],
+                    "turn_uuids": [key[1] for key in counted],
+                    "prompts": list(counted.values()),
+                },
+            )
+        return inserted
 
     def delete_for_session_files(self, session_files: Sequence[str]) -> int:
         wanted = [f for f in dict.fromkeys(session_files) if f]
         if not wanted:
             return 0
         with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text("DELETE FROM usage_turns WHERE session_file = ANY(:files)"),
-                {"files": wanted},
-            )
-        return result.rowcount or 0
+            return delete_turns_in(conn, wanted)
 
     def delete_for_user(self, user_id: str) -> int:
         if not user_id:
             return 0
         with self._engine.begin() as conn:
-            result = conn.execute(sa.text("DELETE FROM usage_turns WHERE user_id = :uid"), {"uid": user_id})
-        return result.rowcount or 0
+            deleted = conn.execute(
+                sa.text(
+                    "WITH d AS (DELETE FROM usage_turns WHERE user_id = :uid RETURNING session_file) "
+                    "SELECT session_file, COUNT(*) FROM d GROUP BY session_file"
+                ),
+                {"uid": user_id},
+            ).all()
+            refresh_turn_days_in(conn, [row[0] for row in deleted])
+        return sum(row[1] for row in deleted)
+
+    def rebuild_turn_days(self, *, batch_size: int = 500) -> int:
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
+        after = ""
+        rebuilt = 0
+        while True:
+            with self._engine.connect() as conn:
+                files = conn.execute(_TURN_DAYS_NEXT_FILES_SQL, {"after": after, "limit": batch_size}).scalars().all()
+            if not files:
+                break
+            with self._engine.begin() as conn:
+                refresh_long_prompt_flags_in(conn, files)
+                refresh_turn_days_in(conn, files)
+            rebuilt += len(files)
+            after = files[-1]
+        with self._engine.connect() as conn:
+            orphans = conn.execute(_TURN_DAYS_ORPHAN_FILES_SQL).scalars().all()
+        for start in range(0, len(orphans), batch_size):
+            with self._engine.begin() as conn:
+                refresh_turn_days_in(conn, orphans[start : start + batch_size])
+        return rebuilt
 
     # ------------------------------------------------------------------- read
 
@@ -390,57 +547,3 @@ class UsageTurnsPgRepository:
         totals["turns"] = sum(m["turns"] for m in by_model)
         totals["by_model"] = by_model
         return totals
-
-    def totals_by_model_for_users(self, since: datetime, user_ids: Sequence[str]) -> list[dict[str, Any]]:
-        """Per-``(user, model)`` token sums for a whole page of users, in ONE
-        query.
-
-        The bulk twin of :meth:`totals_for_user`'s ``by_model``, and it exists
-        for the same reason the summary side grew
-        ``tokens_by_model_for_users``: the adoption leaderboard prices up to
-        100 rows at a time, and one read per row is what made that page slow
-        enough to be a review finding. Same window semantics as
-        :meth:`totals_for_user` — ``occurred_at``, so a turn with no timestamp
-        cannot be placed in the window and is dropped rather than counted as
-        "now" — and the same ``model=None`` grouping for a turn whose model was
-        never recorded.
-
-        Takes an absolute ``since`` rather than ``since_days`` because the
-        caller (``app/services/usage_stats.costs_for_users``) already holds
-        one, and re-deriving it here would let the two reads it reconciles
-        disagree about where the window starts by however long the page took.
-
-        Returns one row per ``(user_id, model)`` pair::
-
-            [{"user_id": …, "model": …, "input_tokens": …, "output_tokens": …,
-              "cache_read_tokens": …, "cache_creation_tokens": …, "turns": …}]
-
-        Unordered: the caller groups by user and prices each model group, so
-        row order carries no meaning. An empty ``user_ids`` returns ``[]``
-        without querying — an empty page must never become an unfiltered scan.
-        """
-        if not user_ids:
-            return []
-        sums = ", ".join(f"COALESCE(SUM({c}), 0) AS {c}" for c in _TOKEN_COLUMNS)
-        with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        f"SELECT user_id, model, {sums}, COUNT(*) AS turns FROM usage_turns "
-                        "WHERE occurred_at >= :since AND user_id IN :uids "
-                        "GROUP BY user_id, model"
-                    ).bindparams(sa.bindparam("uids", expanding=True)),
-                    {"since": since, "uids": list(user_ids)},
-                )
-                .mappings()
-                .all()
-            )
-        return [
-            {
-                "user_id": r["user_id"],
-                "model": r["model"],
-                **{c: int(r[c]) for c in _TOKEN_COLUMNS},
-                "turns": int(r["turns"]),
-            }
-            for r in rows
-        ]

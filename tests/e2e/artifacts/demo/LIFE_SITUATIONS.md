@@ -148,7 +148,7 @@ The numbers come from the technical account, allowed for Finance and Leadership 
 [Artifact page]({{P11_PAGE}}) · [Reader link]({{P11_READER}})
 
 1. **Versions** lists seven; v2 to v7 each carry a note saying what changed.
-2. **Compare with head** on v1, then switch to side by side: changed passages are highlighted
+2. **Compare with current version** on v1, then switch to side by side: changed passages are highlighted
    and both sides scroll together (the **Scroll both versions together** box turns it off).
 3. Compare v5 with the head: fewer changes.
 

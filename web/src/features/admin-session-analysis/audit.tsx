@@ -1,6 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
-import { IndexBody, KpiTiles, ViewTabs, type Column, type KpiTile } from '../../patterns'
+import { IndexBody, KpiTiles, Pager, ViewTabs, type Column, type KpiTile } from '../../patterns'
 import {
   FLAGGED_PAGE_SIZE,
   type Audit,
@@ -9,8 +8,9 @@ import {
   type FacetRow,
   type SessionAnalysisApi,
 } from './api'
-import { OutcomeChip, Pager, QUALITY_LABELS, rowKey } from './conversations'
-import { fmtN, humanize, pct } from './format'
+import { OutcomeChip, QUALITY_LABELS, rowKey } from './conversations'
+import { fmtN, pct, placementLabel } from './format'
+import { NO_CATEGORIES } from './overview'
 import { FLAGS, hrefFor, type SaSearch } from './search'
 
 export function auditTiles(audit: Audit): KpiTile[] {
@@ -27,38 +27,35 @@ export function auditTiles(audit: Audit): KpiTile[] {
       footnote: `${fmtN(audit.contradictions)} where the verdict fights the sentiment`,
     },
     {
-      label: 'Not placed',
-      value: share(audit.uncategorised),
-      footnote: `${fmtN(audit.uncategorised)} in "other" or no category — the vocabulary may not fit`,
+      label: 'Unplaced',
+      value: audit.taxonomy.available ? share(audit.unplaced) : '—',
+      footnote: audit.taxonomy.available
+        ? `${fmtN(audit.unplaced)} not in any Conversation Category yet`
+        : NO_CATEGORIES,
     },
     {
       label: 'Missing label or summary',
       value: share(audit.unlabelled),
       footnote: `${fmtN(audit.unlabelled)} the extractor left unnamed`,
     },
-    {
-      label: 'Model opinion only',
-      value: share(audit.verdict_only),
-      footnote: `${fmtN(audit.verdict_only)} with no feedback or recorded error behind them`,
-    },
   ]
 }
 
 export function AuditTiles({ audit }: { audit: Audit }) {
-  return <KpiTiles label="Extraction quality" tiles={auditTiles(audit)} columns={3} />
+  return <KpiTiles label="Extraction quality" tiles={auditTiles(audit)} columns={4} />
 }
 
 const CHECK_COUNTS: Record<FacetFlag, keyof Audit> = {
   low_confidence: 'low_confidence',
   contradiction: 'contradictions',
-  uncategorised: 'uncategorised',
+  unplaced: 'unplaced',
   unlabelled: 'unlabelled',
 }
 
 const FLAG_TONE: Record<FacetFlag, string> = {
   low_confidence: 'low confidence',
   contradiction: 'contradiction',
-  uncategorised: 'not placed',
+  unplaced: 'unplaced',
   unlabelled: 'no label',
 }
 
@@ -74,10 +71,10 @@ function flaggedColumns(): Column<FacetRow>[] {
         </span>
       ),
     },
-    { id: 'category', header: 'Category', cell: (row) => humanize(row.task_category, '—') },
+    { id: 'category', header: 'Category', cell: placementLabel },
     {
       id: 'confidence',
-      header: 'Conf.',
+      header: 'Confidence',
       cell: (row) => (row.task_success_confidence != null ? row.task_success_confidence : '—'),
     },
     {
@@ -110,13 +107,13 @@ export function CheckTabs({
           id: 'any',
           label: QUALITY_LABELS.any,
           count: audit.flagged,
-          href: hrefFor({ ...search, check: undefined }),
+          href: hrefFor({ ...search, check: undefined, page: undefined }),
         },
         ...FLAGS.map((flag) => ({
           id: flag,
           label: QUALITY_LABELS[flag],
           count: audit[CHECK_COUNTS[flag]] as number,
-          href: hrefFor({ ...search, check: flag }),
+          href: hrefFor({ ...search, check: flag, page: undefined }),
         })),
       ]}
       activeId={search.check ?? 'any'}
@@ -130,6 +127,7 @@ export function FlaggedTable({
   days,
   corpus,
   check,
+  page,
   openKey,
   onOpen,
 }: {
@@ -137,12 +135,12 @@ export function FlaggedTable({
   days: number
   corpus: Corpus
   check: FacetFlag | undefined
+  page: number
   openKey: string | null
   onOpen: (row: FacetRow) => void
 }) {
   const key = JSON.stringify([days, corpus, check])
-  const [page, setPage] = useState({ key, offset: 0 })
-  const offset = page.key === key ? page.offset : 0
+  const offset = (page - 1) * FLAGGED_PAGE_SIZE
   const query = useQuery({
     queryKey: ['admin-session-analysis', 'flagged', key, offset],
     queryFn: () =>
@@ -179,15 +177,11 @@ export function FlaggedTable({
         failed: 'Failed to load flagged conversations.',
       }}
       footer={
-        query.data ? (
+        query.data && query.data.total > FLAGGED_PAGE_SIZE ? (
           <Pager
-            offset={offset}
-            shown={query.data.rows.length}
-            total={query.data.total}
-            limit={FLAGGED_PAGE_SIZE}
-            busy={query.isPlaceholderData}
-            noun={label}
-            onChange={(next) => setPage({ key, offset: next })}
+            label="Flagged conversation pages"
+            page={page}
+            range={{ total: query.data.total, pageSize: FLAGGED_PAGE_SIZE, noun: label }}
           />
         ) : null
       }

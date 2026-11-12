@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { logoPlateBackground, useLogoPlate } from './logoPlate'
 
 export interface LogoOrMonogramProps {
   name: string
@@ -36,21 +37,30 @@ const BOX = {
 
 export function LogoOrMonogram({ name, src, seed, size = 28 }: LogoOrMonogramProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const { plate, onLoad } = useLogoPlate(src)
   if (src && failedSrc !== src) {
     const glyph = Math.round(size * 0.6)
     return (
       <span
         aria-hidden
         data-logo="image"
+        data-logo-plate={plate ?? undefined}
         style={{
           ...BOX,
           width: size,
           height: size,
-          background: 'var(--ds-surface)',
+          background: logoPlateBackground(plate),
           border: '1px solid var(--ds-border)',
         }}
       >
-        <img src={src} alt="" width={glyph} height={glyph} onError={() => setFailedSrc(src)} />
+        <img
+          src={src}
+          alt=""
+          width={glyph}
+          height={glyph}
+          onLoad={onLoad}
+          onError={() => setFailedSrc(src)}
+        />
       </span>
     )
   }

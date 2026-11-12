@@ -86,6 +86,14 @@ def _parse_or_none(value: str) -> Scope | None:
         return None
 
 
+def widens(current: str, proposed: str) -> bool:
+    now = _parse_or_none(current)
+    then = _parse_or_none(proposed)
+    if now is None or then is None:
+        return True
+    return now != then and now.kind != KIND_ALL
+
+
 @dataclass(frozen=True)
 class MemoryReader:
     everyone: bool

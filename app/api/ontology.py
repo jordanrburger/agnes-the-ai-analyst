@@ -50,7 +50,7 @@ from src.sharepoint_access.scope import ReadScope
 router = APIRouter(
     prefix="/api/admin/ontology",
     tags=["ontology"],
-    dependencies=[Depends(require_graph_enabled)],
+    dependencies=[Depends(require_admin), Depends(require_graph_enabled)],
 )
 
 # Document text is capped before it reaches the dry-run prompt, same
@@ -110,6 +110,7 @@ class OntologyImportOut(BaseModel):
 class OntologySaveOut(BaseModel):
     model: Dict[str, Any]
     report: str
+    reread_notice: Optional[Dict[str, Any]] = None
 
 
 class OntologyDryRunFact(BaseModel):
@@ -289,7 +290,7 @@ async def save_draft(draft_id: str, user: dict = Depends(require_admin)):
         user,
     )
     await run_in_threadpool(_mark_saved, draft_id, model["slug"])
-    return {"model": model, "report": report.render()}
+    return {"model": model, "report": report.render(), "reread_notice": model.get("reread_notice")}
 
 
 # ---------------------------------------------------------------------------
@@ -307,7 +308,7 @@ def _resolve_document_text(collection_id: str, file_id: str, user: dict, scope: 
     runs so a bad ``collection_id``/``file_id`` pair 404s rather than
     silently reading the wrong document.
     """
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
     from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
     if not file_corpora_repo().get(collection_id):
@@ -317,7 +318,7 @@ def _resolve_document_text(collection_id: str, file_id: str, user: dict, scope: 
         raise HTTPException(status_code=404, detail="file_not_found")
 
     user_id = user.get("id") if isinstance(user, dict) else None
-    if not user_id or not can_access_collection(user_id, collection_id):
+    if not user_id or not can_user_access_collection(user, collection_id):
         raise HTTPException(status_code=404, detail="file_not_found")
 
     if not scope.sp_allows_file(file_id):
@@ -429,14 +430,14 @@ def _make_extractor():
     config / env-var resolution, so an instance already set up for digests
     or corporate memory needs no separate configuration for this."""
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
     ai_config = (instance_config or {}).get("ai")
-    return create_extractor_from_env_or_config(ai_config)
+    return create_routed_extractor("semantic_layer", purpose="ontology_draft", ai_config=ai_config)
 
 
 @router.post("/dry-run", response_model=OntologyDryRunOut)

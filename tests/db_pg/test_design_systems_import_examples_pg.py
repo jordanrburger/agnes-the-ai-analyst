@@ -228,9 +228,7 @@ def test_the_list_previews_each_published_system_and_not_an_empty_one(state_back
     assert "swatches" not in listed["blank-pack"]
 
 
-def test_the_list_links_each_systems_fonts_from_allowed_hosts_only(
-    state_backend, seeded_app_both, fake_store, monkeypatch
-):
+def test_the_list_links_only_the_bundled_font_stylesheet(state_backend, seeded_app_both, fake_store):
     _skip_unless_pg(state_backend)
     import json
 
@@ -249,8 +247,4 @@ def test_the_list_links_each_systems_fonts_from_allowed_hosts_only(
         listed = {d["slug"]: d for d in c.get("/api/design-systems", headers=admin).json()["data"]}
         return listed["serif-pack"]["font_links"]
 
-    assert links() == ["/static/artifacts/fonts/fonts.css", playfair]
-
-    real_limits = ds_api._limits()
-    monkeypatch.setattr(ds_api, "_limits", lambda: dataclasses.replace(real_limits, font_hosts=()))
     assert links() == ["/static/artifacts/fonts/fonts.css"]

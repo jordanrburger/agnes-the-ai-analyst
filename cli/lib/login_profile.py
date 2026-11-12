@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import click
 import typer
 
 from cli.config import _same_server, load_config, resolve_server_url
@@ -23,7 +22,10 @@ def _ask(name: str, current: str, target: str, suggestion: ProfileSuggestion) ->
     typer.echo(f"  1) Keep it, sign in to {target} as {kind} profile '{suggestion.name}'")
     typer.echo(f"  2) Replace: point profile '{name}' at {target}")
     typer.echo("  3) Cancel")
-    choice = typer.prompt("Choose", default="1", type=click.Choice(["1", "2", "3"]), show_choices=False)
+    choice = typer.prompt("Choose", default="1", show_choices=False)
+    while choice not in ("1", "2", "3"):
+        typer.echo(f"Error: {choice!r} is not one of '1', '2', '3'.")
+        choice = typer.prompt("Choose", default="1", show_choices=False)
     if choice == "3":
         typer.echo("Cancelled. Nothing was changed.")
         raise typer.Exit(1)

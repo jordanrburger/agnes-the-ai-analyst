@@ -45,6 +45,9 @@ def readable_sets_for(user_id: str | None) -> ReadableSets:
 def invalidate() -> None:
     with _lock:
         _entries.clear()
+    from src.sharepoint_access import source_scopes
+
+    source_scopes.invalidate()
 
 
 def publish_invalidation() -> None:
