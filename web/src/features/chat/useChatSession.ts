@@ -107,7 +107,7 @@ export interface ChatSessionOptions {
   memoryOff: () => boolean
   pickedAgent: () => string | null
   onAgentRefused: () => void
-  applyModel?: (chatId: string) => Promise<void>
+  applyModel?: (chatId: string, created: boolean) => Promise<void>
   onRestoreContext: (taken: ComposerContext) => void
   onFrame?: (frame: ServerFrame) => void
   openSocket?: OpenSocket
@@ -1216,9 +1216,10 @@ export const useChatSession = ({
       context: ComposerContext = EMPTY_CONTEXT,
     ) => {
       let id: string
+      const created = live.current.chatId === null
       try {
         id = await ensureChat()
-        await live.current.applyModel?.(id)
+        await live.current.applyModel?.(id, created)
         await carryUploads(uploads, extras, id)
       } catch (error: unknown) {
         const typed = stripLines(text, extras.uploads)

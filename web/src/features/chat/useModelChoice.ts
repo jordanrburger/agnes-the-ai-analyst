@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
-import { errorCode, type ChatApi, type SessionRow } from './api'
-import { ModelChoiceRefused, cacheIsWarm, isRefusal, refusalCopy } from './modelChoice'
+import { errorCode, errorStatus, type ChatApi, type SessionRow } from './api'
+import { ModelChoiceRefused, NOT_SENT, cacheIsWarm, isRefusal, refusalCopy } from './modelChoice'
 
 interface Held {
   chatId: string | null
@@ -36,6 +36,7 @@ export const useModelChoice = ({
   const [held, setHeld] = useState<Held | null>(null)
   const [asking, setAsking] = useState<{ model: string | null } | null>(null)
   const ended = useRef({ chatId, at: 0 })
+  const applying = useRef<{ id: string; done: Promise<void> } | null>(null)
   useEffect(() => {
     if (!streaming) return
     return () => {
@@ -56,6 +57,7 @@ export const useModelChoice = ({
   })
 
   const models = offered.data?.models ?? []
+  const failed = offered.isError && offered.data === undefined
   const locked = (chatId === null ? agentModel : row?.agent_model) ?? null
   const eligible = chatId === null || (row?.surface === 'web' && Boolean(row.agent_id))
   const current =
@@ -71,8 +73,8 @@ export const useModelChoice = ({
     )
 
   return {
-    visible: !off && eligible && (models.length > 0 || offered.isError),
-    failed: offered.isError,
+    visible: !off && eligible && (models.length > 0 || failed),
+    failed,
     models,
     current,
     locked,
@@ -95,21 +97,29 @@ export const useModelChoice = ({
       setAsking(null)
     },
     cancel: () => setAsking(null),
-    apply: async (id: string) => {
-      if (!held || held.applied || held.model === null) return
-      if (held.chatId !== null && held.chatId !== id) return
-      const model = held.model
-      try {
-        await client.setModel(id, model)
-        setHeld({ chatId: id, model, applied: true })
-      } catch (error) {
-        const code = errorCode(error)
-        setHeld(isRefusal(code) ? null : { chatId: id, model, applied: false })
-        toast.error(refusalCopy(code))
-        throw new ModelChoiceRefused()
-      } finally {
-        void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] })
+    apply: (id: string, created: boolean): Promise<void> => {
+      if (applying.current?.id === id) return applying.current.done
+      if (!held || held.applied || held.model === null) return Promise.resolve()
+      if (held.chatId === null ? !created : held.chatId !== id) return Promise.resolve()
+      if (locked !== null) {
+        setHeld(null)
+        return Promise.resolve()
       }
+      const model = held.model
+      const done = client
+        .setModel(id, model)
+        .then(() => setHeld({ chatId: id, model, applied: true }))
+        .catch((error: unknown) => {
+          applying.current = null
+          if ([401, 403].includes(errorStatus(error))) throw error
+          const code = errorCode(error)
+          setHeld(isRefusal(code) ? null : { chatId: id, model, applied: false })
+          toast.error(`${refusalCopy(code)} ${NOT_SENT}`)
+          throw new ModelChoiceRefused()
+        })
+        .finally(() => queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] }))
+      applying.current = { id, done }
+      return done
     },
   }
 }

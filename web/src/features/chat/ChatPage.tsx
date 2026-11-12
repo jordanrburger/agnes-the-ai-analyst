@@ -456,7 +456,7 @@ export const ChatPage = ({
     memoryOff: () => memoryRef.current?.wantsOff() ?? false,
     pickedAgent: () => agentPickRef.current?.key ?? embeddedAgent,
     onAgentRefused: () => agentPickRef.current?.refuse(),
-    applyModel: (id) => modelRef.current?.apply(id) ?? Promise.resolve(),
+    applyModel: (id, created) => modelRef.current?.apply(id, created) ?? Promise.resolve(),
     onRestoreContext: (taken) => contextRestore.current(taken),
     onFrame: (frame) => {
       appPreview.onFrame(frame)
