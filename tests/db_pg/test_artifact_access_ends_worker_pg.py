@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import re
-
 import json
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
