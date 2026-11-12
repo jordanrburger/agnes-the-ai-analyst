@@ -1,8 +1,9 @@
 import { Button, Combobox, Select } from '@keboola/design'
 import { Globe, Lock, Search, User, Users } from '@keboola/design/icons'
 import { useEffect, useState } from 'react'
-import { DialogShell, ListRow, Note, StateView } from '../../patterns'
+import { DialogShell, ListRow, ListSearch, Note, StateView } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
+import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { SHARING_LABEL } from '../../patterns/sharing'
 import { copyText } from '../../patterns/useCopy'
 import type { AccessRequestItem, ArtifactDetail, ArtifactDetailApi, PageContext } from './api'
@@ -65,10 +66,17 @@ export function ArtifactShareDialog({
   const sharing = useArtifactSharing({ client, artifact, context, brand, enabled: open })
   const [pickerKey, setPickerKey] = useState(0)
   const [leaving, setLeaving] = useState(false)
+  const [recipientQuery, setRecipientQuery] = useState('')
   useEffect(() => {
-    if (open) setLeaving(false)
+    if (open) {
+      setLeaving(false)
+      setRecipientQuery('')
+    }
   }, [open])
   const draft = sharing.draft
+  const grants = (draft?.grants ?? []).filter((grant) =>
+    matchesAllTerms([grant.name, grant.email || ''], recipientQuery),
+  )
   const title = `Share “${artifact.title || 'Untitled'}”`
   const disabled = sharing.busy || !sharing.canShare
   const link = sharing.savedUrl
@@ -155,7 +163,26 @@ export function ArtifactShareDialog({
           mark={<User size={16} aria-hidden />}
           meta="Owner"
         />
-        {draft.grants.map((grant) => (
+        {(draft.grants.length > QUICK_FILTER_THRESHOLD || recipientQuery.trim() !== '') && (
+          <ListSearch
+            count={draft.grants.length}
+            noun={{ one: 'person or group', other: 'people and groups' }}
+            value={recipientQuery}
+            onChange={setRecipientQuery}
+          />
+        )}
+        {grants.length === 0 && recipientQuery && (
+          <StateView
+            state="nothing_found"
+            message="No people or groups match this search."
+            action={
+              <Button variant="invisible" onClick={() => setRecipientQuery('')}>
+                Clear search
+              </Button>
+            }
+          />
+        )}
+        {grants.map((grant) => (
           <ListRow
             key={grant.key}
             interactive={false}

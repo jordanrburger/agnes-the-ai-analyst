@@ -780,7 +780,8 @@ access, you can ask the owner for it. Sign in, then use the request page at
 [/artifacts-access](/artifacts-access) that the link sends you to, add a short
 message if you like (up to 1000 characters) and send it. The owner is told
 by their usual channels, and you see on the same page when the request is
-decided. Access is granted as **Reader**. A declined request cannot be sent
+decided. You ask only to read it; the owner chooses your role when sharing
+(**Reader** unless they pick another). A declined request cannot be sent
 again for seven days. You can only ask while you are signed in and hold the
 current link; a link that was rotated no longer works for this.
 
