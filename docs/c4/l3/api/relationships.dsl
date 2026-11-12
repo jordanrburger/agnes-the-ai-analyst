@@ -311,6 +311,7 @@ apiWorkflows -> apiMcpConnector "Sends workflow call actions (Linear, Slack) thr
 apiWorkflows -> apiQuery "Runs a workflow's fixed agnes.query statement as the workflow owner through the same catalog query path as POST /api/query, after comparing the tables it reads with the identities pinned at activation" "in-process"
 apiWorkflows -> apiVoice "Places an approved phone.call through the voice service and observes, cancels and settles it until its result is published" "in-process"
 apiWorkflows -> publicWeb "Reads the pages of a workflow's web.fetch step from its bound domains, over https port 443 only, through the SSRF-guarded client without credentials or cookies" "HTTPS"
+apiWorkflows -> apiDataApps "Starts the one granted service app job of an app.run_job step with its step key link in the same transaction, observes, stops and recovers it through that link" "in-process"
 apiWorkflows -> apiKnowledgeSearch "Searches one pinned collection as the workflow owner for agnes.search_collection, under the owner's read scope" "in-process"
 apiArtifacts -> wkArtifactsJobs "Queues an admin-triggered GC" "job queue"
 apiArtifacts -> otlpCollector "Usage telemetry test send" "HTTPS"

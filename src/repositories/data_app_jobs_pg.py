@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 _JOB_COLUMNS = "app_id, name, command, schedule, timeout_s, position, deployment_id, sha, defined_at, updated_at"
@@ -163,9 +164,12 @@ class DataAppJobsPgRepository:
         container_name: str,
         timeout_s: int,
         keep: int,
+        before_insert: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
         try:
             with self._engine.begin() as conn:
+                if before_insert is not None:
+                    before_insert(conn)
                 row = (
                     conn.execute(
                         sa.text(
@@ -197,6 +201,10 @@ class DataAppJobsPgRepository:
                         """
                         DELETE FROM data_app_job_runs
                         WHERE app_id = :app_id AND job_name = :job_name AND status <> 'running'
+                          AND NOT EXISTS (
+                            SELECT 1 FROM workflow_job_links l
+                            WHERE l.job_run_id = data_app_job_runs.id AND l.settled_at IS NULL
+                          )
                           AND id NOT IN (
                             SELECT id FROM data_app_job_runs
                             WHERE app_id = :app_id AND job_name = :job_name

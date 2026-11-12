@@ -32,6 +32,8 @@ def switch(monkeypatch):
             return state["on"]
         if name == "agent_workflows_engine":
             return state["engine"]
+        if name == "data_app_jobs":
+            return True
         return real(name, *a, **k)
 
     monkeypatch.setattr(switches, "switch_value", value)
@@ -453,6 +455,7 @@ trigger:
   schedule: every 15m
 budget:
   usd: 1
+  minutes: 9
 do:
   - sync:
       call: app.run_job
@@ -470,24 +473,8 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     import uuid
 
     from src.repositories import data_app_jobs_repo, data_apps_repo, users_repo
-    from src.workflows import contracts
     from src.workflows.job_grants import check_job_start
 
-    monkeypatch.setitem(
-        contracts.REGISTRY,
-        "app.run_job",
-        contracts.ActionContract(
-            name="app.run_job",
-            title="Run a service app job",
-            provider="agnes",
-            effect="write",
-            credential_source="owner_service",
-            retry="keyed",
-            destinations=(),
-            inputs=(contracts.InputField("app"), contracts.InputField("job")),
-            output_schema={"type": "object"},
-        ),
-    )
     c = seeded_app_both["client"]
     user, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
     switch["on"], switch["engine"] = False, True
