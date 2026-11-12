@@ -1270,7 +1270,7 @@ def owned_data_app_ids(user, conn=None, *, admin_sees_all: bool = True):
         # a silent truncation inside an authorization input fails *closed* —
         # the owner of an app past the cap would be denied their own data.
         r["id"]
-        for r in data_apps_repo().list(owner_user_id=user_id, include_drafts=True, limit=100000)
+        for r in data_apps_repo().list(owner_user_id=user_id, include_drafts=True, include_trashed=True, limit=100000)
     }
     return frozenset(owned | _collaborating_data_app_ids(user_id))
 
@@ -1283,11 +1283,12 @@ def _collaborating_data_app_ids(user_id: str) -> set[str]:
     )
 
     try:
-        roots = data_app_collaborators_repo().app_ids_for_user(
-            user_id, sorted(_user_group_ids(user_id))
-        )
+        roots = data_app_collaborators_repo().app_ids_for_user(user_id, sorted(_user_group_ids(user_id)))
     except RequiresPostgresBackend:
         return set()
+    if roots:
+        trashed = {row["id"] for row in data_apps_repo().list(include_drafts=True, trashed_only=True, limit=100000)}
+        roots = [root for root in roots if root not in trashed]
     if not roots:
         return set()
     ids = set(roots)
@@ -1310,6 +1311,8 @@ def is_data_app_owner(user_id: str, app_id: str, conn=None) -> bool:
         return False
     if row.get("owner_user_id") == user_id:
         return True
+    if row.get("trashed_at") is not None:
+        return False
     from app.auth.data_app_viewer import is_data_app_collaborator
 
     return is_data_app_collaborator(user_id, row)

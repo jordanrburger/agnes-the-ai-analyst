@@ -1251,7 +1251,9 @@ with unchanged queries keeps its numbers; with changed queries the numbers are
 computed again on the next open (per reader) or queued when you publish
 (shared).
 
-The author sets how often the data may be refreshed. Until the next refresh
+The author sets how often the data may be refreshed, no more often than the
+floor an admin sets for the instance (every 60 seconds by default); a shorter
+interval is refused. Until the next refresh
 is allowed, *Refresh data* in the document menu stays greyed out and says, in
 your local time, when it becomes available again; it turns back on by itself
 at that time.

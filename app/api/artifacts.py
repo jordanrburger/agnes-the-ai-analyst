@@ -91,7 +91,7 @@ from app.artifacts.export_response import TempFileResponse
 from app.auth.critical_actions import MAKE_PUBLIC, SHARE_WITH_EVERYONE, require_person_ok
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
-from app.cursor import MAX_OFFSET
+from app.cursor import MAX_INT4, MAX_OFFSET
 from app import instance_config
 from src.artifacts import covers, page_tree, semantic_search
 from src.artifacts.access_ends import UNSET
@@ -188,10 +188,27 @@ def _content_of(html: str | None, markdown: str | None, markdown_source: str | N
     return {"markdown": markdown}
 
 
+class ArtifactErrorDetail(BaseModel):
+    error: str
+    message: str
+    hint: str | None = None
+
+
+class ArtifactErrorResponse(BaseModel):
+    detail: ArtifactErrorDetail
+
+
 class DataSettingsUpdate(BaseModel):
     data_mode: Literal["none", "shared", "viewer"] | None = None
     data_identity_user_id: str | None = None
-    refresh_min_interval_s: int | None = None
+    refresh_min_interval_s: int | None = Field(
+        default=None,
+        le=MAX_INT4,
+        description=(
+            "Minimum seconds between refreshes. Must be at least the instance floor "
+            "`artifacts.limits.min_refresh_interval_s` (60 by default); a lower value answers 400 `invalid_content`."
+        ),
+    )
     remote_allowed: bool | None = None
     public_snapshot_allowed: bool | None = None
 
@@ -2122,7 +2139,20 @@ def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_s
     return svc.data_settings(pub["id"])
 
 
-@router.put("/{artifact_id}/data-settings", response_model=ArtifactDataSettings, response_model_exclude_unset=True)
+@router.put(
+    "/{artifact_id}/data-settings",
+    response_model=ArtifactDataSettings,
+    response_model_exclude_unset=True,
+    responses={
+        400: {
+            "model": ArtifactErrorResponse,
+            "description": (
+                "`invalid_content`: a setting is out of range, for example `refresh_min_interval_s` below the "
+                "instance floor `artifacts.limits.min_refresh_interval_s`."
+            )
+        }
+    },
+)
 def set_data_settings(
     body: DataSettingsUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
