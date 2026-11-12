@@ -65,7 +65,7 @@ def seed(repo, pg_engine_at_head):
             claim(corpus, node_id, **attrs)
         return node_id
 
-    def claim(corpus: str, node_id: str, **attrs) -> None:
+    def claim(corpus: str, node_id: str, document_status: str | None = None, **attrs) -> None:
         repo.add_claim(
             fact_id=node_id,
             corpus_file_id=files[corpus],
@@ -73,6 +73,7 @@ def seed(repo, pg_engine_at_head):
             file_sha256=f"sha-{corpus}",
             quote=f"q{next(quotes)}",
             attrs=attrs or None,
+            document_status=document_status,
         )
 
     def edge(src: str, dst: str, edge_type: str = "uses", corpus: str = COL_A, **attrs) -> str:
@@ -366,3 +367,19 @@ def test_rows_of_one_unit_in_a_missing_and_an_empty_group_both_survive_paging(re
             break
     assert seen == [(client, None), (client, "")]
 
+
+def test_a_final_value_wins_and_a_draft_only_value_is_left_out_unless_asked(repo, seed, monkeypatch):
+    monkeypatch.setattr("src.graph_document_status.enabled", lambda: True)
+    seed.node("product", price=100)
+    mixed = seed.node("product", price=200)
+    seed.claim(COL_A, mixed, document_status="DRAFT, not approved", price=999)
+    draft_only = seed.node("product", corpus=None)
+    seed.claim(COL_A, draft_only, document_status="Draft", price=50)
+    spec = AggregateSpec(metric="sum", node_type="product", attribute="price")
+
+    left_out = repo.aggregate(_scope(COL_A), spec)
+    included = repo.aggregate(_scope(COL_A), AggregateSpec(**{**spec.__dict__, "include_provisional": True}))
+
+    assert (left_out["value"], left_out["counted"], left_out["provisional"]) == (300, 2, 1)
+    assert (included["value"], included["counted"], included["provisional"]) == (350, 3, 1)
+    assert [row["id"] for row in included["rows"] if row.get("provisional")] == [draft_only]
