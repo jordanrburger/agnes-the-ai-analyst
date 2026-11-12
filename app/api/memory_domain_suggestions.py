@@ -92,7 +92,7 @@ def _serialize(r: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @public_router.post("", status_code=201, response_model=SuggestionCreatedResponse)
-async def suggest_domain(
+def suggest_domain(
     payload: SuggestRequest,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
