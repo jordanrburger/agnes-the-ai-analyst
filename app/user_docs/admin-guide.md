@@ -107,6 +107,13 @@ a Direct extract full refresh uses the export as well, so there is no warning,
 and a full-refresh table with a bucket and no row filters registered through the
 API or `agnes admin register-table` without a query mode becomes a Whole table.
 
+The day settings of an incremental or partitioned table have ranges: the
+incremental window from 0 days, the first-sync history from 1 to 36500 days
+and the initial-load chunk from 1 day. A value outside them is refused when
+you register or edit the table. A value saved before these ranges existed is
+kept as it is; if it already made the table's sync fail, the sync keeps
+failing until you edit the table.
+
 A partitioned Keboola table keeps its NUMERIC, DECIMAL and NUMBER columns as
 floating point, so large values can lose digits. When the `Mark partitioned
 Keboola tables whose numbers lose precision` setting on
@@ -433,6 +440,8 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   offered with no arguments. The schema must be a JSON object whose
   `properties` describe each argument and whose `required` lists only names
   from `properties`; argument names may not start with `__`.
+  A tool's `--rate-limit-pm` is calls per minute per person, 0 for no limit;
+  a negative value is refused.
   To change a registered tool without registering it again,
   `agnes admin mcp tool update <tool_id>` takes `--mutating` or
   `--no-mutating`, `--enabled` or `--disabled`, `--description` or `--description-file`, and

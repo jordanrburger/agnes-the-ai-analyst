@@ -44698,6 +44698,19 @@ export interface components {
              */
             label: string;
         };
+        /** ArtifactErrorDetail */
+        ArtifactErrorDetail: {
+            /** Error */
+            error: string;
+            /** Hint */
+            hint?: string | null;
+            /** Message */
+            message: string;
+        };
+        /** ArtifactErrorResponse */
+        ArtifactErrorResponse: {
+            detail: components["schemas"]["ArtifactErrorDetail"];
+        };
         /** ArtifactFacetAgent */
         ArtifactFacetAgent: {
             /** Agent Id */
@@ -52844,7 +52857,10 @@ export interface components {
             data_mode?: ("none" | "shared" | "viewer") | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
-            /** Refresh Min Interval S */
+            /**
+             * Refresh Min Interval S
+             * @description Minimum seconds between refreshes. Must be at least the instance floor `artifacts.limits.min_refresh_interval_s` (60 by default); a lower value answers 400 `invalid_content`.
+             */
             refresh_min_interval_s?: number | null;
             /** Remote Allowed */
             remote_allowed?: boolean | null;
@@ -55042,7 +55058,10 @@ export interface components {
             data_mode?: ("none" | "shared" | "viewer") | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
-            /** Refresh Min Interval S */
+            /**
+             * Refresh Min Interval S
+             * @description Minimum seconds between refreshes. Must be at least the instance floor `artifacts.limits.min_refresh_interval_s` (60 by default); a lower value answers 400 `invalid_content`.
+             */
             refresh_min_interval_s?: number | null;
             /** Remote Allowed */
             remote_allowed?: boolean | null;
@@ -121505,6 +121524,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactDataSettings"];
+                };
+            };
+            /** @description `invalid_content`: a setting is out of range, for example `refresh_min_interval_s` below the instance floor `artifacts.limits.min_refresh_interval_s`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactErrorResponse"];
                 };
             };
             /** @description Not authenticated */

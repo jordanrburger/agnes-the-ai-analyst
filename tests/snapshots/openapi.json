@@ -15479,6 +15479,47 @@
         "title": "ArtifactErrorConnection",
         "type": "object"
       },
+      "ArtifactErrorDetail": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ],
+        "title": "ArtifactErrorDetail",
+        "type": "object"
+      },
+      "ArtifactErrorResponse": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/ArtifactErrorDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "ArtifactErrorResponse",
+        "type": "object"
+      },
       "ArtifactFacetAgent": {
         "properties": {
           "agent_id": {
@@ -40738,12 +40779,14 @@
           "refresh_min_interval_s": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
                 "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "Minimum seconds between refreshes. Must be at least the instance floor `artifacts.limits.min_refresh_interval_s` (60 by default); a lower value answers 400 `invalid_content`.",
             "title": "Refresh Min Interval S"
           },
           "remote_allowed": {
@@ -41930,7 +41973,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -47456,12 +47499,14 @@
           "refresh_min_interval_s": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
                 "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "Minimum seconds between refreshes. Must be at least the instance floor `artifacts.limits.min_refresh_interval_s` (60 by default); a lower value answers 400 `invalid_content`.",
             "title": "Refresh Min Interval S"
           },
           "remote_allowed": {
@@ -101185,7 +101230,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -101198,7 +101243,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -101210,8 +101255,8 @@
           "max_history_days": {
             "anyOf": [
               {
-                "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "maximum": 36500.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -136034,7 +136079,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -136047,7 +136092,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -136059,8 +136104,8 @@
           "max_history_days": {
             "anyOf": [
               {
-                "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "maximum": 36500.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -136403,7 +136448,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -193870,6 +193915,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactErrorResponse"
+                }
+              }
+            },
+            "description": "`invalid_content`: a setting is out of range, for example `refresh_min_interval_s` below the instance floor `artifacts.limits.min_refresh_interval_s`."
           },
           "401": {
             "description": "Not authenticated"
