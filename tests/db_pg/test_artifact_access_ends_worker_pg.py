@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -142,7 +144,7 @@ def test_the_reminder_goes_once_inside_the_window_with_title_target_and_date(wor
     assert sent["email"][0]["to"] == "own1@test.com"
     assert _row(world, "a1", "everyone")["reminded_at"] is not None
     body = sent["inbox"][0][1]["body"]
-    assert EVERYONE_TEXT in body and "UTC" in body
+    assert EVERYONE_TEXT in body and re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC", body)
 
 
 def test_a_trashed_artifact_gets_no_reminder(world, sent):
@@ -150,7 +152,8 @@ def test_a_trashed_artifact_gets_no_reminder(world, sent):
     with world.begin() as conn:
         conn.execute(sa.text("UPDATE artifacts SET status = 'trashed' WHERE id = 'a1'"))
     _end("a1", "everyone", minutes=60)
-    _tick()
+    counts = _tick()
+    assert counts["reminded"] == 0 and counts["skipped"] == 1
     assert sent["email"] == [] and sent["telegram"] == [] and sent["inbox"] == []
 
 

@@ -85,7 +85,7 @@ def _record_ended(repo: Any) -> int:
     return recorded
 
 
-def _deliver(row: dict) -> list[str]:
+def _deliver(row: dict) -> list[str] | None:
     from app.notifications import inbox_envelope, publish_notification
     from app.worker.kinds_artifact_expiry import _send_people
     from src.artifacts import usage_telemetry
@@ -94,7 +94,7 @@ def _deliver(row: dict) -> list[str]:
 
     artifact = artifacts_repo().get(row["artifact_id"])
     if artifact is None or artifact.get("status") == "trashed":
-        return []
+        return None
     owner = users_repo().get_by_id(artifact.get("owner_user_id") or "")
     if owner is None or owner.get("active") is False:
         return ["owner"]
@@ -133,7 +133,7 @@ def _deliver(row: dict) -> list[str]:
 
 
 def _remind(repo: Any, hours: int) -> dict:
-    counts = {"reminded": 0, "failed": 0}
+    counts = {"reminded": 0, "failed": 0, "skipped": 0}
     if hours <= 0:
         return counts
     for row in repo.due_reminders(hours, BATCH):
@@ -153,7 +153,9 @@ def _remind(repo: Any, hours: int) -> dict:
         except Exception:
             logger.warning("artifacts-access-ends: reminder for %s raised", row["artifact_id"], exc_info=True)
             failed = ["delivery"]
-        if failed:
+        if failed is None:
+            counts["skipped"] += 1
+        elif failed:
             counts["failed"] += 1
             try:
                 repo.record_reminder_error(*key, "failed: " + ",".join(failed))
