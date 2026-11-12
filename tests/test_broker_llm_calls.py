@@ -294,7 +294,7 @@ def test_in_band_error_event_is_an_error_row_typed_by_the_provider(otel_broker, 
                 "error",
                 {
                     "type": "error",
-                    "error": {"type": "overloaded_error", "message": "SECRET-PROMPT-FRAGMENT upstream busy"},
+                    "error": {"type": "overloaded_error", "message": "upstream busy\nINJECTED " + "x" * 400},
                 },
             )
         ]
@@ -311,8 +311,9 @@ def test_in_band_error_event_is_an_error_row_typed_by_the_provider(otel_broker, 
     cut_logs = [r for r in caplog.records if "streamed completion cut" in r.getMessage()]
     assert len(cut_logs) == 1
     assert "overloaded_error" in cut_logs[0].getMessage()
-    assert "SECRET-PROMPT-FRAGMENT" not in cut_logs[0].getMessage()
-    assert "SECRET-PROMPT-FRAGMENT" not in json.dumps(row, default=str)
+    logged = cut_logs[0].getMessage()
+    assert f"upstream_error_message={('upstream busy INJECTED ' + 'x' * 277)!r}" in logged
+    assert "upstream busy" not in json.dumps(row, default=str)
     (span,) = otel_exporter.get_finished_spans()
     assert span.status.status_code.name == "ERROR"
     assert dict(span.attributes)["error.type"] == "overloaded_error"
