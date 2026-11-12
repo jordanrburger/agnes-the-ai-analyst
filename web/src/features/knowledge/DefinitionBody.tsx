@@ -93,6 +93,56 @@ function SavedQuerySql({ api, row }: { api: ApiClient; row: DefinitionRow }) {
   return sql ? <SqlDisclosure sql={sql} name={row.name} /> : null
 }
 
+function MetricCalculation({ api, row }: { api: ApiClient; row: DefinitionRow }) {
+  const detail = useQuery({
+    queryKey: ['knowledge', 'definitions', 'metric-detail', row.id] as const,
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/metrics/{metric_id}', { params: { path: { metric_id: row.id } } }),
+      ) as Promise<{
+        expression?: string | null
+        notes?: string[] | null
+        sql?: string | null
+      }>,
+    staleTime: STALE_MS,
+  })
+  if (detail.isPending)
+    return (
+      <SidePanelSection title="How it’s calculated">
+        <StateView state="loading" message="Loading the calculation" />
+      </SidePanelSection>
+    )
+  if (detail.isError)
+    return (
+      <SidePanelSection title="How it’s calculated">
+        <StateView
+          state="failed"
+          message="The calculation couldn’t be loaded."
+          action={stateAction('failed', undefined, undefined, () => void detail.refetch())}
+        />
+      </SidePanelSection>
+    )
+  const formula = (detail.data.expression ?? '').trim()
+  const rules = (detail.data.notes ?? []).map((note) => note.trim()).filter(Boolean)
+  const sql = (detail.data.sql ?? '').trim()
+  if (!formula && rules.length === 0 && !sql) return null
+  return (
+    <SidePanelSection title="How it’s calculated">
+      <div className="tw:flex tw:flex-col tw:gap-3">
+        {formula ? <CodeBlock code={formula} label={`Formula for ${row.name}`} wrap /> : null}
+        {rules.length > 0 ? (
+          <ul className="tw:m-0 tw:flex tw:list-disc tw:flex-col tw:gap-1 tw:pl-5">
+            {rules.map((rule) => (
+              <li key={rule}>{rule}</li>
+            ))}
+          </ul>
+        ) : null}
+        {sql ? <SqlDisclosure sql={sql} name={row.name} /> : null}
+      </div>
+    </SidePanelSection>
+  )
+}
+
 export interface DefinitionContext {
   api: ApiClient
   rows: readonly DefinitionRow[]
@@ -191,23 +241,7 @@ export function DefinitionBody({
           <ReadMore lines={4}>{row.glossary.text}</ReadMore>
         </SidePanelSection>
       ) : null}
-      {row.formula || row.rules.length > 0 || row.sql ? (
-        <SidePanelSection title="How it’s calculated">
-          <div className="tw:flex tw:flex-col tw:gap-3">
-            {row.formula ? (
-              <CodeBlock code={row.formula} label={`Formula for ${row.name}`} wrap />
-            ) : null}
-            {row.rules.length > 0 ? (
-              <ul className="tw:m-0 tw:flex tw:list-disc tw:flex-col tw:gap-1 tw:pl-5">
-                {row.rules.map((rule) => (
-                  <li key={rule}>{rule}</li>
-                ))}
-              </ul>
-            ) : null}
-            {row.sql ? <SqlDisclosure sql={row.sql} name={row.name} /> : null}
-          </div>
-        </SidePanelSection>
-      ) : null}
+      {row.kind === 'metric' ? <MetricCalculation api={ctx.api} row={row} /> : null}
       {row.kind === 'query' ? (
         <SidePanelSection title="How it’s calculated">
           <div className="tw:flex tw:flex-col tw:items-start tw:gap-3">

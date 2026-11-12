@@ -30,6 +30,7 @@ from app.resource_types import ResourceType
 from app.services.package_overview import named_package_tables
 from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
 from src.rbac import get_accessible_ids
+from src.request_memo import request_memo_scope
 from src.repositories import (
     data_packages_repo,
     memory_domains_repo,
@@ -332,7 +333,9 @@ class DefinitionUsage(BaseModel):
     usage: dict[str, list[DefinitionUsagePackage]]
 
 
-@router.get("/api/knowledge/definition-usage", response_model=DefinitionUsage)
+@router.get(
+    "/api/knowledge/definition-usage", response_model=DefinitionUsage, dependencies=[Depends(request_memo_scope)]
+)
 def knowledge_definition_usage(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -344,14 +347,23 @@ def knowledge_definition_usage(
         raise HTTPException(status_code=404, detail="knowledge_not_enabled")
     from app.library_definitions import definition_usage
 
-    packages = []
-    for pkg in data_packages_repo().list(limit=1000):
+    repo = data_packages_repo()
+    readable = []
+    for pkg in repo.list(limit=1000):
         try:
             require_readable_package(user, pkg, conn)
         except HTTPException:
             continue
-        names = [n for t in named_package_tables(pkg["id"]) for n in (t["name"], t["id"])]
-        packages.append({"slug": pkg["slug"], "name": pkg["name"], "table_names": names})
+        readable.append(pkg)
+    tables = repo.list_tables_for_packages([pkg["id"] for pkg in readable])
+    packages = [
+        {
+            "slug": pkg["slug"],
+            "name": pkg["name"],
+            "table_names": [name for table in tables[pkg["id"]] for name in (table["name"], table["id"])],
+        }
+        for pkg in readable
+    ]
     return {"usage": definition_usage(packages, user, conn)}
 
 
