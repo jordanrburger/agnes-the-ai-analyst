@@ -1063,7 +1063,8 @@ def _discard_cancelled_extraction(env: dict) -> None:
     import tempfile
 
     from connectors.keboola.extractor import discard_unpublished_build
-    from connectors.keboola.storage_api import get_temp_root, sweep_orphaned_scratch
+    from connectors.keboola.storage_api import get_temp_root, scratch_max_age_seconds, sweep_orphaned_scratch
+    from src.parquet_publish import sweep_orphaned_publish_temps
 
     repo_root = Path(__file__).parent.parent.parent
     extract_dir = repo_root / Path(env.get("DATA_DIR", "./data")) / "extracts" / "keboola"
@@ -1075,6 +1076,10 @@ def _discard_cancelled_extraction(env: dict) -> None:
         sweep_orphaned_scratch(root=get_temp_root() or tempfile.gettempdir())
     except Exception:
         logger.exception("could not sweep the scratch directories of a cancelled sync")
+    try:
+        sweep_orphaned_publish_temps(extract_dir, staged_max_age_seconds=scratch_max_age_seconds())
+    except Exception:
+        logger.exception("could not sweep the parquet publish temps of a cancelled sync in %s", extract_dir)
 
 
 def _invoke_keboola_extractor_subprocess(

@@ -115,8 +115,8 @@ default settings; a run that finishes before then is kept. A Keboola extraction
 is then stopped; a materialized query, custom connector or table profile that
 is already running finishes first, and the rest of the run is skipped. Tables
 the run had not reached keep the data of their last finished sync, and the
-stopped extraction's temporary database and download folders are removed (a
-half-written table file can stay until a later sync replaces it). One exception: when a sync of every table
+stopped extraction's temporary database, download folders and half-written
+table files are removed. One exception: when a sync of every table
 on an instance with several Keboola connections is cancelled after the first
 connection finished, the tables of the later connections are missing from the
 catalog until the next sync brings them back, as after a sync that timed out.

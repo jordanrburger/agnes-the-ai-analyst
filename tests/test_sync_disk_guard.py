@@ -121,7 +121,7 @@ def keboola_extract(monkeypatch, tmp_path):
     )
     calls: list[list[str]] = []
 
-    def extract(configs, env, errors, synced, merge=False):
+    def extract(configs, env, errors, synced, merge=False, cancel_event=None):
         calls.append([c["name"] for c in configs])
         data = tmp_path / "extracts" / "keboola" / "data"
         data.mkdir(parents=True, exist_ok=True)
