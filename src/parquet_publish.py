@@ -80,7 +80,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-import secrets
 import sys
 import time
 from collections.abc import Iterator
@@ -108,9 +107,13 @@ __all__ = [
 _UNSAFE_SEGMENT_CHARS = frozenset({"/", "\\", "\x00", "*", "?", "[", "]"})
 
 
+def _temp_token() -> str:
+    return os.urandom(_TEMP_TOKEN_BYTES).hex()
+
+
 def atomic_publish_temp_path(dest: Path | str) -> Path:
     dest = Path(dest)
-    return dest.parent / f"{dest.name}.{os.getpid()}.{secrets.token_hex(_TEMP_TOKEN_BYTES)}.tmp"
+    return dest.parent / f"{dest.name}.{os.getpid()}.{_temp_token()}.tmp"
 
 
 _OWNER_LOCK_SUFFIX = ".lock"
@@ -135,7 +138,7 @@ def _fd_is_path(fd: int, path: Path) -> bool:
 
 
 def _staged_lock_path(lock_path: Path) -> Path:
-    return lock_path.with_name(f"{lock_path.name}.{secrets.token_hex(_TEMP_TOKEN_BYTES)}{_STAGED_SUFFIX}")
+    return lock_path.with_name(f"{lock_path.name}.{_temp_token()}{_STAGED_SUFFIX}")
 
 
 def _hold_owner_lock(tmp: Path) -> int:
