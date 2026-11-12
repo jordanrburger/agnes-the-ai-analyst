@@ -633,8 +633,11 @@ def mark_session_restricted(
     """
     if not _SESSION_ID_RE.match(session_id):
         raise HTTPException(status_code=400, detail="session_id must match [A-Za-z0-9_-]{1,150}")
+    from app.instance_config import get_session_sensitivity_config
     from src.repositories import session_classification_repo
 
+    if get_session_sensitivity_config() is None:
+        raise HTTPException(status_code=404, detail={"error": "session_sensitivity_disabled"})
     changed = session_classification_repo().set_owner_restricted("analyst", session_id, str(user["id"]), body.restricted)
     log_safe(
         user_id=user["id"],

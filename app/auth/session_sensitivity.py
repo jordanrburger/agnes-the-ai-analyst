@@ -13,6 +13,12 @@ def actor_reaches_restricted(actor: Any, conn: Any = None) -> bool:
     return not super_admin_mode() or is_super_admin_session(actor, conn)
 
 
+def _sensitivity_on() -> bool:
+    from app.instance_config import get_session_sensitivity_config
+
+    return get_session_sensitivity_config() is not None
+
+
 def held_back_threads(source: str, thread_ids: Iterable[str | None]) -> dict[str, str | None]:
     ids = [t for t in thread_ids if t]
     if not ids:
@@ -41,7 +47,7 @@ def is_hidden_from(actor: Any, source: str, thread_id: str | None) -> bool:
 
 def denies_restricted_read(actor: Any, source: str, thread_id: str | None, via: str) -> bool:
     if not thread_id:
-        return False
+        return source == "analyst" and _sensitivity_on() and not actor_reaches_restricted(actor)
     held = held_back_threads(source, [thread_id])
     if thread_id not in held:
         return False

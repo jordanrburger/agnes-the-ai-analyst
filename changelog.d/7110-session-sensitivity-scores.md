@@ -15,4 +15,6 @@
   and held-back sessions are left out of the facets, topics, taxonomy and memory signals.
   A super admin's read of a held-back transcript is audited as
   `session_analysis.restricted_read`. A person can hold one of their own sessions back with
-  `PUT /api/upload/restricted-sessions/{session_id}`; it only adds to the decision.
+  `PUT /api/upload/restricted-sessions/{session_id}`; it only adds to the decision and answers 404 while the switch is off.
+  A transcript upload that carries no session id is refused to an admin who cannot read
+  restricted sessions while scoring is on.

@@ -46,3 +46,17 @@ def test_a_plain_admin_is_refused_a_held_session(monkeypatch):
     _held(monkeypatch, {"s1": "owner"}, reaches=False)
     assert visibility.denies_restricted_read({"id": "admin"}, "analyst", "s1", "admin_sessions")
     assert not visibility.denies_restricted_read({"id": "admin"}, "analyst", "s2", "admin_sessions")
+
+
+def test_a_transcript_without_a_session_id_is_refused_to_a_plain_admin(monkeypatch):
+    monkeypatch.setattr(visibility, "_sensitivity_on", lambda: True)
+    monkeypatch.setattr(visibility, "actor_reaches_restricted", lambda actor, conn=None: False)
+    assert visibility.denies_restricted_read({"id": "admin"}, "analyst", None, "test") is True
+    monkeypatch.setattr(visibility, "actor_reaches_restricted", lambda actor, conn=None: True)
+    assert visibility.denies_restricted_read({"id": "admin"}, "analyst", None, "test") is False
+
+
+def test_a_transcript_without_a_session_id_is_open_while_scoring_is_off(monkeypatch):
+    monkeypatch.setattr(visibility, "_sensitivity_on", lambda: False)
+    monkeypatch.setattr(visibility, "actor_reaches_restricted", lambda actor, conn=None: False)
+    assert visibility.denies_restricted_read({"id": "admin"}, "analyst", None, "test") is False

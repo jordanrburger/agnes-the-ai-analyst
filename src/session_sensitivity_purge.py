@@ -8,7 +8,7 @@ from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
 
-PURGE_PAGE = 200
+PURGE_PAGE = 1000
 ANALYST_SOURCE = "analyst"
 
 
@@ -25,7 +25,7 @@ def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str,
     cutoff = (now or datetime.now(UTC)) - timedelta(days=hold_days)
     for row in repo.due_for_purge(cutoff, PURGE_PAGE):
         thread_id = row["thread_id"]
-        if row["source"] != ANALYST_SOURCE or not row["user_id"]:
+        if row["source"] != ANALYST_SOURCE:
             continue
         if _purge_one(thread_id, row["user_id"], result["failed"]):
             repo.mark_purged(row["source"], thread_id)

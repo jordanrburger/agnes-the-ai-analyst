@@ -116,6 +116,7 @@ class SessionClassificationPgRepository:
                 .where(
                     effective == "not_saved",
                     _TABLE.c.purged_at.is_(None),
+                    _TABLE.c.user_id.is_not(None),
                     _TABLE.c.classified_at < before,
                 )
                 .order_by(_TABLE.c.classified_at)
