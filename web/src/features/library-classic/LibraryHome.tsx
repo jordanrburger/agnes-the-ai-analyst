@@ -220,7 +220,7 @@ function SectionHead({
   return (
     <div className="library-home__head">
       <div className="library-home__head-row">
-        <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
+        <h2 className="library-home__title" ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
           {title}
         </h2>
         {action}

@@ -1,10 +1,11 @@
 {
   "features/admin-app-usage/sections.tsx": 1,
+  "features/agent-sharing/TemplateShareRequests.tsx": 1,
   "features/agents-list/AgentsList.tsx": 1,
-  "features/agents-list/AgentsWelcome.tsx": 1,
-  "features/agents-list/TemplateDetail.tsx": 1,
+  "features/agents-list/AgentsWelcome.tsx": 3,
   "features/agents-list/TemplatesList.tsx": 1,
   "features/agnes-features/editorial.tsx": 2,
+  "features/artifact-access/AccessRequestPage.tsx": 2,
   "features/artifact-editor/WorkingCopiesSection.tsx": 1,
   "features/artifacts-filters/ArtifactExamples.tsx": 2,
   "features/artifacts-filters/ContentSystems.tsx": 1,
@@ -14,6 +15,7 @@
   "features/chat/ChatPage.tsx": 1,
   "features/chat/channel/ChannelHeader.tsx": 1,
   "features/data-apps-index/AppDetailsPanel.tsx": 1,
+  "features/error-page/ErrorPage.tsx": 1,
   "features/first-time-setup/FirstTimeSetupWizard.tsx": 1,
   "features/home/Explore.tsx": 1,
   "features/home/StatusFrame.tsx": 1,
@@ -24,5 +26,8 @@
   "features/login/LogoutPage.tsx": 1,
   "features/notifications/InboxList.tsx": 1,
   "features/privacy/PrivacyPage.tsx": 2,
-  "features/slack-bind/SlackBindPage.tsx": 6
+  "features/slack-bind/SlackBindPage.tsx": 6,
+  "routes/admin/ontology.tsx": 1,
+  "routes/admin/sso/test-result.tsx": 2,
+  "routes/cli/auth/start.tsx": 2
 }

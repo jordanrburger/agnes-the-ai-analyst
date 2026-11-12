@@ -24,6 +24,7 @@ export function rawTitleTags(source: string): number {
       /^h[12]$/.test(node.tagName.getText(sf))
     )
       found += 1
+    if (ts.isStringLiteral(node) && /^h[12]$/.test(node.text)) found += 1
     ts.forEachChild(node, visit)
   }
   visit(sf)
@@ -38,12 +39,13 @@ const found = ROOTS.flatMap(sourceFiles)
   .filter((u) => u.count > 0)
 
 const RULES =
-  'A page or record title is PageHeader, ListPaneHeader, ActorHeader or RecordTitle; a section under it is SectionTitle, SectionCard or IndexSection. They pick h1, h2 or h3 from where they sit and take their look from a class. See "Headings" in web/src/patterns/README.md.'
+  'A page or record title is PageHeader, ListPaneHeader, ActorHeader or RecordTitle; a section under it is SectionTitle or IndexSection, and a SectionCard right under a record title takes titleAs={usePaneSectionTag()}. They pick h1, h2 or h3 from where they sit and take their look from a class. See "Headings" in web/src/patterns/README.md.'
 
 describe('heading guard', () => {
   it('counts raw h1 and h2 elements, and nothing else', () => {
     expect(rawTitleTags('const a = <><h1>A</h1><h2 className="x">B</h2><h3>C</h3></>')).toBe(2)
     expect(rawTitleTags('const a = <RecordTitle>A</RecordTitle>')).toBe(0)
+    expect(rawTitleTags("const T = page ? 'h1' : 'h2'; const a = <Card.Title as=\"h2\" />")).toBe(3)
   })
 
   it('lets no new route or feature write its own h1 or h2', () => {

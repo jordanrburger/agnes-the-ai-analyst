@@ -816,7 +816,7 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
   color: var(--ds-accent-danger-ink);
 }
 
-.pattern-section .pattern-section__header .section-card__title {
+:where(.pattern-section .pattern-section__header) .section-card__title {
   font-weight: var(--fw-500, 500);
   letter-spacing: normal;
 }
@@ -11067,7 +11067,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   gap: 16px;
 }
 
-.library-home__head h2 {
+.library-home__title {
   margin: 0;
   font-size: var(--fs-18, 18px);
   line-height: var(--lhr-18);
