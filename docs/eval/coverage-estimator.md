@@ -90,38 +90,42 @@ half-width and how often the 95% interval holds the true value, for the admin an
 .venv/bin/python -m scripts.eval.coverage validate --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --out <results>/validation
 ```
 
-Results with seed 7 (`validation.md` holds every cell). Each range runs over the admin and the six readers; bias is in
-points.
+Results with seed 7, with the `person` → `staff` alias and the Korn–Graubard interval (`validation.md` holds every
+cell). Truth on stage1r for the admin: fact 0.938, attribute 0.941, edge 0.933, entity mention 0.987, entity exists
+0.9999, split 0.299. Each range runs over the admin and the six readers; bias is in points.
 
 | Design | Docs | Largest bias | Coverage, fact / attribute / edge | Coverage, entity mention / exists | Coverage, split |
 |---|---:|---:|---|---|---|
-| proportional 400, no take-all | 401 | 1.1 | 0.91–0.95 / **0.30–0.95** / 0.95–0.96 | **0.66–0.82** / **0.62–0.76** | **0.59–0.70** |
-| proportional 200 + take-all rule | 244 | 0.13 | 0.93–0.96 / 0.85–1.00 / 0.93–0.97 | 0.94–0.96 / 0.94–0.95 | 0.94–0.96 |
-| proportional 400 + take-all rule | 445 | 0.07 | 0.94–0.96 / 0.96–1.00 / 0.94–0.96 | 0.94–0.96 / 0.94–0.96 | 0.96–0.98 |
-| proportional 800 + take-all rule | 844 | 0.05 | 0.94–0.96 / 0.98–1.00 / 0.94–0.96 | 0.94–0.99 / 0.93–1.00 | 0.99–1.00 |
-| proportional 400 + every price list (card 1) | 497 | 0.10 | 0.94–0.95 / 0.96–1.00 / 0.95–0.96 | 0.94–0.95 / 0.94–0.96 | 0.97–0.98 |
+| proportional 400, no take-all | 401 | 0.99 | 0.93–0.95 / **0.39–0.96** / 0.95–0.96 | **0.63–0.73** / 1.00 | **0.59–0.70** |
+| proportional 200 + take-all rule | 244 | 0.12 | 0.94–0.97 / 0.85–1.00 / 0.95–0.98 | **0.80–0.87** / 1.00 | 0.94–0.96 |
+| proportional 400 + take-all rule | 445 | 0.07 | 0.95–0.96 / 0.96–1.00 / 0.95–0.97 | 0.88–0.94 / 0.99–1.00 | 0.96–0.99 |
+| proportional 800 + take-all rule | 844 | 0.04 | 0.94–0.96 / 0.99–1.00 / 0.95–0.97 | 0.93–0.98 / 1.00 | 0.99–1.00 |
+| proportional 400 + every price list (card 1) | 497 | 0.10 | 0.94–0.96 / 0.97–1.00 / 0.95–0.97 | 0.87–0.95 / 0.99–1.00 | 0.96–0.98 |
 
 - The estimator is unbiased in every cell, with or without the take-all stratum. Without it, intervals under-cover:
   the misses cluster in a few long price lists that a sample usually skips. For the four readers outside Ops, attribute
-  recall's interval holds the truth only 30–52% of the time at 400 documents: their attribute recall is about 98.5%,
+  recall's interval holds the truth only 39–55% of the time at 400 documents: their attribute recall is about 98.5%,
   and most of the attribute misses they can see sit in those lists.
 - The content rule (table parts, or 10 or more table rows) takes 45 documents whole and does as well as taking all 97
   price lists, which needs knowing the document kind in advance.
-- At 445 documents the half-widths are 1.2–1.7 points for fact recall, 0.4–0.9 for attributes, 2.7–3.9 for edges,
-  1.1–2.1 for entity recall and 1.3 for the split rate.
+- Entity mention recall (0.987) under-covers at 445 documents (0.88–0.94). Its sampled misses are rare and spread out (61
+  in 35 of 226 meeting notes, 32 in 27 of 650 project briefs), so a few hundred documents give an unstable variance;
+  844 documents give 0.93–0.98.
+- At 445 documents the half-widths are 1.2–1.8 points for fact recall, 0.4–0.9 for attributes, 2.8–4.1 for edges,
+  0.5–0.6 for entity mention, 0.1 for entity existence and 1.3 for the split rate.
 
 **Two-phase correction** (fact recall, 445 documents, B labels 25% of them and misses 5% of facts; 200 draws, 300 bootstrap
 replicates):
 
 | A misses, of facts the extractor found / missed | A alone: bias, coverage | Corrected: bias, sd, coverage | A–B agreement |
 |---|---|---|---:|
-| 3% / 3% | −0.02, 0.95 | 0.00, 0.60, 0.98 | 0.96 |
+| 3% / 3% | −0.02, 0.96 | 0.00, 0.60, 0.98 | 0.96 |
 | 3% / 15% | +0.77, **0.69** | −0.01, 0.75, 0.96 | 0.96 |
 | 3% / 30% | +1.66, **0.18** | −0.08, 0.86, 0.96 | 0.95 |
 
 **False merges** (synthetic merges of random same-type nodes on the stage1r graph, which has none of its own; 1,000 draws):
-the pair-check estimate is unbiased within 0.03 points at true rates of 0–5.3%, and the one-sided 95% bound holds in
-93–100% of draws. The 93% cell (10 merges, 1,500 checks) is noise at a rate where the exact coverage is 0.950.
+the pair-check estimate is unbiased within 0.02 points at true rates of 0–3.0%, and the one-sided 95% bound holds in
+95–100% of draws. An earlier run had one cell at 93%, noise at a rate where the exact coverage is 0.950.
 
 ## The paid labeller-error test (run 12 Nov 2026)
 
