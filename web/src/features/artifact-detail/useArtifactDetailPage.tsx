@@ -365,6 +365,24 @@ export function useArtifactDetailPage(
     window.addEventListener('hashchange', reveal)
     return () => window.removeEventListener('hashchange', reveal)
   }, [redesigned, artifactId, navigate, locationHash, manager])
+  const quickShare = Boolean(page.data?.context.quick_share_enabled)
+  useEffect(() => {
+    if (locationHash !== 'share' || !page.data) return
+    if (quickShare && owner && page.data.artifact.status !== 'trashed') {
+      setShareOpen(true)
+      void navigate({
+        href: `${window.location.pathname}${window.location.search}`,
+        replace: true,
+        resetScroll: false,
+      })
+    } else
+      void navigate({
+        href: `${window.location.pathname}${window.location.search}#pd-access`,
+        replace: true,
+        resetScroll: false,
+        hashScrollIntoView: true,
+      })
+  }, [locationHash, quickShare, owner, page.data, navigate])
   const [decisionFocus, setDecisionFocus] = useState<{ id: string; at: number } | null>(null)
 
   const showDecision = (id: string) => {
@@ -624,13 +642,14 @@ export function useArtifactDetailPage(
             Reopen as draft to edit
           </Button>
         ) : undefined
+      const headerShare = !editAction && context.quick_share_enabled && can.owner && !can.trashed
       const menu: OverflowMenuItem[] = [
         ...links.map((link) => ({
           label: `Copy ${link.label} link`,
           onSelect: () => void copyArtifactLink(link.url),
         })),
         ...(context.ask_url ? [{ label: `Ask ${brand}`, href: context.ask_url }] : []),
-        ...(can.owner && !can.trashed
+        ...(can.owner && !can.trashed && !headerShare
           ? [
               {
                 label: 'Share…',
@@ -749,7 +768,7 @@ export function useArtifactDetailPage(
         ) : undefined,
         secondaryAction:
           editAction ??
-          (context.quick_share_enabled && can.owner && !can.trashed ? (
+          (headerShare ? (
             <Button variant="secondary" onClick={() => setShareOpen(true)}>
               Share
             </Button>
@@ -1100,6 +1119,7 @@ export function useArtifactDetailPage(
                   publicLinks={context.public_links}
                   canShare={can.owner && !can.trashed}
                   canEditRules={can.manage && !can.trashed && !redesigned}
+                  onShare={context.quick_share_enabled ? () => setShareOpen(true) : undefined}
                 />
               }
               transfer={

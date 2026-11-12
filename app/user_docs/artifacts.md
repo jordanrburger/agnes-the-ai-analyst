@@ -627,7 +627,9 @@ missing access is resolved; it cannot silently remove hidden members.
 ### The Share dialog
 
 Where your administrator has turned on the Share dialog, **Share** at the top of
-an artifact you own opens one dialog, the way a shared document does elsewhere:
+an artifact you own opens one dialog, the way a shared document does elsewhere.
+**Share…** in an artifact's ⋯ menu on the [Artifacts](/artifacts) list opens the
+same dialog:
 
 - **People who ask for access** are listed first. Pick a role for each and
   choose **Share**, or **Decline**.

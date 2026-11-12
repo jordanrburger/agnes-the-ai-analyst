@@ -724,7 +724,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             <DropdownMenu.Item onSelect={() => ctx.onShareApp?.(row)}>Share…</DropdownMenu.Item>
           ) : (
             <DropdownMenu.Item asChild>
-              <AppLink href={ctx.detailsHref(row, 'pd-access')}>Share…</AppLink>
+              <AppLink href={ctx.detailsHref(row, 'share')}>Share…</AppLink>
             </DropdownMenu.Item>
           ))}
         {canEdit && !trashed && (

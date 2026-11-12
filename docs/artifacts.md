@@ -812,7 +812,10 @@ a mail scanner cannot share. The link carries no token; the owner signs in as
 usual, and the page says how a request answered elsewhere ended.
 
 **Share dialog** (`artifact_quick_share`). On the artifact page the owner's
-**Share** (header and ⋯ menu) opens one dialog: pending requests with a role
+**Share** opens one dialog — the header button (the ⋯ menu only while the
+header shows Edit), the sharing section's Share button, and the Artifacts
+list's **Share…**, which opens `/artifacts/{id}#share` (without the switch,
+`#share` lands on the sharing section) — pending requests with a role
 each, a people-and-groups picker, everyone with access and their role (Remove
 access), General access (Private, Everyone, Public link) and Copy link. It
 saves through the same sharing draft as the inline section (additive adds, one
