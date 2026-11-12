@@ -5,7 +5,7 @@ import json
 import os
 import re
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -710,12 +710,26 @@ def graph_problems(
     fixture: Fixture,
     read_type_map: Callable[[str], httpx.Response],
     askers: Iterable[str],
+    *,
+    merged_away: Mapping[str, int] | None = None,
+    read_all: Callable[[], Mapping[str, Any]] | None = None,
 ) -> list[str]:
     audience_of = {d.id: d.audience for d in fixture.documents}
     total = expected_counts(build.extracted, audience_of, None)
     if not total:
         return ["the saved build holds no nodes"]
     problems: list[str] = []
+    if merged_away is not None:
+        if read_all is None:
+            raise ValueError("merged_away needs read_all")
+        seen_all = {str(t["type"]): int(t["count"]) for t in read_all().get("types") or []}
+        for name in sorted(set(total) | set(seen_all) | set(merged_away)):
+            wanted = total.get(name, 0) - merged_away.get(name, 0)
+            if seen_all.get(name, 0) != wanted:
+                problems.append(
+                    f"the whole graph has {seen_all.get(name, 0)} of type {name}; the saved build says "
+                    f"{total.get(name, 0)}, less {merged_away.get(name, 0)} the resolver merged away, is {wanted}"
+                )
     for email in sorted(set(askers)):
         response = read_type_map(email)
         if response.status_code == 404:
@@ -728,6 +742,8 @@ def graph_problems(
         if not wanted:
             problems.append(f"{email} can read no document that has facts in the saved build")
         for name in sorted(set(wanted) | set(seen)):
+            if merged_away is not None and seen.get(name, 0) <= wanted.get(name, 0):
+                continue
             if seen.get(name, 0) != wanted.get(name, 0):
                 problems.append(
                     f"{email} sees {seen.get(name, 0)} of type {name}, the saved build says {wanted.get(name, 0)}"
@@ -735,13 +751,14 @@ def graph_problems(
     return problems
 
 
-def identity_problems(build: SavedBuild, fixture: Fixture, driver: Any) -> list[str]:
+def identity_problems(build: SavedBuild, fixture: Fixture, driver: Any, *, merged: bool = False) -> list[str]:
     audience_of = {d.id: d.audience for d in fixture.documents}
     problems: list[str] = []
     type_map = driver.call("GET", "/api/graph/type-map")
     seen_edges = {str(t["type"]): int(t["count"]) for t in type_map.get("edge_types") or []}
     wanted_edges = expected_edge_counts(build.extracted)
-    if seen_edges != wanted_edges:
+    over = any(seen_edges.get(name, 0) > wanted_edges.get(name, 0) for name in set(seen_edges) | set(wanted_edges))
+    if (over or not merged) and seen_edges != wanted_edges:
         problems.append(f"the stack's edge types are {seen_edges}, the saved build says {wanted_edges}")
     claimed = expected_ids(build.extracted, audience_of, None)
     for name, named in sorted(expected_ids(build.extracted, audience_of, None, endpoints_need_a_claim=False).items()):
@@ -832,10 +849,15 @@ def ingest_and_verify(
     documents = {d.id: d for d in fixture.documents}
     written = 0
     rejected: list[dict[str, Any]] = []
+    resolution: dict[str, Counter[str]] = defaultdict(Counter)
     for row in build.extracted:
         report = ingest_document(driver, documents[str(row["doc_id"])], row, collections)
         written += int(report.get("claims_written") or 0)
         rejected += [dict(r) | {"doc_id": row["doc_id"]} for r in report.get("claims_rejected") or []]
+        add_resolution(resolution, report)
+    resolved = {key: dict(sorted(counts.items())) for key, counts in sorted(resolution.items())}
+    if resolved:
+        log(f"build: resolution {json.dumps(resolved, sort_keys=True)}")
     if rejected:
         raise BuildFailed(f"the stack rejected {len(rejected)} claims of the saved build: {rejected[:5]}")
     people = driver.people()
@@ -848,11 +870,75 @@ def ingest_and_verify(
         )
 
     askers = [u["email"] for u in load_company()["users"]]
-    problems = graph_problems(build, fixture, read_type_map, askers) or identity_problems(build, fixture, driver)
+    merged = sum(resolution["merged"].values())
+    merged_away = resolver_merged_away(driver, merged) if merged else None
+    problems = graph_problems(
+        build,
+        fixture,
+        read_type_map,
+        askers,
+        merged_away=merged_away,
+        read_all=lambda: driver.call("GET", "/api/graph/type-map"),
+    ) or identity_problems(build, fixture, driver, merged=bool(merged))
     if problems:
         raise BuildFailed("the loaded graph does not match the saved build: " + "; ".join(problems))
     log(f"build: loaded {written} claims from {len(build.extracted)} documents; all {len(askers)} askers match")
-    return {"claims_written": written, "documents": len(build.extracted), "askers_checked": len(askers)}
+    return {
+        "claims_written": written,
+        "documents": len(build.extracted),
+        "askers_checked": len(askers),
+        "resolution": resolved,
+    }
+
+
+def resolver_merged_away(driver: Driver, merged: int) -> dict[str, int]:
+    by_type: Counter[str] = Counter()
+    cursor: str | None = None
+    while True:
+        params = {"limit": 200, **({"cursor": cursor} if cursor else {})}
+        response = httpx.get(
+            f"{driver.admin.base_url}/api/admin/graph/merges",
+            params=params,
+            headers={"Authorization": f"Bearer {driver.admin.token}"},
+            timeout=60.0,
+        )
+        if response.status_code == 404:
+            raise BuildFailed(
+                f"the resolver merged {merged} nodes while loading, and the merge log is off; turn on "
+                "graph_merge_tools so load-build can account for each merge by type"
+            )
+        response.raise_for_status()
+        page = response.json()
+        for entry in page.get("data") or []:
+            if (
+                entry.get("kind") == "merge"
+                and str(entry.get("applied_by") or "").startswith(RESOLVER_ACTOR)
+                and not entry.get("undone_at")
+            ):
+                by_type[str(entry["type"])] += 1
+        cursor = page.get("next_cursor")
+        if not page.get("has_more") or not cursor:
+            break
+    if sum(by_type.values()) != merged:
+        raise BuildFailed(
+            f"the ingest reports {merged} resolver merges, the merge log holds {sum(by_type.values())}: {dict(by_type)}"
+        )
+    return dict(sorted(by_type.items()))
+
+
+def add_resolution(totals: dict[str, Counter[str]], report: Mapping[str, Any]) -> None:
+    found = report.get("resolution") or {}
+    for key in ("attached", "not_attached", "merged"):
+        totals[key].update({str(k): int(v) for k, v in (found.get(key) or {}).items()})
+    for key in ("merges_refused", "merges_over_cap", "attaches_dropped", "proposed"):
+        if found.get(key):
+            totals["counts"][key] += int(found[key])
+    for item in report.get("review_items") or []:
+        if item.get("type") == "possible_duplicate_of":
+            totals["review_reasons"][str(item.get("reason") or "unknown")] += 1
+
+
+RESOLVER_ACTOR = "system:graph-resolver"
 
 
 def _checkpoint(
@@ -1155,12 +1241,31 @@ def pin_build(lock_path: Path, build: Path, *, version: str) -> Lock:
     return write_lock(spec, lock_path)
 
 
-def score_build(lock: Lock) -> dict[str, Any]:
+def score_build(lock: Lock, *, graph_dsn: str | None = None) -> dict[str, Any]:
     build = pinned_build(lock)
     fixture = load_fixture(lock)
     score = score_extraction(fixture.facts, build.extracted, fixture.heldout_facts)
-    if "evidence" in (lock.raw.get("files") or {}):
-        score["case_completeness"] = case_completeness(score, fixture.facts, load_jsonl(lock.file("evidence")))
+    has_evidence = "evidence" in (lock.raw.get("files") or {})
+    if graph_dsn is not None and not has_evidence:
+        raise BuildRefused(f"{lock.path.name} pins no evidence, so there are no cases to read the graph for")
+    if has_evidence:
+        evidence = load_jsonl(lock.file("evidence"))
+        score["case_completeness"] = case_completeness(fixture.facts, build.extracted, evidence)
+        if graph_dsn is not None:
+            from scripts.eval.graph_reader import mixed_nodes, read_graph
+
+            graph = read_graph(graph_dsn)
+            aliases = graph["aliases"]
+            mixed = mixed_nodes(fixture.facts, aliases)
+            score["graph"] = {
+                "case_completeness": case_completeness(
+                    fixture.facts, build.extracted, evidence, node_of=lambda i: aliases.get(i, i)
+                ),
+                "resolver_merges": graph["resolver_merges"],
+                "duplicate_review_edges": graph["duplicate_review_edges"],
+                "mixed_nodes": len(mixed),
+                "mixed_node_examples": mixed[:20],
+            }
     return score | {"build_provider": build.manifest.get("provider")}
 
 

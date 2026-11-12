@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,6 +26,8 @@ class Emitted:
     doc: str
     context: str = ""
     evidence: str = ""
+    subject_id: str = ""
+    object_id: str = ""
 
 
 def _slug(entity_id: Any) -> str:
@@ -43,11 +45,28 @@ def _context(claim: Mapping[str, Any], *parts: Any) -> str:
 
 
 def _attr_items(
-    claim: Mapping[str, Any], prefix: Any, subject: str, target: str | None, doc: str, context: str
+    claim: Mapping[str, Any],
+    prefix: Any,
+    ids: tuple[Any, Any],
+    doc: str,
+    context: str,
 ) -> list[Emitted]:
     evidence = normalise_text(" ".join(_quotes(claim)))
+    subject_id, object_id = (str(i or "") for i in ids)
+    target = _slug(object_id) if object_id else None
     return [
-        Emitted("attr", f"{prefix}.{attr}", subject, target, normalise_text(str(value)), doc, context, evidence)
+        Emitted(
+            "attr",
+            f"{prefix}.{attr}",
+            _slug(subject_id),
+            target,
+            normalise_text(str(value)),
+            doc,
+            context,
+            evidence,
+            subject_id,
+            object_id,
+        )
         for attr, value in (claim.get("attrs") or {}).items()
         if attr not in IDENTITY_ATTRS and value not in (None, "", [], {})
     ]
@@ -60,11 +79,24 @@ def emitted_facts(extracted: Iterable[Mapping[str, Any]]) -> list[Emitted]:
         for edge in row.get("edges") or []:
             src, dst = _slug(edge.get("src")), _slug(edge.get("dst"))
             context = _context(edge, edge.get("src"), edge.get("dst"))
-            out.append(Emitted("edge", str(edge.get("type")), src, dst, None, doc, context))
-            out.extend(_attr_items(edge, edge.get("type"), src, dst, doc, context))
+            ids = (edge.get("src"), edge.get("dst"))
+            out.append(
+                Emitted(
+                    "edge",
+                    str(edge.get("type")),
+                    src,
+                    dst,
+                    None,
+                    doc,
+                    context,
+                    subject_id=str(ids[0] or ""),
+                    object_id=str(ids[1] or ""),
+                )
+            )
+            out.extend(_attr_items(edge, edge.get("type"), ids, doc, context))
         for node in row.get("nodes") or []:
             context = _context(node, node.get("id"))
-            out.extend(_attr_items(node, node.get("type"), _slug(node.get("id")), None, doc, context))
+            out.extend(_attr_items(node, node.get("type"), (node.get("id"), None), doc, context))
     return out
 
 
@@ -185,7 +217,17 @@ def _index(items: Sequence[Emitted]) -> _Index:
     return _Index(by_name, attrs_by_doc)
 
 
-def _split_entities(facts: Sequence[Mapping[str, Any]], extracted: Sequence[Mapping[str, Any]]) -> dict[str, list[str]]:
+def entity_forms(facts: Iterable[Mapping[str, Any]]) -> dict[str, frozenset[str]]:
+    forms: dict[str, frozenset[str]] = {}
+    for fact in facts:
+        for side in ("subject", "object"):
+            entity = str(fact[side])
+            if not entity.startswith(VALUE_PREFIX):
+                forms[entity] = _forms(fact, side)
+    return forms
+
+
+def _entity_ids(facts: Sequence[Mapping[str, Any]], extracted: Sequence[Mapping[str, Any]]) -> dict[str, list[str]]:
     ids = {
         str(entity_id)
         for row in extracted
@@ -198,17 +240,15 @@ def _split_entities(facts: Sequence[Mapping[str, Any]], extracted: Sequence[Mapp
     by_type: dict[str, list[str]] = defaultdict(list)
     for known in ids:
         by_type[known.split(":", 1)[0]].append(known)
-    entity_forms: dict[str, frozenset[str]] = {}
-    for fact in facts:
-        for side in ("subject", "object"):
-            entity = str(fact[side])
-            if not entity.startswith(VALUE_PREFIX):
-                entity_forms[entity] = _forms(fact, side)
-    forms = {
-        entity: sorted(i for i in by_type.get(entity.split(":", 1)[0], ()) if _slug(i) in entity_forms[entity])
-        for entity in sorted(entity_forms)
+    known = entity_forms(facts)
+    return {
+        entity: sorted(i for i in by_type.get(entity.split(":", 1)[0], ()) if _slug(i) in known[entity])
+        for entity in sorted(known)
     }
-    return {entity: names for entity, names in forms.items() if len(names) > 1}
+
+
+def _split_entities(facts: Sequence[Mapping[str, Any]], extracted: Sequence[Mapping[str, Any]]) -> dict[str, list[str]]:
+    return {entity: names for entity, names in _entity_ids(facts, extracted).items() if len(names) > 1}
 
 
 def _period_forms(period: Any) -> list[str]:
@@ -308,46 +348,116 @@ def score_extraction(
     }
 
 
+def _ids_for(item: Emitted, forms: frozenset[str], side: str) -> list[str]:
+    named = [i for i in (item.subject_id, item.object_id) if i and _slug(i) in forms]
+    if named:
+        return named
+    return [item.subject_id] if side == "subject" and item.subject_id else []
+
+
 def case_completeness(
-    score: Mapping[str, Any], facts: Sequence[Mapping[str, Any]], evidence: Iterable[Mapping[str, Any]]
+    facts: Sequence[Mapping[str, Any]],
+    extracted: Sequence[Mapping[str, Any]],
+    evidence: Iterable[Mapping[str, Any]],
+    node_of: Callable[[str], str] | None = None,
 ) -> dict[str, Any]:
-    missed = set(score["missed"])
-    split = score["entities_with_split_ids"]
+    node = node_of or (lambda emitted_id: emitted_id)
+    items = emitted_facts(extracted)
+    index = _index(items)
     by_id = {str(fact["id"]): fact for fact in facts}
+    entity_nodes = {entity: {node(i) for i in ids} for entity, ids in _entity_ids(facts, extracted).items()}
+    located: dict[str, list[Emitted]] = {}
+
+    def found(fact_id: str) -> list[Emitted]:
+        if fact_id not in located:
+            fact = by_id[fact_id]
+            documents = _documents(fact)
+            located[fact_id] = [
+                items[i] for i in index.candidates(fact) if items[i].doc in documents and _matches(fact, items[i])
+            ]
+        return located[fact_id]
+
     cases: list[dict[str, Any]] = []
     for row in sorted(evidence, key=lambda r: str(r["case_id"])):
         needed = [str(fact_id) for fact_id in row["required_facts"]]
+        holders: dict[str, list[tuple[str, set[str]]]] = defaultdict(list)
+        for fact_id in needed:
+            fact = by_id[fact_id]
+            for side in ("subject", "object"):
+                entity = str(fact.get(side) or "")
+                if not entity or entity.startswith(VALUE_PREFIX):
+                    continue
+                forms = _forms(fact, side)
+                nodes = {node(i) for item in found(fact_id) for i in _ids_for(item, forms, side)}
+                if nodes:
+                    holders[entity].append((fact_id, nodes))
+        stranded: set[str] = set()
+        for held in holders.values():
+            counts = Counter(n for _, nodes in held for n in nodes)
+            main = min(counts, key=lambda n: (-counts[n], n))
+            stranded.update(fact_id for fact_id, nodes in held if main not in nodes)
         entities = {
             str(by_id[fact_id][side])
             for fact_id in needed
             for side in ("subject", "object")
-            if by_id[fact_id].get(side)
+            if by_id[fact_id].get(side) and not str(by_id[fact_id][side]).startswith(VALUE_PREFIX)
         }
         cases.append(
             {
                 "case_id": str(row["case_id"]),
                 "tier": str(row["case_id"]).rsplit("/", 1)[-1],
                 "needed": len(needed),
-                "missing": sum(fact_id in missed for fact_id in needed),
-                "split_entities": sum(entity in split for entity in entities),
+                "missing": sum(not found(fact_id) for fact_id in needed),
+                "split_entities": sum(len(entity_nodes.get(entity, ())) > 1 for entity in entities),
+                "stranded_facts": len(stranded),
             }
         )
     tiers: dict[str, Counter[str]] = defaultdict(Counter)
     for case in cases:
         tier = tiers[case["tier"]]
+        complete = case["missing"] == 0
         tier["cases"] += 1
-        tier["complete"] += case["missing"] == 0
+        tier["complete"] += complete
         tier["unsplit"] += case["split_entities"] == 0
-        tier["complete_and_unsplit"] += case["missing"] == 0 and case["split_entities"] == 0
+        tier["complete_and_unsplit"] += complete and case["split_entities"] == 0
+        tier["complete_on_one_node"] += complete and case["stranded_facts"] == 0
     return {
         "note": (
             "A case is complete when the build yields every fact its answer needs (the facts case_evidence.jsonl "
-            "lists), found as recall counts it, and unsplit when none of those facts' entities appears under more than "
-            "one id. Complete and unsplit is what an exact answer over the graph needs."
+            "lists), found as recall counts it. Split entities counts the case's entities held by more than one "
+            "node, and unsplit means none. Stranded facts counts needed facts that do not sit on the node holding "
+            "most of their entity's needed facts, so complete on one node means an answer can read every needed fact "
+            "from one node per entity. Complete and unsplit is the strictest bar."
         ),
+        "entities_split": sum(len(nodes) > 1 for nodes in entity_nodes.values()),
         "by_tier": {tier: dict(counts) for tier, counts in sorted(tiers.items())},
         "cases": cases,
     }
+
+
+def _completeness_lines(title: str, completeness: Mapping[str, Any]) -> list[str]:
+    lines = [
+        "",
+        f"## {title}",
+        "",
+        f"- {completeness['note']}",
+        f"- **Entities held by more than one node:** {completeness['entities_split']}",
+        "",
+        "| Tier | Cases | Complete | Complete on one node | Unsplit | Complete and unsplit |",
+        "|---|---|---|---|---|---|",
+    ]
+    for tier, row in completeness["by_tier"].items():
+        lines.append(
+            f"| {tier} | {row['cases']} | {row.get('complete', 0)} | {row.get('complete_on_one_node', 0)} | "
+            f"{row.get('unsplit', 0)} | {row.get('complete_and_unsplit', 0)} |"
+        )
+    lines += ["", "| Case | Facts needed | Missing | Split entities | Stranded facts |", "|---|---|---|---|---|"]
+    for case in completeness["cases"]:
+        lines.append(
+            f"| {case['case_id']} | {case['needed']} | {case['missing']} | {case['split_entities']} | "
+            f"{case['stranded_facts']} |"
+        )
+    return lines
 
 
 def score_markdown(score: Mapping[str, Any]) -> str:
@@ -370,23 +480,15 @@ def score_markdown(score: Mapping[str, Any]) -> str:
     lines += ["", "| Emitted type | Emitted | Correct | Precision |", "|---|---|---|---|"]
     for name, row in score["precision_by_emitted_type"].items():
         lines.append(f"| {name} | {row['emitted']} | {row['correct']} | {row['precision']} |")
-    completeness = score.get("case_completeness")
-    if completeness:
+    if score.get("case_completeness"):
+        lines += _completeness_lines("Case completeness", score["case_completeness"])
+    graph = score.get("graph")
+    if graph:
+        lines += _completeness_lines("Case completeness on the loaded graph", graph["case_completeness"])
         lines += [
             "",
-            "## Case completeness",
-            "",
-            f"- {completeness['note']}",
-            "",
-            "| Tier | Cases | Complete | Unsplit | Complete and unsplit |",
-            "|---|---|---|---|---|",
+            f"- **Merges by the resolver:** {graph['resolver_merges'] or 'none'}",
+            f"- **Possible-duplicate review edges:** {graph['duplicate_review_edges']}",
+            f"- **Nodes holding names of more than one known entity:** {graph['mixed_nodes']}",
         ]
-        for tier, row in completeness["by_tier"].items():
-            lines.append(
-                f"| {tier} | {row['cases']} | {row.get('complete', 0)} | {row.get('unsplit', 0)} | "
-                f"{row.get('complete_and_unsplit', 0)} |"
-            )
-        lines += ["", "| Case | Facts needed | Missing | Split entities |", "|---|---|---|---|"]
-        for case in completeness["cases"]:
-            lines.append(f"| {case['case_id']} | {case['needed']} | {case['missing']} | {case['split_entities']} |")
     return "\n".join(lines) + "\n"

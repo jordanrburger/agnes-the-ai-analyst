@@ -78,8 +78,22 @@ Score a build's extraction, which is free:
 ```
 
 The score includes case completeness, by tier and per case. A case is complete when the build yields every fact its
-answer needs, and unsplit when none of those facts' entities appears under more than one id. The real build has 16
-of the 30 medium and wide cases complete and none unsplit; the perfect build has all 30 complete and unsplit.
+answer needs, and unsplit when none of those facts' entities appears under more than one id. Stranded facts are needed
+facts that don't sit on the node holding most of their entity's needed facts, so a case complete on one node can be
+answered from one node per entity. On the 30 medium and wide cases the real build has 16 complete, 3 complete on one
+node and 0 unsplit; the perfect build has all 30 on every count.
+
+To score a graph after it's loaded, for example after entity resolution merged nodes, name a variable holding the
+stack's Postgres DSN. The graph is read only, and the score adds a `graph` section counted over its live nodes, with
+the resolver's merges and any node that holds the names of two different known entities:
+
+```bash
+GRAPH_DSN=postgresql+psycopg://postgres@127.0.0.1:5455/agnes_bench .venv/bin/python -m scripts.eval.run_eval score-build --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --graph-dsn-env GRAPH_DSN --out <results>/stage1r-graph-score
+```
+
+`load-build` checks the loaded graph against the build. When the resolver merged nodes during the load
+(`graph_auto_reconcile`), it reads the merge log, so `graph_merge_tools` must be on. Each type must then hold exactly
+the build's count less the nodes merged away, and no asker may see more than the build.
 
 ## 2. The paid stack for arms A, B and C
 

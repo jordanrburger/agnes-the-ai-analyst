@@ -90,6 +90,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "tests/",
             "scripts/syncmap_read_guards.py",
             "scripts/facts_quality_report.py",
+            "scripts/eval/graph_reader.py",
         ),
         "functions": (
             *_pairs(
