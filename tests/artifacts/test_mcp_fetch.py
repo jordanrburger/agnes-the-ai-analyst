@@ -994,3 +994,26 @@ def test_fetches_without_their_own_name_refuse_the_whole_run(fetches):
         _run(fetches, upstream, budget=lambda artifact_id, cap: reserved.append(artifact_id) or True)
     assert refused.value.code == "fetch_names_invalid"
     assert upstream.calls == [] and reserved == []
+
+
+def test_progress_reports_pages_and_the_total_implied_count_without_breaking_the_run():
+    seen = []
+
+    def progress(name, pages, expected, state):
+        seen.append((name, pages, expected, state))
+        raise RuntimeError("sink down")
+
+    async def upstream(tool_id, arguments, ctx, before_dispatch=None):
+        page = arguments["page"]
+        size = 2 if page < 3 else 1
+        return _ok({"total": 5, "items": [{"id": page * 10 + n} for n in range(size)]})
+
+    result = _run([_hinted_fetch(2)], upstream, progress=progress).fetches["issues"]
+    assert result.ok and result.row_count == 5
+    assert seen == [
+        ("issues", 1, None, "running"),
+        ("issues", 1, 3, "running"),
+        ("issues", 2, 3, "running"),
+        ("issues", 3, 3, "running"),
+        ("issues", 3, 3, "done"),
+    ]

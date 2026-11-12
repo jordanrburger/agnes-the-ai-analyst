@@ -784,3 +784,62 @@ def test_a_catalog_only_refresh_never_delays_a_due_fetch_refresh(live, real_pub,
 
     assert live.next_allowed_at(real_pub, VIEWER) is None
     assert live.can_refresh(real_pub, VIEWER) is True
+
+
+def _progress(live, pub, viewer=VIEWER):
+    from src.artifacts import fetch_live
+
+    return fetch_live.progress_for(live, pub, live.manifest(pub), viewer)
+
+
+def _eventually(probe, timeout_s: float = 10.0):
+    end = time.monotonic() + timeout_s
+    value = probe()
+    while not value and time.monotonic() < end:
+        time.sleep(0.02)
+        value = probe()
+    return value
+
+
+def test_a_running_fetch_records_progress_under_its_own_run_and_clears_it(live, real_pub, upstream, cache):
+    from src.artifacts import fetch_live, fetch_progress
+
+    upstream.hold = threading.Event()
+    out: dict = {}
+    worker = threading.Thread(target=lambda: out.update(_refresh(live, real_pub)), name="first")
+    worker.start()
+    assert upstream.entered.wait(10)
+
+    def running():
+        current = _progress(live, real_pub)
+        return current if current["state"] == "running" else None
+
+    progress = _eventually(running)
+    assert progress is not None and progress["phase"] == "fetching"
+    assert progress["fetches"] == [
+        {"name": "issues", "source": "github", "pages_received": 0, "pages_expected": None, "state": "running"}
+    ]
+    assert "run_id" not in progress and "fence" not in progress
+    assert _progress(live, real_pub, OTHER) == {"state": "idle"}
+    lease = fetch_live._lease_name(fetch_live.plan(live, real_pub, live.manifest(real_pub), VIEWER))
+    owner = cache.lease_owner(lease)
+    key = fetch_progress.progress_key(lease, owner)
+    assert json.loads(cache.kv_get(key))["run_id"] == owner
+
+    upstream.hold.set()
+    worker.join(30)
+    assert out["open_issues"]["rows"] == [[2, 1800003]]
+    assert _progress(live, real_pub) == {"state": "idle"}
+    assert _eventually(lambda: cache.kv_get(key) is None)
+
+
+def test_a_failing_progress_store_never_fails_the_run(live, real_pub, upstream, cache, monkeypatch):
+    real_set = cache.kv_set
+
+    def failing(key, value, *, ttl_s):
+        if ":progress:" in key:
+            raise RuntimeError("store down")
+        return real_set(key, value, ttl_s=ttl_s)
+
+    monkeypatch.setattr(cache, "kv_set", failing)
+    assert _refresh(live, real_pub)["open_issues"]["rows"] == [[2, 1800003]]
