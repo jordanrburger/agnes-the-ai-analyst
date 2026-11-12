@@ -118,9 +118,10 @@ def _clip(value: Any, limit: int) -> str:
 
 def _active_user(user_id: str) -> bool:
     from src.repositories import users_repo
+    from src.service_accounts import is_person
 
     row = users_repo().get_by_id(user_id)
-    return row is not None and row.get("active") is not False
+    return row is not None and row.get("active") is not False and is_person(row)
 
 
 def _recipients(artifact_id: str, owner: str, now: datetime) -> list[str]:

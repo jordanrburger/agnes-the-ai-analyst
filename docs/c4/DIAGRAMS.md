@@ -24,6 +24,7 @@ flowchart TB
   e_bigquery["Google BigQuery<br/>[Software System]"]
   e_databricks["Databricks<br/>[Software System]"]
   e_snowflake["Snowflake<br/>[Software System]"]
+  e_claudeAnalytics["Claude Enterprise Analytics API<br/>[Software System]"]
   e_jira["Atlassian Jira<br/>[Software System]"]
   e_sharepoint["Microsoft SharePoint<br/>[Software System]"]
   e_entra["Microsoft Entra ID<br/>[Software System]"]
@@ -87,6 +88,7 @@ flowchart TB
   e_agnes -->|"Remote views, materialized SQL and passthrough reads under a scan cap"| e_bigquery
   e_agnes -->|"Warehouse materialization and per-query remote execution"| e_databricks
   e_agnes -->|"Remote rows and materialized SQL"| e_snowflake
+  e_agnes -->|"Per-user token usage and engagement"| e_claudeAnalytics
   e_agnes -->|"Fetches issues, SLA fields and organizations"| e_jira
   e_agnes -->|"Delta crawl, permissions and change subscriptions"| e_sharepoint
   e_agnes -->|"Signs users in; group sync; app-only Graph tokens"| e_entra
@@ -134,7 +136,7 @@ flowchart TB
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -386,6 +388,7 @@ flowchart TB
   e_bigquery["Google BigQuery<br/>[Software System]"]
   e_databricks["Databricks<br/>[Software System]"]
   e_snowflake["Snowflake<br/>[Software System]"]
+  e_claudeAnalytics["Claude Enterprise Analytics API<br/>[Software System]"]
   e_sharepoint["Microsoft SharePoint<br/>[Software System]"]
   e_anthropic["Anthropic API<br/>[Software System]"]
   e_vertex["Google Vertex AI<br/>[Software System]"]
@@ -403,6 +406,7 @@ flowchart TB
         e_wkBigQuery["BigQuery connector<br/>[Component: Python, DuckDB BigQuery extension]"]
         e_wkDatabricks["Databricks connector<br/>[Component: Python, Statement Execution API]"]
         e_wkSnowflake["Snowflake connector<br/>[Component: Python, DuckDB Snowflake extension]"]
+        e_wkClaudeEnterprise["Claude Enterprise connector<br/>[Component: Python, httpx]"]
         e_wkOrchestrator["SyncOrchestrator<br/>[Component: Python, DuckDB]"]
         e_wkExtractContract["Extract contract and remote-attach gate<br/>[Component: Python, DuckDB]"]
         e_wkMirror["Object store and distribution mirror<br/>[Component: Python, S3]"]
@@ -440,6 +444,10 @@ flowchart TB
   e_wkSnowflake -->|"data/*.parquet and extract.duckdb views [File]"| e_extracts
   e_wkSnowflake -->|"Connection secrets and table_registry [SQL]"| e_appState
   e_wkSnowflake -->|"Atomic publish, connection resolution and _remote_attach disarm [in-process]"| e_wkExtractContract
+  e_wkClaudeEnterprise -->|"Reads daily per-user usage and engagement [HTTPS REST]"| e_claudeAnalytics
+  e_wkClaudeEnterprise -->|"data/*.parquet and extract.duckdb views [File]"| e_extracts
+  e_wkClaudeEnterprise -->|"Connection secrets and table_registry [SQL]"| e_appState
+  e_wkClaudeEnterprise -->|"Atomic publish and connection resolution [in-process]"| e_wkExtractContract
   e_wkOrchestrator -->|"Scans and attaches every extract.duckdb read-only; hashes parquet parts [DuckDB]"| e_extracts
   e_wkOrchestrator -->|"Rebuilds master views, or copy-ingests into DuckLake [DuckDB / DuckLake]"| e_analytics
   e_wkOrchestrator -->|"sync_state, view ownership and the rebuild advisory lease [SQL]"| e_appState
@@ -481,9 +489,9 @@ flowchart TB
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
-  class e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkExtractContract,e_wkMirror,e_wkCrawler,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient component
+  class e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkClaudeEnterprise,e_wkOrchestrator,e_wkExtractContract,e_wkMirror,e_wkCrawler,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient component
   class e_appState,e_extracts,e_analytics datastore
-  class e_keboola,e_bigquery,e_databricks,e_snowflake,e_sharepoint,e_anthropic,e_vertex,e_objectStore external
+  class e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_sharepoint,e_anthropic,e_vertex,e_objectStore external
 ```
 
 ### agnes-c4-component-agent
@@ -3013,6 +3021,7 @@ flowchart LR
   e_bigquery["Google BigQuery<br/>[Software System]"]
   e_databricks["Databricks<br/>[Software System]"]
   e_snowflake["Snowflake<br/>[Software System]"]
+  e_claudeAnalytics["Claude Enterprise Analytics API<br/>[Software System]"]
   e_objectStore["Object store<br/>[Software System]"]
   e_duckdbExtensions["DuckDB extension repository<br/>[Software System]"]
   e_apiAppFactory["App factory and process roles<br/>[Component in role: api: Python, FastAPI]"]
@@ -3043,6 +3052,7 @@ flowchart LR
         e_wkBigQuery["BigQuery connector<br/>[Component: Python, DuckDB BigQuery extension]"]
         e_wkDatabricks["Databricks connector<br/>[Component: Python, Statement Execution API]"]
         e_wkSnowflake["Snowflake connector<br/>[Component: Python, DuckDB Snowflake extension]"]
+        e_wkClaudeEnterprise["Claude Enterprise connector<br/>[Component: Python, httpx]"]
         e_wkOrchestrator["SyncOrchestrator<br/>[Component: Python, DuckDB]"]
         e_wkExtractContract["Extract contract and remote-attach gate<br/>[Component: Python, DuckDB]"]
         e_wkProfiler["Data profiler<br/>[Component: Python, DuckDB]"]
@@ -3108,6 +3118,10 @@ flowchart LR
   e_wkSnowflake -->|"Host allowlist check before the secret is created [in-process]"| e_apiEgressSafety
   e_wkSnowflake -->|"Connection secrets and table_registry [SQL]"| e_appState
   e_wkSnowflake -->|"Atomic publish, connection resolution and _remote_attach disarm [in-process]"| e_wkExtractContract
+  e_wkClaudeEnterprise -->|"Reads daily per-user usage and engagement [HTTPS REST]"| e_claudeAnalytics
+  e_wkClaudeEnterprise -->|"data/*.parquet and extract.duckdb views [File]"| e_extracts
+  e_wkClaudeEnterprise -->|"Connection secrets and table_registry [SQL]"| e_appState
+  e_wkClaudeEnterprise -->|"Atomic publish and connection resolution [in-process]"| e_wkExtractContract
   e_wkOrchestrator -->|"Scans and attaches every extract.duckdb read-only; hashes parquet parts [DuckDB]"| e_extracts
   e_wkOrchestrator -->|"Rebuilds master views, or copy-ingests into DuckLake [DuckDB / DuckLake]"| e_analytics
   e_wkOrchestrator -->|"sync_state, view ownership and the rebuild advisory lease [SQL]"| e_appState
@@ -3137,9 +3151,9 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiDuckdbSessions,e_apiQuery,e_apiRemoteEngines,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiArtifactsBlobStore,e_apiDataAppTables,e_apiInstanceAdmin,e_gwAgentRuns,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkExtractContract,e_wkProfiler,e_wkMirror,e_cliAdminData component
+  class e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiDuckdbSessions,e_apiQuery,e_apiRemoteEngines,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiArtifactsBlobStore,e_apiDataAppTables,e_apiInstanceAdmin,e_gwAgentRuns,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkClaudeEnterprise,e_wkOrchestrator,e_wkExtractContract,e_wkProfiler,e_wkMirror,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
-  class e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_objectStore,e_duckdbExtensions external
+  class e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_objectStore,e_duckdbExtensions external
   class e_oneShotExtract infra
 ```
 

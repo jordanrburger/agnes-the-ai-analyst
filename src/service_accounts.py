@@ -45,6 +45,7 @@ SYSTEM_IDENTITY_EMAILS = (
     "semantic-drafter@system.local",
     "memory-curator@system.local",
     "memory-check-runner@system.local",
+    "agnes@system.local",
 )
 
 

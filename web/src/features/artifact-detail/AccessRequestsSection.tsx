@@ -1,66 +1,116 @@
-import { Button } from '@keboola/design'
+import { Button, Select } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Note, Timestamp } from '../../patterns'
+import { useState } from 'react'
+import { ListRow, Note, Timestamp } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type AccessRequestItem, type ArtifactDetailApi } from './api'
 import { humanError } from '../../api/errorMessages'
+import { REQUEST_ROLES, requestRoleLabel } from './shareTargets'
+import type { SharingRole } from './sharing'
 
 export interface AccessRequestsSectionProps {
   client: ArtifactDetailApi
   artifactId: string
   requests: AccessRequestItem[]
+  quickShare?: boolean
 }
+
+type Decision = { id: string; name: string; decision: 'approve' | 'decline'; level: SharingRole }
 
 export function AccessRequestsSection({
   client,
   artifactId,
   requests,
+  quickShare = false,
 }: AccessRequestsSectionProps) {
   const queryClient = useQueryClient()
+  const [roles, setRoles] = useState<Record<string, SharingRole>>({})
   const decide = useMutation({
-    mutationFn: (change: { id: string; decision: 'approve' | 'decline' }) =>
-      client.decideAccessRequest(change.id, change.decision),
-    onSuccess: (_result, change) => {
-      toast.success(change.decision === 'approve' ? 'Approved as Reader' : 'Request declined')
+    mutationFn: (change: Decision) =>
+      client.decideAccessRequest(change.id, change.decision, quickShare ? change.level : undefined),
+    onSuccess: (result, change) => {
+      toast.success(
+        result.status === 'resolved'
+          ? `${change.name} already had access, so nothing was changed`
+          : change.decision === 'approve'
+            ? `Shared with ${change.name} as ${requestRoleLabel(result.granted_level)}`
+            : 'Request declined',
+      )
       void queryClient.invalidateQueries({ queryKey: KEYS.accessRequests(artifactId) })
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
+      void queryClient.invalidateQueries({ queryKey: KEYS.share(artifactId) })
     },
   })
   return (
-    <div className="tw:flex tw:flex-col tw:gap-3 tw:text-sm">
-      {requests.map((request) => (
-        <div key={request.id} className="tw:flex tw:flex-col tw:gap-1">
-          <span>
-            <span className="tw:font-semibold">
-              {request.requester.name || request.requester.email}
-            </span>
-            {request.requester.name && request.requester.email && (
-              <span className="tw:text-muted-foreground"> · {request.requester.email}</span>
-            )}{' '}
-            · <Timestamp value={request.created_at} />
-          </span>
-          {request.message && <p className="tw:m-0">{request.message}</p>}
-          <div className="tw:flex tw:gap-2">
-            <Button
-              size="small"
-              disabled={decide.isPending}
-              onClick={() => decide.mutate({ id: request.id, decision: 'approve' })}
-            >
-              Approve as Reader
-            </Button>
-            <Button
-              variant="secondary"
-              size="small"
-              disabled={decide.isPending}
-              onClick={() => decide.mutate({ id: request.id, decision: 'decline' })}
-            >
-              Decline
-            </Button>
-          </div>
-        </div>
-      ))}
+    <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
+      {requests.map((request) => {
+        const name = request.requester.name || request.requester.email || 'Someone'
+        const level = roles[request.id] ?? 'read'
+        return (
+          <ListRow
+            key={request.id}
+            interactive={false}
+            title={name}
+            sub={
+              <>
+                {request.requester.name && request.requester.email
+                  ? `${request.requester.email} · `
+                  : ''}
+                <Timestamp value={request.created_at} />
+              </>
+            }
+            note={request.message || undefined}
+            action={
+              <div className="tw:flex tw:items-center tw:gap-2">
+                {quickShare && (
+                  <div className="tw:w-36">
+                    <Select
+                      aria-label={`Role for ${name}`}
+                      items={REQUEST_ROLES.map((role) => ({
+                        value: role.value,
+                        label: role.label,
+                      }))}
+                      value={level}
+                      disabled={decide.isPending}
+                      onValueChange={(value) => {
+                        if (value === 'read' || value === 'contribute' || value === 'manage')
+                          setRoles((current) => ({ ...current, [request.id]: value }))
+                      }}
+                    />
+                  </div>
+                )}
+                <Button
+                  size="small"
+                  disabled={decide.isPending}
+                  disabledReason={
+                    decide.isPending ? 'Wait until the last answer is saved.' : undefined
+                  }
+                  onClick={() =>
+                    decide.mutate({ id: request.id, name, decision: 'approve', level })
+                  }
+                >
+                  {quickShare ? 'Share' : 'Approve as Reader'}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="small"
+                  disabled={decide.isPending}
+                  disabledReason={
+                    decide.isPending ? 'Wait until the last answer is saved.' : undefined
+                  }
+                  onClick={() =>
+                    decide.mutate({ id: request.id, name, decision: 'decline', level })
+                  }
+                >
+                  Decline
+                </Button>
+              </div>
+            }
+          />
+        )
+      })}
       {decide.error && (
-        <Note tone="danger">Could not save the decision: {humanError(decide.error)}</Note>
+        <Note tone="danger">Could not save the answer: {humanError(decide.error)} Try again.</Note>
       )}
     </div>
   )

@@ -1283,7 +1283,8 @@ what the artifacts list shows and searches).
     if embed_support.embeds_enabled():
         body += (
             "\nEmbeds: in an HTML page, mark a link with the bare attribute data-agnes-embed, "
-            '<a href="PROVIDER URL" data-agnes-embed>Title</a>, and never write an iframe. YouTube, Vimeo, Loom '
+            '<a href="PROVIDER URL" data-agnes-embed>Title</a>; in a Markdown page write {embed} right after '
+            "the link, [Title](PROVIDER URL){embed}. Never write an iframe. YouTube, Vimeo, Loom "
             "and Figma links become a card that plays outside the page; Google Sheets and Docs links "
             "(/spreadsheets/d/ID, /document/d/ID) show inline only on a static page, that is one without "
             "live data and without form responses, and are a plain link otherwise. Anything else stays a link.\n"

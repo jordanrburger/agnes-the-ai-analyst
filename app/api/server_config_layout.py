@@ -849,6 +849,16 @@ FIELDS: dict[str, _Field] = {
         "help": "How long each database read of a telemetry export may take before it "
         "fails with a timeout. 0 removes the limit.",
     },
+    "retention.workflow_runs_days": {
+        "label": "Keep finished workflow runs for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long to keep the steps, sends and results of finished workflow runs. Empty keeps "
+        "instance workflow runs 30 days and people's workflow runs forever; a number applies to all, "
+        "0 keeps them forever. A short record of each run stays in the audit log for as long as the audit log keeps its entries.",
+    },
     "retention.artifact_visits_days": {
         "label": "Keep artifact visits for",
         "area": "privacy",
@@ -2691,6 +2701,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Reads a long table one table part at a time, each with the table's "
         "header row, so a long price list keeps its facts.",
+        "control": "toggle",
+    },
+    "extraction.facts.table_relationships_enabled": {
+        "label": "Relationships from table rows",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Reads a table row as a statement, so a row naming both ends of an "
+        "ontology relationship yields that relationship, quoting the row.",
         "control": "toggle",
     },
     "extraction.facts.table_part_rows": {
@@ -4897,7 +4916,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "Model for the light Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -4918,7 +4937,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "Model for the standard Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -4939,7 +4958,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "Model for the heavy Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -5176,7 +5195,8 @@ FIELDS: dict[str, _Field] = {
         "group": "AI provider",
         "tier": "advanced",
         "help": "Shows every AI provider of this instance, including chat's, as one list with forms to add and edit "
-        "them, instead of separate fields and a JSON block. Nothing about how AI calls run changes. Off by default.",
+        "them, instead of separate fields and a JSON block, and the models for Agnes's own work and for chat under "
+        "it as pickers. Nothing about how AI calls run changes. Off by default.",
         "control": "toggle",
     },
     "features.llm_model_routing_enabled": {
@@ -5577,6 +5597,15 @@ FIELDS: dict[str, _Field] = {
         "artifact, who the request goes to and when it was last updated, before they send the request.",
         "control": "toggle",
     },
+    "features.artifact_quick_share": {
+        "label": "Share dialog and share from email",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Share opens one dialog with access requests, people and groups, their roles and who can open the "
+        "link. An owner answers an access request with a role, also straight from the request email.",
+        "control": "toggle",
+    },
     "features.artifact_watch_manager_events": {
         "label": "Read and Expiry on watch channels",
         "area": "integrations",
@@ -5772,6 +5801,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An admin can bind a hosted app to a service account; the app then reads with that account's grants "
         "instead of its owner's.",
+        "control": "toggle",
+    },
+    "features.claude_enterprise_analytics": {
+        "label": "Claude Enterprise usage sync",
+        "area": "data",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Tables from a Claude Enterprise connection refresh on the sync schedule with per-user token usage "
+        "and engagement. Off: they are skipped and keep what they hold.",
         "control": "toggle",
     },
     "features.service_accounts_v2": {
@@ -6258,7 +6296,7 @@ FIELDS: dict[str, _Field] = {
         "cancellation. Turning it off refuses new Copilot model calls while keeping Stop and history available.",
     },
     "features.copilot_model_providers": {
-        "label": "Copilot on named providers",
+        "label": "Chat on models from other providers",
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
@@ -7213,6 +7251,7 @@ class _OnlyWhen(TypedDict):
 _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("ai.base_url", "ai.structured_output"), {"key": "ai.provider", "values": ["openai_compat"]}),
     (("ai.vertex.",), {"key": "ai.provider", "values": ["vertex"]}),
+    (("chat.copilot.choice.models",), {"key": "features.copilot_model_choice", "values": [True]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
     (
         ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),

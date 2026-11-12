@@ -1094,6 +1094,44 @@ Both keys are read on every pass. A table split by ingest's chunk windows is
 still found, because the split works on lines. A document whose one table
 yields more than 5,000 claims is still refused by the ingest claim cap.
 
+### Relationships stated by table rows
+
+A table states facts row by row, but a row puts two names side by side
+without a sentence between them, so the prompt's co-occurrence rule (two
+names together state no relationship) made the model emit the entities of a
+row and drop the relationship between them. A spec sheet with a
+`| Product | Material |` table came back as product and material nodes with
+no edge. The `extraction_facts_table_relationships` switch (off by default,
+`extraction.facts.table_relationships_enabled`) adds one rule to the system
+prompt, after the extraction rules and before the ontology:
+
+- The model reads every table to its last row. Without the rule it skipped
+  some tables entirely: in Test B, 9 of 1,300 spec sheets came back with
+  the product and no material at all. Every cell naming an entity of an
+  ontology entity type yields that node, in every row.
+- When a row names an entity of a relationship type's source type and, in
+  another cell, one of its target type, and the column headers fit that
+  relationship, the row states it: the model emits the edge for every such
+  row, and one edge per entity when a cell names several.
+- The rule names no column and no type. It points at the ontology's own
+  `relationship types:` list, where every type is rendered as
+  `name: source -> target`, so it applies to whatever an instance's ontology
+  relates: a deal and its client, an engagement and its people, a contract
+  and its supplier.
+- The quote is the row, verbatim, from its first cell's text through the
+  last cell the edge needs, `|` separators as they appear (the leading `|` is
+  trimmed before the quote check). Over 240 characters, the quote is the span
+  from one endpoint's cell to the other's. The verbatim gate is unchanged.
+- The relationship type is the one whose name and description say what the
+  header says. A header naming a former, proposed, alternative, competing or
+  compared value states a relationship only when the ontology has a type for
+  exactly that; the model never falls back to the closest type.
+
+The rule is part of the system prompt, so it applies with an admin prompt
+override too, and switching it changes the prompt fingerprint: new and
+changed documents get it, and documents already done are read again only by
+a run an admin starts. The switch is read on every pass.
+
 ### Parallel passes (TCRD-296 gap #67)
 
 

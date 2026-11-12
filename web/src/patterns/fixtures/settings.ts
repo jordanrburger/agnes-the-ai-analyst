@@ -182,6 +182,92 @@ export const UPLOAD_ITEMS: SettingItem[] = [
   },
 ]
 
+const MODEL_CHOICES = [
+  { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', description: 'From the main service' },
+  { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', description: 'From the main service' },
+  { value: 'claude-opus-5-5', label: 'Claude Opus 5.5', description: 'From the main service' },
+  { value: 'open-large', label: 'open-large', description: 'From router' },
+  { value: 'open-small', label: 'open-small', description: 'From router' },
+  {
+    value: 'gpt-5-mini',
+    label: 'gpt-5-mini',
+    unavailable: 'Turn on “Run AI calls on any provider” under Advanced settings first.',
+  },
+  {
+    value: 'retired-model',
+    label: 'retired-model',
+    unavailable: 'No provider serves this model now.',
+  },
+]
+
+export const MODEL_ITEMS: SettingItem[] = [
+  {
+    ...base,
+    key: 'models.answer',
+    area: 'models',
+    group: 'Models',
+    essential: 1,
+    control: 'model',
+    pickOnly: true,
+    label: 'Model for answers',
+    help: 'Only the listed models can be saved, so there is no field to type another one.',
+    kind: 'text',
+    options: [
+      { value: 'claude-sonnet-5-5', label: 'Automatic', description: 'Picks a model per message.' },
+      { value: 'open-large', label: 'open-large', description: 'From router' },
+      {
+        value: 'gpt-5-mini',
+        label: 'gpt-5-mini',
+        unavailable: 'Turn on “Run AI calls on any provider” under Advanced settings first.',
+      },
+    ],
+    value: 'claude-sonnet-5-5',
+    defaultValue: 'claude-sonnet-5-5',
+  },
+  {
+    ...base,
+    key: 'models.engine',
+    area: 'models',
+    group: 'Models',
+    essential: 2,
+    label: 'Model for the other engine',
+    help: 'Read-only: this engine takes its model from the server.',
+    kind: 'readonly',
+    value: 'Set by whoever runs the server',
+    defaultValue: null,
+  },
+  {
+    ...base,
+    key: 'models.choice',
+    area: 'models',
+    group: 'Choice',
+    control: 'checks',
+    allowNone: true,
+    label: 'Models people can choose',
+    help: 'More than six options get a filter. An unavailable model can still be unticked.',
+    kind: 'list',
+    options: MODEL_CHOICES,
+    value: ['claude-sonnet-5-5', 'retired-model'],
+    defaultValue: [],
+  },
+  {
+    ...base,
+    key: 'models.effort',
+    area: 'models',
+    group: 'Choice',
+    label: 'Reasoning effort',
+    kind: 'select',
+    options: [
+      { value: 'low', label: 'Low' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'high', label: 'High' },
+      { value: 'max', label: 'Max', unavailable: 'This model takes low, medium or high.' },
+    ],
+    value: 'low',
+    defaultValue: 'low',
+  },
+]
+
 export const WORKSPACE_AREAS: {
   id: string
   name: string

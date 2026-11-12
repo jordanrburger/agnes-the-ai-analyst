@@ -520,7 +520,8 @@ def _checked_enforcement_mode(value: str) -> str:
 def register_table(
     name: str = typer.Argument(..., help="Table display name (DuckDB view name for BQ)"),
     source_type: str = typer.Option(
-        "keboola", help="Source type: keboola | bigquery | jira | local | databricks | snowflake"
+        "keboola",
+        help="Source type: keboola | bigquery | jira | local | databricks | snowflake | claude_enterprise",
     ),
     bucket: str = typer.Option(
         "",
@@ -658,7 +659,7 @@ def register_table(
     if query_mode is None:
         if source_type == "bigquery":
             query_mode = "remote"
-        elif source_type in ("databricks", "snowflake"):
+        elif source_type in ("databricks", "snowflake", "claude_enterprise"):
             query_mode = "materialized"
         elif source_type != "keboola":
             query_mode = "local"
@@ -683,7 +684,11 @@ def register_table(
     # --query is still required — BQ has no analogous "full table" semantic
     # at the registry layer (the path is a SELECT against
     # `<project>.<dataset>.<table>`, which the admin must spell out).
-    if query_mode == "materialized" and not source_query and source_type not in ("keboola", "databricks", "snowflake"):
+    if (
+        query_mode == "materialized"
+        and not source_query
+        and source_type not in ("keboola", "databricks", "snowflake", "claude_enterprise")
+    ):
         typer.echo(
             "Error: --query-mode materialized requires --query (literal SQL or @path.sql) for source_type="
             + source_type,
@@ -697,7 +702,7 @@ def register_table(
     # registry" at query time). For Keboola it's the bucket id passed to
     # `/v2/storage/tables/<bucket>.<source_table>/export-async` — without
     # it the export call would 404. Same requirement, different rationale.
-    if query_mode == "materialized" and not bucket:
+    if query_mode == "materialized" and not bucket and source_type != "claude_enterprise":
         typer.echo(
             "Error: --query-mode materialized requires --bucket (the "
             "BQ dataset / Keboola bucket id for the source identifier).",

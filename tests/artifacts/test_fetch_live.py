@@ -720,24 +720,20 @@ def test_the_deadline_passing_while_waiting_for_the_store_lock_keeps_nothing_fre
 
     _refresh(live, real_pub)
     _due_now(live, monkeypatch)
-    now = {"t": time.monotonic(), "late": False, "reads": 0}
+    now = {"t": time.monotonic()}
     monkeypatch.setattr(fetch_live, "_clock", lambda: now["t"])
-    read = cache.kv_get
+    lock = live.data_repo.lock_viewer_cache
 
-    def slow_read(key):
-        if now["late"] and key.startswith("artfetch:"):
-            now["reads"] += 1
-            if now["reads"] == 2:
-                now["t"] += 10_000
-        return read(key)
+    def slow_lock(conn, key):
+        lock(conn, key)
+        if key.startswith("artfetch:"):
+            now["t"] += 10_000
 
-    monkeypatch.setattr(cache, "kv_get", slow_read)
+    monkeypatch.setattr(live.data_repo, "lock_viewer_cache", slow_lock)
     upstream.answer = Upstream.ok(incomplete=True)
-    upstream.on_call = lambda: now.update(late=True)
 
     again = _refresh(live, real_pub)["open_issues"]
     assert again["state"] == "deadline"
-    monkeypatch.setattr(cache, "kv_get", read)
     assert _payload(live, real_pub, cache)["results"]["open_issues"]["completeness"]["complete"] is True
 
 
