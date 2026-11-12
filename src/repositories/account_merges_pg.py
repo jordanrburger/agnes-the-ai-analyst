@@ -70,8 +70,9 @@ class AccountMergesPgRepository:
             conn.execute(
                 sa.text(
                     "UPDATE account_merges SET files_status = :status, files_report = CAST(:report AS JSONB), "
-                    "report = jsonb_set(report, '{duration_ms}', "
-                    "coalesce(report->'duration_ms', '{}'::jsonb) || jsonb_build_object('files', CAST(:ms AS integer))) "
+                    "report = jsonb_set(jsonb_set(report, '{duration_ms}', "
+                    "coalesce(report->'duration_ms', '{}'::jsonb) || jsonb_build_object('files', CAST(:ms AS integer))), "
+                    "'{files_status}', to_jsonb(CAST(:status AS text))) "
                     "WHERE merged_user_id = :id"
                 ),
                 {"status": status, "report": json.dumps(files_report), "ms": duration_ms, "id": merged_user_id},

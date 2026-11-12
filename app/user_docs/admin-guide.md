@@ -366,8 +366,9 @@ What to know before you run them:
   when the duplicate was deactivated. Its single sign-on identity and its
   Telegram and Teams links move; when both accounts have one, the more
   recently used one ends up on the original. Its Slack link moves unless the
-  original already has one. Check `identity_swaps` and `user_fields` in the
-  dry run before you merge.
+  original already has one. Its Google Chat match stays with the duplicate;
+  Google Chat looks the original up again before its next message. Check
+  `identity_swaps` and `user_fields` in the dry run before you merge.
 - **Conversations both accounts took part in.** The original stays, or
   becomes again, a participant, and the duplicate's participation ends.
 - **Reading the merge report.** Per column, the merge report counts the rows
