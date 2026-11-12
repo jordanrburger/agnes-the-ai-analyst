@@ -5742,12 +5742,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "A table's access rule can require a linked identity (entra_oidc:<tenant GUID>): an admin sets it "
-            "with the rule, and a non-admin whose Agnes account is not linked to that Entra tenant gets 403 "
-            "with the fix to sign in with SSO. Off: a new required identity cannot be set. A required identity "
-            "already stored is always enforced, also with the switch off. A rule may also compare CURRENT_TIMESTAMP "
-            "with a zoned instant (CURRENT_TIMESTAMP < TIMESTAMPTZ '...+00:00'), so a rule nobody renewed "
-            "returns 0 rows after its bound; off, saving such a rule is refused. Read on every request."
+            "A table's access rule may compare CURRENT_TIMESTAMP with a zoned instant "
+            "(CURRENT_TIMESTAMP < TIMESTAMPTZ '...+00:00'), so a rule nobody renewed returns 0 rows after its "
+            "bound. Off, saving such a rule is refused; a rule already stored keeps working. Read on every request."
         ),
     ),
     Switch(
@@ -5897,6 +5894,29 @@ SWITCHES: tuple[Switch, ...] = (
             "and is no longer loaded into memory whole. A Keboola full-refresh table with a bucket and no row filters "
             "registered without a query mode (REST, CLI, MCP) becomes `materialized`, as the Add data source wizard and the "
             "Register panel already send. Off: as before. Read when each credential group of a sync starts extracting, and on every registration."
+        ),
+    ),
+    Switch(
+        name="ai_settings_redesign",
+        purpose="rollout",
+        issue=7316,
+        introduced="2026-11-12",
+        config_keys=("features", "ai_settings_redesign"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "AI providers in one list: the AI area of `/admin/server-config` shows every AI provider of the instance "
+            "as one list (the main provider from `ai.provider`, each named provider in `ai.providers`, and chat's "
+            "provider from `chat.llm.provider` while chat is on), each with its kind, models, whether its key is "
+            "stored and what uses it, and adds and edits providers through forms instead of the raw `ai.provider`, "
+            "`ai.base_url`, `ai.vertex.project_id`, `ai.vertex.region` and `ai.providers` fields. "
+            "`GET /api/admin/server-config/overview` adds `ai_providers`. The forms save through the same "
+            "`POST /api/admin/server-config` and key routes as before; config keys and how calls are routed do not "
+            "change. Off: the AI area as before and `ai_providers` is null. Read on every request."
         ),
     ),
 )

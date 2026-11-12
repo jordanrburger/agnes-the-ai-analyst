@@ -3685,10 +3685,8 @@ FIELDS: dict[str, _Field] = {
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "Lets a row rule require that a person's account is linked to your Entra tenant through SSO; "
-        "people without that link are refused with a hint to sign in with SSO. A rule may also stop granting rows "
-        "at a fixed time. Off, no new requirement or time limit can be set, and a requirement already set stays "
-        "in force.",
+        "help": "Lets a row rule stop granting rows at a fixed time. Off, no new time limit can be set, "
+        "and a rule already saved keeps working.",
         "control": "toggle",
     },
     "features.owned_groups": {
@@ -5170,6 +5168,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Runs the server's own AI calls and the personal agent on one runtime inside Agnes, and adds Google "
         "Gemini and OpenAI as AI companies. Chat is unchanged. Off by default.",
+        "control": "toggle",
+    },
+    "features.ai_settings_redesign": {
+        "label": "Show AI providers as one list",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Shows every AI provider of this instance, including chat's, as one list with forms to add and edit "
+        "them, instead of separate fields and a JSON block. Nothing about how AI calls run changes. Off by default.",
         "control": "toggle",
     },
     "features.llm_model_routing_enabled": {

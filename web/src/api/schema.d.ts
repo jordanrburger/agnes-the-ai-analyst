@@ -43149,6 +43149,43 @@ export interface components {
             /** Set */
             set: boolean;
         };
+        /** AiProviderRow */
+        AiProviderRow: {
+            /** Id */
+            id: string;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "stored" | "missing" | "not_needed" | "unknown";
+            /** Kind */
+            kind: string;
+            /** Kind Label */
+            kind_label: string;
+            /** Models */
+            models: string[];
+            /** Name */
+            name?: string | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "main" | "named" | "chat";
+            /** Uses */
+            uses: components["schemas"]["AiProviderUse"][];
+        };
+        /** AiProviderUse */
+        AiProviderUse: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "own_calls" | "tier" | "route" | "cascade" | "fallback" | "chat" | "chat_model";
+            /** Label */
+            label: string;
+            /** Setting */
+            setting?: string | null;
+        };
         /** AliasProvenanceRebuildRequest */
         AliasProvenanceRebuildRequest: {
             /** Corpus Ids */
@@ -78319,6 +78356,8 @@ export interface components {
         };
         /** ServerConfigOverviewResponse */
         ServerConfigOverviewResponse: {
+            /** Ai Providers */
+            ai_providers?: components["schemas"]["AiProviderRow"][] | null;
             /** Areas */
             areas: {
                 [key: string]: components["schemas"]["AreaStatus"];
@@ -83128,8 +83167,6 @@ export interface components {
         TableRegistryRow: {
             /** Access Policy Note */
             access_policy_note?: string | null;
-            /** Access Policy Required Identity */
-            access_policy_required_identity?: string | null;
             /** Access Policy Sql */
             access_policy_sql?: string | null;
             /** Access Policy Updated At */
@@ -85761,11 +85798,6 @@ export interface components {
         UpdateTableRequest: {
             /** Access Policy Note */
             access_policy_note?: string | null;
-            /**
-             * Access Policy Required Identity
-             * @description Linked identity the table's access rule requires of every non-admin reader, as 'entra_oidc:<Entra tenant GUID>'. A reader whose Agnes account is not linked to that tenant gets 403 policy_requires_linked_identity. Needs a rule on the table and the synced_row_rules switch to set; null clears it. Postgres app-state only.
-             */
-            access_policy_required_identity?: string | null;
             /** Access Policy Sql */
             access_policy_sql?: string | null;
             /** Bq Fqn */
@@ -86110,7 +86142,7 @@ export interface components {
             by: "id" | "email" | "identity";
             /**
              * Identity
-             * @description With by=identity: the linked identity, e.g. entra_oidc:<tenant>.
+             * @description With by=identity: the linked identity, <provider type>:<the SSO provider's tenant or issuer>.
              */
             identity?: string | null;
             /** Values */

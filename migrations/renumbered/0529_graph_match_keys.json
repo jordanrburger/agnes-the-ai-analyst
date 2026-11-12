@@ -2,7 +2,8 @@
   "apply": [
     "0529_data_app_trash",
     "0530_owned_groups",
-    "0531_workflow_run_error_code"
+    "0531_workflow_run_error_code",
+    "0532_drop_required_identity"
   ],
-  "stamp": "0532_graph_match_keys"
+  "stamp": "0533_graph_match_keys"
 }

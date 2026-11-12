@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 import { StateView } from '.'
+import { ConnectionCard } from './ConnectionCard'
 import {
   UPLOAD_ITEMS,
   WORKSPACE_ITEMS,
@@ -8,6 +9,7 @@ import {
   workspaceNav,
   type WorkspaceSettings,
 } from './fixtures/settings'
+import { SectionCard } from './SectionCard'
 import { SettingsArea, type SettingsAreaProps } from './SettingsArea'
 
 const DATA: WorkspaceSettings = { items: WORKSPACE_ITEMS }
@@ -73,6 +75,22 @@ export const Uploads: Story = {
       isError: false,
       data: { items: [...WORKSPACE_ITEMS, ...UPLOAD_ITEMS] },
     },
+  },
+}
+
+export const ConnectionsFirst: Story = {
+  args: {
+    connectionsFirst: true,
+    connections: () => (
+      <SectionCard id="connections" title="Services" meta="What this area connects to">
+        <ConnectionCard
+          id="card-mail"
+          title="Mail service"
+          about="Sends invitations and alerts."
+          status={{ tone: 'ok', text: 'Working' }}
+        />
+      </SectionCard>
+    ),
   },
 }
 
