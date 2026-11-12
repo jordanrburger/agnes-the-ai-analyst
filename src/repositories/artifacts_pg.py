@@ -47,7 +47,7 @@ _PUB_COLS_BASE = (
     "refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
-    "chat_enabled, chat_agent_id, chat_suggested_questions, cover_key, cover_sha256, cover_updated_at, "
+    "chat_enabled, chat_agent_id, chat_suggested_questions, live_cursors, cover_key, cover_sha256, cover_updated_at, "
     "original_created_at, original_updated_at, last_edited_at, origin, imported_from, created_at, updated_at"
 )
 
@@ -134,6 +134,7 @@ _SETTINGS_WHITELIST = frozenset(
         # Suggested questions (migration 0176): a JSON list the service has
         # already normalised (bounded, trimmed, deduped) or ``None`` to clear.
         "chat_suggested_questions",
+        "live_cursors",
     }
 )
 
@@ -1970,7 +1971,9 @@ class ArtifactsPgRepository:
             )
         return share_id
 
-    def set_data_settings(self, artifact_id: str, **fields: Any) -> dict[str, Any]:
+    def set_data_settings(
+        self, artifact_id: str, *, guard: Callable[[Connection], None] | None = None, **fields: Any
+    ) -> dict[str, Any]:
         """Apply a whitelisted live-data/readership settings patch.
 
         An unknown key is a ``ValueError``, not a silent drop — same contract
@@ -1997,6 +2000,8 @@ class ArtifactsPgRepository:
         changed = " OR ".join(f"{key[len('__was_') :]} IS DISTINCT FROM :{key}" for key in compared)
         data_bump = f", data_generation = data_generation + CASE WHEN {changed} THEN 1 ELSE 0 END" if changed else ""
         with self._engine.begin() as conn:
+            if guard is not None:
+                guard(conn)
             conn.execute(
                 sa.text(
                     f"UPDATE artifacts SET {assignments}, share_generation = share_generation + 1{data_bump}, "
@@ -2591,14 +2596,17 @@ class ArtifactsPgRepository:
 
     def get_version(self, artifact_id: str, number: int) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text("SELECT * FROM artifact_versions WHERE artifact_id = :pid AND number = :n"),
-                    {"pid": artifact_id, "n": number},
-                )
-                .mappings()
-                .first()
+            return self.get_version_in(conn, artifact_id, number)
+
+    def get_version_in(self, conn: Connection, artifact_id: str, number: int) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text("SELECT * FROM artifact_versions WHERE artifact_id = :pid AND number = :n"),
+                {"pid": artifact_id, "n": number},
             )
+            .mappings()
+            .first()
+        )
         return dict(row) if row else None
 
     def find_version_by_publish_token(self, publish_token: str) -> dict[str, Any] | None:
@@ -3127,6 +3135,106 @@ class ArtifactsPgRepository:
                     {"owner": owner_user_id},
                 ).scalar_one()
             )
+
+    _HANDOVER_SELECT = (
+        "SELECT a.id, a.title, a.status, a.data_mode, a.data_identity_user_id, a.expiry_reminder_agent_id, "
+        "a.created_by_context, a.owner_user_id, h.author_user_id AS head_author_user_id, "
+        "EXISTS (SELECT 1 FROM workflows w WHERE w.artifact_id = a.id) AS is_workflow, "
+        "EXISTS (SELECT 1 FROM artifact_agent_content_grants g WHERE g.artifact_id = a.id "
+        "AND g.granted_by = a.owner_user_id) AS has_agent_content_grants "
+        "FROM artifacts a LEFT JOIN artifact_versions h ON h.artifact_id = a.id AND h.number = a.head_version "
+    )
+
+    @staticmethod
+    def _handover_row(mapping: Any) -> dict[str, Any]:
+        row = dict(mapping)
+        ctx = row.get("created_by_context")
+        if isinstance(ctx, str):
+            row["created_by_context"] = json.loads(ctx)
+        return row
+
+    def owned_artifact_rows(self, owner_user_id: str, *, after: str | None, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        self._HANDOVER_SELECT
+                        + "WHERE a.owner_user_id = :owner AND a.status <> 'trashed' AND a.import_state IS NULL "
+                        "AND (CAST(:after AS varchar) IS NULL OR a.id > :after) ORDER BY a.id LIMIT :limit"
+                    ),
+                    {"owner": owner_user_id, "after": after, "limit": max(1, min(int(limit), 1000))},
+                )
+                .mappings()
+                .all()
+            )
+        return [self._handover_row(r) for r in rows]
+
+    def handover_rows(self, artifact_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not artifact_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(self._HANDOVER_SELECT + "WHERE a.id = ANY(:ids) AND a.import_state IS NULL"),
+                    {"ids": list(artifact_ids)},
+                )
+                .mappings()
+                .all()
+            )
+        return {r["id"]: self._handover_row(r) for r in rows}
+
+    def count_owned_live(self, owner_user_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) FROM artifacts WHERE owner_user_id = :owner AND status <> 'trashed' "
+                        "AND import_state IS NULL"
+                    ),
+                    {"owner": owner_user_id},
+                ).scalar_one()
+            )
+
+    def inactive_owner_summary(self, *, after: tuple[datetime | None, str] | None, limit: int) -> list[dict[str, Any]]:
+        key = "COALESCE(u.deactivated_at, TIMESTAMPTZ 'epoch')"
+        cursor = ""
+        params: dict[str, Any] = {"limit": max(1, min(int(limit), 1000))}
+        if after is not None:
+            when, owner_id = after
+            cursor = f"WHERE ({key} < :after_ts OR ({key} = :after_ts AND u.id > :after_id))"
+            params["after_ts"] = when or datetime(1970, 1, 1, tzinfo=UTC)
+            params["after_id"] = owner_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT u.id, u.email, u.name, u.deactivated_at, c.artifact_count FROM users u JOIN ("
+                        "SELECT owner_user_id, COUNT(*) AS artifact_count FROM artifacts "
+                        "WHERE status <> 'trashed' AND import_state IS NULL GROUP BY owner_user_id"
+                        ") c ON c.owner_user_id = u.id AND u.active = false "
+                        f"{cursor} ORDER BY {key} DESC, u.id LIMIT :limit"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def inactive_owner_totals(self) -> dict[str, int]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(DISTINCT a.owner_user_id) AS owners, COUNT(*) AS artifacts FROM artifacts a "
+                        "JOIN users u ON u.id = a.owner_user_id AND u.active = false "
+                        "WHERE a.status <> 'trashed' AND a.import_state IS NULL"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+        return {"owners": int(row["owners"]), "artifacts": int(row["artifacts"])}
 
     def count_chat_pins(self, owner_user_id: str) -> int:
         with self._engine.connect() as conn:

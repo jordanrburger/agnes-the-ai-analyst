@@ -422,6 +422,9 @@ class TeamsSinkBridge:
         if kind == "assistant_message":
             self._notified_turn_id = None
             await self.stop_typing()
+            if data.get("interrupted_reason") == "stopped_by_user":
+                self._turn_text, self._answer_start = "", 0
+                return
             raw = str(data.get("content") or "")
             if self._answer_start:
                 raw = after_narration(raw, self._turn_text[: self._answer_start])
@@ -438,7 +441,7 @@ class TeamsSinkBridge:
         elif kind == "cancelled":
             self._ended_turn_id = data.get("turn_id") or self._ended_turn_id
             await self.stop_typing()
-            await self._say("(stopped)")
+            await self._say(self._with_turn_link("(stopped)"))
         elif kind == "approval_request":
             await self._on_approval_request(data)
         elif kind == "question_request":

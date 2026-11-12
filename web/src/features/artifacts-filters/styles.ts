@@ -8,7 +8,7 @@ export const T = {
   surfaceSunken: 'var(--ds-surface-sunken)',
   border: 'var(--ds-border)',
   borderLight: 'var(--ds-border-light)',
-  primary: 'var(--ds-primary)',
+  primary: 'var(--ds-accent)',
   primaryLight: 'var(--ds-primary-light)',
   primaryInk: 'var(--ds-primary-ink)',
   link: 'var(--ds-text-link)',

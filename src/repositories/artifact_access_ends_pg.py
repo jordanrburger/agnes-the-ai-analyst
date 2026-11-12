@@ -153,3 +153,154 @@ class ArtifactAccessEndsPgRepository:
     def delete(self, artifact_id: str, kind: str, target_id: str = "") -> bool:
         with self._engine.begin() as conn:
             return self.delete_in(conn, artifact_id, kind, target_id)
+
+    def db_now(self, conn: Connection) -> datetime:
+        return conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
+
+    def record_ended_in(self, conn: Connection, artifact_id: str, kind: str, target_id: str = "") -> bool:
+        from src.repositories.audit_pg import insert_audit_row
+
+        row = (
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_access_ends SET ended_recorded_at = clock_timestamp() "
+                    "WHERE artifact_id = :a AND target_kind = :k AND target_id = :t "
+                    "AND ended_recorded_at IS NULL AND ends_at <= clock_timestamp() "
+                    "RETURNING ends_at, ended_recorded_at, schedule_id"
+                ),
+                {"a": artifact_id, "k": kind, "t": target_id},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            return False
+        insert_audit_row(
+            conn,
+            user_id=None,
+            action="artifact.access.ended",
+            resource=f"artifact:{artifact_id}",
+            params={
+                "target_kind": kind,
+                "target_id": target_id,
+                "ends_at": row["ends_at"].isoformat(),
+                "recorded_at": row["ended_recorded_at"].isoformat(),
+                "schedule_id": str(row["schedule_id"]),
+            },
+        )
+        return True
+
+    AUDIT_FAILED = "audit_failed"
+
+    def record_ended(self, artifact_id: str, kind: str, target_id: str = "") -> bool:
+        with self._engine.begin() as conn:
+            return self.record_ended_in(conn, artifact_id, kind, target_id)
+
+    def pending_ended(self, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT artifact_id, target_kind, target_id, ends_at, schedule_id FROM artifact_access_ends "
+                    "WHERE ended_recorded_at IS NULL AND ends_at <= clock_timestamp() "
+                    "ORDER BY CASE WHEN last_error LIKE :failed || '@%' THEN last_error ELSE '' END, "
+                    "ends_at, artifact_id, target_kind, target_id "
+                    "LIMIT :n"
+                ),
+                {"failed": self.AUDIT_FAILED, "n": limit},
+            ).mappings()
+            return [dict(r) for r in rows]
+
+    def mark_audit_failed(self, artifact_id: str, kind: str, target_id: str, schedule_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_access_ends SET last_error = :failed || '@' || "
+                    "to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US') "
+                    "WHERE artifact_id = :a AND target_kind = :k AND target_id = :t "
+                    "AND schedule_id = CAST(:s AS uuid)"
+                ),
+                {"failed": self.AUDIT_FAILED, "a": artifact_id, "k": kind, "t": target_id, "s": schedule_id},
+            )
+
+    def due_reminders(self, hours: int, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT e.artifact_id, e.target_kind, e.target_id, e.ends_at, e.schedule_id "
+                    "FROM artifact_access_ends e JOIN artifacts a ON a.id = e.artifact_id "
+                    "WHERE e.reminded_at IS NULL AND a.status <> 'trashed' AND e.ends_at > clock_timestamp() "
+                    "AND e.ends_at <= clock_timestamp() + make_interval(hours => :h) "
+                    "ORDER BY (e.last_error IS NOT NULL), e.ends_at, e.artifact_id, e.target_kind, e.target_id "
+                    "LIMIT :n"
+                ),
+                {"h": hours, "n": limit},
+            ).mappings()
+            return [dict(r) for r in rows]
+
+    def release_reminder(self, artifact_id: str, kind: str, target_id: str, schedule_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_access_ends SET reminded_at = NULL "
+                    "WHERE artifact_id = :a AND target_kind = :k AND target_id = :t "
+                    "AND schedule_id = CAST(:s AS uuid)"
+                ),
+                {"a": artifact_id, "k": kind, "t": target_id, "s": schedule_id},
+            )
+
+    def claim_reminder(self, artifact_id: str, kind: str, target_id: str, schedule_id: str, hours: int) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE artifact_access_ends SET reminded_at = clock_timestamp() "
+                    "WHERE artifact_id = :a AND target_kind = :k AND target_id = :t "
+                    "AND schedule_id = CAST(:s AS uuid) AND reminded_at IS NULL AND ends_at > clock_timestamp() "
+                    "AND ends_at <= clock_timestamp() + make_interval(hours => :h) RETURNING 1"
+                ),
+                {"a": artifact_id, "k": kind, "t": target_id, "s": schedule_id, "h": hours},
+            ).first()
+        return row is not None
+
+    def reminder_still_due(self, artifact_id: str, kind: str, target_id: str, schedule_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM artifact_access_ends WHERE artifact_id = :a "
+                        "AND target_kind = :k AND target_id = :t AND schedule_id = CAST(:s AS uuid) "
+                        "AND ends_at > clock_timestamp())"
+                    ),
+                    {"a": artifact_id, "k": kind, "t": target_id, "s": schedule_id},
+                ).scalar()
+            )
+
+    def record_reminder_error(
+        self, artifact_id: str, kind: str, target_id: str, schedule_id: str, error: str
+    ) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_access_ends SET last_error = :e WHERE artifact_id = :a "
+                    "AND target_kind = :k AND target_id = :t AND schedule_id = CAST(:s AS uuid)"
+                ),
+                {"e": error, "a": artifact_id, "k": kind, "t": target_id, "s": schedule_id},
+            )
+
+    def delete_target_in(self, conn: Connection, kind: str, target_id: str) -> None:
+        pending = (
+            conn.execute(
+                sa.text(
+                    "SELECT artifact_id FROM artifact_access_ends WHERE target_kind = :k AND target_id = :t "
+                    "AND ended_recorded_at IS NULL AND ends_at <= clock_timestamp()"
+                ),
+                {"k": kind, "t": target_id},
+            )
+            .scalars()
+            .all()
+        )
+        for artifact_id in pending:
+            self.record_ended_in(conn, artifact_id, kind, target_id)
+        conn.execute(
+            sa.text("DELETE FROM artifact_access_ends WHERE target_kind = :k AND target_id = :t"),
+            {"k": kind, "t": target_id},
+        )

@@ -33,6 +33,7 @@ import {
   type PageContext,
 } from './api'
 import { AccessRequestsSection } from './AccessRequestsSection'
+import { AccessBody } from './AccessBody'
 import { AccessSection } from './AccessSection'
 import { AnalyticsSection } from './AnalyticsSection'
 import { CommentsSection } from './CommentsSection'
@@ -71,6 +72,8 @@ import { useSettingsSections } from './useSettingsSections'
 import { SummarySection } from './SummarySection'
 import { TextPromptDialog } from './TextPromptDialog'
 import { TransferSection } from './TransferSection'
+import { OfferBanner } from '../ownership-transfer/OfferBanner'
+import { OwnerTransferControl } from '../ownership-transfer/OwnerTransferControl'
 import { VersionsSection } from './VersionsSection'
 import { WatchSection } from './WatchSection'
 import { WebhooksSection } from './WebhooksSection'
@@ -505,6 +508,10 @@ export function useArtifactDetailPage(
         />
       ) : null
       if (artifact.status === 'trashed') return viewTabs
+      const offerBanner =
+        !context.is_owner && artifact.ownership_transfer?.status === 'pending' ? (
+          <OfferBanner api={api} artifactId={artifactId} offer={artifact.ownership_transfer} />
+        ) : null
       const expires = artifact.expires_at ? Date.parse(artifact.expires_at) : NaN
       const remaining = expires - Date.now()
       const reminder = (artifact.effective_expiry_reminder_days ?? 0) * 86400000
@@ -544,6 +551,7 @@ export function useArtifactDetailPage(
       if (!context.knowledge_spaces_enabled || !context.space_reader_enabled)
         return (
           <>
+            {offerBanner}
             {urgentNotes}
             {viewTabs}
           </>
@@ -551,6 +559,7 @@ export function useArtifactDetailPage(
       if (contextPending)
         return (
           <>
+            {offerBanner}
             {urgentNotes}
             <StateView state="loading" message="Loading space navigation" />
             {viewTabs}
@@ -558,6 +567,7 @@ export function useArtifactDetailPage(
         )
       return (
         <>
+          {offerBanner}
           <SpaceContext
             client={client}
             artifactId={artifactId}
@@ -1054,26 +1064,41 @@ export function useArtifactDetailPage(
           title: inlineSharing ? 'Sharing' : 'People & access',
           meta: inlineSharing ? undefined : accessMeta(artifact, context),
           collapsible: 'open' as const,
-          body: inlineSharing ? (
-            <SharingEditor
-              sharing={sharing}
-              ownerLabel={context.owner_label}
-              brand={instanceName}
-              summaryInEditor
-            />
-          ) : (
-            <AccessSection
-              api={api}
-              client={client}
-              artifact={artifact}
-              groups={context.shared_groups ?? []}
-              people={context.shared_people ?? []}
-              peopleCount={context.shared_people_count}
-              ownerLabel={context.owner_label}
-              brand={instanceName}
-              publicLinks={context.public_links}
-              canShare={can.owner && !can.trashed}
-              canEditRules={can.manage && !can.trashed && !redesigned}
+          body: (
+            <AccessBody
+              inlineSharing={Boolean(inlineSharing)}
+              editor={
+                <SharingEditor
+                  sharing={sharing}
+                  ownerLabel={context.owner_label}
+                  brand={instanceName}
+                  summaryInEditor
+                />
+              }
+              classic={
+                <AccessSection
+                  api={api}
+                  client={client}
+                  artifact={artifact}
+                  groups={context.shared_groups ?? []}
+                  people={context.shared_people ?? []}
+                  peopleCount={context.shared_people_count}
+                  ownerLabel={context.owner_label}
+                  brand={instanceName}
+                  publicLinks={context.public_links}
+                  canShare={can.owner && !can.trashed}
+                  canEditRules={can.manage && !can.trashed && !redesigned}
+                />
+              }
+              transfer={
+                <OwnerTransferControl
+                  api={api}
+                  artifactId={artifactId}
+                  ownerId={artifact.owner_user_id}
+                  offer={context.is_owner ? artifact.ownership_transfer : null}
+                  canOffer={context.is_owner && !can.trashed}
+                />
+              }
             />
           ),
         },
@@ -1338,7 +1363,13 @@ export function useArtifactDetailPage(
                 title: 'Transfer ownership (Admin)',
                 meta: 'admin only',
                 collapsible: 'closed' as const,
-                body: <TransferSection client={client} artifactId={artifactId} />,
+                body: (
+                  <TransferSection
+                    client={client}
+                    artifactId={artifactId}
+                    dataMode={context.data_panel ? dataModeOf(context.data_panel) : null}
+                  />
+                ),
               },
             ]
           : []),

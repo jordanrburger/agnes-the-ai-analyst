@@ -2282,3 +2282,66 @@ def test_viewer_cache_stamps_the_mode_of_the_tables_it_reads(svc, repos, live, m
     _set_table_modes(monkeypatch, web_sessions="passthrough")
 
     assert live.snapshot(pub, "sessions", viewer=VIEWER) is None
+
+
+FETCH_BUNDLE = {
+    "schema": 1,
+    "fetches": [
+        {
+            "name": "issues",
+            "source": "github",
+            "tool": "search_issues",
+            "rows_path": "items",
+            "columns": [{"name": "id", "path": "id", "type": "BIGINT"}],
+        }
+    ],
+    "queries": [
+        {"name": "open_issues", "sql": "SELECT count(*) AS n FROM issues", "over": "fetches"},
+        {"name": "revenue", "sql": "SELECT 1 AS n FROM orders"},
+    ],
+}
+
+
+def _unreachable(*_args, **_kwargs):
+    raise AssertionError("a query over fetches reached the catalog")
+
+
+@pytest.mark.parametrize(("switch_on", "code"), [(True, "fetch_execution_unavailable"), (False, "fetches_disabled")])
+def test_a_query_over_fetches_never_reaches_the_catalog_runner(monkeypatch, switch_on, code):
+    from src.artifacts import mcp_fetch_admission
+    from src.artifacts.live_data import LiveDataService
+    from src.artifacts.queries import parse_manifest
+
+    monkeypatch.setattr(mcp_fetch_admission, "enabled", lambda: switch_on)
+    runner = FakeRunner()
+    live = LiveDataService(
+        repo=None,
+        data_repo=None,
+        store=None,
+        runner=runner,
+        cache=FakeCache(),
+        limits={"query_timeout_s": 5, "max_rows_per_query": 10},
+        dependency_resolver=_unreachable,
+    )
+    manifest = parse_manifest(FETCH_BUNDLE)
+    over = manifest.get("open_issues")
+    with pytest.raises(ArtifactError) as run:
+        live._run(over, {"id": "u1"})
+    assert run.value.code == code
+    with pytest.raises(ArtifactError) as resolve:
+        live._resolve_executable(over)
+    assert resolve.value.code == code
+    entry = live._viewer_entry(
+        over,
+        artifact={"id": "a1"},
+        manifest=manifest,
+        viewer={"id": "u1"},
+        http_request=None,
+        previous={"open_issues": {"rows": [[9]], "expires_at": "2999-01-01T00:00:00+00:00"}},
+        prior_cache={},
+        attempt="2026-11-11T00:00:00+00:00",
+        expires_at="2026-11-11T01:00:00+00:00",
+    )
+    assert entry["error_code"] == code and entry["rows"] == [] and entry["row_count"] == 0
+    assert live._query_table_ids(over) == []
+    assert runner.calls == []

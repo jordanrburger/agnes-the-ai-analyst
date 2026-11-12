@@ -2087,7 +2087,7 @@ workspace prompt, and not a deleted one. Design: spec
 A low-success Topic Finding whose failures are procedural (how to do the
 work, not what is true) becomes a skill proposal: an `improvement_proposals`
 row with `target_kind='skill'`. Design: spec §3.6. It is off by default
-behind the `session_analysis_skill_proposals` rollout switch
+behind the `session_analysis_skill_proposals` admin setting
 (`session_analysis.skill_proposals.enabled`), needs Topic Findings on, and
 is Postgres-only.
 
@@ -2160,7 +2160,7 @@ is Postgres-only.
 
 ### Skill checks and apply
 
-Behind the `session_analysis_skill_apply` rollout switch
+Behind the `session_analysis_skill_apply` admin setting
 (`session_analysis.skill_proposals.apply`, off by default, needs
 `session_analysis_skill_proposals` and corporate memory checks), a skill
 proposal is checked like a memory proposal and an admin can apply it. Design:

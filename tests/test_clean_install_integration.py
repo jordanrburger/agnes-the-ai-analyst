@@ -1,16 +1,14 @@
 """End-to-end clean-install integration tests for `agnes init`."""
 
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
+import pytest
 
-AGNES = [sys.executable, "-m", "cli.main"]
+from tests._cli import run_agnes_main
 
 
-def _isolated_env(tmp_path: Path) -> dict:
+def _isolate_cli(monkeypatch, tmp_path: Path) -> None:
     """Env with `AGNES_CONFIG_DIR` pointing into tmp_path.
 
     `cli.config.get_token()` reads `~/.config/agnes/token.json` first and
@@ -18,17 +16,15 @@ def _isolated_env(tmp_path: Path) -> dict:
     on the developer's machine would override the test_pat passed via
     `--token`. Same shape as Task 20's `zero_grants_workspace` fixture.
     """
-    env = os.environ.copy()
     config_dir = tmp_path / "agnes-config"
     config_dir.mkdir(parents=True, exist_ok=True)
-    env["AGNES_CONFIG_DIR"] = str(config_dir)
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(config_dir))
     # `agnes init` installs a launcher shortcut into the shell rc under
     # $HOME — redirect it into tmp so the subprocess cannot append marker
     # blocks to the developer's real ~/.zshrc (guard in tests/conftest.py).
     fake_home = tmp_path / "fake-home"
     fake_home.mkdir(parents=True, exist_ok=True)
-    env["HOME"] = str(fake_home)
-    return env
+    monkeypatch.setenv("HOME", str(fake_home))
 
 
 def assert_no_dead_dirs(workspace: Path):
@@ -43,17 +39,19 @@ def assert_no_dead_dirs(workspace: Path):
             assert any(path.iterdir()), f"{d} exists but is empty"
 
 
-def test_clean_install_minimal_grants(fastapi_test_server, tmp_path, test_pat):
+def test_clean_install_minimal_grants(fastapi_test_server, tmp_path, test_pat, monkeypatch, capsys):
     """`agnes init` with grants → CLAUDE.md, AGNES_WORKSPACE.md, hooks, parquets, DuckDB."""
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    result = subprocess.run(AGNES + [
+    _isolate_cli(monkeypatch, tmp_path)
+    code, _out, err = run_agnes_main(
+        monkeypatch, capsys,
         "init",
         "--server-url", fastapi_test_server.url,
         "--token", test_pat,
         "--workspace", str(workspace),
-    ], env=_isolated_env(tmp_path), capture_output=True, text=True)
-    assert result.returncode == 0, f"init failed: {result.stderr}"
+    )
+    assert code == 0, f"init failed: {err}"
 
     # Required files
     for must in ["CLAUDE.md", "AGNES_WORKSPACE.md",
@@ -91,17 +89,19 @@ def test_clean_install_minimal_grants(fastapi_test_server, tmp_path, test_pat):
     assert "agnes pull" in workspace_md  # cheat sheet uses new verb
 
 
-def test_clean_install_zero_grants(fastapi_test_server, tmp_path, test_pat_no_grants):
+def test_clean_install_zero_grants(fastapi_test_server, tmp_path, test_pat_no_grants, monkeypatch, capsys):
     """Zero grants → minimal workspace; no parquets, no rules, no dead dirs."""
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    result = subprocess.run(AGNES + [
+    _isolate_cli(monkeypatch, tmp_path)
+    code, _out, err = run_agnes_main(
+        monkeypatch, capsys,
         "init",
         "--server-url", fastapi_test_server.url,
         "--token", test_pat_no_grants,
         "--workspace", str(workspace),
-    ], env=_isolated_env(tmp_path), capture_output=True, text=True)
-    assert result.returncode == 0, f"init failed: {result.stderr}"
+    )
+    assert code == 0, f"init failed: {err}"
 
     must_exist = {"CLAUDE.md", "AGNES_WORKSPACE.md",
                   ".claude/settings.json", ".claude/CLAUDE.local.md",
@@ -116,34 +116,35 @@ def test_clean_install_zero_grants(fastapi_test_server, tmp_path, test_pat_no_gr
     assert_no_dead_dirs(workspace)
 
 
-def test_init_force_preserves_local_md(fastapi_test_server, tmp_path, test_pat):
+def test_init_force_preserves_local_md(fastapi_test_server, tmp_path, test_pat, monkeypatch, capsys):
     """`agnes init --force` regenerates CLAUDE.md but never touches CLAUDE.local.md."""
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    env = _isolated_env(tmp_path)
-    result1 = subprocess.run(AGNES + ["init",
-                                      "--server-url", fastapi_test_server.url,
-                                      "--token", test_pat, "--workspace", str(workspace)],
-                             env=env, capture_output=True, text=True)
-    assert result1.returncode == 0, f"first init failed: {result1.stderr}"
+    _isolate_cli(monkeypatch, tmp_path)
+    init_args = ("init", "--server-url", fastapi_test_server.url, "--token", test_pat, "--workspace", str(workspace))
+    code1, _out1, err1 = run_agnes_main(monkeypatch, capsys, *init_args)
+    assert code1 == 0, f"first init failed: {err1}"
     (workspace / ".claude" / "CLAUDE.local.md").write_text("# my private notes\n")
 
-    result2 = subprocess.run(AGNES + ["init",
-                                      "--server-url", fastapi_test_server.url,
-                                      "--token", test_pat, "--workspace", str(workspace),
-                                      "--force"],
-                             env=env, capture_output=True, text=True)
-    assert result2.returncode == 0, f"force init failed: {result2.stderr}"
+    code2, _out2, err2 = run_agnes_main(monkeypatch, capsys, *init_args, "--force")
+    assert code2 == 0, f"force init failed: {err2}"
     assert "my private notes" in (workspace / ".claude" / "CLAUDE.local.md").read_text()
 
 
-def test_readers_in_pre_init_dir(tmp_path):
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("query", "SELECT 1"),
+        ("snapshot", "create", "x", "--as", "y", "--estimate"),
+        ("explore", "x"),
+        ("snapshot", "list"),
+    ],
+    ids=lambda argv: " ".join(argv),
+)
+def test_readers_in_pre_init_dir(tmp_path, monkeypatch, capsys, argv):
     """Reader commands in a folder that never had `agnes init`. Friendly hints, no tracebacks."""
-    env = _isolated_env(tmp_path)
-    for cmd in [AGNES + ["query", "SELECT 1"],
-                AGNES + ["snapshot", "create", "x", "--as", "y", "--estimate"],
-                AGNES + ["explore", "x"],
-                AGNES + ["snapshot", "list"]]:
-        result = subprocess.run(cmd, cwd=tmp_path, env=env,
-                                capture_output=True, text=True, timeout=15)
-        assert "Traceback" not in result.stderr, f"{cmd} threw: {result.stderr}"
+    _isolate_cli(monkeypatch, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _code, _out, err = run_agnes_main(monkeypatch, capsys, *argv)
+    assert "Traceback" not in err, f"{argv} threw: {err}"
+    assert "internal CLI error" not in err, f"{argv} escaped the error translation: {err}"

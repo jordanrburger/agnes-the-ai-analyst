@@ -146,4 +146,46 @@ describe('AdminUsersPage', () => {
       ),
     )
   })
+  const OWNED = (count: number) => ({
+    owner: { id: 'u1', email: 'ada@example.com', name: 'Ada Lovelace', active: true },
+    artifact_count: count,
+    can_reassign: true,
+    data: [],
+    warning_counts: {},
+    has_more: false,
+    next_cursor: null,
+    hidden_count: 0,
+  })
+
+  it('shows how many artifacts a person owns before deactivating and offers to reassign them after', async () => {
+    mount({
+      'POST /api/users/u1/deactivate': () => json({}),
+      'GET /api/admin/service-accounts/u1/bound-apps': () =>
+        json({ detail: 'Service account not found' }, 404),
+      'GET /api/admin/artifacts/owned-by/u1': () => json(OWNED(3)),
+    })
+    await screen.findByText('Ada Lovelace')
+    await userEvent.click(screen.getByRole('switch', { name: 'Active — ada@example.com' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Deactivate this person?' })
+    expect(await within(dialog).findByText(/Owns 3 artifacts/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Deactivate' }))
+    expect(
+      await screen.findByRole('dialog', { name: 'Hand over 3 artifacts to…' }),
+    ).toBeInTheDocument()
+  })
+
+  it('says the artifact count is unknown when it cannot be checked, never zero', async () => {
+    mount({
+      'GET /api/admin/service-accounts/u1/bound-apps': () =>
+        json({ detail: 'Service account not found' }, 404),
+      'GET /api/admin/artifacts/owned-by/u1': () => json({ detail: 'down' }, 500),
+    })
+    await screen.findByText('Ada Lovelace')
+    await userEvent.click(screen.getByRole('switch', { name: 'Active — ada@example.com' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Deactivate this person?' })
+    expect(
+      await within(dialog).findByText('Could not check which artifacts this person owns.'),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText(/Owns 0/)).not.toBeInTheDocument()
+  })
 })

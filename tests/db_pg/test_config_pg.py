@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from tests._system_db import migrated_system_db
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -27,12 +28,9 @@ def config_engine(pg_engine_at_head, monkeypatch):
 
 
 def _make_duckdb_metric_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.metrics import MetricRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return MetricRepository(conn), conn
 
 

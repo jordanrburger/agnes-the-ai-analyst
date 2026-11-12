@@ -214,6 +214,7 @@ def _make_source(c, tok) -> dict:
         headers=tok,
     )
     assert settings.status_code == 200, settings.text
+    _sql("UPDATE artifacts SET live_cursors = false WHERE id = :id", id=aid)
     return {
         "id": aid,
         "threads": {"open": t1["id"], "addressed": t2["id"], "dismissed": t3["id"], "form": form["id"]},
@@ -246,6 +247,7 @@ def test_round_trip_keeps_bytes_history_head_statuses_and_original_names(
     art = _sql("SELECT * FROM artifacts WHERE id = :id", id=new)[0]
     assert (art["head_mode"], art["head_version"], art["status"], art["comments_open"]) == ("pinned", 2, "final", False)
     assert art["reader_menu_hidden"] == ["copy_link"] and art["title"] == "Plan" and art["owner_user_id"] == "admin1"
+    assert art["live_cursors"] is False
 
     old = {r["number"]: r for r in _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=source["id"])}
     now = {r["number"]: r for r in _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=new)}

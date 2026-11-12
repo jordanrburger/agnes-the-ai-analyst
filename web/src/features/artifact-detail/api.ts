@@ -49,6 +49,7 @@ export type DataSettings = components['schemas']['ArtifactDataSettings']
 export type DataSettingsUpdate = components['schemas']['DataSettingsUpdate']
 export type DataManifest = components['schemas']['ArtifactDataResponse']
 export type DataQuery = components['schemas']['ArtifactDataQuery']
+export type DataFetch = components['schemas']['ArtifactDataFetch']
 export type CodeReview = components['schemas']['ArtifactCodeReview']
 export type CodeReviewDecision = components['schemas']['CodeReviewDecisionBody']
 export type ShareState = components['schemas']['ShareStateResponse']
@@ -336,11 +337,20 @@ export const artifactDetailApi = (api: ApiClient) => ({
     ),
   searchPeople: async (q: string): Promise<PersonMatch[]> =>
     (await unwrap(api.GET('/api/artifacts/people', { params: { query: { q, limit: 10 } } }))).data,
-  setVisibility: (id: string, visibility: 'instance' | 'public', password?: string) =>
+  setVisibility: (
+    id: string,
+    visibility: 'instance' | 'public',
+    password?: string,
+    endsAt?: string | null,
+  ) =>
     unwrap(
       api.PUT('/api/artifacts/{artifact_id}/visibility', {
         ...path(id),
-        body: password ? { visibility, password } : { visibility },
+        body: {
+          visibility,
+          ...(password ? { password } : {}),
+          ...(endsAt !== undefined ? { ends_at: endsAt } : {}),
+        },
       }),
     ),
   updateSettings: (id: string, body: SettingsUpdate) =>

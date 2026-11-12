@@ -701,7 +701,7 @@
   font-size: var(--fs-12-5, 12.5px);
   font-style: normal;
   font-weight: var(--fw-600, 600);
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
 }
 
 .agents-welcome__foot {
@@ -1545,7 +1545,7 @@
 }
 
 .run-card-slot[data-reading][data-pulsing] {
-  box-shadow: 0 0 0 2px var(--ds-primary);
+  box-shadow: 0 0 0 2px var(--ds-accent);
 }
 
 .run-card-slot[data-reading][data-pulsing]:not(:has(> .run-card)) {
