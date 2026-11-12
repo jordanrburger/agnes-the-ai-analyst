@@ -43149,6 +43149,43 @@ export interface components {
             /** Set */
             set: boolean;
         };
+        /** AiProviderRow */
+        AiProviderRow: {
+            /** Id */
+            id: string;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "stored" | "missing" | "not_needed" | "unknown";
+            /** Kind */
+            kind: string;
+            /** Kind Label */
+            kind_label: string;
+            /** Models */
+            models: string[];
+            /** Name */
+            name?: string | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "main" | "named" | "chat";
+            /** Uses */
+            uses: components["schemas"]["AiProviderUse"][];
+        };
+        /** AiProviderUse */
+        AiProviderUse: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "own_calls" | "tier" | "route" | "cascade" | "fallback" | "chat" | "chat_model";
+            /** Label */
+            label: string;
+            /** Setting */
+            setting?: string | null;
+        };
         /** AliasProvenanceRebuildRequest */
         AliasProvenanceRebuildRequest: {
             /** Corpus Ids */
@@ -78319,6 +78356,8 @@ export interface components {
         };
         /** ServerConfigOverviewResponse */
         ServerConfigOverviewResponse: {
+            /** Ai Providers */
+            ai_providers?: components["schemas"]["AiProviderRow"][] | null;
             /** Areas */
             areas: {
                 [key: string]: components["schemas"]["AreaStatus"];
