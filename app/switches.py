@@ -379,6 +379,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="person_initials_avatars",
+        purpose="rollout",
+        issue=7252,
+        introduced="2026-11-11",
+        config_keys=("features", "person_initials_avatars"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A person without a profile photo shows their initials on a soft tint from the identity palette, hashed "
+            "from their email so they keep one colour on every page; a sign-in photo or Gravatar shows over it. "
+            "Off: the design system's generated face. Read on every page load."
+        ),
+    ),
+    Switch(
         name="quick_search",
         purpose="rollout",
         issue=6992,
@@ -4336,7 +4354,8 @@ SWITCHES: tuple[Switch, ...] = (
         config_keys=("features", "artifact_static_previews"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
+        default_on_since="2026-11-11",
         effect="live",
         category="product",
         editable=True,
@@ -5834,6 +5853,29 @@ SWITCHES: tuple[Switch, ...] = (
             "and is no longer loaded into memory whole. A Keboola full-refresh table with a bucket and no row filters "
             "registered without a query mode (REST, CLI, MCP) becomes `materialized`, as the Add data source wizard and the "
             "Register panel already send. Off: as before. Read when each credential group of a sync starts extracting, and on every registration."
+        ),
+    ),
+    Switch(
+        name="ai_settings_redesign",
+        purpose="rollout",
+        issue=7316,
+        introduced="2026-11-12",
+        config_keys=("features", "ai_settings_redesign"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "AI providers in one list: the AI area of `/admin/server-config` shows every AI provider of the instance "
+            "as one list (the main provider from `ai.provider`, each named provider in `ai.providers`, and chat's "
+            "provider from `chat.llm.provider` while chat is on), each with its kind, models, whether its key is "
+            "stored and what uses it, and adds and edits providers through forms instead of the raw `ai.provider`, "
+            "`ai.base_url`, `ai.vertex.project_id`, `ai.vertex.region` and `ai.providers` fields. "
+            "`GET /api/admin/server-config/overview` adds `ai_providers`. The forms save through the same "
+            "`POST /api/admin/server-config` and key routes as before; config keys and how calls are routed do not "
+            "change. Off: the AI area as before and `ai_providers` is null. Read on every request."
         ),
     ),
     Switch(

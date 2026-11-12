@@ -12,8 +12,15 @@ from cli.lib.local_tables import local_table_names
 from cli.lib.session_health import session_upload_health
 from cli.lib.windows_install import install_problem
 from cli.lib.workspace_resolve import resolve_data_workspace
+from src.health_literals import STATUS_NEUTRAL_CHECKS
 
 diagnose_app = typer.Typer(help="System diagnostics")
+
+DISK_LOW_ACTION = (
+    "The server data disk is low. Free space on it or raise the disk size; "
+    "tables waiting for disk retry by themselves once there is room."
+)
+DISK_LOW_STATUSES = ("warning", "error")
 
 
 def _offered_table_names(manifest: dict) -> set[str]:
@@ -342,6 +349,7 @@ def diagnose(
     role_aware = caller_role is not None
     operator_mode = (not role_aware) or include_operator_checks or caller_role != "analyst"
     relevant = checks if operator_mode else [c for c in checks if c.get("audience") == "analyst"]
+    relevant = [c for c in relevant if c["name"] not in STATUS_NEUTRAL_CHECKS]
     overall = "healthy"
     for c in relevant:
         if c["status"] == "error":
@@ -360,6 +368,8 @@ def diagnose(
                 actions.append(
                     f"Table '{t}' is stale. On the server host, run: docker compose logs scheduler | grep {t}"
                 )
+        if c["name"] == "disk" and c["status"] in DISK_LOW_STATUSES:
+            actions.append(DISK_LOW_ACTION)
         if c["name"] == "session-upload" and c["status"] == "warning":
             actions.append(
                 "Session upload may be failing. Run `agnes push --dry-run` to see "
@@ -467,7 +477,12 @@ def system_status(
                     detail = f" ({check['count']})"
                 if check.get("stale_tables"):
                     detail += f" [stale: {', '.join(check['stale_tables'])}]"
+                if name == "disk" and check.get("detail"):
+                    detail = f" ({check['detail']})"
                 typer.echo(f"  {name}: {s}{detail}")
+            disk = data.get("services", {}).get("disk") or {}
+            if disk.get("status") in DISK_LOW_STATUSES:
+                typer.echo(f"\nSuggested action: {DISK_LOW_ACTION}")
     except Exception as e:
         typer.echo(f"Cannot reach server: {e}", err=True)
         typer.echo("Use --local for offline status.")

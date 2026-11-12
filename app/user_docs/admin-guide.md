@@ -532,6 +532,14 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+For API patches, unknown top-level keys in `features`, `mcp`, `voice`,
+`access_policies`, `memory` and `acl_sync` are refused with HTTP 422 rather than silently saved.
+The response names the unknown keys and the known settings. You can still
+remove a previously saved unknown key by sending `null`.
+`corporate_memory_v2.auto_audience_hints` accepts only a list of `org-wide`
+and `team`; an empty list uses `org-wide`, and `null` restores the default.
+An invalid hint or a value that is not a list is refused before anything is saved.
+
 Changes to sign-in or server settings, and changes to a non-empty raw HTML, SVG
 or script value, need an explicit danger confirmation. API clients must send
 the JSON boolean `confirm_danger: true` to `POST /api/admin/server-config`.
@@ -810,6 +818,39 @@ Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
+
+### AI providers in one list
+
+Turn on **Show AI providers as one list** (the `ai_settings_redesign` switch,
+under **AI → Advanced settings** in [Instance settings](/admin/server-config))
+to see every AI provider of your instance in one place. The AI area then shows
+an **AI providers** list instead of its Connections, with one card each for:
+
+- the **main provider**, which {{ brand }}'s own AI calls use (summaries,
+  analysis and checks);
+- each named provider;
+- **chat's provider**, while chat is on. Chat sends its Claude calls where the
+  Chat area says, with its own key, so this card shows it apart from the main
+  provider. It is read-only here and links to the Chat area.
+
+Each card says what kind of provider it is (Anthropic, Google Cloud (Vertex
+AI), OpenAI, Google Gemini or another compatible service) and what uses it:
+{{ brand }}'s own calls, a model tier or route that names one of its models,
+chat, or a Copilot chat model setting. Open a card to see the models it
+serves, save or replace its key and test it. **Edit** opens a form with the
+type and only the fields that type needs: an address for a compatible service,
+a project and region for Google Cloud. **Add provider** opens the same form
+for a named provider, with its name, the list of models it serves and its key;
+it needs **Route AI calls by task** on, and says so while it is off. A type
+that needs **Run AI calls on any provider** is shown greyed out until that
+switch is on. **Remove provider…** is inside a named provider's card. It is
+unavailable, and says why, while a setting still uses the provider; otherwise
+it asks first, and {{ brand }} keeps the provider when an agent still runs on
+one of its models. The list sits above the area's other settings.
+The list replaces the **AI company**, address, Vertex
+project and region, and **Named providers** fields, and saves to the same
+settings, so `agnes admin config export` and `apply` work as before. How calls
+are sent does not change.
 
 ### Route AI calls by task
 

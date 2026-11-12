@@ -1807,6 +1807,18 @@ _Avoid_: Flow, pipeline, automation, playbook
 A Workflow owned by the Agnes system identity rather than by a person; admins operate it for the whole instance. While only `agent_workflows_engine` is on, it is the only kind of Workflow anyone sees, and only admins see it.
 _Avoid_: System workflow, admin workflow, global workflow
 
+**Transient Error**:
+A workflow error whose code says its cause is temporary: the upstream or the job runner is down, the job failed or timed out, an action switch is off. An Instance Workflow keeps its schedule through it and admins get one alert per outage.
+_Avoid_: Retryable error, soft failure
+
+**Lasting Error**:
+A workflow error whose code says a person has to fix something: a revoked permission, a changed job or service account. An error without a known code counts as lasting. It pauses an Instance Workflow at once and alerts the admins.
+_Avoid_: Permanent error, hard failure, fatal error
+
+**Delay after the previous run**:
+A Workflow schedule (`after <N>m`) that starts the next run N minutes after the previous live run finished, whatever its result; at least 1 minute. It sits next to the interval and cron schedules (at least 15 minutes). A Workflow with any schedule runs one live run at a time.
+_Avoid_: Interval (that counts from activation), cooldown
+
 **Workflow Version**:
 One saved, immutable form of a Workflow's definition, identified by its digest. Saving a version never makes it run; only a Workflow Activation does.
 _Avoid_: Revision, draft, release
@@ -2020,8 +2032,12 @@ _Avoid_: custom price, price override, price mapping
 An estimate of what one kind of AI work would have cost on another model, from the tokens it actually used recently, each kind of token at the other model's rate. It is labelled an estimate, never a measurement.
 _Avoid_: cost forecast, cost simulation, projection
 
+**Main Provider**:
+The instance's own AI provider (`ai.provider` with its address, project and key), which Agnes's own AI calls use: summaries, analysis and checks. A Model Route or Model Tier whose model no Named Provider lists runs here too. Chat does not use it: chat's Claude calls go to the provider the Chat area names, with the chat key.
+_Avoid_: default provider, primary provider
+
 **Named Provider**:
-An AI provider an admin adds by name next to the instance's own, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
+An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: secondary provider, extra provider, provider profile
 
 **LLM Gateway**:

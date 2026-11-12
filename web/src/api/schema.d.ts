@@ -6369,6 +6369,8 @@ export interface paths {
          *         no sync_state row exists yet.
          *       - `last_sync_error`: the persisted error/skip-reason string when
          *         `last_sync_status` is 'error' or 'skipped'; None otherwise.
+         *       - `last_sync_wait_until`: ISO time a table held back by the disk
+         *         guard is next retried; None for every other row.
          *       - `last_sync`: full ISO timestamp of the last successful sync, or
          *         None if never synced. (`last_sync_display` below is the
          *         pre-existing truncated "YYYY-MM-DD HH:MM" form, kept for backward
@@ -43147,6 +43149,43 @@ export interface components {
             /** Set */
             set: boolean;
         };
+        /** AiProviderRow */
+        AiProviderRow: {
+            /** Id */
+            id: string;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "stored" | "missing" | "not_needed" | "unknown";
+            /** Kind */
+            kind: string;
+            /** Kind Label */
+            kind_label: string;
+            /** Models */
+            models: string[];
+            /** Name */
+            name?: string | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "main" | "named" | "chat";
+            /** Uses */
+            uses: components["schemas"]["AiProviderUse"][];
+        };
+        /** AiProviderUse */
+        AiProviderUse: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "own_calls" | "tier" | "route" | "cascade" | "fallback" | "chat" | "chat_model";
+            /** Label */
+            label: string;
+            /** Setting */
+            setting?: string | null;
+        };
         /** AliasProvenanceRebuildRequest */
         AliasProvenanceRebuildRequest: {
             /** Corpus Ids */
@@ -45437,6 +45476,11 @@ export interface components {
             head_keywords?: string[] | null;
             /** Head Mode */
             head_mode?: string | null;
+            /**
+             * Head Source Type
+             * @description How the head version was written: 'markdown' for a document, 'html' for a page; null without one.
+             */
+            head_source_type?: string | null;
             /** Head Summary */
             head_summary?: string | null;
             /** Head Summary Source */
@@ -78312,6 +78356,8 @@ export interface components {
         };
         /** ServerConfigOverviewResponse */
         ServerConfigOverviewResponse: {
+            /** Ai Providers */
+            ai_providers?: components["schemas"]["AiProviderRow"][] | null;
             /** Areas */
             areas: {
                 [key: string]: components["schemas"]["AreaStatus"];
@@ -83186,6 +83232,8 @@ export interface components {
             last_sync_error?: string | null;
             /** Last Sync Status */
             last_sync_status: string;
+            /** Last Sync Wait Until */
+            last_sync_wait_until?: string | null;
             /** Max History Days */
             max_history_days?: number | null;
             /** Name */

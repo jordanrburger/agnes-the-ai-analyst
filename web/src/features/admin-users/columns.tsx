@@ -1,5 +1,6 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Avatar, Badge, Switch } from '@keboola/design'
+import { Badge, Switch } from '@keboola/design'
+import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   StatusMark,
   Timestamp,
@@ -30,7 +31,7 @@ function Person({ user }: { user: AdminUser }) {
   return (
     <AppLink className="tw:flex tw:items-center tw:gap-2" href={`/admin/users/${user.id}`}>
       <span aria-hidden="true">
-        <Avatar user={{ name: user.name ?? undefined, email: user.email }} size={32} />
+        <PersonAvatar user={{ name: user.name ?? undefined, email: user.email }} size={32} />
       </span>
       <span className="tw:flex tw:flex-col">
         <strong>{named ? user.name : user.email}</strong>

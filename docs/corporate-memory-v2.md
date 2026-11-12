@@ -165,7 +165,8 @@ corporate_memory_v2:
 - **`auto_audience_hints`** — consulted under `auto` only; a list from
   `org-wide` and `team`, default `[org-wide]`. An empty list, or one naming
   no known hint, means the default. Editable in `/admin/server-config`
-  (Corporate memory → Knowledge applied automatically).
+  (Corporate memory → Knowledge applied automatically);
+  `POST /api/admin/server-config` refuses any other value with HTTP 422.
 
 This is the fail-closed rule: with no configuration, `approval_policy` is
 `review`, and an unknown value falls back to `review` too, so every proposal

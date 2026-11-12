@@ -168,6 +168,20 @@ export function locator(data: SettingsResponse) {
   return (key: string) => at.get(key)
 }
 
+export const AI_SETTINGS_REDESIGN = 'features.ai_settings_redesign'
+
+export const PROVIDER_LIST_SETTINGS: readonly string[] = [
+  'ai.provider',
+  'ai.base_url',
+  'ai.vertex.project_id',
+  'ai.vertex.region',
+  'ai.providers',
+]
+
+function providerListOn(data: SettingsResponse): boolean {
+  return data.settings.some((s) => s.key === AI_SETTINGS_REDESIGN && s.value === true)
+}
+
 export const CARD_SETTINGS: Record<string, string> = {
   'data_source.keboola.stack_url': 'card:source-keboola',
   'data_source.bigquery.project': 'card:source-bigquery',
@@ -306,6 +320,7 @@ export function historyEntries(
 
 export function searchIndex(data: SettingsResponse): SearchEntry[] {
   const items = toItems(data)
+  const listed = providerListOn(data)
   return [
     ...items.map((i) => ({
       id: i.key,
@@ -316,7 +331,10 @@ export function searchIndex(data: SettingsResponse): SearchEntry[] {
           : [areaName(data, i.area), 'Advanced', i.group].filter(Boolean).join(' › '),
       help: [i.help, ...(i.options ?? []).map((o) => o.label)].filter(Boolean).join(' '),
       value: i.kind === 'secret' ? undefined : shownValue(i, i.value) || undefined,
-      href: areaHref(i.area, i.key),
+      href:
+        listed && PROVIDER_LIST_SETTINGS.includes(i.key)
+          ? areaHref('ai', 'ai.api_key')
+          : areaHref(i.area, i.key),
       kind: 'setting' as const,
       essential: i.essential !== null && i.essential !== undefined,
     })),

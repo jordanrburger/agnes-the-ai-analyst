@@ -205,6 +205,9 @@ class SyncStateRepository:
             [table_id, error_message],
         )
 
+    def merge_wait_state(self, table_ids: List[str], patch: Dict[str, Any]) -> None:
+        return None
+
     def set_skipped(
         self,
         table_id: str,

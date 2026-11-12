@@ -14,6 +14,7 @@ import {
 import {
   areaNotices,
   CARD_SETTINGS,
+  PROVIDER_LIST_SETTINGS,
   warningFor,
   HISTORY_HREF,
   navFor,
@@ -22,6 +23,8 @@ import {
 } from '../../../features/admin-server-config/model'
 import { READ_ONLY_REASON } from '../../../features/admin-server-config/access'
 import { AreaConnections } from '../../../features/admin-server-config/connections'
+import { AiProviderList } from '../../../features/admin-server-config/aiProviders/AiProviderList'
+import { redesignOn } from '../../../features/admin-server-config/aiProviders/model'
 import { TransferActions } from '../../../features/admin-server-config/TransferActions'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
 import { StateView } from '../../../patterns'
@@ -50,6 +53,7 @@ function ServerConfigAreaRoute() {
   const items = useMemo(() => (settings.data ? toItems(settings.data) : []), [settings.data])
   const saved = (key: string) => items.find((i) => i.key === key)?.value ?? null
   const known = !settings.data || settings.data.areas.some((a) => a.id === area)
+  const providerList = area === 'ai' && !!settings.data && redesignOn(settings.data)
 
   return (
     <SettingsArea
@@ -66,7 +70,13 @@ function ServerConfigAreaRoute() {
       nav={(data) => navFor(data, overview.data, area)}
       settings={() =>
         items
-          .filter((i) => i.area === area && i.key !== 'ai.api_key' && !CARD_SETTINGS[i.key])
+          .filter(
+            (i) =>
+              i.area === area &&
+              i.key !== 'ai.api_key' &&
+              !CARD_SETTINGS[i.key] &&
+              !(providerList && PROVIDER_LIST_SETTINGS.includes(i.key)),
+          )
           .map((i) => ({
             ...i,
             warning: i.warning ?? warningFor(overview.data, i.key),
@@ -98,9 +108,21 @@ function ServerConfigAreaRoute() {
       }
       notices={() => areaNotices(overview.data, area)}
       readOnly={canEdit ? undefined : READ_ONLY_REASON}
-      connections={(data) => (
-        <AreaConnections data={data} area={area} client={client} api={api} canEdit={canEdit} />
-      )}
+      connectionsFirst={providerList}
+      connections={(data) =>
+        providerList ? (
+          <AiProviderList
+            data={data}
+            items={items}
+            overview={overview}
+            client={client}
+            canEdit={canEdit}
+            save={save}
+          />
+        ) : (
+          <AreaConnections data={data} area={area} client={client} api={api} canEdit={canEdit} />
+        )
+      }
       restart={restart}
       historyHref={`${HISTORY_HREF}?area=${area}`}
       search={{ index: searchIndex, synonyms: SYNONYMS, answers }}

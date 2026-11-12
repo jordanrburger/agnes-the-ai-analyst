@@ -4486,6 +4486,15 @@ FIELDS: dict[str, _Field] = {
         "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
         "control": "toggle",
     },
+    "features.person_initials_avatars": {
+        "label": "Initials avatars for people",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "A person without a profile photo shows their initials on a soft colour of their own, the same on every "
+        "page. Off, they show the generated face.",
+        "control": "toggle",
+    },
     "features.agent_first_prompts": {
         "label": "First prompts for a new agent chat",
         "area": "chat",
@@ -5161,6 +5170,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Runs the server's own AI calls and the personal agent on one runtime inside Agnes, and adds Google "
         "Gemini and OpenAI as AI companies. Chat is unchanged. Off by default.",
+        "control": "toggle",
+    },
+    "features.ai_settings_redesign": {
+        "label": "Show AI providers as one list",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Shows every AI provider of this instance, including chat's, as one list with forms to add and edit "
+        "them, instead of separate fields and a JSON block. Nothing about how AI calls run changes. Off by default.",
         "control": "toggle",
     },
     "features.llm_model_routing_enabled": {
@@ -6979,6 +6997,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The server id in Authentication-Results that vouches for a reply's sender domain. A reply is "
         "accepted only with a DMARC pass from this server.",
+    },
+    "workflows.instance_freshness_minutes": {
+        "label": "Escalate a failing instance workflow after",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Time since the last successful run of an instance workflow after which admins get a second alert.",
     },
     "workflows.approver_budget_usd": {
         "label": "Most one approver check may cost",
