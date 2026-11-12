@@ -2489,9 +2489,7 @@ def _engagement_tail(
                 engagement.TOKEN_RATE_LIMIT, "artifact-engagement-token", _client_ip_key(request), ctx.share_id
             ):
                 return b""
-            token, config = engagement.mint_visit(
-                ctx.artifact, version_number=version_number, page_id=page_id, utm=utm
-            )
+            token, config = engagement.mint_visit(ctx.artifact, version_number=version_number, page_id=page_id, utm=utm)
         tag = pages.engagement_script_tag(
             ctx.share_id,
             token=token,
@@ -3231,11 +3229,15 @@ def version_embed(
 
 @router.get("/p/{share_id}/pages/{page_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])
 @_content_route
-def page_version_embed(request: Request, share_id: str, page_id: str, number: int, c: str = "") -> Response:
+def page_version_embed(
+    request: Request, share_id: str, page_id: str, number: int, c: str = "", vs: str = "", inert: str = ""
+) -> Response:
     """One version of one Page as a preview the MAIN Agnes origin may frame.
 
-    The Page sibling of :func:`version_embed`, for the viewer's version
-    compare on a Page: same headers (``frame-ancestors`` naming the main
+    The Page sibling of :func:`version_embed`, for the viewer's reading and
+    version compare on a Page (``vs`` adds the changed blocks against another
+    live version of the same Page; marked media keep their framed player):
+    same headers (``frame-ancestors`` naming the main
     origin, no menu, no live-data token, ``connect-src 'none'``), not
     recorded as a read, and ``?c=<code>`` redeems a one-time code minted with
     ``page_id`` (``POST /api/artifacts/{id}/embed-codes``). A code is bound to
@@ -3257,17 +3259,34 @@ def page_version_embed(request: Request, share_id: str, page_id: str, number: in
         raise NotFound("Page not found")
     _, row = _reader_page(ctx, page_id, number)
     parent = main_origin()
-    stream = _delivered(
+    body = _delivered(
         _linked(_page_stream(ctx, row, record=False), ctx.artifact, row.get("source_type", "markdown")),
         ctx,
         int(row["number"]),
         page_id,
     )
-    response = StreamingResponse(_bounded(stream), media_type="text/html; charset=utf-8")
-    apply_content_headers(response, asset_origin=asset_origin_for(request), assets=assets_source_for(request))
+    diff_tail = _page_embed_diff_tail(ctx, page_id, row, vs)
+    if diff_tail:
+        body = _chain(body, diff_tail)
+    plan = _embed_plan(request, ctx.artifact, mode=embed_support.FRAMED, parent_origin=parent, inert=inert == "1")
+    if plan.tail:
+        body = _chain(body, plan.tail)
+    response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
+    apply_content_headers(
+        response,
+        asset_origin=asset_origin_for(request),
+        assets=assets_source_for(request),
+        google_frames=plan.google_frames,
+    )
     apply_embed_headers(
         response,
-        csp=embed_csp(asset_origin_for(request), parent, ask=False, assets=assets_source_for(request)),
+        csp=embed_csp(
+            asset_origin_for(request),
+            parent,
+            ask=False,
+            assets=assets_source_for(request),
+            google_frames=plan.google_frames,
+        ),
         parent_origin=parent,
     )
     return response
@@ -3415,8 +3434,6 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
     ``"new"`` for the later of the two versions, ``"old"`` for the earlier.
     The JSON escapes every ``<`` so author text can never close the island.
     """
-    from src.artifacts.visual_diff import changed_keys
-
     try:
         other = int(vs)
     except (TypeError, ValueError):
@@ -3427,17 +3444,49 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
         _require_version_visibility(ctx, other)
     except NotFound:
         return None
-    this_html = _read_for_diff(ctx, number)
-    other_html = _read_for_diff(ctx, other)
+    return _diff_island(_read_for_diff(ctx, number), _read_for_diff(ctx, other), number > other)
+
+
+def _diff_island(this_html: str | None, other_html: str | None, newer: bool) -> bytes:
+    from src.artifacts.visual_diff import changed_keys
+
     if this_html is None or other_html is None:
         return b'\n<script src="/_static/embed-diff.js"></script>'
-    payload = json.dumps({"side": "new" if number > other else "old", "keys": changed_keys(this_html, other_html)})
+    payload = json.dumps({"side": "new" if newer else "old", "keys": changed_keys(this_html, other_html)})
     payload = payload.replace("<", "\\u003c")
     return (
         '\n<script type="application/json" id="agnes-embed-diff">'
         + payload
         + '</script>\n<script src="/_static/embed-diff.js"></script>'
     ).encode("utf-8")
+
+
+def _read_page_for_diff(ctx: ReaderContext, row: dict) -> str | None:
+    buffered = b""
+    try:
+        for chunk in _page_stream(ctx, row, record=False):
+            buffered += chunk
+            if len(buffered) > _EMBED_DIFF_MAX_BYTES:
+                return None
+    except NotFound:
+        return None
+    return buffered.decode("utf-8", errors="replace")
+
+
+def _page_embed_diff_tail(ctx: ReaderContext, page_id: str, row: dict, vs: str) -> bytes | None:
+    """The changed-blocks island for a Page framed beside another live version of the same Page."""
+    try:
+        other = int(vs)
+    except (TypeError, ValueError):
+        return None
+    number = int(row["number"])
+    if other == number or other < 1:
+        return None
+    try:
+        _, other_row = _reader_page(ctx, page_id, other)
+    except NotFound:
+        return None
+    return _diff_island(_read_page_for_diff(ctx, row), _read_page_for_diff(ctx, other_row), number > other)
 
 
 def _embed_code_context(
@@ -4065,9 +4114,7 @@ def _may_comment_now(ctx: ReaderContext) -> bool:
 def _open_comment_count(ctx: ReaderContext) -> int | None:
     try:
         return sum(
-            1
-            for thread in _visible_threads(ctx)
-            if thread.get("status") == "open" and thread.get("origin") != "form"
+            1 for thread in _visible_threads(ctx) if thread.get("status") == "open" and thread.get("origin") != "form"
         )
     except Exception:
         log.warning("open comment count failed for artifact %s", ctx.artifact_id, exc_info=True)

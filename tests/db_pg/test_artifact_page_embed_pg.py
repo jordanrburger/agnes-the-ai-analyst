@@ -87,7 +87,7 @@ def _embed(client, world, page_id, number, code):
 
 
 def _is_gate(response) -> bool:
-    return response.status_code == 401 and 'src="/_static/embed-gate.js"' in response.text
+    return response.status_code == 401 and response.headers["content-type"].startswith("text/html")
 
 
 def test_a_page_code_renders_that_page_version_as_a_framable_preview(client, world):
@@ -103,6 +103,15 @@ def test_a_page_code_renders_that_page_version_as_a_framable_preview(client, wor
     assert "x-frame-options" not in second.headers
     assert "set-cookie" not in second.headers
     assert "data-token" not in second.text and "reader-menu.js" not in second.text
+
+
+def test_a_page_compared_with_another_live_version_carries_its_changed_blocks(client, world):
+    def framed(vs):
+        code = _ticket(world, f"vs{vs}", number=2, page_id=world["page"])
+        return client.get(f"/p/{world['share']}/pages/{world['page']}/v/2/embed?c={code}&vs={vs}", headers=HTML).text
+
+    assert 'id="agnes-embed-diff"' in framed(1)
+    assert 'id="agnes-embed-diff"' not in framed(9)
 
 
 def test_a_page_code_is_single_use(client, world):

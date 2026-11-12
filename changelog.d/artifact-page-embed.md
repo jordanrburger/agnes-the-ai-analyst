@@ -16,4 +16,4 @@
 - **Locked documents in the main app's space map offer "Request access".**
   `GET /api/artifacts/{id}/space-map` and `/space-index` now fill
   `request_access_url` for a person who may ask, the same rule the reader
-  host already used.
+  host already used. The Page embed keeps marked videos and Google documents playable in the frame, and `?vs=<n>` adds the changed blocks against another live version of the same Page.
