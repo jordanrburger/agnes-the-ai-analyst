@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from scripts.eval.coverage.estimators import PhaseTwoDoc
-from scripts.eval.coverage.label import extraction_rows, stated_facts
+from scripts.eval.coverage.label import STATED_RELATION_PREFIX, extraction_rows, stated_facts
 from scripts.eval.coverage.units import graph_ids
 from scripts.eval.extraction_score import VALUE_PREFIX, Emitted, _documents, _forms, _index, _matches, emitted_facts
 
@@ -128,12 +128,18 @@ def in_truth_scope(
     for fact in truth:
         for doc in _documents(fact):
             truth_by_doc[doc].append(fact)
-    keep: set[str] = set()
+    keep: set[tuple[str, str]] = set()
     for doc, body in labels.items():
         for position, fact in enumerate(body.get("facts") or []):
-            items = emitted_facts([extraction_rows(doc, {"facts": [fact]})])
-            if any(_matches(known, item) for known in truth_by_doc.get(doc, ()) for item in items):
-                keep.add(f"label|{doc}|{position}")
-    return [
-        fact for fact in stated if str(fact["id"]).split("|")[0:3] and "|".join(str(fact["id"]).split("|")[:3]) in keep
-    ]
+            for item in emitted_facts([extraction_rows(doc, {"facts": [fact]})]):
+                if any(_matches(known, item) for known in truth_by_doc.get(doc, ())):
+                    part = "" if item.kind == "edge" else item.name.partition(".")[2]
+                    keep.add((f"label|{doc}|{position}", part))
+    return [fact for fact in stated if _statement_key(fact) in keep]
+
+
+def _statement_key(fact: Mapping[str, Any]) -> tuple[str, str]:
+    base = "|".join(str(fact["id"]).split("|")[:3])
+    if str(fact["relation"]).startswith(STATED_RELATION_PREFIX):
+        return base, ""
+    return base, str(fact.get("label_relation") or fact["relation"])

@@ -17,6 +17,7 @@ from scripts.eval.coverage.label import (
     collect_batch,
     label_cost,
     label_parts,
+    merge_parts,
     read_labels,
     submit_batch,
     write_requests,
@@ -85,11 +86,12 @@ def test_label_requests_split_long_tables_and_never_submit_over_the_cap(tmp_path
     cost = label_cost(parts, "node_types: {}", "claude-opus-5-5", 1500, batch=True)
     write_requests(tmp_path, requests, {"model": "claude-opus-5-5"})
     created: list[list[dict]] = []
-    client = SimpleNamespace(
-        messages=SimpleNamespace(
-            batches=SimpleNamespace(create=lambda requests: created.append(requests) or SimpleNamespace(id="b1"))
-        )
-    )
+
+    def create(requests: list[dict]) -> SimpleNamespace:
+        created.append(requests)
+        return SimpleNamespace(id="b1")
+
+    client = SimpleNamespace(messages=SimpleNamespace(batches=SimpleNamespace(create=create)))
     with pytest.raises(LabelRefused, match="over the cap"):
         submit_batch(client, tmp_path, cost, max_usd=cost.worst_usd / 2)
     assert created == []
@@ -137,6 +139,11 @@ def test_collect_merges_parts_and_drops_documents_cut_off_or_with_an_unlabelled_
     labels = read_labels(tmp_path)
     assert list(labels) == ["long"]
     assert len(labels["long"]["facts"]) == 300
+    yearly = [
+        {"subject": "Ashgrove", "relation": "supplies", "object": "Foam", "attributes": {"cost": c, "year": y}}
+        for c, y in (("$1", "FY22"), ("$2", "FY23"))
+    ]
+    assert len(merge_parts([{"facts": yearly}, {"facts": yearly[:1]}])["facts"]) == 2
 
 
 def test_label_entities_named_two_ways_become_one_entity_so_their_mentions_stay_countable():

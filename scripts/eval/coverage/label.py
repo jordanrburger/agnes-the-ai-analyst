@@ -280,7 +280,13 @@ def row_census(message: str, labels: Mapping[str, Any]) -> tuple[int, int]:
 
 def _fact_key(fact: Mapping[str, Any]) -> str:
     keys = ("subject_type", "subject", "relation", "object_type", "object", "value")
-    return json.dumps([str(fact.get(key) or "").casefold().strip() for key in keys])
+    given = fact.get("attributes")
+    attributes = (
+        sorted([str(k).casefold(), str(v).casefold().strip()] for k, v in given.items())
+        if isinstance(given, Mapping)
+        else []
+    )
+    return json.dumps([*(str(fact.get(key) or "").casefold().strip() for key in keys), attributes])
 
 
 def merge_parts(parts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
