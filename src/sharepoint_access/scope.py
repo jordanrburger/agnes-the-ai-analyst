@@ -1102,7 +1102,9 @@ class ReadScope:
             candidates.params,
         )
 
-    def attribute_claims(self, *, kind: str, subjects: str, attr_bind: str, period_clause: str) -> Sql:
+    def attribute_claims(
+        self, *, kind: str, subjects: str, attr_bind: str, period_clause: str, provisional: Sql | None = None
+    ) -> Sql:
         column = "fact_id" if kind == "fact" else "edge_id"
         vis = self.claim_visible("c")
         best_variant = self.best_variant("c")
@@ -1110,12 +1112,13 @@ class ReadScope:
             f"c.{column} IN (SELECT subject_id FROM corrections WHERE subject_kind = '{kind}' AND verdict = 'revealed')",
             "c",
         )
+        status = f", {provisional} AS provisional" if provisional is not None else ""
         return Sql(
-            f"SELECT c.{column} AS subject_id, c.attrs -> :{attr_bind} AS val"
+            f"SELECT c.{column} AS subject_id, c.attrs -> :{attr_bind} AS val{status}"
             f" FROM claims c JOIN ({subjects}) s ON s.subject_id = c.{column}"
             f" WHERE jsonb_typeof(c.attrs -> :{attr_bind}) <> 'null'{period_clause}"
             f" AND ({revealed_or} OR (({vis}) AND {best_variant}))",
-            merge_params(vis, best_variant),
+            merge_params(vis, best_variant, *([provisional] if provisional is not None else [])),
         )
 
     def readable_alias_names(self, expr: str) -> Sql:

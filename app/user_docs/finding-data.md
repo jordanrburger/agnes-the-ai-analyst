@@ -190,6 +190,13 @@ It takes one value per thing per period. A value stated in two documents counts 
 - **unparsed**: the value isn't a plain number, such as `$90,000`.
 - **no value**: there's no value for that attribute in that period.
 
+If an admin has also turned on **Mark facts from drafts as provisional**, every fact keeps the status of the document it came from, such as draft or final. A value that only a draft, proposal or superseded document gives is **provisional**:
+
+- In search results and a thing's details, a value that also appears in a final document shows the final one. A value that only drafts give is marked `provisional`, with the document's status, and each piece of evidence carries its document's status too.
+- An exact answer leaves provisional values out and counts them next to the number as **provisional**. Add `--include-provisional` to count them; the answer then says so, and marks each provisional row.
+
+The status comes from the source when it reports one for the file. Otherwise it comes from the status the graph read off the document itself, which extraction doesn't always find, so a draft can still go unmarked. An admin sets which statuses count as provisional.
+
 A period is a value on the fact itself, such as a fiscal year, and it has to match exactly: `FY22` and `2022` are different. If the server is busy, or the read can't finish in 20 seconds, you get no number at all, never a partial one, so retry or narrow the question.
 
 ### The knowledge map

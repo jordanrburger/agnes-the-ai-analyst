@@ -1616,6 +1616,9 @@ graph:
   single_valued_edges: ["owned_by", "for_client"]
   library_read_timeout_s: 20
   exact_answers: false
+  document_status: false
+  document_status_attributes: ["document_status", "doc_status", "status"]
+  provisional_document_statuses: ["draft", "proposed", "superseded"]
   type_first_edges: false
   source_anchors_document_mode: false
   aggregate_max_concurrent: 4
