@@ -201,6 +201,13 @@ def test_share_end_only_names_the_end_and_keeps_the_role(readable):
     assert cleared["warnings"] == ["Everyone signed in keeps access with no end date."]
 
 
+def test_share_end_only_says_people_without_access_get_reader(readable):
+    p = _preview("artifact_share", {"artifact_id": ARTIFACT["id"], "users": ["new@example.com"], "ends_at": "none"})
+    assert "People or groups named who cannot open it yet get Reader access." in p["notes"]
+    everyone = _preview("artifact_share", {"artifact_id": ARTIFACT["id"], "group_id": "everyone", "ends_at": "none"})
+    assert "People or groups named who cannot open it yet get Reader access." not in everyone["notes"]
+
+
 def test_settings_name_the_everyone_and_public_link_ends(readable):
     p = _preview(
         "artifact_settings",

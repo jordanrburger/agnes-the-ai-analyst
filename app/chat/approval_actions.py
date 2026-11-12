@@ -444,6 +444,8 @@ def _share(ctx: _Ctx) -> None:
     ctx.fact("People", _names(people) if people else None)
     if not end_only:
         ctx.fact("Role", _pick(_ROLE_MEANING, role) if role else _raw(level))
+    elif people or (group and not everyone):
+        ctx.note("People or groups named who cannot open it yet get Reader access.")
     if ctx.has("ends_at"):
         ends_at = ctx.get("ends_at")
         ctx.fact("Access ends", _access_end(ends_at) or _raw(ends_at))
