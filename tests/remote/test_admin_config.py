@@ -42,6 +42,7 @@ AUTONOMOUS_AGENT_SWITCHES = ("autonomous_agent", "agent_conversations", "agent_t
 EXCLUDED_FROM_SWEEP = {
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
     "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",
+    "copilot_model_choice": "needs a Copilot chat session and a model listed in chat.copilot.choice.models",
     "copilot_model_providers": "needs a Copilot chat session and a named provider with a real key; its broker route takes a sandbox ticket, so the personas have nothing to probe",
     "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
     "artifact_space_map": (
@@ -57,6 +58,7 @@ EXCLUDED_FROM_SWEEP = {
     "microsoft_group_sync": "an auth surface, not toggled on a shared instance",
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "google_group_source": "an auth surface, not toggled on a shared instance",
+    "data_sync_cancel": "turning it on lets the sweep's admin persona stop a data sync running on the shared instance",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
     "facts_exclude_paths": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "facts_extract_since": "its surfaces act on a SharePoint connection, and the shared instance has none",
@@ -348,6 +350,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
         surface_needs_on=("artifacts",),
     ),
+    "artifact_mcp_live_data": SweptFlag(("features", "artifact_mcp_live_data")),
     "artifact_reader_parameters": SweptFlag(("features", "artifact_reader_parameters")),
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
     "artifact_web_editor": SweptFlag(("features", "artifact_web_editor")),
@@ -383,6 +386,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "data_app_jobs": SweptFlag(("features", "data_app_jobs")),
+    "keboola_export_full_refresh": SweptFlag(("features", "keboola_export_full_refresh")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
@@ -428,9 +432,7 @@ SWEEP: dict[str, SweptFlag] = {
     "improvement_review_counts": SweptFlag(
         ("features", "improvement_review_counts"), inert_while_off=("corporate_memory_v2",)
     ),
-    "memory_check_recovery": SweptFlag(
-        ("features", "memory_check_recovery"), inert_while_off=("corporate_memory_v2",)
-    ),
+    "memory_check_recovery": SweptFlag(("features", "memory_check_recovery"), inert_while_off=("corporate_memory_v2",)),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
@@ -591,6 +593,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_record_organisations": SweptFlag(("graph", "record_organisations")),
     "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
     "artifact_embeds": SweptFlag(("features", "artifact_embeds")),
+    "artifact_live_cursors": SweptFlag(("features", "artifact_live_cursors")),
     "chat_llm_gateway": SweptFlag(
         ("features", "chat_llm_gateway_enabled"),
         (StatusProbe("admin", "/api/admin/ai/chat-gateway/key", (404,), (200,), off_code="chat_llm_gateway_disabled"),),

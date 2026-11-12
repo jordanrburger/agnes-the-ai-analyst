@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import threading
+import time
 import types
 from datetime import UTC, datetime, timedelta
 
@@ -596,3 +599,818 @@ def test_an_unknown_verdict_with_no_instant_asks_the_database(world):
         assert not public_link_active({**bare_public, **flag})
     for flag in ({}, {"everyone_ended": None}):
         assert not everyone_column_active({**bare_column, **flag})
+
+
+def _future(days: int = 2) -> datetime:
+    return (datetime.now(UTC) + timedelta(days=days)).replace(microsecond=0)
+
+
+def _put(world, artifact: dict, who: str = OWNER, **body):
+    return world.client.put(f"/api/sharing/artifact/{artifact['id']}", json=body, headers=world.tokens[who])
+
+
+def _stored(artifact: dict) -> dict:
+    from src.repositories import artifact_access_ends_repo
+
+    return {(r["target_kind"], r["target_id"]): r for r in artifact_access_ends_repo().list_for(artifact["id"])}
+
+
+def _generation(artifact: dict) -> int:
+    from src.repositories import artifacts_repo
+
+    return int(artifacts_repo().get(artifact["id"])["share_generation"])
+
+
+def _audits(artifact: dict, action: str) -> list[dict]:
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action=action, limit=100)
+    found = []
+    for row in sorted(rows, key=lambda r: r["timestamp"]):
+        if artifact["id"] not in (row.get("resource") or ""):
+            continue
+        params = row.get("params")
+        found.append(json.loads(params) if isinstance(params, str) else params or {})
+    return found
+
+
+def _changes(artifact: dict, action: str) -> list[list[dict]]:
+    return [a["end_changes"] for a in _audits(artifact, action) if a.get("end_changes")]
+
+
+def _elapse(artifact: dict, kind: str, target_id: str = "") -> None:
+    _sql(
+        "UPDATE artifact_access_ends SET ends_at = clock_timestamp() - interval '1 minute' "
+        "WHERE artifact_id = :a AND target_kind = :k AND target_id = :t",
+        a=artifact["id"],
+        k=kind,
+        t=target_id,
+    )
+
+
+def _error(response) -> str:
+    detail = response.json()["detail"]
+    return detail["error"] if isinstance(detail, dict) else detail
+
+
+def _wait_for_lock_waiter() -> None:
+    from src.repositories import artifacts_repo
+
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        with artifacts_repo().engine.connect() as conn:
+            waiting = conn.execute(
+                sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+            ).scalar_one()
+        if waiting:
+            return
+        time.sleep(0.05)
+    raise AssertionError("the second write never waited on the reach lock")
+
+
+def _pause_first(monkeypatch, module, attr: str) -> tuple[threading.Event, threading.Event]:
+    real = getattr(module, attr)
+    paused, go, latch, state = threading.Event(), threading.Event(), threading.Lock(), {"first": True}
+
+    def hold(*args, **kwargs):
+        with latch:
+            first, state["first"] = state["first"], False
+        if first:
+            paused.set()
+            assert go.wait(20)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, attr, hold)
+    return paused, go
+
+
+def test_an_end_is_set_replaced_cleared_and_left_alone_when_omitted(world):
+    artifact = _make(world)
+    g1 = world.groups["g1"]
+    first, second = _future(2), _future(5)
+    bob = {"email": EMAILS[BOB], "level": "read"}
+
+    response = _put(
+        world,
+        artifact,
+        group_ids=[g1],
+        users=[{**bob, "ends_at": first.isoformat()}],
+        group_ends_at={g1: first.isoformat()},
+    )
+    assert response.status_code == 200, response.text
+    state = response.json()
+    assert datetime.fromisoformat(state["group_ends"][g1]["ends_at"]) == first
+    assert datetime.fromisoformat(state["users"][0]["ends_at"]) == first
+    kept = _stored(artifact)
+    assert kept[("group", g1)]["ends_at"] == first and kept[("user", BOB)]["ends_at"] == first
+
+    assert _put(world, artifact, group_ids=[g1], users=[bob]).status_code == 200
+    untouched = _stored(artifact)
+    assert untouched[("group", g1)]["schedule_id"] == kept[("group", g1)]["schedule_id"]
+    assert untouched[("user", BOB)]["schedule_id"] == kept[("user", BOB)]["schedule_id"]
+
+    assert _put(world, artifact, group_ends_at={g1: second.isoformat()}).status_code == 200
+    replaced = _stored(artifact)
+    assert replaced[("group", g1)]["ends_at"] == second
+    assert replaced[("group", g1)]["schedule_id"] != kept[("group", g1)]["schedule_id"]
+    assert replaced[("user", BOB)]["schedule_id"] == kept[("user", BOB)]["schedule_id"]
+
+    assert _put(world, artifact, users=[{**bob, "ends_at": None}], group_ends_at={g1: None}).status_code == 200
+    assert _stored(artifact) == {}
+    assert _api(world, artifact, BOB) == 200
+
+
+@pytest.mark.parametrize(
+    ("value", "code"),
+    [
+        ("2030-01-01", "invalid_access_end"),
+        ("2030-01-01T10:00:00", "invalid_access_end"),
+        ("next tuesday", "invalid_access_end"),
+        ("0001-01-01T00:00:00+01:00", "invalid_access_end"),
+        ("past", "access_end_in_past"),
+    ],
+)
+def test_a_date_without_an_offset_and_a_past_instant_are_refused_and_nothing_is_written(world, value, code):
+    if value == "past":
+        value = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    artifact = _make(world)
+    response = _put(world, artifact, users=[{"email": EMAILS[BOB], "level": "read", "ends_at": value}])
+    assert response.status_code == 422, response.text
+    assert _error(response) == code
+    assert _put(world, artifact, group_ends_at={world.groups["g1"]: value}).status_code == 422
+    state = world.client.get(f"/api/sharing/artifact/{artifact['id']}", headers=world.tokens[OWNER]).json()
+    assert state["users"] == []
+    assert _stored(artifact) == {}
+
+
+def test_an_end_needs_stored_access_to_end(world):
+    artifact = _make(world)
+    g2 = world.groups["g2"]
+    soon = _future().isoformat()
+    unshared = _put(world, artifact, group_ends_at={g2: soon})
+    assert unshared.status_code == 422 and _error(unshared) == "access_end_without_access"
+    nobody = _put(world, artifact, group_ends_at={"everyone": soon})
+    assert nobody.status_code == 422 and _error(nobody) == "access_end_without_access"
+    owner = _put(world, artifact, users=[{"email": EMAILS[OWNER], "level": "read", "ends_at": soon}])
+    assert owner.status_code == 422 and _error(owner) == "access_end_without_access"
+    assert _put(world, artifact, group_ends_at={g2: None}).status_code == 200
+    together = _put(world, artifact, group_ids=[g2], group_ends_at={g2: soon})
+    assert together.status_code == 200, together.text
+    assert ("group", g2) in _stored(artifact)
+
+
+def test_extending_or_clearing_an_end_on_a_foreign_group_is_refused_and_shortening_is_not(world):
+    from src.repositories import user_groups_repo
+
+    artifact = _make(world)
+    foreign = user_groups_repo().create(name="ends-foreign")["id"]
+    soon, later, sooner = _future(3), _future(9), _future(1)
+    admin = _put(world, artifact, "admin", group_ids=[foreign], group_ends_at={foreign: soon.isoformat()})
+    assert admin.status_code == 200, admin.text
+
+    for wanted in (later.isoformat(), None):
+        refused = _put(world, artifact, group_ends_at={foreign: wanted})
+        assert refused.status_code == 403 and _error(refused) == "group_not_shareable", refused.text
+    assert _stored(artifact)[("group", foreign)]["ends_at"] == soon
+
+    assert _put(world, artifact, group_ends_at={foreign: sooner.isoformat()}).status_code == 200
+    assert _stored(artifact)[("group", foreign)]["ends_at"] == sooner
+
+    _elapse(artifact, "group", foreign)
+    revived = _put(world, artifact, group_ends_at={foreign: later.isoformat()})
+    assert revived.status_code == 403 and _error(revived) == "group_not_shareable"
+    assert _put(world, artifact, group_ids=[foreign]).status_code == 200
+    assert _stored(artifact)[("group", foreign)]["ends_at"] < datetime.now(UTC)
+
+
+def _account_covering(world, group_ids: list[str]) -> str:
+    created = world.client.post(
+        "/api/admin/service-accounts", json={"name": "svc", "slug": "svc-ends"}, headers=world.tokens["admin"]
+    )
+    assert created.status_code == 201, created.text
+    account_id = created.json()["id"]
+    _set_audience(world, account_id, group_ids)
+    return account_id
+
+
+def _set_audience(world, account_id: str, group_ids: list[str]) -> None:
+    response = world.client.put(
+        f"/api/admin/service-accounts/{account_id}/artifact-audience",
+        json={"group_ids": group_ids},
+        headers=world.tokens["admin"],
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_widening_an_end_applies_the_audience_rule_and_a_mixed_request_is_not_exempt(world):
+    g1, g2 = world.groups["g1"], world.groups["g2"]
+    account = _account_covering(world, [g1, g2])
+    artifact = _make(world)
+    bob = {"email": EMAILS[BOB], "level": "read"}
+    carol = {"email": EMAILS[CAROL], "level": "read"}
+    soon = _future(3).isoformat()
+    seeded = _put(
+        world,
+        artifact,
+        group_ids=[g1],
+        users=[{**bob, "ends_at": soon}, {**carol, "ends_at": soon}],
+        group_ends_at={g1: soon},
+    )
+    assert seeded.status_code == 200, seeded.text
+    live = world.client.put(
+        f"/api/artifacts/{artifact['id']}/data-settings",
+        json={"data_mode": "shared", "data_identity_user_id": account},
+        headers=world.tokens[OWNER],
+    )
+    assert live.status_code == 200, live.text
+    _set_audience(world, account, [g2])
+
+    later = _future(9).isoformat()
+    for wanted in (later, None):
+        extended = _put(world, artifact, group_ends_at={g1: wanted})
+        assert extended.status_code == 409 and _error(extended) == "audience_exceeded", extended.text
+    assert _put(world, artifact, group_ends_at={g1: _future(1).isoformat()}).status_code == 200
+
+    extend_bob = _put(world, artifact, users=[{**bob, "ends_at": later}, carol])
+    assert extend_bob.status_code == 409 and _error(extend_bob) == "audience_exceeded"
+
+    nearer = _future(1).isoformat()
+    mixed = _put(
+        world,
+        artifact,
+        users=[{**bob, "level": "contribute", "ends_at": nearer}, {**carol, "ends_at": nearer}],
+    )
+    assert mixed.status_code == 409 and _error(mixed) == "audience_exceeded"
+
+    shortened = _put(world, artifact, users=[{**bob, "ends_at": nearer}, {**carol, "ends_at": nearer}])
+    assert shortened.status_code == 200, shortened.text
+
+
+def test_an_ended_grant_sent_again_without_an_end_stays_ended_until_an_explicit_end_or_null(world):
+    artifact = _make(world)
+    bob = {"email": EMAILS[BOB], "level": "read"}
+    assert _put(world, artifact, users=[{**bob, "ends_at": _future().isoformat()}]).status_code == 200
+    _elapse(artifact, "user", BOB)
+    before = _stored(artifact)[("user", BOB)]
+    assert _api(world, artifact, BOB) == 404
+
+    assert _put(world, artifact, users=[bob]).status_code == 200
+    after = _stored(artifact)[("user", BOB)]
+    assert (after["ends_at"], after["schedule_id"]) == (before["ends_at"], before["schedule_id"])
+    assert _api(world, artifact, BOB) == 404
+
+    assert _put(world, artifact, users=[{**bob, "ends_at": None}]).status_code == 200
+    assert _stored(artifact) == {}
+    assert _api(world, artifact, BOB) == 200
+
+
+def test_a_deadline_only_write_is_a_change_with_old_and_new_in_the_audit_and_a_retry_is_not(world):
+    artifact = _make(world)
+    bob = {"email": EMAILS[BOB], "level": "read"}
+    first, second = _future(2), _future(6)
+    assert _put(world, artifact, users=[{**bob, "ends_at": first.isoformat()}]).status_code == 200
+    generation = _generation(artifact)
+    schedule = _stored(artifact)[("user", BOB)]["schedule_id"]
+
+    assert _put(world, artifact, users=[{**bob, "ends_at": second.isoformat()}]).status_code == 200
+    assert _generation(artifact) > generation
+    assert _changes(artifact, "artifact.share.update")[-1] == [
+        {
+            "target_kind": "user",
+            "target_id": BOB,
+            "old_ends_at": first.isoformat(),
+            "new_ends_at": second.isoformat(),
+        }
+    ]
+    replaced = _stored(artifact)[("user", BOB)]["schedule_id"]
+    assert replaced != schedule
+
+    recorded = len(_changes(artifact, "artifact.share.update"))
+    assert _put(world, artifact, users=[{**bob, "ends_at": second.isoformat()}]).status_code == 200
+    assert _stored(artifact)[("user", BOB)]["schedule_id"] == replaced
+    assert len(_changes(artifact, "artifact.share.update")) == recorded
+
+
+def test_the_public_link_end_is_written_with_the_visibility_and_a_retry_is_a_no_op(world):
+    artifact = _make(world)
+    base = f"/api/artifacts/{artifact['id']}/visibility"
+    headers = world.tokens[OWNER]
+    first, second = _future(2), _future(6)
+
+    made = world.client.put(base, json={"visibility": "public", "ends_at": first.isoformat()}, headers=headers)
+    assert made.status_code == 200, made.text
+    assert datetime.fromisoformat(made.json()["public_link_ends_at"]) == first
+    generation = _generation(artifact)
+    schedule = _stored(artifact)[("public_link", "")]["schedule_id"]
+
+    retry = world.client.put(base, json={"visibility": "public", "ends_at": first.isoformat()}, headers=headers)
+    assert retry.status_code == 200
+    assert _generation(artifact) == generation
+    assert _stored(artifact)[("public_link", "")]["schedule_id"] == schedule
+
+    moved = world.client.put(base, json={"visibility": "public", "ends_at": second.isoformat()}, headers=headers)
+    assert moved.status_code == 200
+    assert _generation(artifact) > generation
+    change = _changes(artifact, "artifact.visibility.update")[-1][0]
+    assert change["old_ends_at"] == first.isoformat() and change["new_ends_at"] == second.isoformat()
+
+    untouched = world.client.put(base, json={"visibility": "public"}, headers=headers)
+    assert untouched.status_code == 200 and _stored(artifact)[("public_link", "")]["ends_at"] == second
+
+    private = world.client.put(base, json={"visibility": "instance"}, headers=headers)
+    assert private.status_code == 200
+    assert _stored(artifact) == {}
+    refused = world.client.put(base, json={"visibility": "instance", "ends_at": first.isoformat()}, headers=headers)
+    assert refused.status_code == 422 and _error(refused) == "access_end_without_access"
+
+
+def test_a_role_change_and_one_layer_keep_the_end_and_the_whole_target_going_removes_it(world):
+    artifact = _make(world)
+    g1 = world.groups["g1"]
+    soon = _future(3).isoformat()
+    bob = {"email": EMAILS[BOB], "level": "read", "ends_at": soon}
+    seeded = _put(world, artifact, group_ids=[g1], levels={g1: "manage"}, users=[bob], group_ends_at={g1: soon})
+    assert seeded.status_code == 200, seeded.text
+    kept = _stored(artifact)
+
+    assert _put(world, artifact, users=[{**bob, "level": "contribute"}]).status_code == 200
+    assert _stored(artifact)[("user", BOB)]["schedule_id"] == kept[("user", BOB)]["schedule_id"]
+
+    assert _put(world, artifact, group_ids=[], levels={g1: "manage"}).status_code == 200
+    assert _stored(artifact)[("group", g1)]["schedule_id"] == kept[("group", g1)]["schedule_id"]
+
+    assert _put(world, artifact, remove_group_ids=[g1], users=[]).status_code == 200
+    assert _stored(artifact) == {}
+
+
+def test_the_everyone_end_survives_one_form_and_goes_with_the_last(world):
+    artifact = _make(world)
+    headers = world.tokens[OWNER]
+    url = f"/api/artifacts/{artifact['id']}"
+    soon = _future(3).isoformat()
+    assert world.client.patch(url, json={"instance_audience": "everyone"}, headers=headers).status_code == 200
+    assert _put(world, artifact, group_ids=["everyone"], group_ends_at={"everyone": soon}).status_code == 200
+    kept = _stored(artifact)[("everyone", "")]
+
+    assert _put(world, artifact, group_ids=[]).status_code == 200
+    assert _stored(artifact)[("everyone", "")]["schedule_id"] == kept["schedule_id"]
+
+    assert _put(world, artifact, group_ids=["everyone"]).status_code == 200
+    assert world.client.patch(url, json={"instance_audience": "shared"}, headers=headers).status_code == 200
+    assert _stored(artifact)[("everyone", "")]["schedule_id"] == kept["schedule_id"]
+
+    assert _put(world, artifact, group_ids=[]).status_code == 200
+    assert _stored(artifact) == {}
+
+
+def test_an_editor_cannot_change_the_audience_while_everyone_has_an_end_but_the_owner_can(world):
+    artifact = _make(world)
+    owner, editor = world.tokens[OWNER], world.tokens[CAROL]
+    url = f"/api/artifacts/{artifact['id']}"
+    assert _put(world, artifact, users=[{"email": EMAILS[CAROL], "level": "manage"}]).status_code == 200
+    assert world.client.patch(url, json={"instance_audience": "everyone"}, headers=owner).status_code == 200
+    set_ = world.client.patch(url, json={"everyone_ends_at": _future(3).isoformat()}, headers=owner)
+    assert set_.status_code == 200, set_.text
+    assert set_.json()["everyone_ends_at"] is not None
+
+    blocked = world.client.patch(url, json={"instance_audience": "shared"}, headers=editor)
+    assert blocked.status_code == 403 and _error(blocked) == "access_end_owner_only", blocked.text
+    assert world.client.patch(url, json={"instance_audience": "everyone"}, headers=editor).status_code == 200
+    extend = world.client.patch(url, json={"everyone_ends_at": _future(9).isoformat()}, headers=editor)
+    assert extend.status_code == 403
+    assert ("everyone", "") in _stored(artifact)
+
+    assert world.client.patch(url, json={"instance_audience": "shared"}, headers=owner).status_code == 200
+    assert _stored(artifact) == {}
+    admin = world.client.patch(url, json={"instance_audience": "everyone"}, headers=world.tokens["admin"])
+    assert admin.status_code == 200
+
+
+def test_the_everyone_end_deadline_is_a_settings_change_and_a_retry_is_not(world):
+    artifact = _make(world, instance_audience="everyone")
+    url = f"/api/artifacts/{artifact['id']}"
+    headers = world.tokens[OWNER]
+    first, second = _future(2), _future(6)
+    assert world.client.patch(url, json={"everyone_ends_at": first.isoformat()}, headers=headers).status_code == 200
+    generation = _generation(artifact)
+    schedule = _stored(artifact)[("everyone", "")]["schedule_id"]
+
+    assert world.client.patch(url, json={"everyone_ends_at": first.isoformat()}, headers=headers).status_code == 200
+    assert _generation(artifact) == generation
+    assert _stored(artifact)[("everyone", "")]["schedule_id"] == schedule
+
+    assert world.client.patch(url, json={"everyone_ends_at": second.isoformat()}, headers=headers).status_code == 200
+    assert _generation(artifact) > generation
+    change = _changes(artifact, "artifact.settings.update")[-1][0]
+    assert change["old_ends_at"] == first.isoformat() and change["new_ends_at"] == second.isoformat()
+
+    cleared = world.client.patch(url, json={"everyone_ends_at": None}, headers=headers)
+    assert cleared.status_code == 200 and _stored(artifact) == {}
+
+
+def test_an_ended_end_is_recorded_once_before_it_is_replaced_or_removed(world):
+    from src.repositories import artifact_access_ends_repo, artifacts_repo
+
+    artifact = _make(world)
+    bob = {"email": EMAILS[BOB], "level": "read"}
+    assert _put(world, artifact, users=[{**bob, "ends_at": _future().isoformat()}]).status_code == 200
+    _elapse(artifact, "user", BOB)
+    old = _stored(artifact)[("user", BOB)]
+
+    assert _put(world, artifact, users=[{**bob, "ends_at": _future(4).isoformat()}]).status_code == 200
+    ended = _audits(artifact, "artifact.access.ended")
+    assert len(ended) == 1
+    assert ended[0]["target_kind"] == "user" and ended[0]["target_id"] == BOB
+    assert ended[0]["ends_at"] == old["ends_at"].isoformat() and ended[0]["schedule_id"] == str(old["schedule_id"])
+    assert _stored(artifact)[("user", BOB)]["ended_recorded_at"] is None
+
+    _elapse(artifact, "user", BOB)
+    with artifacts_repo().engine.begin() as conn:
+        assert artifact_access_ends_repo().record_ended_in(conn, artifact["id"], "user", BOB) is True
+        assert artifact_access_ends_repo().record_ended_in(conn, artifact["id"], "user", BOB) is False
+    assert _put(world, artifact, users=[]).status_code == 200
+    assert len(_audits(artifact, "artifact.access.ended")) == 2
+
+
+def test_two_puts_extending_the_same_end_serialize_under_the_reach_lock(world, monkeypatch):
+    import app.api.sharing as sharing
+
+    artifact = _make(world)
+    bob = {"email": EMAILS[BOB], "level": "read"}
+    start, one, two = _future(2), _future(5), _future(8)
+    assert _put(world, artifact, users=[{**bob, "ends_at": start.isoformat()}]).status_code == 200
+
+    paused, go = _pause_first(monkeypatch, sharing, "_guard_artifact_audience")
+    out: dict[str, object] = {}
+
+    def write(key: str, moment: datetime) -> None:
+        out[key] = _put(world, artifact, users=[{**bob, "ends_at": moment.isoformat()}])
+
+    first = threading.Thread(target=write, args=("one", one))
+    first.start()
+    assert paused.wait(20)
+    second = threading.Thread(target=write, args=("two", two))
+    second.start()
+    _wait_for_lock_waiter()
+    go.set()
+    first.join(30)
+    second.join(30)
+
+    assert out["one"].status_code == 200 and out["two"].status_code == 200
+    rows = [r for r in _stored(artifact).values() if r["target_kind"] == "user"]
+    assert len(rows) == 1 and rows[0]["ends_at"] == two
+    changes = [c[0] for c in _changes(artifact, "artifact.share.update")]
+    assert (changes[-2]["old_ends_at"], changes[-2]["new_ends_at"]) == (start.isoformat(), one.isoformat())
+    assert (changes[-1]["old_ends_at"], changes[-1]["new_ends_at"]) == (one.isoformat(), two.isoformat())
+
+
+@pytest.mark.parametrize("operation", ["sharing", "visibility"])
+def test_an_end_written_after_ownership_moved_is_refused(world, monkeypatch, operation):
+    import src.artifacts.audience as audience
+
+    artifact = _make(world)
+    soon = _future(3).isoformat()
+    paused, go = _pause_first(monkeypatch, audience, "audience_covers")
+    out: dict[str, object] = {}
+
+    def transfer() -> None:
+        out["transfer"] = world.client.post(
+            f"/api/admin/artifacts/{artifact['id']}/transfer-ownership",
+            json={"new_owner_user_id": CAROL},
+            headers=world.tokens["admin"],
+        )
+
+    def write() -> None:
+        if operation == "sharing":
+            body = {"users": [{"email": EMAILS[BOB], "level": "read", "ends_at": soon}]}
+            out["write"] = _put(world, artifact, **body)
+        else:
+            out["write"] = world.client.put(
+                f"/api/artifacts/{artifact['id']}/visibility",
+                json={"visibility": "public", "ends_at": soon},
+                headers=world.tokens[OWNER],
+            )
+
+    first = threading.Thread(target=transfer)
+    first.start()
+    assert paused.wait(20)
+    second = threading.Thread(target=write)
+    second.start()
+    _wait_for_lock_waiter()
+    go.set()
+    first.join(30)
+    second.join(30)
+
+    assert out["transfer"].status_code == 200, out["transfer"].text
+    assert out["write"].status_code in (403, 404), out["write"].text
+    assert _stored(artifact) == {}
+
+
+def test_deleting_a_person_or_a_group_deletes_their_end_dates(world):
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+    artifact = _make(world)
+    doomed = user_groups_repo().create(name="ends-doomed")["id"]
+    user_group_members_repo().add_member(OWNER, doomed, source="test")
+    users_repo().create(id="ghost1", email="ghost@test.com", name="Ghost")
+    soon = _future(3).isoformat()
+    written = _put(
+        world,
+        artifact,
+        group_ids=[doomed],
+        users=[{"email": "ghost@test.com", "level": "read", "ends_at": soon}],
+        group_ends_at={doomed: soon},
+    )
+    assert written.status_code == 200, written.text
+    assert {("group", doomed), ("user", "ghost1")} <= set(_stored(artifact))
+    user_group_members_repo().remove_member(OWNER, doomed)
+    _sql("DELETE FROM resource_grants WHERE group_id = :g", g=doomed)
+    user_groups_repo().delete(doomed)
+    users_repo().delete("ghost1")
+    assert _stored(artifact) == {}
+
+
+def test_a_role_raise_with_a_shortened_end_still_faces_the_audience_rule(world):
+    g1, g2 = world.groups["g1"], world.groups["g2"]
+    account = _account_covering(world, [g1, g2])
+    artifact = _make(world)
+    assert _put(world, artifact, group_ids=[g1], group_ends_at={g1: _future(1).isoformat()}).status_code == 200
+    live = world.client.put(
+        f"/api/artifacts/{artifact['id']}/data-settings",
+        json={"data_mode": "shared", "data_identity_user_id": account},
+        headers=world.tokens[OWNER],
+    )
+    assert live.status_code == 200, live.text
+    _set_audience(world, account, [g2])
+
+    soon = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    raised = _put(world, artifact, levels={g1: "manage"}, group_ends_at={g1: soon})
+    assert raised.status_code == 409 and _error(raised) == "audience_exceeded", raised.text
+    assert _put(world, artifact, group_ends_at={g1: soon}).status_code == 200
+
+
+def test_the_carrier_group_id_counts_as_the_everyone_key_for_the_person_step_up(world):
+    from app.api.sharing import SetSharesRequest, _names_everyone_end
+    from src.grant_scopes import carrier_group_id
+
+    for key in ("everyone", carrier_group_id()):
+        for value in (None, _future(1).isoformat()):
+            assert _names_everyone_end("artifact", SetSharesRequest(group_ends_at={key: value}))
+    assert not _names_everyone_end("artifact", SetSharesRequest(group_ends_at={world.groups["g1"]: None}))
+
+
+@pytest.fixture
+def step_up(monkeypatch):
+    from fastapi import HTTPException
+
+    state = {"approve": False, "calls": []}
+
+    def gate(request, user, *, what, resource):
+        state["calls"].append(what)
+        if not state["approve"]:
+            raise HTTPException(status_code=403, detail="person_approval_required")
+
+    for target in ("app.auth.critical_actions", "app.api.sharing", "app.api.artifacts"):
+        monkeypatch.setattr(f"{target}.require_person_ok", gate)
+    return state
+
+
+def _end_writes(world, artifact: dict, value):
+    base = f"/api/artifacts/{artifact['id']}"
+    headers = world.tokens[OWNER]
+    return {
+        "sharing_everyone": lambda: _put(world, artifact, group_ends_at={"everyone": value}),
+        "sharing_carrier": lambda: _put(world, artifact, group_ends_at={_carrier(): value}),
+        "visibility": lambda: world.client.put(
+            f"{base}/visibility", json={"visibility": "public", "ends_at": value}, headers=headers
+        ),
+        "settings": lambda: world.client.patch(base, json={"everyone_ends_at": value}, headers=headers),
+    }
+
+
+def _carrier() -> str:
+    from src.grant_scopes import carrier_group_id
+
+    return carrier_group_id()
+
+
+@pytest.mark.parametrize("route", ["sharing_everyone", "sharing_carrier", "visibility", "settings"])
+def test_any_end_on_everyone_or_the_public_link_needs_the_person_step_up(world, step_up, route):
+    step_up["approve"] = True
+    artifact = _make(world, visibility="public", instance_audience="everyone")
+    _share(world, artifact, group_ids=["everyone"])
+    far, near = _future(9).isoformat(), _future(2).isoformat()
+    assert _end_writes(world, artifact, far)[route]().status_code == 200
+    stored = {k: v["ends_at"] for k, v in _stored(artifact).items()}
+    assert stored
+    step_up["approve"] = False
+
+    for value in (near, None, _future(20).isoformat()):
+        refused = _end_writes(world, artifact, value)[route]()
+        assert refused.status_code == 403, (route, value, refused.text)
+    assert {k: v["ends_at"] for k, v in _stored(artifact).items()} == stored
+
+    step_up["approve"] = True
+    assert _end_writes(world, artifact, near)[route]().status_code == 200
+    assert _end_writes(world, artifact, None)[route]().status_code == 200
+
+
+def test_the_service_backstop_refuses_a_widening_that_the_route_did_not_clear(world):
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.service import service
+
+    artifact = _make(world, instance_audience="everyone")
+    _put(world, artifact, group_ids=["everyone"])
+    service().update_settings(
+        actor={"id": OWNER}, artifact_id=artifact["id"], everyone_ends_at=_future(2).isoformat(), widening_cleared=True
+    )
+    with pytest.raises(ArtifactError) as refused:
+        service().update_settings(
+            actor={"id": OWNER}, artifact_id=artifact["id"], everyone_ends_at=_future(9).isoformat()
+        )
+    assert refused.value.code == "person_approval_required"
+    service().update_settings(actor={"id": OWNER}, artifact_id=artifact["id"], everyone_ends_at=_future(1).isoformat())
+
+
+def test_a_widening_found_under_the_lock_is_refused_unless_the_person_step_up_cleared_it(world):
+    from src.artifacts.access_ends import PUBLIC_LINK
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.service import service
+
+    artifact = _make(world)
+    url = f"/api/artifacts/{artifact['id']}/visibility"
+    first = _future(2)
+    made = world.client.put(
+        url, json={"visibility": "public", "ends_at": first.isoformat()}, headers=world.tokens[OWNER]
+    )
+    assert made.status_code == 200
+    later = _future(8).isoformat()
+    actor = {"id": OWNER}
+    with pytest.raises(ArtifactError) as refused:
+        service().set_visibility(actor=actor, artifact_id=artifact["id"], visibility="public", ends_at=later)
+    assert refused.value.code == "person_approval_required"
+    assert _stored(artifact)[(PUBLIC_LINK, "")]["ends_at"] == first
+    service().set_visibility(
+        actor=actor, artifact_id=artifact["id"], visibility="public", ends_at=later, widening_cleared=True
+    )
+    assert _stored(artifact)[(PUBLIC_LINK, "")]["ends_at"] > first
+
+
+def test_deleting_a_person_records_their_elapsed_end_once(world):
+    from src.repositories import users_repo
+
+    artifact = _make(world)
+    users_repo().create(id="ghost2", email="ghost2@test.com", name="Ghost")
+    entry = {"email": "ghost2@test.com", "level": "read", "ends_at": _future().isoformat()}
+    assert _put(world, artifact, users=[entry]).status_code == 200
+    _elapse(artifact, "user", "ghost2")
+    users_repo().delete("ghost2")
+    assert _stored(artifact) == {}
+    assert [e["target_id"] for e in _audits(artifact, "artifact.access.ended")] == ["ghost2"]
+
+
+def test_a_pure_narrowing_of_the_public_end_is_not_refused_by_the_audience_rule(world):
+    from src.artifacts.audience import everyone_group_id
+
+    account = _account_covering(world, [everyone_group_id()])
+    artifact = _make(world)
+    base = f"/api/artifacts/{artifact['id']}"
+    headers = world.tokens[OWNER]
+    live = world.client.put(
+        f"{base}/data-settings", json={"data_mode": "shared", "data_identity_user_id": account}, headers=headers
+    )
+    assert live.status_code == 200, live.text
+    made = world.client.put(
+        f"{base}/visibility", json={"visibility": "public", "ends_at": _future(9).isoformat()}, headers=headers
+    )
+    assert made.status_code == 200, made.text
+    _set_audience(world, account, [world.groups["g2"]])
+
+    nearer = world.client.put(
+        f"{base}/visibility", json={"visibility": "public", "ends_at": _future(2).isoformat()}, headers=headers
+    )
+    assert nearer.status_code == 200, nearer.text
+    wider = world.client.put(
+        f"{base}/visibility", json={"visibility": "public", "ends_at": _future(20).isoformat()}, headers=headers
+    )
+    assert wider.status_code == 409 and _error(wider) == "audience_exceeded", wider.text
+
+
+def _shared_with_ended_broad_access(world, kind: str, **columns) -> tuple[dict, str]:
+    from src.artifacts.audience import everyone_group_id
+
+    g1 = world.groups["g1"]
+    account = _account_covering(world, [everyone_group_id()])
+    artifact = _make(world, **columns)
+    live = world.client.put(
+        f"/api/artifacts/{artifact['id']}/data-settings",
+        json={"data_mode": "shared", "data_identity_user_id": account},
+        headers=world.tokens[OWNER],
+    )
+    assert live.status_code == 200, live.text
+    seeded = _put(world, artifact, group_ids=[g1], group_ends_at={g1: _future(3).isoformat()})
+    assert seeded.status_code == 200, seeded.text
+    _end(artifact, kind)
+    _set_audience(world, account, [g1])
+    return artifact, g1
+
+
+def test_an_ended_public_link_does_not_count_when_a_covered_group_end_is_extended(world):
+    artifact, g1 = _shared_with_ended_broad_access(world, "public_link", visibility="public")
+    extended = _put(world, artifact, group_ends_at={g1: _future(9).isoformat()})
+    assert extended.status_code == 200, extended.text
+
+
+def test_an_ended_everyone_audience_does_not_count_when_a_covered_group_end_is_extended(world):
+    artifact, g1 = _shared_with_ended_broad_access(world, "everyone", instance_audience="everyone")
+    extended = _put(world, artifact, group_ends_at={g1: _future(9).isoformat()})
+    assert extended.status_code == 200, extended.text
+    revived = world.client.patch(
+        f"/api/artifacts/{artifact['id']}",
+        json={"everyone_ends_at": _future(9).isoformat()},
+        headers=world.tokens[OWNER],
+    )
+    assert revived.status_code == 409 and _error(revived) == "audience_exceeded", revived.text
+
+
+def test_reviving_an_ended_public_link_still_faces_the_audience_rule(world):
+    artifact, _ = _shared_with_ended_broad_access(world, "public_link", visibility="public")
+    url = f"/api/artifacts/{artifact['id']}/visibility"
+    for value in (_future(9).isoformat(), None):
+        revived = world.client.put(url, json={"visibility": "public", "ends_at": value}, headers=world.tokens[OWNER])
+        assert revived.status_code == 409 and _error(revived) == "audience_exceeded", (value, revived.text)
+    assert _stored(artifact)[("public_link", "")]["ended"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "columns"),
+    [("public_link", {"visibility": "public"}), ("everyone", {"instance_audience": "everyone"})],
+)
+def test_data_accepted_over_an_ended_broad_audience_reads_until_that_audience_is_live_again(world, kind, columns):
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.live_data import live_data_service
+    from src.repositories import artifact_access_ends_repo, artifacts_repo
+
+    g1 = world.groups["g1"]
+    account = _account_covering(world, [g1])
+    artifact = _make(world, **columns)
+    assert _put(world, artifact, group_ids=[g1]).status_code == 200
+    _end(artifact, kind)
+    base = f"/api/artifacts/{artifact['id']}"
+    headers = world.tokens[OWNER]
+    accepted = world.client.put(
+        f"{base}/data-settings", json={"data_mode": "shared", "data_identity_user_id": account}, headers=headers
+    )
+    assert accepted.status_code == 200, accepted.text
+    read = world.client.get(f"{base}/data", headers=headers)
+    assert read.status_code == 200, read.text
+    live_data_service()._require_audience(artifacts_repo().get(artifact["id"]))
+
+    artifact_access_ends_repo().delete(artifact["id"], kind)
+    blocked = world.client.get(f"{base}/data", headers=headers)
+    assert blocked.status_code == 409 and _error(blocked) == "audience_exceeded", blocked.text
+    with pytest.raises(ArtifactError) as refused:
+        live_data_service()._require_audience(artifacts_repo().get(artifact["id"]))
+    assert refused.value.code == "audience_exceeded"
+
+
+def test_one_approval_is_enough_for_a_request_that_widens_and_sets_an_end(world, monkeypatch):
+    from fastapi import HTTPException
+
+    permits = {"left": 0}
+
+    def gate(request, user, *, what, resource):
+        if permits["left"] <= 0:
+            raise HTTPException(status_code=403, detail="person_approval_required")
+        permits["left"] -= 1
+
+    for target in ("app.auth.critical_actions", "app.api.sharing", "app.api.artifacts"):
+        monkeypatch.setattr(f"{target}.require_person_ok", gate)
+    headers = world.tokens[OWNER]
+    end = _future(3).isoformat()
+
+    permits["left"] = 1
+    visibility = _make(world)
+    response = world.client.put(
+        f"/api/artifacts/{visibility['id']}/visibility",
+        json={"visibility": "public", "ends_at": end},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert permits["left"] == 0
+
+    permits["left"] = 1
+    settings = _make(world)
+    response = world.client.patch(
+        f"/api/artifacts/{settings['id']}",
+        json={"instance_audience": "everyone", "everyone_ends_at": end},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert permits["left"] == 0
+
+    permits["left"] = 1
+    sharing = _make(world)
+    response = _put(world, sharing, group_ids=["everyone"], group_ends_at={"everyone": end})
+    assert response.status_code == 200, response.text
+    assert permits["left"] == 0

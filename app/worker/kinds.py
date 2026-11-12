@@ -425,9 +425,12 @@ def _run_data_refresh(payload: dict) -> dict | None:
     before this change.
     """
     from app.api.sync import _run_sync
+    from app.worker.claim_cancel import current_claim_lost_event
 
     result: dict = {}
-    ok = _run_sync(payload.get("tables"), payload.get("source"), result_sink=result)
+    ok = _run_sync(
+        payload.get("tables"), payload.get("source"), result_sink=result, cancel_event=current_claim_lost_event()
+    )
     if ok is False:
         # A failed job keeps no `result`, so carry the run's tally in the
         # error text — it is what /admin/sync shows in the failure banner.
@@ -2667,6 +2670,12 @@ def _run_sharepoint_crawl_watch(payload: dict) -> dict:
     return run_sharepoint_crawl_watch(payload)
 
 
+def _run_artifacts_access_ends(payload: dict) -> dict:
+    from app.worker.kinds_artifact_access_ends import run_access_ends
+
+    return run_access_ends(payload)
+
+
 def _run_service_account_token_expiry(payload: dict) -> dict:
     from app.services.service_account_token_expiry import run_service_account_token_expiry
 
@@ -3313,6 +3322,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-access-ends",
+            handler=_run_artifacts_access_ends,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

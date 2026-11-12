@@ -1,23 +1,3 @@
-"""`src.parquet_publish` — the shared atomic-publish protocol every extract-layout
-parquet writer routes through: per-process temp path -> chmod 0644 -> os.replace.
-
-Extracted out of `connectors/jira/transform.py::write_parquet_atomic` (#1354) so
-the ten other publish sites #1359 found (Keboola, BigQuery, MCP, `src/ingest`)
-share one implementation instead of re-growing the two defects that helper was
-written to prevent: a shared (non-per-process) temp name racing two writers
-(#1274), and a published file silently dropping to mode 0600 (#203). See
-`src/parquet_publish.py`'s module docstring for the full incident history and
-why this lives in `src/` rather than under any one `connectors/` package.
-
-Modeled on `tests/test_jira_atomic_parquet_writes.py`: a failure stub that
-never touches the filesystem before raising would pass against completely
-unfixed code too (the destination was never non-atomically written to begin
-with), which is not a test of anything. `_boom` below emits the footerless
-bytes a `SIGKILL`'d writer leaves AT WHATEVER PATH THE CALLER CHOSE, then
-raises — so a broken implementation (e.g. one that forgot to stage through a
-temp at all) fails these tests, and a correct one does not.
-"""
-
 import os
 from pathlib import Path
 
@@ -41,10 +21,11 @@ def _boom(path: Path) -> None:
 # --------------------------------------------------------------------------
 
 
-def test_temp_path_is_per_process(tmp_path):
+def test_temp_path_is_per_call(tmp_path):
     dest = tmp_path / "t.parquet"
     tmp = pub.atomic_publish_temp_path(dest)
     assert str(os.getpid()) in tmp.name
+    assert pub.atomic_publish_temp_path(dest) != tmp
 
 
 def test_temp_path_never_matches_the_parquet_glob(tmp_path):
@@ -119,15 +100,14 @@ def test_two_concurrent_writers_do_not_clobber_each_others_temp(tmp_path, monkey
     assert dest.read_bytes() == b"B-CONTENT"
     assert tmp_a.read_bytes() == b"A-IN-FLIGHT", "writer B's publish touched writer A's temp"
 
-    # Writer A now fails. Its own cleanup must remove only ITS OWN temp — the
-    # #1274 bug was the loser's cleanup deleting the winner's (already-published)
-    # file/temp.
     monkeypatch.setattr(os, "getpid", lambda: 11111)
     with pytest.raises(RuntimeError):
         with pub.atomic_publish(dest) as tmp_a2:
-            assert tmp_a2 == tmp_a
+            assert tmp_a2 != tmp_a
+            tmp_a2.write_bytes(FOOTERLESS)
             raise RuntimeError("writer A died")
-    assert not tmp_a.exists(), "writer A's own cleanup should remove its own temp"
+    assert not tmp_a2.exists(), "writer A's own cleanup should remove its own temp"
+    assert tmp_a.read_bytes() == b"A-IN-FLIGHT", "a cleanup must never remove another call's temp"
     assert dest.read_bytes() == b"B-CONTENT", "writer A's failure must not touch writer B's publish"
 
 
@@ -198,14 +178,14 @@ def test_a_failing_commit_leaves_no_temp_behind_explicit_pair(tmp_path, failing_
     """The shape the connectors' `materialize_query` functions use — they call
     `atomic_publish_finalize` directly and none of them wrap it."""
     dest = tmp_path / "t.parquet"
-    tmp = pub.atomic_publish_temp_path(dest)
-    tmp.parent.mkdir(parents=True, exist_ok=True)
+    tmp = pub.claim_publish_temp(dest)
     tmp.write_bytes(FOOTERLESS)
 
     with pytest.raises(OSError):
         pub.atomic_publish_finalize(tmp, dest)
 
     assert not tmp.exists(), "the temp must not outlive a failed commit"
+    assert list(tmp_path.glob("*.lock")) == []
     assert not dest.exists()
 
 
@@ -238,3 +218,34 @@ def test_a_signal_during_the_commit_still_cleans_up(tmp_path, monkeypatch):
         with pub.atomic_publish(dest) as tmp:
             tmp.write_bytes(FOOTERLESS)
     assert list(tmp_path.glob("*.tmp")) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="owner locks are POSIX-only")
+def test_sweep_removes_a_killed_writers_temp_and_keeps_a_live_one(tmp_path):
+    data = tmp_path / "extracts" / "keboola" / "data"
+    killed_tmp = pub.claim_publish_temp(data / "orders.parquet")
+    killed_tmp.write_bytes(FOOTERLESS)
+    os.close(pub._held_owner_locks.pop(killed_tmp))
+    live_tmp = pub.claim_publish_temp(data / "events" / "part-1.parquet")
+    live_tmp.write_bytes(FOOTERLESS)
+    legacy = data / "old.parquet.4242.tmp"
+    legacy.write_bytes(FOOTERLESS)
+    os.utime(legacy, (0, 0))
+    try:
+        assert pub.sweep_orphaned_publish_temps(tmp_path / "extracts", staged_max_age_seconds=3600) == 1
+
+        assert not killed_tmp.exists() and not Path(f"{killed_tmp}.lock").exists()
+        assert live_tmp.exists() and Path(f"{live_tmp}.lock").exists()
+        assert legacy.exists()
+    finally:
+        pub.discard_publish_temp(live_tmp)
+
+
+def test_a_finished_publish_leaves_no_owner_lock(tmp_path):
+    dest = tmp_path / "t.parquet"
+    with pub.atomic_publish(dest) as tmp:
+        tmp.write_bytes(FOOTERLESS)
+    with pytest.raises(OSError):
+        with pub.atomic_publish(dest) as tmp:
+            _boom(tmp)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["t.parquet"]

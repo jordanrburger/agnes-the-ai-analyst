@@ -494,7 +494,8 @@ to `allow` restores its public link as it was. `GET /api/artifacts` rows carry
 | publish a version, pin head, delete a version | – | – | – | yes | yes | yes |
 | settings, password (public links only), visibility, rotate link, purge | – | – | – | some* | yes | yes |
 | share (give a group a role) | – | – | – | – | yes | yes |
-| transfer ownership | – | – | – | – | – | yes |
+| transfer ownership: offer it (the other person must accept) | – | – | – | – | yes | – |
+| transfer ownership: directly, without acceptance | – | – | – | – | – | yes |
 
 \* Editors can change non-content settings (the two comment toggles, reader
 menu, title, draft/final) and trash; only the owner (or Admin) can restore
@@ -515,7 +516,7 @@ and the "Change sharing" link on the *Who sees what* card jump to it). It
 shows the owner, the groups with access — each with its member count and a
 role, explained in one line each (*Reader — reads. Commenter — reads and
 comments. Editor — publishes new versions and changes settings.*) — who can
-open the link, a two-line *How others can contribute* (passage comments by
+open the link, a two-line *Collaboration settings* (passage comments by
 people on the page; document comments by people or their assistants, which
 the author folds into a new version), and these controls:
 
@@ -552,9 +553,6 @@ the Everyone audience, one group, or one person it is shared with. Table
 grant tables are not changed. This is not "Valid until" (`expires_at`), which
 says how long the content stays valid.
 
-Writes arrive in a follow-up: this version enforces and reads back the dates,
-and has no surface that sets one.
-
 Enforcement is read-time only. A date that has passed on the database clock
 (`clock_timestamp()`, never the transaction-start `now()`) makes its target
 grant nothing on every read path, with no worker involved, so a late or
@@ -587,11 +585,115 @@ no-store`. A watch agent's answer is not relayed if its recipient can no longer
 read every artifact the run was given. During a mixed-version deploy an old
 process ignores the dates; that is accepted.
 
+#### Setting and removing a date (REST)
+
+Three existing writes carry the dates; no new route.
+
+- `PUT /api/sharing/artifact/{id}`: `users: [{email, level, ends_at}]` for a
+  person, and `group_ends_at: {"<group id>" | "everyone": "<instant>" | null}`
+  for a group or the Everyone audience.
+- `PUT /api/artifacts/{id}/visibility`: `ends_at` for the public link.
+- `PATCH /api/artifacts/{id}`: `everyone_ends_at` for the Everyone audience
+  (owner or Admin only; an Editor gets `403 insufficient_level`).
+
+Left out means untouched; an explicit `null` removes the date; an instant sets
+or replaces it. An instant is ISO 8601 with an offset (`2026-12-31T23:59:59+01:00`);
+a date alone or a time without an offset is `422 invalid_access_end`. It must
+be in the future on the database clock (`422 access_end_in_past`), and the
+target must hold stored access once the write lands (`422
+access_end_without_access`: share with the group or person first, in the same
+request is fine). Sending back the date you read, an ended one included, is a
+no-op rather than an error.
+
+Every date is written in the same transaction as the grant change, under the
+artifact's reach lock, and re-authorizes the caller under that lock: the owner
+or an Admin by the existing rules, with no extra Admin shortcut.
+
+A date change is a sharing change: it moves `share_generation` and appears in
+the audit row of the write (`artifact.share.update`, `artifact.visibility.update`
+or `artifact.settings.update`) as `end_changes` with the old and new instant per
+target. Re-sending the same instant changes nothing and keeps the schedule.
+When an ended date is replaced or removed, `artifact.access.ended` is
+recorded for it first, once, so the interval stays in the trail.
+
+A date is removed only when its target no longer exists: the group on both
+layers, the Everyone audience in both forms, the public link when the artifact
+stops being public, the person's direct share. Changing a role, or removing one
+layer of a group, keeps it. Other writers of grants (access-request approval,
+admin operations, ownership transfer, import) never touch dates. Deleting a
+person or a group deletes their dates.
+
+**Widening is judged over the whole resulting target.** No date counts as
+unlimited and an ended date as inactive. Making an ended target live again,
+moving a date later and removing a date all widen access, so they face the
+same checks as adding that target: a group outside the caller's own groups is
+`403 group_not_shareable`, and a `shared` live-data account must still cover
+the resulting audience (`409 audience_exceeded`). Shortening a date is never
+refused on those grounds, but a request that shortens one date and raises
+another role or extends another date is judged for the part that widens. Re-sending
+an ended grant without a date keeps it ended; only an explicit date or `null`
+revives it.
+
+**Editors and the Everyone audience.** While the Everyone audience carries a
+date, an Editor who is neither owner nor Admin cannot change
+`instance_audience` (`403 access_end_owner_only`), because switching it off and
+on again would bring an ended audience back. Sending the value it already has
+is fine.
+
+CLI and MCP carry the same writes. `agnes artifact share --ends` / `--no-end`
+apply only to the people or groups the same command names (`--group everyone`
+for the Everyone audience), `agnes artifact visibility <id> public --ends` is
+the public link, and `agnes artifact settings --everyone-ends` the Everyone
+audience. A date alone means "through that day": the access ends at 00:00 of the
+next day in `--tz` (default: this computer's zone, computed with the zone's own
+rules, so a daylight-saving change cannot shift it), and the command prints the
+resolved instant with its zone. A full ISO time with an offset is sent as given.
+`artifact_share` takes `ends_at` for the group and people named in the call
+(`"none"` removes it), and `artifact_settings` takes `everyone_ends_at` and
+`public_link_ends_at`; MCP accepts only an ISO instant with an offset, a date
+alone is refused. `share`, `show` and `settings` print the ends ("ends 2026-12-31
+00:00 CET", "ended on ...") and `--json` carries them.
+An end-only `--group everyone` (no `--level`; MCP `group_id="everyone"` without
+`level`) never adds an Everyone share: it writes the one stored Everyone end,
+which covers the Everyone audience and an Everyone share alike, in a single
+sharing write that leaves groups and roles alone (people named in the same
+command go in that write too), and is refused when the artifact has neither. Without a level, MCP also accepts a group already on the
+artifact that the caller cannot share into, so its end can be shortened; the
+server refuses a later end for such a group. The chat's Undo on an
+`artifact_share` change carries each target's end before and after and puts the
+earlier end back.
+
 Reads report the dates: the sharing state lists `ends_at` and `ended` per
 person and per group (`group_ends`, with `everyone` for the Everyone
 audience), and the artifact carries `public_link_ends_at`, `everyone_ends_at`
 and their `_ended` flags. The artifacts list's access label and the access
 summary count only targets that have not ended.
+
+#### The worker and the reminder
+
+The worker kind `artifacts-access-ends` runs every five minutes (Postgres
+only; a no-op while `artifacts.enabled` is off). It has two parts, and neither
+changes any access, which stays read-time (above).
+
+- **Recording.** Each end date that has passed and is not recorded yet is
+  claimed and written as one `artifact.access.ended` audit row in a single
+  transaction, so a date is audited exactly once per schedule; a date the owner
+  replaces or removes before a tick is recorded by that write. Oldest first, at
+  most 200 per run; a row that fails is marked (`last_error`) and tried after
+  the clean ones.
+- **Reminder.** `artifacts.access_end_reminder_hours` (default 72, `0` is off,
+  editable in Server config and read on every run) before a date that is still
+  in the future, the artifact's current owner, looked up when it is sent, gets
+  one message by email and Telegram (else Slack) plus an inbox item: the
+  title, which access ends (the public link, everyone, a group or a person),
+  the date in UTC and a **Review access** link to `/artifacts/{id}#pd-access`.
+  It is claimed before it is sent, so it goes at most once per date and is not
+  retried; a failed channel is recorded in `last_error` and never stops the
+  others. A date that has already passed gets no reminder, a date set inside
+  the window is reminded on the next run, and a changed date is a new schedule
+  with its own record and reminder. With workspace usage telemetry on, a
+  reminder and a recorded end are `agnes.artifact.lifecycle` events
+  (`access.ending`, `access.ended`).
 
 ### Focused settings and live lifecycle
 
@@ -705,6 +807,52 @@ queue without a push notification.
 Surfaces: the owner panel on the artifact page (`#access-requests`),
 `agnes artifact access-requests`, and the MCP tools `artifact_access_requests`
 and `artifact_access_request_decide`.
+
+### Ownership offers
+
+An owner hands an artifact to another person without an Admin: they offer it,
+and it changes hands only when that person accepts
+(`POST /api/artifacts/{id}/ownership-transfer`, `agnes artifact transfer`, the
+MCP tools `artifact_transfer_offer|cancel|accept|decline` and
+`artifact_transfers`). Until the answer nothing changes, and the owner can
+cancel. There is no expiry.
+
+Rules: only the owner offers, with a person credential (an agent, a restricted
+token or a view-as session is refused, and an Admin does not offer on someone
+else's behalf; the Admin's direct transfer is the other route). The person must
+be an active person account on the instance and need not be able to open the
+artifact; the offer discloses only the artifact's id and title, the offering
+person, their message and the date, delivered to the Inbox, by email and by
+chat. A workflow is refused (`use_workflow_handover`) because its handover also
+moves approvals, triggers and tasks. One offer is open per artifact
+(`transfer_pending`); an owner makes at most 50 offers a day and a person is
+sent at most 20 external messages a day.
+
+The offer, accept, decline and cancel actions work by the offer's id; only the
+offered person accepts or declines and only the owner who made it cancels, and
+anyone else gets `404`. Each is idempotent for the same person.
+
+On accept (one transaction, behind the artifact's reach lock and a row lock on
+the artifact): the new owner's own direct grant goes, the previous owner gets a
+direct Editor (`manage`) grant even when a group already gives them Editor,
+`share_generation` moves, every other pending offer closes and agent content
+grants made by the previous owner are deleted. The audience rule is checked for
+the new reach (everyone with a direct grant, minus the new owner, plus the
+previous owner); if it fails the offer stays pending, the offered person is told
+only that the owner has to change who the live data reaches (no names), and the
+owner gets one Inbox notice.
+
+An offer closes by itself when the artifact is binned (a restore does not
+re-arm it), when either person is deactivated (reactivating does not re-arm
+it), when ownership changes another way, or when the artifact becomes a
+workflow. Acceptance is of the artifact as it is at that moment: titles,
+content and sharing can change while an offer is pending.
+
+What does not move: the pinned chat agent, report actions and their agents, other
+people's watches and webhooks, Space membership of other artifacts, queued
+refresh jobs (they keep their original requester) and the publishing agent's
+implicit owner access (it ends). Version authors and review state stay as they
+are.
 
 ## Live data
 
@@ -1656,6 +1804,211 @@ refused while stored sharing is uncovered — the refusal then says the
 artifact is *already* shared too widely rather than that the change would
 widen it. The detail page shows that text in place of a generic error. The
 live-data refusals a reader's own data call gets stay generic.
+
+### Live data from MCP tools (fetches)
+
+Behind the `artifact_mcp_live_data` switch (`features.artifact_mcp_live_data`,
+off by default, read on every request). A `queries.json` bundle may declare
+top-level `fetches`: calls to tools of a connected MCP source (Linear,
+GitHub, …) made **as each reader, with the reader's own sign-in**. Each
+fetch becomes one table of typed rows, and a SQL query marked `"over":
+"fetches"` reads only those tables, in an isolated in-memory database that
+holds nothing else. The rows are never stored; only the query results are
+cached, per reader, like any other `viewer` result. A bundle with fetches is
+always the object form of `queries.json` (`{"schema": 1, "fetches": [...],
+"queries": [...]}`), sent whole as the `queries` value.
+
+**Rules.**
+
+- **Viewer mode only.** Publishing fetches while `data_mode` is `shared`, or
+  switching to `shared` while the head version declares fetches, answers
+  `409 fetch_needs_viewer_mode`. Anonymous public-link readers get no data.
+- **Per-person sign-in sources only.** The fetch's source must be enabled
+  and have `scope: per_user`; a shared-credential source is refused
+  (`fetch_source_not_per_user`), and a call never falls back to a shared
+  credential.
+- **Admin allowlist.** The tool must be listed as `"<source>/<tool>"` in
+  `artifacts.mcp_fetch_tools` (*MCP tools reports may fetch from* in
+  `/admin/server-config`; empty by default, so nothing is allowed), be an
+  enabled passthrough tool, and be recorded read-only (`mutating` false).
+  A tool that may change data is refused for everyone, admins included.
+- **Checked at publish, at every run and at every serve.** At publish the
+  arguments, after `$relative_date`/`$concat` resolution and with the first
+  page's paging argument added, are validated against the tool's stored
+  input schema. Each run re-admits each fetch before its pages; each serve
+  re-checks the switch, the allowlist, the tool and source rows, the
+  reader's grants and their sign-in (see the revocation contract).
+- **SQL reads only the fetches.** A query over fetches may name only this
+  artifact's fetch names; another table, a schema-qualified name or a table
+  function is refused at publish. The usual SQL guard applies too.
+- **No parameters.** `parameters`, `reader_filters`, `reader_time_range`,
+  `metric`, `certified_query` and `pin` are refused on a query over fetches,
+  so filtered runs never reach one. Dates move only through `$relative_date`.
+- Fetches are part of the canonical manifest and its hash: a fetch change
+  resets the version's code review, and the owner-only chat-pin exemption
+  never applies to an artifact with fetches. View-as and agent sessions get
+  no fetch-backed numbers, and Ask Agnes reads only cached results.
+
+**A worked example.** Open Linear issues created in the last 30 days next to
+the GitHub pull requests merged in the same period:
+
+```json
+{"schema": 1,
+ "fetches": [
+  {"name": "issues", "source": "linear", "tool": "list_issues",
+   "arguments": {"limit": 100, "createdAt": {"$relative_date": {"days_ago": 30}},
+                 "fields": ["id", "title", "statusType", "createdAt"]},
+   "rows_path": "issues",
+   "columns": [{"name": "id", "path": "id", "type": "VARCHAR", "required": true},
+               {"name": "title", "path": "title", "type": "VARCHAR"},
+               {"name": "status_type", "path": "statusType", "type": "VARCHAR"},
+               {"name": "created_at", "path": "createdAt", "type": "TIMESTAMP"}],
+   "paging": {"cursor_arg": "cursor", "next_cursor_path": "cursor", "has_more_path": "hasNextPage"},
+   "max_pages": 5,
+   "dedupe_on": "id"},
+  {"name": "merged_prs", "source": "github", "tool": "search_pull_requests",
+   "arguments": {"perPage": 100,
+                 "query": {"$concat": ["repo:example-org/example-repo is:pr is:merged merged:>=",
+                                       {"$relative_date": {"days_ago": 30}}]}},
+   "rows_path": "items",
+   "columns": [{"name": "number", "path": "number", "type": "BIGINT", "required": true},
+               {"name": "author", "path": "user.login", "type": "VARCHAR"},
+               {"name": "created_at", "path": "created_at", "type": "TIMESTAMP"}],
+   "paging": {"page_arg": "page", "per_page_arg": "perPage", "start": 1},
+   "max_pages": 10,
+   "incomplete_path": "incomplete_results",
+   "missing_rows_are_empty": true,
+   "dedupe_on": "number"}],
+ "queries": [
+  {"name": "issues_by_status", "over": "fetches",
+   "sql": "SELECT status_type, count(*) AS issues FROM issues GROUP BY status_type ORDER BY issues DESC"},
+  {"name": "merged_by_author", "over": "fetches",
+   "sql": "SELECT author, count(*) AS merged FROM merged_prs GROUP BY author ORDER BY merged DESC"}]}
+```
+
+Linear answers `{"issues": [...], "hasNextPage": true, "cursor": "…"}`;
+GitHub answers `{"total_count": …, "incomplete_results": false, "items":
+[...]}` and leaves `items` out when nothing matches, hence
+`missing_rows_are_empty`. `source` is the MCP source's name in Agnes and `tool` the upstream
+tool's own name (not the `<source>_<tool>` name a chat sees).
+
+**The fetch contract.** Unknown keys are refused at every level.
+
+| Field | Meaning |
+|---|---|
+| `name` | `^[a-z][a-z0-9_]{0,63}$`, unique among fetches and not a query name; the table name in SQL. |
+| `source`, `tool` | The MCP source name and the upstream tool name; together the `"<source>/<tool>"` an admin lists. |
+| `arguments` | A JSON object (at most 16 KiB, 16 levels). A value may be `{"$relative_date": "today"}`, `{"$relative_date": {"days_ago": N}}` (N 0 to 36500; `"format": "datetime"` gives `YYYY-MM-DDT00:00:00Z`, the default `YYYY-MM-DD`), or `{"$concat": [<string or $relative_date>, …]}` (1 to 16 parts, at most 2000 characters). Dates are UTC and resolved once per run. Any other `$` key is refused; the literal string `"today"` stays a string. |
+| `rows_path` | Required. Dotted path to the list of rows in the parsed answer (`issues`, `items`, `data.nodes`). `[]` is a valid empty result; a non-list fails `fetch_not_tabular`. |
+| `missing_rows_are_empty` | Optional, `true` or `false` (default `false`). When `true`, an answer whose last key of `rows_path` is absent or null is zero rows with the declared columns, for tools that drop the list when nothing matches. On such an empty answer an absent `incomplete_path` flag means complete and an absent `has_more_path` ends paging, keeping earlier pages; a flag that is present still applies. A missing parent object or a value that is not a list still fails `fetch_not_tabular`, but a renamed last key is read as zero rows: that is the trade-off of opting in. |
+| `columns` | Required, 1 to 64 `{name, path, type, required?}`. `type` is `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` or `JSON`. A missing path or an explicit null is NULL; a missing path on a `required` column fails `fetch_shape_changed`; a value that does not convert fails `fetch_type_error`. Only declared names become SQL identifiers; the table exists with these columns even with zero rows. |
+| `paging` | Optional. Cursor paging `{cursor_arg, next_cursor_path, has_more_path?}`: continue while `has_more_path` is true (or, without it, while the next cursor is non-empty); more announced without a cursor, or a repeated cursor, fails `fetch_paging_loop`. Page paging `{page_arg, per_page_arg, start?}`: `per_page_arg` names a positive integer in `arguments`, `start` defaults to 1, and paging stops on a page shorter than that size or empty. The paging argument itself is set by Agnes and must not be in `arguments`. |
+| `max_pages` | 1 to `max_fetch_pages`; required with paging, 1 without. Reaching it while more pages exist keeps the rows and marks the fetch incomplete (`page_cap`). |
+| `incomplete_path` | Optional dotted path to a true/false value the upstream sets when its answer is incomplete; true on any page marks the fetch incomplete (`upstream_incomplete`). |
+| `dedupe_on` | Optional declared column; keeps the first row per value of it (rows where it is NULL are all kept), applied before SQL. |
+
+**Limits** (`artifacts.limits.*`, editable in `/admin/server-config`):
+
+| Key | Default | Applies |
+|---|---|---|
+| `max_fetches_per_artifact` | 10 (1 to 50) | at publish |
+| `max_fetch_pages` | 10 (1 to 100) | at publish and per run |
+| `max_fetch_rows` | 10000 | per fetch; over it fails `fetch_too_large` |
+| `max_fetch_bytes` | 5 MiB | per fetch, all its pages together |
+| `max_fetch_run_bytes` | 20 MiB | all fetches of one reader's run together |
+| `max_fetch_calls_per_day` | 20000 | per artifact, every page counted, all readers together, UTC day |
+
+Each page may be at most the smallest of `max_fetch_bytes`, what is left of
+it for this fetch, and what is left of `max_fetch_run_bytes` for this run; a
+larger page fails `response_too_large`. Because fetches run concurrently,
+pages already in flight can together pass the run remainder, and that fails
+`run_too_large`.
+
+The existing `query_timeout_s` is one deadline for the whole run (all pages,
+the SQL and the result); `viewer_query_concurrency_per_reader` bounds how
+many fetches run at once; `max_refreshes_per_day`, `max_rows_per_query` and
+`max_result_bytes` apply to the queries as usual.
+
+**Completeness and refusal states.** A query over fetches depends on every
+fetch of the artifact: one failed fetch fails all of them, one incomplete
+fetch makes all of them incomplete. Each result (`GET /p/{share_id}/data`,
+`/data/{name}`, and the caller's own entry in `artifact_data`) carries:
+
+- `over: "fetches"`, `run_date` (the UTC date the arguments were resolved
+  for);
+- `complete` and `completeness: {complete, reason, fetches: {name:
+  {complete, pages, rows, reason}}}`, where `reason` is `page_cap`,
+  `upstream_incomplete` or a failure kind;
+- `stale: true` when an earlier result is shown after a transient failure,
+  with its original `refreshed_at` and `run_date`;
+- `refusal: {kind, source, source_id?, connect_url?}` when the numbers are
+  not shown:
+
+| `refusal.kind` | Cause | Prior rows | Reader status bar |
+|---|---|---|---|
+| `needs_connection` | the reader has no sign-in to the source, or it expired | dropped | `Connect <source> to see these numbers.` and a `Connect <source>` link |
+| `forbidden` | the fetch is no longer admitted (the tool left the allowlist, the source or tool is missing or disabled, the tool lost its read-only flag, the source no longer signs in each person); the reader lacks a grant; the argument policy or egress refused the call; or access could not be verified | dropped | `No access to <source> for these numbers.` (never a Connect link) |
+| `unavailable` | the switch was turned off, or the call path found the source or the reader's stored sign-in unusable at call time | dropped | `No access to <source> for these numbers.` |
+| `budget_exhausted` | the artifact's daily call budget is spent | carried forward, marked stale | `Daily limit reached for these numbers.` |
+
+A throttled call, an upstream error, the deadline or an SQL failure is
+transient: the last valid result is carried forward and marked stale.
+
+These notices are the reader host's own chrome, not the author's HTML: the
+always-on reader status bar (`status-bar.js`) shows them whatever the
+artifact's `reader_menu` setting, plus `Numbers may be incomplete.` for a
+result whose `completeness.complete` is false and that carries no error. Its **Connect** link is built by Agnes, not taken from the
+page: Agnes's own `/settings/connections?source=<source id>`, opened in a new
+tab. The reader menu, when it is on, also says `Some numbers are from an
+earlier refresh.` for a stale result. `Agnes.freshness()` exposes the same
+as `incomplete`, `stale` and `refusals`.
+
+**Revocation contract.** Everything Agnes controls takes effect on the next
+serve, with no upstream call: switching the feature off, removing the tool
+from the allowlist, disabling the tool or the source, changing the source's
+configuration, removing the reader's grant, or deleting or replacing the
+reader's sign-in. The cache key carries the reader's sign-in identity and
+the source and tool revisions, so an interactive reconnect (signing in to the
+source again) is a cache miss. A routine token refresh is not: it keeps the
+same connection, and with it the cached results. A permission
+changed in the upstream system (the reader loses access to a Linear team) is
+seen only on the next fetch, which happens at the latest when the cached
+result expires: at most two refresh intervals.
+
+**What Agnes does not promise.**
+
+- Paging is not a consistent snapshot: rows that move between pages while
+  a run pages through them can be repeated or missed.
+- `dedupe_on` removes repeats; it cannot recover a missed row.
+- A reserved call is never refunded: a page that fails, or a run cut by the
+  deadline, still counts against the daily budget.
+- Masked PII fields (the tool's `pii_fields`) are masked before rows are
+  extracted, so counts by a masked column collapse to one value.
+- Upstream tools have their own rate limits; Agnes counts only its own calls.
+
+**Refusal codes.**
+
+| Code | Status | When |
+|---|---|---|
+| `fetches_disabled` | 422 at publish, 409 at run | the switch is off |
+| `fetch_needs_viewer_mode` | 409 | fetches with `shared` data mode |
+| `fetch_tool_not_allowed` | 422 | the tool is not in `artifacts.mcp_fetch_tools` |
+| `fetch_source_unavailable` | 422 | the source does not exist or is disabled |
+| `fetch_source_not_per_user` | 422 | the source does not sign in each person |
+| `fetch_tool_unavailable` | 422 | no enabled passthrough tool by that name |
+| `fetch_tool_mutating` | 422 | the tool is not recorded read-only |
+| `fetch_tool_schema_unavailable` | 422 | no usable stored input schema |
+| `fetch_arguments_invalid` | 422 | the resolved arguments do not match the input schema |
+| `invalid_queries` | 422 | a malformed fetch or query over fetches (findings name the entry) |
+
+Failures during a run surface as the result's `last_error` and
+`completeness.reason`: `fetch_not_tabular`, `fetch_shape_changed`,
+`fetch_type_error`, `fetch_paging_loop`, `fetch_too_large`,
+`response_too_large`, `run_too_large`, plus the transient SQL failures
+(`sql_timeout`, `sql_resource_limit`, `sql_output_too_large`,
+`sql_isolation_unavailable`). The `artifact_data` answer lists the
+manifest's `fetches` (name, source, tool, rows_path, columns, paging,
+max_pages, and `missing_rows_are_empty` when set) while the switch is on; the Data panel lists each fetch with its source, tool, columns, `rows_path` and paging.
 
 ### Ownership: handing over a deactivated person's artifacts
 
@@ -3867,6 +4220,105 @@ never flips the switch. The status block is not the author's to remove: with
 the menu off, "Reads, time and scroll depth are recorded" is still disclosed by `read-notice.js`.
 There is no sign-out entry: a reader-host session ends on its own (a view-as
 session with its ticket), and `/_signout` stays available by URL.
+
+## Live cursors
+
+Behind the rollout switch `artifact_live_cursors` (issue #7230). Signed-in
+readers of the same document see each other's pointer and name, and the reader
+menu shows who is reading now. A room is one artifact, one rendered version
+number and one page (the head document, a `/v/{n}` version, or a page and its
+versions); readers of different versions never share a room. The review page,
+the editor and embeds carry nothing.
+
+**Who takes part.** Only a signed-in reader whose page was opened with the
+reader-host session (not a personal access token, not a view-as session), on an
+artifact with the reader menu on and its `live_cursors` setting on (default on;
+an Editor turns it off with `PATCH /api/artifacts/{id}`, `agnes artifact
+settings --no-live-cursors`, the MCP `artifact_settings(live_cursors=False)` or
+the *Live cursors* box under Collaboration settings; export and import carry
+it). The reader menu is required because it holds the roster, the one-time
+notice and the Show/Hide control; without it no tag is added and the ticket is
+refused. An anonymous public-link visitor gets no tag and every presence
+endpoint refuses.
+
+**Being shown is the reader's choice.** A per-person preference, the same for
+every artifact (`user_preferences.artifact_live_cursors`, migration
+`0528_artifact_live_cursors`): unset, `visible` or `hidden`. Unset and hidden
+readers connect receive-only: they see others, are not in anyone's roster and
+their cursor frames are dropped. An unset reader sees a one-time notice "Show
+your cursor and name to others reading the same page? This applies to every
+artifact you open." with *Show my cursor* and *Hide my cursor*; the choice can
+be changed later from the reader menu. *Hide my cursor* calls
+`POST /p/{s}/presence/visibility` with the presence token, which accepts only
+`hidden` (`"visible"` is `403 consent_required`; rate-limited per person; a
+value already stored writes nothing). *Show my cursor* opens
+`GET /p/{s}/presence/choice` in a new tab: a page Agnes renders outside the
+author's sandbox, signed in by the reader-host session (signed-in readers with
+read access only; 404 while the switch, the setting or the reader menu is off).
+Its title asks "Show your cursor to others?", it names the current state and
+offers *Show my cursor* and *Hide my cursor*. The GET changes nothing; the
+buttons POST to the same path with the reader-host CSRF token and an own-origin
+check (the sign-out form's protection), store the choice and answer "Your
+cursor is shown" or "Your cursor is hidden" with "You can close this tab." The
+page carries `frame-ancestors 'none'` and `Cross-Origin-Opener-Policy:
+same-origin`. After either write has committed, the app process re-reads that
+person's stored choice and applies it to their open sockets. Every read of a
+person's choice that is applied to sockets (these refreshes and the read at
+join, which also admits and registers the socket) runs under one lock per
+person, so the reads are ordered and the last one applied is what is stored. A
+read that fails or takes over 10 seconds hides that person's sockets until the
+next refresh or reconnect.
+
+**Credentials.** The document is an opaque origin and presence never uses
+cookies. The tag `<script src="/_static/presence.js" data-share data-token>`
+carries a presence token (`typ="artpresence"`, 15 minutes, bound to artifact,
+share, version, page, user, share generation, password epoch and the reader
+session). `POST /p/{s}/presence/ticket` re-checks the switch, the setting, the
+reader menu, the reader's access (account active, session still live, level at
+least read, audience, password epoch) and the version or page, then answers a
+ticket, a fresh token and the `choice` path. The ticket is a signed token
+(`typ="artpresticket"`, 30 seconds, a random `jti`) holding only the ids of the
+share, artifact, version, page, user and reader session plus the share
+generation and password epoch; an unused ticket stores nothing. It is spent at
+the socket by an atomic coordination counter on its `jti` (first use wins, the
+key expires after a minute), which works on the memory and the Redis backend.
+Name, colour and visibility are not in the ticket: the socket reads the
+reader's current access and stored choice when it joins. Both POSTs answer
+`Origin: null` without credentials, like the `/data` routes
+(`app/artifacts/data_cors.py`).
+
+**The socket** (`/p/{s}/presence/ws`). The first frame must be the ticket and
+the whole sign-in (frame, ticket, access and choice) must finish within 5
+seconds, else close `4401`. A frame over 1024 bytes closes at once (`4400`);
+three malformed frames in a row close it (`4400`); more than 40 frames a second
+are dropped, and five such seconds in a row close it (`4429`). The server
+closes `4408` after 10 minutes (the client renews), `4403` when access, the
+switch, the setting or the reader menu is gone, `4429` on limits and `1013`
+when a socket falls more than 200 changes behind or a send takes over 5
+seconds. Access, the switch, the setting and the reader menu are re-read for every
+socket every 20 seconds in a worker thread (10-second deadline); the re-check
+only keeps or closes a socket and never touches visibility. A socket not validated for 75 seconds is closed with `4403`
+whatever the re-check is doing. A restart reaches clients as `1012`
+(uvicorn's own close) and they reconnect. Names and colours are stamped by the
+server from the account (colour derived from the user id); `u` is an HMAC of
+the room and the user, so the roster can group one person's tabs without
+exposing the id. `count` is the number of distinct visible people, including
+the recipient when visible; at most 50 peers are listed to one socket.
+
+**One process** (`app/artifacts/presence_hub.py`). Rooms live in memory in one
+app process and nothing about cursors goes through coordination pub/sub. Per
+room and per tick (about 66 ms) the changes reach each socket as one delta, so a
+slow socket gets the latest state, not a backlog. In a role-split deployment
+the proxy sends `/p/*/presence/*` on the reader host (ticket, visibility,
+choice and socket) to the gateway process (`Caddyfile`,
+`deploy/caddy/Caddyfile.mtier`). Nothing is stored apart from the preference;
+logs carry no positions.
+
+**Limits** (`instance.yaml`, read per connection, each per app process):
+`artifacts.live_cursors.max_sockets_per_user` (5, per person per room),
+`max_sockets_per_room` (300), `max_sockets_per_process` (3000) and
+`max_unauthenticated_sockets` (200, sockets still waiting for their ticket;
+above it a new socket is refused with `1013` before it is accepted).
 
 ## Status bars
 
@@ -6516,11 +6968,16 @@ agnes artifact share <id> --group Analysts --level commenter   # reader | commen
 agnes artifact share <id> --remove <group_id>
 agnes artifact share <id> --user alice@example.com --level commenter   # direct grant, repeatable
 agnes artifact share <id> --remove-user alice@example.com              # revoke a direct grant, repeatable
+agnes artifact share <id> --user alice@example.com --level reader --ends 2026-12-31 [--tz Europe/Prague]
+agnes artifact share <id> --group Analysts --ends 2026-12-31T00:00:00+01:00   # --group everyone: the Everyone audience
+agnes artifact share <id> --user alice@example.com --no-end          # remove the end of what this command names
 agnes artifact settings <id>                               # show
 agnes artifact settings <id> --status final --comments-limited --comments-private \
     --audience everyone --reader-menu --readership --title "Q3 review"
 agnes artifact settings <id> --chat --chat-agent my-companion    # Ask Agnes; --no-chat, --chat-agent none
 agnes artifact visibility <id> public
+agnes artifact visibility <id> public --ends 2026-12-31 [--tz Zone] | --no-end   # end of the public link
+agnes artifact settings <id> --everyone-ends 2026-12-31 | --no-everyone-end
 agnes artifact password <id> [--clear]                     # prompts, hidden
 agnes artifact rotate-link <id>
 agnes artifact trash <id>
@@ -6656,7 +7113,9 @@ in `src/artifacts/viewer_authors.py`.
   Every reader response carrying author content is sandboxed (opaque origin,
   no `allow-same-origin`) and its `connect-src` names at most the artifact's
   own reader host, for its `/data` routes and, on a measured load, its
-  `/engagement` route. The one framable document,
+  `/engagement` route; while the switch `artifact_live_cursors` is on, the
+  top-level document also names the same host's `wss://` (`ws://` for an http
+  origin) source for its live-cursor socket. The one framable document,
   `/p/{s}/v/{n}/embed`, has two modes: the compare modal's plain embed
   carries no data token and gets `connect-src 'none'`; the docked pane's
   ask embed (a code minted with `purpose=ask`, opened with `ask=1`) carries
@@ -6673,15 +7132,23 @@ in `src/artifacts/viewer_authors.py`.
   page, after the reader chose to play it. *Check:*
   `tests/test_artifacts_headers.py`, `tests/test_artifacts_embed_codes.py`,
   `tests/test_artifacts_embeds_reader.py`.
-- **ART-6 — Author code has no write path, with one narrow exception.** A
+- **ART-6 — Author code has no write path, with narrow exceptions.** A
   comment or form response is saved by a reader-host page under the reader's own
   session and CSRF token, never by the document. The exception is
   `POST /p/{s}/engagement`: a document can send the numbers of its own load and
   nothing else, no content and no other row, on a purpose-only token with no
   reader identity: the identity of a signed-in reader is held server-side on
   the visit row and the token carries none. The exception was accepted for the `rnd` build and has to be
-  re-confirmed before `main`. *Check:* `tests/db_pg/test_artifact_visits_pg.py`,
-  `tests/test_artifacts_engagement.py`.
+  re-confirmed before `main`. Live cursors (switch `artifact_live_cursors`) add
+  two more, on a purpose-only presence token bound to one reader, one artifact,
+  one version and one page: the document may send that reader's ephemeral cursor
+  position (held in one process's memory, never stored, and dropped unless the
+  reader chose to be shown) and may set that reader's stored choice to `hidden`.
+  The token cannot make a reader visible (`403 consent_required`), cannot reach
+  another person's choice or another room, and carries no content; only the
+  trusted page `/p/{s}/presence/choice`, rendered by Agnes outside the sandbox
+  under the reader-host session and CSRF token, makes a reader visible. *Check:* `tests/db_pg/test_artifact_visits_pg.py`,
+  `tests/test_artifacts_engagement.py`, `tests/test_artifacts_presence.py`.
 - **ART-5 — Every artifact owns exactly one home page row, derived from its id.**
   `artifact_pages` holds the home page of each artifact as a `kind = 'home'` row
   whose id is `'ap_' || md5('home:' || artifact_id)`; `artifacts.home_page_id`
@@ -7114,7 +7581,7 @@ resource is `service.name=agnes`, `service.version`,
 | `agnes.artifact.assist` | an editor assistant turn: `proposal` when a proposal passed validation and was returned, `accepted` or `rejected` when the editor reports what the person did with it. Replies, errors and failed turns are not exported. Only while `artifact_web_editor` is on | `agnes.assist.turn_id`, `agnes.assist.action` = `rewrite`/`shorten`/`formal`/`message`/`comment`/`slides`/`summary`/`diagram`, `agnes.assist.from_comment`, `agnes.assist.followup` (the turn refined an earlier proposal), `agnes.assist.stage` = `proposal`/`accepted`/`rejected` (and `invalid` for a diagram the server check refused). `agnes.assist.routed` = `rewrite`/`insert` on the proposal event of a message the assistant routed (a routed diagram is the `diagram` action). A working copy of a not-yet-published artifact has no artifact: the record carries no `agnes.artifact.*` attribute and counts as `static` for `scope`. Never the model, the text or an error message |
 | `agnes.artifact.comment` | new comment, reply, status change | `agnes.comment.action` = `create`/`reply`/`status.<status>` |
 | `agnes.artifact.sharing` | a sharing change committed that changed something (a group granted, revoked or re-levelled, a person added, removed, raised or lowered); a re-sent identical share is not an event | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
-| `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |
+| `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired`/`access.ending`/`access.ended` |
 | `agnes.artifact.data_refresh` | a completed live-data refresh (one an agent or other restricted principal requested carries no personal identity) | `agnes.data.mode` = `shared`/`viewer`, `agnes.data.ok` |
 | `agnes.artifact.usage.daily` | daily at 00:15 UTC for the previous UTC day, per artifact and per data mode it had activity under (an artifact switched between live and static that day gets one record per mode; `agnes.artifact.data_mode` is the mode the activity happened under, and scope applies to it) | `agnes.usage.day`, `agnes.usage.opens`, `agnes.usage.unique_users`, `agnes.usage.anonymous_opens`, `agnes.usage.agent_opens`, `agnes.usage.data_refreshes`, `agnes.usage.comments`, `agnes.usage.versions`; with identity, `agnes.usage.users` (emails). One record per artifact, day and mode, however often the job runs; its `agnes.event.id` is derived from all three |
 

@@ -181,6 +181,7 @@ class Artifact(Base):
     # Validated by ``ArtifactsService.update_settings``, offered as one-click
     # chips on the Ask page and in a Discuss conversation.
     chat_suggested_questions: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    live_cursors: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     cover_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     cover_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     cover_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

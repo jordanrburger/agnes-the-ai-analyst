@@ -203,6 +203,20 @@ class TestIncr:
         assert backend.permit_take("p1") is False
 
 
+class TestMemoryExpiredKeysAreSwept:
+    def test_an_expired_key_nobody_touches_again_is_removed(self, monkeypatch):
+        backend = MemoryCoordinationBackend()
+        offset = [0.0]
+        real_now = backend._now
+        monkeypatch.setattr(backend, "_now", lambda: real_now() + offset[0])
+        for n in range(50):
+            backend.incr(f"used:{n}", ttl_s=30)
+        offset[0] += 60
+        for n in range(20):
+            backend.incr(f"live:{n}", ttl_s=300)
+        assert not [key for key in backend._kv if key.startswith("used:")]
+
+
 class TestLease:
     def test_acquire_is_exclusive(self, backend):
         assert backend.lease_acquire("l2", "holder-a", ttl_s=60) is True

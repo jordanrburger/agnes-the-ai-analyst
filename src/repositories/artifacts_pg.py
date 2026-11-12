@@ -47,7 +47,7 @@ _PUB_COLS_BASE = (
     "refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
-    "chat_enabled, chat_agent_id, chat_suggested_questions, cover_key, cover_sha256, cover_updated_at, "
+    "chat_enabled, chat_agent_id, chat_suggested_questions, live_cursors, cover_key, cover_sha256, cover_updated_at, "
     "original_created_at, original_updated_at, last_edited_at, origin, imported_from, created_at, updated_at"
 )
 
@@ -134,6 +134,7 @@ _SETTINGS_WHITELIST = frozenset(
         # Suggested questions (migration 0176): a JSON list the service has
         # already normalised (bounded, trimmed, deduped) or ``None`` to clear.
         "chat_suggested_questions",
+        "live_cursors",
     }
 )
 
@@ -1970,7 +1971,9 @@ class ArtifactsPgRepository:
             )
         return share_id
 
-    def set_data_settings(self, artifact_id: str, **fields: Any) -> dict[str, Any]:
+    def set_data_settings(
+        self, artifact_id: str, *, guard: Callable[[Connection], None] | None = None, **fields: Any
+    ) -> dict[str, Any]:
         """Apply a whitelisted live-data/readership settings patch.
 
         An unknown key is a ``ValueError``, not a silent drop — same contract
@@ -1997,6 +2000,8 @@ class ArtifactsPgRepository:
         changed = " OR ".join(f"{key[len('__was_') :]} IS DISTINCT FROM :{key}" for key in compared)
         data_bump = f", data_generation = data_generation + CASE WHEN {changed} THEN 1 ELSE 0 END" if changed else ""
         with self._engine.begin() as conn:
+            if guard is not None:
+                guard(conn)
             conn.execute(
                 sa.text(
                     f"UPDATE artifacts SET {assignments}, share_generation = share_generation + 1{data_bump}, "
@@ -2591,14 +2596,17 @@ class ArtifactsPgRepository:
 
     def get_version(self, artifact_id: str, number: int) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text("SELECT * FROM artifact_versions WHERE artifact_id = :pid AND number = :n"),
-                    {"pid": artifact_id, "n": number},
-                )
-                .mappings()
-                .first()
+            return self.get_version_in(conn, artifact_id, number)
+
+    def get_version_in(self, conn: Connection, artifact_id: str, number: int) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text("SELECT * FROM artifact_versions WHERE artifact_id = :pid AND number = :n"),
+                {"pid": artifact_id, "n": number},
             )
+            .mappings()
+            .first()
+        )
         return dict(row) if row else None
 
     def find_version_by_publish_token(self, publish_token: str) -> dict[str, Any] | None:

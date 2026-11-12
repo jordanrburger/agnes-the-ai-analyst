@@ -9,6 +9,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from scripts.ci.selection_rules import load_rules
+
 MAP_VERSION = 1
 MODULE_SCOPE = "<module>"
 CLASS_BODY = "<class>"
@@ -16,6 +18,22 @@ CLASS_BODY = "<class>"
 
 def test_id(context: str) -> str:
     return context.split("|", 1)[0].split("[", 1)[0]
+
+
+def context_phase(context: str) -> str:
+    return context.partition("|")[2]
+
+
+def drop_hub_scopes(files: dict[str, dict[str, list[int]]], tests: list[str], share: float) -> int:
+    file_of = [test.split("::", 1)[0] for test in tests]
+    limit = share * len(set(file_of))
+    dropped = 0
+    for scopes in files.values():
+        for scope, ids in scopes.items():
+            if ids and len({file_of[i] for i in ids}) > limit:
+                scopes[scope] = []
+                dropped += 1
+    return dropped
 
 
 def scope_table(source: str) -> list[str] | None:
@@ -62,6 +80,8 @@ def build(data_file: Path, root: Path, prefixes: list[str], commit: str) -> dict
 
     data = coverage.CoverageData(str(data_file))
     data.read()
+    map_filter = load_rules()["map_filter"]
+    skipped_phases = set(map_filter["drop_phases"])
     index: dict[str, int] = {}
     files: dict[str, dict[str, list[int]]] = {}
     for measured in sorted(data.measured_files()):
@@ -79,15 +99,20 @@ def build(data_file: Path, root: Path, prefixes: list[str], commit: str) -> dict
             scope = table[line] if line < len(table) else MODULE_SCOPE
             scopes.setdefault(scope, set())
             for context in contexts:
+                if context_phase(context) in skipped_phases:
+                    continue
                 test = test_id(context)
                 if test:
                     scopes[scope].add(index.setdefault(test, len(index)))
         files[rel] = {scope: sorted(tests) for scope, tests in sorted(scopes.items())}
+    tests = list(index)
+    hubs = drop_hub_scopes(files, tests, map_filter["hub_test_file_share"])
     return {
         "version": MAP_VERSION,
         "commit": commit,
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
-        "tests": list(index),
+        "hub_scopes_dropped": hubs,
+        "tests": tests,
         "files": files,
     }
 
