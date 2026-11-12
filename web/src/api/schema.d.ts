@@ -19892,6 +19892,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/purge-trash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Purge Trashed Data Apps */
+        post: operations["purge_trashed_data_apps_api_data_apps_purge_trash_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/reap-idle": {
         parameters: {
             query?: never;
@@ -20032,9 +20049,10 @@ export interface paths {
          *     ``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a
          *     draft down correctly.
          *
-         *     ``delete_tables=false`` keeps the app-owned tables: their data and
-         *     declarations stay in the catalog as orphans an admin can still read and
-         *     purge, so deleting the app does not delete what it collected.
+         *     Without ``delete_tables`` the app-owned tables are kept while the
+         *     ``data_app_trash`` switch is on (their data and declarations stay in the
+         *     catalog as orphans an admin can still read and purge) and deleted with the
+         *     app while it is off. ``delete_tables=true`` or ``false`` decides either way.
          */
         delete: operations["delete_data_app_api_data_apps__slug__delete"];
         options?: never;
@@ -20714,6 +20732,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Data App */
+        post: operations["restore_data_app_api_data_apps__slug__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/secrets": {
         parameters: {
             query?: never;
@@ -20826,6 +20861,23 @@ export interface paths {
         put?: never;
         /** Append Data App Table Rows */
         post: operations["append_data_app_table_rows_api_data_apps__slug__tables__table__rows_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/trash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trash Data App */
+        post: operations["trash_data_app_api_data_apps__slug__trash_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -41041,6 +41093,10 @@ export interface components {
              * @default 0
              */
             tables: number;
+            /** Trashed At */
+            trashed_at?: string | null;
+            /** Trashed By Email */
+            trashed_by_email?: string | null;
             /**
              * Usage Tracking
              * @default false
@@ -53782,6 +53838,8 @@ export interface components {
             state_detail?: string | null;
             /** State Label */
             state_label: string;
+            /** Trashed At */
+            trashed_at?: string | null;
             /** Updated At */
             updated_at?: string | null;
             /** Url */
@@ -54263,6 +54321,8 @@ export interface components {
             state_detail?: string | null;
             /** State Label */
             state_label: string;
+            /** Trashed At */
+            trashed_at?: string | null;
             /** Updated At */
             updated_at?: string | null;
             /** Url */
@@ -54387,6 +54447,8 @@ export interface components {
             state_detail?: string | null;
             /** State Label */
             state_label: string;
+            /** Trashed At */
+            trashed_at?: string | null;
             /** Updated At */
             updated_at?: string | null;
             /** Url */
@@ -54562,6 +54624,38 @@ export interface components {
             status: string;
             /** Target */
             target?: string | null;
+        };
+        /**
+         * DataAppTrashCleanupOut
+         * @description Body of `POST /api/data-apps/purge-trash`.
+         */
+        DataAppTrashCleanupOut: {
+            /**
+             * Deleted
+             * @default []
+             */
+            deleted: string[];
+            /**
+             * Failed
+             * @default []
+             */
+            failed: {
+                [key: string]: string;
+            }[];
+            /** Retention Days */
+            retention_days: number;
+            /** Skipped */
+            skipped: boolean;
+        };
+        /**
+         * DataAppTrashOut
+         * @description Body of `POST /api/data-apps/{slug}/trash` and `POST /api/data-apps/{slug}/restore`.
+         */
+        DataAppTrashOut: {
+            /** Slug */
+            slug: string;
+            /** Trashed At */
+            trashed_at?: string | null;
         };
         /** DataAppUsageDay */
         DataAppUsageDay: {
@@ -59807,6 +59901,13 @@ export interface components {
             idle_days: number;
             /** Slugs */
             slugs?: string[] | null;
+            /**
+             * Trash
+             * @default false
+             */
+            trash: boolean;
+            /** Trash Days */
+            trash_days?: number | null;
         };
         /** GcResponse */
         GcResponse: {
@@ -64266,6 +64367,11 @@ export interface components {
              * @default 0
              */
             skipped: number;
+            /**
+             * Slug Conflicts
+             * @default 0
+             */
+            slug_conflicts: number;
             /**
              * Updated
              * @default 0
@@ -130129,6 +130235,7 @@ export interface operations {
                 q?: string | null;
                 view?: string | null;
                 label?: string | null;
+                trashed?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -130284,6 +130391,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataAppLabelsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    purge_trashed_data_apps_api_data_apps_purge_trash_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppTrashCleanupOut"];
                 };
             };
             /** @description Not authenticated */
@@ -130500,7 +130652,7 @@ export interface operations {
     delete_data_app_api_data_apps__slug__delete: {
         parameters: {
             query?: {
-                delete_tables?: boolean;
+                delete_tables?: boolean | null;
             };
             header?: {
                 authorization?: string | null;
@@ -132163,6 +132315,53 @@ export interface operations {
             };
         };
     };
+    restore_data_app_api_data_apps__slug__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppTrashOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_data_app_secrets_api_data_apps__slug__secrets_get: {
         parameters: {
             query?: never;
@@ -132626,6 +132825,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trash_data_app_api_data_apps__slug__trash_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppTrashOut"];
                 };
             };
             /** @description Not authenticated */
