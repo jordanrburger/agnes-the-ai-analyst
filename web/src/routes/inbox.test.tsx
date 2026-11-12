@@ -431,6 +431,12 @@ describe('Inbox', () => {
     )
     await userEvent.click(await screenFindRow('Petr wanted access'))
     const region = await screen.findByRole('region', { name: 'Petr wanted access' })
+    expect(
+      within(region).getByRole('heading', { level: 2, name: 'Petr wanted access' }),
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual([
+      'Inbox',
+    ])
     expect(within(region).getByText('Approved by Petr')).toBeInTheDocument()
     expect(within(region).queryByText(/no page to open/)).toBeNull()
     expect(within(region).queryByRole('link')).toBeNull()
@@ -1181,6 +1187,9 @@ describe('Inbox', () => {
     await userEvent.click(await screenFindRow('Lucie wants access'))
     expect(await screen.findByRole('region', { name: 'Lucie wants access' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { level: 1, name: 'Inbox' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual([
+      'Lucie wants access',
+    ])
     await userEvent.click(screen.getByRole('button', { name: 'Back' }))
     await waitFor(() => expect(router.state.location.search).toEqual({}))
     expect(await screen.findByRole('heading', { level: 1, name: 'Inbox' })).toBeInTheDocument()

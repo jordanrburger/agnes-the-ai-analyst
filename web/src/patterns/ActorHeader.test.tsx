@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ActorHeader } from './ActorHeader'
+import { SplitPaneContext } from './PaneHost'
 
 describe('ActorHeader', () => {
   it('names the actor and says its status, owner and reach on one line', () => {
@@ -33,6 +34,16 @@ describe('ActorHeader', () => {
       'Start chat',
       'Actions for Monthly close checker',
     ])
+  })
+
+  it('names the actor with an h2 beside a list, under the list page title', () => {
+    render(
+      <SplitPaneContext.Provider value={true}>
+        <ActorHeader face={<span />} name="Partner deal-desk" />
+      </SplitPaneContext.Provider>,
+    )
+    expect(screen.getByRole('heading', { level: 2, name: 'Partner deal-desk' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
   })
 
   it('leaves out the action row and the meta line when there is nothing to say or do', () => {

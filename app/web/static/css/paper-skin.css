@@ -54,6 +54,11 @@
     letter-spacing: -0.15px;
 }
 
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) h2.actor-header__name {
+    font-weight: var(--fw-700, 700);
+    letter-spacing: -0.6px;
+}
+
 /* ── Buttons — one radius, quiet secondaries ──────────────────────
    `--ds-radius-btn`, not the pill: buttons live next to inputs and
    toolbar controls (`.fbar__search input`, `.fbar-filter__btn`,

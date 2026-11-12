@@ -1565,7 +1565,7 @@ tr.is-expired,
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   margin: 0 0 16px;
 }
 .fbar__search {
@@ -1581,6 +1581,11 @@ tr.is-expired,
 }
 .fbar__end {
   margin-left: auto;
+}
+@media (max-width: 1023px) {
+  .fbar__end {
+    flex-basis: 100%;
+  }
 }
 .fbar__count {
   font-size: var(--fs-12-5, 12.5px);
@@ -1927,8 +1932,8 @@ tr.is-expired,
   }
 }
 @media (max-width: 760px) {
-  .fbar {
-    flex-wrap: wrap;
+  .fbar__count {
+    white-space: normal;
   }
   .fbar-cat__pop {
     position: static;
