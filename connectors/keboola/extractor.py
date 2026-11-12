@@ -1949,6 +1949,14 @@ def _extract_via_extension(
                 )
 
 
+def _with_resolved_source(tc: dict[str, Any]) -> dict[str, Any]:
+    bucket = tc.get("bucket") or ""
+    source_table = tc.get("source_table") or tc["name"]
+    if not bucket and "." in (tc.get("id") or ""):
+        bucket, source_table = tc["id"].rsplit(".", 1)
+    return {**tc, "bucket": bucket, "source_table": source_table}
+
+
 def _extract_via_storage_export(
     tc: dict[str, Any],
     pq_path: str,
@@ -1961,14 +1969,10 @@ def _extract_via_storage_export(
     from connectors.keboola.storage_api import KeboolaStorageClient
 
     target = Path(pq_path)
-    bucket = tc.get("bucket") or ""
-    source_table = tc.get("source_table") or tc["name"]
-    if not bucket and "." in (tc.get("id") or ""):
-        bucket, source_table = tc["id"].rsplit(".", 1)
     materialize_query(
         target.stem,
-        bucket=bucket,
-        source_table=source_table,
+        bucket=tc["bucket"],
+        source_table=tc["source_table"],
         source_query=json.dumps({"where_filters": where_filters}) if where_filters else None,
         storage_client=KeboolaStorageClient(url=keboola_url, token=keboola_token),
         output_dir=target.parent,
@@ -1986,6 +1990,7 @@ def _extract_full_refresh_via_export(
     where_filters: list[dict[str, Any]] | None,
     ensure_extension: Callable[[], bool],
 ) -> str:
+    tc = _with_resolved_source(tc)
     try:
         _extract_via_storage_export(tc, pq_path, keboola_url, keboola_token, where_filters=where_filters)
         return "Storage API export"

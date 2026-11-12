@@ -636,8 +636,8 @@ def register_table(
     - **local** (Keboola): batch pull, parquet on disk. Requires
       `--bucket` + `--source-table`.
     - **materialized** (Keboola): Storage API export to parquet. Requires
-      `--bucket` + `--source-table`. Without `--query-mode` the server picks
-      the Keboola mode.
+      `--bucket`; `--source-table` defaults to the registered `name`. Without
+      `--query-mode` the server picks the Keboola mode.
     - **remote** (BigQuery): view only, queries go to BQ. Requires
       `--bucket` + `--source-table`.
     - **materialized** (BigQuery): server-side scheduled SQL → parquet.
