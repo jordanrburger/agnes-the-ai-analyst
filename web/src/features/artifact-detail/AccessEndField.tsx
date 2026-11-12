@@ -33,7 +33,7 @@ export function AccessEndField({
   return (
     <FormGroup>
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        <span className="tw:text-xs tw:text-muted-foreground">Access ends</span>
+        <FormGroup.Label>Access ends</FormGroup.Label>
         <DateInput
           aria-label={`Access ends for ${target}`}
           placeholder="No end date"
@@ -57,7 +57,7 @@ export function AccessEndField({
           </Button>
         )}
       </div>
-      <AccessEndNote endsAt={endsAt} />
+      {endsAt && <FormGroup.Help>{endSummary(endsAt)}</FormGroup.Help>}
       {problem && <FormGroup.Error role="alert">{problem}</FormGroup.Error>}
     </FormGroup>
   )
