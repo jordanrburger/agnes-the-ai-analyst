@@ -328,7 +328,11 @@ def apply_config(
     retired_keys = overlay_body.get("retired_keys", [])
     current_overlay = _with_unexported(
         overlay_body.get("sections", {}),
-        [*overlay_body.get("omitted_keys", []), *overlay_body.get("hidden_retired_keys", [])],
+        [
+            *overlay_body.get("omitted_keys", []),
+            *overlay_body.get("hidden_retired_keys", []),
+            *overlay_body.get("hidden_unknown_keys", []),
+        ],
     )
 
     skipped = _drop_retired_keys(sections, retired_keys)

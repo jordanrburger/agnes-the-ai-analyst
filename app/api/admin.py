@@ -66,13 +66,14 @@ from src.artifacts.transfer import MAX_HTML_BYTES_CEILING
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.disk_guard_config import (
     CHECKS as DISK_GUARD_CHECKS,
+)
+from src.disk_guard_config import (
     DEFAULT_ALERT_REMINDER_HOURS,
     DEFAULT_FLOOR_GIB,
     DEFAULT_FLOOR_PCT,
     DEFAULT_MAX_WAIT_MINUTES,
     DEFAULT_TRANSIENT_BACKOFF_MINUTES,
 )
-from src.sharepoint_access.graph_aggregate import MAX_CONCURRENT_DEFAULT
 from src.graph_read_bounds import (
     LIBRARY_READ_TIMEOUT_S_DEFAULT,
     LibraryReadTimeoutMisconfigured,
@@ -112,6 +113,7 @@ from src.scheduler import (
     parse_duration_minutes,
     refresh_mode_for_row,
 )
+from src.sharepoint_access.graph_aggregate import MAX_CONCURRENT_DEFAULT
 from src.source_access.refusals import refuse_unsupported_bigquery_path
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_guardrails import review_marker
@@ -2192,14 +2194,31 @@ def _validate_memory_auto_audience_hints_in_patch(sections: dict[str, dict[str, 
         )
 
 
-def _validate_closed_sections_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+def _closed_section_keys(section: str) -> set[str]:
     from app.switches import SWITCHES
 
+    return set(_KNOWN_FIELDS[section]) | {s.config_keys[1] for s in SWITCHES if s.config_keys[0] == section}
+
+
+def _hide_unknown_closed_keys(sections: dict[str, Any]) -> list[str]:
+    hidden: list[str] = []
     for section in _CLOSED_SCHEMA_SECTIONS:
         patch = sections.get(section)
         if not isinstance(patch, dict):
             continue
-        allowed = set(_KNOWN_FIELDS[section]) | {s.config_keys[1] for s in SWITCHES if s.config_keys[0] == section}
+        allowed = _closed_section_keys(section)
+        for key in [key for key in patch if key not in allowed]:
+            patch.pop(key)
+            hidden.append(f"{section}.{key}")
+    return sorted(hidden)
+
+
+def _validate_closed_sections_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    for section in _CLOSED_SCHEMA_SECTIONS:
+        patch = sections.get(section)
+        if not isinstance(patch, dict):
+            continue
+        allowed = _closed_section_keys(section)
         unknown = sorted(key for key, value in patch.items() if key not in allowed and value is not None)
         if unknown:
             raise HTTPException(
@@ -13419,6 +13438,7 @@ async def get_server_config_overlay(
         if isinstance(raw.get(section), dict) and _project_partial_section(section, raw[section])
     }
     hidden_retired_keys = _hide_retired_keys(sections)
+    hidden_unknown_keys = _hide_unknown_closed_keys(sections)
     sections = {section: patch for section, patch in sections.items() if patch}
     log_safe(
         user_id=user.get("id"),
@@ -13432,6 +13452,7 @@ async def get_server_config_overlay(
         "omitted_keys": sorted(omitted),
         "retired_keys": sorted(".".join(path) for path in _RETIRED_CONFIG_KEYS),
         "hidden_retired_keys": hidden_retired_keys,
+        "hidden_unknown_keys": hidden_unknown_keys,
     }
 
 
