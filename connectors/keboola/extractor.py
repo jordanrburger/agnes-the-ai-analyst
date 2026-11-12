@@ -5,6 +5,7 @@ import fcntl
 import logging
 import os
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -265,14 +266,17 @@ def _warn_on_coerced_nulls(src_parquet: Path, typed_parquet: str, cast_columns) 
 
 
 _TIMESTAMP_ZONE_GAP = r"\s+(Z|[+-][0-9]{2}(?::?[0-9]{2})?)\s*$"
+_UTC_HTTP_DATE_FORMATS = "['%a, %d %b %Y %H:%M:%SZ', '%a, %d %b %Y %H:%M:%S.%fZ', '%a, %d %b %Y %H:%M:%S.%nZ']"
 
 
 def _timestamp_cast_sql(quoted_column: str, target) -> str:
     normalised = f"regexp_replace(trim({quoted_column}), '{_TIMESTAMP_ZONE_GAP}', '\\1')"
+    http_date = f"TRY_CAST(TRY_STRPTIME({normalised}, {_UTC_HTTP_DATE_FORMATS}) AS TIMESTAMP)"
     if target.tz:
-        return f"TRY_CAST({normalised} AS TIMESTAMPTZ)"
+        return f"COALESCE(TRY_CAST({normalised} AS TIMESTAMPTZ), TRY_CAST({http_date} AS TIMESTAMPTZ))"
     return (
-        f"COALESCE(TRY_CAST(TRY_CAST({normalised} AS TIMESTAMPTZ) AS TIMESTAMP), TRY_CAST({normalised} AS TIMESTAMP))"
+        f"COALESCE(TRY_CAST(TRY_CAST({normalised} AS TIMESTAMPTZ) AS TIMESTAMP), TRY_CAST({normalised} AS TIMESTAMP), "
+        f"{http_date})"
     )
 
 
@@ -495,6 +499,7 @@ def materialize_query(
     keboola_url: str | None = None,
     keboola_token: str | None = None,
     output_dir: Path,
+    persist_inner_view: bool = True,
 ) -> dict:
     """Materialize a Keboola Storage table to a local parquet via Storage API.
 
@@ -886,13 +891,14 @@ def materialize_query(
     # and after the extractor pass (`_run_sync` order: extractor subprocess →
     # materialized pass → rebuild), whose `_create_meta_table` DROP would
     # otherwise wipe the row we just wrote.
-    _persist_materialized_inner_view(
-        extract_db_path=output_dir.parent / "extract.duckdb",
-        table_id=table_id,
-        parquet_path=parquet_path,
-        rows=row_count,
-        size_bytes=size,
-    )
+    if persist_inner_view:
+        _persist_materialized_inner_view(
+            extract_db_path=output_dir.parent / "extract.duckdb",
+            table_id=table_id,
+            parquet_path=parquet_path,
+            rows=row_count,
+            size_bytes=size,
+        )
 
     return {
         "table_id": table_id,
@@ -1333,6 +1339,7 @@ def run(
     keboola_url: str,
     keboola_token: str,
     merge: bool = False,
+    export_full_refresh: bool = False,
 ) -> dict[str, Any]:
     """Cross-process-locked entry point — see :func:`_run_locked` for the
     extraction contract itself (args, ``merge`` semantics, return value).
@@ -1344,7 +1351,14 @@ def run(
     docstring for why that lock has to be cross-process (#2624/#2711).
     """
     with _extract_write_lock(Path(output_dir)):
-        return _run_locked(output_dir, table_configs, keboola_url, keboola_token, merge=merge)
+        return _run_locked(
+            output_dir,
+            table_configs,
+            keboola_url,
+            keboola_token,
+            merge=merge,
+            export_full_refresh=export_full_refresh,
+        )
 
 
 def _run_locked(
@@ -1353,6 +1367,7 @@ def _run_locked(
     keboola_url: str,
     keboola_token: str,
     merge: bool = False,
+    export_full_refresh: bool = False,
 ) -> dict[str, Any]:
     """Extract tables from Keboola into output_dir using DuckDB extension.
 
@@ -1414,9 +1429,19 @@ def _run_locked(
 
     try:
         # Try DuckDB Keboola extension
-        use_extension = _try_attach_extension(conn, keboola_url, keboola_token)
+        extension_attempted = not export_full_refresh or any(tc.get("query_mode") == "remote" for tc in table_configs)
+        use_extension = extension_attempted and _try_attach_extension(conn, keboola_url, keboola_token)
         if use_extension:
             attached_aliases.append(_KBC_GLOBAL_ALIAS)
+
+        def ensure_extension() -> bool:
+            nonlocal use_extension, extension_attempted
+            if not extension_attempted:
+                extension_attempted = True
+                use_extension = _try_attach_extension(conn, keboola_url, keboola_token)
+                if use_extension:
+                    attached_aliases.append(_KBC_GLOBAL_ALIAS)
+            return use_extension
 
         if merge:
             # Merge mode: keep foreign `_meta` rows (previous credential
@@ -1681,7 +1706,18 @@ def _run_locked(
             try:
                 pq_path = str(data_dir / f"{table_name}.parquet")
 
-                if resolved_filters:
+                if export_full_refresh:
+                    extracted_via = _extract_full_refresh_via_export(
+                        conn,
+                        tc,
+                        pq_path,
+                        keboola_url,
+                        keboola_token,
+                        where_filters=resolved_filters,
+                        ensure_extension=ensure_extension,
+                    )
+                elif resolved_filters:
+                    extracted_via = "legacy Storage API"
                     _extract_via_legacy(
                         tc,
                         pq_path,
@@ -1690,6 +1726,7 @@ def _run_locked(
                         where_filters=resolved_filters,
                     )
                 elif use_extension:
+                    extracted_via = "extension"
                     try:
                         _extract_via_extension(conn, tc, pq_path, keboola_url, keboola_token)
                     except Exception as ext_err:
@@ -1717,7 +1754,7 @@ def _run_locked(
                 rows_log = conn.execute(
                     f"SELECT count(*) FROM read_parquet('{pq_path.replace(chr(39), chr(39) * 2)}')"
                 ).fetchone()[0]
-                logger.info("Extracted %s via extension: %d rows", table_name, rows_log)
+                logger.info("Extracted %s via %s: %d rows", table_name, extracted_via, rows_log)
 
             except Exception as e:
                 logger.error("Failed to extract %s: %s", table_name, e)
@@ -1910,6 +1947,63 @@ def _extract_via_extension(
                     source_table,
                     e,
                 )
+
+
+def _with_resolved_source(tc: dict[str, Any]) -> dict[str, Any]:
+    bucket = tc.get("bucket") or ""
+    source_table = tc.get("source_table") or tc["name"]
+    if not bucket and "." in (tc.get("id") or ""):
+        bucket, source_table = tc["id"].rsplit(".", 1)
+    return {**tc, "bucket": bucket, "source_table": source_table}
+
+
+def _extract_via_storage_export(
+    tc: dict[str, Any],
+    pq_path: str,
+    keboola_url: str,
+    keboola_token: str,
+    where_filters: list[dict[str, Any]] | None = None,
+) -> None:
+    import json
+
+    from connectors.keboola.storage_api import KeboolaStorageClient
+
+    target = Path(pq_path)
+    materialize_query(
+        target.stem,
+        bucket=tc["bucket"],
+        source_table=tc["source_table"],
+        source_query=json.dumps({"where_filters": where_filters}) if where_filters else None,
+        storage_client=KeboolaStorageClient(url=keboola_url, token=keboola_token),
+        output_dir=target.parent,
+        persist_inner_view=False,
+    )
+
+
+def _extract_full_refresh_via_export(
+    conn: duckdb.DuckDBPyConnection,
+    tc: dict[str, Any],
+    pq_path: str,
+    keboola_url: str,
+    keboola_token: str,
+    *,
+    where_filters: list[dict[str, Any]] | None,
+    ensure_extension: Callable[[], bool],
+) -> str:
+    tc = _with_resolved_source(tc)
+    try:
+        _extract_via_storage_export(tc, pq_path, keboola_url, keboola_token, where_filters=where_filters)
+        return "Storage API export"
+    except Exception as export_err:
+        if where_filters or not ensure_extension():
+            raise
+        logger.warning(
+            "Keboola Storage API export failed for %s (%s); falling back to the extension",
+            tc["name"],
+            export_err,
+        )
+    _extract_via_extension(conn, tc, pq_path, keboola_url, keboola_token)
+    return "extension"
 
 
 def _legacy_worker(tc_pq, keboola_url: str, keboola_token: str):
@@ -2132,7 +2226,15 @@ if __name__ == "__main__":
 
     logger.info("Extracting %d tables from %s", len(tables), url)
     data_dir = Path(os.environ.get("DATA_DIR", "./data"))
-    result = run(str(data_dir / "extracts" / "keboola"), tables, url, token)
+    from app.switches import switch_value
+
+    result = run(
+        str(data_dir / "extracts" / "keboola"),
+        tables,
+        url,
+        token,
+        export_full_refresh=bool(switch_value("keboola_export_full_refresh")),
+    )
     logger.info("Extraction complete: %s", result)
 
     code = compute_exit_code(result, len(tables))

@@ -1116,6 +1116,7 @@ data_dir = Path(os.environ.get("DATA_DIR", "./data"))
 # scratch, so this group's swap does not clobber the previous group's
 # tables. See app.api.sync._invoke_keboola_extractor_subprocess.
 merge = "--merge" in sys.argv
+export_full_refresh = "--export-full-refresh" in sys.argv
 
 def _leave(code):
     logging.shutdown()
@@ -1124,7 +1125,14 @@ def _leave(code):
     os._exit(code)
 
 try:
-    result = run(str(data_dir / "extracts" / "keboola"), configs, url, token, merge=merge)
+    result = run(
+        str(data_dir / "extracts" / "keboola"),
+        configs,
+        url,
+        token,
+        merge=merge,
+        export_full_refresh=export_full_refresh,
+    )
 except SystemExit as exc:
     _leave(exc.code if isinstance(exc.code, int) else 1)
 except Exception:
@@ -1138,6 +1146,10 @@ _leave(compute_exit_code(result, len(configs)))
     ]
     if merge:
         cmd.append("--merge")
+    from app.switches import switch_value
+
+    if switch_value("keboola_export_full_refresh"):
+        cmd.append("--export-full-refresh")
 
     print(f"[SYNC] Starting extractor subprocess for {len(table_configs)} tables", file=_sys.stderr, flush=True)
 

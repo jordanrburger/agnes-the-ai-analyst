@@ -61,15 +61,15 @@ export const BQ_SYNC_OPTIONS = [
 export const KB_MODES = [
   {
     value: 'whole',
-    label: 'Whole table (extension)',
+    label: 'Whole table (Storage API export)',
     queryMode: 'materialized',
-    hint: 'DuckDB Keboola extension pulls the full table each tick.',
+    hint: 'Keboola exports the full table to parquet each tick. Fast for large tables.',
   },
   {
     value: 'direct',
-    label: 'Direct extract (Storage API)',
+    label: 'Direct extract (extension)',
     queryMode: 'local',
-    hint: 'Supports incremental, partitioned, where_filters.',
+    hint: 'Supports incremental, partitioned, where_filters. A plain full refresh reads through the DuckDB Keboola extension unless the Storage API export setting is on.',
   },
   {
     value: 'custom',
