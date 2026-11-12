@@ -138,9 +138,7 @@ export function AiProviderList({
       size="small"
       disabled={!routing}
       disabledReason={
-        routing
-          ? undefined
-          : 'Turn on “Route AI calls by task” under Advanced settings first.'
+        routing ? undefined : 'Turn on “Route AI calls by task” under Advanced settings first.'
       }
       onClick={() => setEditing({ main: false, name: null })}
     >
