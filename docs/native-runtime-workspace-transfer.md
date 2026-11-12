@@ -200,10 +200,14 @@ Kai sandbox:
 4. `migrate --root <dir> --days <N> [--sample] [--workers 1-8]` imports newest
    first: a conversation with an archive from it, an accepted one with an empty
    workspace after rechecking its host directory just before its own import,
-   and nothing else. The importer itself refuses a conversation whose Kai
-   engine period differs from the one captured or accepted. If the result log
-   cannot be written, queued imports are cancelled and the conversations
-   without a record are listed. Each
+   and nothing else. The importer checks, just before it imports, that the
+   conversation is still in the Kai engine period that was captured or
+   accepted. Nothing changes that period for a conversation awaiting import
+   while this procedure runs: Kai no longer serves it and native chat refuses
+   it. If the result log cannot be written, queued imports are cancelled and
+   the conversations without a record are listed. An interruption (Ctrl-C)
+   cancels queued imports, records the running ones and stops; rerun to
+   continue. One run at a time holds the result log. Each
    result, including the acceptance, is appended to `state/results.jsonl`.
    `--sample` imports one of each kind. A rerun skips prepared conversations.
 5. On the host, as root, `check --root <dir>` before and after each `migrate`

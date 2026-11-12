@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fcntl
 import hashlib
 import json
 import os
@@ -681,13 +682,35 @@ def migrate(args):
     }
     report = []
     log_failure = None
-    log = (args.root / RESULTS).open("a")
+    interrupted = False
+    log = (args.root / RESULTS).open("a+")
     try:
+        fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        log.close()
+        raise Refused("Another migrate run holds the result log") from error
+    try:
+        log.seek(0, os.SEEK_END)
+        if log.tell():
+            log.seek(log.tell() - 1)
+            if log.read(1) != "\n":
+                log.write("\n")
+                log.flush()
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
             futures = {
                 pool.submit(attempt, repo, chat_id, sources, document, archives, empty): chat_id for chat_id in selected
             }
-            for future in as_completed(futures):
+            pending = as_completed(futures)
+            while True:
+                try:
+                    future = next(pending)
+                except StopIteration:
+                    break
+                except KeyboardInterrupt:
+                    interrupted = True
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    pending = as_completed([item for item in futures if not item.cancelled() and not item.done()])
+                    continue
                 chat_id = futures[future]
                 try:
                     kind, ok, error = future.result()
@@ -727,8 +750,11 @@ def migrate(args):
             log.close()
         except OSError as failure:
             log_failure = log_failure or failure
+    unrecorded = sorted(set(selected) - {row["chat_id"] for row in report})
+    if interrupted and log_failure is None:
+        print(json.dumps({**summary, "interrupted": True, "not_started": len(unrecorded)}))
+        raise Refused("Interrupted: running imports were recorded, queued ones were not started; rerun to continue")
     if log_failure is not None:
-        unrecorded = sorted(set(selected) - {row["chat_id"] for row in report})
         raise Refused(
             "The result log failed; check these conversations in the background inventory: " + " ".join(unrecorded)
         ) from log_failure
