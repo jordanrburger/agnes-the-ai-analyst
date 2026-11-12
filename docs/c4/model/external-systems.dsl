@@ -26,6 +26,10 @@ snowflake = softwareSystem "Snowflake" "Attached through DuckDB's snowflake exte
     tags "Vendor" "DataSource"
 }
 
+claudeAnalytics = softwareSystem "Claude Enterprise Analytics API" "Anthropic REST API read with an Analytics API key: per-user token usage and engagement of a Claude Enterprise organization; no prompt content." {
+    tags "Vendor" "DataSource"
+}
+
 jira = softwareSystem "Atlassian Jira" "HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks." {
     tags "Vendor" "DataSource"
 }

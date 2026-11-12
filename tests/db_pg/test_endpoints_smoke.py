@@ -1303,6 +1303,7 @@ class TestArtifactAccessRequestsSmoke:
             ("post", self._BASE, {"json": {"share_id": "abc"}}),
             ("get", self._BASE, {}),
             ("get", f"{self._BASE}/mine?share_id=abc", {}),
+            ("get", f"{self._BASE}/x", {}),
             ("post", f"{self._BASE}/x/decision", {"json": {"decision": "approve"}}),
         )
         if seeded_app_both["backend"] == "duckdb":
@@ -1316,6 +1317,7 @@ class TestArtifactAccessRequestsSmoke:
             r = c.post(f"{self._BASE}/x/decision", json={"decision": decision}, headers=owner)
             assert r.status_code == 404
         assert c.get(f"{self._BASE}/mine?share_id=abc", headers=owner).status_code == 404
+        assert c.get(f"{self._BASE}/x", headers=owner).status_code == 404
         assert c.post(self._BASE, json={"share_id": "abc"}, headers=owner).status_code == 404
 
 

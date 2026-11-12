@@ -84,9 +84,13 @@ def _agent_profile_resolver(owner_user_id: str | None):
 
 
 def build_context(
-    owner_user_id: str | None, artifact_id: str | None, actor: dict[str, Any] | None = None
+    owner_user_id: str | None,
+    artifact_id: str | None,
+    actor: dict[str, Any] | None = None,
+    instance: bool | None = None,
 ) -> ValidationContext:
     from app.agent_execution_policy import get_execution_policy
+    from src.workflows import exposure
 
     return ValidationContext(
         policy=get_execution_policy(),
@@ -94,13 +98,19 @@ def build_context(
         resolve_agent_profile=_agent_profile_resolver(owner_user_id),
         owner_user_id=owner_user_id,
         artifact_id=artifact_id,
+        instance_only=exposure.is_instance_owner(owner_user_id) if instance is None else instance,
     )
 
 
 def validate(
-    raw: Any, *, owner_user_id: str | None, artifact_id: str | None = None, actor: dict[str, Any] | None = None
+    raw: Any,
+    *,
+    owner_user_id: str | None,
+    artifact_id: str | None = None,
+    actor: dict[str, Any] | None = None,
+    instance: bool | None = None,
 ) -> ValidationResult:
-    return validate_definition(raw, build_context(owner_user_id, artifact_id, actor))
+    return validate_definition(raw, build_context(owner_user_id, artifact_id, actor, instance))
 
 
 def _kind_label(body: dict[str, Any]) -> str:
@@ -177,8 +187,10 @@ def dsl_description() -> dict[str, Any]:
 
 def _in_txn_creating(owner_user_id: str, result: ValidationResult, created_by: str | None):
     def hook(conn: Any, artifact_id: str, number: int) -> None:
-        from src.repositories import workflows_repo
+        from src.repositories import artifacts_repo, workflows_repo
 
+        if owner_user_id != created_by:
+            artifacts_repo().update_settings_in(conn, artifact_id, owner_user_id=owner_user_id)
         repo = workflows_repo()
         repo.create_in(conn, artifact_id, owner_user_id, DSL_VERSION)
         repo.add_version_in(
@@ -214,11 +226,17 @@ def _in_txn_versioning(result: ValidationResult, created_by: str | None, restore
     return hook
 
 
-def create_workflow(*, actor: dict[str, Any], title: str | None, raw: Any, artifacts_service: Any) -> dict[str, Any]:
+def create_workflow(
+    *, actor: dict[str, Any], title: str | None, raw: Any, artifacts_service: Any, instance: bool = False
+) -> dict[str, Any]:
     from app.instance_config import artifacts_config
     from src.artifacts.service import RefChange
 
     owner = str(actor["id"])
+    if instance:
+        from app.auth.system_users import ensure_agnes_instance_user
+
+        owner = str(ensure_agnes_instance_user()["id"])
     result = validate(raw, owner_user_id=owner, actor=actor)
     if not result.valid:
         raise DefinitionInvalid(result)
@@ -233,7 +251,7 @@ def create_workflow(*, actor: dict[str, Any], title: str | None, raw: Any, artif
         reader_menu=cfg["reader_menu_default"],
         password=None,
         design_system_ref=RefChange.of(None),
-        in_version_txn=_in_txn_creating(owner, result, owner),
+        in_version_txn=_in_txn_creating(owner, result, str(actor["id"])),
     )
     return {
         "artifact_id": created["id"],

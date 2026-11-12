@@ -78,6 +78,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_handoff_permissions": ["owner_user_id", "from_agent_id", "to_agent_id"],
     "workflow_event_webhooks": ["workflow_artifact_id"],
     "workflow_triggers": ["workflow_artifact_id"],
+    "workflow_job_grants": ["workflow_artifact_id"],
     "workflow_run_inputs": ["run_id"],
     "workflow_run_event_sequences": ["root_run_id"],
     "product_events": ["event_id"],

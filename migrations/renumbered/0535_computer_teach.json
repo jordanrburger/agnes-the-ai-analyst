@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0532_drop_required_identity"
+    "0532_drop_required_identity",
+    "0533_workflow_job_grants"
   ],
-  "stamp": "0536_computer_teach"
+  "stamp": "0537_computer_teach"
 }

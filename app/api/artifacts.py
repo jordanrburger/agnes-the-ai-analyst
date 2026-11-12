@@ -1118,7 +1118,7 @@ def create_artifact(
         resource=pub["id"],
         params={"visibility": pub["visibility"], "source_type": pub.get("source_type"), **data_settings},
     )
-    return {**pub, "notices": publish_notices(body.html, pub)}
+    return {**pub, "notices": publish_notices(pub, pub)}
 
 
 # ---------------------------------------------------------------------------
@@ -1402,7 +1402,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         **svc.reader_urls(pub),
         "head_version": fresh.get("head_version"),
         "head_pinned": fresh.get("head_mode") == "pinned",
-        "notices": publish_notices(body.html, fresh),
+        "notices": publish_notices(v, fresh),
     }
 
 

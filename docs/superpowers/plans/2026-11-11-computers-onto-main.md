@@ -18,11 +18,11 @@
 
 | # | Slice | From `rnd` | Switch | Migration |
 |---|---|---|---|---|
-| 1 | Core: sidecar over Incus, service, chat provider, REST and CLI, `/computers` page with Screen, Files, Services, image and lab, host script with the tick refresh, docs | #6631 #6755 #6761 #6763 #6811 #6840 #6891 #6892 and the core parts of #6934 | `computers` | `0533_computers` |
+| 1 | Core: sidecar over Incus, service, chat provider, REST and CLI, `/computers` page with Screen, Files, Services, image and lab, host script with the tick refresh, docs | #6631 #6755 #6761 #6763 #6811 #6840 #6891 #6892 and the core parts of #6934 | `computers` | `0534_computers` |
 | 2 | A computer for every agent, assigned as a Settings Change; the agent panel's Computer | #6812 #6824 | `computers` | none |
 | 3 | The agent's browser with allowed sites | #6848 and its #6934 parts | `computer_browser` | none |
-| 4 | Saved logins, Take control, Hand back and the hand request | #6861 #6850 | `computer_logins`, `computers` | `0534_computer_hand`, `0535_computer_logins` |
-| 5 | Teach a task, per-agent screens with the shared login store, snapshots | #6878 #6886 | `computer_teach`, `computer_screens`, `computer_snapshots` | `0536_computer_teach` |
+| 4 | Saved logins, Take control, Hand back and the hand request | #6861 #6850 | `computer_logins`, `computers` | `0535_computer_hand`, `0536_computer_logins` |
+| 5 | Teach a task, per-agent screens with the shared login store, snapshots | #6878 #6886 | `computer_teach`, `computer_screens`, `computer_snapshots` | `0537_computer_teach` |
 
 Left on `rnd`: the Computer's Uses tab and `0527_decision_computer` (both read the Action Review ledger), and the action-review classification of browser actions. They come back once the approval model on `main` is decided.
 

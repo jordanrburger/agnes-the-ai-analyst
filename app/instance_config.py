@@ -1317,6 +1317,8 @@ def get_data_app_trash_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("data_app_trash"))
+
+
 def get_data_app_alert_cooldown_minutes() -> int:
     raw = get_value("data_apps", "alerts", "cooldown_minutes", default=60)
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 10080 else 60
@@ -3254,6 +3256,25 @@ def get_llm_calls_retention_days() -> int:
         return max(0, int(val))
     except (TypeError, ValueError):
         return 0
+
+
+def get_workflow_runs_retention_days() -> int | None:
+    """How many days to keep the detail of finished workflow runs before the daily
+    ``retention-prune`` sweep deletes them.
+
+    Reads ``retention.workflow_runs_days``. Unset (the default): runs of instance
+    workflows are kept 30 days and people's workflows forever. A set value applies
+    to every workflow; ``0`` keeps every run forever. Open runs, a workflow's newest
+    50 runs and runs something unresolved still points at are never pruned; the
+    ``workflow.run.finish`` audit record stays. Postgres-only.
+    """
+    val = get_value("retention", "workflow_runs_days", default=None)
+    if val is None or val == "":
+        return None
+    try:
+        return max(int(val), 0)
+    except (TypeError, ValueError):
+        return None
 
 
 def get_artifact_visits_retention_days() -> int:

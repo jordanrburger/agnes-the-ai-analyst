@@ -4065,14 +4065,12 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
     from app.chat.copilot_choice import listed_models
     from app.chat.copilot_policy import (
-        ANTHROPIC_WIRE,
-        OPENAI_RESPONSES_WIRE,
         SUPPORTED_MODELS,
         select_model_policy,
         select_routing_policy,
     )
     from app.chat.copilot_providers import SWITCH as PROVIDERS_SWITCH
-    from app.chat.copilot_providers import provider_models
+    from app.chat.copilot_providers import chat_model_block, provider_models
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch
     from connectors.llm.runtime import SWITCH as RUNTIME_SWITCH
@@ -4166,9 +4164,12 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
             ("chat.copilot.choice.models", served[model].wire) for model in listed_models(settings) if model in served
         ]
         for field, wire in checked:
-            if wire == ANTHROPIC_WIRE:
-                continue
-            if not providers_on(prospective):
+            blocked = chat_model_block(
+                wire,
+                providers_on=providers_on(prospective),
+                runtime_on=switches_on(prospective, RUNTIME_SWITCH),
+            )
+            if blocked == "providers_off":
                 refuse(
                     "copilot_model_providers_required",
                     field,
@@ -4176,7 +4177,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
                     + PROVIDERS_SWITCH
                     + " and llm_model_routing are on; turn them on in the same save or set a Claude model.",
                 )
-            if wire == OPENAI_RESPONSES_WIRE and not switches_on(prospective, RUNTIME_SWITCH):
+            if blocked == "runtime_off":
                 refuse(
                     "copilot_model_providers_required",
                     field,
@@ -7444,6 +7445,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "retention": {
+        "workflow_runs_days": {
+            "kind": "int",
+            "default": None,
+            "hint": (
+                "How many days to keep the detail of finished workflow runs before the daily "
+                "retention-prune sweep deletes them. Empty: runs of instance workflows are kept "
+                "30 days and people's workflows forever. A number applies to every workflow; "
+                "0 = keep forever. Open runs and each workflow's newest 50 runs stay, and every "
+                "run leaves a workflow.run.finish audit record, kept for the audit log's own retention. Read fresh by the sweep."
+            ),
+        },
         "artifact_visits_days": {
             "kind": "int",
             "default": 365,
@@ -9563,6 +9575,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "call per document."
                     ),
                 },
+                "table_relationships_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "table_relationships_enabled"), False),
+                    "hint": (
+                        "Reads a table row as a statement: a row naming the source and target of an "
+                        "ontology relationship type yields that relationship, quoting the row (the "
+                        "extraction_facts_table_relationships switch). Off: no relationship from a row."
+                    ),
+                },
                 "table_part_rows": {
                     "kind": "int",
                     "default": 50,
@@ -11245,8 +11266,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "artifact_embeds", False),
             "hint": (
-                "Embeds in HTML artifact pages: a link marked data-agnes-embed to YouTube, Vimeo, Loom or "
-                "Figma shows as a card that plays in a separate window, and a marked Google Sheets or Docs "
+                "Embeds in artifact pages: a link marked data-agnes-embed in HTML, or {embed} after a Markdown "
+                "link, to YouTube, Vimeo, Loom or Figma shows as a card that plays in a separate window, and "
+                "a marked Google Sheets or Docs "
                 "link shows inline on pages without live data or form responses. OFF by default. Takes "
                 "effect on the next page load."
             ),
@@ -11258,6 +11280,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Request access page of an artifact link: show who owns the artifact, who the request goes to "
                 "and when it was last updated before the person sends the request. OFF by default. "
                 "Takes effect on the next page load."
+            ),
+        },
+        "artifact_quick_share": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_quick_share", False),
+            "hint": (
+                "Artifact Share dialog with roles, and answering an access request with a role, also from the "
+                "owner's request email. OFF by default. Takes effect on the next request."
             ),
         },
         "artifact_watch_manager_events": {
@@ -14235,7 +14265,15 @@ def update_server_config(
 # Source types accepted by /api/admin/register-table. Anything else is
 # rejected with 422 — keeps a typo'd source_type from silently landing in
 # table_registry (where it would later confuse the orchestrator scan).
-_VALID_SOURCE_TYPES: tuple[str, ...] = ("keboola", "bigquery", "jira", "local", "databricks", "snowflake")
+_VALID_SOURCE_TYPES: tuple[str, ...] = (
+    "keboola",
+    "bigquery",
+    "jira",
+    "local",
+    "databricks",
+    "snowflake",
+    "claude_enterprise",
+)
 _VALID_QUERY_MODES: tuple[str, ...] = ("local", "remote", "materialized")
 
 # Explicit allowlist of audit-payload keys whose values must be masked
@@ -14572,6 +14610,17 @@ class RegisterTableRequest(BaseModel):
                 "parquet) or 'remote' (per-query execution on the SQL warehouse); "
                 f"got '{self.query_mode}'"
             )
+        if self.source_type == "claude_enterprise":
+            from connectors.claude_enterprise.extractor import SOURCE_TABLES
+
+            if self.query_mode != "materialized":
+                raise ValueError("source_type='claude_enterprise' supports only query_mode='materialized'")
+            if not (self.sync_schedule or "").strip():
+                self.sync_schedule = "daily 05:00"
+            if self.source_table not in SOURCE_TABLES:
+                raise ValueError(
+                    f"source_type='claude_enterprise' needs source_table to be one of {list(SOURCE_TABLES)}"
+                )
         # BigQuery materialized auto-generates a full-table-dump SQL from
         # `bucket`+`source_table` when source_query is omitted (see
         # `register_table` BQ branch). Keboola materialized: a NULL
@@ -14583,7 +14632,7 @@ class RegisterTableRequest(BaseModel):
         if (
             self.query_mode == "materialized"
             and not sq
-            and self.source_type not in ("bigquery", "keboola", "databricks", "snowflake")
+            and self.source_type not in ("bigquery", "keboola", "databricks", "snowflake", "claude_enterprise")
         ):
             raise ValueError(
                 f"query_mode='materialized' for source_type='{self.source_type}' requires a non-empty source_query"
@@ -15771,6 +15820,18 @@ def _source_type_has_real_configuration(source_type: str | None) -> bool:
     # a non-empty `data_source.<source_type>` block counts too. Empty
     # dict / None / "" all count as "not configured".
     return bool(get_value("data_source", source_type, default=None))
+
+
+def _require_claude_enterprise_enabled(source_type: str | None) -> None:
+    if source_type != "claude_enterprise":
+        return
+    from app.switches import switch_value
+
+    if not switch_value("claude_enterprise_analytics"):
+        raise HTTPException(
+            status_code=422,
+            detail="claude_enterprise_analytics_disabled: switch on Claude Enterprise usage sync first",
+        )
 
 
 def _validate_source_type_configured(source_type: str | None) -> None:
@@ -17172,6 +17233,7 @@ def register_table(
     # Keboola URL/token (or BQ project) to ATTACH against. Surfaces the
     # misconfig at registration time so the operator sees the gap before
     # they wonder why `agnes catalog` is missing the table.
+    _require_claude_enterprise_enabled(request.source_type)
     _validate_source_type_configured(request.source_type)
 
     # v79 — validate connection_id FK (+ source_type coherence) before any
@@ -17637,6 +17699,7 @@ def register_table_precheck(
     ``register_table`` (see comment on that route). ``Depends(...)`` works
     identically in sync handlers.
     """
+    _require_claude_enterprise_enabled(request.source_type)
     if not request.name or not request.name.strip():
         raise HTTPException(status_code=422, detail="Table name cannot be empty")
 
@@ -18901,7 +18964,7 @@ def update_table(
                     # BQ, Keboola and Snowflake all allow null/empty source_query —
                     # the server generates it from bucket+source_table. All other
                     # source types require an explicit source_query; raise 422.
-                    if merged.get("source_type") not in ("bigquery", "keboola", "snowflake"):
+                    if merged.get("source_type") not in ("bigquery", "keboola", "snowflake", "claude_enterprise"):
                         raise HTTPException(
                             status_code=422,
                             detail=(
@@ -18990,6 +19053,28 @@ def update_table(
                 _validate_snowflake_register_payload(synthetic)
                 merged["query_mode"] = synthetic.query_mode
                 merged["source_query"] = synthetic.source_query
+
+            if merged.get("source_type") == "claude_enterprise":
+                if existing.get("source_type") != "claude_enterprise":
+                    _require_claude_enterprise_enabled("claude_enterprise")
+                try:
+                    synthetic = RegisterTableRequest(
+                        name=merged.get("name") or table_id,
+                        bucket=merged.get("bucket"),
+                        source_table=merged.get("source_table"),
+                        source_type="claude_enterprise",
+                        query_mode=merged.get("query_mode") or "materialized",
+                        description=merged.get("description"),
+                        folder=merged.get("folder"),
+                        sync_strategy=merged.get("sync_strategy") or "full_refresh",
+                        sync_schedule=merged.get("sync_schedule"),
+                        server_only=bool(merged.get("server_only") or False),
+                        connection_id=merged.get("connection_id"),
+                    )
+                except ValidationError as e:
+                    raise HTTPException(status_code=422, detail=str(e)) from e
+                merged["query_mode"] = synthetic.query_mode
+                merged["sync_schedule"] = synthetic.sync_schedule
 
             if merged.get("source_type") == "bigquery":
                 # Reuse the register-time validator. It mutates the request to
@@ -24501,6 +24586,9 @@ async def run_retention_prune(
         "notifications": NOTIFICATION_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)
+    from src.workflows.retention import prune_workflow_runs
+
+    result["workflow_runs"] = await run_in_threadpool(prune_workflow_runs)
 
     audit_repo().log(
         user_id=user.get("id"),

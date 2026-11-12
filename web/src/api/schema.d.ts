@@ -14651,6 +14651,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/access-requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Access Request
+         * @description One access request, for its artifact's owner or an Admin: the page an
+         *     owner's request email links to. Any status, so a request answered
+         *     elsewhere says so. `404 not_found` for anyone else and while the rollout
+         *     switch `artifact_quick_share` is off.
+         */
+        get: operations["get_access_request_api_artifacts_access_requests__request_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/access-requests/{request_id}/decision": {
         parameters: {
             query?: never;
@@ -14664,8 +14687,10 @@ export interface paths {
          * Decide Access Request
          * @description Approve or decline the request (owner or Admin).
          *
-         *     `approve` grants the requester Reader access: it adds one grant and keeps
-         *     every other. `decline` tells the requester once, neutrally, with no
+         *     `approve` grants the requester the role in `level` (Reader when omitted):
+         *     it adds one grant and keeps every other. `422 invalid_level` for an
+         *     unknown role, `422 level_not_available` for a role other than Reader
+         *     while `artifact_quick_share` is off. `decline` tells the requester once, neutrally, with no
          *     reviewer identity. `404 not_found` for anyone who may not decide, `409
          *     request_closed` when the request was already answered or is no longer
          *     open, `409 audience_exceeded` when the artifact's audience rule forbids
@@ -38584,6 +38609,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/job-grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Grant Job
+         * @description Grant an instance workflow the one service app job it may start (admins). Replaces an earlier grant.
+         */
+        put: operations["grant_job_api_workflows__artifact_id__job_grant_put"];
+        post?: never;
+        /**
+         * Revoke Job
+         * @description Revoke the instance workflow's job grant (admins). New runs can no longer start the job.
+         */
+        delete: operations["revoke_job_api_workflows__artifact_id__job_grant_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/pause": {
         parameters: {
             query?: never;
@@ -40921,6 +40970,37 @@ export interface components {
              * @enum {string}
              */
             decision: "approve" | "decline";
+            /**
+             * Level
+             * @description The role an approval grants: "reader", "commenter" or "editor" (or "read", "contribute", "manage"). Omitted: Reader. A role other than Reader needs the rollout switch `artifact_quick_share`.
+             */
+            level?: string | null;
+        };
+        /** AccessRequestDetail */
+        AccessRequestDetail: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Artifact Title */
+            artifact_title?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Granted Level */
+            granted_level?: string | null;
+            /** Id */
+            id: string;
+            /** Message */
+            message: string;
+            requester: components["schemas"]["AccessRequester"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "declined" | "resolved" | "cancelled";
         };
         /** AccessRequestItem */
         AccessRequestItem: {
@@ -46795,6 +46875,12 @@ export interface components {
             page_edit?: components["schemas"]["ArtifactEditEntry"] | null;
             /** Public Links */
             public_links: boolean;
+            /**
+             * Quick Share Enabled
+             * @description Share opens the share dialog and access requests are answered with a role (rollout switch `artifact_quick_share`).
+             * @default false
+             */
+            quick_share_enabled: boolean;
             reach: components["schemas"]["ArtifactReach"];
             /** Reader Menu Items */
             reader_menu_items?: components["schemas"]["ArtifactReaderMenuItem"][];
@@ -50934,6 +51020,33 @@ export interface components {
             cache_seconds: number;
             /** Models */
             models: string[];
+        };
+        /** ChatModelOption */
+        ChatModelOption: {
+            /** Blocked */
+            blocked?: ("providers_off" | "runtime_off" | "listed_twice" | "provider_kind") | null;
+            /** Claude */
+            claude: boolean;
+            /** Id */
+            id: string;
+            /** Provider */
+            provider: string;
+            /** Provider Label */
+            provider_label: string;
+            /** Unavailable */
+            unavailable?: string | null;
+        };
+        /** ChatModels */
+        ChatModels: {
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "kai-agent" | "claude-code" | "copilot";
+            /** Options */
+            options: components["schemas"]["ChatModelOption"][];
+            /** Sets Models */
+            sets_models: boolean;
         };
         /** ChatOut */
         ChatOut: {
@@ -56999,6 +57112,12 @@ export interface components {
             definition?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Instance
+             * @description An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.
+             * @default false
+             */
+            instance: boolean;
             /**
              * Yaml
              * @description The workflow as YAML text. Send this or definition.
@@ -79734,6 +79853,7 @@ export interface components {
         };
         /** ServerConfigOverviewResponse */
         ServerConfigOverviewResponse: {
+            ai_chat?: components["schemas"]["ChatModels"] | null;
             /** Ai Providers */
             ai_providers?: components["schemas"]["AiProviderRow"][] | null;
             /** Areas */
@@ -87893,6 +88013,12 @@ export interface components {
             definition?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Instance
+             * @description An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.
+             * @default false
+             */
+            instance: boolean;
             /** Note */
             note?: string | null;
             /**
@@ -89286,6 +89412,12 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             /**
+             * Instance
+             * @description An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.
+             * @default false
+             */
+            instance: boolean;
+            /**
              * Title
              * @description Defaults to the workflow's name.
              */
@@ -89378,6 +89510,39 @@ export interface components {
             new_owner_user_id: string;
             /** Paused Reason */
             paused_reason: string;
+        };
+        /** WorkflowJobGrantBody */
+        WorkflowJobGrantBody: {
+            /**
+             * App
+             * @description The service app's slug.
+             */
+            app: string;
+            /**
+             * Job
+             * @description The job's name in the app's jobs.json.
+             */
+            job: string;
+        };
+        /** WorkflowJobGrantOut */
+        WorkflowJobGrantOut: {
+            /** App Id */
+            app_id: string;
+            /** App Slug */
+            app_slug: string;
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Granted At
+             * Format: date-time
+             */
+            granted_at: string;
+            /** Granted By */
+            granted_by: string;
+            /** Job Name */
+            job_name: string;
+            /** Service Account Id */
+            service_account_id: string;
         };
         /** WorkflowListItem */
         WorkflowListItem: {
@@ -89521,6 +89686,19 @@ export interface components {
              * @default false
              */
             deputy_view: boolean;
+            /**
+             * Instance
+             * @description An instance workflow: owned by Agnes, operated by admins.
+             * @default false
+             */
+            instance: boolean;
+            /**
+             * Job Grant
+             * @description The one service app job an instance workflow may start; null when none.
+             */
+            job_grant?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Needs Reactivation
              * @default false
@@ -89885,6 +90063,13 @@ export interface components {
             /** Head Version */
             head_version?: number | null;
             home?: components["schemas"]["WorkingCopyPageReceipt"] | null;
+            /**
+             * Notices
+             * @description Things the author should know about this publish, such as an embedded Google file readers only see as a link (embeds_google_hidden).
+             */
+            notices?: {
+                [key: string]: string;
+            }[];
             /**
              * Page Id
              * @description The page that was published; null when the home page (the artifact) was.
@@ -120321,6 +120506,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccessRequestMine"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_access_request_api_artifacts_access_requests__request_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestDetail"];
                 };
             };
             /** @description Not authenticated */
@@ -174973,7 +175205,10 @@ export interface operations {
     };
     get_dsl_api_workflows_dsl_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Read it for an instance workflow (admins only). */
+                instance?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -175918,6 +176153,102 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WorkflowHandoverOut"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    grant_job_api_workflows__artifact_id__job_grant_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowJobGrantBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowJobGrantOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_job_api_workflows__artifact_id__job_grant_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

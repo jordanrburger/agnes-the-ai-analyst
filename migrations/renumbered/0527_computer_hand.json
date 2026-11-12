@@ -6,7 +6,8 @@
     "0529_data_app_trash",
     "0530_owned_groups",
     "0531_workflow_run_error_code",
-    "0532_drop_required_identity"
+    "0532_drop_required_identity",
+    "0533_workflow_job_grants"
   ],
-  "stamp": "0534_computer_hand"
+  "stamp": "0535_computer_hand"
 }
