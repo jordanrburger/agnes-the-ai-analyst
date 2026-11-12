@@ -91,7 +91,7 @@ body:has([data-testid="prompt-input"]) .devsw {
 .devsw-item small { display: block; color: var(--ds-text-muted); font-size: var(--fs-11-5, 11.5px); line-height: var(--lhr-11-5); }
 .devsw-item:hover { background: var(--ds-state-hover); }
 .devsw-item.is-on { background: var(--ds-primary-light); }
-.devsw-item.is-on span { color: var(--ds-primary); }
+.devsw-item.is-on span { color: var(--ds-accent-text); }
 
 .devsw-note {
   margin: 8px 6px 2px;

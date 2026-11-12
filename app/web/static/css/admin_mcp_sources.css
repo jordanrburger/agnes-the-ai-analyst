@@ -14,7 +14,7 @@
     font-weight: var(--fw-500, 500); color: var(--ds-text-primary);
     text-decoration: none; overflow-wrap: anywhere;
   }
-  .mcp-name:hover { color: var(--ds-primary); text-decoration: underline; }
+  .mcp-name:hover { color: var(--ds-accent-text); text-decoration: underline; }
   .mcp-name-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
   .mcp-endpoint {

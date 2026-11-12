@@ -13030,9 +13030,14 @@
                 "type": "array"
               },
               {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
                 "type": "null"
               }
             ],
+            "description": "Live-data bundle for this first version: a list of queries, or the object {\"schema\": 1, \"fetches\": [...], \"queries\": [...]} when it declares MCP tool fetches.",
             "title": "Queries"
           },
           "reader_menu": {
@@ -13346,6 +13351,32 @@
             "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
             "title": "Effective Updated At"
           },
+          "everyone_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ended"
+          },
+          "everyone_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ends At"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -13504,6 +13535,17 @@
             "description": "The last real publish after an import; absent until one happens.",
             "title": "Last Edited At"
           },
+          "live_cursors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Cursors"
+          },
           "meta_url": {
             "anyOf": [
               {
@@ -13620,6 +13662,32 @@
               }
             ],
             "title": "Presentation"
+          },
+          "public_link_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ended"
+          },
+          "public_link_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ends At"
           },
           "public_snapshot_allowed": {
             "anyOf": [
@@ -13849,6 +13917,65 @@
         "title": "ArtifactCreated",
         "type": "object"
       },
+      "ArtifactDataFetch": {
+        "properties": {
+          "columns": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "max_pages": {
+            "title": "Max Pages",
+            "type": "integer"
+          },
+          "missing_rows_are_empty": {
+            "default": false,
+            "title": "Missing Rows Are Empty",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "paging": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paging"
+          },
+          "rows_path": {
+            "title": "Rows Path",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "tool",
+          "rows_path",
+          "columns",
+          "max_pages"
+        ],
+        "title": "ArtifactDataFetch",
+        "type": "object"
+      },
       "ArtifactDataPanel": {
         "properties": {
           "backing_accounts": {
@@ -13897,6 +14024,31 @@
       },
       "ArtifactDataQuery": {
         "properties": {
+          "complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "False when the fetched data behind this query may be incomplete.",
+            "title": "Complete"
+          },
+          "completeness": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your own last run: {complete, reason, fetches: {name: {complete, pages, rows, reason}}}.",
+            "title": "Completeness"
+          },
           "description": {
             "anyOf": [
               {
@@ -13945,6 +14097,18 @@
             "title": "Name",
             "type": "string"
           },
+          "over": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "\"fetches\" for a query over the artifact's MCP tool fetches.",
+            "title": "Over"
+          },
           "parameters": {
             "anyOf": [
               {
@@ -13972,6 +14136,19 @@
             ],
             "title": "Refreshed At"
           },
+          "refusal": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | budget_exhausted, source, connect_url?}.",
+            "title": "Refusal"
+          },
           "row_count": {
             "anyOf": [
               {
@@ -13982,6 +14159,18 @@
               }
             ],
             "title": "Row Count"
+          },
+          "run_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The UTC date the fetch arguments were resolved for.",
+            "title": "Run Date"
           },
           "sql": {
             "anyOf": [
@@ -13994,6 +14183,18 @@
             ],
             "description": "Editors only.",
             "title": "Sql"
+          },
+          "stale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when an earlier result is shown after a failed run.",
+            "title": "Stale"
           },
           "stale_seconds": {
             "anyOf": [
@@ -14029,6 +14230,21 @@
           "can_refresh": {
             "title": "Can Refresh",
             "type": "boolean"
+          },
+          "fetches": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactDataFetch"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The MCP tool fetches the queries over fetches read (viewer data mode only).",
+            "title": "Fetches"
           },
           "generation": {
             "title": "Generation",
@@ -14495,6 +14711,32 @@
             "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
             "title": "Effective Updated At"
           },
+          "everyone_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ended"
+          },
+          "everyone_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ends At"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -14689,6 +14931,17 @@
             "description": "The last real publish after an import; absent until one happens.",
             "title": "Last Edited At"
           },
+          "live_cursors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Cursors"
+          },
           "meta_url": {
             "anyOf": [
               {
@@ -14766,6 +15019,17 @@
             ],
             "title": "Owner User Id"
           },
+          "ownership_transfer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnershipTransfer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pending ownership offer, present only for the owner who made it and the person it is offered to."
+          },
           "password_active": {
             "anyOf": [
               {
@@ -14798,6 +15062,32 @@
               }
             ],
             "title": "Presentation"
+          },
+          "public_link_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ended"
+          },
+          "public_link_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ends At"
           },
           "public_snapshot_allowed": {
             "anyOf": [
@@ -17387,6 +17677,32 @@
             "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
             "title": "Effective Updated At"
           },
+          "everyone_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ended"
+          },
+          "everyone_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ends At"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -17607,6 +17923,17 @@
             "description": "The last real publish after an import; absent until one happens.",
             "title": "Last Edited At"
           },
+          "live_cursors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Cursors"
+          },
           "meta_url": {
             "anyOf": [
               {
@@ -17764,6 +18091,17 @@
             ],
             "title": "Owner User Id"
           },
+          "ownership_transfer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnershipTransfer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pending ownership offer, present only for the owner who made it and the person it is offered to."
+          },
           "password_active": {
             "anyOf": [
               {
@@ -17796,6 +18134,32 @@
               }
             ],
             "title": "Presentation"
+          },
+          "public_link_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ended"
+          },
+          "public_link_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ends At"
           },
           "public_snapshot_allowed": {
             "anyOf": [
@@ -18444,6 +18808,32 @@
             "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
             "title": "Effective Updated At"
           },
+          "everyone_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ended"
+          },
+          "everyone_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Everyone Ends At"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -18602,6 +18992,17 @@
             "description": "The last real publish after an import; absent until one happens.",
             "title": "Last Edited At"
           },
+          "live_cursors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Cursors"
+          },
           "meta_url": {
             "anyOf": [
               {
@@ -18711,6 +19112,32 @@
               }
             ],
             "title": "Presentation"
+          },
+          "public_link_ended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ended"
+          },
+          "public_link_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Link Ends At"
           },
           "public_snapshot_allowed": {
             "anyOf": [
@@ -19402,6 +19829,31 @@
             "title": "Columns",
             "type": "array"
           },
+          "complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over MCP tool fetches: false when the fetched data may be incomplete.",
+            "title": "Complete"
+          },
+          "completeness": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over fetches: {complete, reason, fetches: {name: {complete, pages, rows}}}.",
+            "title": "Completeness"
+          },
           "description": {
             "anyOf": [
               {
@@ -19454,6 +19906,19 @@
             ],
             "title": "Refreshed At"
           },
+          "refusal": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over fetches: why no numbers are shown (kind, source).",
+            "title": "Refusal"
+          },
           "row_count": {
             "title": "Row Count",
             "type": "integer"
@@ -19462,6 +19927,18 @@
             "items": {},
             "title": "Rows",
             "type": "array"
+          },
+          "run_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over fetches: the UTC date the run resolved.",
+            "title": "Run Date"
           },
           "share_id": {
             "anyOf": [
@@ -19473,6 +19950,18 @@
               }
             ],
             "title": "Share Id"
+          },
+          "stale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queries over fetches: an earlier result after a failed run.",
+            "title": "Stale"
           },
           "stale_seconds": {
             "anyOf": [
@@ -31382,6 +31871,28 @@
         "title": "ChatModel",
         "type": "object"
       },
+      "ChatModelChoices": {
+        "description": "``GET /api/chat/models``: the models a person may choose for a conversation.",
+        "properties": {
+          "cache_seconds": {
+            "title": "Cache Seconds",
+            "type": "integer"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "models",
+          "cache_seconds"
+        ],
+        "title": "ChatModelChoices",
+        "type": "object"
+      },
       "ChatOut": {
         "properties": {
           "generation": {
@@ -31781,6 +32292,17 @@
             "title": "Agent Label",
             "type": "string"
           },
+          "agent_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Model"
+          },
           "agent_name": {
             "anyOf": [
               {
@@ -31865,6 +32387,17 @@
               }
             ],
             "title": "Message Count"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           },
           "paused": {
             "title": "Paused",
@@ -34177,9 +34710,28 @@
             "title": "Can Delete",
             "type": "boolean"
           },
+          "can_manage": {
+            "title": "Can Manage",
+            "type": "boolean"
+          },
+          "can_reingest": {
+            "title": "Can Reingest",
+            "type": "boolean"
+          },
           "can_share": {
             "title": "Can Share",
             "type": "boolean"
+          },
+          "collection_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Description"
           },
           "collection_id": {
             "title": "Collection Id",
@@ -34189,8 +34741,24 @@
             "title": "Collection Name",
             "type": "string"
           },
+          "collection_shared_with": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Collection Shared With",
+            "type": "array"
+          },
+          "collection_single": {
+            "title": "Collection Single",
+            "type": "boolean"
+          },
           "collection_slug": {
             "title": "Collection Slug",
+            "type": "string"
+          },
+          "collection_visibility": {
+            "title": "Collection Visibility",
             "type": "string"
           },
           "created_at": {
@@ -34227,6 +34795,19 @@
           "filename": {
             "title": "Filename",
             "type": "string"
+          },
+          "folder_root": {
+            "default": "",
+            "title": "Folder Root",
+            "type": "string"
+          },
+          "folder_segments": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Folder Segments",
+            "type": "array"
           },
           "graph_available": {
             "title": "Graph Available",
@@ -34274,6 +34855,10 @@
             ],
             "title": "Source Url"
           },
+          "via_collection": {
+            "title": "Via Collection",
+            "type": "boolean"
+          },
           "visibility": {
             "title": "Visibility",
             "type": "string"
@@ -34290,7 +34875,12 @@
           "reingest_will_not_help",
           "download_label",
           "visibility",
+          "collection_visibility",
+          "via_collection",
+          "collection_single",
           "can_share",
+          "can_manage",
+          "can_reingest",
           "can_delete",
           "publishable",
           "public_links",
@@ -34485,6 +35075,18 @@
             ],
             "title": "Bundle Indexed"
           },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
           "download_href": {
             "anyOf": [
               {
@@ -34645,6 +35247,17 @@
             "title": "Files Total Pages",
             "type": "integer"
           },
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
           "folder_link_refused": {
             "title": "Folder Link Refused",
             "type": "boolean"
@@ -34659,6 +35272,11 @@
               }
             ]
           },
+          "folder_root": {
+            "default": "",
+            "title": "Folder Root",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -34670,6 +35288,11 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "opens_as_file": {
+            "default": false,
+            "title": "Opens As File",
+            "type": "boolean"
           },
           "owner_name": {
             "anyOf": [
@@ -34685,6 +35308,14 @@
           "q": {
             "title": "Q",
             "type": "string"
+          },
+          "shared_with": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared With",
+            "type": "array"
           },
           "sharepoint_visible_to": {
             "anyOf": [
@@ -34747,6 +35378,19 @@
             "title": "Status Counts",
             "type": "array"
           },
+          "subfolders": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CollectionSubfolder"
+            },
+            "title": "Subfolders",
+            "type": "array"
+          },
+          "subfolders_more": {
+            "default": false,
+            "title": "Subfolders More",
+            "type": "boolean"
+          },
           "visibility": {
             "title": "Visibility",
             "type": "string"
@@ -34800,6 +35444,41 @@
           "count"
         ],
         "title": "CollectionStatusCount",
+        "type": "object"
+      },
+      "CollectionSubfolder": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "files"
+        ],
+        "title": "CollectionSubfolder",
         "type": "object"
       },
       "ColumnMetadataItem": {
@@ -40882,6 +41561,18 @@
             "default": false,
             "title": "Memory Off",
             "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           },
           "preview_skill": {
             "anyOf": [
@@ -47500,6 +48191,70 @@
           "allowed_transitions"
         ],
         "title": "DbStateResponse",
+        "type": "object"
+      },
+      "DeactivatedOwnerOut": {
+        "properties": {
+          "artifact_count": {
+            "title": "Artifact Count",
+            "type": "integer"
+          },
+          "can_reassign": {
+            "title": "Can Reassign",
+            "type": "boolean"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/OwnerOut"
+          }
+        },
+        "required": [
+          "owner",
+          "artifact_count",
+          "can_reassign"
+        ],
+        "title": "DeactivatedOwnerOut",
+        "type": "object"
+      },
+      "DeactivatedOwnersResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/DeactivatedOwnerOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total_artifacts": {
+            "title": "Total Artifacts",
+            "type": "integer"
+          },
+          "total_owners": {
+            "title": "Total Owners",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "total_owners",
+          "total_artifacts"
+        ],
+        "title": "DeactivatedOwnersResponse",
         "type": "object"
       },
       "DecisionBody": {
@@ -90174,6 +90929,135 @@
         "title": "OwnSettingsPatch",
         "type": "object"
       },
+      "OwnedArtifactOut": {
+        "properties": {
+          "data_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Mode"
+          },
+          "details_hidden": {
+            "default": false,
+            "title": "Details Hidden",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "title_hidden": {
+            "default": false,
+            "title": "Title Hidden",
+            "type": "boolean"
+          },
+          "warnings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WarningOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warnings"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "OwnedArtifactOut",
+        "type": "object"
+      },
+      "OwnedByResponse": {
+        "properties": {
+          "artifact_count": {
+            "title": "Artifact Count",
+            "type": "integer"
+          },
+          "can_reassign": {
+            "title": "Can Reassign",
+            "type": "boolean"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OwnedArtifactOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "hidden_count": {
+            "title": "Hidden Count",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/OwnerOut"
+          },
+          "warning_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Warning Counts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "owner",
+          "artifact_count",
+          "can_reassign",
+          "warning_counts",
+          "hidden_count"
+        ],
+        "title": "OwnedByResponse",
+        "type": "object"
+      },
       "OwnerAssignment": {
         "properties": {
           "assigned_at": {
@@ -90246,6 +91130,64 @@
         "title": "OwnerOption",
         "type": "object"
       },
+      "OwnerOut": {
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "deactivated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deactivated At"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "OwnerOut",
+        "type": "object"
+      },
       "OwnerRef": {
         "properties": {
           "email": {
@@ -90313,6 +91255,219 @@
           "lapsed_connections"
         ],
         "title": "OwnerSchedulesOut",
+        "type": "object"
+      },
+      "OwnershipTransfer": {
+        "description": "One ownership offer: an owner handing an artifact to another person, effective only when that person accepts.",
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The artifact's title as the offer discloses it.",
+            "title": "Artifact Title"
+          },
+          "close_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a cancelled or superseded offer closed: trashed, deactivated, workflow or owner_changed.",
+            "title": "Close Reason"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Created At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "from_user": {
+            "$ref": "#/components/schemas/OwnershipTransferPerson",
+            "description": "The owner who made the offer."
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "description": "The owner's optional note, at most 1000 characters; empty when none.",
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "accepted",
+              "declined",
+              "cancelled",
+              "superseded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_can_open": {
+            "description": "Whether the offered person can already open the artifact; when false the offer is answered from the inbox, not from the artifact page.",
+            "title": "Target Can Open",
+            "type": "boolean"
+          },
+          "to_user": {
+            "$ref": "#/components/schemas/OwnershipTransferPerson",
+            "description": "The person who would become the owner."
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "from_user",
+          "to_user",
+          "message",
+          "status",
+          "created_at",
+          "target_can_open"
+        ],
+        "title": "OwnershipTransfer",
+        "type": "object"
+      },
+      "OwnershipTransferCreate": {
+        "properties": {
+          "message": {
+            "default": "",
+            "description": "Optional note for them, at most 1000 characters.",
+            "maxLength": 10000,
+            "title": "Message",
+            "type": "string"
+          },
+          "to_email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person to hand the artifact to, by email address.",
+            "title": "To Email"
+          },
+          "to_user_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person to hand the artifact to, by user id.",
+            "title": "To User Id"
+          }
+        },
+        "title": "OwnershipTransferCreate",
+        "type": "object"
+      },
+      "OwnershipTransferList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OwnershipTransfer"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "description": "More offers exist past this page.",
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `cursor` to read the next page; null when there is none.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "OwnershipTransferList",
+        "type": "object"
+      },
+      "OwnershipTransferPerson": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "OwnershipTransferPerson",
         "type": "object"
       },
       "PackageDraft": {
@@ -98200,6 +99355,182 @@
           }
         },
         "title": "ReasonBody",
+        "type": "object"
+      },
+      "ReassignBody": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "artifact_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Ids"
+          },
+          "from_user_id": {
+            "minLength": 1,
+            "title": "From User Id",
+            "type": "string"
+          },
+          "new_owner_user_id": {
+            "minLength": 1,
+            "title": "New Owner User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_user_id",
+          "new_owner_user_id"
+        ],
+        "title": "ReassignBody",
+        "type": "object"
+      },
+      "ReassignResponse": {
+        "properties": {
+          "already_owned": {
+            "title": "Already Owned",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "moved": {
+            "title": "Moved",
+            "type": "integer"
+          },
+          "next_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After"
+          },
+          "remaining_owned": {
+            "title": "Remaining Owned",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/ReassignResultOut"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "results",
+          "moved",
+          "already_owned",
+          "skipped",
+          "failed",
+          "remaining_owned"
+        ],
+        "title": "ReassignResponse",
+        "type": "object"
+      },
+      "ReassignResultOut": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "details_hidden": {
+            "default": false,
+            "title": "Details Hidden",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "title_hidden": {
+            "default": false,
+            "title": "Title Hidden",
+            "type": "boolean"
+          },
+          "warnings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WarningOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warnings"
+          },
+          "workflow_handover": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Handover"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "outcome"
+        ],
+        "title": "ReassignResultOut",
         "type": "object"
       },
       "ReattachRequest": {
@@ -114084,6 +115415,49 @@
         "title": "SessionMessageOut",
         "type": "object"
       },
+      "SessionModelBody": {
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "title": "SessionModelBody",
+        "type": "object"
+      },
+      "SessionModelResponse": {
+        "description": "``PUT /api/chat/sessions/{chat_id}/model``: the conversation's chosen model, ``null`` for none.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SessionModelResponse",
+        "type": "object"
+      },
       "SessionOut": {
         "properties": {
           "agent": {
@@ -115544,6 +116918,28 @@
             "description": "Artifacts only: the share_generation this change was computed from. When it no longer matches, nothing is written and the request answers 409 share_changed_since. Omitted: no check. Ignored for every other resource type.",
             "title": "Expected Share Generation"
           },
+          "group_ends_at": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: access end dates per group id, and \"everyone\" for the Everyone audience. A value is an ISO 8601 instant with an offset, in the future, and replaces the stored end; null removes it; a group left out is untouched. 422 invalid_access_end, access_end_in_past or access_end_without_access; extending or removing an end on a group outside the caller's own groups is 403 group_not_shareable.",
+            "title": "Group Ends At"
+          },
           "group_ids": {
             "anyOf": [
               {
@@ -116072,6 +117468,18 @@
             ],
             "title": "Comments Visible"
           },
+          "everyone_ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the Everyone audience's access ends (owner or Admin only): an ISO 8601 instant with an offset, in the future. Omitted leaves the stored end untouched, null removes it. 422 invalid_access_end, access_end_in_past or access_end_without_access.",
+            "title": "Everyone Ends At"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -116141,6 +117549,17 @@
               }
             ],
             "title": "Instance Audience"
+          },
+          "live_cursors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Cursors"
           },
           "presentation": {
             "anyOf": [
@@ -116519,6 +117938,26 @@
           "notes"
         ],
         "title": "ShadowRunsResponse",
+        "type": "object"
+      },
+      "ShareEndOut": {
+        "properties": {
+          "ended": {
+            "description": "The end has passed: this access grants nothing, though the row stays.",
+            "title": "Ended",
+            "type": "boolean"
+          },
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ends_at",
+          "ended"
+        ],
+        "title": "ShareEndOut",
         "type": "object"
       },
       "SharePointAccessRefreshJob": {
@@ -117508,6 +118947,21 @@
             ],
             "title": "Declined"
           },
+          "group_ends": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ShareEndOut"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: access end dates per group id, and `everyone` for the Everyone audience.",
+            "title": "Group Ends"
+          },
           "group_ids": {
             "items": {
               "type": "string"
@@ -117627,6 +119081,18 @@
             "title": "Email",
             "type": "string"
           },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When this person's access ends: an ISO 8601 instant with an offset, in the future. Omitted = leave the stored end untouched; null = remove it. A date alone or a time without an offset is 422 invalid_access_end.",
+            "title": "Ends At"
+          },
           "level": {
             "description": "\"read\"|\"contribute\"|\"manage\", or \"reader\"|\"commenter\"|\"editor\"",
             "title": "Level",
@@ -117652,6 +119118,24 @@
               }
             ],
             "title": "Email"
+          },
+          "ended": {
+            "default": false,
+            "title": "Ended",
+            "type": "boolean"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When this person's access ends; null = no end.",
+            "title": "Ends At"
           },
           "level": {
             "title": "Level",
@@ -136374,10 +137858,14 @@
                 "type": "array"
               },
               {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
                 "type": "null"
               }
             ],
-            "description": "Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list replaces it.",
+            "description": "Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list, or the object {\"schema\": 1, \"fetches\": [...], \"queries\": [...]}, replaces it.",
             "title": "Queries"
           },
           "require_head": {
@@ -136500,6 +137988,18 @@
       },
       "VisibilityUpdate": {
         "properties": {
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the public link's access ends: an ISO 8601 instant with an offset, in the future. Omitted leaves the stored end untouched, null removes it; it is removed too when the artifact stops being public. 422 invalid_access_end, access_end_in_past or access_end_without_access.",
+            "title": "Ends At"
+          },
           "password": {
             "anyOf": [
               {
@@ -138306,6 +139806,24 @@
           "recent"
         ],
         "title": "WalletStatusView",
+        "type": "object"
+      },
+      "WarningOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "WarningOut",
         "type": "object"
       },
       "WatchChannel": {
@@ -143521,7 +145039,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.43.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -147187,6 +148705,90 @@
         ]
       }
     },
+    "/api/admin/artifacts/deactivated-owners": {
+      "get": {
+        "description": "Deactivated people who still own at least one artifact, newest\ndeactivation first, with how many. Trashed and importing artifacts are not\ncounted. ``can_reassign`` is false for an owner only a super admin may move.\nPage with ``next_cursor``.",
+        "operationId": "deactivated_owners_api_admin_artifacts_deactivated_owners_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeactivatedOwnersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Deactivated Owners",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/admin/artifacts/gc": {
       "post": {
         "description": "Enqueue the three artifacts GC job kinds.\n\nSelf-gates on ``artifacts.enabled``: when the feature switch is off\nthis is a no-op 200 rather than queuing jobs nothing will ever look at\n(or, on an instance with no artifacts bucket configured at all, jobs\nthat would just fail every retry \u2014 see ``src.artifacts.store\n.artifacts_object_store``'s ``ArtifactsStoreUnavailable``). The\ndaily scheduler tuple hits this same route, so the self-gate also keeps\na disabled instance's scheduler quiet without a separate check there.\n\nReturns ``{\"status\": \"queued\", \"jobs\": {<kind>: <job_id>, ...}}`` on a\nfresh enqueue (idempotency-keyed per kind+day, so a burst of manual\ntriggers on the same day coalesces rather than piling up duplicate\nsweeps), or ``{\"status\": \"skipped\", \"reason\": \"artifacts_disabled\"}``\nwhen the switch is off.",
@@ -147240,6 +148842,165 @@
         "summary": "Trigger Artifacts Gc",
         "tags": [
           "admin",
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/owned-by/{user_id}": {
+      "get": {
+        "description": "The artifacts one person owns (any account, active or not), ordered by\nid, with the warnings a handover to someone else would raise.\n``warning_counts`` covers every readable artifact the person owns, not just\nthis page. An artifact the caller cannot read is listed by id only\n(``details_hidden``) and counted in ``hidden_count``. Page with\n``next_cursor``.",
+        "operationId": "owned_by_api_admin_artifacts_owned_by__user_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnedByResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Owned By",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/reassign": {
+      "post": {
+        "description": "Move artifacts from one person to another owner, one artifact at a time.\n\nGive ``artifact_ids`` (1 to 100) to move exactly those, or leave it out to\ndrain: the next up to 100 artifacts the source still owns, after the\n``after`` cursor, in id order; continue with ``next_after`` until it is\nnull. Answers ``200`` with a per-artifact outcome even when some failed.\nA retry of explicit ids reports the moved ones as ``already_owned`` without\nwriting again; a retried drain selects only what the source still owns.\nThe request stops starting new artifacts once its time budget is used.",
+        "operationId": "reassign_api_admin_artifacts_reassign_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReassignBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReassignResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reassign",
+        "tags": [
           "artifacts"
         ]
       }
@@ -186356,6 +188117,266 @@
         ]
       }
     },
+    "/api/artifact-ownership-transfers/{transfer_id}": {
+      "get": {
+        "description": "One offer, of any status. `404 not_found` for anyone but the owner who made it and the person it\nis offered to.",
+        "operationId": "get_ownership_transfer_api_artifact_ownership_transfers__transfer_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnershipTransfer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Ownership Transfer",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifact-ownership-transfers/{transfer_id}/accept": {
+      "post": {
+        "description": "Accept the offer and become the artifact's owner, as the artifact is at this moment.\n\nOnly the person it is offered to, with a person's credential. The previous\nowner becomes an Editor and is told. Answering again after accepting\nreturns the accepted offer without doing anything twice. `404 not_found`\nfor anyone else, `409 transfer_closed` when the offer was cancelled,\ndeclined or overtaken, `409 audience_exceeded` (no names) when the owner has\nto change who the live data reaches first: the offer then stays open.",
+        "operationId": "accept_ownership_transfer_api_artifact_ownership_transfers__transfer_id__accept_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnershipTransfer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept Ownership Transfer",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifact-ownership-transfers/{transfer_id}/cancel": {
+      "post": {
+        "description": "Withdraw the offer. Only the owner who made it, by the offer's id, so a stale screen cannot withdraw a\nnewer offer. `404 not_found` for anyone else, `409 transfer_closed` when it is no longer open; cancelling\nagain returns the cancelled offer.",
+        "operationId": "cancel_ownership_transfer_api_artifact_ownership_transfers__transfer_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnershipTransfer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Ownership Transfer",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifact-ownership-transfers/{transfer_id}/decline": {
+      "post": {
+        "description": "Decline the offer; the owner is told and stays the owner. Only the person it is offered to. `404\nnot_found` for anyone else, `409 transfer_closed` when it is no longer open; declining again returns\nthe declined offer.",
+        "operationId": "decline_ownership_transfer_api_artifact_ownership_transfers__transfer_id__decline_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnershipTransfer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decline Ownership Transfer",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifact-starters/{kind}": {
       "get": {
         "description": "The starting point for a new artifact of this kind: the design system and content system an instance recommends (only ones the caller can use), and a skeleton with no queries.\n\nToday the only kind is `report`. A starter fills `POST /api/artifacts` when `starter` is sent; whatever the caller sends explicitly wins.",
@@ -191305,7 +193326,7 @@
         ]
       },
       "get": {
-        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.\n\n1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.",
+        "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.\n\n1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set); the ``h`` query parameter in ``cover_url`` changes with the image.",
         "operationId": "get_cover_api_artifacts__artifact_id__cover_get",
         "parameters": [
           {
@@ -192704,6 +194725,152 @@
           }
         },
         "summary": "Get Links",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/ownership-transfer": {
+      "get": {
+        "description": "The artifact's pending ownership offer, or `null`. Only the owner who made it and the person it\nis offered to see it; for anyone else the answer is `null`.",
+        "operationId": "get_artifact_ownership_transfer_api_artifacts__artifact_id__ownership_transfer_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OwnershipTransfer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Artifact Ownership Transfer Api Artifacts  Artifact Id  Ownership Transfer Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Artifact Ownership Transfer",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "post": {
+        "description": "Offer the artifact to another person; it changes hands only when they accept.\n\nOwner only, with a person's credential: a session or a personal access\ntoken. Name the person with `to_user_id` or `to_email` (exactly one); they\nmust be an active person on this instance and not you. Until they answer\nnothing changes and you can cancel. On acceptance you stay an Editor. The\noffered person is told by inbox, email and chat, and sees the title, your\nname and your message.\n\n`404 not_found` for anyone who cannot open the artifact, `403\ninsufficient_level` for a reader who is not its owner or a credential that\nis not a person's, `409 artifact_trashed`, `409 use_workflow_handover` for\na workflow, `409 transfer_pending` while an offer is open, `409\naudience_exceeded` when the live data would reach people the backing\naccount does not cover, `422 invalid_transfer_target`, `422\nmessage_too_long`, `429 quota_exceeded` past 50 offers a day.",
+        "operationId": "offer_ownership_api_artifacts__artifact_id__ownership_transfer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnershipTransferCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnershipTransfer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Offer Ownership",
         "tags": [
           "artifacts"
         ]
@@ -199641,6 +201808,62 @@
         ]
       }
     },
+    "/api/chat/models": {
+      "get": {
+        "description": "The models a person may choose for a conversation, and how long a provider keeps a conversation cached.",
+        "operationId": "list_model_choices_api_chat_models_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatModelChoices"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Model Choices",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/overview": {
       "get": {
         "description": "The caller's conversations as the `/chats` page lists them.\n\nOwn conversations (archived included) plus co-drive conversations shared with the\ncaller, each with its agent, surface and lifecycle state, and the tallies the\npage's filters offer.",
@@ -201084,6 +203307,81 @@
           }
         },
         "summary": "List Messages",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/model": {
+      "put": {
+        "description": "Choose the model of one of the caller's conversations, or clear the choice with ``null``.",
+        "operationId": "set_session_model_api_chat_sessions__chat_id__model_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionModelBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionModelResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Session Model",
         "tags": [
           "chat"
         ]
@@ -205041,6 +207339,18 @@
             "schema": {
               "title": "Slug",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           },
           {
@@ -215282,7 +217592,7 @@
     },
     "/api/library/collections/{slug}": {
       "get": {
-        "description": "What the collection page shows to this caller: its files (searched by name\nor folder with `q`, narrowed by processing `status`, paged by `files_page`),\nthe counts, sharing, what the caller may change and the folder reindex panel.\n404 for a missing collection and for one the caller cannot open.",
+        "description": "What the collection page shows to this caller: its files (searched by name\nor folder with `q`, narrowed by processing `status`, paged by `files_page`),\nthe counts, sharing, what the caller may change and the folder reindex panel.\nWithout `q` and `status` the files are browsed by folder: `folder` (default:\nwhere browsing starts, `folder_root`) lists its own files and `subfolders`.\n404 for a missing collection and for one the caller cannot open.",
         "operationId": "get_collection_page_api_library_collections__slug__get",
         "parameters": [
           {
@@ -215334,6 +217644,22 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "folder",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Folder"
             }
           },
           {
@@ -219321,6 +221647,108 @@
           }
         },
         "summary": "Remove Follow",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-ownership-transfers": {
+      "get": {
+        "description": "Your pending ownership offers, newest first.",
+        "operationId": "list_my_ownership_transfers_api_me_artifact_ownership_transfers_get",
+        "parameters": [
+          {
+            "description": "incoming: offered to you; outgoing: offered by you.",
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "incoming",
+              "description": "incoming: offered to you; outgoing: offered by you.",
+              "enum": [
+                "incoming",
+                "outgoing"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnershipTransferList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Ownership Transfers",
         "tags": [
           "artifacts"
         ]

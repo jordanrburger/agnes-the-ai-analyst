@@ -3,6 +3,7 @@ import { unwrap } from '../../api/errors'
 import { libraryApi } from '../library/api'
 import type {
   CollectionFacts,
+  CollectionFile,
   CollectionPage,
   CollectionSearch,
   ContentHit,
@@ -37,16 +38,36 @@ export const toContentResults = (raw: unknown): ContentResults => {
   }
 }
 
+const FOLDER_SCAN_PAGES = 40
+
 export const collectionApi = (api: ApiClient) => ({
   page: (slug: string, search: CollectionSearch): Promise<CollectionPage> =>
     unwrap(
       api.GET('/api/library/collections/{slug}', {
         params: {
           path: { slug },
-          query: { q: search.q, status: search.status, files_page: search.files_page },
+          query: {
+            q: search.q,
+            status: search.status,
+            folder: search.folder,
+            files_page: search.files_page,
+          },
         },
       }),
     ),
+  filesIn: async (slug: string, folder: string): Promise<CollectionFile[]> => {
+    const found: CollectionFile[] = []
+    for (let page = 1; page <= FOLDER_SCAN_PAGES; page += 1) {
+      const result = await unwrap(
+        api.GET('/api/library/collections/{slug}', {
+          params: { path: { slug }, query: { folder: folder || undefined, files_page: page } },
+        }),
+      )
+      found.push(...result.files)
+      if (page >= result.files_total_pages) break
+    }
+    return found
+  },
   facts: (slug: string, factsPage: number | undefined): Promise<CollectionFacts> =>
     unwrap(
       api.GET('/api/library/collections/{slug}/facts', {
@@ -80,7 +101,8 @@ export const collectionApi = (api: ApiClient) => ({
       }),
     )
   },
-  upload: (id: string, files: File[]) => libraryApi(api).uploadFiles(id, files),
+  upload: (id: string, files: File[], folder?: string) =>
+    libraryApi(api).uploadFiles(id, files, folder),
   searchContents: async (corpusId: string, q: string): Promise<ContentResults> =>
     toContentResults(
       await unwrap(

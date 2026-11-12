@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import sqlalchemy as sa
+from tests._system_db import migrated_system_db
 
 
 # ---------------------------------------------------------------------------
@@ -25,8 +26,6 @@ import sqlalchemy as sa
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.audit import AuditRepository
 
     # Route through _open_duckdb (not a bare duckdb.connect()) so this
@@ -36,8 +35,7 @@ def _make_duckdb_repo(tmp_path):
     # `current_timestamp` arithmetic rather than a Python-supplied
     # cutoff, so the boundary tests below need production's timezone
     # guarantee to be meaningful.
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return AuditRepository(conn), conn
 
 

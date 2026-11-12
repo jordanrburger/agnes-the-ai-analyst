@@ -141,7 +141,7 @@
     font-weight: var(--fw-700, 700);
     text-transform: var(--tt-label, uppercase);
     letter-spacing: var(--ls-label, 1.2px);
-    color: var(--ds-primary);
+    color: var(--ds-accent-text);
     margin-bottom: 8px;
 }
 .setup-section-header .setup-heading {
@@ -457,7 +457,7 @@
     color: var(--ds-primary-dark);
     background: transparent;
     box-shadow: none;
-    border-bottom-color: var(--ds-primary);
+    border-bottom-color: var(--ds-action);
 }
 /* The count beside a tab's name. Quieter than the label at rest, and it
    takes the tab's own colour when active rather than a second accent. */
@@ -519,7 +519,7 @@
     padding: var(--space-2) var(--space-4);
     background: var(--ds-surface);
     color: var(--ds-text-primary);
-    border: 2px solid var(--ds-primary);
+    border: 2px solid var(--ds-accent);
     border-radius: var(--ds-radius-btn);
     font-weight: var(--fw-600, 600);
     text-decoration: none;

@@ -13,9 +13,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pytest
 import sqlalchemy as sa
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -53,11 +53,9 @@ def _seed_table_registry_pg(engine) -> None:
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.data_packages import DataPackagesRepository
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     _seed_table_registry_duckdb(conn)
     return DataPackagesRepository(conn), conn
 

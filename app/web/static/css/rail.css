@@ -839,7 +839,7 @@ html[data-ui-layout="rail"] .agnes-search-send {
     width: 36px;
     height: 36px;
     margin: 2px;
-    background: var(--ds-primary);
+    background: var(--ds-action);
     color: var(--ds-primary-ink);
 }
 html[data-ui-layout="rail"] .agnes-search-send:disabled {
@@ -1034,7 +1034,7 @@ html[data-ui-layout="rail"] .agnes-search-row-ico {
     color: var(--ds-text-muted);
 }
 html[data-ui-layout="rail"] .agnes-search-row--ask .agnes-search-row-ico {
-    color: var(--ds-primary);
+    color: var(--ds-accent-text);
 }
 html[data-ui-layout="rail"] .agnes-search-row-main {
     display: flex;
@@ -1368,7 +1368,7 @@ html[data-ui-layout="rail"][data-look="next"] .rail-chatsec.is-collapsed .rail-c
     width: 8px;
     height: 8px;
     border-radius: var(--ds-radius-pill);
-    background: var(--ds-primary);
+    background: var(--ds-action);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1535,7 +1535,7 @@ html[data-ui-layout="rail"] .rail.rail-icon-mode #nav-chats[data-attention]::aft
 
 html[data-ui-layout="rail"][data-look="next"] .rail.rail-icon-mode #nav-chats[data-attention]::after {
     border-radius: var(--ds-radius-pill);
-    background: var(--ds-primary);
+    background: var(--ds-action);
 }
 
 /* Origin pill (Slack) — small, non-interactive. */
@@ -1568,7 +1568,7 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-pin-flag {
     align-items: center;
     justify-content: center;
     line-height: 1;
-    color: var(--ds-primary);
+    color: var(--ds-accent-text);
     pointer-events: none;
 }
 
@@ -1733,7 +1733,7 @@ html[data-ui-layout="rail"] .rail-i.rail-exit {
     font-weight: var(--fw-600, 600);
 }
 html[data-ui-layout="rail"] .rail-i.rail-exit:hover {
-    background: color-mix(in srgb, var(--ds-primary) 7%, transparent);
+    background: color-mix(in srgb, var(--ds-accent) 7%, transparent);
     color: var(--ds-primary-dark);
 }
 
@@ -2634,7 +2634,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-step.active:hover {
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-step.active .cloud-chat-journey-mark {
-    color: var(--ds-primary);
+    color: var(--ds-accent-text);
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-step.active .cloud-chat-journey-why {
@@ -2668,7 +2668,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-sub-action {
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-sub-action:hover {
-    color: var(--ds-primary);
+    color: var(--ds-accent-text);
     text-decoration: underline;
 }
 
@@ -3461,7 +3461,7 @@ html[data-ui-layout="rail"] .rail-i-dot {
     height: 8px;
     margin-left: 6px;
     border-radius: var(--ds-radius-pill);
-    background: var(--ds-primary);
+    background: var(--ds-action);
 }
 
 /* Collapsed to the 56px glyph strip the label is hidden and this is NOT — it
@@ -4392,10 +4392,10 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         box-shadow: 0 0 0 2px var(--ds-surface);
     }
     html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread.is-quiet::after {
-        background: var(--ds-primary);
+        background: var(--ds-action);
     }
     html[data-ui-layout="rail"][data-look="next"] .rail-collapse-toggle.has-unread::after {
-        background: var(--ds-primary);
+        background: var(--ds-action);
     }
     html[data-ui-layout="rail"][data-look="next"] .rail-collapse-toggle.has-unread.is-quiet::after {
         background: var(--ds-text-muted);
@@ -4903,7 +4903,7 @@ html[data-ui-layout="rail"] .rail-channel-mention {
     padding: 0 4px;
     box-sizing: border-box;
     border-radius: var(--ds-radius-pill);
-    background: var(--ds-primary);
+    background: var(--ds-action);
     color: var(--ds-text-inverse);
     font-size: var(--fs-11, 11px);
     font-weight: var(--fw-600, 600);
@@ -4916,7 +4916,7 @@ html[data-ui-layout="rail"] .rail-agent-unread-dot {
     width: 8px;
     height: 8px;
     border-radius: var(--ds-radius-pill);
-    background: var(--ds-primary);
+    background: var(--ds-action);
 }
 
 html[data-ui-layout="rail"] .rail-collapse-toggle.has-agent-unread {
@@ -4931,7 +4931,7 @@ html[data-ui-layout="rail"] .rail-collapse-toggle.has-agent-unread:not(.has-unre
     width: 8px;
     height: 8px;
     border-radius: var(--ds-radius-pill);
-    background: var(--ds-primary);
+    background: var(--ds-action);
     box-shadow: 0 0 0 2px var(--ds-surface);
 }
 

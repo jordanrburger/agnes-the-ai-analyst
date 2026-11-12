@@ -449,7 +449,11 @@ def mcp_source_is_visible_to(user_id: Optional[str], source_id: Optional[str]) -
 
 
 def enforce_passthrough_access(
-    tool: Dict[str, Any], caller: Any, before_rate_limit: Optional[Callable[[], None]] = None
+    tool: Dict[str, Any],
+    caller: Any,
+    before_rate_limit: Optional[Callable[[], None]] = None,
+    *,
+    consume_rate_limit: bool = True,
 ) -> None:
     """Full authorization gate for a single passthrough invocation.
 
@@ -494,6 +498,8 @@ def enforce_passthrough_access(
     """
     authority = caller_authority(caller)
     _enforce_access_gates(tool, authority)
+    if not consume_rate_limit:
+        return
     if before_rate_limit is not None:
         before_rate_limit()
     check_rate_limit(tool.get("tool_id"), authority.rate_limit_user_id or "", tool.get("rate_limit_pm"))

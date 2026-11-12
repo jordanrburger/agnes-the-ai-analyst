@@ -118,6 +118,8 @@ KNOWLEDGE_DETAIL_BACK: dict[str, tuple[str, str]] = {
     "semantics": ("/knowledge/definitions", "Definitions"),
     "decision": ("/knowledge/decisions", "All decisions"),
     "memory_domain": ("/knowledge/memory", "Learned"),
+    "collection": ("/library?view=files", "Documents"),
+    "files": ("/library?view=files", "Documents"),
 }
 
 

@@ -67,8 +67,8 @@
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-primary {
-    background: var(--ds-primary);
-    border-color: var(--ds-primary);
+    background: var(--ds-action);
+    border-color: var(--ds-action);
     color: var(--ds-primary-ink);
 }
 
@@ -80,12 +80,12 @@
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary {
     background: var(--ds-primary-tint);
     border-color: transparent;
-    color: var(--ds-primary);
+    color: var(--ds-action);
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary:hover {
-    background: color-mix(in srgb, var(--ds-primary) 16%, transparent);
-    color: var(--ds-primary-dark, var(--ds-primary));
+    background: color-mix(in srgb, var(--ds-action) 16%, transparent);
+    color: var(--ds-primary-dark, var(--ds-action));
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-ghost {
@@ -122,7 +122,7 @@
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input:focus-visible:where(:not(.tailwindcss-preflight *)),
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) textarea:focus-visible:where(:not(.tailwindcss-preflight *)),
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) select:focus-visible:where(:not(.tailwindcss-preflight *)) {
-    border-color: var(--ds-primary);
+    border-color: var(--ds-accent);
 }
 
 /* Custom dropdown (#1055) claims controls paired via

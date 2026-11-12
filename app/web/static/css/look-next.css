@@ -295,7 +295,7 @@
 }
 
 :root[data-look="next"][data-palette="next"][data-ui-layout="rail"] .rail-i.on svg {
-    color: var(--ds-primary);
+    color: var(--ds-accent-text);
 }
 
 :root[data-look="next"][data-palette="next"] .library-home__sentence .library-home__link {
@@ -604,7 +604,7 @@
     width: 36px;
     height: 36px;
     border-radius: 999px;
-    background: var(--ds-primary);
+    background: var(--ds-action);
     color: var(--ds-primary-ink);
     opacity: 1;
 }
@@ -619,7 +619,7 @@ html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__body {
     --branch-inset: 26px;
     --branch-w: 1.5px;
     --branch-faint: color-mix(in srgb, var(--ds-text-muted) 24%, transparent);
-    --branch-ink: var(--ds-primary);
+    --branch-ink: var(--ds-accent);
 }
 
 html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__link {
@@ -957,13 +957,13 @@ html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__link.on:fir
 }
 
 :root[data-look="next"] :is(input[type="checkbox"], input[type="radio"], input[type="range"], progress) {
-    accent-color: var(--ds-primary);
+    accent-color: var(--ds-accent);
 }
 
 :root[data-look="next"] label[class~="tw:border"]:has([role="radio"][data-state="checked"]),
 :root[data-look="next"] label[class~="tw:border"]:has([role="checkbox"][data-state="checked"]) {
-    border-color: var(--ds-primary);
-    box-shadow: 0 0 0 1px var(--ds-primary);
+    border-color: var(--ds-accent);
+    box-shadow: 0 0 0 1px var(--ds-accent);
 }
 
 :root[data-look="next"] [role="dialog"] h2[id^="radix-"] {

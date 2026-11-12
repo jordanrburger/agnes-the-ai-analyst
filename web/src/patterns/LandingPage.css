@@ -473,9 +473,9 @@
   gap: 14px;
   min-width: 0;
   padding: 14px 16px;
-  border: 1px dashed color-mix(in srgb, var(--ds-primary) 32%, var(--ds-border));
+  border: 1px dashed color-mix(in srgb, var(--ds-action) 32%, var(--ds-border));
   border-radius: var(--ds-radius-card);
-  background: color-mix(in srgb, var(--ds-primary) 4%, var(--ds-surface));
+  background: color-mix(in srgb, var(--ds-action) 4%, var(--ds-surface));
   font: inherit;
   text-align: left;
   color: var(--ds-text-secondary);
@@ -567,8 +567,8 @@
 }
 
 .cta-tile:not([data-inert]):hover {
-  border-color: color-mix(in srgb, var(--ds-primary) 52%, var(--ds-border));
-  background: color-mix(in srgb, var(--ds-primary) 7%, var(--ds-surface));
+  border-color: color-mix(in srgb, var(--ds-action) 52%, var(--ds-border));
+  background: color-mix(in srgb, var(--ds-action) 7%, var(--ds-surface));
 }
 
 .cta-tile:disabled {
@@ -591,8 +591,8 @@
   background: var(--ds-surface);
   box-shadow:
     0 0 0 1px var(--ds-border-light),
-    0 6px 14px -8px color-mix(in srgb, var(--ds-primary) 45%, transparent);
-  color: var(--ds-primary);
+    0 6px 14px -8px color-mix(in srgb, var(--ds-action) 45%, transparent);
+  color: var(--ds-action);
 }
 
 .cta-tile__text {
@@ -647,12 +647,12 @@
 
 .cta-tile__act {
   font-weight: var(--fw-500, 500);
-  color: var(--ds-text-link, var(--ds-primary));
+  color: var(--ds-text-link, var(--ds-action));
 }
 
 .connect-tile .cta-tile__mark {
   background: none;
-  box-shadow: 0 6px 14px -8px color-mix(in srgb, var(--ds-primary) 45%, transparent);
+  box-shadow: 0 6px 14px -8px color-mix(in srgb, var(--ds-action) 45%, transparent);
 }
 
 .connect-tile .cta-tile__mark > [data-logo] {
@@ -671,14 +671,14 @@
   min-height: 144px;
   padding: 18px 20px 16px;
   border: 0;
-  background: color-mix(in srgb, var(--ds-primary) 5%, var(--ds-surface));
+  background: color-mix(in srgb, var(--ds-accent) 5%, var(--ds-surface));
 }
 
 .metric-tile-add:not([data-inert]):hover {
   border: 0;
   background:
     linear-gradient(var(--ds-state-hover), var(--ds-state-hover)),
-    color-mix(in srgb, var(--ds-primary) 5%, var(--ds-surface));
+    color-mix(in srgb, var(--ds-accent) 5%, var(--ds-surface));
 }
 
 .metric-tile-add .cta-tile__mark {
@@ -1092,7 +1092,7 @@
   width: 7px;
   height: 7px;
   border-radius: var(--ds-radius-pill);
-  background: var(--ds-primary);
+  background: var(--ds-action);
 }
 
 .landing-card__more-row {
@@ -1264,7 +1264,7 @@
 }
 
 .landing-artifact:hover {
-  border-color: color-mix(in srgb, var(--ds-primary) 32%, var(--ds-border));
+  border-color: color-mix(in srgb, var(--ds-accent) 32%, var(--ds-border));
   transform: translateY(-1px);
 }
 
@@ -1574,9 +1574,9 @@
   > .landing-arrange__item {
   gap: 8px;
   padding: 8px 10px 12px;
-  border: 1px dashed color-mix(in srgb, var(--ds-primary) 26%, var(--ds-border));
+  border: 1px dashed color-mix(in srgb, var(--ds-accent) 26%, var(--ds-border));
   border-radius: calc(var(--ds-radius-card, 16px) + 6px);
-  background: color-mix(in srgb, var(--ds-primary) 3%, transparent);
+  background: color-mix(in srgb, var(--ds-accent) 3%, transparent);
 }
 
 .landing-arrange__bar {
@@ -1668,9 +1668,9 @@
 .landing-arrange__slot {
   position: absolute;
   z-index: 1;
-  border: 2px dashed color-mix(in srgb, var(--ds-primary) 55%, transparent);
+  border: 2px dashed color-mix(in srgb, var(--ds-accent) 55%, transparent);
   border-radius: calc(var(--ds-radius-card, 16px) + 6px);
-  background: color-mix(in srgb, var(--ds-primary) 7%, transparent);
+  background: color-mix(in srgb, var(--ds-accent) 7%, transparent);
   pointer-events: none;
 }
 
@@ -1700,7 +1700,7 @@
   width: 6px;
   height: 6px;
   border-radius: 999px;
-  background: var(--ds-primary);
+  background: var(--ds-action);
 }
 
 [data-radix-popper-content-wrapper]:has(.landing-arrange-menu) {
@@ -1763,7 +1763,7 @@
   flex: none;
   place-items: center;
   height: 28px;
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
 }
 
 .landing-arrange-menu__empty {
@@ -1826,7 +1826,7 @@
 
 .landing-arrange[data-kind='tiles'][data-editing] .metric-tile {
   border-style: dashed;
-  border-color: color-mix(in srgb, var(--ds-primary) 30%, var(--ds-border));
+  border-color: color-mix(in srgb, var(--ds-accent) 30%, var(--ds-border));
 }
 
 .landing-arrange[data-kind='tiles'][data-editing] .metric-tile__actions {
@@ -1988,7 +1988,7 @@
 }
 
 .landing-arrange-bar__card:focus-visible {
-  outline: var(--ds-focus-outline, 2px solid var(--ds-primary));
+  outline: var(--ds-focus-outline, 2px solid var(--ds-accent));
   outline-offset: 2px;
 }
 

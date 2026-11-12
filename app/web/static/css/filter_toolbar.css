@@ -49,7 +49,7 @@
 .fbar__search > svg { position: absolute; left: 11px; width: 16px; height: 16px; color: var(--ds-text-muted); pointer-events: none; }
 .fbar__search > input { width: 100%; height: 38px; padding: 0 12px 0 34px; font: inherit; font-size: var(--fs-14, 14px); line-height: var(--lhr-14); color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); }
 .fbar__search > input::placeholder { color: var(--ds-text-muted); }
-.fbar__search > input:focus { outline: none; border-color: var(--ds-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 20%, transparent); }
+.fbar__search > input:focus { outline: none; border-color: var(--ds-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-accent) 20%, transparent); }
 
 /* The DS SearchInput's own root wrapper has no intrinsic width (it sizes to
    content), so left alone it collapses inside `.fbar__search`'s flex row.
@@ -109,7 +109,7 @@
 .fbar-menu__title { font-size: var(--fs-11, 11px); line-height: var(--lhr-11); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, 0.05em); text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted); padding: 8px 10px 4px; }
 .fbar-menu__opt { display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 8px; font-size: var(--fs-13-5, 13.5px); line-height: var(--lhr-13-5); color: var(--ds-text-primary); cursor: pointer; }
 .fbar-menu__opt:hover { background: var(--ds-state-hover); }
-.fbar-menu__opt input { accent-color: var(--ds-primary); width: 15px; height: 15px; flex-shrink: 0; }
+.fbar-menu__opt input { accent-color: var(--ds-accent); width: 15px; height: 15px; flex-shrink: 0; }
 /* An option's LABEL is data, not chrome: a facet value can be a long
    underscored identifier ("acme_engagement_offerings"), which has no break
    opportunity of its own and so ran straight out of the popover's fixed width
@@ -141,11 +141,11 @@
    engaged — it is a detail OF the button, never a second badge competing with
    .fbar-filter__n (which is a count of hidden state; this one is visible). */
 .fbar-toggle__n { font-size: var(--fs-11-5, 11.5px); line-height: var(--lhr-11-5); font-weight: var(--fw-700, 700); color: var(--ds-text-muted); }
-.fbar-toggle.is-active .fbar-toggle__n { color: var(--ds-primary); }
+.fbar-toggle.is-active .fbar-toggle__n { color: var(--ds-accent-text); }
 
 .fbar-menu__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 6px 2px; margin-top: 4px; border-top: 1px solid var(--ds-border); }
 .fbar-menu__foot button { border: none; background: none; font: inherit; font-size: var(--fs-12-5, 12.5px); line-height: var(--lhr-12-5); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); cursor: pointer; padding: 4px 8px; border-radius: 7px; }
-.fbar-menu__foot button:hover { color: var(--ds-primary); }
+.fbar-menu__foot button:hover { color: var(--ds-action); }
 
 .fbar-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
 .fbar-chips[hidden] { display: none; }
@@ -159,7 +159,7 @@
    value lists collapse to "+N" and then ellipsis; `title` always carries the
    complete selection. A toggle facet's chip carries only its condition ("In
    stack only") — no colon, no values span. */
-.fbar-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 22rem; height: 28px; padding: 0 5px 0 11px; font-size: var(--fs-12-5, 12.5px); line-height: var(--lhr-12-5); font-weight: var(--fw-600, 600); color: var(--ds-primary); background: var(--ds-primary-light); border: 1px solid color-mix(in srgb, var(--ds-primary) 30%, transparent); border-radius: var(--ds-radius-pill); }
+.fbar-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 22rem; height: 28px; padding: 0 5px 0 11px; font-size: var(--fs-12-5, 12.5px); line-height: var(--lhr-12-5); font-weight: var(--fw-600, 600); color: var(--ds-action); background: var(--ds-primary-light); border: 1px solid color-mix(in srgb, var(--ds-action) 30%, transparent); border-radius: var(--ds-radius-pill); }
 /* Explicit, matching `.fbar-chips[hidden]` above: the `display: inline-flex`
    on the line before is an author rule and would otherwise be at the mercy of
    how a given engine weights the UA `[hidden]` rule. A caller that renders a
@@ -173,8 +173,8 @@
    targets stay distinguishable while the chip is lit. */
 .fbar-chip { transition: background-color .12s ease, border-color .12s ease; }
 .fbar-chip:hover {
-  border-color: var(--ds-primary);
-  background: color-mix(in srgb, var(--ds-primary) 20%, transparent);
+  border-color: var(--ds-accent);
+  background: color-mix(in srgb, var(--ds-accent) 20%, transparent);
 }
 .fbar-chip__edit:hover .fbar-chip__vals,
 .fbar-chip__edit:hover .fbar-chip__label:only-child { text-decoration: underline; }
@@ -210,11 +210,11 @@
 .fbar-chip__label:only-child { color: inherit; font-weight: var(--fw-600, 600); }
 .fbar-chip__vals { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fbar-chip__edit:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); border-radius: 4px; }
-.fbar-chip__x { display: inline-grid; place-items: center; flex: none; width: 17px; height: 17px; border: none; background: color-mix(in srgb, var(--ds-primary) 14%, transparent); color: var(--ds-primary); border-radius: 50%; cursor: pointer; font: inherit; font-size: var(--fs-13, 13px); line-height: 1; padding: 0; }
-.fbar-chip__x:hover { background: var(--ds-primary); color: var(--ds-text-inverse); }
+.fbar-chip__x { display: inline-grid; place-items: center; flex: none; width: 17px; height: 17px; border: none; background: color-mix(in srgb, var(--ds-accent) 14%, transparent); color: var(--ds-accent-text); border-radius: 50%; cursor: pointer; font: inherit; font-size: var(--fs-13, 13px); line-height: 1; padding: 0; }
+.fbar-chip__x:hover { background: var(--ds-action); color: var(--ds-text-inverse); }
 .fbar-chip__x:focus-visible { outline: var(--ds-focus-outline); outline-offset: 1px; }
 .fbar-chips__clear { margin-left: 2px; border: none; background: none; color: var(--ds-text-secondary); font: inherit; font-size: var(--fs-12-5, 12.5px); line-height: var(--lhr-12-5); font-weight: var(--fw-600, 600); cursor: pointer; padding: 4px 6px; }
-.fbar-chips__clear:hover { color: var(--ds-primary); text-decoration: underline; }
+.fbar-chips__clear:hover { color: var(--ds-accent-text); text-decoration: underline; }
 
 /* =====================================================================
    Table ⇄ grid view toggle (sits last in the bar, right of Sort)
@@ -269,7 +269,7 @@
   border-color: transparent;
 }
 .fbar--ranked .fbar__search > input:hover { background: var(--ds-state-hover); }
-.fbar--ranked .fbar__search > input:focus { background: var(--ds-surface); border-color: var(--ds-primary); }
+.fbar--ranked .fbar__search > input:focus { background: var(--ds-surface); border-color: var(--ds-accent); }
 .fbar--ranked .fbar__search > svg { left: 9px; width: 15px; height: 15px; }
 
 /* The utility cluster — quiet until used. */
@@ -284,7 +284,7 @@
 }
 /* On = a tint, not an outline. An outline here competed with the primary. */
 .fbar--ranked .fbar-toggle.is-active {
-  color: var(--ds-primary); background: var(--ds-primary-light); border-color: transparent;
+  color: var(--ds-accent-text); background: var(--ds-primary-light); border-color: transparent;
 }
 .fbar--ranked .fbar-toggle svg { width: 14px; height: 14px; }
 /* A toggle's number is a hint at what pressing it leaves, not a filter badge —
@@ -1052,7 +1052,7 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
 .fbar-cat { position: relative; }
 .fbar-cat__btn { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border: none; background: none; border-radius: 8px; font: inherit; font-size: var(--fs-13-5, 13.5px); line-height: var(--lhr-13-5); font-weight: var(--fw-500, 500); color: var(--ds-text-primary); text-align: left; cursor: pointer; }
 .fbar-cat__btn:hover { background: var(--ds-state-hover); }
-.fbar-cat.is-open > .fbar-cat__btn { background: var(--ds-state-pressed); color: var(--ds-primary); }
+.fbar-cat.is-open > .fbar-cat__btn { background: var(--ds-state-pressed); color: var(--ds-action); }
 .fbar-cat__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The count and the chevron ride one trailing group pinned to the far right, so
    the chevron sits at the row's edge whether or not the count is showing. (An
@@ -1060,7 +1060,7 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
    matches even while the count is `hidden`, since a display:none element still
    satisfies `~` — and the chevron ended up hugging the label.) */
 .fbar-cat__end { margin-left: auto; flex: none; display: flex; align-items: center; gap: 6px; }
-.fbar-cat__n { min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; font-size: var(--fs-11, 11px); line-height: var(--lhr-11); font-weight: var(--fw-700, 700); color: var(--ds-text-inverse); background: var(--ds-primary); border-radius: var(--ds-radius-pill); }
+.fbar-cat__n { min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; font-size: var(--fs-11, 11px); line-height: var(--lhr-11); font-weight: var(--fw-700, 700); color: var(--ds-text-inverse); background: var(--ds-action); border-radius: var(--ds-radius-pill); }
 .fbar-cat__n[hidden] { display: none; }
 /* The chevron points at the side the submenu opens on and NEVER turns — not on
    hover, not while active, not while open. The explicit `transform: none` is a

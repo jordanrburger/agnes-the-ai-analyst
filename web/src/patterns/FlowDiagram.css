@@ -110,7 +110,7 @@ a.flow-diagram__node:focus-visible {
 }
 
 [data-tone='trigger'] {
-  --tone: var(--ds-primary);
+  --tone: var(--ds-accent);
   --tone-soft: var(--ds-primary-light);
 }
 

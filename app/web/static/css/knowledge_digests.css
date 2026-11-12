@@ -14,7 +14,7 @@
     font-size: var(--fs-13, 13px);
     line-height: var(--lhr-13); color: var(--ds-text-secondary); margin: 0 0 16px;
   }
-  .kd-pointer a { color: var(--ds-primary); text-decoration: none; }
+  .kd-pointer a { color: var(--ds-accent-text); text-decoration: none; }
   .kd-pointer a:hover { text-decoration: underline; }
 
   .kd-title { font-weight: var(--fw-500, 500); color: var(--ds-text-primary); }

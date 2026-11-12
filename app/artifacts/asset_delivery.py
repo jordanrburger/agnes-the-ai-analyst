@@ -14,6 +14,7 @@ from fastapi import Request
 from fastapi.responses import Response, StreamingResponse
 
 from app.artifacts import reader_auth
+from app.artifacts.access import public_link_active
 from app.artifacts.headers import apply_asset_headers
 from app.artifacts.reader_auth import ReaderChallenge, ReaderContext
 from src.artifacts import asset_refs
@@ -169,7 +170,7 @@ def _by_token(request: Request, share_id: str, sha256: str, token: str) -> dict 
     else:
         if claims.get("bnd") is not None:
             return None
-        if artifact.get("visibility") != "public" or artifacts_config().get("external_access") == "deny":
+        if not public_link_active(artifact) or artifacts_config().get("external_access") == "deny":
             return None
     if not at_least(level, "manage") and int(claims.get("pep", -1)) != int(artifact.get("password_epoch") or 0):
         return None

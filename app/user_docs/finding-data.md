@@ -141,7 +141,7 @@ From a terminal, `agnes collections reindex-folder <collection> <folder or link>
 
 ## Files and the knowledge graph
 
-Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. To get the original file back, exactly as it was uploaded, use the download icon beside it in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. A file that came in from a connected source such as SharePoint is stored as the Markdown copy Agnes works with, so its button reads **Download Markdown copy**, and next to it **Open in source** opens the original where it lives, in a new tab. The same link sits at the bottom of a file's citation panel in the chat, and the agent gives it when you ask for the file. A file synced before this link was kept gets it the next time the connection lists every folder again (a resync, which an admin starts from [Data sources](/admin/data-sources)) or when its content changes. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
+Files in a collection each have their own page: open the collection in the [Library](/library), open its folders the way you would on your computer, and click the file. The page shows the file itself: a document as text, a CSV as a table and a PDF in the viewer. To get the original file back, exactly as it was uploaded, choose **Download** in the file's **⋯** menu in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. A file that came in from a connected source such as SharePoint is stored as the Markdown copy Agnes works with, so its button reads **Download Markdown copy**, and next to it **Open in source** opens the original where it lives, in a new tab. The same link sits at the bottom of a file's citation panel in the chat, and the agent gives it when you ask for the file. A file synced before this link was kept gets it the next time the connection lists every folder again (a resync, which an admin starts from [Data sources](/admin/data-sources)) or when its content changes. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
 
 - the things the file mentions (clients, engagements, people and so on, depending on your instance), grouped by type, each with the values this file states
 - the relationships the file states, such as which client an engagement is for
@@ -156,6 +156,19 @@ The file list of a collection also says, under a file, when processing did not c
 The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
 
 Some collections from a connected source keep their facts at several access levels, for example a full version and a redacted one. You then see the most detailed version your level allows. A higher level also sees facts that were written only for the levels below it, but a lower level never sees a version written for a level above it.
+
+### Browsing entities by type
+
+When you ask for a type of Entity without a name or attribute filter, graph search
+returns a bounded page of the Entities you can read. Hidden Entities do not use
+up places on that page. A truncated result means more readable Entities exist;
+it does not reveal how many hidden Entities exist.
+
+### Entities shared by multiple documents
+
+When Documents are processed at the same time, repeated writes of the same Entity
+identifier reuse one Entity. Opposite-direction Relationships can be ingested
+concurrently. Different spellings may still need a reviewed merge.
 
 ### Exact numbers from the knowledge graph
 
