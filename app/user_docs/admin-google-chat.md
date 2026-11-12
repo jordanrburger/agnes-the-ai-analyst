@@ -84,17 +84,23 @@ In the Google Admin console (`admin.google.com`):
 ## 5. Turn it on in {{ brand }}
 
 1. In [Instance settings](/admin/server-config/integrations), turn on
-   **Google Chat notifications**.
-2. Store the key: `agnes admin google-chat set-key --file key.json`. The key
-   is kept only in the vault and never shown again. {{ brand }} accepts only a
-   service account key file.
-3. Send yourself a test message: `agnes admin google-chat test`. It arrives
-   in your Google Chat direct message with the app. When it does not, the
-   answer says why and what to fix.
+   **Google Chat notifications**. A **Google Chat** card appears under
+   **Connections** on the same page.
+2. Store the key: open the card, paste the whole JSON key file into
+   **Service account key** and choose **Save key**, or run
+   `agnes admin google-chat set-key --file key.json`. The key is kept only in
+   the vault and never shown again. {{ brand }} accepts only a service account
+   key file.
+3. Send yourself a test message: **Send a test message** on the card (it also
+   runs right after you save a key), or `agnes admin google-chat test`. It
+   arrives in your Google Chat direct message with the app. When it does not,
+   the answer names the reason and what to fix.
 
-`agnes admin google-chat status` shows whether a key is stored and which
-service account it belongs to, and `agnes admin google-chat unset-key` removes
-it. Changes apply without a restart.
+The card shows whether a key is stored and which service account it belongs
+to, and **Remove key…** removes it; `agnes admin google-chat status` and
+`agnes admin google-chat unset-key` do the same from the command line.
+Storing or removing the key needs a super admin where the instance restricts
+secrets to super admins. Changes apply without a restart.
 
 ## How {{ brand }} finds a person in Google Chat
 

@@ -62670,6 +62670,17 @@
             "title": "Has Key",
             "type": "boolean"
           },
+          "key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          },
           "usable": {
             "title": "Usable",
             "type": "boolean"

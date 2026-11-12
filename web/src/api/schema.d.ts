@@ -60431,6 +60431,8 @@ export interface components {
             enabled: boolean;
             /** Has Key */
             has_key: boolean;
+            /** Key Id */
+            key_id?: string | null;
             /** Usable */
             usable: boolean;
         };

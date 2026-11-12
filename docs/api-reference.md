@@ -4844,8 +4844,9 @@ every route answers 404 `{"kind": "google_chat_disabled"}` and Agnes makes no
 call to Google. Set-up: `/documentation/admin-google-chat`.
 
 `GET /api/admin/google-chat` returns `{enabled, has_key, usable,
-client_email}`: whether the service account key is stored and readable, and
-the service account's email address (never the key). Audit action
+client_email, key_id}`: whether the service account key is stored and readable,
+the service account's email address and the key's `private_key_id` (never the
+key itself). Audit action
 `google_chat.secret.read`.
 
 `PUT /api/admin/google-chat/service-account-key` with `{"value": "<the JSON

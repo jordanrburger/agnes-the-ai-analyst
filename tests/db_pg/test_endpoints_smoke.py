@@ -409,6 +409,7 @@ class TestGoogleChatSmoke:
                 "type": "service_account",
                 "client_email": "agnes-chat@example.iam.gserviceaccount.com",
                 "private_key": pem,
+                "private_key_id": "k-1",
                 "token_uri": "https://oauth2.googleapis.com/token",
             }
             bad = c.put(path, json={"value": json.dumps({**key, "token_uri": "https://evil.test/token"})}, headers=h)
@@ -422,6 +423,7 @@ class TestGoogleChatSmoke:
                 "has_key": True,
                 "usable": True,
                 "client_email": "agnes-chat@example.iam.gserviceaccount.com",
+                "key_id": "k-1",
             }
             assert "PRIVATE KEY" not in r.text
             assert c.delete(path, headers=h).status_code == 204
