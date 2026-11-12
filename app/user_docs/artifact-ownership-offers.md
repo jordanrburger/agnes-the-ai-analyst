@@ -16,8 +16,7 @@ Admin who wants to hand over somebody else's artifact uses the Admin transfer in
 
 ## Offering an artifact
 
-A control on the artifact page is coming; for now offer it from a terminal or an MCP client signed in with
-your personal token (`artifact_transfer_offer`):
+In the web app, open the artifact's **People & access** section (or **Sharing**) and choose **Offer ownership…**, pick the person, add a note if you like and choose **Send offer**. While the offer waits, the same place says you are waiting for the person to accept and offers **Cancel offer**. From a terminal, or an MCP client signed in with your personal token (`artifact_transfer_offer`):
 
 ```
 agnes artifact transfer offer <artifact> --to colleague@example.com --message "You run this report now"
@@ -39,8 +38,7 @@ tasks, so an Admin does it.
 
 ## Answering an offer
 
-If you are offered an artifact, open the offer from your Inbox, from the banner on the artifact page
-(when you can already open it) or with:
+If you are offered an artifact, open the offer from your Inbox (it works even if you cannot open the artifact yet) or from the banner on the artifact page (when you can already open it), and choose **Accept** or **Decline**. Or use:
 
 ```
 agnes artifact transfer list
