@@ -82,7 +82,7 @@ def is_trusted(reference: Reference) -> bool:
 RESOLVED_LIMIT_CHARS = 8 * 1024 * 1024
 
 
-class _Expansion:
+class Expansion:
     def __init__(self, scope: Scope) -> None:
         self.scope = scope
         self.left = RESOLVED_LIMIT_CHARS
@@ -115,9 +115,9 @@ class _Expansion:
         return found
 
 
-def resolve_untrusted(value: Any, scope: Scope) -> tuple[Any, list[str]]:
+def resolve_untrusted(value: Any, scope: Scope, expansion: Expansion | None = None) -> tuple[Any, list[str]]:
     values: list[str] = []
-    expansion = _Expansion(scope)
+    expansion = expansion or Expansion(scope)
 
     def place(match: re.Match[str]) -> str:
         reference = parse_reference(match.group(0))
@@ -144,11 +144,11 @@ def resolve_template(text: str, scope: Scope) -> tuple[str, list[str]]:
     return resolved, values
 
 
-def resolve(value: Any, scope: Scope) -> Any:
-    return _resolve(value, _Expansion(scope))
+def resolve(value: Any, scope: Scope, expansion: Expansion | None = None) -> Any:
+    return _resolve(value, expansion or Expansion(scope))
 
 
-def _resolve(value: Any, expansion: _Expansion) -> Any:
+def _resolve(value: Any, expansion: Expansion) -> Any:
     if isinstance(value, str):
         if REFERENCE_PATTERN.fullmatch(value) is not None:
             return expansion.value(value)

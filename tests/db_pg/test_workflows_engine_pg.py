@@ -685,15 +685,14 @@ def test_authority_that_cannot_be_asked_blocks_instead_of_allowing(svc):
     assert _state(root) == "blocked" and scripted.delivered == []
 
 
-def test_a_tick_that_raises_fails_the_run(svc, monkeypatch):
+def test_a_tick_that_raises_fails_the_run(svc):
     _, activation = _save(svc, BASIC)
     root = _root(activation)
 
-    def broken(self, info):
-        raise RuntimeError("no such thing")
+    def unreadable():
+        raise RuntimeError("the switch could not be read")
 
-    monkeypatch.setattr(Coordinator, "time_budget_problem", broken)
-    result = _tick(root, _scripted())
+    result = _tick(root, _scripted(), switch=unreadable)
     assert result.done and result.state == "failed" and _state(root) == "failed"
     assert "RuntimeError" in _run_error(root)
 

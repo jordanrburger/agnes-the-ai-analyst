@@ -434,14 +434,8 @@ class Coordinator:
 
     def time_budget_problem(self, info: RunInfo) -> str | None:
         minutes = (info.definition.get("budget") or {}).get("minutes")
-        started = info.run["started_at"]
-        if not minutes or not started:
-            return None
-        try:
-            deadline = started + timedelta(minutes=int(minutes))
-        except OverflowError:
-            return None
-        if self.now() > deadline:
+        deadline = S.deadline_after(info.run["started_at"], minutes)
+        if deadline is not None and self.now() > deadline:
             return f"the run used its {minutes} minute budget"
         return None
 

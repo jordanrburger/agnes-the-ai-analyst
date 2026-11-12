@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.workflows.dsl import INTERPOLATION_NOTE
-from src.workflows.engine.evaluate import EvaluationError, Scope, resolve, resolve_untrusted
+from src.workflows.engine.evaluate import EvaluationError, Expansion, Scope, resolve, resolve_untrusted
 
 _ROWS = SimpleNamespace(columns=["n"], rows=[(42,)], truncated=False)
 
@@ -38,3 +38,7 @@ def test_references_that_expand_past_the_limit_are_refused():
         resolve({str(number): "$run.input.blob" for number in range(200)}, scope)
     with pytest.raises(EvaluationError, match="expand"):
         resolve_untrusted(repeated, scope)
+    shared = Expansion(scope)
+    resolve("$run.input.blob " * 50, scope, shared)
+    with pytest.raises(EvaluationError, match="expand"):
+        resolve_untrusted("$run.input.blob " * 50, scope, shared)
