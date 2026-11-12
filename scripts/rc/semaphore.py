@@ -487,7 +487,7 @@ UPGRADE_RECORD = "s2/upgrade.json"
 UPGRADE_NOT_ENABLED_NOTE = "The upgrade check is not enabled in this run: no upgrade verdict."
 BASELINE_UNFINISHED_NOTE = (
     "Only the baseline left a shard unfinished: the candidate's failures were classified by the baseline re-runs, "
-    "a known issue was not checked against the baseline in that shard, so the run is at most AMBER."
+    "any known issue in that shard could not be checked against the baseline, so the run is at most AMBER."
 )
 PREV_NODES = "prev_release_nodes.txt"
 L2_CULPRITS = "l2-culprits.json"

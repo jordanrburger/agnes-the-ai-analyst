@@ -1493,8 +1493,8 @@ is one verdict message per candidate, posted at the end.
     of that shard on qa-baseline (a partial qa-baseline report settles
     nothing), and the candidate's failures are classified from those re-runs.
     The unfinished qa-baseline shard is listed under "Did not finish", and
-    GREEN becomes AMBER because a known issue in that shard was not checked
-    against qa-baseline. A missing or unreadable S4 result is still no verdict
+    GREEN becomes AMBER because any known issue in that shard could not be
+    checked against qa-baseline. A missing or unreadable S4 result is still no verdict
     (S4), with the qa-baseline shard listed after it.
 
   Entries in `tests/remote/known_issues.yaml` run as non-strict xfails. Every
