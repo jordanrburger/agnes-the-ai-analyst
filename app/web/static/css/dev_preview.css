@@ -19,6 +19,7 @@
      dialog the developer is trying to read. `.modal-backdrop` is 1000. */
   z-index: 900;
   font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
 }
 
 body:has([data-testid="prompt-input"]) .devsw {
@@ -72,6 +73,7 @@ body:has([data-testid="prompt-input"]) .devsw {
 .devsw-cap {
   margin: 2px 6px 6px;
   font-size: var(--fs-11, 11px);
+  line-height: var(--lhr-11);
   font-weight: var(--fw-700, 700);
   letter-spacing: var(--ls-label, 0.03em);
   text-transform: var(--tt-label, uppercase);
@@ -86,15 +88,15 @@ body:has([data-testid="prompt-input"]) .devsw {
   color: var(--ds-text-primary);
 }
 .devsw-item span { display: block; font-weight: var(--fw-600, 600); }
-.devsw-item small { display: block; color: var(--ds-text-muted); font-size: var(--fs-11-5, 11.5px); }
+.devsw-item small { display: block; color: var(--ds-text-muted); font-size: var(--fs-11-5, 11.5px); line-height: var(--lhr-11-5); }
 .devsw-item:hover { background: var(--ds-state-hover); }
 .devsw-item.is-on { background: var(--ds-primary-light); }
-.devsw-item.is-on span { color: var(--ds-primary); }
+.devsw-item.is-on span { color: var(--ds-accent-text); }
 
 .devsw-note {
   margin: 8px 6px 2px;
   font-size: var(--fs-11, 11px);
-  line-height: 1.45;
+  line-height: var(--lhr-11, 1.45);
   color: var(--ds-text-muted);
 }
 

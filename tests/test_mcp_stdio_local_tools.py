@@ -160,7 +160,7 @@ def test_query_explicit_scopes(workspace_with_local_table, monkeypatch):
 
 def test_a_real_local_error_does_not_fall_back(workspace_with_local_table, monkeypatch):
     monkeypatch.setattr(S, "_post_query", lambda *a, **k: pytest.fail("a syntax error must not reach the server"))
-    with pytest.raises(Exception):
+    with pytest.raises(duckdb.ParserException):
         S.query("SELEKT 1", scope="auto")
 
 

@@ -77,6 +77,8 @@ A query that an artifact uses is also re-run every day as its owner and compared
 
 You only see queries whose every table you can read. List them with `agnes certified-query list` and read one with `agnes certified-query show <slug>`; agents use the `certified_queries_list` and `certified_query_get` tools. Anyone who can read the tables can create a query with `agnes certified-query create`. An admin assigns the owner (`agnes certified-query owner`), and only the owner or an admin can edit, certify (`agnes certified-query certify`), revoke or delete it.
 
+A certified query's title must contain at least one visible character. Leading and trailing whitespace is removed when you create or edit the title.
+
 Placeholders are written `$name` and are declared with a type (`string`, `int`, `float`, `bool` or `date`) and optional allowed values or a range. A placeholder can stand only for a value: in a comparison, an IN list, a BETWEEN bound or a function argument, never for a table, column or sort order. Certifying runs the query as its owner, never as the admin who certifies, so the reference result is what the owner is allowed to see. The check compares column names and order, treats NULL as equal only to NULL, compares numeric columns as exact decimals within an optional tolerance, and compares rows in order only when the query ends in an ORDER BY. A tolerance on a result of several rows therefore needs an ORDER BY. A certification vouches for the query's result on the reference run, not for the quality of the underlying data.
 
 #### In the web app

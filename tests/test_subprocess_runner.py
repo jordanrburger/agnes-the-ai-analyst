@@ -7,11 +7,9 @@ agnostic; the real workers get their own integration tests next to
 their own module).
 """
 
-import json
 import os
 import subprocess
 import sys
-import tempfile
 import textwrap
 from pathlib import Path
 

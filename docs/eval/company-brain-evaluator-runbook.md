@@ -14,7 +14,8 @@ Every command runs from a checkout of this repository with its virtualenv active
   variable (`--api-key-env`).
 - **No paid run starts without spend approval.** A run prints its estimate and answer count before its first call.
   `--max-usd` refuses a run whose estimate is over it and stops a running arm on real spend, though it can pass the cap by
-  what the last answers cost (see [Running a check](#running-a-check)). Paid runs go to Jordan through the brain coordinator
+  what the last answers cost (see [Running a check](#running-a-check)). `wide_company answer` differs: over its estimate it
+  warns and starts anyway, then stops at the cap with its answers kept. Paid runs go to Jordan through the brain coordinator
   first. `--provider scripted` replaces the judge only: the answers still come from the stack, so a run is free only on a
   stack whose chat engine is the model-free stub (`services/kai_engine_stub`). On a stack with a real model, a `--max-usd 0`
   run stops once the stack reports its first spend, about 35 s after the first answer.
@@ -150,6 +151,23 @@ stack can take this size:
 .venv/bin/python -m scripts.eval.wide_company prove --base-url http://127.0.0.1:8775 --instance-dir .bench-runs/stub/instance
 ```
 
+**Answering.** `run_eval check` reads cases in the check's own format and always answers both arms, so it can't run this
+company's cases. `answer` asks one arm's agent the cases of the tiers you name, through the check's own `ArmRun`,
+checkpoint and spend limit, and keeps each answer in `--out/checkpoint.jsonl`. `--arm A`, the default, is the graph-off agent a room
+check needs; `--arm B` is the graph-on agent with today's tools, for stage 3, and `--arm C` the same agent with the aggregate tool. B turns
+`graph.exact_answers` off and C turns it on, and each checks the tool answers accordingly before asking. `--arm D` is C on a perfect graph: it needs a lock that pins
+the scripted build, the only paid run that accepts one, on a stack of its own, since `load-build` adds to a graph and
+never replaces it. Score each checkpoint as `B=PATH`, `C=PATH` or `D=PATH`. `stack.sh up` rewrites
+`instance.yaml`, which turns the graph off while the loaded graph stays in Postgres; `--arm B` refuses until it matches the
+pinned build again. Set `graph.enabled: true` again through the admin config, as `company_build.enable_graph` does.
+`--plan-only` prints the count and estimate first; the estimate is the lock's token guess, not a measure of these long
+answers. A stop at `--max-usd` keeps the answers, and a rerun resumes. `--stack scripted` is for the free stack and proves only
+the path, since the stub engine doesn't really answer.
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company answer --lock <pinned lock> --tiers medium,wide --max-usd 15 --stack paid --base-url http://127.0.0.1:8765 --instance-dir .bench-runs/instance --out <dir>
+```
+
 **Scoring.** `score` reads saved answers and writes `report.md`, `report.json` and `graded.jsonl` to `--out`. It takes any set of
 arms, so a room check passes arm A alone. Each `--answers` is `ARM=PATH`, where the path is an `answers.jsonl` or a stopped run's
 `checkpoint.jsonl`, or `ARM=PATH#baseline` to take one arm of a check.
@@ -200,6 +218,9 @@ the room check against `room_check` and what to do next. `answer_time_limit_s` i
 only if the answers record `elapsed_s`.
 
 ## Test B: the real sequence
+
+The November 2026 run on the wide company, with every command in order, the results archive and what went wrong, is in
+[Reproducing Test B on the wide company](test-b-wide-company-reproduce.md).
 
 Test B compares an agent with the knowledge graph against the same agent without it, so it needs a graph. These steps
 run in order; each is a separate decision about spend.

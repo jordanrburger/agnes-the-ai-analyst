@@ -51,7 +51,7 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import require_admin, require_admin_not_agent_token
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import require_super_admin
-from app.cursor import MAX_INT4, MIN_INT4
+from app.cursor import MAX_INT4
 from app.resource_types import ResourceType
 from app.secrets_vault import (
     VaultKeyNotConfiguredError,
@@ -433,7 +433,7 @@ class CreateToolRequest(BaseModel):
     description: str | None = None
     mutating: bool = False
     pii_fields: list[str] | None = None
-    rate_limit_pm: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
+    rate_limit_pm: int | None = Field(default=None, ge=0, le=MAX_INT4)
     schedule: str | None = None
     enabled: bool = True
 
@@ -460,7 +460,7 @@ class UpdateToolRequest(BaseModel):
     description: str | None = None
     mutating: bool | None = None
     pii_fields: list[str] | None = None
-    rate_limit_pm: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
+    rate_limit_pm: int | None = Field(default=None, ge=0, le=MAX_INT4)
     schedule: str | None = None
     enabled: bool | None = None
 
@@ -974,6 +974,7 @@ class LinkedProjectionSummary(BaseModel):
     updated: int = 0
     hidden: int = 0
     skipped: int = 0
+    slug_conflicts: int = 0
     columns: list[str] = []
     projection_map: dict[str, str] | None = None
 
@@ -2857,6 +2858,7 @@ async def materialize_mcp_source(
                 # The wizard needs both to explain a zero: how many rows it
                 # could not read, and which columns it had to choose from.
                 "skipped": proj.skipped,
+                "slug_conflicts": proj.slug_conflicts,
                 "columns": list(proj.columns),
                 "projection_map": projection_map,
             }

@@ -71,14 +71,17 @@ class GoogleGroupSyncStatePgRepository:
             if current is not None and current > fetch_started_at:
                 return False
             conn.execute(
-                sa.text("DELETE FROM user_group_members WHERE user_id = :u AND source = 'google_sync'"),
+                sa.text(
+                    "DELETE FROM user_group_members WHERE user_id = :u AND source = 'google_sync' "
+                    "AND group_id NOT IN (SELECT id FROM user_groups WHERE owner_id IS NOT NULL)"
+                ),
                 {"u": user_id},
             )
             for group_id in group_ids:
                 conn.execute(
                     sa.text(
                         """INSERT INTO user_group_members (user_id, group_id, source, added_by)
-                           VALUES (:u, :g, 'google_sync', :b)
+                           SELECT :u, id, 'google_sync', :b FROM user_groups WHERE id = :g AND owner_id IS NULL
                            ON CONFLICT (user_id, group_id) DO NOTHING"""
                     ),
                     {"u": user_id, "g": group_id, "b": added_by},

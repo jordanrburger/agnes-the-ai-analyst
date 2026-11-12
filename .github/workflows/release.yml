@@ -202,9 +202,6 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          fetch-tags: true
 
       - name: Pull Docker Hub images while logged in
         if: env.DOCKERHUB_USER != ''
@@ -282,9 +279,9 @@ jobs:
           # Retry up to 5 times if another CI run took our N.
           TAG_CLAIMED=false
           for ATTEMPT in 1 2 3 4 5; do
-            git fetch --tags --force
+            REMOTE_TAGS=$(git ls-remote --tags --refs origin "*-${YEAR_MONTH}.*")
             # Use max(N) not count — safe even if tags are deleted
-            MAX_N=$(git tag -l "*-${YEAR_MONTH}.*" | sed 's/.*\.//' | sort -n | tail -1)
+            MAX_N=$(printf '%s\n' "$REMOTE_TAGS" | sed 's/.*\.//' | sort -n | tail -1)
             N=$(( ${MAX_N:-0} + 1 ))
             VERSION="${YEAR_MONTH}.${N}"
             TAG="${CHANNEL}-${VERSION}"
@@ -767,8 +764,23 @@ jobs:
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu-docker' || 'ubuntu-latest' }}
     permissions:
       contents: read
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Log in to GHCR (with retry)
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_ACTOR: ${{ github.actor }}
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin; then
+              exit 0
+            fi
+            [ "$attempt" = 5 ] && { echo "::error::ghcr.io login failed after 5 attempts (transient registry error?)"; exit 1; }
+            echo "login attempt $attempt failed; retrying in $((attempt * 5))s"
+            sleep $((attempt * 5))
+          done
 
       - name: The image carries the macOS app
         if: needs.build-and-push.outputs.macos_app_in_image == 'true'
@@ -822,7 +834,19 @@ jobs:
             -f docker-compose.ci.yml \
             -f docker-compose.bind-test.yml \
             up -d app
-          timeout 60 bash -c 'until curl -sf http://localhost:8000/api/health | python3 -c "import sys,json; d=json.load(sys.stdin); sys.exit(0 if d[\"status\"]!=\"unhealthy\" else 1)"; do sleep 3; done'
+          compose="docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.ci.yml -f docker-compose.bind-test.yml"
+          deadline=$((SECONDS + 240))
+          until body="$(curl -sf --max-time 5 http://localhost:8000/api/health 2>/dev/null)" \
+                && [ -n "$body" ] \
+                && printf '%s' "$body" | python3 -c 'import sys,json; sys.exit(0 if json.load(sys.stdin).get("status") == "ok" else 1)' 2>/dev/null; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::app did not report a healthy /api/health within 240s (last body: ${body:-<none>})"
+              $compose ps
+              $compose logs --tail 80 app
+              exit 1
+            fi
+            sleep 3
+          done
           # No EXPECT_APP_STATE_BACKEND here: this stack deliberately boots
           # WITHOUT the postgres overlay (legacy DuckDB shape), so the smoke
           # script's backend check only asserts the endpoint answers.

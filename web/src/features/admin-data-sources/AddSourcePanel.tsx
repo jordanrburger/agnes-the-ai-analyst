@@ -111,6 +111,8 @@ import {
   type TablePick,
 } from './tablePicks'
 import type { DataSource, RegisterTableBody, RegisteredTable, RegistryRow } from './types'
+import { responseWarnings } from '../admin-tables/register'
+import { toast } from '../../patterns/toast'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 type Family =
@@ -698,6 +700,7 @@ export function AddSourcePanel({
                 'No working connection is configured for this source yet. Set one up before anything syncs.')
               : null
         if (unbuilt) outcome.unqueryable.push({ name: item.name, error: unbuilt })
+        for (const warning of responseWarnings(row)) toast(warning, 'warning')
         fresh.push(row.id)
         settle(item, row.id)
       } catch (error) {

@@ -202,7 +202,7 @@ def _ensure_group(group: ExternalGroup) -> dict | None:
 
     groups = user_groups_repo()
     row = groups.get_by_name(group.key) or groups.ensure(group.key, description=group.label, created_by=ADDED_BY)
-    if row.get("created_by") not in ADOPTED_CREATORS:
+    if row is None or row.get("created_by") not in ADOPTED_CREATORS:
         logger.warning("entra group source: group %s was not created by a directory sync; skipped", group.key)
         return None
     return row

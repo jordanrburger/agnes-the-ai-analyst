@@ -153,7 +153,7 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 
 ### How others can contribute / Comments rules
 
-- [x] Heading "How others can contribute" with "**Passage comments** — people on the page select text and comment on it." and "**Document comments** — a whole Markdown reply from a person or their assistant, often a complete suggested text. The author folds comments into a new version and marks them addressed." — `.pd-contrib` — all
+- [x] Heading "Collaboration settings" with "**Passage comments** — people on the page select text and comment on it." and "**Document comments** — a whole Markdown reply from a person or their assistant, often a complete suggested text. The author folds comments into a new version and marks them addressed." — `.pd-contrib` — all
 - [x] Checkbox "Anyone who can open it may comment" (hint "Off: only Commenters and Editors may comment.") — `#pd-access-comments-open` — manage+, not trashed
 - [x] Checkbox "Comments are visible to everyone who can open it" (hint "Off: each person sees only their own comments; Editors see all.") — `#pd-access-comments-visible` — manage+, not trashed
 - [x] Checkbox "The document may ask readers to send answers" (hint "On: the document can offer a send button; the reader confirms every answer, which is stored as a comment.") — `#pd-access-form-responses` — manage+, not trashed

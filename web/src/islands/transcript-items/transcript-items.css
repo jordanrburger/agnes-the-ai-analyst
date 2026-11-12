@@ -61,10 +61,12 @@
   gap: 0.5rem;
   color: var(--ds-text-muted);
   font-size: var(--fs-14, 0.875rem);
+  line-height: var(--lhr-14);
 }
 
 .artifact-result__placeholder {
   font-size: var(--fs-12, 0.75rem);
+  line-height: var(--lhr-12);
 }
 
 .artifact-result__placeholder svg {
@@ -104,11 +106,13 @@
 .artifact-result__meta {
   color: var(--ds-text-muted);
   font-size: var(--fs-14, 0.875rem);
+  line-height: var(--lhr-14);
 }
 
 .artifact-result__error {
   color: var(--ds-accent-danger-ink);
   font-size: var(--fs-14, 0.875rem);
+  line-height: var(--lhr-14);
 }
 
 .artifact-result__actions {
@@ -144,7 +148,7 @@
 }
 
 .transcript-step__connect {
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
 }
 
 .transcript-step__toggle {
@@ -168,12 +172,14 @@
   margin: 0 0 0 1.5rem;
   color: var(--ds-accent-danger-ink);
   font-size: var(--fs-14, 0.875rem);
+  line-height: var(--lhr-14);
   overflow-wrap: anywhere;
 }
 
 .transcript-step__detail {
   margin-left: 1.5rem;
   font-size: var(--fs-13, 0.8125rem);
+  line-height: var(--lhr-13);
   min-width: 0;
 }
 
@@ -195,9 +201,10 @@
   margin: 0.5rem 0 0;
   color: var(--ds-text-secondary);
   font-size: var(--fs-14, 0.875rem);
+  line-height: var(--lhr-14);
 }
 
 .transcript-run__needs a {
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
   font-weight: var(--fw-600, 600);
 }

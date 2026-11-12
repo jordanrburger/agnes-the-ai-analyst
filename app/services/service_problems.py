@@ -16,7 +16,7 @@ MAX_PROBLEMS = 100
 TITLE_MAX = 200
 BODY_MAX = 500
 KEY_PATTERN = re.compile(r"[a-z0-9][a-z0-9._:-]{0,99}")
-SOURCE_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,30}:[A-Za-z0-9._-]{1,64}")
+SOURCE_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,30}(?::[A-Za-z0-9._-]{1,64}){1,3}")
 NO_LONGER_REPORTED = "No longer reported"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 

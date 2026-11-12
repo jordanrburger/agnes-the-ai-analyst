@@ -25,7 +25,7 @@ from connectors.claude_enterprise.client import AnalyticsApiError, AnalyticsClie
 from connectors.claude_enterprise.settings import MIN_BACKFILL_FROM
 from src.duckdb_conn import _open_duckdb
 from src.identifier_validation import validate_identifier
-from src.parquet_publish import atomic_publish_finalize, atomic_publish_temp_path
+from src.parquet_publish import atomic_publish_finalize, claim_publish_temp, discard_publish_temp
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -210,7 +210,7 @@ def _write_merged(
     order_by: str,
 ) -> tuple[int, int]:
     """Replace everything from ``keep_before`` on with ``new_rows``; keep older existing rows."""
-    tmp_path = atomic_publish_temp_path(parquet_path)
+    tmp_path = claim_publish_temp(parquet_path)
     conn = duckdb.connect(":memory:")
     try:
         columns = [name for name in schema.names]
@@ -229,7 +229,7 @@ def _write_merged(
         safe_tmp = str(tmp_path).replace("'", "''")
         conn.execute(f"COPY (SELECT * FROM ({select}) ORDER BY {order_by}) TO '{safe_tmp}' (FORMAT PARQUET)")
     except BaseException:
-        tmp_path.unlink(missing_ok=True)
+        discard_publish_temp(tmp_path)
         raise
     finally:
         conn.close()

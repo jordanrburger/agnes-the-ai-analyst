@@ -2257,6 +2257,9 @@ def _repl(
     turn's completion could not be confirmed (connection lost, stream cut):
     the session is kept so `agnes chat transcript <id>` can show what it saved.
     """
+    if once is not None and not once.replace("\ufeff", "").strip():
+        typer.echo("Nothing to send: the --once message is empty.", err=True)
+        raise typer.Exit(2)
     if topic is not None:
         if slug is None or session is not None or new:
             typer.echo("Error: --topic needs an agent slug and cannot be combined with --session or --new.", err=True)
@@ -3080,6 +3083,36 @@ def chat_sessions_rename(
         as_json,
         lambda: api_put_json(f"/api/chat/sessions/{encode_segment(chat_id)}/title", {"title": title}),
         lambda body: f'Renamed {chat_id} to "{body.get("title", title)}".',
+    )
+
+
+@sessions_app.command("model")
+def chat_sessions_model(
+    chat_id: str = typer.Argument(..., help="Conversation id"),
+    model: str | None = typer.Argument(None, help="Model to hold the conversation to; leave out to list the choices"),
+    auto: bool = typer.Option(False, "--auto", help="Clear the choice; the instance picks the model again"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Choose a conversation's model, or list the models you may choose.
+
+    Server-only: the models an admin allows and a conversation's choice are
+    server app-state, never pulled locally, so there is no --scope; the list
+    ends with `source: server`.
+    """
+    path = f"/api/chat/sessions/{encode_segment(chat_id)}/model"
+    if auto or model:
+        _mutate(
+            as_json,
+            lambda: api_put_json(path, {"model": None if auto else model}),
+            lambda body: f"{chat_id} runs on {body['model']}." if body.get("model") else f"{chat_id} is on automatic.",
+        )
+        return
+    _mutate(
+        as_json,
+        lambda: api_get_json("/api/chat/models"),
+        lambda body: (
+            ("\n".join(body.get("models") or []) or "No model can be chosen on this instance.") + "\nsource: server"
+        ),
     )
 
 

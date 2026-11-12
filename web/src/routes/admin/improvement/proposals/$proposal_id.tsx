@@ -29,6 +29,7 @@ import {
   reviewCountsOn,
   reviewRoles,
   reviewStatusOn,
+  teamHintOn,
 } from '../../../../features/improvement/paths'
 import { reviewKinds } from '../../../../features/improvement/proposalList'
 import { reviewFacets } from '../../../../features/improvement/review-facets'
@@ -44,6 +45,7 @@ import {
 import { PromoteDialog } from '../../../../features/improvement/PromoteDialog'
 import { RetargetDialog } from '../../../../features/improvement/RetargetDialog'
 import { RetiredTargetNote } from '../../../../features/improvement/RetiredTargetNote'
+import { SameItemNote } from '../../../../features/improvement/SameItemNote'
 import {
   approvalAddsNewItem,
   retiredTargetApproveLabel,
@@ -304,6 +306,7 @@ function ProposalRoute() {
       notes={(p) => (
         <>
           <RetiredTargetNote proposal={p} current={current.data ?? null} />
+          <SameItemNote proposal={p} current={current.data ?? null} />
           {proposalNotes(p, domains.data ?? [], handlers)}
         </>
       )}
@@ -316,7 +319,7 @@ function ProposalRoute() {
           readable: statusOn,
         })
       }
-      aside={(p) => proposalAside(p, domains.data ?? [])}
+      aside={(p) => proposalAside(p, domains.data ?? [], teamHintOn(bootstrap))}
       loading="Loading proposal"
       failed={<StateView state="failed" message="Failed to load this proposal." />}
       notFound={<StateView state="not_found" message="This proposal no longer exists." />}

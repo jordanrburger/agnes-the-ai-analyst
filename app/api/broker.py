@@ -990,6 +990,10 @@ def _agent_and_caller_for_ticket(
         return None, None
     agent_id = getattr(session, "agent_id", None)
     agent_row = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
+    if agent_row is not None:
+        from app.chat.copilot_choice import effective_agent
+
+        agent_row = effective_agent(agent_row, session)
     if agent_row is None:
         # No bound agent → both halves of the result are unused downstream
         # (every `caller_user_id` consumer sits behind `agent_row is not
@@ -2170,6 +2174,19 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         budget_headers = await _agent_policy_gate(
             row, agent_row, llm_scope_session or row.get("_session"), chat_cfg, model_err
         )
+    if (
+        is_completion
+        and native_copilot
+        and background_worker is None
+        and not (agent_row is not None and agent_row.get("model"))
+    ):
+        from app.chat.copilot_policy import claude_tiers
+        from app.chat.copilot_providers import default_model
+
+        if await asyncio.to_thread(
+            default_model, getattr(model_session, "surface", None)
+        ) is not None or not await asyncio.to_thread(claude_tiers):
+            raise HTTPException(status_code=403, detail={"code": "model_not_allowed"})
 
     # Opt-in LLM dispatcher (token-arbitrage PoC). When LLM_DISPATCHER_URL is
     # set, chat completions (POST /v1/messages) forward to the dispatcher

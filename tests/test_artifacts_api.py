@@ -18,6 +18,7 @@ on this backend.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException, Request
@@ -198,7 +199,7 @@ class FakeArtifactsRepo:
         """The owner typeahead's scoped owner set: the owners of what
         :meth:`list_view` would show, ignoring ``q``/``owner``/paging (the
         caller never passes them)."""
-        rows, _ = self.list_view(user_id, group_ids=group_ids, view=view, limit=1000, **filters)
+        rows, _ = self.list_view(user_id, group_ids=group_ids, view=view, limit=1000, **filters, include_everyone=True)
         seen: dict[str, dict] = {}
         for r in rows:
             seen.setdefault(
@@ -680,6 +681,15 @@ def created_pub(client: TestClient, auth_headers) -> dict:
 # ---------------------------------------------------------------------------
 # the plan's three named cases
 # ---------------------------------------------------------------------------
+def test_create_refuses_a_data_setting_it_would_otherwise_drop(client: TestClient, fake_service, auth_headers):
+    r = client.post(
+        "/api/artifacts",
+        json={"markdown": "# Q3", "data_settings": {"data_mode": "viewer", "refresh_min_intervals_s": 7200}},
+        headers=auth_headers,
+    )
+    assert r.status_code == 422, r.text
+
+
 def test_create_and_read_roundtrip(client: TestClient, fake_service, auth_headers):
     r = client.post("/api/artifacts", json={"markdown": "# Q3"}, headers=auth_headers)
     assert r.status_code == 201, r.text
@@ -973,6 +983,64 @@ def test_publish_response_reports_a_pinned_head(client: TestClient, auth_headers
     fake_repo._pubs[created_pub["id"]].update(head_mode="pinned", head_version=1)
     pinned = client.post(url, json={"markdown": "# v3", "base_version": 2}, headers=auth_headers).json()
     assert pinned["number"] == 3 and pinned["head_pinned"] is True and pinned["head_version"] == 1
+
+
+_SHEET_PAGE = (
+    '<html><body><a href="https://docs.google.com/spreadsheets/d/'
+    + "1" * 44
+    + '/edit" data-agnes-embed>Budget</a></body></html>'
+)
+_VIDEO_PAGE = '<html><body><a href="https://youtu.be/dQw4w9WgXcQ" data-agnes-embed>Demo</a></body></html>'
+
+
+def _embeds_switch(monkeypatch, on: bool) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "artifact_embeds" else real(name))
+
+
+def test_publish_warns_when_a_google_embed_will_only_be_a_link(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    _embeds_switch(monkeypatch, True)
+    url = f"/api/artifacts/{created_pub['id']}/versions"
+    static = client.post(url, json={"html": _SHEET_PAGE, "base_version": 1}, headers=auth_headers)
+    assert static.status_code == 201, static.text
+    assert static.json()["notices"] == []
+    fake_repo._pubs[created_pub["id"]].update(data_mode="viewer")
+    live = client.post(url, json={"html": _SHEET_PAGE, "base_version": 2}, headers=auth_headers)
+    assert [notice["code"] for notice in live.json()["notices"]] == ["embeds_google_hidden"]
+    assert "link instead" in live.json()["notices"][0]["message"]
+    fake_repo._pubs[created_pub["id"]].update(data_mode="none", form_responses=True)
+    forms = client.post(url, json={"html": _SHEET_PAGE, "base_version": 3}, headers=auth_headers)
+    assert [notice["code"] for notice in forms.json()["notices"]] == ["embeds_google_hidden"]
+
+
+def test_publish_does_not_warn_for_players_or_pages_without_embeds(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    _embeds_switch(monkeypatch, True)
+    fake_repo._pubs[created_pub["id"]].update(data_mode="viewer")
+    url = f"/api/artifacts/{created_pub['id']}/versions"
+    video = client.post(url, json={"html": _VIDEO_PAGE, "base_version": 1}, headers=auth_headers)
+    assert video.json()["notices"] == []
+    plain = client.post(url, json={"html": "<html><body>x</body></html>", "base_version": 2}, headers=auth_headers)
+    assert plain.json()["notices"] == []
+
+
+def test_publish_gives_no_notice_with_the_switch_off_and_create_lists_none(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    _embeds_switch(monkeypatch, False)
+    fake_repo._pubs[created_pub["id"]].update(data_mode="viewer")
+    url = f"/api/artifacts/{created_pub['id']}/versions"
+    off = client.post(url, json={"html": _SHEET_PAGE, "base_version": 1}, headers=auth_headers)
+    assert off.json()["notices"] == []
+    _embeds_switch(monkeypatch, True)
+    created = client.post("/api/artifacts", json={"html": _SHEET_PAGE}, headers=auth_headers)
+    assert created.status_code == 201, created.text
+    assert created.json()["notices"] == []
 
 
 def test_a_new_version_inherits_the_head_tags_and_an_explicit_empty_list_clears_them(client: TestClient, auth_headers):
@@ -1383,7 +1451,9 @@ def test_content_length_over_cap_is_413(_small_limits, client: TestClient, auth_
     _assert_too_large(r)
 
 
-def test_the_refusal_hint_names_the_setting_that_binds_each_path(_small_limits, monkeypatch, client: TestClient, auth_headers):
+def test_the_refusal_hint_names_the_setting_that_binds_each_path(
+    _small_limits, monkeypatch, client: TestClient, auth_headers
+):
     import app.instance_config as ic
     from app.middleware.artifacts_body_limit import _body_cap
 
@@ -1450,3 +1520,140 @@ def test_other_paths_are_not_limited(_small_limits, client: TestClient, auth_hea
         headers={**auth_headers, "Content-Type": "application/json"},
     )
     assert r.status_code != 413
+
+
+def test_instance_view_with_an_unreadable_space_is_still_refused(client: TestClient, auth_headers, monkeypatch):
+    monkeypatch.setattr("app.api.artifacts._spaces_on", lambda: True)
+    params = {"view": "instance", "space": "no-such-space"}
+    for path in ("/api/artifacts", "/api/artifacts/facets"):
+        r = client.get(path, params=params, headers=auth_headers)
+        assert r.status_code == 403, (path, r.text)
+        assert r.json()["detail"]["error"] == "admin_required"
+
+
+def test_space_fields_read_member_access_in_batches_of_a_thousand(monkeypatch):
+    from app.api import artifacts as api
+
+    members = [f"m{i:04d}" for i in range(2300)]
+    summary = {"spaces": {"s"}, "counts": {"s": members}, "memberships": {"m0001": ["s"]}}
+    spaces_repo = MagicMock()
+    spaces_repo.list_summaries.return_value = summary
+    monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces_repo)
+    batches: list[int] = []
+
+    def levels(user, artifacts, repo=None):
+        batches.append(len(artifacts))
+        assert len(artifacts) <= 1000
+        return {key: "read" for key in artifacts}
+
+    monkeypatch.setattr("app.artifacts.access.effective_levels", levels)
+    svc = MagicMock()
+    svc.repo.get_many.side_effect = lambda ids: {i: {"id": i, "title": i.upper(), "status": "final"} for i in ids}
+    rows = [{"id": "s"}, {"id": "m0001"}]
+    api._add_space_fields(object(), rows, svc)
+    assert batches == [1000, 1000, 301]
+    assert rows[0]["is_space"] is True
+    assert rows[0]["space_member_count"] == 2300
+    assert rows[0]["space_preview"] == ["M0000", "M0001", "M0002"]
+    assert rows[1]["space_preview"] is None
+    assert rows[1]["spaces"] == [{"id": "s", "title": "S"}]
+
+
+def test_space_preview_names_only_members_the_caller_can_open_in_space_order(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import artifacts as api
+
+    stored = {
+        "s": {"id": "s", "title": "Handbook", "status": "final"},
+        "b": {"id": "b", "title": "Budget", "status": "final"},
+        "x": {"id": "x", "title": "Salaries", "status": "final"},
+        "t": {"id": "t", "title": "Old", "status": "trashed"},
+        "a": {"id": "a", "title": "Travel", "status": "final"},
+        "e": {"id": "e", "title": "Expenses", "status": "final"},
+        "f": {"id": "f", "title": "Fourth", "status": "final"},
+    }
+    spaces_repo = SimpleNamespace(
+        list_summaries=lambda ids: {
+            "spaces": {"s"},
+            "counts": {"s": ["b", "x", "t", "a", "e", "f"]},
+            "memberships": {},
+        }
+    )
+    monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces_repo)
+    monkeypatch.setattr(
+        "app.artifacts.access.effective_levels",
+        lambda user, artifacts, repo=None: {key: None if key == "x" else "read" for key in artifacts},
+    )
+    svc = SimpleNamespace(repo=SimpleNamespace(get_many=lambda ids: {i: stored[i] for i in ids if i in stored}))
+    rows = [{"id": "s"}]
+    api._add_space_fields(object(), rows, svc)
+    assert (rows[0]["space_member_count"], rows[0]["space_locked_count"]) == (5, 1)
+    assert rows[0]["space_preview"] == ["Budget", "Travel", "Expenses"]
+
+
+def test_space_member_count_includes_locked_members_and_says_how_many(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import artifacts as api
+
+    stored = {
+        "s": {"id": "s", "title": "Handbook", "status": "final"},
+        "open": {"id": "open", "title": "Travel", "status": "final"},
+        "locked": {"id": "locked", "title": "Salaries", "status": "final"},
+        "gone": {"id": "gone", "title": "Old", "status": "trashed"},
+    }
+    summary = {"spaces": {"s"}, "counts": {"s": ["open", "locked", "gone", "deleted"]}, "memberships": {}}
+    monkeypatch.setattr(
+        "src.repositories.artifact_spaces_repo", lambda: SimpleNamespace(list_summaries=lambda ids: summary)
+    )
+    monkeypatch.setattr(
+        "app.artifacts.access.effective_levels",
+        lambda user, artifacts, repo=None: {key: None if key == "locked" else "read" for key in artifacts},
+    )
+    svc = SimpleNamespace(repo=SimpleNamespace(get_many=lambda ids: {i: stored[i] for i in ids if i in stored}))
+    rows = [{"id": "s"}, {"id": "open"}]
+    api._add_space_fields(object(), rows, svc)
+    assert (rows[0]["space_member_count"], rows[0]["space_locked_count"]) == (2, 1)
+    assert (rows[1]["space_member_count"], rows[1]["space_locked_count"]) == (None, None)
+
+
+def test_space_counts_only_name_spaces_the_caller_can_read(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import artifacts as api
+
+    stored = {
+        "open": {"id": "open", "title": "Handbook", "status": "final"},
+        "locked": {"id": "locked", "title": "Salaries", "status": "final"},
+        "gone": {"id": "gone", "title": "Old", "status": "trashed"},
+        "plain": {"id": "plain", "title": "Not a space", "status": "final"},
+        "big": {"id": "big", "title": "Policies", "status": "final"},
+    }
+    spaces_repo = SimpleNamespace(
+        list_summaries=lambda ids: {"spaces": {"open", "locked", "gone", "big"}, "counts": {}, "memberships": {}}
+    )
+    monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces_repo)
+    monkeypatch.setattr(
+        "app.artifacts.access.effective_levels",
+        lambda user, artifacts, repo=None: {key: None if key == "locked" else "read" for key in artifacts},
+    )
+    svc = SimpleNamespace(repo=SimpleNamespace(get_many=lambda ids: {i: stored[i] for i in ids if i in stored}))
+    counts = [
+        {"space": key, "count": n} for key, n in (("open", 2), ("locked", 5), ("gone", 1), ("plain", 1), ("big", 4))
+    ]
+    assert api._readable_space_counts(object(), svc, counts) == [
+        {"space": "big", "title": "Policies", "count": 4},
+        {"space": "open", "title": "Handbook", "count": 2},
+    ]
+    assert api._readable_space_counts(object(), svc, []) == []
+
+
+def test_space_facets_keep_naming_the_chosen_space_with_no_matches():
+    from app.api.artifacts import _with_chosen_space
+
+    counted = [{"space": "S1", "count": 4}]
+    assert _with_chosen_space(counted, "S2") == [*counted, {"space": "S2", "count": 0}]
+    assert _with_chosen_space(counted, "S1") == counted
+    assert _with_chosen_space(counted, None) == counted
+    assert _with_chosen_space(counted, "-unreadable-") == counted

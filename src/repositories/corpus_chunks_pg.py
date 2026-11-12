@@ -79,6 +79,10 @@ _MAX_FTS_TERMS = 8
 logger = logging.getLogger(__name__)
 
 
+class PartialCandidates(list):
+    partial = True
+
+
 def _without_stop_words(terms: list[str]) -> list[str]:
     from src.ingest.retrieval import _QUERY_STOP_TOKENS
 
@@ -600,17 +604,18 @@ class CorpusChunksPgRepository:
             terms = _without_stop_words(terms)
             if not terms:
                 return out
-            out.extend(
-                self._any_term_candidates_within_budget(
-                    conn,
-                    scope,
-                    terms,
-                    limit=limit - len(out),
-                    rank_cap=rank_cap,
-                    exclude_ids=[str(r["id"]) for r in out],
-                    path_prefix=path_prefix,
-                )
+            top_up = self._any_term_candidates_within_budget(
+                conn,
+                scope,
+                terms,
+                limit=limit - len(out),
+                rank_cap=rank_cap,
+                exclude_ids=[str(r["id"]) for r in out],
+                path_prefix=path_prefix,
             )
+            if top_up is None:
+                return PartialCandidates(out)
+            out.extend(top_up)
         return out
 
     def _any_term_candidates_within_budget(
@@ -623,7 +628,7 @@ class CorpusChunksPgRepository:
         rank_cap: int,
         exclude_ids: list[str],
         path_prefix: str | None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[dict[str, Any]] | None:
         started = time.monotonic()
         try:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_ANY_TERM_TIMEOUT_MS}"))
@@ -637,15 +642,16 @@ class CorpusChunksPgRepository:
                 path_prefix=path_prefix,
             )
         except sa.exc.OperationalError as exc:
-            if not exceeded_statement_bound(exc) or not exclude_ids:
+            if not exceeded_statement_bound(exc):
                 raise
             conn.rollback()
             logger.warning(
-                "any-term top-up timed out after %.1fs (terms=%d); returning the all-terms rows",
+                "any-term top-up timed out after %.1fs (terms=%d); returning %d all-terms rows as partial",
                 time.monotonic() - started,
                 len(terms),
+                len(exclude_ids),
             )
-            return []
+            return None
 
     @staticmethod
     def _path_prefix_clause(

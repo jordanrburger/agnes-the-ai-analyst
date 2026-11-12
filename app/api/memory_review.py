@@ -20,6 +20,7 @@ from app.instance_config import get_memory_config
 from app.services.admin_queue_notify import refreshes_admin_queue, request_refresh
 from app.services.memory_queue_counts import invalidate_counts
 from src.audit_helpers import log_safe
+from src.corporate_memory.check_drafting import gives_answer_away
 from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ROLE_RECHECK, ROLE_REGRESSION
 from src.corporate_memory.check_summary import (
     ANSWERS_EARLIER,
@@ -27,6 +28,8 @@ from src.corporate_memory.check_summary import (
     ANSWERS_PARTIAL,
     ArmSummary,
     CheckComparison,
+    EvaluationTally,
+    FairBar,
     arm_label,
     expectation_text,
     latest_arms,
@@ -51,7 +54,9 @@ from src.corporate_memory.curation import (
 from src.corporate_memory.decision_effects import decision_effects, decision_effects_on
 from src.corporate_memory.delivery import delivery_enabled, mark_disputed
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
-from src.corporate_memory.policy import SCOPE_KEEPING_ACTIONS
+from src.corporate_memory.knowledge_scope import TEAM_HINT_CHOICES_KEY, TEAM_HINT_GROUP_KEY, team_hint_scope_on
+from src.corporate_memory.neighbour_checks import fairly_scored, neighbour_hold, skipped_neighbours
+from src.corporate_memory.policy import SCOPE_HELD_KEY, SCOPE_KEEPING_ACTIONS, fair_scoring
 from src.corporate_memory.proposal_combine import merge_enabled
 from src.corporate_memory.retarget import retarget_to_memory
 from src.corporate_memory.review import (
@@ -64,7 +69,7 @@ from src.corporate_memory.review import (
     retire_item,
 )
 from src.corporate_memory.scope import MemoryReader
-from src.corporate_memory.sharing import DomainSharing
+from src.corporate_memory.sharing import SHARED_WITH_EVERYONE, SHARED_WITH_GROUPS, DomainSharing
 from src.corporate_memory.source_gap_promotion import (
     TO_MEMORY,
     SemanticEdit,
@@ -189,6 +194,11 @@ class MemoryEvaluationSummaryOut(BaseModel):
     baseline_rate: float | None
     candidate_rate: float | None
     finished_at: str | None
+    worse_from: Literal["own", "neighbour"] | None = Field(
+        None,
+        description="For a `regression`: `own` when one of the proposal's own checks got worse, `neighbour` when "
+        "only a neighbouring item's check did. Null otherwise, and while the `memory_check_fair_scoring` switch is off.",
+    )
 
 
 class MemoryCheckWaitOut(BaseModel):
@@ -332,6 +342,11 @@ class ConflictItemOut(BaseModel):
     title: str | None
 
 
+class TeamHintGroupOut(BaseModel):
+    id: str
+    name: str
+
+
 class MemoryProposalSummaryOut(BaseModel):
     id: str
     target_kind: str
@@ -350,6 +365,22 @@ class MemoryProposalSummaryOut(BaseModel):
     scope: str
     audience: str = Field(description="Deprecated: the same value as scope; removed in the next release.")
     audience_hint: str | None = None
+    team_hint_group: TeamHintGroupOut | None = Field(
+        None,
+        description="The group a proposal hinted as one team's knowledge was kept to, because its author is in only "
+        "that group. Null while the `memory_team_hint_scope` switch is off.",
+    )
+    team_hint_choices: list[TeamHintGroupOut] = Field(
+        default_factory=list,
+        description="For an open proposal hinted as one team's knowledge whose author is in several groups: those "
+        "groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is "
+        "off.",
+    )
+    single_person_org_wide: bool = Field(
+        False,
+        description="An open memory proposal that would reach everyone on evidence from one person. Always false "
+        "while `memory_team_hint_scope` is off.",
+    )
     domain_ids: list[str]
     conflict_item_ids: list[str]
     conflict_items: list[ConflictItemOut] = Field(
@@ -360,6 +391,11 @@ class MemoryProposalSummaryOut(BaseModel):
     )
     support_distinct_users: int
     evidence_count: int = 0
+    evidence_withdrawn_at: str | None = Field(
+        None,
+        description="When the proposal's last live evidence was withdrawn, while it has none left; such a proposal "
+        "is never approved automatically. Null otherwise, and while the `memory_check_fair_scoring` switch is off.",
+    )
     signal_kinds: dict[str, int] = Field(default_factory=dict)
     evidence_people: int = Field(
         0, description="How many people the live evidence comes from; the same count `evidence_summary.people` gives."
@@ -385,6 +421,21 @@ class MemoryProposalSummaryOut(BaseModel):
     semantic: SemanticEditOut | None = None
     evaluation: MemoryEvaluationSummaryOut | None = None
     check_wait: MemoryCheckWaitOut | None = None
+    needs_person: (
+        Literal["budget_too_small", "checks_never_ran", "revise_statement", "recheck_failed", "checks_out_of_tries"]
+        | None
+    ) = Field(
+        None,
+        description="Set when the checks cannot settle this proposal and a person decides: budget_too_small when "
+        "it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it "
+        "after its checks had already run three times, checks_never_ran when it was queued again and still got no "
+        "checks, revise_statement when it proposes the item's current statement unchanged, "
+        "recheck_failed when an applied item's own check stopped passing and this proposal asks a person to "
+        "revise or retire it. Null while the memory_check_recovery switch is off.",
+    )
+    failing_check: MemoryFailingCheckOut | None = Field(
+        None, description="For recheck_failed: the item's check that stopped passing and its last result."
+    )
     retargeted_from: str | None = None
     promoted_from_source_gap: bool = False
     gap_kind: Literal["fix", "knowledge"] | None = Field(
@@ -486,6 +537,24 @@ class MemoryVerificationOut(BaseModel):
     worse_checks: list[MemoryWorseCheckOut] = Field(
         description="Checks that got more answers wrong with the proposal than without it."
     )
+    unstable_checks: list[MemoryWorseCheckOut] = Field(
+        default_factory=list,
+        description="Neighbouring items' checks left out of the verdict because they did not pass cleanly with "
+        "their own item before this evaluation; each item is re-checked. Empty while the "
+        "`memory_check_fair_scoring` switch is off.",
+    )
+    neighbour_hold: Literal["recheck_pending", "unreliable", "recheck_missing"] | None = Field(
+        None,
+        description="For a verified result reached by leaving out an unreliable neighbouring check whose item is "
+        "still active: `recheck_pending` while that check's re-check has not settled, `unreliable` when the "
+        "re-check did not pass cleanly, `recheck_missing` when no re-check ran within 3 days. Automatic approval "
+        "waits in every case; after `unreliable` or `recheck_missing` the proposal waits for a person.",
+    )
+    neighbour_margin: float | None = Field(
+        None,
+        description="How far a neighbouring item's check must drop to fail the proposal (the evaluation's margin); "
+        "null while the `memory_check_fair_scoring` switch is off, when any drop fails.",
+    )
     stopped_early: bool = Field(
         False,
         description="The check stopped once the proposal could no longer pass, so the remaining runs were not paid for. "
@@ -581,6 +650,11 @@ class MemoryRevisionOut(BaseModel):
     created_at: str | None
 
 
+class MemoryFailingCheckOut(BaseModel):
+    question: str
+    result: str | None = Field(None, description="The last re-check's result, such as `1/3 passes`.")
+
+
 class MemoryItemOpenProposalOut(BaseModel):
     id: str
     action: str
@@ -600,6 +674,11 @@ class MemoryRetirementOut(BaseModel):
 
 
 class MemoryItemDetailOut(MemoryItemOut):
+    failing_proposal_id: str | None = Field(
+        None,
+        description="The open proposal that asks a person to revise or retire this item because its check stopped "
+        "passing. Null while the memory_check_recovery switch is off.",
+    )
     retirement: MemoryRetirementOut | None = Field(
         None,
         description="Who retired the item, why and through which proposal, while memory decision effects are on "
@@ -679,6 +758,12 @@ class MemoryCheckOut(BaseModel):
     status: str
     runs_per_check: int
     created_at: str | None
+    may_give_away_answer: bool = Field(
+        False,
+        description="Most of what a right answer says already appears in the question, so the check may pass with "
+        "or without the change. Shown only while the `memory_check_fair_scoring` switch is on; it never drops the "
+        "check or changes its verdict.",
+    )
 
 
 class MemoryCheckRunOut(BaseModel):
@@ -941,7 +1026,37 @@ def _evaluation(row: dict[str, Any] | None) -> dict[str, Any] | None:
         "baseline_rate": row.get("baseline_rate"),
         "candidate_rate": row.get("candidate_rate"),
         "finished_at": _iso(row.get("finished_at")),
+        "worse_from": _worse_from(row),
     }
+
+
+def _worse_from(row: Mapping[str, Any]) -> str | None:
+    if row.get("reason") != "regression" or not fair_scoring(get_memory_config()):
+        return None
+    roles = {c.role for c in _check_tally(row)[0].worse}
+    if ROLE_PROPOSAL in roles:
+        return "own"
+    return "neighbour" if ROLE_REGRESSION in roles else None
+
+
+def _check_tally(row: Mapping[str, Any]) -> tuple[EvaluationTally, bool]:
+    runs = memory_checks_repo().runs_for_evaluation(row["id"], reader=MemoryReader.organisation())
+    if not fair_scoring(get_memory_config()) or not fairly_scored(runs):
+        return tally_evaluation(runs), False
+    bar = FairBar(float(row["margin"]), int(row["runs_per_arm"]))
+    return tally_evaluation(runs, fair=bar, skip=skipped_neighbours(runs)), True
+
+
+def _hold_state(row: Mapping[str, Any]) -> str | None:
+    hold = neighbour_hold(row)
+    return hold.state if hold else None
+
+
+def _with_withdrawal(evidence: dict[str, dict[str, Any]], ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+    if not fair_scoring(get_memory_config()):
+        return evidence
+    withdrawn = improvement_proposals_repo().evidence_withdrawn_at(ids, reader=MemoryReader.organisation())
+    return {i: {**(evidence.get(i) or {}), "withdrawn_at": withdrawn.get(i)} for i in ids}
 
 
 def _curator_sets(rows: Sequence[dict[str, Any]]) -> list[frozenset[str]]:
@@ -979,6 +1094,35 @@ def _gap_route(
     return {"to": "admins", "metric_id": metric_id, "owner_user_id": None, "owner_name": None}
 
 
+def _team_group(raw: Any) -> dict[str, str] | None:
+    if not isinstance(raw, Mapping) or not raw.get("id") or not raw.get("name"):
+        return None
+    return {"id": str(raw["id"]), "name": str(raw["name"])}
+
+
+def _reaches_everyone(shared_with: Mapping[str, Any]) -> bool:
+    from src.db import SYSTEM_EVERYONE_GROUP
+
+    if shared_with["kind"] == SHARED_WITH_EVERYONE:
+        return True
+    return shared_with["kind"] == SHARED_WITH_GROUPS and SYSTEM_EVERYONE_GROUP in shared_with["groups"]
+
+
+def _team_hint_fields(row: Mapping[str, Any], scope: str, people: int, everyone: bool) -> dict[str, Any]:
+    if not team_hint_scope_on():
+        return {"team_hint_group": None, "team_hint_choices": [], "single_person_org_wide": False}
+    payload = row.get("payload") or {}
+    open_memory = row["status"] in OPEN_STATUSES and row["target_kind"] == TARGET_KIND_MEMORY
+    group = _team_group(payload.get(TEAM_HINT_GROUP_KEY))
+    held = open_memory and scope == "all" and payload.get(SCOPE_HELD_KEY) is True
+    choices = [g for g in map(_team_group, payload.get(TEAM_HINT_CHOICES_KEY) or []) if g] if held else []
+    return {
+        "team_hint_group": group if group and scope == f"group:{group['id']}" else None,
+        "team_hint_choices": choices,
+        "single_person_org_wide": open_memory and everyone and people == 1,
+    }
+
+
 def _checks_shown(row: Mapping[str, Any]) -> bool:
     from src.session_analysis.skill_checks import skill_apply_enabled
 
@@ -1004,6 +1148,7 @@ def _summary(
     scope = str(payload.get("scope") or payload.get("audience") or "all")
     domain_ids = list(payload.get("domain_ids") or [])
     gap = row["target_kind"] == TARGET_KIND_SOURCE_GAP
+    shared_with = sharing.describe(scope, domain_ids).as_dict()
     return {
         "gap_kind": gap_kind(payload) if gap else None,
         "routed_to": _gap_route(payload, owners or {}, names or {}, owner_reach or {}) if gap and row["status"] in OPEN_STATUSES else None,
@@ -1018,6 +1163,7 @@ def _summary(
         "scope": scope,
         "audience": scope,
         "audience_hint": payload.get("audience_hint"),
+        **_team_hint_fields(row, scope, int((evidence or {}).get("people") or 0), _reaches_everyone(shared_with)),
         "domain_ids": domain_ids,
         "conflict_item_ids": list(payload.get("conflict_item_ids") or []),
         "conflict_items": []
@@ -1025,11 +1171,12 @@ def _summary(
         else [{"id": i, "title": item_titles.get(i)} for i in _conflict_ids(row)],
         "support_distinct_users": int(row.get("support_distinct_users") or 0),
         "evidence_count": int((evidence or {}).get("evidence_count") or 0),
+        "evidence_withdrawn_at": _iso((evidence or {}).get("withdrawn_at")),
         "signal_kinds": dict((evidence or {}).get("signal_kinds") or {}),
         "evidence_people": int((evidence or {}).get("people") or 0),
         "evidence_conversations": int((evidence or {}).get("conversations") or 0),
         "evidence_added_by": _reviewer_names((evidence or {}).get("reviewer_ids") or [], names or {}),
-        "shared_with": sharing.describe(scope, domain_ids).as_dict(),
+        "shared_with": shared_with,
         "directive_findings": list(row.get("directive_findings") or []),
         "policy_decision": row.get("policy_decision"),
         "decided_by": row.get("decided_by"),
@@ -1040,6 +1187,8 @@ def _summary(
         "semantic": _semantic(payload) if row["target_kind"] == SEMANTIC_TARGET_KIND else None,
         "evaluation": _evaluation(evaluation) if _checks_shown(row) else None,
         "check_wait": {**wait, "runs_at": _iso(wait["runs_at"])} if wait else None,
+        "needs_person": _needs_person(payload),
+        "failing_check": _failing_check(payload),
         "retargeted_from": payload.get("retargeted_from"),
         "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
         "can_decide": can_decide,
@@ -1123,7 +1272,7 @@ def _effects(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, d
 def _findings_on() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("session_analysis_topic_findings"))
+    return bool(switch_value("session_analysis"))
 
 
 def _skill_proposals_on() -> bool:
@@ -1231,7 +1380,7 @@ def _worse_check(comparison: CheckComparison, reviewer: _Reviewer) -> MemoryWors
 def _verification(row: dict[str, Any] | None, reviewer: _Reviewer) -> MemoryVerificationOut | None:
     if row is None:
         return None
-    tally = tally_evaluation(memory_checks_repo().runs_for_evaluation(row["id"], reader=MemoryReader.organisation()))
+    tally, fair = _check_tally(row)
     fields = {
         **_fields(MemoryVerificationOut, row, "started_at"),
         "reason": _evaluation_reason(row),
@@ -1241,6 +1390,9 @@ def _verification(row: dict[str, Any] | None, reviewer: _Reviewer) -> MemoryVeri
         "baseline_passes": tally.without_item.passes if tally.without_item else None,
         "baseline_attempts": tally.without_item.attempts if tally.without_item else None,
         "worse_checks": [_worse_check(c, reviewer) for c in tally.worse],
+        "neighbour_margin": float(row["margin"]) if fair else None,
+        "unstable_checks": [_worse_check(c, reviewer) for c in tally.skipped] if fair else [],
+        "neighbour_hold": _hold_state(row) if fair and tally.skipped else None,
         "stopped_early": tally.stopped_early,
     }
     return MemoryVerificationOut.model_validate({**fields, "evaluation_id": row["id"]})
@@ -1307,6 +1459,20 @@ def _conversation_url(row: dict[str, Any], reviewer: _Reviewer, chats: Mapping[s
     )
 
 
+def _needs_person(payload: Mapping[str, Any]) -> str | None:
+    from src.corporate_memory.check_recovery import NEEDS_PERSON_REASONS, recovery_on
+    from src.repositories.improvement_proposals_pg import NEEDS_PERSON_KEY
+
+    reason = payload.get(NEEDS_PERSON_KEY)
+    return reason if reason in NEEDS_PERSON_REASONS and recovery_on() else None
+
+
+def _failing_check(payload: Mapping[str, Any]) -> dict[str, Any] | None:
+    from src.corporate_memory.check_recovery import failing_check
+
+    return failing_check(payload) if _needs_person(payload) else None
+
+
 def _check_waits(proposal_ids: Sequence[str]) -> dict[str, dict]:
     config = get_memory_config()
     if config is None or not proposal_ids:
@@ -1328,10 +1494,17 @@ def _proposal(
 ) -> MemoryProposalOut:
     latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
     wait = _check_waits([row["id"]]).get(row["id"])
-    evidence = _visible_evidence(
-        improvement_proposals_repo().evidence_summary([row["id"]], reader=MemoryReader.organisation()).get(row["id"]),
-        withheld=withhold_evidence,
-    )
+    evidence = _with_withdrawal(
+        {
+            row["id"]: _visible_evidence(
+                improvement_proposals_repo()
+                .evidence_summary([row["id"]], reader=MemoryReader.organisation())
+                .get(row["id"]),
+                withheld=withhold_evidence,
+            )
+        },
+        [row["id"]],
+    )[row["id"]]
     rows = row.get("evidence") or []
     owners = _gap_owners([row])
     owner_reach = _gap_reach([row])
@@ -1410,7 +1583,13 @@ def _evidence_summary(rows: Sequence[dict[str, Any]], counts: Mapping[str, Any])
 
 def _check(row: dict[str, Any]) -> MemoryCheckOut:
     expected, forbidden = expectation_text(row.get("expectations") or {})
-    fields = {**_fields(MemoryCheckOut, row, "created_at"), "expected_answer": expected, "must_not_say": forbidden}
+    fields = {
+        **_fields(MemoryCheckOut, row, "created_at"),
+        "expected_answer": expected,
+        "must_not_say": forbidden,
+        "may_give_away_answer": fair_scoring(get_memory_config())
+        and gives_answer_away(str(row.get("question") or ""), (row.get("expectations") or {}).get("must_state")),
+    }
     return MemoryCheckOut.model_validate(fields)
 
 
@@ -1509,6 +1688,19 @@ def _openable_proposal(proposal_id: str | None, reviewer: _Reviewer) -> str | No
         return None
     proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     return proposal_id if proposal is not None and reviewer.sees_proposal(proposal) else None
+
+
+def _failing_proposal_id(item_id: str, visible: Sequence[MemoryItemOpenProposalOut]) -> str | None:
+    from src.corporate_memory.check_recovery import NEEDS_RECHECK, recovery_on
+    from src.repositories.improvement_proposals_pg import NEEDS_PERSON_KEY
+
+    if not recovery_on():
+        return None
+    rows = improvement_proposals_repo().open_with_payload_value(
+        target_kind="memory", key=NEEDS_PERSON_KEY, value=NEEDS_RECHECK, reader=MemoryReader.organisation()
+    )
+    shown = {proposal.id for proposal in visible}
+    return next((row["id"] for row in rows if row.get("target_id") == item_id and row["id"] in shown), None)
 
 
 def _open_proposals(item_id: str, reviewer: _Reviewer) -> list[MemoryItemOpenProposalOut]:
@@ -1764,7 +1956,9 @@ def list_memory_proposals(
     sharing = DomainSharing.load()
     owners = _gap_owners(rows)
     owner_reach = _gap_reach(rows)
-    evidence = {r["id"]: _visible_evidence(evidence.get(r["id"]), withheld=reviewer.owns_only(r)) for r in rows}
+    evidence = _with_withdrawal(
+        {r["id"]: _visible_evidence(evidence.get(r["id"]), withheld=reviewer.owns_only(r)) for r in rows}, ids
+    )
     reviewers = [user_id for counts in evidence.values() for user_id in counts.get("reviewer_ids") or []]
     names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers, *_cosigner_ids(rows)])
     waits = _check_waits(ids) if target_kind == "memory" else {}
@@ -1858,6 +2052,10 @@ def decide_memory_proposal(
     skill_target_pending` while the Store skill it updates has a version under review, and `422
     skill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404
     proposal_not_found` while the `session_analysis_skill_proposals` switch is off.
+
+    A source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and while curator
+    routing (`memory_curator_routing`) is on, `approve` resolves a gap that needs a fix at the source
+    (`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.
     """
     row = _proposal_or_404(proposal_id)
     if body.decision == "approve" and row.get("target_kind") == TARGET_KIND_SKILL:
@@ -2230,6 +2428,7 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
     names = _user_names(
         [*(e.get("user_id") for e in evidence), *(r.get("created_by") for r in revisions), row.get("retired_by")]
     )
+    open_proposals = _open_proposals(item_id, reviewer)
     return MemoryItemDetailOut.model_validate(
         {
             **_item(row, hidden, DomainSharing.load()).model_dump(),
@@ -2238,7 +2437,8 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
             "evidence": []
             if reviewer.withholds_quotes(row["domain_ids"])
             else _evidence_list(evidence, names, reviewer),
-            "open_proposals": _open_proposals(item_id, reviewer),
+            "open_proposals": open_proposals,
+            "failing_proposal_id": _failing_proposal_id(item_id, open_proposals),
         }
     )
 

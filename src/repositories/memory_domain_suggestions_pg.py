@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Optional
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+_PENDING_LOCK_NAMESPACE = 912
+
 
 class MemoryDomainSuggestionsPgRepository:
     """Postgres twin of ``MemoryDomainSuggestionsRepository``."""
@@ -62,6 +64,37 @@ class MemoryDomainSuggestionsPgRepository:
                 },
             )
         return sid
+
+    def create_or_get_pending(
+        self, *, name: str, description: Optional[str] = None,
+        rationale: Optional[str] = None, created_by: Optional[str] = None,
+    ) -> tuple[str, bool]:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(:ns, hashtext(:key))"),
+                {"ns": _PENDING_LOCK_NAMESPACE, "key": f"{created_by or ''}:{name}"},
+            )
+            existing = conn.execute(
+                sa.text(
+                    "SELECT id FROM memory_domain_suggestions "
+                    "WHERE created_by IS NOT DISTINCT FROM :created_by AND name = :name "
+                    "AND status = 'pending' ORDER BY created_at, id LIMIT 1"
+                ),
+                {"created_by": created_by, "name": name},
+            ).scalar()
+            if existing:
+                return existing, False
+            sid = f"sug_{uuid.uuid4().hex[:12]}"
+            conn.execute(
+                sa.text(
+                    "INSERT INTO memory_domain_suggestions "
+                    "(id, name, description, rationale, status, created_by) "
+                    "VALUES (:id, :name, :description, :rationale, 'pending', :created_by)"
+                ),
+                {"id": sid, "name": name, "description": description,
+                 "rationale": rationale, "created_by": created_by},
+            )
+            return sid, True
 
     def get(self, sid: str) -> Optional[Dict[str, Any]]:
         """Fetch a single suggestion by id. Includes resolved rows."""

@@ -61,6 +61,8 @@ def _output(response, artifact_id: str, as_json: bool, *, published: bool = Fals
     for row in body.get("data", [body]):
         typer.echo(f"{row.get('id', row.get('number', ''))}  {row.get('title', '')}")
     typer.echo("source: server")
+    for notice in body.get("notices") or []:
+        typer.echo(f"note: {notice.get('message')}", err=True)
     if published:
         pinned_head_notice(body, artifact_id, body.get("published_version"))
 

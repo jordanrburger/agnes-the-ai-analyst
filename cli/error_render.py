@@ -303,6 +303,20 @@ def super_admin_refusal_text(detail: Any) -> str | None:
     return f"{detail.get('message') or SUPER_ADMIN_REQUIRED}\n  hint: {SUPER_ADMINS_HINT}"
 
 
+def message_refusal_text(detail: Any) -> str | None:
+    if not isinstance(detail, dict):
+        return None
+    message = detail.get("message")
+    if not isinstance(message, str) or not message.strip():
+        return None
+    code = next((v for v in (detail.get("error"), detail.get("code"), detail.get("reason")) if isinstance(v, str) and v), None)
+    text = f"{message} ({code})" if code else message
+    hint = detail.get("hint")
+    if isinstance(hint, str) and hint.strip():
+        return f"{text}\n  hint: {hint}"
+    return text
+
+
 CREDENTIAL_REFUSAL_CODES = frozenset(
     {
         "stack_surface_credential",

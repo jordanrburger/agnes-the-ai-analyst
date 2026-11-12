@@ -55,18 +55,23 @@ export const Route = createFileRoute('/admin/session-analysis')({
 
 function SessionAnalysisRoute() {
   const search = Route.useSearch()
-  const resolved = resolve(search)
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => sessionAnalysisApi(api), [api])
   const queryClient = useQueryClient()
-  const currentList = listKey(search)
   const [opened, setOpened] = useState<{ list: string; row: FacetRow } | null>(null)
-  const openRow = opened && opened.list === currentList ? opened.row : null
   const [openTopic, setOpenTopic] = useState<Topic | null>(null)
   const [prompt, setPrompt] = useState(false)
   const [confirmingRun, setConfirmingRun] = useState(false)
   const [changesTerm, setChangesTerm] = useState('')
+
+  const status = useQuery({
+    queryKey: ['admin-session-analysis', 'status'],
+    queryFn: () => client.status(),
+  })
+  const resolved = resolve(search)
+  const currentList = listKey(search)
+  const openRow = opened && opened.list === currentList ? opened.row : null
 
   const summary = useQuery({
     queryKey: [
@@ -87,12 +92,8 @@ function SessionAnalysisRoute() {
     placeholderData: keepPreviousData,
     retry: (failures, error) => !needsPostgres(error) && failures < 1,
   })
-  const status = useQuery({
-    queryKey: ['admin-session-analysis', 'status'],
-    queryFn: () => client.status(),
-  })
   const topics = useTopics(client)
-  const needsAttention = Boolean(status.data?.needs_attention) && resolved.view === 'overview'
+  const needsAttention = resolved.view === 'overview'
   const findingsOn = topicFindingsOn(bootstrap)
   const attentionFindings = useAttentionFindings(client, needsAttention && findingsOn)
   const hierarchy = status.data?.hierarchy ?? false
@@ -159,7 +160,6 @@ function SessionAnalysisRoute() {
     onPrompt: () => setPrompt(true),
     filters,
     audience,
-    startedBy: status.data?.started_by ?? false,
     conversations,
     audit,
     topics,

@@ -23,6 +23,8 @@ def skips_prompt(tool: str | None, arguments: dict | None, user: Any) -> bool:
 def _creates_private_artifact(arguments: dict) -> bool:
     from app.instance_config import artifacts_config
 
+    if arguments.get("data_settings"):
+        return False
     visibility = arguments.get("visibility") or artifacts_config()["default_visibility"]
     return visibility == "instance"
 

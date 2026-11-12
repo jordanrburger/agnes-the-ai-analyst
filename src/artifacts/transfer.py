@@ -367,6 +367,7 @@ class ArtifactEntry(_Model):
     reader_menu: bool
     reader_menu_hidden: list[str] = Field(default_factory=list)
     form_responses: bool
+    live_cursors: bool = True
     design_system_ref: str | None = None
     content_system_ref: str | None = None
     writing_style_ref: str | None = None

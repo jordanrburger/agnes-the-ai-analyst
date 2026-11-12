@@ -28,7 +28,6 @@ import logging
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import cache
 from html.parser import HTMLParser
@@ -65,6 +64,7 @@ from app.instance_config import (
     get_compact_agent_panel_enabled,
     get_contribute_skill_enabled,
     get_data_app_discuss_chat_enabled,
+    get_data_app_trash_enabled,
     get_inline_agent_output_enabled,
     get_instance_brand,
     get_instance_brand_short,
@@ -102,6 +102,7 @@ from app.web.nav_availability import (
     issue_reporting_available,
     notifications_nav_enabled,
     personal_agent_conversation_agent_id,
+    workflow_authoring_available,
     workflows_available,
 )
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
@@ -111,9 +112,8 @@ from app.web.router import _build_context
 from app.web.shell_templates import templates
 from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
+from src.request_memo import ensure_request_memo, request_memo_scope
 from src.service_accounts import is_service_account, service_accounts_v2_enabled
-from src.request_memo import active as request_memo_active
-from src.request_memo import request_memo, request_memo_scope
 
 log = logging.getLogger(__name__)
 
@@ -163,7 +163,7 @@ def _cant_answer_reports_available() -> bool:
 def _topic_findings_available() -> bool:
     from app.switches import switch_value
 
-    return _corporate_memory_available() and bool(switch_value("session_analysis_topic_findings"))
+    return _corporate_memory_available() and bool(switch_value("session_analysis"))
 
 
 def _review_counts_enabled() -> bool:
@@ -299,6 +299,12 @@ def _teams_bot_enabled() -> bool:
     return teams_enabled()
 
 
+def _data_app_jobs_enabled() -> bool:
+    from src.data_apps.jobs import jobs_enabled
+
+    return jobs_enabled()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge": lambda: get_knowledge_enabled(),
     "knowledge_decisions": lambda: get_knowledge_enabled() and company_decisions_available(),
@@ -329,9 +335,10 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_channels": _chat_channels_available,
     "collaborative_sessions": _collaborative_sessions_available,
     "agent_handoff_chains": _agent_handoff_chains_available,
-    "agent_workflows": workflows_available,
+    "agent_workflows_authoring": workflow_authoring_available,
     "telemetry_health": _telemetry_health_enabled,
     "service_accounts_v2": service_accounts_v2_enabled,
+    "data_app_jobs": _data_app_jobs_enabled,
     "open_counts": _open_counts_enabled,
     "issue_triage": _issue_triage_enabled,
     "teams_bot": _teams_bot_enabled,
@@ -340,6 +347,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
     "personal_artifact_agent": _personal_agent_available,
+    "agent_workflows": lambda _request, user: workflows_available(user),
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {
@@ -354,6 +362,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "email_login",
         "data_apps",
         "agent_workflows",
+        "agent_workflows_authoring",
         "telemetry_health",
         "open_counts",
         "debug",
@@ -1118,16 +1127,22 @@ def _service_account_exists(service_account_id: str, user: dict[str, Any]) -> bo
 def _data_app_exists(slug: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_apps_repo
 
-    row = data_apps_repo().get_by_slug(slug)
-    return row is not None and row.get("state") != "linked_hidden"
+    row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if row is None or row.get("state") == "linked_hidden":
+        return False
+    if row.get("trashed_at") is not None:
+        from app.api.data_apps import _trash_visible_to
+
+        return _trash_visible_to(user, row)
+    return True
 
 
 def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
     from app.auth.data_app_viewer import can_view_data_app
     from src.repositories import data_apps_repo
 
-    row = data_apps_repo().get_by_slug(slug)
-    if row is None or can_view_data_app(user["id"], row):
+    row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if row is None or row.get("trashed_at") is not None or can_view_data_app(user["id"], row):
         return None
     return f"not_shared:data app:{slug}"
 
@@ -1137,9 +1152,10 @@ def _workflow_readable(artifact_id: str, user: dict[str, Any]) -> bool:
 
     from app.artifacts.access import effective_level
     from src.repositories import artifacts_repo, workflow_authority_repo, workflows_repo
+    from src.workflows import exposure
 
     artifact = artifacts_repo().get(artifact_id)
-    if artifact is None or workflows_repo().get(artifact_id) is None:
+    if artifact is None or not exposure.can_see(user, workflows_repo().get(artifact_id)):
         return False
     if effective_level(user, artifact) is not None:
         return True
@@ -2130,6 +2146,7 @@ def build_bootstrap(
     from app.chat.copilot_policy import copilot_enabled
     from app.chat.early_admission import enabled as early_admission_enabled
     from app.switches import switch_value
+    from src.repositories import use_pg
 
     chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
     copilot = copilot_enabled(chat_config)
@@ -2140,6 +2157,7 @@ def build_bootstrap(
         "company_decisions": company_decisions_available(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
+        "data_app_trash": get_data_app_trash_enabled() and use_pg(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
@@ -2155,8 +2173,10 @@ def build_bootstrap(
         "mcp_display_names": bool(switch_value("mcp_display_names")),
         "sharepoint_parent_scope_proposal": bool(switch_value("sharepoint_parent_scope_proposal")),
         "quick_search": bool(switch_value("quick_search")),
+        "artifact_embeds": bool(switch_value("artifact_embeds")),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
         "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
+        "owned_groups": bool(switch_value("owned_groups")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -2227,8 +2247,12 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["five_tabs"] = True
     if switch_value("review_status_column"):
         roles["review_status"] = True
+    if switch_value("memory_team_hint_scope"):
+        roles["team_hint"] = True
     if _cant_answer_reports_available():
         roles["data_requests"] = True
+    if _corporate_memory_available() and switch_value("memory_curator_routing"):
+        roles["curator_routing"] = True
     if curator_tools_on():
         curated = curated_domain_ids(user)
         roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}
@@ -2382,7 +2406,7 @@ def render_shell(
     error_page: Mapping[str, Any] | None = None,
     not_found: bool = False,
 ) -> Response:
-    with nullcontext() if request_memo_active() else request_memo():
+    with ensure_request_memo():
         token = get_or_mint_web_csrf(request)
         ctx = _build_context(request, user=user)
         dev_server = dev_server_from_env()

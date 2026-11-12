@@ -11,6 +11,7 @@ import {
 import {
   Trash2,
   BarChart3,
+  Bell,
   Coins,
   Database,
   FileText,
@@ -21,6 +22,7 @@ import {
   ShieldCheck,
   Table,
   Terminal,
+  Timer,
   Users,
 } from '@keboola/design/icons'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -49,6 +51,7 @@ import { humanError } from '../../api/errorMessages'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { CompactDropZone } from './CompactDropZone'
 import { DeploymentsSection } from './deployments'
+import { JobsSection } from './jobs'
 import {
   FILES_CACHE_CUSTOM,
   FILES_CACHE_OPTIONS,
@@ -59,6 +62,7 @@ import {
   filesCacheSecondsToSave,
 } from './cacheTtl'
 import { FilesUnavailableNotice } from './FilesUnavailableNotice'
+import { AlertsSection } from './AlertsSection'
 import { LabelsSection } from './LabelsSection'
 import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
@@ -1428,6 +1432,16 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       collapsible: 'closed',
       body: <DeploymentsSection api={ctx.api} app={app} canChat={ctx.canChat} />,
     })
+    if (!app.is_draft && app.repo_mode === 'internal') {
+      sections.push({
+        id: 'jobs',
+        icon: <Timer aria-hidden size={16} />,
+        title: 'Jobs',
+        meta: 'Commands the app runs on a schedule',
+        collapsible: 'closed',
+        body: <JobsSection api={ctx.api} app={app} />,
+      })
+    }
     if (!app.is_draft) {
       sections.push({
         id: 'data-tables',
@@ -1465,6 +1479,16 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
           body: <QueryCostSection api={ctx.api} app={app} />,
         })
       }
+    }
+    if (app.alerts_available) {
+      sections.push({
+        id: 'alerts',
+        icon: <Bell aria-hidden size={16} />,
+        title: 'Alerts',
+        meta: 'Tell the owner when a deploy succeeds or fails and when the app errors',
+        collapsible: 'closed',
+        body: <AlertsSection api={ctx.api} app={app} />,
+      })
     }
     sections.push({
       id: 'logs',

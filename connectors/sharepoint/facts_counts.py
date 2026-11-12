@@ -5,7 +5,12 @@ from collections.abc import Sequence
 from typing import Any, Dict, Optional, Tuple
 
 from connectors.sharepoint.document_dates import document_date
-from connectors.sharepoint.facts_exclusions import collection_ids_for, excluded_path_filter
+from connectors.sharepoint.facts_exclusions import (
+    collection_ids_for,
+    excluded_path_filter,
+    modified_before,
+    resolve_extract_since,
+)
 from connectors.sharepoint.facts_ledger import is_current_version, is_up_to_date
 from connectors.sharepoint.facts_ontology import ontology_vocabulary, render_ontology
 from connectors.sharepoint.facts_pass_limits import facts_reread_cost_estimate
@@ -92,11 +97,14 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
     sources_repo = corpus_file_sources_repo()
 
     wanted = {str(d) for d in doc_ids} if doc_ids else None
+    since = None if wanted is not None else resolve_extract_since(connection)
     pending = 0
     older_version = 0
     corpus_ids = collection_ids_for(connection)
     for row in sources_repo.pending_extraction_candidates(corpus_ids, **excluded_path_filter(connection)):
         if wanted is not None and str(row.get("source_doc_id")) not in wanted:
+            continue
+        if modified_before(row.get("source_modified_at"), since):
             continue
         file_id = str(row["file_id"])
         entry = docs_state.get(file_id)

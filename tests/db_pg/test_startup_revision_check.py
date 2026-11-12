@@ -874,9 +874,9 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
             table: conn.execute(sa.text(f"SELECT to_jsonb(t) FROM {table} t")).scalars().all() for table in preserved
         }
         for row in before["chat_sessions"]:
-            row["shared_reads"] = None
+            row.update(shared_reads=None, model=None)
         for row in before["users"]:
-            row.update(owner_group_id=None, purpose=None, own_group_id=None)
+            row.update(owner_group_id=None, purpose=None, own_group_id=None, job_scopes=[])
         for row in before.get("copilot_background_runs", []):
             row["parent_executor_kind"] = "native"
 

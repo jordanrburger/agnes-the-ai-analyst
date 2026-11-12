@@ -864,6 +864,7 @@ _EMPTY_FLEET_FACTS: Dict[str, Any] = {
     "docs_skipped_no_text": None,
     "docs_skipped_not_indexed": None,
     "docs_skipped_excluded": None,
+    "docs_skipped_before_since": None,
     "docs_skipped_garbled_text": None,
     "docs_skipped_too_large_tabular": None,
     "facts_failed": None,
@@ -1032,6 +1033,7 @@ def _fleet_facts(
             out["docs_skipped_no_text"] = final_facts.get("docs_skipped_no_text")
             out["docs_skipped_not_indexed"] = final_facts.get("docs_skipped_not_indexed")
             out["docs_skipped_excluded"] = final_facts.get("docs_skipped_excluded")
+            out["docs_skipped_before_since"] = final_facts.get("docs_skipped_before_since")
             out["docs_skipped_garbled_text"] = final_facts.get("docs_skipped_garbled_text")
             out["docs_skipped_too_large_tabular"] = final_facts.get("docs_skipped_too_large_tabular")
             out["facts_failed"] = final_facts.get("facts_failed")
@@ -2445,6 +2447,7 @@ class FactsConfigPatch(BaseModel):
     #: pays exactly on a connection whose own retry rate clears 27.8%.
     cache_user_turn: Optional[bool] = None
     exclude_paths: Optional[List[str]] = None
+    extract_since: Optional[str] = None
 
 
 @router.patch("/connections/{connection_id}/extraction/facts-config")
@@ -2588,6 +2591,26 @@ def patch_extraction_facts_config(
             except (TypeError, ValueError) as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    extract_since_given = "extract_since" in body.model_fields_set
+    extract_since_value: Optional[str] = None
+    if extract_since_given:
+        from connectors.sharepoint.facts_exclusions import extract_since_enabled, normalize_extract_since
+
+        if not extract_since_enabled():
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "facts_extract_since_disabled",
+                    "message": "A start date for fact extraction is off on this instance; turn on "
+                    "features.facts_extract_since.",
+                },
+            )
+        if body.extract_since is not None and body.extract_since.strip():
+            try:
+                extract_since_value = normalize_extract_since(body.extract_since)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     from src.repositories import source_connections_repo
 
     repo = source_connections_repo()
@@ -2622,6 +2645,11 @@ def patch_extraction_facts_config(
             facts_cfg["exclude_paths"] = exclude_paths_value
         else:
             facts_cfg.pop("exclude_paths", None)
+    if extract_since_given:
+        if extract_since_value:
+            facts_cfg["extract_since"] = extract_since_value
+        else:
+            facts_cfg.pop("extract_since", None)
     if facts_cfg:
         extraction["facts"] = facts_cfg
     else:
@@ -2677,6 +2705,7 @@ def patch_extraction_facts_config(
             "vertex_region_resolved": vertex_region_value,
             "vertex_region_source": vertex_region_source,
             "exclude_paths": len(exclude_paths_value or []) if exclude_paths_given else "(untouched)",
+            "extract_since": extract_since_value if extract_since_given else "(untouched)",
         },
     )
 
@@ -2697,6 +2726,10 @@ def patch_extraction_facts_config(
 
     if exclude_paths_enabled():
         response["exclude_paths"] = stored_exclude_paths(updated)
+    from connectors.sharepoint.facts_exclusions import extract_since_enabled, stored_extract_since
+
+    if extract_since_enabled():
+        response["extract_since"] = stored_extract_since(updated)
     return response
 
 
