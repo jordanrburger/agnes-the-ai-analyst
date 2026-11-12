@@ -707,12 +707,23 @@ def _allocate_screen() -> str | None:
     return _screen_state["display"]
 
 
+def _extension_server() -> str:
+    return (os.environ.get("AGNES_REAL_SERVER") or os.environ.get("AGNES_SERVER") or "").strip()
+
+
+def _server_origin(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else ""
+
+
 def _vault_extension_config(home: str) -> str | None:
     import shutil
 
     computer_id = os.environ.get("AGNES_COMPUTER_ID", "").strip()
     token = os.environ.get("AGNES_COMPUTER_LOGIN_TOKEN", "").strip()
-    server = (os.environ.get("AGNES_REAL_SERVER") or os.environ.get("AGNES_SERVER") or "").strip()
+    server = _extension_server()
     source = Path(_LOGINS_EXTENSION_SOURCE)
     if not (computer_id and token and server) or not (source / "manifest.json").is_file():
         print("computer logins: the filler extension or its credential is missing", file=sys.stderr, flush=True)
@@ -798,13 +809,17 @@ def _browser_mcp_server() -> dict | None:
         "--output-dir",
         str(Path.cwd() / ".browser"),
     ]
-    sites = os.environ.get(_BROWSER_ORIGINS_ENV, "").strip()
-    if sites:
-        args += ["--allowed-origins", sites]
+    browser_config = None
     if _logins_active() or _teach_active() or _screens_active():
         browser_config = _vault_extension_config(home)
-        if browser_config is not None:
-            args += ["--config", browser_config]
+    sites = os.environ.get(_BROWSER_ORIGINS_ENV, "").strip()
+    extension_origin = _server_origin(_extension_server()) if browser_config is not None else ""
+    if sites and extension_origin:
+        sites = f"{sites};{extension_origin}"
+    if sites:
+        args += ["--allowed-origins", sites]
+    if browser_config is not None:
+        args += ["--config", browser_config]
     proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or ""
     if proxy.strip():
         args += ["--proxy-server", proxy.strip()]

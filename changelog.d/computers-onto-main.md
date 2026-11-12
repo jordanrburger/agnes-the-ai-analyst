@@ -9,7 +9,11 @@
   - `computers`: the machines, a computer per agent with its own name, the
     owner's My computer, `/computers`, `agnes computer`, the agent tools for
     an agent's computer, and the fleet host setup the auto-upgrade tick runs
-    (Incus, the storage pool, egress, the computers sidecar, the image);
+    (Incus, the storage pool, egress, the computers sidecar, the image); in a
+    conversation, **Computer** next to Files opens the computer's live screen
+    beside the chat, by itself when the agent starts using the browser or the
+    owner takes control, and the conversation says "Starting your computer…"
+    while it wakes;
   - `computer_browser`: the agent's browser on the computer's screen, with
     allowed sites; opening and reading pages runs without a card, anything
     else asks on the approval card;
