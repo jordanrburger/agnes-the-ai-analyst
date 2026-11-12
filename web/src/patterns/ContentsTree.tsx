@@ -16,6 +16,9 @@ export interface ContentsItem {
   alias?: boolean
   locked?: { action?: { label: string; href: string; external?: boolean } }
   children?: ContentsItem[]
+  onSelect?: () => void
+  changed?: boolean
+  action?: ReactNode
 }
 
 export interface ContentsTreeProps {
@@ -27,7 +30,11 @@ export interface ContentsTreeProps {
   }
   notice?: string
   link?: { label: string; href: string; external?: boolean }
+  onNavigate?: (href: string) => void
+  footer?: ReactNode
 }
+
+const CHANGED = 'Unpublished changes'
 
 function groupsOf(items: ContentsItem[]): { label: string | null; items: ContentsItem[] }[] {
   const lead = items.filter((item) => item.group === undefined)
@@ -42,7 +49,15 @@ function groupsOf(items: ContentsItem[]): { label: string | null; items: Content
   ]
 }
 
-function Row({ item, depth }: { item: ContentsItem; depth: number }) {
+function Row({
+  item,
+  depth,
+  onNavigate,
+}: {
+  item: ContentsItem
+  depth: number
+  onNavigate?: (href: string) => void
+}) {
   const kids = item.alias ? [] : (item.children ?? [])
   const [open, setOpen] = useState(item.onPath || item.current || depth === 0)
   const branch = kids.length > 0
@@ -52,8 +67,17 @@ function Row({ item, depth }: { item: ContentsItem; depth: number }) {
       <span className="contents-tree__text">{item.label}</span>
       <span className="tw:sr-only">, you can’t open it</span>
     </span>
+  ) : !item.current && item.onSelect ? (
+    <button type="button" className="contents-tree__name" title={item.meta} onClick={item.onSelect}>
+      {item.icon}
+      <span className="contents-tree__text">{item.label}</span>
+    </button>
   ) : item.current || !item.href ? (
-    <span className="contents-tree__name" aria-current={item.current ? 'page' : undefined}>
+    <span
+      className="contents-tree__name"
+      aria-current={item.current ? 'page' : undefined}
+      tabIndex={item.current ? -1 : undefined}
+    >
       {item.icon}
       <span className="contents-tree__text">{item.label}</span>
     </span>
@@ -62,6 +86,12 @@ function Row({ item, depth }: { item: ContentsItem; depth: number }) {
       className="contents-tree__name"
       href={item.href}
       title={item.meta}
+      onClick={(event) => {
+        if (!onNavigate || item.external) return
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return
+        event.preventDefault()
+        onNavigate(item.href!)
+      }}
       {...(item.external ? { target: '_blank', rel: 'noopener' } : {})}
     >
       {item.alias ? <Link2Icon aria-hidden size={14} /> : item.icon}
@@ -92,6 +122,12 @@ function Row({ item, depth }: { item: ContentsItem; depth: number }) {
           <span className="contents-tree__toggle" aria-hidden />
         )}
         {name}
+        {item.changed && (
+          <span className="contents-tree__changed" title={CHANGED}>
+            <span className="tw:sr-only">{CHANGED}</span>
+          </span>
+        )}
+        {item.action && <span className="contents-tree__row-action">{item.action}</span>}
         {item.locked?.action && (
           <AppLink
             className="contents-tree__action"
@@ -102,7 +138,7 @@ function Row({ item, depth }: { item: ContentsItem; depth: number }) {
           </AppLink>
         )}
       </div>
-      {branch && open && <List items={kids} depth={depth + 1} />}
+      {branch && open && <List items={kids} depth={depth + 1} onNavigate={onNavigate} />}
     </li>
   )
 }
@@ -111,10 +147,12 @@ function Group({
   label,
   items,
   depth,
+  onNavigate,
 }: {
   label: string | null
   items: ContentsItem[]
   depth: number
+  onNavigate?: (href: string) => void
 }) {
   const id = useId()
   return (
@@ -130,14 +168,22 @@ function Group({
       )}
       <ul className="contents-tree__list" aria-labelledby={label ? id : undefined}>
         {items.map((item) => (
-          <Row key={item.id} item={item} depth={depth} />
+          <Row key={item.id} item={item} depth={depth} onNavigate={onNavigate} />
         ))}
       </ul>
     </li>
   )
 }
 
-function List({ items, depth }: { items: ContentsItem[]; depth: number }) {
+function List({
+  items,
+  depth,
+  onNavigate,
+}: {
+  items: ContentsItem[]
+  depth: number
+  onNavigate?: (href: string) => void
+}) {
   return (
     <ul className="contents-tree__list">
       {groupsOf(items).map((group, index) => (
@@ -146,22 +192,32 @@ function List({ items, depth }: { items: ContentsItem[]; depth: number }) {
           label={group.label}
           items={group.items}
           depth={depth}
+          onNavigate={onNavigate}
         />
       ))}
     </ul>
   )
 }
 
-export function ContentsTree({ label, items, choices, notice, link }: ContentsTreeProps) {
+export function ContentsTree({
+  label,
+  items,
+  choices,
+  notice,
+  link,
+  onNavigate,
+  footer,
+}: ContentsTreeProps) {
   return (
     <nav className="contents-tree" aria-label={label}>
-      {items.length > 0 && <List items={items} depth={0} />}
+      {items.length > 0 && <List items={items} depth={0} onNavigate={onNavigate} />}
+      {footer}
       {choices && choices.items.length > 0 && (
         <section className="contents-tree__group contents-tree__choices">
           <h3 className="contents-tree__group-label">{choices.heading}</h3>
           <ul className="contents-tree__list">
             {choices.items.map((choice) => (
-              <Row key={choice.id} item={choice} depth={0} />
+              <Row key={choice.id} item={choice} depth={0} onNavigate={onNavigate} />
             ))}
           </ul>
         </section>

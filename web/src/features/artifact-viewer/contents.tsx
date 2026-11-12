@@ -1,5 +1,6 @@
 import { FileTextIcon, LayersIcon, StickyNoteIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import { ContentsTree, StateView, type ContentsItem } from '../../patterns'
@@ -122,7 +123,11 @@ function withMore(
     : items
 }
 
-export function treeFromMap(map: SpaceMap, readerUrl?: string | null): ContentsItem[] {
+export function treeFromMap(
+  map: SpaceMap,
+  readerUrl?: string | null,
+  decorate?: (node: MapNode, item: ContentsItem) => ContentsItem,
+): ContentsItem[] {
   const here = map.nodes.find((n) => n.current && n.kind !== 'page')?.artifact_id
   const byParent = new Map<string | null, MapNode[]>()
   for (const node of map.nodes) {
@@ -134,21 +139,26 @@ export function treeFromMap(map: SpaceMap, readerUrl?: string | null): ContentsI
       .slice()
       .sort(
         (a, b) =>
-          (a.kind === 'page' ? -1 : 0) - (b.kind === 'page' ? -1 : 0) || a.position - b.position,
+          (a.kind === 'page' ? -1 : 0) - (b.kind === 'page' ? -1 : 0) ||
+          a.position - b.position ||
+          a.title.localeCompare(b.title),
       )
-      .map((node) => ({
-        id: node.id,
-        label: node.title,
-        icon: iconFor(node.kind),
-        href: node.locked ? undefined : hrefFor(node),
-        meta: roleText(node.role),
-        group: node.kind === 'page' ? undefined : (node.group_label ?? null),
-        current: node.current,
-        alias: !node.current && node.kind !== 'page' && node.artifact_id === here,
-        onPath: node.ancestor,
-        locked: node.locked ? { action: lockedAction(node, readerUrl) } : undefined,
-        children: node.cycle ? [] : withMore(build(node.id), node, readerUrl),
-      }))
+      .map((node) => {
+        const item: ContentsItem = {
+          id: node.id,
+          label: node.title,
+          icon: iconFor(node.kind),
+          href: node.locked ? undefined : hrefFor(node),
+          meta: roleText(node.role),
+          group: node.kind === 'page' ? undefined : (node.group_label ?? null),
+          current: node.current,
+          alias: !node.current && node.kind !== 'page' && node.artifact_id === here,
+          onPath: node.ancestor,
+          locked: node.locked ? { action: lockedAction(node, readerUrl) } : undefined,
+          children: node.cycle ? [] : withMore(build(node.id), node, readerUrl),
+        }
+        return decorate ? decorate(node, item) : item
+      })
   return build(null)
 }
 
@@ -161,6 +171,18 @@ export interface ContentsProps {
   isSpace: boolean
   trail: SpaceTrailStep[]
   pageId?: string
+  edit?: ContentsEdit
+  changed?: (pageId: string | null) => boolean
+  spaces?: boolean
+}
+
+export interface ContentsEdit {
+  openPage: (pageId: string | null) => void
+  navigate: (href: string) => void
+  changed: (pageId: string | null) => boolean
+  hint?: (pageId: string | null) => string | undefined
+  action?: (pageId: string) => ReactNode
+  footer?: ReactNode
 }
 
 function mapHref(url: string | null | undefined, path: string | null | undefined) {
@@ -172,7 +194,19 @@ function mapHref(url: string | null | undefined, path: string | null | undefined
   }
 }
 
-export function Contents({ api, id, title, url, shareId, isSpace, trail, pageId }: ContentsProps) {
+export function Contents({
+  api,
+  id,
+  title,
+  url,
+  shareId,
+  isSpace,
+  trail,
+  pageId,
+  edit,
+  changed,
+  spaces: spacesOn = true,
+}: ContentsProps) {
   const client = artifactDetailApi(api)
   const pageHref = (target?: string) => {
     const params = new URLSearchParams(window.location.search)
@@ -205,7 +239,8 @@ export function Contents({ api, id, title, url, shareId, isSpace, trail, pageId 
   const parents = useQuery({
     queryKey: ['artifact-detail', id, 'spaces'],
     queryFn: () => client.spaces(id),
-    enabled: !root,
+    enabled: !root && spacesOn,
+    retry: false,
   })
   const useMap = !!root && !map.isError
   const pages = useQuery({
@@ -214,62 +249,104 @@ export function Contents({ api, id, title, url, shareId, isSpace, trail, pageId 
     enabled: !useMap,
   })
 
+  const editable = (item: ContentsItem, page: string | null): ContentsItem =>
+    edit
+      ? {
+          ...item,
+          onSelect: () => edit.openPage(page),
+          changed: edit.changed(page),
+          meta: edit.hint?.(page) ?? item.meta,
+          action: page ? edit.action?.(page) : undefined,
+        }
+      : changed
+        ? { ...item, changed: changed(page) }
+        : item
+  const decorate =
+    edit || changed
+      ? (node: MapNode, item: ContentsItem) =>
+          node.artifact_id !== id || item.alias
+            ? item
+            : node.kind === 'page'
+              ? node.page_id
+                ? editable(item, node.page_id)
+                : item
+              : editable(item, null)
+      : undefined
+
   if (useMap) {
     if (map.isPending) return <StateView state="loading" message="Loading the space…" />
     const full = mapHref(url, map.data.map_url)
     return (
-      <ContentsTree
-        label="Space contents"
-        items={treeFromMap(map.data, url)}
-        notice={map.data.partial ? 'This space is too large to show in full here.' : undefined}
-        link={full ? { label: 'Open full map', href: full, external: true } : undefined}
-      />
+      <>
+        <ContentsTree
+          label="Space contents"
+          items={treeFromMap(map.data, url, decorate)}
+          notice={map.data.partial ? 'This space is too large to show in full here.' : undefined}
+          link={full ? { label: 'Open full map', href: full, external: true } : undefined}
+          onNavigate={edit?.navigate}
+          footer={edit?.footer}
+        />
+      </>
     )
   }
 
-  const pageRows = (pages.data ?? []).filter((p) => p.id !== 'home' && !p.trashed_at)
+  const pageRows = (pages.data ?? [])
+    .filter((p) => p.id !== 'home' && !p.trashed_at)
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || a.title.localeCompare(b.title))
   const spaces = root ? [] : (parents.data?.data ?? [])
-  if (pages.isPending || (!root && parents.isPending))
+  if (pages.isPending || (!root && spacesOn && parents.isPending))
     return <StateView state="loading" message="Loading contents…" />
-  if (spaces.length === 0 && pageRows.length === 0)
+  if (spaces.length === 0 && pageRows.length === 0 && !edit)
     return <StateView state="empty" message="Nothing else to show for this artifact." />
   return (
-    <ContentsTree
-      label="Contents"
-      choices={
-        spaces.length > 0
-          ? {
-              heading: 'In spaces',
-              items: spaces.map((space) => ({
-                id: space.id,
-                label: space.title,
-                icon: iconFor('space'),
-                href: spaceManageHref(id, space.share_id, [space.share_id!]),
-              })),
-            }
-          : undefined
-      }
-      items={
-        pageRows.length > 0
-          ? [
-              {
-                id: 'home',
-                label: title,
-                icon: iconFor('artifact'),
-                current: !pageId,
-                href: !pageId ? undefined : pageHref(),
-                onPath: true,
-                children: pageRows.map((p) => ({
-                  current: p.id === pageId,
-                  id: p.id,
-                  label: p.title,
-                  icon: iconFor('page'),
-                  href: pageHref(p.id),
+    <>
+      <ContentsTree
+        label="Contents"
+        onNavigate={edit?.navigate}
+        choices={
+          spaces.length > 0
+            ? {
+                heading: 'In spaces',
+                items: spaces.map((space) => ({
+                  id: space.id,
+                  label: space.title,
+                  icon: iconFor('space'),
+                  href: spaceManageHref(id, space.share_id, [space.share_id!]),
                 })),
-              },
-            ]
-          : []
-      }
-    />
+              }
+            : undefined
+        }
+        items={
+          pageRows.length > 0 || edit
+            ? [
+                editable(
+                  {
+                    id: 'home',
+                    label: title,
+                    icon: iconFor('artifact'),
+                    current: !pageId,
+                    href: !pageId ? undefined : pageHref(),
+                    onPath: true,
+                    children: pageRows.map((p) =>
+                      editable(
+                        {
+                          current: p.id === pageId,
+                          id: p.id,
+                          label: p.title,
+                          icon: iconFor('page'),
+                          href: pageHref(p.id),
+                        },
+                        p.id,
+                      ),
+                    ),
+                  },
+                  null,
+                ),
+              ]
+            : []
+        }
+        footer={edit?.footer}
+      />
+    </>
   )
 }

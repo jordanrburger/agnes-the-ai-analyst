@@ -60,4 +60,38 @@ describe('ContentsTree', () => {
     fireEvent.click(within(nav).getByRole('button', { name: 'Expand Finance handbook' }))
     expect(screen.getByText('Q3 review')).toBeTruthy()
   })
+
+  it('selects in place, marks unpublished changes and routes links through onNavigate', () => {
+    const chosen: string[] = []
+    const went: string[] = []
+    render(
+      <ContentsTree
+        label="Contents"
+        onNavigate={(href) => went.push(href)}
+        items={[
+          {
+            id: 'doc',
+            label: 'Finance handbook',
+            current: true,
+            children: [
+              {
+                id: 'p1',
+                label: 'Expense policy',
+                changed: true,
+                onSelect: () => chosen.push('p1'),
+                action: <button type="button">Move Expense policy</button>,
+              },
+              { id: 'other', label: 'Q3 review', href: '/artifacts/q3' },
+            ],
+          },
+        ]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Expense policy' }))
+    expect(chosen).toEqual(['p1'])
+    expect(screen.getByText('Unpublished changes')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Move Expense policy' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('link', { name: 'Q3 review' }))
+    expect(went).toEqual(['/artifacts/q3'])
+  })
 })

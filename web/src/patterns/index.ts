@@ -317,6 +317,7 @@ export {
 export { ArtifactFrame, type ArtifactFrameProps, type ArtifactFrameState } from './ArtifactFrame'
 export { QuickLook, type QuickLookProps } from './QuickLook'
 export {
+  ViewerLeadPanel,
   ViewerPage,
   type ViewerBar,
   type ViewerLeading,

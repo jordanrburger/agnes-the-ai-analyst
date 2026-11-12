@@ -100,4 +100,22 @@ describe('treeFromMap', () => {
       href: '/artifacts-access?share=s',
     })
   })
+
+  it('lets the editor decorate its own document and Pages and leaves others alone', () => {
+    const picked: (string | null)[] = []
+    const tree = treeFromMap(map, null, (n, item) =>
+      n.artifact_id === 'a'
+        ? { ...item, changed: n.page_id === 'p1', onSelect: () => picked.push(n.page_id ?? null) }
+        : item,
+    )
+    const doc = tree[0]?.children?.find((c) => c.label === 'Travel')
+    const page = doc?.children?.[0]
+    const other = tree[0]?.children?.find((c) => c.label === 'Salaries')
+    page?.onSelect?.()
+    doc?.onSelect?.()
+    expect(picked).toEqual(['p1', null])
+    expect(page?.changed).toBe(true)
+    expect(doc?.changed).toBe(false)
+    expect(other?.onSelect).toBeUndefined()
+  })
 })

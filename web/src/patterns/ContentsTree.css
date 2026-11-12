@@ -95,14 +95,21 @@ span.contents-tree__toggle {
 
 .contents-tree__toggle:focus-visible,
 .contents-tree__name:focus-visible,
+.contents-tree__row-action :focus-visible,
 .contents-tree__action:focus-visible,
 .contents-tree__link:focus-visible {
-  outline: 2px solid var(--ds-focus-outline);
+  outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset, 1px);
 }
 
 .contents-tree__name {
   display: inline-flex;
+  font: inherit;
+  text-align: start;
+  background: none;
+  border: 0;
+  padding-inline: 0;
+  cursor: pointer;
   flex: 1 1 auto;
   align-items: center;
   gap: var(--space-2);
@@ -147,4 +154,37 @@ span.contents-tree__toggle {
   flex: none;
   font-size: var(--fs-12, 12px);
   color: var(--ds-text-link);
+}
+
+span.contents-tree__name {
+  cursor: default;
+}
+
+.contents-tree__changed {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline: var(--space-1);
+  border-radius: 50%;
+  background: var(--ds-primary);
+}
+
+.contents-tree__row-action {
+  display: inline-flex;
+  flex: none;
+  max-width: 0;
+  overflow: hidden;
+}
+
+.contents-tree__row:hover .contents-tree__row-action,
+.contents-tree__row:focus-within .contents-tree__row-action {
+  max-width: none;
+  overflow: visible;
+}
+
+@media (hover: none) {
+  .contents-tree__row-action {
+    max-width: none;
+    overflow: visible;
+  }
 }

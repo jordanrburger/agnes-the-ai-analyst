@@ -32,7 +32,7 @@ import { InsertButton, TableToolbar } from './BlockTools'
 import { BubbleToolbar } from './BubbleToolbar'
 import { SpaceContext, hasSpaceContext, showsIndexNote, useSpaceContext } from './SpaceContext'
 import { commentMarksKey, locateQuote } from './highlight'
-import { EditorComments, useEditorComments } from './CommentsPanel'
+import { EditorComments, threadPage, useEditorComments } from './CommentsPanel'
 import { captureCover, coverBlocked } from './coverCapture'
 import {
   composeMarkdown,
@@ -67,8 +67,16 @@ import { mediaKind } from './assets'
 import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
 import { PageButton, contentStyle, surfaceStyle } from './pageSlot'
 import { PageNavigator } from './PageNavigator'
+import {
+  EditorContents,
+  readContentsChoice,
+  useEditorPlace,
+  writeContentsChoice,
+} from './EditorContents'
+import type { SpaceSearch } from '../artifact-viewer/contents'
 import { PAGE_LINK_REFRESH, applyLink, linkTargets, type LinkTarget } from './pageLinks'
 import {
+  changedPages,
   draftPages,
   finishCreation,
   initialLock,
@@ -109,6 +117,21 @@ import { useViewportRest } from './useViewportRest'
 type DialogName = 'link' | 'image' | 'formula' | 'publish' | 'preview' | 'discard' | 'rebase' | null
 
 const PERSIST_MS = 300
+
+function spaceFromUrl(): SpaceSearch {
+  const params = new URLSearchParams(window.location.search)
+  const space = params.get('space') ?? undefined
+  const path = params.get('space_path') ?? undefined
+  return space ? { space, ...(path ? { space_path: path } : {}) } : {}
+}
+
+function viewerHref(artifactId: string, search: SpaceSearch): string {
+  const params = new URLSearchParams()
+  if (search.space) params.set('space', search.space)
+  if (search.space_path) params.set('space_path', search.space_path)
+  const rest = params.toString()
+  return `/artifacts/${encodeURIComponent(artifactId)}${rest ? `?${rest}` : ''}`
+}
 const BUNDLE_CHECK_WINDOW_MS = 600_000
 const UNSAVEABLE =
   'The last change cannot be written as Markdown without altering it. Undo it to keep saving.'
@@ -642,8 +665,28 @@ export function LiveEditor({
   const pagesPresent =
     draftList.length > 0 ||
     (pagesQuery.data ? liveSubpages(pagesQuery.data.rows).length > 0 : false)
-  const panelState = effectivePanel(preference, pagesPresent)
-  const panelOpen = panelState.open
+  const spaceSearch = spaceFromUrl()
+  const place = useEditorPlace(artifactId, spaceSearch)
+  const contentsAvailable = artifactId !== null && errorCode(pagesQuery.error) !== PAGES_OFF
+  const [contentsChoice, setContentsChoice] = useState<boolean | null>(() =>
+    narrow ? false : readContentsChoice(),
+  )
+  const contentsOpen = contentsAvailable && (contentsChoice ?? (!narrow && place.hasContents))
+  const setContentsOpen = (open: boolean) => {
+    setContentsChoice(open)
+    if (!narrow) writeContentsChoice(open)
+    else if (open) writePanel(panelKey, { open: false, tab: 'comments' })
+  }
+  const changedQuery = useQuery({
+    queryKey: KEYS.changed(artifactId ?? ''),
+    queryFn: () => changedPages(api, artifactId ?? ''),
+    enabled: contentsAvailable && pagesQuery.isSuccess,
+    retry: false,
+  })
+  const panelState = effectivePanel(preference, contentsAvailable ? false : pagesPresent)
+  const panelOpen =
+    panelState.open &&
+    !(contentsAvailable && (panelState.tab === 'pages' || panelState.tab === 'space'))
   const activeTab = panelState.tab
   const setPanel = (open: boolean, tab: string) => writePanel(panelKey, { open, tab })
   const narrowRef = useRef(narrow)
@@ -696,11 +739,13 @@ export function LiveEditor({
     wasLocked.current = locked
   }, [locked])
 
-  const refreshPages = () =>
-    queryClient.invalidateQueries(
+  const refreshPages = async () => {
+    await queryClient.invalidateQueries(
       { queryKey: KEYS.pages(artifactId ?? '') },
       { throwOnError: true },
     )
+    void queryClient.invalidateQueries({ queryKey: ['artifact-detail', artifactId ?? ''] })
+  }
 
   const openCreated = async (made: { id: string; title: string }) => {
     if (!artifactId) return
@@ -752,10 +797,12 @@ export function LiveEditor({
         go: async (workingCopyId) => {
           void queryClient.invalidateQueries({ queryKey: KEYS.mine })
           void queryClient.invalidateQueries({ queryKey: KEYS.drafts(targetArtifact) })
+          void queryClient.invalidateQueries({ queryKey: KEYS.changed(targetArtifact) })
           await navigate({
             to: '/artifacts/edit/$working_copy_id',
             params: { working_copy_id: workingCopyId },
-          })
+            search: (prev: Record<string, unknown>) => prev,
+          } as never)
         },
       })
     } finally {
@@ -771,7 +818,11 @@ export function LiveEditor({
     try {
       if (!(await settle())) return false
       void queryClient.invalidateQueries({ queryKey: KEYS.mine })
-      await navigate({ to: '/artifacts/edit/$working_copy_id', params: { working_copy_id: id } })
+      await navigate({
+        to: '/artifacts/edit/$working_copy_id',
+        params: { working_copy_id: id },
+        search: (prev: Record<string, unknown>) => prev,
+      } as never)
       return true
     } catch {
       return false
@@ -1126,8 +1177,12 @@ export function LiveEditor({
       void navigate({
         to: '/artifacts/$artifact_id',
         params: { artifact_id: artifactId },
+        search: {
+          ...(spaceSearch.space ? spaceSearch : {}),
+          ...(pageId ? { page: pageId } : {}),
+        },
         viewTransition: true,
-      })
+      } as never)
     else void navigate({ to: '/artifacts' })
   }
 
@@ -1202,13 +1257,25 @@ export function LiveEditor({
     }
   }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter, panelKey])
 
+  const commentPages = useMemo(
+    () =>
+      Object.fromEntries(
+        liveSubpages(pagesQuery.data?.rows ?? []).map((p) => [p.id, p.title || 'Untitled page']),
+      ),
+    [pagesQuery.data],
+  )
+  const openPageRef = useRef<(target: string | null) => void>(() => undefined)
+  const openCommentPage = useCallback((target: string | null) => openPageRef.current(target), [])
   const comments = useEditorComments({
     client,
-    artifactId: pageId === null ? artifactId : null,
+    artifactId,
     editor,
     baseVersion,
     context: slotContext,
     onShown: closeOnNarrow,
+    pages: commentPages,
+    pageId,
+    onOpenPage: artifactId ? openCommentPage : undefined,
   })
   const threadsShown = comments.state.query.data?.data ?? []
   commentLinkRef.current = {
@@ -1231,8 +1298,11 @@ export function LiveEditor({
       resolveOnPublish.current.add(id)
     },
   }
+  openPageRef.current = (target) => {
+    if (artifactId && target !== pageId) void openDraft(artifactId, target)
+  }
   const commentsTab: PanelTab | null =
-    artifactId && editor && pageId === null
+    artifactId && editor
       ? {
           value: 'comments',
           label: 'Comments',
@@ -1377,9 +1447,12 @@ export function LiveEditor({
           ),
         }
       : null
-  const tabs = [commentsTab, pagesTab, spaceTab, assistantTab].filter(
-    (tab): tab is PanelTab => tab !== null,
-  )
+  const tabs = [
+    commentsTab,
+    contentsAvailable ? null : pagesTab,
+    contentsAvailable && place.spacesOn ? null : spaceTab,
+    assistantTab,
+  ].filter((tab): tab is PanelTab => tab !== null)
   const shownTab = tabs.find((tab) => tab.value === activeTab)?.value ?? tabs[0]?.value ?? activeTab
   const threadData = comments.state.query.data
   const commentsShown = panelOpen && shownTab === 'comments'
@@ -1392,7 +1465,7 @@ export function LiveEditor({
     if (storage.commentMarks) storage.commentMarks.onOpen = (id) => commentLinkRef.current?.show(id)
     const marks = commentsShown
       ? (threadData?.data ?? []).flatMap((thread) => {
-          if (thread.status !== 'open') return []
+          if (thread.status !== 'open' || threadPage(thread) !== pageId) return []
           const raw = thread.selector as
             | { exact?: unknown; prefix?: unknown; suffix?: unknown }
             | null
@@ -1411,7 +1484,7 @@ export function LiveEditor({
         .setMeta(commentMarksKey, { marks, active: commentsShown ? activeThread : null })
         .setMeta('addToHistory', false),
     )
-  }, [editor, commentsShown, threadData, activeThread, generation, revision])
+  }, [editor, commentsShown, threadData, activeThread, generation, revision, pageId])
 
   const linkInitial = (editor?.getAttributes('link').href as string | undefined) ?? ''
 
@@ -1444,10 +1517,37 @@ export function LiveEditor({
           active: shownTab,
           openCount: comments.state.counts?.open,
           pageCount: rows.length,
-          onShow: (value) => setPanel(true, value),
+          onShow: (value) => {
+            if (narrow) setContentsChoice(false)
+            setPanel(true, value)
+          },
           onClose: () => setPanel(false, shownTab),
         })}
         backLabel={artifactId ? 'Back to the artifact' : 'Back to Artifacts'}
+        leading={
+          contentsAvailable
+            ? {
+                open: contentsOpen,
+                label: 'Contents',
+                onToggle: () => setContentsOpen(!contentsOpen),
+              }
+            : undefined
+        }
+        crumbs={
+          artifactId && !place.trail.pending
+            ? [
+                ...place.trail.crumbs,
+                ...(pageId && place.artifact
+                  ? [
+                      {
+                        label: place.artifact.title || 'Untitled artifact',
+                        href: viewerHref(artifactId, spaceSearch),
+                      },
+                    ]
+                  : []),
+              ]
+            : undefined
+        }
         editingVersion={publishedRevision === revision ? null : baseVersion}
         publishedAs={
           publishedRevision !== null && publishedRevision === revision ? baseVersion : null
@@ -1585,10 +1685,82 @@ export function LiveEditor({
           flex: 1,
           minHeight: 0,
           display: 'grid',
-          gridTemplateColumns:
-            panelOpen && tabs.length > 0 && !narrow ? 'minmax(0, 1fr) 400px' : 'minmax(0, 1fr)',
+          gridTemplateColumns: [
+            contentsOpen && !narrow ? '280px' : null,
+            'minmax(0, 1fr)',
+            panelOpen && tabs.length > 0 && !narrow ? '400px' : null,
+          ]
+            .filter(Boolean)
+            .join(' '),
         }}
       >
+        {contentsOpen && artifactId && (
+          <EditorContents
+            place={place}
+            artifactId={artifactId}
+            pageId={pageId}
+            pages={pagesQuery.data?.rows ?? []}
+            changed={changedQuery.data}
+            currentDirty={
+              (revision > 1 || status.state !== 'saved') && publishedRevision !== revision
+            }
+            treeEnabled={bootstrap.artifacts?.confluence_import_enabled === true}
+            busy={switchBusy}
+            onOpen={(next) => openDraft(artifactId, next)}
+            onNavigate={(href) => void navigate({ href })}
+            onClose={() => setContentsOpen(false)}
+            tools={(moving, setMoving) =>
+              pagesQuery.isError ? (
+                <StateView
+                  state="failed"
+                  message="The pages of this artifact did not load."
+                  action={
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => void pagesQuery.refetch()}
+                    >
+                      Try again
+                    </Button>
+                  }
+                />
+              ) : pagesQuery.isSuccess ? (
+                <PageNavigator
+                  listless
+                  newLabel={
+                    place.trail.steps.length > 0 && place.artifact?.title
+                      ? `New page in ${place.artifact.title}`
+                      : 'New page'
+                  }
+                  api={api}
+                  artifactId={artifactId}
+                  currentPageId={pageId}
+                  pages={pagesQuery.data.rows}
+                  drafts={draftsQuery.data}
+                  locked={locked}
+                  treeEnabled={bootstrap.artifacts?.confluence_import_enabled === true}
+                  busy={switchBusy}
+                  refreshPages={refreshPages}
+                  onOpen={(next) => openDraft(artifactId, next)}
+                  onCreated={completeCreation}
+                  moving={moving}
+                  onMovingChange={setMoving}
+                  extra={
+                    rows.length > 0 ? (
+                      <DraftPageRows
+                        rows={rows}
+                        currentId={copy.id}
+                        busy={switchBusy}
+                        heading="Not published yet"
+                        onOpen={(id) => void openCopy(id)}
+                      />
+                    ) : undefined
+                  }
+                />
+              ) : null
+            }
+          />
+        )}
         {
           <div style={{ overflowY: 'auto', minHeight: 0, viewTransitionName: 'artifact-page' }}>
             <div style={surfaceStyle(frontMatter)}>

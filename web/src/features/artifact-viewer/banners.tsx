@@ -20,6 +20,7 @@ export interface BannerInput {
   onDecide: (id: string, decision: 'approve' | 'decline') => void
   draftSavedAt?: string | null
   onDiscardDraft?: () => void
+  pageDraft?: { title: string; onContinue: () => void } | null
   checks?: { tone: string; text: string }[]
   validUntil?: { date: string; ended: boolean } | null
   onReviewData?: () => void
@@ -94,6 +95,15 @@ export function Banners(input: BannerInput) {
       action: input.onDiscardDraft
         ? { label: 'Discard…', onClick: input.onDiscardDraft }
         : undefined,
+    })
+  }
+  if (input.pageDraft) {
+    items.push({
+      id: 'page-draft',
+      tone: 'neutral',
+      title: `You have unpublished changes on ${input.pageDraft.title}`,
+      detail: 'Only you see them until you publish them from the editor.',
+      action: { label: 'Continue editing', onClick: input.pageDraft.onContinue },
     })
   }
   if (items.length === 0) return null

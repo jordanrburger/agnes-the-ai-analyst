@@ -15,6 +15,11 @@ import { locateQuote, quoteHighlightKey, type QuoteSelector } from './highlight'
 
 const SHOW_MS = 4000
 
+export function threadPage(thread: CommentThread): string | null {
+  const page = (thread as { page_id?: string | null }).page_id
+  return page && page !== 'home' ? page : null
+}
+
 function selectorOf(thread: CommentThread): QuoteSelector | null {
   const raw = thread.selector
   if (!raw || typeof raw.exact !== 'string' || !raw.exact.trim()) return null
@@ -43,6 +48,9 @@ export function useEditorComments({
   baseVersion,
   context,
   onShown,
+  pages,
+  pageId = null,
+  onOpenPage,
 }: {
   client: ApiClient
   artifactId: string | null
@@ -50,6 +58,9 @@ export function useEditorComments({
   baseVersion: number | null
   context: EditorSlotContext | null
   onShown: () => void
+  pages?: Record<string, string>
+  pageId?: string | null
+  onOpenPage?: (pageId: string | null) => void
 }): { ctx: CommentsContext; state: CommentsState } {
   const ctx = useMemo<CommentsContext>(
     () => ({
@@ -61,7 +72,14 @@ export function useEditorComments({
       reviewUrl: null,
       foldUrl: null,
       emptyHint: 'Comments readers leave on the published page show up here while you edit.',
+      pages,
+      onOpenPage: onOpenPage ? (target) => onOpenPage(target) : undefined,
       onShowPassage: (thread) => {
+        const on = threadPage(thread)
+        if (on !== pageId && onOpenPage) {
+          onOpenPage(on)
+          return
+        }
         const selector = selectorOf(thread)
         if (!selector || !editor) return
         if (show(editor, selector)) onShown()
@@ -76,7 +94,7 @@ export function useEditorComments({
         ? (thread) => <AskAgnesAboutComment context={context} thread={thread} />
         : undefined,
     }),
-    [client, artifactId, editor, baseVersion, context, onShown],
+    [client, artifactId, editor, baseVersion, context, onShown, pages, pageId, onOpenPage],
   )
   const state = useComments(ctx)
   return { ctx, state }

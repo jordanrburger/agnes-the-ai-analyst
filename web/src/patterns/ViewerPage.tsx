@@ -223,16 +223,9 @@ export function ViewerPage<T>({
       />
       <div className="viewer-page__body">
         {lead && leadingOpen && onLeadingChange && (
-          <aside className="viewer-page__lead" aria-label={lead.label}>
-            <SidePanel
-              docked
-              open
-              onOpenChange={(open) => !open && onLeadingChange(false)}
-              title={lead.label}
-            >
-              {lead.body}
-            </SidePanel>
-          </aside>
+          <ViewerLeadPanel label={lead.label} onClose={() => onLeadingChange(false)}>
+            {lead.body}
+          </ViewerLeadPanel>
         )}
         <div className="viewer-page__stage">
           {notices && <div className="viewer-page__banners">{notices}</div>}
@@ -291,5 +284,23 @@ export function ViewerPage<T>({
       )}
       {children}
     </div>
+  )
+}
+
+export function ViewerLeadPanel({
+  label,
+  onClose,
+  children,
+}: {
+  label: string
+  onClose: () => void
+  children: ReactNode
+}) {
+  return (
+    <aside className="viewer-page__lead" aria-label={label}>
+      <SidePanel docked open onOpenChange={(open) => !open && onClose()} title={label}>
+        {children}
+      </SidePanel>
+    </aside>
   )
 }

@@ -72,6 +72,8 @@ export function TopBar({
   history,
   pageSettings,
   onPageSettings,
+  leading,
+  crumbs,
 }: {
   title: string
   onTitle: (title: string) => void
@@ -94,6 +96,8 @@ export function TopBar({
   history?: TopBarHistory
   pageSettings?: ReactNode
   onPageSettings?: () => void
+  leading?: { open: boolean; onToggle: () => void; label: string }
+  crumbs?: { label: string; href: string }[]
 }) {
   const narrow = useNarrow('(max-width: 767px)')
   const [renaming, setRenaming] = useState(() => !title.trim())
@@ -150,6 +154,8 @@ export function TopBar({
   return (
     <RecordBar
       back={{ label: backLabel, onClick: onBack }}
+      leading={leading}
+      crumbs={crumbs && crumbs.length > 0 ? crumbs : undefined}
       lead={<KindTile kind="page" size={20} />}
       title={title || 'Untitled document'}
       titleMenu

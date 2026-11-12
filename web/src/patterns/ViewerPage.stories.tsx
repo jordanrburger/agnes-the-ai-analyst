@@ -5,7 +5,8 @@ import { ArtifactCover } from './ArtifactCover'
 import { KindTile } from './KindTile'
 import { Note } from './Note'
 import { StatusMark } from './StatusMark'
-import { ViewerPage } from './ViewerPage'
+import { ContentsTree } from './ContentsTree'
+import { ViewerLeadPanel, ViewerPage } from './ViewerPage'
 
 const doc = { title: 'Q3 revenue review' }
 const ready = { isPending: false, isError: false, error: null, data: doc } as const
@@ -88,3 +89,33 @@ type Story = StoryObj<typeof meta>
 export const FullCanvas: Story = {}
 
 export const WithPanel: Story = { render: () => <Demo startPanel="comments" /> }
+
+export const LeadPanelInAnEditor: Story = {
+  render: () => (
+    <div style={{ display: 'flex', height: 420 }}>
+      <ViewerLeadPanel label="Contents" onClose={() => undefined}>
+        <ContentsTree
+          label="Contents"
+          items={[
+            {
+              id: 'doc',
+              label: 'Finance handbook',
+              onPath: true,
+              onSelect: () => undefined,
+              children: [
+                { id: 'p1', label: 'Travel rules', current: true },
+                { id: 'p2', label: 'Expense policy', changed: true, onSelect: () => undefined },
+              ],
+            },
+          ]}
+          footer={
+            <Button variant="secondary" size="small">
+              New page
+            </Button>
+          }
+        />
+      </ViewerLeadPanel>
+      <div style={{ flex: 1, padding: 24 }}>The page being edited</div>
+    </div>
+  ),
+}

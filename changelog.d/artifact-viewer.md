@@ -140,3 +140,9 @@
   editor on it; a Page that was moved or deleted says so and links back. A Space's automatic overview
   lists the documents you can't open too, by title, with Request access when you may ask, and counts
   them ("4 documents · 1 you can't open"), matching the Contents tree.
+  The web editor now shows the same Contents tree on the left as the viewer, instead of separate Pages
+  and Space panels on the right: clicking a Page opens its draft in place, New page and Move sit with the
+  tree, and a dot marks Pages with unpublished changes. The editor bar shows the same Space breadcrumb,
+  and Back returns to the Page you were editing, where the viewer notes your unpublished changes.
+  Contents opens by default whenever an artifact has Pages or sits in a Space, and stays as you left it
+  between reading and editing. Comments show in the editor on every Page, each one labelled with its Page.

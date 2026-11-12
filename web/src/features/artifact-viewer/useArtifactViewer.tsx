@@ -39,6 +39,7 @@ import {
 } from './bar'
 import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
 import { editorApi, KEYS as EDITOR_KEYS } from '../artifact-editor/api'
+import { changedPages, draftKey } from '../artifact-editor/pages'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { validUntilDate } from '../artifact-detail/settings'
 import { Contents, useSpaceTrail, type SpaceSearch } from './contents'
@@ -147,12 +148,12 @@ export function useArtifactViewer(
     staleTime: 60_000,
   })
   const hasContents =
-    spacesOn &&
     !trail.pending &&
-    (trail.steps.length > 0 ||
-      !!spaceContext.data?.is_space ||
-      !!spaceContext.data?.has_pages ||
-      (appearsIn.data?.data.length ?? 0) > 0)
+    (!!spaceContext.data?.has_pages ||
+      (spacesOn &&
+        (trail.steps.length > 0 ||
+          !!spaceContext.data?.is_space ||
+          (appearsIn.data?.data.length ?? 0) > 0)))
   const [contentsChoice, setContentsChoice] = useState<boolean | null>(() => {
     try {
       const saved = window.sessionStorage.getItem('artifact-viewer:contents')
@@ -162,9 +163,7 @@ export function useArtifactViewer(
     }
   })
   const [phoneContents, setPhoneContents] = useState(false)
-  const contentsOpen = narrow
-    ? phoneContents
-    : (contentsChoice ?? (trail.steps.length > 0 || !!spaceContext.data?.is_space))
+  const contentsOpen = narrow ? phoneContents : (contentsChoice ?? hasContents)
   const setContentsOpen = (open: boolean) => {
     if (narrow) {
       setPhoneContents(open)
@@ -309,8 +308,9 @@ export function useArtifactViewer(
       void router.navigate({
         to: '/artifacts/edit/$working_copy_id',
         params: { working_copy_id: copy.id },
+        search: search.space ? { space: search.space, space_path: search.space_path } : {},
         viewTransition: true,
-      }),
+      } as never),
     onError: (err) => toast.error(humanError(err)),
   })
   const mutateEditor = openEditor.mutate
@@ -410,6 +410,13 @@ export function useArtifactViewer(
     enabled: enabled && (!!spaceContext.data?.has_pages || !!askedPage),
     staleTime: 60_000,
   })
+  const changedList = useQuery({
+    queryKey: EDITOR_KEYS.changed(id),
+    queryFn: () => changedPages(editorApi(api), id),
+    enabled: enabled && !!viewer?.edit && !trashed && hasContents,
+    refetchOnMount: 'always',
+  })
+  const isChanged = (page: string | null) => changedList.data?.has(draftKey(page)) === true
   const viewedPage = askedPage
     ? ((pageList.data ?? []).find((p) => p.id === askedPage && p.id !== 'home' && !p.trashed_at) ??
       null)
@@ -636,6 +643,8 @@ export function useArtifactViewer(
                 isSpace={!!spaceContext.data?.is_space}
                 trail={trail.steps}
                 pageId={search.page}
+                changed={changedList.data ? isChanged : undefined}
+                spaces={spacesOn}
               />
             ),
           }
@@ -779,7 +788,14 @@ export function useArtifactViewer(
           requests={requests.data ?? []}
           onDecide={(rid, decision) => decide.mutate({ id: rid, decision })}
           draftSavedAt={
-            !trashed && a.viewer?.edit?.state === 'edit' ? a.viewer.edit.draft_saved_at : null
+            !trashed && !onPage && a.viewer?.edit?.state === 'edit'
+              ? a.viewer.edit.draft_saved_at
+              : null
+          }
+          pageDraft={
+            !trashed && viewedPage && isChanged(viewedPage.id)
+              ? { title: viewedPage.title || 'this page', onContinue: startEdit }
+              : null
           }
           onDiscardDraft={() => setDialog({ kind: 'confirm', action: 'discard' })}
           checks={redesigned ? (spaceContext.data?.reach?.checks ?? []) : []}
