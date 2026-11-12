@@ -427,11 +427,18 @@ def retire_superseded_parquet(dest: Path | str, *, root: Path | str) -> bool:
     return True
 
 
+def _open_lock_for_probe(path: Path) -> int:
+    try:
+        return os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+    except PermissionError:
+        return os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+
+
 def _reclaim_if_owner_gone(tmp: Path, lock_path: Path) -> bool:
     import fcntl
 
     try:
-        fd = os.open(lock_path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = _open_lock_for_probe(lock_path)
     except FileNotFoundError:
         return False
     try:
@@ -456,7 +463,7 @@ def _reclaim_staged_lock(staged: Path, modified_before: float) -> None:
     import fcntl
 
     try:
-        fd = os.open(staged, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = _open_lock_for_probe(staged)
     except FileNotFoundError:
         return
     try:
