@@ -2934,6 +2934,23 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
     },
+    "extraction.facts.empty_reply_guard_enabled": {
+        "label": "Retry empty replies",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "A long document whose reply holds no facts keeps the facts it had and is read once more "
+        "in sections, instead of losing them.",
+        "control": "toggle",
+    },
+    "extraction.facts.empty_reply_min_chars": {
+        "label": "Empty reply check from",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "characters",
+        "help": "Shortest document whose reply with no facts counts as a failure while empty replies are retried.",
+    },
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
         "area": "server",

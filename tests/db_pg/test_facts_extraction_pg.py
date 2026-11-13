@@ -3034,3 +3034,87 @@ def test_a_batch_pass_merges_every_part_under_one_document(pg_env, table_parts):
     entry = load_state(CONNECTION_ID)["docs"]["cf_1"]
     assert entry["status"] == "done"
     assert entry["parts"] == 3
+
+
+_LONG_PROSE = "\n\n".join(
+    [
+        "The Northwind rollout began in March.",
+        *[f"Paragraph {i} restates the plan for the quarter and names nobody new." for i in range(12)],
+    ]
+)
+_ROLLOUT = {
+    "id": "engagement:northwind-rollout",
+    "type": "engagement",
+    "attrs": {},
+    "evidence": [{"doc_id": "doc1", "quote": "rollout began in March"}],
+}
+
+
+@pytest.fixture
+def empty_reply_guard(monkeypatch):
+    monkeypatch.setattr("connectors.sharepoint.facts_empty_reply.min_chars", lambda: 300)
+    monkeypatch.setattr(
+        "connectors.sharepoint.facts_table_parts._positive_setting",
+        lambda key, default: {"table_part_rows": 50, "table_part_chars": 250}.get(key, default),
+    )
+
+
+def _claim_quotes() -> list[str]:
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        return [r[0] for r in conn.execute(sa.text("SELECT quote FROM claims")).fetchall()]
+
+
+def test_an_empty_reply_on_a_long_document_keeps_its_claims_and_is_not_cached(pg_env, empty_reply_guard):
+    from connectors.sharepoint.facts_extraction import load_state, save_state
+    from src.repositories import facts_llm_cache_repo
+
+    _seed_collection()
+    _seed_connection()
+    _seed_ontology()
+    _seed_document(file_id="cf_1", doc_id="doc1", text=_LONG_PROSE)
+    _run(StubExtractor([_stream(_ROLLOUT)]))
+    assert _claim_quotes() == ["rollout began in March"]
+    facts_llm_cache_repo().clear()
+    save_state(CONNECTION_ID, {"version": 1, "docs": {}})
+
+    extractor = StubExtractor(["NODES\nEDGES"])
+    report = _run(extractor, concurrency=1)
+
+    assert _claim_quotes() == ["rollout began in March"]
+    assert len(extractor.seen) > 2
+    assert all('"part": "' in message for message in extractor.seen[1:])
+    assert (report["empty_replies"], report["empty_replies_rescued"], report["empty_replies_still_empty"]) == (1, 0, 1)
+    assert report["docs_extracted"] == 0
+    entry = load_state(CONNECTION_ID)["docs"]["cf_1"]
+    assert entry["status"] == "empty_reply"
+    assert entry["attempts"] == 1
+    assert facts_llm_cache_repo().stats()["rows"] == len(extractor.seen) - 1
+    again = StubExtractor(["NODES\nEDGES"])
+    assert _run(again)["docs_unchanged"] == 1
+    assert again.seen == []
+
+
+@pytest.mark.parametrize("transport", ["sync", "batch"])
+def test_facts_from_the_sections_mark_an_empty_reply_document_done(pg_env, empty_reply_guard, transport):
+    from connectors.sharepoint.facts_extraction import load_state
+
+    _seed_collection()
+    _seed_connection()
+    _seed_ontology()
+    _seed_document(file_id="cf_1", doc_id="doc1", text=_LONG_PROSE)
+
+    if transport == "sync":
+        report = _run(StubExtractor({'"part": "': _stream(_ROLLOUT), "Metadata row": "NODES\nEDGES"}))
+    else:
+        client = SyncRetryBatchClient(
+            FakeBatchesAPI({"cf_1": ("succeeded", "NODES\nEDGES")}), retry_reply=_stream(_ROLLOUT)
+        )
+        report = _run_batch(client)
+        assert client.sync_calls
+
+    assert (report["empty_replies"], report["empty_replies_rescued"], report["empty_replies_still_empty"]) == (1, 1, 0)
+    assert report["docs_extracted"] == 1
+    assert _claim_quotes() == ["rollout began in March"]
+    assert load_state(CONNECTION_ID)["docs"]["cf_1"]["status"] == "done"
