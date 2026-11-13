@@ -229,6 +229,7 @@ export function useArtifactViewer(
   const head = data?.head_version ?? null
   const arrival = useRef(readArrival(window.location))
   const pendingPick = useRef<number | null>(null)
+  const [arriving, setArriving] = useState(() => arrival.current.version !== null)
   const [picked, setPicked] = useState<number | null>(null)
   const [shownHead, setShownHead] = useState<number | null>(null)
   useEffect(() => {
@@ -246,12 +247,24 @@ export function useArtifactViewer(
   }
   useEffect(() => {
     if (head === null || arrival.current.version === null) return
-    const asked = arrivalVersion(arrival.current.version, head)
+    if (!versionRows) {
+      if (versions.isError) {
+        arrival.current.version = null
+        setArriving(false)
+      }
+      return
+    }
+    const asked = arrivalVersion(
+      arrival.current.version,
+      head,
+      versionRows.map((v) => v.number),
+    )
     arrival.current.version = null
+    setArriving(false)
     if (asked === null) return
     pendingPick.current = asked
     setPicked(asked)
-  }, [head])
+  }, [head, versionRows, versions.isError])
   const frameRef = useRef<HTMLIFrameElement | null>(null)
   const [embedsOn] = useState(() => artifactEmbedsOn())
   const player = useEmbedPlayer({ enabled: embedsOn, readerOrigin: readerOrigin(data?.url) })
@@ -1016,6 +1029,7 @@ export function useArtifactViewer(
       ) : !trashed &&
         showing !== null &&
         picked === null &&
+        !arriving &&
         spaceHome.data?.home_mode === 'index' ? (
         <SpaceHome
           api={api}
@@ -1026,6 +1040,8 @@ export function useArtifactViewer(
           summary={a.head_summary}
           onSettings={at(a.viewer?.level, 'manage') ? () => setSettings('pd-space') : undefined}
         />
+      ) : arriving && !trashed ? (
+        <StateView size="page" state="loading" title="Loading the version…" />
       ) : trashed || showing === null || !a.url ? (
         <StateView
           size="page"

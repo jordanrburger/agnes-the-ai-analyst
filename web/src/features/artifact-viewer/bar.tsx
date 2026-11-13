@@ -226,13 +226,13 @@ export function VersionChip({
           type="button"
           variant="invisible"
           size="small"
-          aria-label={`Version ${showing}${showing === head ? ', the latest' : ', an older version'}${behind ? `. Readers see v${readerVersion}` : ''}. Pick another version`}
+          aria-label={`Version ${showing}${showing === head ? ', the latest' : head !== null && showing < head ? ', an older version' : ', a newer version'}${behind ? `. Readers see v${readerVersion}` : ''}. Pick another version`}
         >
           {fresh && showing === head && (
             <span className="tw:sr-only">New since you last looked.</span>
           )}
           Version {showing}
-          {showing === head ? '' : ' · older'}
+          {head !== null && showing < head ? ' · older' : ''}
           {behind && ` · Readers see v${readerVersion}`}
           <ChevronDown aria-hidden size={14} />
         </Button>

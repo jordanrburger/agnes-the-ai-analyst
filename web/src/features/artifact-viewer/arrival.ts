@@ -59,8 +59,12 @@ export function withVersion(
   return location.pathname + (rest ? `?${rest}` : '') + location.hash
 }
 
-export function arrivalVersion(asked: number | null, head: number | null): number | null {
-  if (asked === null || head === null || asked >= head) return null
+export function arrivalVersion(
+  asked: number | null,
+  head: number | null,
+  available: readonly number[],
+): number | null {
+  if (asked === null || head === null || asked === head || !available.includes(asked)) return null
   return asked
 }
 
