@@ -7849,7 +7849,16 @@ the same destination within a second is dropped. The bridge takes over these
 clicks only after the viewer has said it handles them (`pub-nav-ready`); until
 then every link behaves as before. Any other link to the reader host opens in
 a new tab, never inside the frame, and every other link keeps its own
-behaviour (a new tab, as before). In the
+behaviour (a new tab, as before). Author code can post `pub-navigate` itself,
+so the viewer does not take it as proof that the reader clicked that link: it
+follows one only while the top document has user activation (any recent
+click or key press in the page, the frame included), asks first where the
+browser cannot report activation, and rebuilds the destination from the ids
+as a relative viewer address (this artifact's Page or version, or
+`/artifacts/open?share=…` for another one), which checks access before it
+opens anything. Whatever the document asks, presenting it starts inside the
+page with the viewer's bar in view; only the viewer's own **Present** asks
+the browser for full screen. In the
 other direction it runs a refresh with the frame's own data token
 (`pub-data-refresh`, at most one per five seconds; the server's cadence and
 token checks decide), asks the live-data helper to re-read `/data`
