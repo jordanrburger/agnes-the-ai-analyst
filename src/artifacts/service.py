@@ -60,7 +60,7 @@ from uuid import uuid4
 
 from sqlalchemy.engine import Connection
 
-from src.artifacts import access_ends, asset_refs, covers, ids, original_dates, usage_telemetry
+from src.artifacts import access_ends, asset_refs, comment_images, covers, ids, original_dates, usage_telemetry
 from src.artifacts import auth_header as auth_header_module
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
 from src.artifacts.asset_refs import MediaLookup
@@ -3305,6 +3305,7 @@ class ArtifactsService:
             origin=origin,
             events=self._comment_events(artifact_id, actor, "created", mention_ids),
             in_transaction=self._follow_participants_hook(artifact_id, actor, user_id, mention_ids, "comment"),
+            link_assets=comment_images.link_hook(artifact_id, user_id, body, comment_images.THREAD),
         )
         self._events_committed()
         self._enqueue_mentions(thread.get("mentions") or [])
@@ -3403,6 +3404,23 @@ class ArtifactsService:
             "may_moderate": bool(user_id) and at_least(level, "manage"),
         }
 
+    def comment_image_uploader(self, *, actor: Any, artifact: dict) -> str:
+        self._refuse_if_trashed(artifact)
+        self._require_comment_authority(actor, artifact)
+        user_id = self._user_id(actor, required=False)
+        if not user_id:
+            raise InsufficientLevel("commenting needs a signed-in reader")
+        return user_id
+
+    def charge_comment_image(self, *, actor: Any, artifact_id: str) -> None:
+        limit = self.limits["max_comments_per_hour"]
+        with self.repo.engine.begin() as conn:
+            used = self.repo.bump_counter(
+                conn, "comment_images", f"{artifact_id}:{self._actor_key(actor)}", _utc_hour()
+            )
+            if used > limit:
+                raise QuotaExceeded(f"hourly comment image limit ({limit}) reached for this artifact")
+
     def get_comment(self, *, actor: Any, artifact_id: str, thread_id: str) -> dict:
         """One thread, when the caller may see it — else ``404`` (someone
         else's hidden thread is not confirmed to exist)."""
@@ -3439,6 +3457,7 @@ class ArtifactsService:
             mention_user_ids=mention_ids,
             events=self._comment_events(artifact_id, actor, "replied", mention_ids),
             in_transaction=self._follow_participants_hook(artifact_id, actor, user_id, mention_ids, "reply"),
+            link_assets=comment_images.link_hook(artifact_id, user_id, body, comment_images.REPLY),
         )
         self._events_committed()
         self._enqueue_mentions(added.get("mentions") or [])
@@ -3591,7 +3610,11 @@ class ArtifactsService:
             or (bool(own_id) and thread.get("author_user_id") == own_id)
         ):
             raise InsufficientLevel("only the comment's author or an Editor may delete it")
-        self.comments.delete_thread(thread_id, events=self._comment_events(artifact_id, actor, "deleted"))
+        self.comments.delete_thread(
+            thread_id,
+            events=self._comment_events(artifact_id, actor, "deleted"),
+            before_delete=comment_images.release_hook(artifact_id, thread_id),
+        )
         self._events_committed()
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
 
