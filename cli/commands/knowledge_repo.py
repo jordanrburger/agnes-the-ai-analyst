@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from urllib.parse import quote
 
 import typer
@@ -495,7 +496,8 @@ def shared_search(
     group_owner, group_json = _group_options(ctx)
     if group_owner and owner and group_owner.strip().lower() != owner.strip().lower():
         typer.echo(
-            f'Two different --owner values; give it once: agnes knowledge-repo shared search "{query}" --owner {owner}',
+            "Two different --owner values; give it once: "
+            f"agnes knowledge-repo shared search {shlex.quote(query)} --owner {shlex.quote(owner)}",
             err=True,
         )
         raise typer.Exit(2)
@@ -549,7 +551,8 @@ def shared_read(
     group_owner, group_json = _group_options(ctx)
     if group_owner and group_owner.strip().lower() != owner.strip().lower():
         typer.echo(
-            f"read takes the owner as its first argument; drop --owner: agnes knowledge-repo shared read {owner} {path}",
+            "read takes the owner as its first argument; drop --owner: "
+            f"agnes knowledge-repo shared read {shlex.quote(owner)} {shlex.quote(path)}",
             err=True,
         )
         raise typer.Exit(2)

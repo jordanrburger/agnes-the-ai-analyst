@@ -788,6 +788,15 @@ def read_shared(
     else:
         found = _visible_targets(view, path)
         if len(found) > 1:
+            _deliver(session_id, reader_user_id, {view.owner_id: []})
+            _audit(
+                "knowledge_repository.shared_listed",
+                reader_user_id,
+                None,
+                surface,
+                session_id,
+                {"owners": 1, "owner_user_ids": [view.owner_id]},
+            )
             raise _which_one(found)
         if not found:
             if exact is None:

@@ -293,8 +293,15 @@ def test_a_name_never_reaches_a_hidden_note_and_names_every_visible_match(shared
     head = _commit(w.work, {twin: "# Another design\n"}, "twin")
     assert b"ok refs/heads/main" in _push(w, w.tokens.owner, w.head, head).content
     _index_owner()
-    both = read("design")
+    from src.repositories import chat_session_repo
+
+    session = _session("Max@test.com")
+    both = w.client.get(
+        "/api/v1/me/shared-knowledge/analyst@test.com/files/design",
+        headers=_bearer(_session_token("Max@test.com", session.id)),
+    )
     assert both.status_code == 409 and both.json()["detail"]["candidates"] == [DESIGN, twin], both.text
+    assert chat_session_repo().get_session(session.id).private_since is not None
 
 
 def test_a_group_member_reads_and_a_former_member_does_not(shared_world):
