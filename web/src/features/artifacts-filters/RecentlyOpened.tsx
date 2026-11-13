@@ -85,6 +85,7 @@ function RecentRow({
         sub={NO_ACCESS_HINT}
         meta={meta}
         action={action}
+        actionReveal="hover"
       />
     )
   if (!href)
@@ -96,6 +97,7 @@ function RecentRow({
         sub={row.owner_name ?? undefined}
         meta={meta}
         action={action}
+        actionReveal="hover"
       />
     )
   return (
@@ -107,6 +109,7 @@ function RecentRow({
       sub={row.owner_name ?? undefined}
       meta={meta}
       action={action}
+      actionReveal="hover"
     />
   )
 }

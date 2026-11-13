@@ -882,9 +882,11 @@ export function useArtifactViewer(
     banners: (a) =>
       comparing ? null : (
         <>
-          {!at(a.viewer?.level, 'owner') && a.ownership_transfer?.status === 'pending' && (
-            <OfferBanner api={api} artifactId={a.id} offer={a.ownership_transfer} look="page" />
-          )}
+          {a.ownership_transfer?.status === 'pending' &&
+            !!bootstrap.user.id &&
+            a.ownership_transfer.to_user?.id === bootstrap.user.id && (
+              <OfferBanner api={api} artifactId={a.id} offer={a.ownership_transfer} look="page" />
+            )}
           <Banners
             trashed={trashed}
             showing={onPage ? head : showing}

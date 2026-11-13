@@ -36,6 +36,7 @@ import {
   noteLines,
   notReadyToPublish,
   peopleBody,
+  withArrivals,
   removePerson,
   savedToast,
   setGroupEnds,
@@ -158,6 +159,9 @@ export function ShareDialog({
   useEffect(() => {
     if (groups.data && state.data && !model) setModel(newModel(request, groups.data, state.data))
   }, [groups.data, state.data, model, request])
+  useEffect(() => {
+    if (state.data) setModel((current) => (current ? withArrivals(current, state.data) : current))
+  }, [state.data])
 
   const [query, setQuery] = useState('')
   const [pickerKey, setPickerKey] = useState(0)

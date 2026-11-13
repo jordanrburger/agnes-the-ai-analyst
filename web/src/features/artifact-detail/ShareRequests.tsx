@@ -51,6 +51,9 @@ export function ShareRequests({
           void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
           void queryClient.invalidateQueries({ queryKey: KEYS.share(artifactId) })
           void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', artifactId] })
+          void queryClient.invalidateQueries({
+            queryKey: ['share-dialog', 'state', 'artifact', artifactId],
+          })
         },
         (error: unknown) => {
           setHidden(({ [entry.request.id]: _, ...rest }) => rest)

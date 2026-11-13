@@ -198,7 +198,10 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
     const sel = legacySel(raw.view, text(raw.sel))
     return { view: SYSTEMS_VIEW, ...(q ? { q } : {}), ...(sel ? { sel } : {}) }
   }
-  if (isRecentView(raw.view)) return { view: RECENT_VIEW }
+  if (isRecentView(raw.view)) {
+    const q = text(raw.q)
+    return { view: RECENT_VIEW, ...(q ? { q } : {}) }
+  }
   const out: FiltersSearch = {}
   const view = SCOPES.find((s) => s === raw.view)
   if (view) out.view = view

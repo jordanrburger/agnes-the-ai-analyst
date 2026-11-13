@@ -109,6 +109,27 @@ export function levelOptionsFor(resourceType: string): readonly (readonly [strin
   return []
 }
 
+function peopleOf(state: ShareState): SharePerson[] {
+  return (state.users ?? []).map((u) => ({
+    id: u.user_id,
+    email: u.email ?? '',
+    name: u.name || u.email || u.user_id,
+    level: u.level || 'read',
+    endsAt: u.ends_at ?? null,
+  }))
+}
+
+export function withArrivals(model: Model, state: ShareState): Model {
+  const known = new Set([...model.peopleAtOpen, ...model.people].map((p) => p.id))
+  const arrivals = peopleOf(state).filter((p) => !known.has(p.id))
+  if (arrivals.length === 0) return model
+  return {
+    ...model,
+    people: [...model.people, ...arrivals],
+    peopleAtOpen: [...model.peopleAtOpen, ...arrivals],
+  }
+}
+
 export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareState): Model {
   const shareable = new Set(groups.map((g) => g.id))
   const locked = (state.locked_groups ?? []).map((lg) => ({ id: lg.group_id, name: lg.name }))
@@ -117,13 +138,7 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     (ids ?? []).filter((g) => shareable.has(g) && !lockedIds.has(g))
   const agent = opts.resourceType === 'agent' || !!opts.usable
   const artifact = opts.resourceType === 'artifact'
-  const people = (state.users ?? []).map((u) => ({
-    id: u.user_id,
-    email: u.email ?? '',
-    name: u.name || u.email || u.user_id,
-    level: u.level || 'read',
-    endsAt: u.ends_at ?? null,
-  }))
+  const people = peopleOf(state)
   const groupEnds = Object.fromEntries(
     Object.entries(artifact ? (state.group_ends ?? {}) : {}).map(([g, end]) => [g, end.ends_at]),
   )

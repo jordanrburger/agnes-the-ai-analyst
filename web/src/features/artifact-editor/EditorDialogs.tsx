@@ -39,7 +39,7 @@ function CardPreview({ provider }: { provider: string }) {
   return (
     <span
       aria-hidden
-      className="tw:mt-2 tw:flex tw:h-11 tw:items-center tw:gap-2 tw:rounded-md tw:bg-muted tw:px-2.5 tw:text-xs tw:text-muted-foreground"
+      className="tw:mt-2 tw:flex tw:items-center tw:gap-2 tw:py-2 tw:rounded-md tw:bg-muted tw:px-2.5 tw:text-xs tw:text-muted-foreground"
     >
       <span className="tw:flex tw:h-7 tw:w-10 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-sm tw:bg-primary tw:text-primary-foreground">
         <Icon className="tw:size-3.5" />
@@ -49,14 +49,19 @@ function CardPreview({ provider }: { provider: string }) {
   )
 }
 
+function shortAddress(href: string): string {
+  const bare = href.replace(/^https?:\/\//i, '').replace(/^www\./i, '')
+  return bare.length > 28 ? `${bare.slice(0, 27)}…` : bare
+}
+
 function LinkPreview({ href }: { href: string }) {
   return (
     <span
       aria-hidden
-      className="tw:mt-2 tw:flex tw:h-11 tw:min-w-0 tw:items-center tw:rounded-md tw:bg-muted tw:px-2.5 tw:text-xs"
+      className="tw:mt-2 tw:flex tw:min-w-0 tw:items-center tw:py-2 tw:rounded-md tw:bg-muted tw:px-2.5 tw:text-xs"
     >
       <span className="tw:truncate tw:text-primary tw:underline" title={href}>
-        {href.replace(/^https?:\/\//i, '')}
+        {shortAddress(href)}
       </span>
     </span>
   )

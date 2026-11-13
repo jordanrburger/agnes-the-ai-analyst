@@ -20,6 +20,7 @@ import {
   setPersonEnds,
   setPersonLevel,
   sharingSaveError,
+  withArrivals,
 } from './model'
 
 const GROUPS = [
@@ -216,6 +217,21 @@ describe('access end dates in the artifact dialog', () => {
     expect(m.people[0]?.endsAt).toBe(END)
     expect(groupEndsBody(m)).toBeNull()
     expect(needsSharingSave(m)).toBe(false)
+  })
+
+  it('takes in people granted while the dialog is open without marking a change', () => {
+    const later = {
+      ...STATE,
+      users: [
+        ...STATE.users,
+        { user_id: 'u3', email: 'olga@x.io', name: 'Olga', level: 'contribute', ends_at: null },
+      ],
+    }
+    const m = withArrivals(open(), later)
+    expect(m.people.map((p) => p.name)).toEqual(['Ana', 'Olga'])
+    expect(needsSharingSave(m)).toBe(false)
+    const removed = removePerson(open(), 'u1')
+    expect(withArrivals(removed, STATE)).toBe(removed)
   })
 
   it('sends only the group ends that changed, Everyone under its literal key', () => {
