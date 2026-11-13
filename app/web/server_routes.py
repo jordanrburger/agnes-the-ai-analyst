@@ -937,7 +937,7 @@ def artifacts_handoff(
     return RedirectResponse(url=f"{artifacts_origin(host)}/_handoff?c={quote(code, safe='')}", status_code=302)
 
 
-@router.get("/artifacts/open")
+@router.get("/artifacts/open", include_in_schema=False)
 def artifacts_open(
     request: Request,
     share: str = "",
