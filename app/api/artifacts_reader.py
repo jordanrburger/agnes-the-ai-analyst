@@ -2638,6 +2638,19 @@ def _keeps_stay(func):
     return wrapper
 
 
+def _space_index_home(ctx: ReaderContext) -> bool:
+    if not space_reader_enabled():
+        return False
+    from src.repositories import artifact_spaces_repo
+
+    try:
+        space = artifact_spaces_repo().get(ctx.artifact_id)
+    except Exception:
+        log.warning("space home lookup failed for artifact=%s", ctx.artifact_id, exc_info=True)
+        return True
+    return space is not None and space.get("home_mode") == "index"
+
+
 def _follow_on_open(ctx: ReaderContext, request: Request) -> None:
     try:
         from src.artifacts.follows import follow_on_open
@@ -2659,7 +2672,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
         raise NotFound("this artifact has no live version")
     forward = _viewer_forward(request, ctx, viewer_links.Place())
     if forward is not None:
-        if ctx.user is not None and request.query_params.get(viewer_links.STAY) != "1":
+        if ctx.user is not None and request.query_params.get(viewer_links.STAY) != "1" and not _space_index_home(ctx):
             _follow_on_open(ctx, request)
         return forward
     index = _space_index_response(request, ctx)
