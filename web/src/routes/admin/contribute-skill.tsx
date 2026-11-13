@@ -52,7 +52,7 @@ function ContributeSkillRoute() {
         name: 'grant_group',
         label: 'Visible to',
         required: true,
-        options: data.groups.map((name) => ({ value: name, label: name })),
+        options: data.groups.map((group) => ({ value: group.name, label: group.label })),
       },
       {
         kind: 'multiline',
@@ -73,7 +73,9 @@ function ContributeSkillRoute() {
       },
     ],
     values: baseline ?? {
-      grant_group: data.groups.includes('Admin') ? 'Admin' : (data.groups[0] ?? ''),
+      grant_group: data.groups.some((group) => group.name === 'Admin')
+        ? 'Admin'
+        : (data.groups[0]?.name ?? ''),
       skill_md: data.prefill,
     },
     submitLabel: `Publish to ${brand}`,

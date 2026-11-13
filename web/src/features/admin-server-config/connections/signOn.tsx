@@ -869,7 +869,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
           label: 'Group name prefix',
           value: s.group_prefix,
           placeholder: 'agnes-',
-          hint: 'Optional. Only groups starting with this are copied.',
+          hint: 'Optional. Only groups starting with this are copied, and it is left off the group name people see.',
           allowEmpty: true,
           onSave: (v) => saveConfig({ group_prefix: v }),
         },

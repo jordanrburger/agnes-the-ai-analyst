@@ -41,6 +41,7 @@ def artifact_public_links_enabled() -> bool:
 
 
 def artifact_backing_accounts() -> list[dict]:
+    from app.auth.group_sources import okta_labels
     from src.repositories import user_groups_repo, users_repo
 
     try:
@@ -48,7 +49,7 @@ def artifact_backing_accounts() -> list[dict]:
     except Exception:
         return []
     try:
-        group_names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+        group_names = {g["id"]: okta_labels.display_name(g) or g["name"] for g in user_groups_repo().list_all()}
     except Exception:
         group_names = {}
     for account in accounts:
@@ -88,6 +89,7 @@ def any_remote_table_registered() -> bool:
 
 def artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] | None" = None) -> list[dict]:
     from app.services.library_sharing import current_share_group_ids
+    from app.auth.group_sources import okta_labels
     from src.grant_scopes import EVERYONE_TARGET_ID
     from src.repositories import user_groups_repo
 
@@ -100,7 +102,7 @@ def artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] | 
     if not all_group_ids:
         return []
     try:
-        names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+        names = {g["id"]: okta_labels.group_label(g) for g in user_groups_repo().list_all()}
     except Exception:
         names = {}
     try:

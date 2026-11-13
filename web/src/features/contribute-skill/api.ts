@@ -5,21 +5,24 @@ import type { components } from '../../api/schema'
 
 export type ContributedSkill = components['schemas']['ContributedSkillResponse']
 
-const FALLBACK_GROUPS = ['Admin', 'Everyone']
+const FALLBACK_GROUPS = [
+  { name: 'Admin', label: 'Admin' },
+  { name: 'Everyone', label: 'Everyone' },
+]
 const SKILL_FRAGMENT = '#skill='
 
 export interface ContributeSkillPage {
-  groups: string[]
+  groups: { name: string; label: string }[]
   prefill: string
   clipboardBlocked: boolean
 }
 
 export function contributeSkillApi(api: ApiClient) {
   return {
-    groups: async (): Promise<string[]> => {
+    groups: async (): Promise<{ name: string; label: string }[]> => {
       const groups = await unwrap(api.GET('/api/admin/groups'))
-      const names = groups.map((g) => g.name)
-      return names.length > 0 ? names : FALLBACK_GROUPS
+      const named = groups.map((g) => ({ name: g.name, label: g.display_name || g.name }))
+      return named.length > 0 ? named : FALLBACK_GROUPS
     },
     publish: (skillMd: string, grantGroup: string): Promise<ContributedSkill> =>
       unwrap(

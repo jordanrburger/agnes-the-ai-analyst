@@ -363,7 +363,7 @@ def _group_label(ctx: _Ctx, ref: Any) -> str | None:
             from app.services.library_sharing import share_targets
 
             for t in share_targets(uid, is_admin=is_user_admin(uid)):
-                if t.id == ref or (t.name or "").lower() == ref.lower():
+                if t.id == ref or ref.lower() in {(t.name or "").lower(), (t.key or "").lower()}:
                     return _bounded(t.name or ref)
         except Exception:
             logger.debug("action approval preview: group lookup failed", exc_info=True)

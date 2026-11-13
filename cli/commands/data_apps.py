@@ -1638,7 +1638,8 @@ def _resolve_group_ids(names: list[str], groups: list[dict]) -> list[str]:
     case-insensitively. Unknown values fail loudly, listing what IS available,
     rather than silently dropping an audience the caller asked for."""
     by_id = {g["id"] for g in groups}
-    by_name = {g["name"].lower(): g["id"] for g in groups}
+    by_name = {str(g["key"]).lower(): g["id"] for g in groups if g.get("key")}
+    by_name.update({g["name"].lower(): g["id"] for g in groups})
     resolved: list[str] = []
     unknown: list[str] = []
     for raw in names:

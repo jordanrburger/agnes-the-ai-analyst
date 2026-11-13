@@ -54,8 +54,9 @@ labels each member with its source:
   Okta on [Instance settings](/admin/server-config). Synced groups are
   read-only in {{ brand }}. To remove someone from one, change the group in
   your directory; the change applies at their next sign-in or refresh. A
-  group that comes from Okta is shown by its key with the Okta name as its
-  description, and search finds it by either. Microsoft group sync is off
+  group that comes from Okta is shown by its Okta name without the group
+  prefix, the full Okta name is its description, and search finds it by
+  either name or by its key `okta:<group id>`. Microsoft group sync is off
   unless your instance turns it on. It has two separate switches on
   [Instance settings](/admin/server-config): one for Microsoft sign-in,
   one for external SSO sign-in with Microsoft Entra ID. Both put a person

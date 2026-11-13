@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
+from app.auth.group_sources import okta_labels
 from app.auth.super_admin import require_transcript_access
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.audit_helpers import log_safe
@@ -82,6 +83,7 @@ class AssignedIdentityResponse(ClientIdentityRow):
 
 class RequiredGroupRow(BaseModel):
     name: str
+    label: str | None = None
     found: bool
     members: int
 
@@ -159,7 +161,9 @@ def required_telemetry(
             for row in user_group_members_repo().list_members_for_group(group["id"])
             if row.get("active", True) and (row.get("kind") or HUMAN_KIND) == HUMAN_KIND
         ]
-        groups.append({"name": group["name"], "found": True, "members": len(rows)})
+        groups.append(
+            {"name": group["name"], "label": okta_labels.group_label(group), "found": True, "members": len(rows)}
+        )
         for row in rows:
             member = members.setdefault(
                 row["id"], {"user_id": row["id"], "email": row["email"], "name": row.get("name"), "groups": []}

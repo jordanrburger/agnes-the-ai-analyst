@@ -14,6 +14,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from app.auth.group_sources import okta_labels
+
 logger = logging.getLogger(__name__)
 
 
@@ -191,7 +193,7 @@ def collect_inventory(conn, user: dict) -> Inventory:
                     {
                         "grant_id": g["id"],
                         "group_id": g["group_id"],
-                        "group_name": g.get("group_name") or g["group_id"],
+                        "group_name": okta_labels.group_label(g.get("group_name")) or g["group_id"],
                         "requirement": g.get("requirement") or "available",
                     }
                 )

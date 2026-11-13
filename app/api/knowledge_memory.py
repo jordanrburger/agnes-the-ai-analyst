@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import require_person_credential
+from app.auth.group_sources import okta_labels
 from src.corporate_memory.conflict_owner import contradicted_item_ids, is_conflict, item_domains, reached_item_ids
 from src.corporate_memory.curation import curated_domain_ids, may_approve, sees_domains, sees_proposal
 from src.corporate_memory.curator_queue import open_memory_proposals
@@ -179,7 +180,7 @@ def _applies_to(scopes: set[str], viewer_id: str | None) -> dict[str, str]:
             labels[scope] = "Company"
         elif scope.startswith("group:"):
             group = user_groups_repo().get(scope.removeprefix("group:"))
-            labels[scope] = str(group.get("name")) if group and group.get("name") else "A group"
+            labels[scope] = okta_labels.group_label(group) if group and group.get("name") else "A group"
         elif scope.startswith("user:"):
             owner = scope.removeprefix("user:")
             if owner == viewer_id:

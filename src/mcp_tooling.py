@@ -1672,7 +1672,8 @@ def require_path_segment(value: object, label: str = "value") -> str:
 
 def resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
     by_id = {g["id"] for g in available}
-    by_name = {g["name"].lower(): g["id"] for g in available}
+    by_name = {str(g["key"]).lower(): g["id"] for g in available if g.get("key")}
+    by_name.update({g["name"].lower(): g["id"] for g in available})
     resolved: list[str] = []
     unknown: list[str] = []
     for raw in names:

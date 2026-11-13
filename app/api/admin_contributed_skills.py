@@ -16,6 +16,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.group_sources import okta_labels
 from app.utils import get_marketplaces_dir
 from src.marketplace import _lock, _refresh_plugin_cache
 from src.repositories import resource_grants_repo
@@ -83,7 +84,7 @@ def list_contributed_skills(
         rid = g.get("resource_id") or ""
         if rid.startswith(prefix):
             pname = rid[len(prefix) :]
-            grant_map[pname] = g.get("group_name")
+            grant_map[pname] = okta_labels.group_label(g.get("group_name")) or None
 
     plugins: List[Dict[str, Any]] = []
     if plugins_dir.is_dir():

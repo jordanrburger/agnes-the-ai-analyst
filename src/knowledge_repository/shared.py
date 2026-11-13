@@ -114,6 +114,7 @@ class _Names:
         self._seen: dict[str, str | None] = {}
 
     def _resolve(self, principal: str) -> str | None:
+        from app.auth.group_sources import okta_labels
         from src.repositories import user_groups_repo, users_repo
 
         kind, _, value = principal.partition(":")
@@ -121,7 +122,7 @@ class _Names:
             row = users_repo().get_by_email_ci(value)
             return _display(row) if row is not None and _active_person(row) else None
         group = user_groups_repo().get(value)
-        return str(group["name"]) if group is not None and not group.get("is_system") else None
+        return okta_labels.group_label(group) if group is not None and not group.get("is_system") else None
 
     def name(self, principal: str) -> str | None:
         if principal not in self._seen:

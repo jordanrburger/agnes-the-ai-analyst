@@ -10,6 +10,7 @@ export interface TierEditorProps {
   remote: boolean
   tiers: readonly Tier[]
   groups: readonly string[]
+  groupLabels?: Readonly<Record<string, string>>
   groupsLoading: boolean
   groupsFailed: boolean
   lockedReason: string | undefined
@@ -22,6 +23,7 @@ export function TierEditor({
   remote,
   tiers,
   groups,
+  groupLabels,
   groupsLoading,
   groupsFailed,
   lockedReason,
@@ -58,7 +60,7 @@ export function TierEditor({
                   disabled={disabled}
                   allowCreate
                   queryToCreateValue={(query) => query.trim()}
-                  itemToStringLabel={(group) => group}
+                  itemToStringLabel={(group) => groupLabels?.[group] ?? group}
                   onValueChange={(next) => update(index, { groups: next })}
                 />
               </div>

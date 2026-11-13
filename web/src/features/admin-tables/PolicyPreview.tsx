@@ -164,7 +164,7 @@ export function PolicyPreview({
         {all.data?.mapping_warning ? <Note tone="warn">{all.data.mapping_warning}</Note> : null}
         {seesAll.length > 0 ? (
           <Note tone="warn">
-            {`${seesAll.map((g) => g.group).join(', ')} ${pluralWord(seesAll.length, 'sees', 'see')} every row. Check the policy has an ELSE branch if that isn't intended.`}
+            {`${seesAll.map((g) => g.label ?? g.group).join(', ')} ${pluralWord(seesAll.length, 'sees', 'see')} every row. Check the policy has an ELSE branch if that isn't intended.`}
           </Note>
         ) : null}
         {all.data && !all.data.mapping_warning ? (
@@ -172,7 +172,7 @@ export function PolicyPreview({
             label="Rows each group sees"
             columns={['Group', 'Rows visible']}
             rows={groupRows.map((g) => [
-              g.group,
+              g.label ?? g.group,
               g.error ?? `${count(g.rows_visible)} of ${count(all.data?.rows_total)}`,
             ])}
             changed={(row) => seesAll.includes(groupRows[row]!)}

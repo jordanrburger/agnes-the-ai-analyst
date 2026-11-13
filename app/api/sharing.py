@@ -391,6 +391,7 @@ class ShareTargetResponse(BaseModel):
     id: str
     name: str
     is_everyone: bool
+    key: str | None = None
 
 
 class ShareEndOut(BaseModel):
@@ -703,6 +704,7 @@ async def list_share_targets(user: dict = Depends(get_current_user)):
 def _locked_groups(
     resource_type: str, resource_id: str, group_ids: set[str], user: dict
 ) -> list[dict[str, str]] | None:
+    from app.auth.group_sources import okta_labels
     from src.repositories import user_groups_repo
 
     is_admin = is_user_admin(user["id"])
@@ -715,8 +717,8 @@ def _locked_groups(
         if gid == EVERYONE_TARGET_ID:
             out.append({"group_id": gid, "name": "Everyone"})
             continue
-        row = repo.get(gid)
-        out.append({"group_id": gid, "name": (row or {}).get("name") or gid})
+        row = repo.get(gid) or {}
+        out.append({"group_id": gid, "name": okta_labels.display_name(row) or row.get("name") or gid})
     return out
 
 

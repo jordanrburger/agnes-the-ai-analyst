@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from app.auth.access import is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.group_sources import okta_labels
 from app.auth.jwt import create_access_token
 from app.auth.provider_registry import require_provider
 from app.auth.rate_limit import limiter as _rate_limiter
@@ -390,7 +391,7 @@ async def refresh_groups(
         }
 
     def _all_names() -> list[str]:
-        return sorted(row["name"] for row in members_repo.list_groups_with_meta_for_user(user["id"]))
+        return sorted(okta_labels.group_label(row) for row in members_repo.list_groups_with_meta_for_user(user["id"]))
 
     before = _synced_names()
     result = apply_user_groups(user["id"], user["email"], conn)

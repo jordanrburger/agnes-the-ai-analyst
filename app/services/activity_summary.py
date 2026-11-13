@@ -19,6 +19,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from app.auth.group_sources import okta_labels
 from app.coordination import CoordinationUnavailable, coordination
 from app.services.usage_stats import period_start as _period_start
 from src.directory.resolve import NOT_IN_DIRECTORY, directory_enabled, unit_for
@@ -356,6 +357,7 @@ def _ranked(rows: list[dict]) -> list[dict]:
 
 def _team_display(name: str) -> tuple[str, str]:
     """Display a directory group address without changing its stored identity."""
+    name = okta_labels.group_label(name)
     local, at, domain = name.partition("@")
     parts = local.split("_", 2)
     label = name

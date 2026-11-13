@@ -357,8 +357,8 @@ function RequiredBlock({ report }: { report: TelemetryHealth }) {
       )}
       {required.configured && required.people === 0 && (
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          {required.groups.map((group) => group.name).join(', ')} has no members, so “who has not
-          sent yet” has no answer. Add people to the group, or name another one in{' '}
+          {required.groups.map((group) => group.label ?? group.name).join(', ')} has no members, so
+          “who has not sent yet” has no answer. Add people to the group, or name another one in{' '}
           <code>{required.setting}</code>.
         </p>
       )}

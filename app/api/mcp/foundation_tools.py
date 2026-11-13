@@ -672,6 +672,7 @@ def _compose_access_picture(
         {
             "id": g["id"],
             "name": g.get("name") or g["id"],
+            "label": g.get("display_name") or g.get("name") or g["id"],
             "is_system": bool(g.get("is_system", False)),
             "is_everyone": bool(g.get("is_everyone", False)),
             "member_count": int(g.get("member_count") or 0),
@@ -698,7 +699,9 @@ def _compose_access_picture(
         grants_by_pkg.setdefault(str(gr.get("resource_id")), []).append(
             {
                 "group_id": gr.get("group_id"),
-                "group_name": SYSTEM_EVERYONE_GROUP if everyone else (holder["name"] if holder else gr.get("group_id")),
+                "group_name": SYSTEM_EVERYONE_GROUP
+                if everyone
+                else (holder["label"] if holder else gr.get("group_id")),
                 "requirement": gr.get("requirement") or "available",
                 "audience": EVERYONE_TARGET_ID if everyone else "group",
                 "member_count": account_total if everyone else (holder["member_count"] if holder else None),
@@ -876,7 +879,7 @@ def _compose_access_picture(
         by_group.append(
             {
                 "group_id": g["id"],
-                "group_name": g["name"],
+                "group_name": g["label"],
                 "member_count": g["member_count"],
                 "bypasses_grants": is_admin,
                 "packages": reach,

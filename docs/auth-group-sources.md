@@ -148,8 +148,12 @@ refresh matches by login again.
 ## Group names
 
 Each Okta group becomes a group with the key `okta:<id>` and the Okta name as
-its description. Groups from Okta are read-only in `/admin/access`, and search
-finds them by key or by name.
+its description. Everywhere Agnes names a group to a person (pages, dialogs,
+notifications, admin views) it shows the Okta name with the group prefix left
+off, as it does for Google groups. The key is what grants, access policies and
+settings store, so it does not change when the group is renamed in Okta, and
+the CLI and MCP tools accept either the name or the key. Groups from
+Okta are read-only in `/admin/access`, and search finds them by key or by name.
 
 - Built-in Okta groups (type `BUILT_IN`, such as the all-users group) are
   skipped.

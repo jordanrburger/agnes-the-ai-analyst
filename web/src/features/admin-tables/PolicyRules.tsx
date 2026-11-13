@@ -203,6 +203,11 @@ export function PolicyRules({
     queryKey: ['admin-tables', 'policy', 'groups'],
     queryFn: () => client.groups(),
   })
+  const groupNames = useMemo(() => (groups.data ?? []).map((group) => group.name), [groups.data])
+  const groupLabels = useMemo(
+    () => Object.fromEntries((groups.data ?? []).map((group) => [group.name, group.label])),
+    [groups.data],
+  )
   const [combine, setCombine] = useState(applied.combine)
   const [appliedCombine, setAppliedCombine] = useState(applied.combine)
   if (appliedCombine !== applied.combine) {
@@ -367,7 +372,8 @@ export function PolicyRules({
           info={byName.get(row.values.column)}
           remote={remote}
           tiers={tiersOf(row.key)}
-          groups={groups.data ?? []}
+          groups={groupNames}
+          groupLabels={groupLabels}
           groupsLoading={groups.isPending}
           groupsFailed={groups.isError}
           lockedReason={locked ? 'Row policies are not available for this table.' : undefined}

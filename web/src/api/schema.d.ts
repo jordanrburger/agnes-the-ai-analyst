@@ -52197,6 +52197,8 @@ export interface components {
             granted_by: string;
             /** Id */
             id: string;
+            /** Label */
+            label?: string | null;
             /** Name */
             name?: string | null;
             /** Role */
@@ -74184,6 +74186,8 @@ export interface components {
             error?: string | null;
             /** Group */
             group: string;
+            /** Label */
+            label?: string | null;
             /** Row Verdict */
             row_verdict?: ("all_rows" | "no_rows" | "some_rows") | null;
             /** Rows Visible */
@@ -77012,6 +77016,8 @@ export interface components {
         RequiredGroup: {
             /** Found */
             found: boolean;
+            /** Label */
+            label?: string | null;
             /** Members */
             members: number;
             /** Name */
@@ -77021,6 +77027,8 @@ export interface components {
         RequiredGroupRow: {
             /** Found */
             found: boolean;
+            /** Label */
+            label?: string | null;
             /** Members */
             members: number;
             /** Name */
@@ -82575,6 +82583,8 @@ export interface components {
             id: string;
             /** Is Everyone */
             is_everyone: boolean;
+            /** Key */
+            key?: string | null;
             /** Name */
             name: string;
         };

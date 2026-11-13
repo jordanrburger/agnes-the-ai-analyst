@@ -456,13 +456,14 @@ def _change_rows(
 
 
 def _group_name(group_id: str) -> str:
+    from app.auth.group_sources import okta_labels
     from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL
     from src.repositories import user_groups_repo
 
     if group_id == EVERYONE_TARGET_ID:
         return EVERYONE_TARGET_LABEL
     group = user_groups_repo().get(group_id)
-    return str((group or {}).get("name") or group_id)
+    return okta_labels.group_label(group or {}) or group_id
 
 
 def _trigger_rows(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
