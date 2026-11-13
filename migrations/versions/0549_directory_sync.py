@@ -53,11 +53,36 @@ BEGIN
         END LOOP;
         INSERT INTO org_sources
             (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count)
-        SELECT new_name, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count
+        SELECT new_name, generated_at, imported_at, 'migration:0549_directory_sync:downgrade',
+               row_count, matched_count, unmatched_count
         FROM org_sources WHERE source = 'admin';
         UPDATE user_org_attributes SET source = new_name WHERE source = 'admin';
         DELETE FROM org_sources WHERE source = 'admin';
     END IF;
+END $$
+"""
+
+
+RESTORE_ADMIN_EDITS = """
+DO $$
+DECLARE
+    edits varchar;
+BEGIN
+    FOR edits IN
+        SELECT source FROM org_sources
+        WHERE kind = 'import' AND source LIKE 'admin-edits%'
+          AND imported_by = 'migration:0549_directory_sync:downgrade'
+        ORDER BY source
+    LOOP
+        IF NOT EXISTS (SELECT 1 FROM org_sources WHERE source = 'admin') THEN
+            INSERT INTO org_sources
+                (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, kind)
+            SELECT 'admin', generated_at, imported_at, NULL, row_count, matched_count, unmatched_count, 'admin'
+            FROM org_sources WHERE source = edits;
+        END IF;
+        UPDATE user_org_attributes SET source = 'admin' WHERE source = edits;
+        DELETE FROM org_sources WHERE source = edits;
+    END LOOP;
 END $$
 """
 
@@ -95,6 +120,7 @@ def upgrade() -> None:
     op.execute("UPDATE org_sources SET kind = 'admin' WHERE source = 'admin'")
     op.execute("ALTER TABLE org_sources DROP CONSTRAINT IF EXISTS ck_org_sources_kind")
     op.execute("ALTER TABLE org_sources ADD CONSTRAINT ck_org_sources_kind CHECK (kind IN ('import','admin','sync'))")
+    op.execute(RESTORE_ADMIN_EDITS)
     op.execute("ALTER TABLE user_org_attributes ADD COLUMN IF NOT EXISTS filled_from jsonb")
     op.execute(
         """
