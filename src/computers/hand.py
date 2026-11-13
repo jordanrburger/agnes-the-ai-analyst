@@ -96,10 +96,12 @@ def held_screen(row: dict[str, Any]) -> dict[str, Any] | None:
 
 def hand_back(row: dict[str, Any], user: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     session_id = row.get("hand_request_session_id")
+    on_agent_screen = held_profile(row) is not None
     cleared = {"held_by_user_id": None, "held_at": None, "held_profile": None, **dict.fromkeys(_REQUEST_FIELDS)}
     updated = computers_repo().update(row["id"], **cleared)
     recording_id = _stop_recording(row["id"])
-    _request_capture(row["id"])
+    if not on_agent_screen:
+        _request_capture(row["id"])
     write_audit(
         user_email=user["email"],
         action="computer.hand_back",

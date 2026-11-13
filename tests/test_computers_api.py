@@ -285,6 +285,15 @@ def owner_browser_started(world):
     return any(screens.OWNER_BROWSER_SCRIPT in cmd for cmd in world.guest_calls)
 
 
+def _capture_pending(row, monkeypatch):
+    from app.coordination.memory import MemoryCoordinationBackend
+    from src.computers import login_store
+
+    bus = MemoryCoordinationBackend()
+    monkeypatch.setattr(login_store, "_coordination", lambda: bus)
+    return lambda: login_store._pending(row["id"])
+
+
 def test_a_hand_request_hold_is_the_asking_agents_screen_and_its_sign_ins_are_captured(world, monkeypatch):
     from app.api import computers as computers_api
     from src.computers import config, teach
@@ -293,7 +302,7 @@ def test_a_hand_request_hold_is_the_asking_agents_screen_and_its_sign_ins_are_ca
     row = _screens_world(world, monkeypatch, "s-a")
     monkeypatch.setattr("src.computers.hand._resolve", lambda *a, **k: None)
     monkeypatch.setattr("src.computers.hand._stop_recording", lambda *a, **k: None)
-    monkeypatch.setattr("src.computers.hand._request_capture", lambda *a, **k: None)
+    capture_pending = _capture_pending(row, monkeypatch)
     base = f"/api/v1/computers/{row['id']}"
     held = world.http.post(f"{base}/take-control", headers=world.owner).json()
     assert held["held_screen"]["view_path"].startswith(f"/computers/{row['id']}/view/screen-1/")
@@ -313,6 +322,7 @@ def test_a_hand_request_hold_is_the_asking_agents_screen_and_its_sign_ins_are_ca
     monkeypatch.setattr(config, "screens_enabled", lambda: True)
     monkeypatch.setattr(computers_api, "screens_enabled", lambda: True)
     assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
+    assert capture_pending() is None
     assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
     assert world.repo.get(row["id"])["held_profile"] is None
 
@@ -321,7 +331,7 @@ def test_a_manual_hold_keeps_the_owners_browser_even_when_a_request_opens_later(
     row = _screens_world(world, monkeypatch, None)
     monkeypatch.setattr("src.computers.hand._resolve", lambda *a, **k: None)
     monkeypatch.setattr("src.computers.hand._stop_recording", lambda *a, **k: None)
-    monkeypatch.setattr("src.computers.hand._request_capture", lambda *a, **k: None)
+    capture_pending = _capture_pending(row, monkeypatch)
     base = f"/api/v1/computers/{row['id']}"
     held = world.http.post(f"{base}/take-control", headers=world.owner).json()
     assert (held["held"], held["held_screen"]) == (True, None)
@@ -331,6 +341,7 @@ def test_a_manual_hold_keeps_the_owners_browser_even_when_a_request_opens_later(
     assert (one["held"], one["held_screen"]) == (True, None)
     assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
     assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
+    assert capture_pending()
 
 
 def test_a_hand_request_whose_agent_has_no_screen_falls_back_to_the_owners_screen(world, monkeypatch):
