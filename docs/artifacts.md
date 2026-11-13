@@ -4645,6 +4645,57 @@ guest cookie belongs to ends nothing and leaves that cookie in place. Audit acti
 guest id in `params` and `user_id` empty for the guest's own actions; no
 address, code or link is recorded.
 
+**Reading and taking part.** A live guest session resolves in
+`resolve_reader_context` (`app/artifacts/reader_auth.py`) into
+`ReaderContext.guest`, with `actor` and `user` left `None` and `level` the
+guest's own role, never combined with a public link, a group, Everyone or a
+member grant. A member session wins and the guest cookie is not read; a
+guest whose invitation ended, was removed or whose session no longer holds
+reads as an anonymous visitor, so only a public link still opens the
+artifact. A held guest cookie makes every write require the reader host's
+own `Origin`, as a member cookie does. `ReaderContext.service_actor` hands
+the service `{"guest": GuestPrincipal, "level": …}`, which
+`ArtifactsService._user_id()` and `human_actor()` read as no member.
+
+Every consumer that keys on a member actor treats a guest as anonymous:
+no chat, Discuss or Ask links, no live-data token (guests only reach
+artifacts without live data), no engagement visit, no live cursors, no
+follow on open, no recently-opened entry, no images in comments. The guest
+chrome is the reader-host page around the document (`guest_reader_page` in
+`app/artifacts/pages.py`), shown to a signed-in guest even where the
+artifact viewer is off: it says "Signed in as <name> (guest)", that reads
+are recorded under that name, and links to the guest page with Sign out.
+The review page says the same in its "who you are" block.
+
+A guest Reader never comments or sends a form answer, even while "Anyone
+who can open it may comment" is on; a guest Commenter comments, replies,
+withdraws and deletes their own threads and sends form answers. The rule is
+`guest_may_comment` (`src/artifacts/guests.py`), checked in the routes and
+again in `ArtifactsService._require_comment_authority`. Inside the write
+transaction, after the artifact row is locked, `require_live_in` takes a
+share lock on the guest row and refuses unless the invitation is still
+live, its `generation` and the instance epoch still match the session and
+the artifact still accepts guests, so a removal that commits first refuses
+the write and a removal that comes later waits for it. A guest comment or
+reply stores `author_guest_id` and never `author_user_id`; ownership
+(own-thread visibility, own counts, withdraw, delete, `mine`) compares the
+typed author, so a missing member id never makes a guest's thread anyone's
+own. Guests see threads as `comments_visible` says: on, every thread; off,
+only their own. Mentions and the people search answer `403` for a guest;
+no follow, personal-agent notice or watch is created for a guest, and no
+email goes to a guest. The comment quota key is `guest:<id>`. Authors show
+as "<name> (guest)"; a reply email to a member names the guest the same
+way. Comment events carry `author_guest_id` in `detail` with no member
+actor.
+
+Reads are recorded with `artifact_reads.guest_id` (migration
+`0553_artifact_guest_reads`; one reader per window per guest), listed for
+Editors in the readers panel as "<name> (guest)" with the address. Usage
+telemetry counts a guest read as `agnes.read.kind = guest`, never as a
+member; product events record guest activity as `anonymous`. The audit
+records `artifact.view` once per guest per window and every comment action
+with `guest_id` in `params` and `user_id` empty, form answers included.
+
 ## Status bars
 
 Every reader-host document page (`/p/{share}`, `/v/{n}`, `/review/frame`;

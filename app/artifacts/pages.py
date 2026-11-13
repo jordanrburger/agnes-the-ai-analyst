@@ -40,6 +40,7 @@ import json
 import mimetypes
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
@@ -2077,6 +2078,7 @@ def review_page(
     page_id: str | None = None,
     revision: int | None = None,
     head_revision: int | None = None,
+    identity: str | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -2111,7 +2113,16 @@ def review_page(
         )
     else:
         frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
-    who = "You are signed in on this host." if signed_in else "Sign in to this Agnes instance to comment."
+    who = html.escape(
+        identity
+        if identity
+        else "You are signed in on this host."
+        if signed_in
+        else "Sign in to this Agnes instance to comment."
+    )
+    if identity:
+        sign_out = html.escape(f"/p/{quote(share_id, safe='')}/guest", quote=True)
+        who += f' <a href="{sign_out}">Sign out</a>'
     copy_button = (
         '<button type="button" class="btn btn-sm rv-iconbtn" id="rv-copy-quote" '
         'aria-label="Copy the passage" title="Copy the passage"><svg viewBox="0 0 16 16" width="14" '
@@ -2588,6 +2599,21 @@ def _guest_date(value: str | None) -> str:
     return f"{moment.strftime('%b')} {moment.day}, {moment.year}"
 
 
+@dataclass(frozen=True)
+class GuestIdentity:
+    label: str
+    sign_out_url: str
+    comments_url: str
+
+
+def _signed_in_guest_notice(guest: GuestIdentity) -> str:
+    return (
+        f'<div class="gr-notice gr-notice--info" role="note">{_guest_icon("info")}<span><strong>'
+        f"Signed in as {html.escape(guest.label)}.</strong> Your reads of this document are recorded under "
+        f'this name. <a href="{html.escape(guest.sign_out_url, quote=True)}">Sign out</a></span></div>'
+    )
+
+
 def guest_reader_page(
     *,
     share_id: str,
@@ -2612,6 +2638,7 @@ def guest_reader_page(
     look_next: bool = False,
     theme_head: str = "",
     head_prefix: str = "",
+    guest: GuestIdentity | None = None,
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
     label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
@@ -2626,7 +2653,7 @@ def guest_reader_page(
         + (f" · updated {updated}" if updated else "")
         + "</span>"
     )
-    notices = []
+    notices = [_signed_in_guest_notice(guest)] if guest is not None else []
     if older:
         latest = "/p/" + quote(share_id, safe="")
         notices.append(
@@ -2682,14 +2709,22 @@ def guest_reader_page(
     )
     contents_html = _guest_contents(contents)
     sign_in = html.escape(sign_in_url, quote=True)
+    panel_body = (
+        '<p class="gr-panel-title">Comments open on their own page</p>'
+        "<p>Read the discussion there, and comment if your invitation allows it.</p>"
+        f'<a class="gr-btn gr-primary" href="{html.escape(guest.comments_url, quote=True)}">Open comments</a>'
+        if guest is not None
+        else '<p class="gr-panel-title">Sign in to see comments</p>'
+        f"<p>Only people who can open this document in {html.escape(instance_name)} see its comments.</p>"
+        f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>'
+    )
     panel = (
         '<aside class="gr-panel" id="gr-panel" aria-label="Comments" hidden>'
         '<div class="gr-panel-head"><strong>Comments</strong>'
         '<button type="button" class="gr-icon" data-gr="comments" aria-label="Close comments">&times;</button></div>'
-        '<div class="gr-panel-body"><p class="gr-panel-title">Sign in to see comments</p>'
-        f"<p>Only people who can open this document in {html.escape(instance_name)} see its comments.</p>"
-        f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a></div></aside>'
+        f'<div class="gr-panel-body">{panel_body}</div></aside>'
     )
+    sign_in_button = "" if guest is not None else f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>'
     body = f"""<div class="gr" data-share="{html.escape(share_id, quote=True)}"
  data-copy-url="{html.escape(copy_url, quote=True)}" data-title="{html.escape(page_title or title, quote=True)}">
 <header class="gr-bar">
@@ -2700,7 +2735,7 @@ def guest_reader_page(
 </div>
 <div class="gr-right">
 {present}{comments}
-<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>
+{sign_in_button}
 {menu}
 </div>
 </header>

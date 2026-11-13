@@ -442,6 +442,13 @@ def _actor_user_id(actor: Any) -> str | None:
         return None
 
 
+def _guest_id(actor: Any) -> str | None:
+    from src.artifacts.guests import guest_of
+
+    guest = guest_of(actor)
+    return guest.guest_id if guest is not None else None
+
+
 def is_human(actor: Any) -> bool:
     """A signed-in person acting as themself — not an agent, co-session or
     data-app viewer principal (``ArtifactsService._restricted``'s rule)."""
@@ -527,8 +534,11 @@ def emit(
         human = user_id is not None and is_human(actor)
         identity = bool(human and cfg.get("include_identity"))
         reader_key = ANONYMOUS_READER_KEY
+        guest_id = _guest_id(actor)
         if event_name == EVENT_READ:
-            if human:
+            if guest_id:
+                attrs["agnes.read.kind"], reader_key = "guest", f"g:{guest_id}"
+            elif human:
                 attrs["agnes.read.kind"], attrs["_user"], reader_key = "user", user_id, f"u:{user_id}"
             elif user_id:
                 attrs["agnes.read.kind"], reader_key = "agent", f"p:{user_id}"

@@ -52,6 +52,7 @@ class ArtifactReadsPgRepository:
         source: str = "page",
         window_s: int = 900,
         named: bool = True,
+        guest_id: str | None = None,
     ) -> bool:
         """Record one read; ``False`` when this reader is already counted.
 
@@ -66,7 +67,7 @@ class ArtifactReadsPgRepository:
         window onto the one anonymous row.
         """
         read_id = prefixed("ard")
-        reader_key = f"u:{user_id}" if user_id else "anon"
+        reader_key = f"g:{guest_id}" if guest_id else f"u:{user_id}" if user_id else "anon"
         with self._engine.begin() as conn:
             # Serialize this reader's reads of this artifact. The unique
             # ``window_bucket`` index only catches two concurrent inserts that
@@ -86,7 +87,7 @@ class ArtifactReadsPgRepository:
                     """
                     INSERT INTO artifact_reads
                       (id, artifact_id, version_number, user_id, anonymous, source, read_at,
-                       window_bucket, named)
+                       window_bucket, named, guest_id)
                     SELECT CAST(:id AS TEXT), CAST(:pid AS TEXT), CAST(:ver AS INTEGER),
                            CAST(:uid AS TEXT), CAST(:anon AS BOOLEAN),
                            CAST(:src AS TEXT), current_timestamp,
@@ -94,11 +95,12 @@ class ArtifactReadsPgRepository:
                              floor(extract(epoch FROM current_timestamp) / CAST(:win AS DOUBLE PRECISION))
                              * CAST(:win AS DOUBLE PRECISION)
                            ),
-                           CAST(:named AS BOOLEAN)
+                           CAST(:named AS BOOLEAN), CAST(:gid AS TEXT)
                      WHERE NOT EXISTS (
                         SELECT 1 FROM artifact_reads
                          WHERE artifact_id = CAST(:pid AS TEXT)
                            AND user_id IS NOT DISTINCT FROM CAST(:uid AS TEXT)
+                           AND guest_id IS NOT DISTINCT FROM CAST(:gid AS TEXT)
                            AND anonymous = CAST(:anon AS BOOLEAN)
                            AND read_at > current_timestamp - make_interval(secs => CAST(:win AS DOUBLE PRECISION))
                      )
@@ -114,6 +116,7 @@ class ArtifactReadsPgRepository:
                     "src": source,
                     "win": window_s,
                     "named": named,
+                    "gid": guest_id,
                 },
             ).rowcount
         return bool(inserted)
@@ -199,13 +202,13 @@ class ArtifactReadsPgRepository:
                 conn.execute(
                     sa.text(
                         """
-                        SELECT user_id, anonymous,
+                        SELECT user_id, guest_id, anonymous,
                                COUNT(*) AS opens,
                                MAX(read_at) AS last_read_at,
                                (ARRAY_AGG(version_number ORDER BY read_at DESC, id DESC))[1] AS version_number
                           FROM artifact_reads
                          WHERE artifact_id = :pid AND named
-                         GROUP BY user_id, anonymous
+                         GROUP BY user_id, guest_id, anonymous
                          ORDER BY MAX(read_at) DESC
                          LIMIT :lim
                         """
@@ -218,6 +221,7 @@ class ArtifactReadsPgRepository:
         return [
             {
                 "user_id": r["user_id"],
+                "guest_id": r["guest_id"],
                 "anonymous": bool(r["anonymous"]),
                 "opens": int(r["opens"]),
                 "last_read_at": r["last_read_at"],

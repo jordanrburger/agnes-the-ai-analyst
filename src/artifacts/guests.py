@@ -58,10 +58,15 @@ class GuestPrincipal:
     expires_at: datetime
     session_id: str
     generation: int
+    epoch: int = 0
 
     @property
     def label(self) -> str:
         return f"{self.display_name} (guest)"
+
+    @property
+    def quota_key(self) -> str:
+        return f"guest:{self.guest_id}"
 
 
 @dataclass(frozen=True)
@@ -278,7 +283,7 @@ def session_expiry(guest: dict, now: datetime | None = None) -> datetime:
     return min(moment + timedelta(seconds=SESSION_TTL_SECONDS), _aware(guest["expires_at"]))
 
 
-def principal_for(row: dict, *, session_id: str) -> GuestPrincipal:
+def principal_for(row: dict, *, session_id: str, epoch: int = 0) -> GuestPrincipal:
     return GuestPrincipal(
         guest_id=str(row["id"]),
         artifact_id=str(row["artifact_id"]),
@@ -288,6 +293,7 @@ def principal_for(row: dict, *, session_id: str) -> GuestPrincipal:
         expires_at=_aware(row["expires_at"]),
         session_id=session_id,
         generation=int(row["generation"]),
+        epoch=int(epoch),
     )
 
 
@@ -312,7 +318,57 @@ def live_principal(
         return None
     if row["level"] not in GUEST_LEVELS:
         return None
-    return principal_for(row, session_id=session_id)
+    return principal_for(row, session_id=session_id, epoch=int(epoch))
+
+
+def guest_actor(principal: GuestPrincipal) -> dict:
+    return {"guest": principal, "level": principal.level}
+
+
+def guest_of(actor: Any) -> GuestPrincipal | None:
+    if isinstance(actor, dict):
+        candidate = actor.get("guest")
+        if isinstance(candidate, GuestPrincipal):
+            return candidate
+    return None
+
+
+def guest_may_comment(principal: GuestPrincipal, artifact: dict) -> bool:
+    return (
+        principal.level == "contribute"
+        and str(artifact.get("id")) == principal.artifact_id
+        and artifact.get("status") != "trashed"
+    )
+
+
+def require_live_in(conn: Any, principal: GuestPrincipal, *, need_comment: bool) -> None:
+    from src.artifacts.errors import InsufficientLevel
+
+    if not guests_enabled():
+        raise InsufficientLevel("guest access to this artifact has ended", hint="ask the person who invited you")
+    level = _repo().lock_live(
+        conn,
+        guest_id=principal.guest_id,
+        artifact_id=principal.artifact_id,
+        generation=principal.generation,
+        epoch=principal.epoch,
+    )
+    if level is None:
+        raise InsufficientLevel("guest access to this artifact has ended", hint="ask the person who invited you")
+    if need_comment and level != "contribute":
+        raise InsufficientLevel("a guest Reader can read this artifact but not comment on it")
+
+
+def guest_labels(guest_ids: Any) -> dict[str, str]:
+    wanted = sorted({str(g) for g in guest_ids if g})
+    if not wanted:
+        return {}
+    try:
+        rows = _repo().display_names(wanted)
+    except Exception:
+        logger.warning("artifact guests: could not look up guest names", exc_info=True)
+        return {}
+    return {guest_id: f"{name} (guest)" for guest_id, name in rows.items()}
 
 
 def _aware(value: Any) -> datetime:
