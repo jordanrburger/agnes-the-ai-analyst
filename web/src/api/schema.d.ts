@@ -64610,6 +64610,13 @@ export interface components {
             /** Invitee Email */
             invitee_email: string;
         };
+        /** InvokeImage */
+        InvokeImage: {
+            /** Data */
+            data: string;
+            /** Mime Type */
+            mime_type: string;
+        };
         /** InvokeRequest */
         InvokeRequest: {
             /**
@@ -64629,6 +64636,8 @@ export interface components {
         InvokeResponse: {
             /** Data */
             data?: unknown | null;
+            /** Images */
+            images?: components["schemas"]["InvokeImage"][];
             /** Is Error */
             is_error: boolean;
             /** Text */
