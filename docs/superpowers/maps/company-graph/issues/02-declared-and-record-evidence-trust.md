@@ -160,7 +160,7 @@ in at least 10% of those uses.
   first name, always written capitalised, so the instance's text never marks it as common. wordfreq blocks it as a common word.
   Without that row, precision is 98.8%. Telling first names apart without a list could use the instance's own user names. That's
   untested.
-- **The review list shrinks** from 344 mentions to 92 on artifacts and from 64 to 3 on skills and memory. The instance's own company
+- **The review list shrinks** against wordfreq's from 340 mentions to 92 on artifacts and from 65 to 3 on skills and memory. The instance's own company
   name appears in lowercase in URLs and code, so it never links. A big tech brand with several CRM rows now tops the list at 53.
 - **Vendors rise to about half,** because big brand names that wordfreq treats as common words link here.
 - **The 2-character floor costs more here** (95.5%), since acronyms and quarter labels are always capitalised.
