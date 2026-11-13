@@ -18,7 +18,8 @@ DECLARE
     n integer;
 BEGIN
     FOR old_name IN
-        SELECT source FROM org_sources WHERE source = 'admin' OR source LIKE 'sync:%' ORDER BY source
+        SELECT source FROM org_sources
+        WHERE kind = 'import' AND (source = 'admin' OR source LIKE 'sync:%') ORDER BY source
     LOOP
         new_name := 'import-' || old_name;
         n := 1;
@@ -33,6 +34,30 @@ BEGIN
         UPDATE user_org_attributes SET source = new_name WHERE source = old_name;
         DELETE FROM org_sources WHERE source = old_name;
     END LOOP;
+END $$
+"""
+
+
+MOVE_ADMIN_EDITS = """
+DO $$
+DECLARE
+    new_name varchar;
+    n integer;
+BEGIN
+    IF EXISTS (SELECT 1 FROM org_sources WHERE source = 'admin' AND kind = 'admin') THEN
+        new_name := 'admin-edits';
+        n := 1;
+        WHILE EXISTS (SELECT 1 FROM org_sources WHERE source = new_name) LOOP
+            n := n + 1;
+            new_name := 'admin-edits-' || n;
+        END LOOP;
+        INSERT INTO org_sources
+            (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count)
+        SELECT new_name, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count
+        FROM org_sources WHERE source = 'admin';
+        UPDATE user_org_attributes SET source = new_name WHERE source = 'admin';
+        DELETE FROM org_sources WHERE source = 'admin';
+    END IF;
 END $$
 """
 
@@ -60,19 +85,20 @@ END $$
 
 def upgrade() -> None:
     op.execute(
-        "ALTER TABLE org_sources ADD COLUMN kind varchar NOT NULL DEFAULT 'import', "
-        "ADD COLUMN last_error varchar, "
-        "ADD COLUMN last_error_at timestamptz, "
-        "ADD COLUMN missing_scope varchar, "
-        "ADD COLUMN renamed_from varchar"
+        "ALTER TABLE org_sources ADD COLUMN IF NOT EXISTS kind varchar NOT NULL DEFAULT 'import', "
+        "ADD COLUMN IF NOT EXISTS last_error varchar, "
+        "ADD COLUMN IF NOT EXISTS last_error_at timestamptz, "
+        "ADD COLUMN IF NOT EXISTS missing_scope varchar, "
+        "ADD COLUMN IF NOT EXISTS renamed_from varchar"
     )
     op.execute(RENAME_RESERVED_IMPORTS)
     op.execute("UPDATE org_sources SET kind = 'admin' WHERE source = 'admin'")
+    op.execute("ALTER TABLE org_sources DROP CONSTRAINT IF EXISTS ck_org_sources_kind")
     op.execute("ALTER TABLE org_sources ADD CONSTRAINT ck_org_sources_kind CHECK (kind IN ('import','admin','sync'))")
-    op.execute("ALTER TABLE user_org_attributes ADD COLUMN filled_from jsonb")
+    op.execute("ALTER TABLE user_org_attributes ADD COLUMN IF NOT EXISTS filled_from jsonb")
     op.execute(
         """
-        CREATE TABLE directory_sync_rows (
+        CREATE TABLE IF NOT EXISTS directory_sync_rows (
             source varchar NOT NULL REFERENCES org_sources (source) ON DELETE CASCADE,
             email varchar NOT NULL,
             user_id varchar REFERENCES users (id) ON DELETE SET NULL,
@@ -87,11 +113,15 @@ def upgrade() -> None:
         )
         """
     )
-    op.execute("CREATE INDEX ix_directory_sync_rows_email ON directory_sync_rows (email)")
-    op.execute("CREATE INDEX ix_directory_sync_rows_source_stale ON directory_sync_rows (source, stale_since)")
+    op.execute("CREATE INDEX IF NOT EXISTS ix_directory_sync_rows_email ON directory_sync_rows (email)")
+    op.execute(
+        "CREATE INDEX IF NOT EXISTS ix_directory_sync_rows_source_stale ON directory_sync_rows (source, stale_since)"
+    )
 
 
 def downgrade() -> None:
+    op.execute("ALTER TABLE org_sources ADD COLUMN IF NOT EXISTS kind varchar NOT NULL DEFAULT 'import'")
+    op.execute("ALTER TABLE org_sources ADD COLUMN IF NOT EXISTS renamed_from varchar")
     op.execute("DROP INDEX IF EXISTS ix_directory_sync_rows_source_stale")
     op.execute("DROP INDEX IF EXISTS ix_directory_sync_rows_email")
     op.execute("DROP TABLE IF EXISTS directory_sync_rows")
@@ -99,6 +129,7 @@ def downgrade() -> None:
     op.execute("DELETE FROM user_org_attributes WHERE source LIKE 'sync:%'")
     op.execute("DELETE FROM org_sources WHERE kind = 'sync'")
     op.execute("ALTER TABLE org_sources DROP CONSTRAINT IF EXISTS ck_org_sources_kind")
+    op.execute(MOVE_ADMIN_EDITS)
     op.execute(RESTORE_RESERVED_IMPORTS)
     op.execute(
         "ALTER TABLE org_sources DROP COLUMN IF EXISTS renamed_from, "
