@@ -1719,6 +1719,61 @@ for per-reader data". Which version is checked is the one the page was
 rows would reach. `shared` mode is unaffected: its rows are one service
 account's, identical for every reader, and never a reader's own.
 
+**Readers stay on the reader version** (switch `artifact_reader_version`,
+off by default). With it on, a new version no longer blanks readers' data
+while its check runs. The **reader version** is the newest live version at or
+below the current version whose `code_review_state` is `approved` under the
+current review policy, or the current version when there is none (`src/artifacts/code_review.py::reader_version`,
+derived on every read, nothing stored). Readers, Commenters and public-link
+visitors (below `manage`) are served the reader version's page on the reader
+host, and agent, MCP and CLI reads by them (`read_content`, `read_query`, home
+pins, `GET /api/artifacts/{id}/data` and filtered runs) use it too. Editors,
+the owner and admins see the current version and its hold. Every `viewer`
+data call, whoever makes it, runs the reader version's queries: the data token's
+`qh` is minted and verified against the reader version's query hash, and
+`viewer_hold` checks both the rendered version and the reader version. So:
+
+- the current version's queries run for nobody until its check approves it,
+  whoever published it;
+- the reader version is chosen by review state only and then re-checked
+  against both gates on every call, so removing its author from *Artifact
+  live-data authors* holds the data at once, with no fallback to an older
+  version; an Admin's revoke is a review verdict, so readers fall back to the
+  previous approved version and the Admin panel says "Readers now see
+  version N";
+- when the reader version moves to a version with other queries, the token is
+  refused and the page reloads; with the same queries (a text change), the
+  page and each reader's cached rows carry over;
+- a pinned current version still decides: the reader version is never newer
+  than the pin;
+- the reader version can itself be held when its author lost approval (as
+  above); readers then see that version without data rather than falling back
+  further, and the Editor's line says so;
+- a reader's data call still asks for the current version's check when it has
+  none yet (for example, its author was approved after publishing), so readers
+  move on once it passes;
+- the reader version can be older than versions published while the
+  artifact was in another data mode: those were never checked, so switching
+  back to `viewer` serves the last approved version until the current one
+  passes.
+
+Not moved to the reader version: artifact actions (`action_runs`,
+`action_inputs`), the knowledge export and the chat selection's query list.
+They keep the current version, so a reader's action or the listed query
+names follow the current version and, in `viewer` mode, are held while it is.
+
+Editors are told why readers are on another version: the *Security check*
+panel and `GET /api/artifacts/{id}/code-review` carry `reader_version` and
+`readers_message` ("Readers see version 4 until this version passes the
+security check", "...was flagged", "...until an admin approves this version",
+"...could not finish", "...author is not approved"); the reader status bar
+appends the same sentence for an Editor; the owner's hold notification adds
+"Readers see version N"; both version lists (`GET
+/api/artifacts/{id}/versions`, `GET /p/{s}/versions`) carry `reader_version`
+when it differs, and the detail page marks it "readers see this version".
+Followers, watches and webhooks are still told at publish time. `shared`
+mode is unaffected.
+
 **What the owner and an Admin see.** The detail page's *Data* section shows,
 in `viewer` mode, a *Security check for per-reader data* panel: the state,
 the findings with their traces, the model's own reasoning, who checked it
@@ -7282,7 +7337,11 @@ in `src/artifacts/viewer_authors.py`.
 - **ART-3 — Viewer data is served only while the version's author is
   approved.** Checked against current group membership on every read
   (`version_author_approved`); removing someone from the group holds the data
-  of their versions at once. *Check:* `tests/test_artifacts_data_routes.py`,
+  of their versions at once. With `artifact_reader_version` on, readers fall
+  back to an older approved version only after a review verdict (an Admin's
+  revoke), never past an author who lost approval, and the current version's
+  queries run for nobody until its check approves it.
+  *Check:* `tests/test_artifacts_data_routes.py`,
   `tests/db_pg/test_artifacts_data_reader_pg.py`.
 - **ART-4 — Author content reaches no network but its own reader host.**
   Every reader response carrying author content is sandboxed (opaque origin,

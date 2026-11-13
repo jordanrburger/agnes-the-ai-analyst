@@ -678,6 +678,11 @@ class ArtifactVersionListed(ArtifactVersion):
 class ArtifactVersionsResponse(_Out):
     data: list[ArtifactVersionListed]
     head_version: int | None = None
+    reader_version: int | None = Field(
+        default=None,
+        description="The version readers see when it differs from the current version: per-reader data mode, "
+        "while the current version's security check has not approved it.",
+    )
     may_publish: bool
 
 
@@ -976,6 +981,13 @@ class ArtifactCodeReview(_Out):
     reviewed_at: str | None = None
     automatic: bool
     message: str | None = None
+    reader_version: int | None = Field(
+        default=None,
+        description="The version readers see and whose queries live data runs, when it is not the current version.",
+    )
+    readers_message: str | None = Field(
+        default=None, description="Why readers see another version than this one, for the people who edit it."
+    )
     previous_state: str | None = Field(default=None, description="On a re-run or an admin decision only.")
 
 

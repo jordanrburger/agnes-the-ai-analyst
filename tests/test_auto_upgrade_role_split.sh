@@ -1162,7 +1162,7 @@ fi
 run_caddy_scenario() {
     local name=$1
     run_scenario "$name"
-    printf '# caddyfile current\n' > "$tmp/opt/agnes/Caddyfile"
+    printf '{\n}\n# caddyfile current\n' > "$tmp/opt/agnes/Caddyfile"
     printf '%s' "$2" > "$tmp/caddy-seen"
     rc=0
     TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
@@ -1190,7 +1190,7 @@ rm -rf "$tmp"
 fi
 
 if scenario_selected S; then
-run_caddy_scenario S $'# caddyfile current\n'
+run_caddy_scenario S $'{\n}\n# caddyfile current\n'
 grep -qF -- "--force-recreate caddy" "$transcript" \
     && fail "S: a caddy already serving the host Caddyfile must be left alone"
 echo "OK: S — a caddy serving the host Caddyfile is left alone"

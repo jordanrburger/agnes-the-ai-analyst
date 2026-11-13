@@ -114,6 +114,13 @@ from app.artifacts.reader_auth import (
 )
 from app.file_response import DisconnectAwareFileResponse
 from src.artifacts import covers, engagement, original_dates, recent_opens, usage_telemetry, verified_metrics
+from src.artifacts.code_review import (
+    as_seen_at,
+    reader_version,
+    reader_version_if_behind,
+    reader_view,
+    readers_message,
+)
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
 from src.artifacts.pages import resolve_page
@@ -2284,10 +2291,8 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
             return ("\n" + tag).encode("utf-8")
         return _bare()
     version = _version_for_token(ctx, number)
-    # ``qh`` is the HEAD's query set, not the shown version's: the data
-    # routes always serve the head's queries, and the token is refused once
-    # that set changes (``verify_data_token``).
-    head = version if number is None else _version_for_token(ctx, None)
+    data_number = reader_version(pub)
+    head = version if (version or {}).get("number") == data_number else _version_for_token(ctx, data_number)
     if not ctx.binding:
         # A reader identity with nothing to bind a token to (an embed code's
         # one-response context) gets no token: an unbound one is refused.
@@ -2402,10 +2407,13 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
 
             # Read-only: this runs on a document GET, which must never
             # queue a review; the live-data routes schedule it instead.
-            hold = viewer_hold(pub, version_number, schedule=False)
+            hold = viewer_hold(reader_view(pub), version_number, schedule=False)
             if hold:
                 hold_state = hold["state"]
                 hold_message = hold["message"]
+                readers = readers_message(pub, int(version_number), hold["state"]) if may_finalize else None
+                if readers:
+                    hold_message = f"{hold_message} {readers}"
 
     support_url: str | None = None
     from app.instance_config import get_instance_support
@@ -3587,7 +3595,8 @@ def _embed_code_context(
     }
     if mode == "embed":
         return ReaderContext(
-            artifact=artifact,
+            artifact=as_seen_at(artifact, level),
+            current_version=artifact.get("head_version"),
             actor={"id": human_id(user), "level": level},
             level=level,
             read_only=True,
@@ -3595,7 +3604,8 @@ def _embed_code_context(
         ), "embed"
     return (
         ReaderContext(
-            artifact=artifact,
+            artifact=as_seen_at(artifact, level),
+            current_version=artifact.get("head_version"),
             actor={"id": human_id(user), "level": level},
             level=level,
             read_only=True,
@@ -3671,7 +3681,7 @@ def source(v: int | None = None, ctx: ReaderContext = _READ) -> Response:
     if v is not None:
         # ``?v=N`` must name a live version.
         _require_version_visibility(ctx, v)
-    result = _service().read_source(ctx.artifact_id, v)
+    result = _service().read_source(ctx.artifact_id, v if v is not None else ctx.artifact.get("head_version"))
     if result is None:
         raise NotFound("this version has no retained source")
     content_type, body = result
@@ -3704,7 +3714,8 @@ def export_markdown(request: Request, v: int | None = None, ctx: ReaderContext =
         _require_version_visibility(ctx, v)
     actor = ctx.actor or {}
     client_key = str(actor.get("id") or trusted_client_ip(request) or "anonymous")
-    filename, content_type, body, kind = _service().export_markdown(ctx.artifact_id, v, client_key=client_key)
+    number = v if v is not None else ctx.artifact.get("head_version")
+    filename, content_type, body, kind = _service().export_markdown(ctx.artifact_id, number, client_key=client_key)
     if kind == "original":
         from src.artifacts import page_links
 
@@ -3766,7 +3777,7 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
     from src.repositories import artifacts_repo
 
     rows = artifacts_repo().list_versions(ctx.artifact_id)
-    head = ctx.artifact.get("head_version")
+    head = ctx.current_version if ctx.current_version is not None else ctx.artifact.get("head_version")
     names = _author_names(ctx.artifact_id, rows)
     by_number = {r["number"]: r for r in rows}
     payload = [_version_payload(row, head, names=names, by_number=by_number) for row in rows]
@@ -3788,6 +3799,7 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
             {
                 "share_id": ctx.share_id,
                 "head_version": head,
+                "reader_version": reader_version_if_behind({**ctx.artifact, "head_version": head}),
                 "head_mode": ctx.artifact["head_mode"],
                 "status": ctx.artifact["status"],
                 # Only an Editor publishes; everyone else comments.
@@ -4434,8 +4446,9 @@ def _viewer_hold(ctx: DataContext) -> dict | None:
     every reader, and never the reader's own)."""
     if (ctx.artifact.get("data_mode") or "none") != "viewer":
         return None
-    from src.artifacts.code_review import viewer_hold
+    from src.artifacts.code_review import request_current_review, viewer_hold
 
+    request_current_review(ctx.artifact, ctx.current_version)
     return viewer_hold(ctx.artifact, (ctx.claims or {}).get("ver"))
 
 
