@@ -1314,7 +1314,7 @@ failure instead:
 
 - A reply whose facts name nothing beyond the document's own node, on a
   document of at least `extraction.facts.empty_reply_min_chars` characters
-  sent (default 20000), is an empty reply. A cached empty reply counts too.
+  sent (default 10000), is an empty reply. A cached empty reply counts too.
 - The empty reply is not cached and the document is not shipped, so its
   existing claims stay.
 - The document is read once more in sections cut at paragraph or line
@@ -1343,9 +1343,11 @@ pass. The coverage second pass does not run on a document still empty. A
 document already read in table parts is not checked, because each of its
 calls covers only a part.
 
-The default threshold is the shortest length at which a dense price list got
-an empty reply in tests; below it a document with no facts is more likely to
-state none.
+The default threshold is one section's budget, the default of
+`extraction.facts.table_part_chars`: below it there is nothing to split, and
+above it a split is possible and costs about one more read of the document.
+It follows the rescue, not a benchmark; dense text has come back empty from
+well under 20,000 characters.
 
 ### Parallel passes (TCRD-296 gap #67)
 

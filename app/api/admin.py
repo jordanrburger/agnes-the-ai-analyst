@@ -9950,7 +9950,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "empty_reply_min_chars": {
                     "kind": "int",
-                    "default": 20000,
+                    "default": 10000,
                     "hint": (
                         "Shortest document, in characters sent, whose reply with no facts counts as a failure "
                         "while extraction_facts_empty_reply_guard is on. Read on every pass."

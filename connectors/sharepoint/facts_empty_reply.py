@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SWITCH = "extraction_facts_empty_reply_guard"
-DEFAULT_MIN_CHARS = 20_000
+DEFAULT_MIN_CHARS = table_parts.DEFAULT_TABLE_PART_CHARS
 STATUS = "empty_reply"
 RESCUED = "rescued"
 STILL_EMPTY = "still_empty"
@@ -41,7 +41,11 @@ def is_empty(work: _Work, nodes: Sequence[dict], edges: Sequence[dict]) -> bool:
     threshold = min_chars()
     if threshold is None or work.sent_chars < threshold:
         return False
-    return not edges and all(_is_document_node(node, work.doc_id) for node in nodes)
+    return not _has_facts(work, nodes, edges)
+
+
+def _has_facts(work: _Work, nodes: Sequence[dict], edges: Sequence[dict]) -> bool:
+    return bool(edges) or not all(_is_document_node(node, work.doc_id) for node in nodes)
 
 
 def reply_is_empty(work: _Work, reply: str) -> bool:
@@ -227,7 +231,7 @@ def rescue(
         result.seconds = round(result.seconds + seconds, 1)
     result.work = work
     result.retried = True
-    result.empty_reply = RESCUED if result.nodes or result.edges else STILL_EMPTY
+    result.empty_reply = RESCUED if _has_facts(work, result.nodes, result.edges) else STILL_EMPTY
     logger.warning(
         "facts extraction: document %s — empty reply on %d characters; read again in %d sections: %s",
         work.doc_id,
@@ -259,7 +263,13 @@ class BatchRescue:
         self.extractor: Any = None
 
     def run(self, extract_one: Callable[..., _DocResult], work: _Work, parse_errors: int) -> tuple[Any, ...]:
-        from connectors.sharepoint.facts_extraction import _deadline_expired, _Extractor
+        from connectors.sharepoint.facts_extraction import (
+            FactsExtractionUnavailable,
+            ProviderLimitHit,
+            _deadline_expired,
+            _Extractor,
+            _resolve_llm_cache,
+        )
 
         if _deadline_expired(self.deadline):
             logger.warning(
@@ -279,8 +289,18 @@ class BatchRescue:
                 parse_errors=parse_errors,
                 retry_mode=self.retry_mode,
                 fingerprint=self.fingerprint,
-                cache=None,
+                cache=_resolve_llm_cache(),
             )
+        except (ProviderLimitHit, FactsExtractionUnavailable):
+            raise
+        except Exception as exc:
+            logger.warning(
+                "facts extraction: document %s — empty reply; reading it in sections failed (%s: %s)",
+                work.doc_id,
+                type(exc).__name__,
+                exc,
+            )
+            return (work, [], [], 0, True, 0, parse_errors, STILL_EMPTY)
         finally:
             after = self.extractor.usage_snapshot()
             for field, value in after.items():

@@ -3079,7 +3079,8 @@ def test_an_empty_reply_on_a_long_document_keeps_its_claims_and_is_not_cached(pg
     facts_llm_cache_repo().clear()
     save_state(CONNECTION_ID, {"version": 1, "docs": {}})
 
-    extractor = StubExtractor(["NODES\nEDGES"])
+    document_only = _stream({"id": "document:doc1", "type": "document", "attrs": {}, "evidence": []})
+    extractor = StubExtractor(["NODES\nEDGES", document_only])
     report = _run(extractor, concurrency=1)
 
     assert _claim_quotes() == ["rollout began in March"]

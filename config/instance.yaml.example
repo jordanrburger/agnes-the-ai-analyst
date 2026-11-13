@@ -1983,7 +1983,7 @@ extraction:
     # `table_part_chars` characters. Still empty, it is read again only once
     # its content, the model or the prompt changes. Read on every pass.
     # empty_reply_guard_enabled: false
-    # empty_reply_min_chars: 20000
+    # empty_reply_min_chars: 10000
 
     # Let fact extraction run WHILE a crawl is still going, without an
     # external script: after every N successfully ingested files (and once
