@@ -1,3 +1,12 @@
+"""Directory sync: source kinds, per-provider sync rows and provenance.
+
+Imports that an instance named ``admin`` or ``sync:...`` before those names were reserved are renamed to
+``import-<name>`` first. The downgrade does not restore the old names.
+
+Revision ID: 0541_directory_sync
+Revises: 0540_agent_units_capabilities
+"""
+
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -10,7 +19,35 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+RENAME_RESERVED_IMPORTS = """
+DO $$
+DECLARE
+    old_name varchar;
+    new_name varchar;
+    n integer;
+BEGIN
+    FOR old_name IN
+        SELECT source FROM org_sources WHERE source = 'admin' OR source LIKE 'sync:%' ORDER BY source
+    LOOP
+        new_name := 'import-' || replace(old_name, ':', '-');
+        n := 1;
+        WHILE EXISTS (SELECT 1 FROM org_sources WHERE source = new_name) LOOP
+            n := n + 1;
+            new_name := 'import-' || replace(old_name, ':', '-') || '-' || n;
+        END LOOP;
+        INSERT INTO org_sources
+            (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count)
+        SELECT new_name, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count
+        FROM org_sources WHERE source = old_name;
+        UPDATE user_org_attributes SET source = new_name WHERE source = old_name;
+        DELETE FROM org_sources WHERE source = old_name;
+    END LOOP;
+END $$
+"""
+
+
 def upgrade() -> None:
+    op.execute(RENAME_RESERVED_IMPORTS)
     op.execute(
         "ALTER TABLE org_sources ADD COLUMN kind varchar NOT NULL DEFAULT 'import', "
         "ADD COLUMN last_error varchar, "
