@@ -10358,12 +10358,12 @@ Channel principal get `404`.
   however often the vault syncs the same share again. `stops_not_listed` holds
   open stops whose glob no share lists any more (after a write-back or a hand
   edit), and `cleared_stops` those cleared in the last 30 days, with `cleared_at`.
-- `GET /api/v1/me/knowledge-repository/share-reads?since=&person=&limit=` — one
+- `GET /api/v1/me/knowledge-repository/share-reads?since=&until=&person=&limit=` — one
   row per note shown: `at`, the reader, `surface`, `path`, `how` (`read` or
   `shown_in_search`), `admitted_by`, `commit` and `joined_after_share` (admitted
   through a group the reader joined after the owner first shared with it). Read
   from the `shared_read` and `shared_searched` audit rows; never the query or
-  its hash.
+  its hash. Newest first; `until` (the oldest `at` shown) pages back.
 - `POST /api/v1/me/knowledge-repository/shares/stop` `{glob, person?, write_back?}`
   — `201 {stop, created}`. `glob` is a share exactly as `GET .../shares` lists
   it; `person` an email the share admits (named, or a member of a group it

@@ -172847,6 +172847,8 @@ export interface operations {
             query?: {
                 /** @description Only reads at or after this time (ISO 8601) */
                 since?: string | null;
+                /** @description Only reads before this time (ISO 8601), to page back */
+                until?: string | null;
                 /** @description Only this reader, by email or user id */
                 person?: string | null;
                 /** @description How many audit rows to read, newest first */

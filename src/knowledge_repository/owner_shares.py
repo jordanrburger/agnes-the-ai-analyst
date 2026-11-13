@@ -343,7 +343,9 @@ def _params(row: dict[str, Any]) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def share_reads(owner_id: str, *, since: datetime | None, person: str | None, limit: int) -> dict[str, Any]:
+def share_reads(
+    owner_id: str, *, since: datetime | None, until: datetime | None = None, person: str | None, limit: int
+) -> dict[str, Any]:
     from src.repositories import audit_repo
 
     reader_id: str | None = None
@@ -357,6 +359,7 @@ def share_reads(owner_id: str, *, since: datetime | None, person: str | None, li
         resource=f"knowledge_repository:{owner_id}",
         user_id=reader_id,
         since=since,
+        until=until,
         limit=max(1, min(int(limit), MAX_READS)),
     )
     names: dict[str, dict[str, Any] | None] = {}

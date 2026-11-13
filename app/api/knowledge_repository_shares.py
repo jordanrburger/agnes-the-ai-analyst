@@ -202,6 +202,7 @@ def my_shares(owner: ShareOwner = Depends(share_owner)) -> SharesResponse:
 @router.get("/share-reads", response_model=ShareReadsResponse)
 def my_share_reads(
     since: datetime | None = Query(None, description="Only reads at or after this time (ISO 8601)"),
+    until: datetime | None = Query(None, description="Only reads before this time (ISO 8601), to page back"),
     person: str | None = Query(None, max_length=320, description="Only this reader, by email or user id"),
     limit: int = Query(100, ge=1, le=owner_shares.MAX_READS, description="How many audit rows to read, newest first"),
     owner: ShareOwner = Depends(share_owner),
@@ -212,7 +213,9 @@ def my_share_reads(
     result. What the reader searched for is never shown. `joined_after_share` marks a read admitted through
     a group the reader joined after you shared with that group. Only you, as for `GET /shares`.
     """
-    return ShareReadsResponse(**owner_shares.share_reads(owner.user_id, since=since, person=person, limit=limit))
+    return ShareReadsResponse(
+        **owner_shares.share_reads(owner.user_id, since=since, until=until, person=person, limit=limit)
+    )
 
 
 @router.post("/shares/stop", response_model=ShareStopResponse, status_code=201)

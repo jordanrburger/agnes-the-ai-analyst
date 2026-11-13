@@ -3565,7 +3565,9 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True, title="List Who Read My Shared Notes")
-    async def my_share_reads(since: str | None = None, person: str | None = None, limit: int = 100) -> dict:
+    async def my_share_reads(
+        since: str | None = None, until: str | None = None, person: str | None = None, limit: int = 100
+    ) -> dict:
         """Who was shown which of the asking person's shared notes, when, and through which surface.
 
         Owner only, as ``my_shares``. Each row is one note, ``how`` is ``read`` (opened) or ``shown_in_search``
@@ -3575,12 +3577,15 @@ def register_foundation_tools(
 
         Args:
             since: Only reads at or after this ISO 8601 time.
+            until: Only reads before this ISO 8601 time; pass the oldest ``at`` shown to page back.
             person: Only this reader, by email or user id.
             limit: How many audit rows to read, newest first (default 100, at most 500).
         """
         params: dict[str, Any] = {"limit": min(max(limit, 1), 500)}
         if since:
             params["since"] = since
+        if until:
+            params["until"] = until
         if person:
             params["person"] = person
         async with _self_call_client() as c:

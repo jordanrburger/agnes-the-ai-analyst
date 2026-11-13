@@ -106,7 +106,6 @@ function shareItems(data: SharesResponse): ShareItem[] {
     ...new Set([...stops.map((stop) => stop.glob), ...cleared.map((stop) => stop.glob)]),
   ]
   return [
-    ...data.shares.map((share): ShareItem => ({ kind: 'share', key: share.glob, share })),
     ...globs.map((glob): ShareItem => ({
       kind: 'unlisted',
       key: `unlisted-${glob}`,
@@ -114,6 +113,7 @@ function shareItems(data: SharesResponse): ShareItem[] {
       stops: stops.filter((stop) => stop.glob === glob),
       cleared: cleared.filter((stop) => stop.glob === glob),
     })),
+    ...data.shares.map((share): ShareItem => ({ kind: 'share', key: share.glob, share })),
   ]
 }
 
@@ -232,7 +232,7 @@ export function repositorySections({
       id: 'share-reads',
       title: 'Who was shown what',
       description: reads.data?.truncated
-        ? `Showing the latest ${pluralize(reads.data.reads.length, 'read')}. Older ones: agnes knowledge-repo share-reads --since <date>.`
+        ? `Showing the latest ${pluralize(reads.data.reads.length, 'read')}. Older ones: agnes knowledge-repo share-reads --until ${reads.data.reads[reads.data.reads.length - 1]?.at ?? ''}`
         : undefined,
       hidden: !sharingOn,
       body: readsBody(reads),

@@ -133,7 +133,7 @@ agnes knowledge-repo shares stop "knowledge-base/projects/agnes/**" --person mic
 ```
 
 - **`shares`** lists each folder or note you share, the people and groups it names (with each group's current members), how many notes it shares, and how many notes under it are left out because they are private. It also lists your stops: the ones in force, including stops on a folder your vault no longer lists, and the ones cleared in the last 30 days, so a clear you did not expect shows.
-- **`share-reads`** lists who was shown which note, when, and from where: opened in full (`read`) or as a snippet in a search result (`shown in search`). It never shows what they searched for. A read by someone who joined a group after you shared with that group is marked.
+- **`share-reads`** lists who was shown which note, when, and from where: opened in full (`read`) or as a snippet in a search result (`shown in search`). It never shows what they searched for. A read by someone who joined a group after you shared with that group is marked. It shows the newest reads first; `--until <time>` pages back to older ones.
 - **`shares stop`** stops a share for everyone, or with `--person` for one person (named on it, or a member of a group it names) or one group (`group:<id>`). It is in force from their next read, before your laptop syncs, and it also covers notes you later add to that folder.
 
 {{ brand }} can only stop a share. Sharing a folder, or adding a person, stays `scoutctl kb share` in your vault, with its preview and its warning. A stop stays in force even though your vault still lists the share, and no sync undoes it. Running `scoutctl kb share` again at your keyboard ends it.

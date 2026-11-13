@@ -645,6 +645,7 @@ def shares_stop(
 @knowledge_repo_app.command("share-reads")
 def share_reads(
     since: str | None = typer.Option(None, "--since", help="Only reads at or after this ISO 8601 time"),
+    until: str | None = typer.Option(None, "--until", help="Only reads before this ISO 8601 time, to page back"),
     person: str | None = typer.Option(None, "--person", help="Only this reader, by email or user id"),
     limit: int = typer.Option(100, "--limit", min=1, max=500, help="How many audit rows to read"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
@@ -657,6 +658,8 @@ def share_reads(
     params: dict = {"limit": limit}
     if since:
         params["since"] = since
+    if until:
+        params["until"] = until
     if person:
         params["person"] = person
     resp = api_get(f"{_OWNER_PATH}/share-reads", params=params)
@@ -675,5 +678,5 @@ def share_reads(
             f"{row['at']}  {row['reader_name']} <{row['reader_email']}>  {how}  {row['path']}  via {row['surface']}{flag}"
         )
     if data.get("truncated"):
-        typer.echo("... more; narrow with --since or --person, or raise --limit")
+        typer.echo(f"... more; older ones with --until {data['reads'][-1]['at']}, or narrow with --person")
     typer.echo("source: server")

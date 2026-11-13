@@ -269590,6 +269590,25 @@
             }
           },
           {
+            "description": "Only reads before this time (ISO 8601), to page back",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only reads before this time (ISO 8601), to page back",
+              "title": "Until"
+            }
+          },
+          {
             "description": "Only this reader, by email or user id",
             "in": "query",
             "name": "person",
