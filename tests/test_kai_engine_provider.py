@@ -6602,3 +6602,39 @@ def test_a_second_stop_is_posted_when_the_first_stop_post_hangs(monkeypatch):
         await handle.kill()
 
     asyncio.run(_run())
+
+
+def test_image_data_in_a_tool_output_never_reaches_a_frame(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "mcp_passthrough_images" else real(name))
+    image = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"x" * 64).decode()
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "tool-input-available", "toolCallId": "call-i", "toolName": "view", "input": {}},
+                    {
+                        "type": "tool-output-available",
+                        "toolCallId": "call-i",
+                        "output": {"content": [{"type": "image", "data": image, "mimeType": "image/png"}]},
+                    },
+                    {"type": "finish"},
+                ]
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        result = next(f for f in frames if f["type"] == "tool_result")
+        assert json.loads(result["result"]) == {
+            "content": [{"type": "image", "mime_type": "image/png", "omitted": True}]
+        }
+        assert image not in json.dumps(frames)
+
+    asyncio.run(_run())

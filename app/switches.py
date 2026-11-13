@@ -1122,6 +1122,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="mcp_passthrough_images",
+        purpose="rollout",
+        issue=7430,
+        introduced="2026-11-13",
+        config_keys=("features", "mcp_passthrough_images"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An image a registered MCP source's tool returns reaches the agent as an image, "
+            "after a check of its type, size and dimensions (the mcp.passthrough_image_* settings). "
+            "Images from a tool with personal fields and from an error result are withheld. "
+            "Off: only the text of a tool result reaches the agent, as before."
+        ),
+    ),
+    Switch(
         name="agent_glass_avatars",
         purpose="rollout",
         introduced="2026-10-21",

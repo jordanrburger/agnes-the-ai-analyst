@@ -229,6 +229,13 @@ def _retry_after_seconds(resp: httpx.Response, body: Any) -> int | None:
     return max(named) if named else None
 
 
+def _without_image_data(output: Any) -> Any:
+    from app.switches import switch_value
+    from src.mcp_images import SWITCH, without_image_data
+
+    return without_image_data(output) if switch_value(SWITCH) else output
+
+
 def _rate_limited_message(retry_after: int | None) -> str:
     if retry_after is None:
         return "You're sending messages too quickly. Wait a moment and try again."
@@ -2352,6 +2359,8 @@ class KaiEngineHandle:
                 )
             if etype == "tool-output-available":
                 output = event.get("output")
+                if not isinstance(output, str):
+                    output = _without_image_data(output)
                 result = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
             else:
                 result = str(event.get("errorText", "") or "tool failed")

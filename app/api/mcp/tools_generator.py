@@ -55,6 +55,14 @@ from src.artifacts.action_dispatch import (
     prepare_guard,
 )
 from src.mcp_tool_shape import passthrough_schema_problem
+from src.mcp_images import (
+    begin_call_image_audit,
+    end_call_image_audit,
+    image_policy,
+    record_call_images,
+    screen_images,
+    with_image_summary,
+)
 from src.mcp_tooling import cap_passthrough_result, passthrough_tool_result, tool_result_is_error
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
@@ -302,6 +310,7 @@ async def _forward_with_gates(
         row=row,
         headers=headers,
     )
+    images_policy = image_policy()
     try:
         result = await forward_guarded(
             call.dispatch_guard,
@@ -336,6 +345,10 @@ async def _forward_with_gates(
     except Exception as exc:
         logger.warning("mcp tool call to source %s failed: %s", call.source.get("id"), exc_summary(exc), exc_info=True)
         raise PassthroughRefusal(upstream_failure_text(exc, call.source, is_admin=call.caller_is_admin)) from exc
+    images = await screen_images(
+        result, pii_fields=call.pii_fields, is_error=bool(result.is_error), policy=images_policy
+    )
+    record_call_images(images)
     if result.is_error:
         error_body = result.text
         error_scrubbed = result.error_text
@@ -357,7 +370,7 @@ async def _forward_with_gates(
 
         text, data = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
     text, data = cap_passthrough_result(text, data, tool_name=call.original_name)
-    return passthrough_tool_result(text, data)
+    return passthrough_tool_result(with_image_summary(text, images), data, images.wire())
 
 
 def passthrough_annotations(mutating: Any) -> ToolAnnotations:
@@ -1007,6 +1020,7 @@ def install_tool_call_audit(
             return await base_call_tool(name, arguments, context)
         started = time.perf_counter()
         result_marker = "success"
+        image_params, image_token = begin_call_image_audit()
         try:
             result = await base_call_tool(name, arguments, context)
             if tool_result_is_error(result):
@@ -1020,6 +1034,7 @@ def install_tool_call_audit(
             )
             raise
         finally:
+            end_call_image_audit(image_token)
             duration_ms = int((time.perf_counter() - started) * 1000)
             private = name in PRIVATE_HISTORY_TOOL_NAMES
             args_hash = None if private else hash_args(arguments)
@@ -1038,6 +1053,7 @@ def install_tool_call_audit(
                         **({"driven_by": driven_by} if driven_by and driven_by != caller_user_id else {}),
                         **({"client": client} if client else {}),
                         **edge_params,
+                        **image_params,
                     },
                     result=result_marker,
                     duration_ms=duration_ms,

@@ -2167,11 +2167,14 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     from src.corporate_memory.allocation import MAX_TOTAL, REPOSITORY_SETTING_KEY, SETTING_KEYS, TOTAL_KEY
     from src.ingest.scan_ocr import MAX_CONCURRENCY as SCAN_OCR_MAX_CONCURRENCY
     from src.ingest.scan_ocr import MAX_PAGES_CEILING as SCAN_OCR_MAX_PAGES_CEILING
+    from src.mcp_images import SETTINGS as MCP_IMAGE_SETTINGS
     from src.mcp_tooling import MIN_PASSTHROUGH_MAX_CHARS
 
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     rules[("mcp", "passthrough_max_chars")] = (int, MIN_PASSTHROUGH_MAX_CHARS, None)
+    for key, (_default, ceiling) in MCP_IMAGE_SETTINGS.items():
+        rules[("mcp", key)] = (int, 1, ceiling)
     rules[("memory", TOTAL_KEY)] = (int, 0, MAX_TOTAL)
     for key in (*SETTING_KEYS.values(), REPOSITORY_SETTING_KEY):
         rules[("memory", key)] = (float, 0.0, 1.0)
@@ -11314,6 +11317,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "results reach the model unchanged. Takes effect on the next tool call."
             ),
         },
+        "mcp_passthrough_images": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_passthrough_images", False),
+            "hint": (
+                "Let an image returned by a registered MCP source's tool reach the agent as an "
+                "image, checked against the mcp.passthrough_image_* limits. Images from a tool with "
+                "personal fields and from an error result are withheld. OFF by default: only the "
+                "text of a tool result reaches the agent. Takes effect on the next tool call."
+            ),
+        },
         "home_dashboard_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "home_dashboard_enabled", False),
@@ -11836,6 +11849,47 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "may hand to the model. A bigger result is cut to this size and says so. "
                 "Used when the MCP result cap switch is on; at least 1000. A smaller value is refused. "
                 "Read per call, so a change applies to the next one."
+            ),
+        },
+        "passthrough_image_max_bytes": {
+            "kind": "int",
+            "default": 3500000,
+            "hint": (
+                "Largest image, in bytes, that a registered MCP source's tool may hand to the agent. "
+                "A bigger image is withheld, never cut. Used when MCP image results are on; between 1 "
+                "and 7500000. Read per call."
+            ),
+        },
+        "passthrough_image_max_call_bytes": {
+            "kind": "int",
+            "default": 7000000,
+            "hint": (
+                "Largest total size, in bytes, of the images one MCP tool result may hand to the agent; "
+                "images past it are withheld. Between 1 and 30000000. Read per call."
+            ),
+        },
+        "passthrough_image_max_count": {
+            "kind": "int",
+            "default": 4,
+            "hint": (
+                "Most images one MCP tool result may hand to the agent; the rest are withheld. "
+                "Between 1 and 20. Read per call."
+            ),
+        },
+        "passthrough_image_max_side": {
+            "kind": "int",
+            "default": 8000,
+            "hint": (
+                "Longest side, in pixels, of an image an MCP tool may hand to the agent. "
+                "Between 1 and 16000. Read per call."
+            ),
+        },
+        "passthrough_image_max_pixels": {
+            "kind": "int",
+            "default": 40000000,
+            "hint": (
+                "Most pixels (width times height) in an image an MCP tool may hand to the agent. "
+                "Between 1 and 100000000. Read per call."
             ),
         },
         "session_pool": {

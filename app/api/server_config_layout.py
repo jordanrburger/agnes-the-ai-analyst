@@ -3581,6 +3581,41 @@ FIELDS: dict[str, _Field] = {
         "to the chat model when the cap above is on. A bigger result is cut to this size and "
         "says so. Default 100,000, minimum 1,000.",
     },
+    "mcp.passthrough_image_max_bytes": {
+        "label": "Largest MCP image",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Largest image, in bytes, a connected MCP source may hand to the agent when image results are on. A bigger image is withheld. Default 3,500,000.",
+    },
+    "mcp.passthrough_image_max_call_bytes": {
+        "label": "Largest MCP images per result",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Largest total size, in bytes, of the images in one tool result. Images past it are withheld. Default 7,000,000.",
+    },
+    "mcp.passthrough_image_max_count": {
+        "label": "Most MCP images per result",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Most images one tool result may hand to the agent. The rest are withheld. Default 4.",
+    },
+    "mcp.passthrough_image_max_side": {
+        "label": "Longest MCP image side",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Longest side, in pixels, of an image a tool may hand to the agent. Default 8,000.",
+    },
+    "mcp.passthrough_image_max_pixels": {
+        "label": "Most MCP image pixels",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Most pixels, width times height, in an image a tool may hand to the agent. Default 40,000,000.",
+    },
     "mcp.session_pool": {
         "label": "Keep MCP servers warm",
         "area": "server",
@@ -5694,6 +5729,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A tool result from a connected MCP source that is larger than the size below is "
         "shortened, with a note saying so, before the chat model sees it.",
+        "control": "toggle",
+    },
+    "features.mcp_passthrough_images": {
+        "label": "Images from MCP tools",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "An image a connected MCP source's tool returns reaches the agent as an image, "
+        "within the image limits below. Images from a tool that masks personal fields, and from "
+        "a failed call, are withheld.",
         "control": "toggle",
     },
     "features.agent_instruction_history": {

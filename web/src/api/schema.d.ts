@@ -64303,10 +64303,19 @@ export interface components {
              */
             for_model: boolean;
         };
+        /** InvokeImage */
+        InvokeImage: {
+            /** Data */
+            data: string;
+            /** Mime Type */
+            mime_type: string;
+        };
         /** InvokeResponse */
         InvokeResponse: {
             /** Data */
             data?: unknown | null;
+            /** Images */
+            images?: components["schemas"]["InvokeImage"][];
             /** Is Error */
             is_error: boolean;
             /** Text */
