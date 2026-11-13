@@ -73,6 +73,7 @@ function KnowledgeRepositoryRoute() {
       }
     >
       <StopShareDialog
+        key={stopping?.glob ?? 'closed'}
         share={stopping}
         busy={stop.isPending}
         error={stop.error ? humanError(stop.error) : undefined}

@@ -173,15 +173,13 @@ def current_shares(owner_id: str) -> dict[str, Any]:
         folders.append({"glob": default.glob, "kind": "folder", "declared": scope, "notes": 0, "private_excluded": 0})
     for row in rows:
         path, label = row["path"], row["label"]
-        if _note_share(label):
-            continue
         first = next((d for d in policy.federation_defaults if privacy.glob_match(d.glob, path)), None)
         share = next((f for f in folders if first is not None and f["glob"] == first.glob), None)
         if share is None:
             continue
         if _excluded(label):
             share["private_excluded"] += 1
-        elif _scope_list(label.get("federation_scope")):
+        elif not _note_share(label) and _scope_list(label.get("federation_scope")):
             share["notes"] += 1
     notes: list[dict[str, Any]] = []
     for row in rows:
@@ -286,13 +284,21 @@ def stop(owner_id: str, *, glob: str, person: str | None, write_back: bool, surf
         surface=surface,
         write_back=state,
     )
-    if created and state == "pending":
+    if row["write_back"] == "pending":
         enqueue_write_back(owner_id)
     return _stop_out(row), created
 
 
 def clear_stop(owner_id: str, stop_id: str) -> dict[str, Any]:
-    row = _stops_repo().clear(reader=RepositoryReader.owner(owner_id), stop_id=stop_id)
+    from src.knowledge_repository.locks import writer_lock
+
+    lock = writer_lock(owner_id)
+    if not lock.acquire(timeout=30):
+        raise ShareRefusal("repository_busy", 409, "Agnes is writing to your repository; try again")
+    try:
+        row = _stops_repo().clear(reader=RepositoryReader.owner(owner_id), stop_id=stop_id)
+    finally:
+        lock.release()
     if row is None:
         raise ShareRefusal(STOP_NOT_FOUND, 404, "You have no open stop with that id")
     return _stop_out(row)
@@ -544,6 +550,10 @@ def run_write_back(payload: dict) -> dict:
         if not lock.acquire(timeout=30):
             return {"written": 0, "retry": True}
         try:
+            pending = repo.pending_write_back(owner_id)
+            ids = [s["id"] for s in pending]
+            if not pending:
+                return {"written": 0}
             head = storage.head(owner_id)
             entry = storage.tree_blobs(owner_id, head).get(SCOUT_CONFIG_PATH) if head else None
             if head is None or entry is None:

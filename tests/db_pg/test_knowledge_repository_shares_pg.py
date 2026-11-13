@@ -242,6 +242,22 @@ def test_a_vault_that_carries_scout_config_gets_the_narrowing_written_back(share
     assert _read(w, _pat("michal1", "michal@test.com")).status_code == 404
 
 
+def test_a_stop_cleared_before_the_write_back_runs_never_reaches_the_vault(shared_world):
+    from src.knowledge_repository import owner_shares, storage
+
+    w = shared_world
+    _sync(w, {"scout-config.yaml": CONFIG}, "config")
+    head = storage.head("analyst1")
+    stop_id = _stop(w, {"glob": FOLDER, "person": "michal@test.com"}).json()["stop"]["stop_id"]
+    cleared = w.client.post(f"{OWNER}/shares/clear-stop", json={"stop_id": stop_id}, headers=_bearer(w.tokens.owner))
+    assert cleared.status_code == 200, cleared.text
+
+    assert owner_shares.run_write_back({"user_id": "analyst1"}) == {"written": 0}
+    assert storage.head("analyst1") == head
+    listed = w.client.get(f"{OWNER}/shares", headers=_bearer(w.tokens.owner)).json()
+    assert [s["write_back"] for s in listed["cleared_stops"]] == ["pending"]
+
+
 def test_the_write_back_refuses_a_config_it_cannot_narrow_without_touching_the_rest():
     from src.knowledge_repository.owner_shares import rewrite_config
 

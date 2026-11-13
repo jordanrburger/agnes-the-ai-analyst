@@ -109,7 +109,7 @@ class KnowledgeRepositoryShareStopsPgRepository:
             conn.execute(
                 sa.text(
                     "UPDATE knowledge_repository_share_stops SET write_back = :w, written_sha = :sha "
-                    "WHERE user_id = :u AND id = ANY(:ids) AND write_back = 'pending'"
+                    "WHERE user_id = :u AND id = ANY(:ids) AND write_back = 'pending' AND cleared_at IS NULL"
                 ),
                 {"u": user_id, "ids": list(stop_ids), "w": state, "sha": written_sha},
             )

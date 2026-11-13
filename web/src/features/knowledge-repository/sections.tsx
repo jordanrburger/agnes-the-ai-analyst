@@ -218,6 +218,9 @@ export function repositorySections({
     {
       id: 'share-reads',
       title: 'Who was shown what',
+      description: reads.data?.truncated
+        ? `Showing the latest ${pluralize(reads.data.reads.length, 'read')}. Older ones: agnes knowledge-repo share-reads --since <date>.`
+        : undefined,
       hidden: !sharingOn,
       body: readsBody(reads),
     },
