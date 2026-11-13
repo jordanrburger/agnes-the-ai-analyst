@@ -387,3 +387,37 @@ def test_a_row_only_computer_session_refuses_messages_once_computers_are_off(wir
     mgr._computer_provider.destroy.assert_not_awaited()
     mgr._provider.spawn.assert_not_awaited()
     assert mgr._repo.get_session(chat_id).sandbox_id == "computer:c1:sess"
+
+
+def test_a_forwarded_message_to_a_computer_conversation_is_refused_before_it_is_persisted(wired, monkeypatch):
+    from app.chat.manager import produce_inbound_user_message
+
+    mgr, _, _, _ = wired
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id="computer:c1:sess", runner_pid=42)
+        before = len(mgr._repo.list_messages(s.id))
+        with pytest.raises(SessionComputersDisabled):
+            await produce_inbound_user_message(mgr._repo, mgr._config, s.id, "forwarded")
+        assert len(mgr._repo.list_messages(s.id)) == before
+
+    asyncio.run(run())
+
+
+def test_a_foreign_reconnect_to_a_computer_conversation_is_refused_without_a_takeover(wired, monkeypatch):
+    mgr, _, _, _ = wired
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+    takeover = AsyncMock()
+    monkeypatch.setattr(mgr, "_takeover_foreign_session", takeover)
+    monkeypatch.setattr("app.chat.routing.owner_of", lambda chat_id: "other-gateway")
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id="computer:c1:sess", runner_pid=42)
+        with pytest.raises(SessionComputersDisabled):
+            await mgr._ensure_live_locked(s.id)
+
+    asyncio.run(run())
+    takeover.assert_not_awaited()

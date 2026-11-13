@@ -3302,6 +3302,10 @@ class ChatManager:
         return not computers_config.enabled() and self._is_computer_session(live, session)
 
     async def _refuse_if_computers_off(self, chat_id: str, live: LiveSession | None) -> None:
+        from src.computers import config as computers_config
+
+        if computers_config.enabled():
+            return
         if live is not None:
             leaving = self._leaving_computer(live, None)
         else:
@@ -4509,6 +4513,7 @@ class ChatManager:
         self._refuse_if_shutting_down("attach to a session")
 
         live = self._live.get(chat_id)
+        await self._refuse_if_computers_off(chat_id, live)
         if live is not None and _turn_gated(live) and live.state != SessionState.DEAD:
             # A reconnect to a live companion re-checks the binding (B6):
             # revoked access, a moved pin or a flipped switch must not be
@@ -4528,7 +4533,6 @@ class ChatManager:
             self._cancel_linger(live)
             return live
         if live is not None and live.state == SessionState.PAUSED:
-            await self._refuse_if_computers_off(chat_id, live)
             await self._resume_live(live)
             return live
         if live is not None:
@@ -4563,7 +4567,6 @@ class ChatManager:
         if session is None:
             raise SessionNotFound(chat_id)
         if session.sandbox_id is not None and session.runner_pid is not None:
-            await self._refuse_if_computers_off(chat_id, None)
             live = await self._resume_from_row(session)
             if live is not None:
                 return live
@@ -12452,6 +12455,23 @@ class ChatManager:
                             # to tear down. The message stays in the stream
                             # (the cursor is not advanced) for the successor.
                             return
+                        try:
+                            await self._refuse_if_computers_off(chat_id, live)
+                        except SessionComputersDisabled as exc:
+                            live.inbound_last_seq = seq
+                            await self._broadcast(
+                                live,
+                                {
+                                    "type": "error",
+                                    "kind": exc.code,
+                                    "message": str(exc),
+                                    "turn_id": entry.get("turn_id"),
+                                    "persisted": True,
+                                    "persisted_message_id": entry.get("message_id"),
+                                    "client_msg_id": entry.get("client_msg_id"),
+                                },
+                            )
+                            continue
                         await self._resume_live(live)
                     if live.handle is None:
                         live.inbound_last_seq = seq
@@ -15646,6 +15666,10 @@ async def produce_inbound_user_message(
     session = repo.get_session(chat_id)
     if session is None:
         raise SessionNotFound(chat_id)
+    from src.computers import config as computers_config
+
+    if not computers_config.enabled() and str(session.sandbox_id or "").startswith(COMPUTER_SANDBOX_PREFIX):
+        raise SessionComputersDisabled(chat_id)
 
     if client_msg_id and repo.get_message_by_client_msg_id(chat_id, client_msg_id) is not None:
         logger.info(
