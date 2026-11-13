@@ -25,7 +25,7 @@
 ### Changed
 - **The artifact viewer offers a chat only where the reader host does**:
   `may_start_chat` and `ask_url` also require that the caller is not an
-  admin's view-as and that the chat could read the artifact by its share id.
+  admin's view-as and that the artifact has a share id the chat can open it by.
 - **Role-split deployments send the viewer's presence routes to the gateway
   process** (`/api/artifacts/*/presence`, `/api/me/artifact-live-cursors` in
   the main-origin `@gateway` matcher of `Caddyfile` and
