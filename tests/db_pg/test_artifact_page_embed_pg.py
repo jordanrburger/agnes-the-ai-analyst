@@ -190,9 +190,31 @@ def test_mint_refuses_unknown_trashed_and_home_pages_and_versions(main, world):
     assert _mint(main, world, {"versions": [1], "page_id": world["page"]}).status_code == 404
 
 
-def test_mint_for_a_page_is_plain_preview_only(main, world):
-    for purpose in ("ask", "view"):
-        response = _mint(main, world, {"versions": [1], "page_id": world["page"], "purpose": purpose})
-        assert response.status_code == 422
-        assert response.json()["detail"]["error"] == "page_embed_plain_only"
+def test_mint_for_a_page_refuses_ask_mode(main, world):
+    response = _mint(main, world, {"versions": [1], "page_id": world["page"], "purpose": "ask"})
+    assert response.status_code == 422
+    assert response.json()["detail"]["error"] == "page_embed_plain_only"
+
+
+def test_mint_for_a_page_binds_a_view_code_to_the_page_behind_the_viewer_switch(main, world, monkeypatch):
+    import app.switches
+    from app.coordination.factory import coordination
+
+    state = {"on": True}
+    real = app.switches.switch_value
+    monkeypatch.setattr(
+        "app.switches.switch_value", lambda name: state["on"] if name == "artifact_viewer" else real(name)
+    )
+    body = {"versions": [2], "page_id": world["page"], "purpose": "view"}
+    response = _mint(main, world, body)
+    assert response.status_code == 200, response.text
+    stored = json.loads(coordination().kv_get(embed_code_key(response.json()["codes"]["2"])))
+    assert (stored["purpose"], stored["page_id"], stored["number"]) == ("view", world["page"], 2)
+    assert stored["read_only"] is True
+
+    missing = _mint(main, world, {**body, "versions": [9]})
+    assert missing.status_code == 404 and missing.json()["detail"]["error"] == "version_not_found"
+    state["on"] = False
+    refused = _mint(main, world, body)
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "artifact_viewer_disabled"
     assert _mint(main, world, {"versions": [1], "page_id": "bad id!"}).status_code == 422

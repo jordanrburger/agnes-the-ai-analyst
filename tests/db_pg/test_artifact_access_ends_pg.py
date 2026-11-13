@@ -537,6 +537,66 @@ def test_the_reach_summary_producers_mark_ended_targets_and_the_card_drops_them(
     assert summary["who"]["text"] == "Only you"
 
 
+@pytest.fixture
+def viewer_switch(monkeypatch):
+    import app.switches
+
+    state = {"on": True}
+    real = app.switches.switch_value
+    monkeypatch.setattr(
+        "app.switches.switch_value", lambda name: state["on"] if name == "artifact_viewer" else real(name)
+    )
+    return state
+
+
+def _viewer(world, artifact: dict, include: str = "viewer") -> dict:
+    response = world.client.get(f"/api/artifacts/{artifact['id']}?include={include}", headers=world.tokens[OWNER])
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.parametrize("viewer_on", [True, False])
+def test_the_viewer_sharing_mark_counts_only_access_that_has_not_ended(world, viewer_switch, viewer_on):
+    viewer_switch["on"] = viewer_on
+    g1, g2 = world.groups["g1"], world.groups["g2"]
+    by_group, by_everyone, mixed = _make(world), _make(world), _make(world)
+    column = _make(world, visibility="instance", instance_audience="everyone")
+    public = _make(world, visibility="public")
+    _share(world, by_group, group_ids=[g1])
+    _share(world, by_everyone, group_ids=["everyone"])
+    _share(
+        world,
+        mixed,
+        group_ids=[g1, g2],
+        users=[{"email": EMAILS[BOB], "level": "read"}, {"email": EMAILS[CAROL], "level": "read"}],
+    )
+    assert _viewer(world, by_group)["viewer"]["sharing"]["level"] == "groups"
+    assert _viewer(world, by_everyone)["viewer"]["sharing"]["level"] == "everyone"
+    assert _viewer(world, column)["viewer"]["sharing"]["level"] == "everyone"
+    assert _viewer(world, public)["viewer"]["sharing"]["level"] == "public"
+
+    _end(by_group, "group", g1)
+    _end(by_everyone, "everyone")
+    _end(column, "everyone")
+    _end(public, "public_link")
+    _end(mixed, "group", g2)
+    _end(mixed, "user", CAROL)
+
+    for artifact in (by_group, by_everyone, column, public):
+        assert _viewer(world, artifact)["viewer"]["sharing"]["level"] == "private", artifact["id"]
+    assert _viewer(world, mixed)["viewer"]["sharing"] == {"level": "groups", "groups": ["ends-g1"], "people": 1}
+
+
+def test_the_viewer_reach_card_drops_a_person_whose_access_ended(world):
+    artifact = _make(world)
+    _share(world, artifact, users=[{"email": EMAILS[CAROL], "level": "read"}])
+    assert _viewer(world, artifact, "settings")["settings"]["reach"]["who"]["text"] != "Only you"
+    _end(artifact, "user", CAROL)
+    body = _viewer(world, artifact, "settings")
+    assert body["settings"]["reach"]["who"]["text"] == "Only you"
+    assert body["viewer"]["sharing"]["level"] == "private"
+
+
 def test_the_sharing_audience_follows_the_end(world):
     from app.services.library_sharing import artifact_audience
 
