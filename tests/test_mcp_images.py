@@ -186,6 +186,7 @@ def test_the_summary_line_says_what_was_delivered_and_what_was_withheld(monkeypa
     monkeypatch.setattr(mcp_tooling, "passthrough_max_chars", lambda: 1000)
     capped = with_image_summary("x" * 1000, mixed, tool_name="view")
     assert len(capped) <= 1000
+    assert len(with_image_summary("x" * 1000, mixed, tool_name="v" * 800)) <= 1000
     assert capped.endswith(f"[{line}]")
     assert "[view: result shortened from 1,000 to " in capped
     assert with_image_summary("short", mixed, tool_name="view") == f"short\n\n[{line}]"
@@ -259,6 +260,8 @@ def test_image_data_is_stripped_from_tool_output_and_everything_else_is_kept():
     as_text = json.dumps(output)
     assert image not in without_image_data_in_text(as_text)
     assert json.loads(without_image_data_in_text(as_text)) == stripped
+    deep = "[" * 1100 + '{"type":"image","data":"AAAA"}' + "]" * 1100
+    assert "AAAA" not in without_image_data_in_text(deep)
     for unchanged in ("plain text", '{"rows": [1, 2]} ', "[1, 2", '"quoted"', "[" * 100_000 + "]" * 100_000):
         assert without_image_data_in_text(unchanged) == unchanged
 

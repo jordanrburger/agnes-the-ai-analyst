@@ -336,10 +336,10 @@ def with_image_summary(text: str, outcome: ImageOutcome, *, tool_name: str = "")
         return text + summary
     room = max(0, cap - len(summary))
     note = (
-        f"\n\n[{tool_name}: result shortened from {len(text):,} to {room:,} characters before reaching "
+        f"\n\n[{tool_name[:80]}: result shortened from {len(text):,} to {room:,} characters before reaching "
         "the model. Narrow the request (a smaller page, a section, specific ids) to see the rest.]"
     )
-    return text[: max(0, room - len(note))] + note + summary
+    return (text[: max(0, room - len(note))] + note + summary)[:cap]
 
 
 def without_image_data_in_text(text: str) -> str:
@@ -353,8 +353,22 @@ def without_image_data_in_text(text: str) -> str:
         if stripped == parsed:
             return text
         return json.dumps(stripped, ensure_ascii=False)
-    except (ValueError, RecursionError):
+    except RecursionError:
+        return UNCHECKABLE_OUTPUT if '"data"' in text else text
+    except ValueError:
         return text
+
+
+UNCHECKABLE_OUTPUT = "[tool output omitted: too deeply nested to check for image data]"
+
+
+def scrub_tool_output(output: Any) -> Any:
+    if isinstance(output, str):
+        return without_image_data_in_text(output)
+    try:
+        return without_image_data(output)
+    except RecursionError:
+        return UNCHECKABLE_OUTPUT
 
 
 def _is_image_block(value: Mapping[str, Any]) -> bool:

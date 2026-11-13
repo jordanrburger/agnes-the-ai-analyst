@@ -132,7 +132,7 @@ from app.chat.turn_usage import last_call_prompt_tokens
 from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED, completion_verified
-from src.mcp_images import without_image_data, without_image_data_in_text
+from src.mcp_images import scrub_tool_output
 
 logger = logging.getLogger(__name__)
 
@@ -2353,7 +2353,7 @@ class KaiEngineHandle:
                 )
             if etype == "tool-output-available":
                 output = event.get("output")
-                output = without_image_data_in_text(output) if isinstance(output, str) else without_image_data(output)
+                output = scrub_tool_output(output)
                 result = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
             else:
                 result = str(event.get("errorText", "") or "tool failed")
