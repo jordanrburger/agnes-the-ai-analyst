@@ -136,8 +136,11 @@ function placeSubmenu(menu: HTMLElement | null, pop: HTMLElement | null) {
     { w: pop.offsetWidth, h: pop.offsetHeight },
     { w: window.innerWidth, h: window.innerHeight },
   )
-  pop.style.left = `${left}px`
-  pop.style.top = `${top}px`
+  pop.style.left = '0px'
+  pop.style.top = '0px'
+  const origin = pop.getBoundingClientRect()
+  pop.style.left = `${Math.round(left - origin.left)}px`
+  pop.style.top = `${Math.round(top - origin.top)}px`
 }
 
 const BOX = '[role=checkbox], [role=radio]'

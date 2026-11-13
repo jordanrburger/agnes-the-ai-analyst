@@ -2221,6 +2221,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="semantic_dataset_links",
+        purpose="rollout",
+        issue=7285,
+        introduced="2026-11-12",
+        config_keys=("semantic_layer", "dataset_links_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Dataset links: an admin links a semantic model dataset to a registered table when the automatic "
+            "match fails, and datasets that stay unlinked are reported with a reason. The link is kept apart from "
+            "the model's document, so it survives every sync. Off: the admin routes answer 409 feature_disabled "
+            "and datasets resolve as before. Postgres-only."
+        ),
+    ),
+    Switch(
         name="semantic_source_vault_token",
         purpose="rollout",
         issue=5762,

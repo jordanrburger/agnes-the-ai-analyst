@@ -345,6 +345,7 @@ _KNOWLEDGE_REFS: tuple[Ref, ...] = (
     *_moves("recipes", "created_by"),
     *_moves("resource_source_tags", "tagged_by"),
     *_moves("semantic_annotations", "created_by"),
+    *_moves("semantic_dataset_links", "created_by"),
     *_moves("semantic_feedback", "created_by", "resolved_by"),
     *_moves("semantic_feedback_occurrences", "created_by"),
     *_moves("semantic_health_mutes", "muted_by"),

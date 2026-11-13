@@ -49305,6 +49305,111 @@
         "title": "DatasetFieldDraft",
         "type": "object"
       },
+      "DatasetLinkIn": {
+        "additionalProperties": false,
+        "properties": {
+          "table_id": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Table Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_id"
+        ],
+        "title": "DatasetLinkIn",
+        "type": "object"
+      },
+      "DatasetLinkStatusOut": {
+        "properties": {
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_source",
+                  "not_db_schema_table",
+                  "no_registered_table",
+                  "link_target_missing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "linked",
+              "unmapped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "table_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Id"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "automatic"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via"
+          }
+        },
+        "required": [
+          "dataset",
+          "status",
+          "table_id",
+          "via",
+          "reason"
+        ],
+        "title": "DatasetLinkStatusOut",
+        "type": "object"
+      },
+      "DatasetLinksOut": {
+        "properties": {
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetLinkStatusOut"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id",
+          "datasets"
+        ],
+        "title": "DatasetLinksOut",
+        "type": "object"
+      },
       "DatasetSettingRequest": {
         "properties": {
           "dataset": {
@@ -92994,6 +93099,35 @@
         "title": "OriginSourceOut",
         "type": "object"
       },
+      "OrphanedLinkOut": {
+        "properties": {
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "reason": {
+            "const": "link_dataset_missing",
+            "title": "Reason",
+            "type": "string"
+          },
+          "table_id": {
+            "title": "Table Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id",
+          "dataset",
+          "table_id",
+          "reason"
+        ],
+        "title": "OrphanedLinkOut",
+        "type": "object"
+      },
       "OtlpExportStatus": {
         "properties": {
           "content_export": {
@@ -114082,12 +114216,20 @@
             },
             "title": "Sources",
             "type": "array"
+          },
+          "unmapped_datasets": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticHealthUnmappedDataset"
+            },
+            "title": "Unmapped Datasets",
+            "type": "array"
           }
         },
         "required": [
           "sources",
           "orphaned_models",
           "orphaned_table_bindings",
+          "unmapped_datasets",
           "invalid_models",
           "metrics_missing_description",
           "duplicate_metric_names",
@@ -114219,6 +114361,41 @@
           "binding"
         ],
         "title": "SemanticHealthTableBinding",
+        "type": "object"
+      },
+      "SemanticHealthUnmappedDataset": {
+        "additionalProperties": true,
+        "properties": {
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          }
+        },
+        "required": [
+          "model_id",
+          "dataset",
+          "reason"
+        ],
+        "title": "SemanticHealthUnmappedDataset",
         "type": "object"
       },
       "SemanticLayerFacet": {
@@ -115242,6 +115419,11 @@
           "counts": {
             "$ref": "#/components/schemas/SemanticOverviewCounts"
           },
+          "dataset_links_enabled": {
+            "default": false,
+            "title": "Dataset Links Enabled",
+            "type": "boolean"
+          },
           "datasets": {
             "items": {
               "$ref": "#/components/schemas/SemanticOverviewDataset"
@@ -115862,6 +116044,16 @@
               }
             ],
             "title": "Source"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticOverviewDatasetTable"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -115869,6 +116061,60 @@
           "field_count"
         ],
         "title": "SemanticOverviewDataset",
+        "type": "object"
+      },
+      "SemanticOverviewDatasetTable": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "linked",
+              "unmapped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "table_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Id"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "automatic"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "SemanticOverviewDatasetTable",
         "type": "object"
       },
       "SemanticOverviewGlossaryTerm": {
@@ -138170,6 +138416,115 @@
           }
         },
         "title": "UnfreezeBody",
+        "type": "object"
+      },
+      "UnmappedDatasetOut": {
+        "properties": {
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "model_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Slug"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_source",
+                  "not_db_schema_table",
+                  "no_registered_table",
+                  "link_target_missing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "linked",
+              "unmapped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "table_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Id"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "automatic"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via"
+          }
+        },
+        "required": [
+          "dataset",
+          "status",
+          "table_id",
+          "via",
+          "reason",
+          "model_id",
+          "model_slug"
+        ],
+        "title": "UnmappedDatasetOut",
+        "type": "object"
+      },
+      "UnmappedDatasetsOut": {
+        "properties": {
+          "orphaned_links": {
+            "items": {
+              "$ref": "#/components/schemas/OrphanedLinkOut"
+            },
+            "title": "Orphaned Links",
+            "type": "array"
+          },
+          "unmapped": {
+            "items": {
+              "$ref": "#/components/schemas/UnmappedDatasetOut"
+            },
+            "title": "Unmapped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "unmapped",
+          "orphaned_links"
+        ],
+        "title": "UnmappedDatasetsOut",
         "type": "object"
       },
       "UnreadCount": {
@@ -173866,6 +174221,279 @@
         "summary": "Grant Semantic Drafter Access",
         "tags": [
           "semantic-models"
+        ]
+      }
+    },
+    "/api/admin/semantic-dataset-links": {
+      "delete": {
+        "description": "Remove a dataset's manual link; the dataset falls back to the automatic match, or becomes unmapped.",
+        "operationId": "delete_dataset_link_api_admin_semantic_dataset_links_delete",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Model Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Dataset",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Dataset Link",
+        "tags": [
+          "semantic"
+        ]
+      },
+      "get": {
+        "description": "Every dataset of one semantic model with the registered table it resolves to, or why it does not.",
+        "operationId": "list_dataset_links_api_admin_semantic_dataset_links_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Model Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetLinksOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Dataset Links",
+        "tags": [
+          "semantic"
+        ]
+      },
+      "put": {
+        "description": "Link one dataset of a semantic model to a registered table; the link survives every sync.",
+        "operationId": "put_dataset_link_api_admin_semantic_dataset_links_put",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Model Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Dataset",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetLinkIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetLinkStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Dataset Link",
+        "tags": [
+          "semantic"
+        ]
+      }
+    },
+    "/api/admin/semantic-dataset-links/unmapped": {
+      "get": {
+        "description": "Datasets of every valid model that resolve to no registered table, and links whose dataset is gone.",
+        "operationId": "list_unmapped_datasets_api_admin_semantic_dataset_links_unmapped_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnmappedDatasetsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Unmapped Datasets",
+        "tags": [
+          "semantic"
         ]
       }
     },

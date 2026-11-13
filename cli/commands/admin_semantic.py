@@ -49,6 +49,7 @@ _SECTION_MODELS = "Semantic models"
 _SECTION_SOURCES = "Sources & imports"
 _SECTION_HEALTH = "Health & checks"
 _SECTION_REVIEW = "Feedback & review"
+_SECTION_LINKS = "Dataset links"
 
 # ---------------------------------------------------------------------------
 # Endpoints, named once
@@ -63,6 +64,7 @@ _DRAFTER_ACCESS_PATH = "/api/admin/semantic-coverage/drafter-access"
 _KEBOOLA_IMPORT_PATH = "/api/admin/semantic-layer/coverage"
 _HEALTH_PATH = "/api/admin/semantic-layer/health"
 _MUTES_PATH = "/api/admin/semantic-layer/mutes"
+_DATASET_LINKS_PATH = "/api/admin/semantic-dataset-links"
 
 _COVERAGE_DOMAINS = ("semantic", "metrics", "glossary", "skill", "agent", "knowledge_base")
 _COVERAGE_TAGGABLE = ("marketplace_plugin", "agent", "memory_domain")
@@ -1107,6 +1109,15 @@ def health(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
                 typer.echo(f"  table {f.get('table_id')}: {f.get('column_count')} profiled column(s) orphaned")
         typer.echo("")
 
+    unmapped = body.get("unmapped_datasets") or []
+    if unmapped:
+        typer.echo(f"Datasets with no registered table ({len(unmapped)}):")
+        for f in unmapped:
+            reason = _LINK_REASONS.get(f.get("reason") or "", f.get("reason") or "unknown")
+            typer.echo(f"  {f.get('slug') or f['model_id']} / {f.get('dataset')}: {reason}")
+        typer.echo("  Link one: agnes admin semantic link set <model-id> <dataset> <table-id>")
+        typer.echo("")
+
     invalid = body.get("invalid_models") or []
     if invalid:
         typer.echo(f"Invalid documents ({len(invalid)}):")
@@ -1419,6 +1430,134 @@ def feedback_resolve(
 
 findings_app = typer.Typer(help="Submit findings about a semantic model as proposals for review.")
 admin_semantic_app.add_typer(findings_app, name="findings", rich_help_panel=_SECTION_REVIEW)
+
+link_app = typer.Typer(help="Link a model's datasets to registered tables when the automatic match fails.")
+admin_semantic_app.add_typer(link_app, name="link", rich_help_panel=_SECTION_LINKS)
+
+_LINK_REASONS = {
+    "no_source": "the dataset names no source",
+    "not_db_schema_table": "its source is not DATABASE.SCHEMA.TABLE",
+    "no_registered_table": "no registered table matches its source",
+    "link_target_missing": "the table it was linked to is no longer registered",
+    "link_dataset_missing": "the model no longer has the dataset this link was set for",
+}
+
+
+def _fail_link(resp) -> None:
+    code = _detail(resp).get("error")
+    if code == "feature_disabled":
+        typer.echo("Dataset links are off on this instance (switch semantic_dataset_links).", err=True)
+        raise typer.Exit(1)
+    _fail_needs_postgres(resp, "Dataset links")
+    if code == "model_not_found":
+        typer.echo("Semantic model not found. Try: agnes admin semantic list", err=True)
+        raise typer.Exit(1)
+    if code == "dataset_not_found":
+        typer.echo("The model has no such dataset. Try: agnes admin semantic link list <model-id>", err=True)
+        raise typer.Exit(1)
+    if code == "table_not_registered":
+        typer.echo("That table is not registered. Register it first: agnes admin register-table", err=True)
+        raise typer.Exit(1)
+    _fail(resp)
+
+
+def _echo_link_status(item: dict) -> None:
+    if item.get("status") == "linked":
+        typer.echo(f"{item.get('dataset')}  ->  {item.get('table_id')}  ({item.get('via')})")
+        return
+    reason = _LINK_REASONS.get(item.get("reason") or "", item.get("reason") or "unknown")
+    typer.echo(f"{item.get('dataset')}  UNMAPPED  {reason}")
+
+
+@link_app.command("list")
+def link_list(
+    model_id: str = typer.Argument(..., help="Model id, as shown by `agnes admin semantic list`"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show the table each dataset of a model resolves to.
+
+    Admin only. A dataset with no table says why it has none.
+
+    Mirrors `GET /api/admin/semantic-dataset-links` and the MCP `semantic_dataset_links_list` tool.
+    """
+    resp = api_get(_DATASET_LINKS_PATH, params={"model_id": model_id})
+    if resp.status_code != 200:
+        _fail_link(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    for item in body.get("datasets") or []:
+        _echo_link_status(item)
+
+
+@link_app.command("unmapped")
+def link_unmapped(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """List datasets that resolve to no registered table.
+
+    Admin only. Also lists links whose dataset the model no longer has.
+
+    Mirrors `GET /api/admin/semantic-dataset-links/unmapped` and the MCP `semantic_dataset_links_unmapped` tool.
+    """
+    resp = api_get(f"{_DATASET_LINKS_PATH}/unmapped")
+    if resp.status_code != 200:
+        _fail_link(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    unmapped = body.get("unmapped") or []
+    orphaned = body.get("orphaned_links") or []
+    if not unmapped and not orphaned:
+        typer.echo("Every dataset resolves to a registered table.")
+        return
+    for item in unmapped:
+        typer.echo(f"{item.get('model_id')}  ", nl=False)
+        _echo_link_status(item)
+    for item in orphaned:
+        typer.echo(
+            f"{item.get('model_id')}  {item.get('dataset')}  ORPHANED LINK  "
+            f"the model no longer has this dataset (was linked to {item.get('table_id')})"
+        )
+
+
+@link_app.command("set")
+def link_set(
+    model_id: str = typer.Argument(..., help="Model id"),
+    dataset: str = typer.Argument(..., help="Dataset name in the model"),
+    table_id: str = typer.Argument(..., help="Registered table id"),
+):
+    """Link a dataset to a registered table.
+
+    Admin only. The link survives every sync of the model's source.
+
+    Mirrors `PUT /api/admin/semantic-dataset-links` and the MCP `semantic_dataset_link_set` tool.
+    """
+    resp = api_put(_DATASET_LINKS_PATH, params={"model_id": model_id, "dataset": dataset}, json={"table_id": table_id})
+    if resp.status_code != 200:
+        _fail_link(resp)
+    _echo_link_status(resp.json())
+
+
+@link_app.command("clear")
+def link_clear(
+    model_id: str = typer.Argument(..., help="Model id"),
+    dataset: str = typer.Argument(..., help="Dataset name in the model"),
+):
+    """Remove a dataset's link to a table.
+
+    Admin only. The dataset falls back to the automatic match.
+
+    Mirrors `DELETE /api/admin/semantic-dataset-links` and the MCP `semantic_dataset_link_clear` tool.
+    """
+    resp = api_delete(_DATASET_LINKS_PATH, params={"model_id": model_id, "dataset": dataset})
+    if resp.status_code != 204:
+        if _detail(resp).get("error") == "link_not_found":
+            typer.echo("That dataset has no link to remove.", err=True)
+            raise typer.Exit(1)
+        _fail_link(resp)
+    typer.echo(f"Removed the link of {dataset}")
+
 
 annotations_app = typer.Typer(help="Manage approved caveats and corrections over source-owned semantic models.")
 admin_semantic_app.add_typer(annotations_app, name="annotations", rich_help_panel=_SECTION_REVIEW)
