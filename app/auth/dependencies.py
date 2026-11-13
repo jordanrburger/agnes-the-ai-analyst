@@ -852,12 +852,6 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False, stack_surf
       sensitive of the four read surfaces — kept on the conservative
       full-surface-PAT-or-session default; reviewers may widen this later.
 
-    ``stack_surface_pat_only`` (default ``False``, only meaningful with
-    ``allow_stack_surface=True``) narrows the stack surface to a real user PAT
-    (``typ="pat"``): the chat-sandbox session JWT and the MCP-OAuth connector
-    token, both stamped ``surface='stack'``, are refused as with
-    ``allow_stack_surface=False``.
-
     Still rejects, fail-closed, regardless of ``allow_stack_surface``:
 
     1. **Every restricted principal** (``SessionPrincipal`` / ``AgentPrincipal``,
