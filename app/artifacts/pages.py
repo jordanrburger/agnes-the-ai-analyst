@@ -1449,6 +1449,151 @@ def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: 
     )
 
 
+_GUEST_CSS = """
+input[type=email], input[type=text] { width: 100%; padding: .6rem .7rem;
+  font-family: var(--font-mono); font-size: .9rem; color: var(--ink);
+  background: var(--paper); border: 1px solid var(--line); border-radius: 8px; }
+.code-input { letter-spacing: .3em; text-align: center; font-size: 1.1rem; }
+.who { font-family: var(--font-mono); font-size: .9rem; color: var(--ink);
+  overflow-wrap: anywhere; margin: 0 0 1rem; }
+"""
+
+
+def _guest_path(share_id: str, tail: str = "") -> str:
+    return "/p/" + quote(share_id, safe="") + "/guest" + tail
+
+
+def _guest_gate(title: str, rule: str, body: str) -> str:
+    return _page(
+        title,
+        _CONTROLS_CSS + _UNLOCK_CSS + _GUEST_CSS,
+        f"""<div class="gate">
+<div class="rule">{html.escape(rule)}</div>
+<div class="card">
+<h1>{html.escape(title)}</h1>
+{body}
+</div>
+</div>""",
+    )
+
+
+def _csrf_field(csrf_token: str) -> str:
+    return f'<input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">'
+
+
+def guest_email_page(
+    share_id: str,
+    *,
+    csrf_token: str,
+    error: str | None = None,
+    signed_in_as: str | None = None,
+    member: bool = False,
+    unavailable: bool = False,
+    status_text: str | None = None,
+) -> str:
+    document = html.escape("/p/" + quote(share_id, safe=""), quote=True)
+    back = f'<a class="btn btn-wide" href="{document}">Open the document</a>'
+    if member:
+        return _guest_gate(
+            "You are signed in",
+            "guest sign-in",
+            f"<p>This browser is signed in with an Agnes account, which is used instead of a guest sign-in.</p>{back}",
+        )
+    if signed_in_as is not None:
+        action = html.escape(_guest_path(share_id, "/signout"), quote=True)
+        return _guest_gate(
+            "You are signed in as a guest",
+            "guest sign-in",
+            f"""<p class="who">{html.escape(signed_in_as)}</p>
+{back}
+<form method="post" action="{action}">
+{_csrf_field(csrf_token)}
+<button type="submit" class="btn btn-wide">Sign out as guest</button>
+</form>""",
+        )
+    if unavailable:
+        return _guest_gate(
+            "Guest sign-in is not available",
+            "guest sign-in",
+            "<p>This site cannot send sign-in codes by email right now. Ask the person who invited you "
+            "to share the document another way.</p>",
+        )
+    action = html.escape(_guest_path(share_id, "/code"), quote=True)
+    error_html = f'<p class="err">{html.escape(error)}</p>' if error else ""
+    status_html = f'<p class="err wait">{html.escape(status_text)}</p>' if status_text else ""
+    return _guest_gate(
+        "Sign in as a guest",
+        "guest sign-in",
+        f"""<p>If you were invited to this document by email, enter that address. We send a sign-in
+code to it.</p>
+<form method="post" action="{action}">
+{_csrf_field(csrf_token)}
+<label for="email">Email</label>
+<input type="email" id="email" name="email" autocomplete="email" maxlength="254" autofocus required>
+<button type="submit" class="btn btn-primary btn-wide">Send me a code</button>
+{error_html}{status_html}
+</form>""",
+    )
+
+
+def guest_code_page(share_id: str, *, csrf_token: str, email: str, error: str | None = None) -> str:
+    action = html.escape(_guest_path(share_id, "/verify"), quote=True)
+    again = html.escape(_guest_path(share_id), quote=True)
+    error_html = f'<p class="err">{html.escape(error)}</p>' if error else ""
+    return _guest_gate(
+        "Enter your sign-in code",
+        "guest sign-in",
+        f"""<p>If {html.escape(email)} was invited to this document, we sent a six-digit code to it. The
+code works once and for 15 minutes. You can also open the link in that email.</p>
+<form method="post" action="{action}">
+{_csrf_field(csrf_token)}
+<input type="hidden" name="email" value="{html.escape(email, quote=True)}">
+<label for="code">Code</label>
+<input type="text" id="code" name="code" class="code-input" inputmode="numeric"
+  autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" autofocus required>
+<button type="submit" class="btn btn-primary btn-wide">Sign in</button>
+{error_html}
+</form>
+<p class="hint">No email? <a href="{again}">Send a new code</a>.</p>""",
+    )
+
+
+def guest_link_page(share_id: str, *, csrf_token: str, email: str | None, challenge_id: str, token: str) -> str:
+    if email is None:
+        again = html.escape(_guest_path(share_id), quote=True)
+        return _guest_gate(
+            "This sign-in link no longer works",
+            "guest sign-in",
+            f"""<p>A sign-in link works once and for 15 minutes, and only the newest one you asked for.</p>
+<a class="btn btn-primary btn-wide" href="{again}">Send a new code</a>""",
+        )
+    action = html.escape(_guest_path(share_id, "/link"), quote=True)
+    return _guest_gate(
+        "Sign in as a guest?",
+        "guest sign-in",
+        f"""<p>You are about to sign in to this document as</p>
+<p class="who">{html.escape(email)}</p>
+<form method="post" action="{action}">
+{_csrf_field(csrf_token)}
+<input type="hidden" name="c" value="{html.escape(challenge_id, quote=True)}">
+<input type="hidden" name="t" value="{html.escape(token, quote=True)}">
+<button type="submit" class="btn btn-primary btn-wide">Sign in as {html.escape(email)}</button>
+</form>
+<p class="hint">Did not ask to sign in? Close this page; nothing happens.</p>""",
+    )
+
+
+def guest_signed_out_page(share_id: str) -> str:
+    document = html.escape("/p/" + quote(share_id, safe=""), quote=True)
+    return _guest_gate(
+        "You are signed out as a guest",
+        "guest sign-in",
+        f"""<p>This browser no longer holds a guest session for this document. Any Agnes sign-in on
+this browser is not affected.</p>
+<a class="btn btn-wide" href="{document}">Back to the document</a>""",
+    )
+
+
 def presence_script_tag(share_id: str, *, token: str) -> str:
     return (
         '<script src="/_static/presence.js"'

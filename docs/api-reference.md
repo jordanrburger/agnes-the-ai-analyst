@@ -6638,6 +6638,22 @@ with `data-agnes-query` / `data-agnes-key` for the docked artifact's Pick
 and Region selections); the reader menu shows "Data as of …", the last error,
 truncation and a Refresh control in Agnes's own chrome.
 
+**Guest sign-in** (switches `artifact_guests` and `artifact_guests_enabled`, Postgres only; off: every route below
+answers `404`). Chrome pages outside the author's sandbox, `Cache-Control: no-store`; every POST is a form with the
+reader-host CSRF token and this host's own `Origin` (`403` otherwise).
+
+- `GET /p/{share_id}/guest` — asks for the invited email; shows the current guest (and a sign-out button) when a
+  guest session is live, or that an Agnes session is used instead. Without SMTP it says email sign-in is unavailable.
+- `POST /p/{share_id}/guest/code` — form `email`. The same `200` page for an invited, unknown, expired or removed
+  address, held to at least 0.6 seconds; an invited address gets a six-digit code and a one-time link by email
+  (15 minutes, five attempts, one use, a new request ends the previous one). `400` for an address Agnes cannot
+  accept, `429` past the per-address, per-IP, per-artifact or per-instance limit, `503` without SMTP.
+- `POST /p/{share_id}/guest/verify` — form `email`, `code`. `303` to `/p/{share_id}` with the host-only `pub_guest`
+  cookie (at most 12 hours, never past the invitation), or `400` with the same message for every failure.
+- `GET /p/{share_id}/guest/link?c=…&t=…` — the emailed link; shows "Sign in as <email>" and never signs in.
+  `POST` the same path (form `c`, `t`) spends it like `/verify`.
+- `POST /p/{share_id}/guest/signout` — ends the guest session server-side and clears only `pub_guest`.
+
 **Live cursors** (switch `artifact_live_cursors`; off: every route below answers `404` and the socket closes `4403`).
 The document carries `<script src="/_static/presence.js" data-share=… data-token=…>` for a signed-in reader only;
 the token (`typ="artpresence"`, 15 minutes, claims `{art, shr, ver, pag, usr, gen, pep, bnd}`) grants presence in

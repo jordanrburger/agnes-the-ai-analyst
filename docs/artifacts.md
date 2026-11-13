@@ -4536,6 +4536,65 @@ logs carry no positions.
 `max_unauthenticated_sockets` (200, sockets still waiting for their ticket;
 above it a new socket is refused with `1013` before it is accepted).
 
+## Guests (sign-in foundation)
+
+Behind the rollout switch `artifact_guests` (issue #7431) and the kill switch
+`artifact_guests_enabled`, Postgres only. A guest is a person outside the
+organization invited by email to ONE artifact. This first slice ships the
+identity and the sign-in; reading as a guest, guest comments and the
+invitation dialog follow behind the same switch.
+
+**Identity.** One `artifact_guests` row per canonical email per artifact
+(migration `0549_artifact_guests`): display name, role (`read` or
+`contribute`), end date, removal time, inviter and a `generation`. A guest is
+never a `users` row and never reaches `ArtifactsService._user_id()` or
+`human_actor()`: code holds a typed `GuestPrincipal`
+(`src/artifacts/guests.py`) whose fields are `guest_id`, not `id`. Email
+canonicalisation (`canonical_email`) is the account rule (trim, lower-case,
+no dot or `+tag` rewriting) plus ASCII only: an internationalised address is
+refused everywhere the same way. Removing a guest keeps the row for
+attribution. Comment threads and replies carry a nullable `author_guest_id`;
+a check refuses a row naming both a member and a guest author.
+
+**Sign-in.** `/p/{share}/guest` on the reader host asks for the email.
+`POST /p/{share}/guest/code` answers the same page, status and body for an
+invited, unknown, expired or removed address and holds every answer to at
+least 0.6 seconds; the email is sent after the response, and a mail failure is
+logged, never shown. Each request makes one challenge with two secrets, a
+random link token and a six-digit code, stored only as HMAC-SHA256 verifiers
+bound to the challenge id under the vault secret
+`artifact_guests/challenge_key` (created on first use, read on every call). A
+challenge lives 15 minutes and allows 5 attempts in total; every attempt is
+counted under a row lock, spending either secret uses the whole challenge,
+and a new request ends the previous challenge and carries its attempts
+forward for 15 minutes. Requests are limited per address, per IP, per
+artifact and per instance; attempts per IP and per artifact. The link
+(`/p/{share}/guest/link?c=…&t=…`, built from the configured reader origin,
+query redacted from access logs) opens a page; GET never signs in. The
+"Sign in as <email>" button POSTs it with the reader-host CSRF token and an
+own-origin check. Without SMTP the page says email sign-in is unavailable and
+the request answers 503 for every address.
+
+**Session.** A host-only `pub_guest` cookie (`__Host-` over HTTPS, HttpOnly,
+SameSite=Lax), token type `artguest` with an empty subject, bound to the
+reader host, the guest, the artifact, the guest's `generation` and the
+instance guest epoch, lasting until the invitation ends or 12 hours, whichever
+is first. Every resolution re-checks both switches, `external_access`
+(`deny` refuses guests), the artifact (not in the bin, `data_mode` `none`),
+the invitation (not removed, not ended) and both counters. Removing, re-inviting
+or changing a guest's role moves `generation`; turning either guest switch
+off in `/admin/server-config` moves the instance epoch
+(`artifact_guest_epoch`), so old cookies and unused codes never come back
+when the switch is turned on again. A member session (the reader-host
+`pub_session` or a PAT) always wins over a guest cookie and the two never
+combine. `POST /p/{share}/guest/signout` ends the guest session server-side
+and clears only `pub_guest`. Audit actions: `artifact.guest.sign_in_requested`,
+`artifact.guest.sign_in`, `artifact.guest.sign_in_failed`,
+`artifact.guest.sign_out`, `artifact.guest.invite`, `artifact.guest.update`,
+`artifact.guest.revoke` and `artifact.guest.sessions_invalidated`, with the
+guest id in `params` and `user_id` empty for the guest's own actions; no
+address, code or link is recorded.
+
 ## Status bars
 
 Every reader-host document page (`/p/{share}`, `/v/{n}`, `/review/frame`;

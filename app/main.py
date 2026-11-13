@@ -4448,9 +4448,11 @@ def create_app() -> FastAPI:
     # depends on the scope tag ArtifactsHostMiddleware sets, so on the main
     # origin the whole `/_pub` prefix answers 404 (and does so by route
     # dependency rather than by whether the feature happens to be enabled).
+    from app.api.artifacts_guest import router as artifacts_guest_router
     from app.api.artifacts_reader import router as artifacts_reader_router
 
     app.include_router(artifacts_reader_router)
+    app.include_router(artifacts_guest_router)
 
     # Authenticated Swagger / ReDoc / OpenAPI JSON — requires a valid session
     # so the full admin API surface is not visible to unauthenticated callers.

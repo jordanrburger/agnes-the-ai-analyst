@@ -24,10 +24,12 @@ from pathlib import Path
 _SHARED_FILE_LINK_PATH = re.compile(r"(/api/v1/files/shared/)[^/?#\s]+")
 _ARTIFACT_ASSET_TOKEN = re.compile(r"(/p/[^/?#\s]+/assets/[0-9a-f]{64})\?[^\s#]*")
 _ISSUE_LINK_SIGNATURE = re.compile(r"(/api/issue-(?:file|screenshot)-links/[^?#\s]*/)[^/?#\s]+")
+_ARTIFACT_GUEST_LINK = re.compile(r"(/p/[^/?#\s]+/guest/link)\?[^\s#]*")
 
 
 def redact_secret_path(path: str) -> str:
     path = _ARTIFACT_ASSET_TOKEN.sub(r"\1?t={token}", path)
+    path = _ARTIFACT_GUEST_LINK.sub(r"\1?{secret}", path)
     path = _ISSUE_LINK_SIGNATURE.sub(r"\1{signature}", path)
     return _SHARED_FILE_LINK_PATH.sub(r"\1{token}", path)
 

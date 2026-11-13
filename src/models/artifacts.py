@@ -418,6 +418,9 @@ class ArtifactCommentThread(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     origin: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'comment'"))
     author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    author_guest_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifact_guests.id", ondelete="SET NULL"), nullable=True
+    )
     status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'open'"))
     addressed_in_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status_note: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -447,6 +450,7 @@ class ArtifactCommentThread(Base):
         CheckConstraint(
             "(status = 'addressed') = (addressed_in_version IS NOT NULL)", name="ck_pub_comment_threads_addressed"
         ),
+        CheckConstraint("author_user_id IS NULL OR author_guest_id IS NULL", name="ck_pub_comment_threads_one_author"),
     )
 
 
@@ -459,6 +463,9 @@ class ArtifactCommentReply(Base):
     )
     body: Mapped[str] = mapped_column(Text, nullable=False)
     author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    author_guest_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifact_guests.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -467,7 +474,10 @@ class ArtifactCommentReply(Base):
     imported_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     imported_original_id: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    __table_args__ = (Index("ix_pub_comment_replies_thread", "thread_id"),)
+    __table_args__ = (
+        Index("ix_pub_comment_replies_thread", "thread_id"),
+        CheckConstraint("author_user_id IS NULL OR author_guest_id IS NULL", name="ck_pub_comment_replies_one_author"),
+    )
 
 
 class ArtifactCommentMention(Base):
