@@ -2221,6 +2221,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="semantic_source_vault_token",
+        purpose="rollout",
+        issue=5762,
+        introduced="2026-10-27",
+        config_keys=("features", "semantic_source_vault_token_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Store the git credential of a private-repository semantic source in the secrets vault instead of "
+            "naming a server environment variable: an admin pastes a token on the source (admin page or "
+            "`agnes admin semantic source set-secret`), it is encrypted at rest and never shown again. On: the "
+            "token is used for that source's clone ahead of `token_env`, and `PUT`/`DELETE "
+            "/api/admin/semantic-sources/{id}/secret` and `secret_stored` on the source exist. Off: only "
+            "`token_env` works, as before."
+        ),
+    ),
+    Switch(
         name="data_apps",
         purpose="config",
         config_keys=("data_apps", "enabled"),
@@ -3913,6 +3934,123 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="computers",
+        purpose="rollout",
+        issue=6630,
+        introduced="2026-11-05",
+        config_keys=("features", "computers_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Computers: a persistent machine per owner, with its own files, browser and Docker, that the "
+            "owner's agents work in. Covers the `/computers` page and the agent's Computer tab, the `computers` "
+            "REST routes and the CLI. Off by default. Off: the routes answer `404 computers_disabled`, "
+            "the page and tab are not shown and no machine is started. Read on every request."
+        ),
+    ),
+    Switch(
+        name="computer_browser",
+        purpose="rollout",
+        issue=6846,
+        introduced="2026-11-07",
+        config_keys=("features", "computer_browser_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The agent's browser in its computer: a conversation that runs in a computer gets a browser on the "
+            "computer's screen that keeps its sign-ins, and each computer can limit which sites it may open. "
+            "Needs `computers`. Off by default. Off: computer conversations get no browser tools and the sites "
+            "route answers `404 computer_browser_disabled`. Read when a conversation starts."
+        ),
+    ),
+    Switch(
+        name="computer_logins",
+        purpose="rollout",
+        issue=6857,
+        introduced="2026-11-07",
+        config_keys=("features", "computer_logins_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Saved logins for a computer's browser: the owner saves a username and password for a site on a "
+            "computer, and the agent asks for it to be filled with a tool, without ever seeing the password. "
+            "Needs `computers` and `computer_browser`. Off by default. Off: the logins routes answer "
+            "`404 computer_logins_disabled`, the fill tool is hidden and the browser loads no filler. "
+            "Read when a conversation starts."
+        ),
+    ),
+    Switch(
+        name="computer_teach",
+        purpose="rollout",
+        issue=6865,
+        introduced="2026-11-07",
+        config_keys=("features", "computer_teach_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Teach a task: while the owner holds a computer's screen, the browser records navigations, clicks and "
+            "typed text (never passwords, never screenshots) as steps with the page's accessibility snapshot, and "
+            "the owner saves the recording as a private draft skill in their Library, tests it in the computer and "
+            "publishes it like any skill. Needs `computers` and `computer_browser`. Off by default. Off: the teach "
+            "routes answer `404 computer_teach_disabled` and the browser extension never records. Read on every call."
+        ),
+    ),
+    Switch(
+        name="computer_snapshots",
+        purpose="rollout",
+        issue=6932,
+        introduced="2026-11-08",
+        config_keys=("features", "computer_snapshots_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Snapshots of a computer: the owner takes a snapshot of a computer, keeping the newest five, and "
+            "restores one to put the computer back as it was. Needs `computers`. Off by default. Off: the snapshot "
+            "routes answer `404 computer_snapshots_disabled` and the computer shows no snapshots. Read on every call."
+        ),
+    ),
+    Switch(
+        name="computer_screens",
+        purpose="rollout",
+        issue=6873,
+        introduced="2026-11-07",
+        config_keys=("features", "computer_screens_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A screen of its own for each agent working in a computer: the agent's browser opens on its own display "
+            "and profile instead of the one shared screen, the sites the owner signed in to (cookies and local "
+            "storage, captured when the owner hands the computer back) are carried into each agent's profile from "
+            "the computer's login store, and the owner picks which screen to watch. Needs `computers` and "
+            "`computer_browser`. Off by default. Off: one shared screen and one browser profile, and the "
+            "login store routes answer `404 computer_screens_disabled`. Read when a conversation starts."
+        ),
+    ),
+    Switch(
         name="personal_agent_group_precedence",
         purpose="config",
         config_keys=("personal_agent", "group_precedence"),
@@ -5064,6 +5202,27 @@ SWITCHES: tuple[Switch, ...] = (
             '"Is it running" and an "Is it helping" section under one 7, 14 or 30 day window (14 by default). '
             "`/admin/improvement/conflicts` and `/admin/improvement/impact` redirect there. Off: the seven tabs, "
             "as before. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="admin_server_resources",
+        purpose="rollout",
+        issue=5778,
+        introduced="2026-10-27",
+        config_keys=("features", "admin_server_resources"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Server resources for admins: a card on the /admin dashboard with the data disk (used, free, a bar, "
+            "graded by the disk guard's floor), the size of the synced extracts per source, memory (host and "
+            "container limit) and CPU (cores, container quota, load), `GET /api/admin/dashboard/resources`, "
+            "`agnes admin resources`, and a \"Data disk almost full\" row in Needs fixing when the disk is at or "
+            "below twice the floor. Off: none of these exist and the route answers 404, as before. Live, read on "
+            "every request."
         ),
     ),
     Switch(

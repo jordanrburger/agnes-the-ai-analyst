@@ -208,6 +208,10 @@ _CHAT_REFS: tuple[Ref, ...] = (
 
 _AGENT_REFS: tuple[Ref, ...] = (
     *_moves("agents", "owner_user_id"),
+    *_moves("computers", "owner_user_id", "held_by_user_id"),
+    *_moves("computer_assignments", "assigned_by"),
+    *_moves("computer_logins", "created_by"),
+    *_moves("computer_recordings", "owner_user_id"),
     *_moves("agent_action_tools", "set_by"),
     *_moves("agent_artifacts", "owner_user_id"),
     *_moves("agent_connection_sign_ins", "set_by"),

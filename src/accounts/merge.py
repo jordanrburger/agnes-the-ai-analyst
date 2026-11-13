@@ -102,6 +102,8 @@ CREDENTIAL_LABELS: dict[tuple[str, str], str] = {
     "FROM mcp_user_secrets WHERE user_id = :id ORDER BY source_id",
     ("mcp_oauth_flows", "user_id"): "SELECT 'MCP source sign-in in progress ' || source_id "
     "FROM mcp_oauth_flows WHERE user_id = :id ORDER BY source_id",
+    ("computers", "owner_user_id"): "SELECT 'computer ' || name || ' (' || id || ')' "
+    "FROM computers WHERE owner_user_id = :id ORDER BY name, id",
 }
 UNLISTED_GRANTS = (("artifact_access_ends", "target_id"), ("artifact_ownership_transfers", "from_user_id"))
 ACCESS_GRANTS = frozenset({GROUP_MEMBERSHIP, *GRANT_LABELS, *UNLISTED_GRANTS})

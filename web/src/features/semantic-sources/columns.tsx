@@ -146,6 +146,7 @@ export function semanticSourceRowActions(
   onDelete: (s: SemanticSource) => void,
   syncing: boolean,
   toggling: boolean,
+  onToken?: (s: SemanticSource) => void,
 ) {
   const enabled = s.enabled !== false
   return (
@@ -153,6 +154,14 @@ export function semanticSourceRowActions(
       actions={[
         { label: syncing ? 'Syncing…' : 'Sync now', disabled: syncing, onClick: () => onSync(s) },
         { label: enabled ? 'Disable' : 'Enable', disabled: toggling, onClick: () => onToggle(s) },
+        ...(onToken && s.kind === 'git'
+          ? [
+              {
+                label: s.secret_stored ? 'Replace token' : 'Set token',
+                onClick: () => onToken(s),
+              },
+            ]
+          : []),
         { label: 'Delete', tone: 'danger', onClick: () => onDelete(s) },
       ]}
     />

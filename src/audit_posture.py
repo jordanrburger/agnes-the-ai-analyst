@@ -55,6 +55,33 @@ from __future__ import annotations
 MUTATING = ("POST", "PUT", "PATCH", "DELETE")
 
 POSTURE: dict[str, str] = {
+    "POST /api/v1/computers": "computer.create",
+    "POST /api/v1/computers/{computer_id}/start": "computer.start",
+    "POST /api/v1/computers/{computer_id}/hibernate": "computer.hibernate",
+    "POST /api/v1/computers/{computer_id}/reset": "computer.reset",
+    "DELETE /api/v1/computers/{computer_id}": "computer.remove",
+    "PUT /api/v1/computers/{computer_id}/agents": "computer.assign",
+    "PUT /api/v1/computers/{computer_id}/sites": "computer.sites_update",
+    "POST /api/v1/computers/{computer_id}/logins": "computer.login_add",
+    "DELETE /api/v1/computers/{computer_id}/logins/{login_id}": "computer.login_remove",
+    "POST /api/v1/computers/{computer_id}/logins/fill": "computer.login_fill",
+    "POST /api/v1/computers/{computer_id}/logins/extension/redeem": "computer.login_use",
+    "POST /api/v1/computers/{computer_id}/logins/extension/result": "exempt:noise",
+    "POST /api/v1/computers/{computer_id}/snapshots": "computer.snapshot",
+    "POST /api/v1/computers/{computer_id}/snapshots/{name}/restore": "computer.snapshot_restore",
+    "POST /api/v1/computers/{computer_id}/take-control": "computer.hold",
+    "POST /api/v1/computers/{computer_id}/hand-back": "computer.hand_back",
+    "POST /api/v1/computers/{computer_id}/hand-request": "computer.hand_request",
+    "POST /api/v1/computers/{computer_id}/teach/start": "computer.teach_start",
+    "POST /api/v1/computers/{computer_id}/teach/stop": "computer.teach_stop",
+    "POST /api/v1/computers/{computer_id}/teach/{recording_id}/test": "computer.teach_test",
+    "POST /api/v1/computers/{computer_id}/teach/extension/steps": "exempt:noise",
+    "POST /api/v1/computers/{computer_id}/teach/extension/result": "exempt:noise",
+    "POST /api/v1/computers/{computer_id}/login-store/capture": "computer.login_store_capture",
+    "DELETE /api/v1/computers/{computer_id}/login-store": "computer.login_store_clear",
+    "POST /api/v1/computers/{computer_id}/services/{container}/stop": "computer.service_stop",
+    "POST /api/v1/agents/{slug}/computer/start": "computer.start",
+    "POST /api/v1/agents/{slug}/computer/hibernate": "computer.hibernate",
     # -- app.api.access --------------------------------------------------------
     "DELETE /api/admin/grants/{grant_id}": "resource_grant.deleted",
     "DELETE /api/admin/groups/{group_id}": "user_group.deleted",
@@ -1052,6 +1079,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.semantic_models -----------------------------------------------
     "DELETE /api/admin/semantic-models/{model_id:path}": "semantic_model.delete",
     "DELETE /api/admin/semantic-sources/{source_id}": "semantic_source.delete",
+    "DELETE /api/admin/semantic-sources/{source_id}/secret": "semantic_source.secret.delete",
     "POST /api/admin/semantic-models": "semantic_model.create",
     "POST /api/admin/semantic-sources": "semantic_source.create",
     "POST /api/admin/semantic-sources/{source_id}/sync": "semantic_source.sync",
@@ -1059,6 +1087,7 @@ POSTURE: dict[str, str] = {
     "POST /api/semantic-models/validate-query": "semantic_model.validate_query",
     "PUT /api/admin/semantic-models/{model_id:path}": "semantic_model.update",
     "PUT /api/admin/semantic-sources/{source_id}": "semantic_source.update",
+    "PUT /api/admin/semantic-sources/{source_id}/secret": "semantic_source.secret.set",
     # Built on `mf/semantic-layer-v0` in parallel with this wave. The
     # package link/unlink pair, the detach/reattach pair and the sweep each
     # audit themselves under the cataloged action named here (see
@@ -1524,6 +1553,24 @@ EXEMPT_REASONS: frozenset[str] = frozenset(
 )
 
 READ_POSTURE: dict[str, str] = {
+    "GET /api/v1/computers": "exempt:self",
+    "GET /api/v1/computers/{computer_id}": "exempt:self",
+    "GET /api/v1/computers/{computer_id}/files": "exempt:self",
+    "GET /api/v1/computers/{computer_id}/snapshots": "exempt:self",
+    "GET /api/v1/computers/{computer_id}/logins": "exempt:self",
+    "GET /api/v1/computers/{computer_id}/logins/check": "exempt:self",
+    "GET /api/v1/computers/{computer_id}/logins/extension/poll": "exempt:noise",
+    "GET /api/v1/computers/{computer_id}/login-store": "exempt:self",
+    "GET /api/v1/computers/{computer_id}/login-store/extension/poll": "exempt:noise",
+    "GET /api/v1/computers/{computer_id}/login-store/extension/values": "computer.login_store_inject",
+    "GET /api/v1/computers/{computer_id}/teach": "exempt:self",
+    "GET /api/v1/computers/{computer_id}/teach/{recording_id}": "exempt:self",
+    "GET /api/v1/computers/{computer_id}/teach/extension/poll": "exempt:noise",
+    "GET /api/v1/computers/{computer_id}/services": "exempt:self",
+    "GET /api/v1/computers/{computer_id}/hold": "exempt:self",
+    "GET /api/v1/agents/{slug}/computer": "exempt:self",
+    "GET /api/admin/computers": "computer.admin_read",
+    "GET /computers/{computer_id}/view/{path:path}": "exempt:self",
     "GET /api/admin/graph/merges": "graph.merge.list",
     "GET /api/admin/graph/organisations/review": "graph.organisations.review",
     "GET /api/agnes-features": "exempt:static",
@@ -1625,6 +1672,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/contributed-skills": "exempt:ui_support",
     # -- app.api.admin_dashboard --
     "GET /api/admin/dashboard/overview": "exempt:ui_support",
+    "GET /api/admin/dashboard/resources": "exempt:health",
     "GET /api/admin/dashboard/signals": "exempt:ui_support",
     # -- app.api.admin_datasource_secrets --
     "GET /api/admin/datasource-secrets": "datasource.secret.read",
@@ -2861,6 +2909,7 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/v1/computers/{computer_id}/login-store/extension/values",
         "GET /api/me/knowledge-repository/search",
         "GET /api/v2/marketplace/skill",
         "GET /api/me/knowledge-repository/files/{path:path}",
@@ -2950,6 +2999,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
 # it only proves permission was granted; these rows prove it was used.
 # ---------------------------------------------------------------------------
 WS_POSTURE: dict[str, str] = {
+    "WS /computers/{computer_id}/view/{path:path}": "exempt:self",
     # -- app.api.admin_chat -----------------------------------------------------
     # Another user's live chat content: the handler emits this itself (plus
     # `chat.session.tail_rejected` on a refused ticket), independent of this
@@ -3091,6 +3141,7 @@ JOB_POSTURE: dict[str, str] = {
     "personal-agent-sweep": "job.run",
     "agent-notify-sweep": "job.run",
     "agent-task-sweep": "job.run",
+    "computers-idle-sweep": "job.run",
     "workflow-run": "job.run",
     "workflow-sweep": "job.run",
     "workflow-event-deliveries": "job.run",
@@ -3500,6 +3551,11 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "connections_list": "exempt:self",
     "connection_offer": "exempt:self",
     "agent_schedule_list": "exempt:self",
+    "agent_computer": "exempt:self",
+    "agent_computer_start": "computer.start",
+    "agent_computer_hibernate": "computer.hibernate",
+    "computer_fill_login": "computer.login_fill",
+    "computer_request_person": "computer.hand_request",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
     "data_app_deploy": "data_app.deploy",

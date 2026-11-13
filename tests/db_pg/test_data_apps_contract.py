@@ -131,6 +131,20 @@ def test_touch_last_request(repo):
     assert repo.get(aid)["last_request_at"] is not None
 
 
+def test_clear_error_only_flips_a_matching_error(repo):
+    aid = repo.create(slug="ce", name="CE", owner_user_id="u1")
+    repo.set_state(aid, "error", "container not listening")
+    assert repo.clear_error(aid, "deploy failed") is False
+    assert repo.get(aid)["state"] == "error"
+    assert repo.clear_error(aid, "container not listening") is True
+    row = repo.get(aid)
+    assert row["state"] == "running"
+    assert not row["state_detail"]
+    repo.set_state(aid, "stopped")
+    assert repo.clear_error(aid, "container not listening") is False
+    assert repo.get(aid)["state"] == "stopped"
+
+
 def test_list_idle_consistent(repo, backend):
     aid = repo.create(slug="i", name="I", owner_user_id="u1")
     repo.set_state(aid, "running")

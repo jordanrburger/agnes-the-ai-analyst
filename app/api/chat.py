@@ -4808,6 +4808,26 @@ async def _submit_with_selection(
 #: (``UserMessageClaimBusy``) — before answering the submit as not delivered.
 _DELIVER_RETRY_ATTEMPTS = 60
 _DELIVER_RETRY_SLEEP_S = 0.5
+_DELIVER_COMPUTER_WAIT_S = 180.0
+_COMPUTER_START_HEARTBEAT_S = 15.0
+
+
+async def _computer_start_heartbeat(ws: WebSocket, mgr: Any, chat_id: str, stop: asyncio.Event) -> None:
+    starting = getattr(mgr, "starting_on_computer", None)
+    if not callable(starting):
+        return
+    while not stop.is_set():
+        wait = 0.5
+        if starting(chat_id):
+            try:
+                await _send_answer_frame(ws, chat_id, {"type": "ready", "heartbeat": True})
+            except Exception:
+                return
+            wait = _COMPUTER_START_HEARTBEAT_S
+        try:
+            await asyncio.wait_for(stop.wait(), wait)
+        except TimeoutError:
+            continue
 
 
 async def _deliver_user_msg(
@@ -4839,6 +4859,7 @@ async def _deliver_user_msg(
     """
     waiting_on = "runner"
     attempts_left = _DELIVER_RETRY_ATTEMPTS  # up to 30 s total at 0.5 s ticks
+    computer_wait_left = _DELIVER_COMPUTER_WAIT_S
     while attempts_left > 0:
         attempts_left -= 1
         try:
@@ -4847,6 +4868,10 @@ async def _deliver_user_msg(
             )
         except SessionNotFound:
             waiting_on = "runner"
+            starting = getattr(mgr, "starting_on_computer", None)
+            if computer_wait_left > 0 and callable(starting) and starting(chat_id):
+                attempts_left += 1
+                computer_wait_left -= _DELIVER_RETRY_SLEEP_S
             await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
             continue
         except UserMessageClaimBusy:
@@ -5512,7 +5537,13 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
             raise
 
     async def attach_and_replay() -> None:
-        await mgr.attach(chat_id_v, gate)
+        stop = asyncio.Event()
+        heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, stop))
+        try:
+            await mgr.attach(chat_id_v, gate)
+        finally:
+            stop.set()
+            await heartbeat
         await _flush_gap_replay(ws, gate, mgr, chat_id_v, last_seq)
         from app.chat.steering import steering_supported
 

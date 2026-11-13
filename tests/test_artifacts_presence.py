@@ -173,9 +173,12 @@ def test_only_a_signed_in_reader_gets_the_tag_and_a_ticket(reader_client, reader
 
 
 def test_an_unused_ticket_leaves_nothing_in_the_coordination_store(reader_client, reader_state, live):
+    def ticket_keys() -> set[str]:
+        return {key for key in getattr(coordination(), "_kv", {}) if key.startswith(presence.TICKET_KEY_PREFIX)}
+
+    before = ticket_keys()
     assert _ticket(reader_client, _token(reader_state)).status_code == 200
-    store = getattr(coordination(), "_kv", {})
-    assert not [key for key in store if key.startswith(presence.TICKET_KEY_PREFIX)]
+    assert not ticket_keys() - before
 
 
 @pytest.mark.parametrize(
