@@ -568,8 +568,11 @@ Where the build deviated from this design:
 - A personal access token, an agent token of an agent that moved, and an MCP
   OAuth access token of a merged account, including the chat-session token
   the kai bridge caches, resolve to the survivor under one narrow resolver
-  rule: a recorded merge, and the token's own row now belongs to that exact
-  survivor (for an agent token, its agent too). The chat user-memory tools
+  rule: a recorded merge, and the token's own row as currently stored names
+  that exact survivor (for an agent token, its agent too). The rule checks
+  the recorded merge and the credential's current stored ownership; it does
+  not prove that the merge moved the credential, so a row reassigned by any
+  other writer resolves the same way. The chat user-memory tools
   accept such a token as the survivor. Browser sessions and the chat-sandbox
   and agent-session tokens of the merged account stay refused.
 - Part 3's order changed: the survivor's `users.email` becomes `F` right

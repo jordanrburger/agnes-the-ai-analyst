@@ -322,6 +322,12 @@ What to know before you run them:
   reset, or an admin revoking its sessions) is revoked by the merge, so the
   merge does not bring it back; the report counts these in
   `oauth_tokens_revoked`, and the client gets a new one by refreshing.
+  To stop one of these after the merge, revoke the credential itself, not
+  the original's sessions: a moved personal access token or agent token is
+  revoked on its own token row. A moved MCP client keeps working until its
+  grant is revoked, which only the client does when you disconnect it there:
+  revoking the original's sessions stops it on the REST API but not on the
+  streamable MCP transport, and its refresh token can get a new access token.
 - **A duplicate that was already deactivated.** A merge never brings back
   what deactivating it ended:
   - It revokes all of the duplicate's tokens (personal access and agent
