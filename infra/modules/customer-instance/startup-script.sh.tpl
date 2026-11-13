@@ -596,12 +596,12 @@ case "$IMAGE_HOST" in
     *-docker.pkg.dev) gcloud auth configure-docker "$IMAGE_HOST" --quiet \
         || echo "WARN: gcloud auth configure-docker $IMAGE_HOST failed — the image pull will likely fail below" >&2 ;;
 esac
-%{ if caddy_image != "" || postgres_image != "" || redis_image != "" ~}
-# Pinned caddy_image / postgres_image / redis_image: the same best-effort registry auth,
+%{ if caddy_image != "" || postgres_image != "" ~}
+# Pinned caddy_image / postgres_image: the same best-effort registry auth,
 # keyed on each reference's own host. Compose pulls them in section 5 and on
 # every agnes-auto-upgrade tick, both as root, so the helper carries over.
 # --- third-party-image-registry-auth begin (extracted + executed by tests/test_third_party_image_pins.py) ---
-for PINNED_IMAGE in "${caddy_image}" "${postgres_image}" "${redis_image}"; do
+for PINNED_IMAGE in "${caddy_image}" "${postgres_image}"; do
     [ -n "$PINNED_IMAGE" ] || continue
     PINNED_IMAGE_HOST="$${PINNED_IMAGE%%/*}"
     case "$PINNED_IMAGE_HOST" in
@@ -610,6 +610,14 @@ for PINNED_IMAGE in "${caddy_image}" "${postgres_image}" "${redis_image}"; do
     esac
 done
 # --- third-party-image-registry-auth end ---
+%{ endif ~}
+%{ if redis_image != "" ~}
+REDIS_IMAGE="${redis_image}"
+REDIS_IMAGE_HOST="$${REDIS_IMAGE%%/*}"
+case "$REDIS_IMAGE_HOST" in
+    *-docker.pkg.dev) gcloud auth configure-docker "$REDIS_IMAGE_HOST" --quiet \
+        || echo "WARN: gcloud auth configure-docker $REDIS_IMAGE_HOST failed — the $REDIS_IMAGE pull will likely fail" >&2 ;;
+esac
 %{ endif ~}
 docker pull "$${IMAGE_REPO}:$${IMAGE_TAG}"
 EXTRACT_CONTAINER=$(docker create "$${IMAGE_REPO}:$${IMAGE_TAG}")
