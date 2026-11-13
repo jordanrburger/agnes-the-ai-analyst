@@ -788,16 +788,27 @@ def _recheck_due(app_id: str) -> bool:
 
 
 async def _serve_if_listening_again(
-    request: Request, slug: str, path: str, row: dict, user: dict, via_preview: bool
+    request: Request, slug: str, path: str, row: dict, user: dict, via_preview: bool, credential_claims: Any
 ) -> Response | None:
     viewer_headers = await run_in_threadpool(
-        build_viewer_headers, row, user, viewer_via(user, via_preview), request_chat_session_id(request, user)
+        build_viewer_headers,
+        row,
+        user,
+        viewer_via(user, via_preview),
+        request_chat_session_id(request, user),
+        credential_claims,
     )
     try:
         response = await _proxy(request, slug, path, viewer_headers)
     except (httpx.ConnectError, httpx.ConnectTimeout):
         return None
-    await run_in_threadpool(data_apps_repo().set_state, row["id"], "running")
+    try:
+        await run_in_threadpool(data_apps_repo().clear_error, row["id"], _NOT_LISTENING_DETAIL)
+    except BaseException:
+        if response.background is not None:
+            await response.background()
+        raise
+    _record_open_if_tracked(request, row, user, via_preview, response, path)
     return response
 
 
@@ -1136,7 +1147,9 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
 
     if state == "error":
         if row.get("state_detail") == _NOT_LISTENING_DETAIL and _recheck_due(row["id"]):
-            recovered = await _serve_if_listening_again(request, slug, path, row, user, via_preview)
+            recovered = await _serve_if_listening_again(
+                request, slug, path, row, user, via_preview, credential_claims
+            )
             if recovered is not None:
                 return recovered
         return _error_response(row)

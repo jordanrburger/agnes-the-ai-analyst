@@ -250,6 +250,16 @@ class DataAppsPgRepository:
                 {"state": state, "detail": detail, "id": app_id},
             )
 
+    def clear_error(self, app_id: str, detail: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE data_apps SET state = 'running', state_detail = '', updated_at = now() "
+                    "WHERE id = :id AND state = 'error' AND state_detail = :detail"
+                ),
+                {"detail": detail, "id": app_id},
+            )
+
     def record_deploy(self, app_id: str, sha: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
