@@ -8,8 +8,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0544_semantic_dataset_links"
-_THIS = "0545_mcp_source_everyone_scope"
+_PREV = "0545_jobs_finished_idx"
+_THIS = "0546_mcp_source_everyone_scope"
 
 
 def _cfg(db_url: str):

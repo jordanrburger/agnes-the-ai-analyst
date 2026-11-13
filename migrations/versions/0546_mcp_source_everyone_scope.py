@@ -1,7 +1,7 @@
 """MCP source grants on the Everyone group reach every person
 
-Revision ID: 0545_mcp_source_everyone_scope
-Revises: 0544_semantic_dataset_links
+Revision ID: 0546_mcp_source_everyone_scope
+Revises: 0545_jobs_finished_idx
 Create Date: 2026-11-13
 """
 
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0545_mcp_source_everyone_scope"
-down_revision: str | Sequence[str] | None = "0544_semantic_dataset_links"
+revision: str = "0546_mcp_source_everyone_scope"
+down_revision: str | Sequence[str] | None = "0545_jobs_finished_idx"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -49,13 +49,13 @@ def upgrade() -> None:
     ).scalar_one()
     if converted:
         logger.info(
-            "0545: %d MCP source grant(s) on the %r group now reach every person (scope='everyone').",
+            "0546: %d MCP source grant(s) on the %r group now reach every person (scope='everyone').",
             converted,
             EVERYONE_GROUP_NAME,
         )
     if held_back:
         logger.warning(
-            "0545: %d MCP source grant(s) on the %r group belong to a Purchased Access and were left as "
+            "0546: %d MCP source grant(s) on the %r group belong to a Purchased Access and were left as "
             "group grants; the wallet manages who reaches those sources.",
             held_back,
             EVERYONE_GROUP_NAME,
