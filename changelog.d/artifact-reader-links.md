@@ -17,3 +17,13 @@
 - **A signed-in person without access gets the request-access page from more reader links.** An older
   version (`/v/<n>`), a Page's version, Version history, the Pages list and a diff now redirect to
   `/artifacts-access` like the document and review pages do, instead of "Nothing to read here".
+
+### Added
+- **Guest reader for outside readers of a public artifact link (with the `artifact_viewer` switch on).** A
+  signed-out visitor who opens a public `/p/<share>` link in a browser tab gets a slim Agnes page: the
+  viewer-style bar (title, version, status, owner and last update, Present, Comments with a sign-in prompt,
+  Sign in, and ⋯ with Copy link, Download as Markdown and Copy for ChatGPT or Claude), the expiry notice,
+  Contents for documents with Pages, and the author's document in a frame below the bar
+  (`/p/<share>/guest/frame`, framed by the reader host only) instead of a floating menu button over it.
+  The author's For readers choices still hide Present, Markdown, Copy link and Copy for AI. Present
+  goes full screen. Frames, agents, scripts and signed-in readers keep today's document.

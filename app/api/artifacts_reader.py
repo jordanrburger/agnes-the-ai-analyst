@@ -171,6 +171,9 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "engagement.js": ("artifacts/engagement.js", "application/javascript; charset=utf-8"),
     "presence.js": ("artifacts/presence.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
+    "guest-reader.js": ("artifacts/guest-reader.js", "application/javascript; charset=utf-8"),
+    "guest-reader.css": ("artifacts/guest-reader.css", "text/css; charset=utf-8"),
+    "guest-frame.js": ("artifacts/guest-frame.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
     "embeds.js": ("artifacts/embeds.js", "application/javascript; charset=utf-8"),
     "review-embed.js": ("artifacts/review-embed.js", "application/javascript; charset=utf-8"),
@@ -255,6 +258,7 @@ _DOCUMENT_ENDPOINTS = frozenset(
         "one_version",
         "version_embed",
         "review_frame",
+        "guest_frame",
         "review",
         "source",
         "export_markdown",
@@ -2607,6 +2611,9 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     index = _space_index_response(request, ctx)
     if index is not None:
         return index
+    guest = _guest_reader(request, ctx)
+    if guest is not None:
+        return guest
     stream = _delivered(
         _linked(
             _open_document(ctx, pub["head_version"], source="page"), pub, _version_source(ctx, pub["head_version"])
@@ -2660,6 +2667,118 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
         tags = viewer_links.tags_from(request.query_params)
         target = viewer_links.probe_url(origin, ctx.share_id, replace(place, tags=tags))
     response = RedirectResponse(target, status_code=302)
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "no-store"
+    return response
+
+
+def _guest_owner_name(ctx: ReaderContext) -> str:
+    owner_id = ctx.artifact.get("owner_user_id")
+    if owner_id:
+        from src.repositories import users_repo
+
+        row = users_repo().get_by_id(str(owner_id))
+        if row and row.get("name"):
+            return str(row["name"])
+    return "the owner"
+
+
+def _guest_contents(ctx: ReaderContext, page_id: str | None) -> list[dict]:
+    from src.artifacts import page_tree
+    from src.repositories import RequiresPostgresBackend, artifact_pages_repo
+
+    try:
+        listed = artifact_pages_repo().list(ctx.artifact_id)
+    except RequiresPostgresBackend:
+        return []
+    rows = [dict(row) for row in listed if row.get("trashed_at") is None and row.get("head_version") is not None]
+    if not rows:
+        return []
+    depth_of: dict[str, int] = {}
+    if page_tree.enabled():
+        rows = [dict(row) for row in page_tree.depth_first(rows)]
+        depth_of = page_tree.depths(rows)
+    items = [{"title": str(ctx.artifact["title"]), "url": "/p/" + quote(ctx.share_id, safe=""), "current": not page_id}]
+    for row in rows[:200]:
+        items.append(
+            {
+                "title": str(row["title"]),
+                "url": _page_path(ctx, row["id"]),
+                "depth": depth_of.get(row["id"], 0) + 1,
+                "current": row["id"] == page_id,
+            }
+        )
+    return items
+
+
+def _guest_reader(
+    request: Request,
+    ctx: ReaderContext,
+    *,
+    number: int | None = None,
+    page_id: str | None = None,
+    page_version: int | None = None,
+) -> Response | None:
+    if ctx.user is not None or ctx.read_only or not viewer_links.opened_in_tab(request):
+        return None
+    from app.instance_config import get_artifact_viewer_enabled, get_instance_name
+    from src.artifacts.reader_menu import READER_MENU_ITEMS
+
+    pub = ctx.artifact
+    head = pub.get("head_version")
+    if head is None or not get_artifact_viewer_enabled():
+        return None
+    share = quote(ctx.share_id, safe="")
+    frame_query: dict[str, str] = {}
+    page_title: str | None = None
+    shown = number or int(head)
+    markdown_url = f"/p/{share}/export/markdown?v={shown}"
+    copy_path = f"/p/{share}"
+    place = viewer_links.Place(version=number)
+    if page_id:
+        _page, row = _reader_page(ctx, page_id, page_version)
+        page_title = str(row["title"])
+        shown = int(row["number"])
+        frame_query["page"] = page_id
+        if page_version:
+            frame_query["page_version"] = str(page_version)
+        markdown_url = _page_path(ctx, page_id) + "/export/markdown?" + urlencode({"version": row["number"]})
+        copy_path = _page_path(ctx, page_id)
+        place = viewer_links.Place(page_id=page_id, page_version=page_version)
+    elif number:
+        frame_query["v"] = str(number)
+        copy_path = f"/p/{share}/v/{number}"
+    frame_query.update(viewer_links.tags_from(request.query_params))
+    frame_src = f"/p/{share}/guest/frame" + (f"?{urlencode(frame_query)}" if frame_query else "")
+    stored_hidden = pub.get("reader_menu_hidden") or []
+    hidden = {key for key in stored_hidden if isinstance(key, str) and key in READER_MENU_ITEMS}
+    if not pub.get("reader_menu"):
+        hidden |= {"present", "markdown", "copy_for_ai"}
+    presentable = str(pub.get("presentation") or "available") != "off" and not page_id
+    origin = main_origin()
+    sign_in_url = (
+        f"{origin}/login?next=" + quote(viewer_links.probe_url("", ctx.share_id, place), safe="") if origin else ""
+    )
+    page = pages.guest_reader_page(
+        share_id=ctx.share_id,
+        title=str(pub.get("title") or "Untitled"),
+        page_title=page_title,
+        version=shown,
+        status=str(pub.get("status") or ""),
+        expires_at=_iso_expiry(pub.get("expires_at")),
+        owner_name=_guest_owner_name(ctx),
+        updated_at=pub.get("updated_at"),
+        contents=_guest_contents(ctx, page_id),
+        frame_src=frame_src,
+        sign_in_url=sign_in_url,
+        instance_name=get_instance_name(),
+        hidden=hidden,
+        presentable=presentable,
+        markdown_url=markdown_url,
+        copy_url=_host_origin() + copy_path,
+        head_prefix=(_preview_snippet(ctx) + _ai_snippet(ctx, number)).decode("utf-8"),
+    )
+    response = HTMLResponse(page)
     apply_chrome_headers(response)
     response.headers["cache-control"] = "no-store"
     return response
@@ -3064,6 +3183,10 @@ def reader_page(request: Request, page_id: str, raw: int = 0, ctx: ReaderContext
         forward = _viewer_forward(request, ctx, viewer_links.Place(page_id=page_id))
         if forward is not None:
             return forward
+        if not resolve_page(ctx.artifact_id, page_id).is_home:
+            guest = _guest_reader(request, ctx, page_id=page_id)
+            if guest is not None:
+                return guest
     return _page_response(request, ctx, page_id, None, bool(raw))
 
 
@@ -3076,6 +3199,10 @@ def reader_page_version(
         forward = _viewer_forward(request, ctx, viewer_links.Place(page_id=page_id, page_version=number))
         if forward is not None:
             return forward
+        if not resolve_page(ctx.artifact_id, page_id).is_home:
+            guest = _guest_reader(request, ctx, page_id=page_id, page_version=number)
+            if guest is not None:
+                return guest
     return _page_response(request, ctx, page_id, number, bool(raw))
 
 
@@ -3265,6 +3392,9 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
         forward = _viewer_forward(request, ctx, viewer_links.Place(version=number))
         if forward is not None:
             return forward
+        guest = _guest_reader(request, ctx, number=number)
+        if guest is not None:
+            return guest
     stream = _open_document(ctx, number, source="raw" if raw else "page")
     if raw:
         return _document_response(stream, request=request)
@@ -4036,6 +4166,56 @@ def diff(spec: str, format: str = "unified", ctx: ReaderContext = _READ) -> Resp
 # ---------------------------------------------------------------------------
 # review page
 # ---------------------------------------------------------------------------
+
+
+@router.get("/p/{share_id}/guest/frame", dependencies=[Depends(_require_host_scope)])
+@_content_route
+def guest_frame(
+    request: Request,
+    v: int | None = None,
+    page: str = "",
+    page_version: int | None = None,
+    ctx: ReaderContext = _READ,
+) -> Response:
+    pub = ctx.artifact
+    helper = ("\n" + pages.guest_frame_script_tag()).encode("utf-8")
+    plan = _embed_plan(request, pub, mode=embed_support.FRAMED, parent_origin=_host_origin())
+    if page and viewer_links.valid_id(page):
+        ref = resolve_page(ctx.artifact_id, page)
+        if not ref.is_home:
+            _page, row = _reader_page(ctx, page, page_version)
+            page_number = int(row["number"])
+            stream = _delivered(
+                _linked(_page_stream(ctx, row, source="page"), pub, row.get("source_type", "markdown")),
+                ctx,
+                page_number,
+                ref.canonical_id,
+            )
+            tail = (
+                (_present_tail(ctx) or b"")
+                + _engagement_tail(ctx, request, page_number, page_id=ref.canonical_id)
+                + helper
+            )
+            return _document_response(stream, request=request, tail=tail, frame=True, embeds=plan)
+    head = pub.get("head_version")
+    number = v if v is not None else head
+    if number is None:
+        raise NotFound("this artifact has no live version")
+    _require_version_visibility(ctx, int(number))
+    stream = _delivered(
+        _linked(_open_document(ctx, int(number), source="page"), pub, _version_source(ctx, int(number))),
+        ctx,
+        int(number),
+    )
+    tail = (
+        (_present_tail(ctx, head=v is None) or b"")
+        + (_data_tail(ctx, int(number)) or b"")
+        + _engagement_tail(ctx, request, int(number))
+        + helper
+    )
+    return _document_response(
+        stream, request=request, tail=tail, frame=True, head=_ai_snippet(ctx, int(number)), embeds=plan
+    )
 
 
 @router.get("/p/{share_id}/review", dependencies=[Depends(_require_host_scope)])

@@ -894,7 +894,16 @@ def reader_document_list(
     return _page(
         title,
         "".join(f"li.d{n}{{margin-left:{n * 1.25}rem}}" for n in range(1, 12)),
-        "<main><h1>" + html.escape(title) + "</h1>" + filters + before + '<ul id="pages-list">' + rows + "</ul><nav>" + links + "</nav></main>",
+        "<main><h1>"
+        + html.escape(title)
+        + "</h1>"
+        + filters
+        + before
+        + '<ul id="pages-list">'
+        + rows
+        + "</ul><nav>"
+        + links
+        + "</nav></main>",
     )
 
 
@@ -2361,3 +2370,148 @@ __all__ = [
     "versions_page",
     "visual_diff_page",
 ]
+
+
+GUEST_FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms"
+
+_GUEST_STATUS = {"final": ("Final", "final"), "draft": ("Draft", "draft"), "review": ("In review", "draft")}
+
+
+def _guest_contents(items: list[dict]) -> str:
+    if len(items) < 2:
+        return ""
+    rows = []
+    for item in items:
+        current = ' aria-current="page"' if item.get("current") else ""
+        depth = min(int(item.get("depth") or 0), 4)
+        rows.append(
+            f'<a class="gr-item" style="--depth:{depth}" href="{html.escape(item["url"], quote=True)}"{current}>'
+            f"{html.escape(str(item['title']))}</a>"
+        )
+    return (
+        '<nav class="gr-contents" id="gr-contents" aria-label="Contents">'
+        '<p class="gr-label">Contents</p>' + "".join(rows) + "</nav>"
+    )
+
+
+def guest_reader_page(
+    *,
+    share_id: str,
+    title: str,
+    page_title: str | None,
+    version: int | None,
+    status: str,
+    expires_at: str | None,
+    owner_name: str,
+    updated_at: object,
+    contents: list[dict],
+    frame_src: str,
+    sign_in_url: str,
+    instance_name: str,
+    hidden: set[str],
+    presentable: bool,
+    markdown_url: str,
+    copy_url: str,
+    head_prefix: str = "",
+) -> str:
+    shown = page_title or title
+    label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
+    version_chip = f'<span class="gr-chip">Version {int(version)}</span>' if version else ""
+    status_chip = f'<span class="gr-status gr-status--{tone}">{html.escape(label)}</span>' if status else ""
+    updated = _when(updated_at)
+    byline = (
+        f'<span class="gr-by">Shared by {html.escape(owner_name)}'
+        + (f" · updated {updated}" if updated else "")
+        + "</span>"
+    )
+    notice = (
+        f'<div class="gr-notice" role="note"><strong>Available until {_when(expires_at)}.</strong> '
+        "After that this link may stop working.</div>"
+        if expires_at
+        else ""
+    )
+    present = (
+        '<button type="button" class="gr-btn gr-wide" data-gr="present">Present</button>'
+        if presentable and "present" not in hidden
+        else ""
+    )
+    comments = (
+        '<button type="button" class="gr-btn gr-wide" data-gr="comments" aria-expanded="false"'
+        ' aria-controls="gr-panel">Comments</button>'
+        if "comment" not in hidden
+        else ""
+    )
+    menu_items = []
+    if presentable and "present" not in hidden:
+        menu_items.append('<button type="button" role="menuitem" class="gr-narrow" data-gr="present">Present</button>')
+    if "comment" not in hidden:
+        menu_items.append(
+            '<button type="button" role="menuitem" class="gr-narrow" data-gr="comments">Comments</button>'
+        )
+    if "copy_link" not in hidden:
+        menu_items.append('<button type="button" role="menuitem" data-gr="copy-link">Copy link</button>')
+    if "markdown" not in hidden:
+        menu_items.append(
+            f'<a role="menuitem" href="{html.escape(markdown_url, quote=True)}" download>Download as Markdown</a>'
+        )
+    if "copy_for_ai" not in hidden:
+        menu_items.append('<button type="button" role="menuitem" data-gr="copy-ai">Copy for ChatGPT or Claude</button>')
+    menu = (
+        '<div class="gr-more"><button type="button" class="gr-icon" data-gr="menu" aria-haspopup="menu"'
+        ' aria-expanded="false" aria-label="More">&#8943;</button>'
+        '<div class="gr-menu" id="gr-menu" role="menu" hidden>' + "".join(menu_items) + "</div></div>"
+        if menu_items
+        else ""
+    )
+    contents_html = _guest_contents(contents)
+    sign_in = html.escape(sign_in_url, quote=True)
+    panel = (
+        '<aside class="gr-panel" id="gr-panel" aria-label="Comments" hidden>'
+        '<div class="gr-panel-head"><strong>Comments</strong>'
+        '<button type="button" class="gr-icon" data-gr="comments" aria-label="Close comments">&times;</button></div>'
+        '<div class="gr-panel-body"><p class="gr-panel-title">Sign in to see comments</p>'
+        f"<p>Comments are visible to people at {html.escape(instance_name)} with access.</p>"
+        f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a></div></aside>'
+    )
+    body = f"""<div class="gr" data-share="{html.escape(share_id, quote=True)}"
+ data-copy-url="{html.escape(copy_url, quote=True)}" data-title="{html.escape(shown, quote=True)}">
+<header class="gr-bar">
+<div class="gr-left">
+<span class="gr-mark" aria-hidden="true"></span>
+<h1 class="gr-title">{html.escape(shown)}</h1>
+{version_chip}{status_chip}{byline}
+</div>
+<div class="gr-right">
+{present}{comments}
+<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>
+{menu}
+</div>
+</header>
+{notice}
+<div class="gr-body">
+{contents_html}
+<iframe class="gr-frame" id="gr-frame" title="{html.escape(shown, quote=True)}"
+ sandbox="{GUEST_FRAME_SANDBOX}" allow="fullscreen" src="{html.escape(frame_src, quote=True)}"></iframe>
+{panel}
+</div>
+<p class="gr-toast" id="gr-toast" role="status" hidden></p>
+</div>
+<script src="/_static/when.js"></script>
+<script src="/_static/guest-reader.js"></script>"""
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en">\n<head>\n'
+        f"{head_prefix}"
+        '<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f"<title>{html.escape(shown)}</title>\n"
+        f"{favicon_link()}"
+        '<link rel="stylesheet" href="/_static/guest-reader.css">\n'
+        "</head>\n<body>\n"
+        f"{body}\n"
+        "</body>\n</html>\n"
+    )
+
+
+def guest_frame_script_tag() -> str:
+    return '<script src="/_static/guest-frame.js"></script>'

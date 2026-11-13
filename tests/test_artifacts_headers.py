@@ -28,7 +28,14 @@ reader_client = _fx.reader_client
 
 #: The reader paths whose body is author-controlled HTML. Mirrored by the
 #: ``_content_route`` markers in the router; the last test proves they match.
-CONTENT_ROUTES = ["/p/{s}", "/p/{s}/raw", "/p/{s}/v/1", "/p/{s}/review/frame", "/p/{s}/v/1/embed"]
+CONTENT_ROUTES = [
+    "/p/{s}",
+    "/p/{s}/raw",
+    "/p/{s}/v/1",
+    "/p/{s}/review/frame",
+    "/p/{s}/guest/frame",
+    "/p/{s}/v/1/embed",
+]
 
 PAGE_CONTENT_ROUTES = {
     "/_pub/p/{share_id}/pages/{page_id}": "/p/{s}/pages/{page}",
@@ -95,7 +102,7 @@ def test_content_routes_carry_sandbox_csp(reader_client, path):
         # X-Frame-Options, which cannot express an allowlist at all.
         assert f"frame-ancestors {_fx.MAIN_URL};" in csp + ";"
         assert "x-frame-options" not in response.headers
-    elif path.endswith("/review/frame"):
+    elif path.endswith("/review/frame") or path.endswith("/guest/frame"):
         assert "frame-ancestors 'self'" in csp
         # X-Frame-Options must agree, or the middleware's DENY default would
         # make the one embeddable route un-embeddable.
