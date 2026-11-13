@@ -429,7 +429,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             'The shipped workspace prompt gains an "Answer card" section: an answer with one headline number '
             "declares it in its sources block as kpi, period, compare and filter lines, and the chat returns the "
-            "parsed card with the message's sources. Off: the section is left out and no card is returned."
+            "parsed card with the message's sources, which the web chat, Teams and Slack (with slack_rich_replies "
+            "also on) draw as a number tile. "
+            "Off: the section is left out and no card is returned."
         ),
     ),
     Switch(
@@ -5261,7 +5263,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Server resources for admins: a card on the /admin dashboard with the data disk (used, free, a bar, "
             "graded by the disk guard's floor), the size of the synced extracts per source, memory (host and "
             "container limit) and CPU (cores, container quota, load), `GET /api/admin/dashboard/resources`, "
-            "`agnes admin resources`, and a \"Data disk almost full\" row in Needs fixing when the disk is at or "
+            '`agnes admin resources`, and a "Data disk almost full" row in Needs fixing when the disk is at or '
             "below twice the floor. Off: none of these exist and the route answers 404, as before. Live, read on "
             "every request."
         ),

@@ -11,6 +11,8 @@ from app.chat.reply_cards import (
     Element,
     Fields,
     Heading,
+    Metric,
+    Note,
     ReplyCard,
     Table,
     Text,
@@ -48,6 +50,7 @@ CAPTION_MAX_CHARS = 80
 TAG_MAX_CHARS = 16
 TAG_MAX_DISTINCT = 8
 TAG_COLOR = "indigo"
+CONTEXT_MAX_CHARS = 3000
 
 _LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _AUTOLINK_RE = re.compile(r"<(https?://[^\s<>|]+)>")
@@ -352,7 +355,22 @@ def element_blocks(
         return _preformatted(element.text)
     if isinstance(element, Divider):
         return [{"type": "divider"}]
+    if isinstance(element, Metric):
+        return _metric_blocks(element)
+    if isinstance(element, Note):
+        return [_context(to_mrkdwn(element.text)[:CONTEXT_MAX_CHARS])]
     return []
+
+
+def _metric_blocks(metric: Metric) -> list[dict[str, Any]]:
+    caption = " · ".join(p for p in (metric.label, metric.period) if p)
+    blocks = [
+        _context(_escape(_plain(caption, CONTEXT_MAX_CHARS))),
+        {"type": "header", "text": {"type": "plain_text", "text": _plain(metric.value, HEADER_MAX_CHARS)}},
+    ]
+    if metric.changes:
+        blocks.append(_context(_escape(_plain(" · ".join(metric.changes), CONTEXT_MAX_CHARS))))
+    return blocks
 
 
 def image_block(chart: Chart, file_id: str) -> dict[str, Any]:
@@ -408,6 +426,10 @@ def _element_chars(element: Element) -> int:
         return len(element.text)
     if isinstance(element, Chart):
         return len(element.title) + len(element.subtitle)
+    if isinstance(element, Metric):
+        return len(element.label) + len(element.value) + len(element.period) + sum(map(len, element.changes))
+    if isinstance(element, Note):
+        return len(element.text)
     return 0
 
 
