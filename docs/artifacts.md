@@ -1731,7 +1731,8 @@ pins, `GET /api/artifacts/{id}/data` and filtered runs) use it too, as does
 `GET /api/artifacts/{id}`, which the artifact viewer opens by: its
 `head_version`, head summary and, with `include=viewer`, the summary-edit hint,
 content and design system and checkable-numbers flag all describe the reader
-version. Editors,
+version, and so do the detail page's `GET /api/artifacts/{id}/page-context`
+summary-edit hint and content and design system. Editors,
 the owner and admins see the current version and its hold. Every `viewer`
 data call, whoever makes it, runs the reader version's queries: the data token's
 `qh` is minted and verified against the reader version's query hash, and

@@ -82,9 +82,9 @@ def _fold_url(request: Request, user: Any, pub: dict, level: str) -> str | None:
     return None
 
 
-def _can_edit_summary(svc: Any, pub: dict, actor: dict) -> bool:
+def _can_edit_summary(svc: Any, pub: dict, actor: dict, user: Any, level: str) -> bool:
     head = pub.get("head_version")
-    if not head:
+    if not head or not (at_least(level, "manage") or real_person(user) is not None):
         return False
     try:
         svc.require_summary_editor(actor=actor, artifact_id=pub["id"], number=head)
@@ -199,7 +199,9 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
     from app.instance_config import artifact_chat_enabled, artifacts_config, get_instance_brand_short
     from app.switches import switch_value
     from app.web.artifact_page_state import artifact_shared_with, summary_ai_available
+    from src.artifacts.code_review import as_seen_at
 
+    seen = as_seen_at(pub, level)
     owner_label = owner_label_for(pub)
     shared_with = artifact_shared_with(svc.repo, pub["id"])
     people = people_for(svc, pub["id"])
@@ -245,7 +247,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         "owner_label": owner_label,
         "threads_open": int(comments["counts"].get("open") or 0),
         "my_tags": _my_tags(user, pub),
-        "can_edit_summary": _can_edit_summary(svc, pub, actor),
+        "can_edit_summary": _can_edit_summary(svc, seen, actor, user, level),
         "summary_ai_available": summary_ai_available(),
         "tags_link_to_list": bool(switch_value("artifact_web_editor")),
         "public_links": artifacts_config().get("external_access") != "deny",
@@ -266,7 +268,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         "shared_groups": _shared_groups(shared_with),
         "shared_people": people if level in NAMES_PEOPLE_LEVELS else [],
         "shared_people_count": len(people),
-        **_head_systems(svc, user, pub),
+        **_head_systems(svc, user, seen),
         **_manager_context(svc, user, pub, level, artifact_chat_enabled(), get_instance_brand_short() or "Agnes"),
     }
 

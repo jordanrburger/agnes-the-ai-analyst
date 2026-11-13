@@ -3,7 +3,8 @@
   With `artifact_reader_version` on, `GET /api/artifacts/{id}` gives Readers
   and Commenters the reader version (its number, summary, summary-edit hint,
   systems and checkable-numbers flag), as every other reader surface already
-  did; Editors, the owner and admins keep the current version.
+  did, and the detail page's summary-edit offer and systems follow the same
+  version; Editors, the owner and admins keep the current version.
 - **An agent, shared session or data-app viewer no longer sees its person's
   private state in the viewer.** The last read, private tags, the summary
   authorship hint and the Editor's list of personal agents are given only to
