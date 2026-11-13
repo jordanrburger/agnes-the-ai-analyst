@@ -59,6 +59,14 @@ export function TierEditor({
                   isLoading={groupsLoading}
                   disabled={disabled}
                   allowCreate
+                  canCreate={(query) => {
+                    const typed = query.trim().toLowerCase()
+                    return !groups.some(
+                      (group) =>
+                        group.toLowerCase() === typed ||
+                        (groupLabels?.[group] ?? '').toLowerCase() === typed,
+                    )
+                  }}
                   queryToCreateValue={(query) => query.trim()}
                   itemToStringLabel={(group) => groupLabels?.[group] ?? group}
                   onValueChange={(next) => update(index, { groups: next })}

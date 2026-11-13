@@ -96,6 +96,13 @@ export function PolicyPreview({
               value={groups}
               isLoading={known.isPending}
               allowCreate
+              canCreate={(query) => {
+                const typed = query.trim().toLowerCase()
+                return !(known.data ?? []).some(
+                  (group) =>
+                    group.name.toLowerCase() === typed || group.label.toLowerCase() === typed,
+                )
+              }}
               queryToCreateValue={(query) => query.trim()}
               itemToStringLabel={(group) => labels.get(group) ?? group}
               onValueChange={setGroups}

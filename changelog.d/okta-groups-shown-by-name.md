@@ -11,7 +11,10 @@
   group key is unchanged, so access policies, grants and settings keep working, the
   CLI and MCP tools still accept either the name or the key, and a policy's own SQL
   still names the key.
+
+### Changed
 - **Groups are picked by name where an admin used to type their keys:** the groups a
   table policy mask reveals to, the groups a policy preview runs as, and the
   "Groups that must send session telemetry" and "Groups that keep their own knowledge"
-  settings. Each still stores the group's key.
+  settings. Each still stores the group's key, and typing a group's name picks that
+  group instead of storing the typed text.

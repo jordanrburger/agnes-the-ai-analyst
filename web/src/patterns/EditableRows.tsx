@@ -58,6 +58,13 @@ function multiValues(value: string): string[] {
     .filter(Boolean)
 }
 
+function namesNoOption(options: readonly EditableChoice[]) {
+  const taken = new Set(
+    options.flatMap((option) => [option.value, option.label]).map((name) => name.toLowerCase()),
+  )
+  return (query: string) => !taken.has(query.trim().toLowerCase())
+}
+
 const TOGGLE_ON = 'true'
 const TOGGLE_OFF = 'false'
 
@@ -448,6 +455,7 @@ export function EditableRows<R>({
                                 value={picked}
                                 disabled={cellDisabled}
                                 allowCreate={column.allowCreate}
+                                canCreate={namesNoOption(column.options)}
                                 queryToCreateValue={(query) => query.trim()}
                                 itemToStringLabel={(item) => labels.get(item) ?? item}
                                 onValueChange={(next) =>
