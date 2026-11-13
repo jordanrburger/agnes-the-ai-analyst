@@ -1,4 +1,4 @@
-import { Progress } from '@keboola/design'
+import { Button, Progress } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { KpiTiles, Note, StateView, type KpiTile } from '../../patterns'
@@ -163,6 +163,16 @@ export function ServerResourcesCard({ api }: { api: ApiClient }) {
   })
   if (query.isPending) return <StateView state="loading" message="Reading server resources…" />
   if (query.isError)
-    return <StateView state="failed" message="Server resources could not be read." />
+    return (
+      <StateView
+        state="failed"
+        message="Server resources could not be read."
+        action={
+          <Button variant="secondary" onClick={() => void query.refetch()}>
+            Try again
+          </Button>
+        }
+      />
+    )
   return <ResourcesBody resources={query.data} />
 }
