@@ -42585,6 +42585,11 @@ export interface components {
             /** Sync Cycle Minutes */
             sync_cycle_minutes: number;
             /**
+             * Table Connection Edit Enabled
+             * @default false
+             */
+            table_connection_edit_enabled: boolean;
+            /**
              * Table Retirement Enabled
              * @default false
              */

@@ -4950,6 +4950,11 @@
             "title": "Sync Cycle Minutes",
             "type": "integer"
           },
+          "table_connection_edit_enabled": {
+            "default": false,
+            "title": "Table Connection Edit Enabled",
+            "type": "boolean"
+          },
           "table_retirement_enabled": {
             "default": false,
             "title": "Table Retirement Enabled",
