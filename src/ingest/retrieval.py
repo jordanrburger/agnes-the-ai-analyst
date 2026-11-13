@@ -694,7 +694,7 @@ def apply_filename_fallback(
     *,
     k: int = 10,
     prepare: Any = None,
-    body_timed_out: bool = False,
+    body_unavailable: bool = False,
 ) -> tuple[list[tuple[float, dict[str, Any]]], str, set]:
     """Let file NAMES answer when they explain the question better than any body.
 
@@ -729,7 +729,7 @@ def apply_filename_fallback(
     # passage that explains the whole question but ranked k+1 would otherwise
     # be invisible here and the pass would fire on a partial view.
     # (Devin Review on #1267.)
-    best_body_cover = 0.0 if body_timed_out else max((_cover(ch.get("text", "")) for ch in chunks), default=0.0)
+    best_body_cover = 0.0 if body_unavailable else max((_cover(ch.get("text", "")) for ch in chunks), default=0.0)
     if best_body_cover >= _NAME_PASS_BODY_CEILING:
         # Some passage already explains the WHOLE question — no name can beat
         # that, so neither the pass nor whatever `prepare` loads is needed.
@@ -758,7 +758,7 @@ def apply_filename_fallback(
         name_cover = _cover(filename_of(pair[1].get("file_id")) or "")
         if name_cover <= best_body_cover:
             continue
-        if not body_timed_out and _cover(pair[1].get("text", "")) >= name_cover:
+        if not body_unavailable and _cover(pair[1].get("text", "")) >= name_cover:
             continue
         name_hits.append(pair)
         if len(name_hits) >= k:
@@ -1014,7 +1014,7 @@ def _search_with_meta(
         confidence,
         k=k,
         prepare=_load_pool_names,
-        body_timed_out=body_timed_out,
+        body_unavailable=body_timed_out and not body_chunks,
     )
 
     source_urls = source_urls_for_files(scope, (ch.get("file_id") for _score, ch in top))

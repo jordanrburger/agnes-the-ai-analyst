@@ -727,6 +727,38 @@ def test_search_with_meta_all_terms_timeout_keeps_only_whole_word_filename_match
     assert {r["matched_on"] for r in meta["results"]} == {"filename"}
 
 
+def test_search_with_meta_partial_top_up_keeps_the_all_words_passages_ahead_of_name_hits(e2e_env, monkeypatch):
+    from src.ingest import retrieval
+    from src.repositories.corpus_chunks_pg import PartialCandidates
+
+    cid = _seed_files(
+        "rs-partial-top-up",
+        [
+            ("annual-report.txt", [{"ordinal": 0, "text": "annual report for the board"}]),
+            ("annual.txt", [{"ordinal": 0, "text": "latest update"}]),
+        ],
+    )
+
+    class _PartialTopUp:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def search_candidates(self, *args, **kwargs):
+            return PartialCandidates(self._inner.search_candidates(*args, **kwargs))
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    partial = _PartialTopUp(retrieval.corpus_chunks_repo())
+    monkeypatch.setattr(retrieval, "corpus_chunks_repo", lambda: partial)
+
+    meta = retrieval.search_with_meta(collection_scope([cid]), "annual report")
+
+    assert meta["timed_out"] is True
+    assert meta["results"][0]["filename"] == "annual-report.txt"
+    assert meta["results"][0]["matched_on"] == "body"
+
+
 def test_search_query_too_broad_reports_which_reason(e2e_env, monkeypatch):
     """The two refusal reasons are distinguishable — a caller renders a
     different next step for "your query has no real word" than for "the cap
