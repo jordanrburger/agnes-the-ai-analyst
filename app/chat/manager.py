@@ -847,6 +847,17 @@ class SessionAwaitingImport(SessionRuntimeUnavailable):
         )
 
 
+class SessionComputersDisabled(SessionRuntimeUnavailable):
+    code = "computers_disabled"
+
+    def __init__(self, chat_id: str) -> None:
+        self.chat_id = chat_id
+        super().__init__(
+            "Computers are turned off on this instance, so this conversation, which ran in a computer, "
+            "cannot continue. Start a new conversation."
+        )
+
+
 def _workspace_transfer_refusal(chat_id: str, exc: Exception) -> SessionRuntimeUnavailable:
     from app.chat.runtime_workspace import WorkspaceTransferError, prepared
 
@@ -3290,15 +3301,14 @@ class ChatManager:
 
         return not computers_config.enabled() and self._is_computer_session(live, session)
 
-    async def _retire_idle_computer_session(self, chat_id: str, live: LiveSession) -> None:
-        async with self._get_session_lock(chat_id):
-            if (
-                self._live.get(chat_id) is live
-                and live.state == SessionState.ACTIVE
-                and not live.turn_in_flight
-                and self._leaving_computer(live, None)
-            ):
-                await self._pause_live(live, interrupt_reason="computers_off")
+    async def _refuse_if_computers_off(self, chat_id: str, live: LiveSession | None) -> None:
+        if live is not None:
+            leaving = self._leaving_computer(live, None)
+        else:
+            session = await asyncio.to_thread(self._repo.get_session, chat_id)
+            leaving = session is not None and self._leaving_computer(None, session)
+        if leaving:
+            raise SessionComputersDisabled(chat_id)
 
     def _is_computer_session(self, live: LiveSession | None, session: Any) -> bool:
         if live is not None and (
@@ -4518,6 +4528,7 @@ class ChatManager:
             self._cancel_linger(live)
             return live
         if live is not None and live.state == SessionState.PAUSED:
+            await self._refuse_if_computers_off(chat_id, live)
             await self._resume_live(live)
             return live
         if live is not None:
@@ -4552,6 +4563,7 @@ class ChatManager:
         if session is None:
             raise SessionNotFound(chat_id)
         if session.sandbox_id is not None and session.runner_pid is not None:
+            await self._refuse_if_computers_off(chat_id, None)
             live = await self._resume_from_row(session)
             if live is not None:
                 return live
@@ -6175,6 +6187,8 @@ class ChatManager:
                 # Another caller already resumed this session while we were
                 # waiting for the lock — nothing left to do.
                 return
+            if self._leaving_computer(live, None):
+                return
             session = self._repo.get_session(live.chat_id)
             await self._require_retained_marketplace_snapshot(session)
             if session is not None and session.relay_protocol_version in (4, 5):
@@ -6190,7 +6204,6 @@ class ChatManager:
             if (
                 session is None
                 or handoff is not None
-                or self._leaving_computer(live, session)
                 or not self._is_current_protocol(session)
                 or self._action_resume_rejected(session)
                 or getattr(session, "channel_thread_id", None)
@@ -6557,9 +6570,6 @@ class ChatManager:
 
     async def _resume_from_row(self, session: ChatSession) -> LiveSession | None:
         if self._leaving_computer(None, session):
-            refs_cleared = await self._destroy_old_sandbox(session)
-            if not refs_cleared:
-                self._repo.clear_sandbox_ref(session.id)
             return None
         await self._require_retained_marketplace_snapshot(session)
         # Post-restart companion: validated BEFORE any reconnect (B6). On
@@ -12881,6 +12891,7 @@ class ChatManager:
             return
         await self._refuse_if_job_session_busy(chat_id, turn_id)
         await self._refuse_revoked_main_conversation(chat_id)
+        await self._refuse_if_computers_off(chat_id, self._live.get(chat_id))
         channel_seat = await self._guard_channel_delivery(chat_id, turn_id, sender_email)
         if turn_id is None and not channel_seat and is_clear_command(text):
             return await self.clear_context(chat_id, sender_email=sender_email, client_msg_id=client_msg_id)
@@ -12890,13 +12901,6 @@ class ChatManager:
             await self._enforce_sender_limits(sender, chat_id, resident, text=text)
         await self.renew_conversation_segment(chat_id)
         live = self._live.get(chat_id)
-        if (
-            live is not None
-            and live.state == SessionState.ACTIVE
-            and not live.turn_in_flight
-            and self._leaving_computer(live, None)
-        ):
-            await self._retire_idle_computer_session(chat_id, live)
         if live is not None:
             await self._durable.verify_dispatchable(live)
         if live is None:

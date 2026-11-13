@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.chat.manager import COMPUTER_FALLBACK_NOTICE, agnes_server_url
+from app.chat.manager import COMPUTER_FALLBACK_NOTICE, SessionComputersDisabled, agnes_server_url
 from app.chat.types import Surface
 from app.chat.workspace_prompt import computer_rail
 from src.computers import service as computers_service
@@ -347,26 +347,29 @@ def test_a_computer_put_to_sleep_parks_its_conversation_so_the_next_message_star
     asyncio.run(run())
 
 
-def test_a_session_in_a_computer_moves_to_the_ordinary_sandbox_once_computers_are_off(wired, monkeypatch):
+@pytest.mark.parametrize("in_flight", [False, True])
+def test_a_live_computer_session_refuses_messages_once_computers_are_off(wired, monkeypatch, in_flight):
     mgr, docker, computer, _ = wired
 
     async def run():
         s, task = await _start(mgr)
-        assert mgr._live[s.id].provider_kind == "computer"
+        mgr._live[s.id].turn_in_flight = in_flight
         monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
-        await mgr.send_user_message(s.id, "after the switch")
-        assert mgr._live[s.id].handle.sandbox_id == "docker-sbx"
+        with pytest.raises(SessionComputersDisabled) as exc:
+            await mgr.send_user_message(s.id, "after the switch")
+        assert exc.value.code == "computers_disabled"
+        mgr._computer_provider.pause.assert_not_awaited()
+        mgr._computer_provider.kill.assert_not_called()
+        mgr._computer_provider.destroy.assert_not_awaited()
+        mgr._computer_provider.spawn.assert_awaited_once()
+        mgr._provider.spawn.assert_not_awaited()
+        assert not any(t.endswith("after the switch") for t in _stdin_user_texts(computer))
         await _stop(mgr, s, task, computer, docker)
 
     asyncio.run(run())
-    mgr._computer_provider.pause.assert_awaited_once()
-    mgr._computer_provider.destroy.assert_awaited()
-    mgr._computer_provider.spawn.assert_awaited_once()
-    mgr._provider.spawn.assert_awaited_once()
-    assert _stdin_user_texts(docker)[-1].endswith("after the switch")
 
 
-def test_a_row_only_computer_session_is_not_resumed_in_the_computer_once_computers_are_off(wired, monkeypatch):
+def test_a_row_only_computer_session_refuses_messages_once_computers_are_off(wired, monkeypatch):
     mgr, _, _, _ = wired
     monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
     mgr._computer_provider.resume = AsyncMock()
@@ -374,10 +377,13 @@ def test_a_row_only_computer_session_is_not_resumed_in_the_computer_once_compute
     async def run():
         s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
         mgr._repo.set_sandbox_ref(s.id, sandbox_id="computer:c1:sess", runner_pid=42)
-        return s.id, await mgr._resume_from_row(mgr._repo.get_session(s.id))
+        with pytest.raises(SessionComputersDisabled):
+            await mgr.send_user_message(s.id, "after the switch")
+        assert await mgr._resume_from_row(mgr._repo.get_session(s.id)) is None
+        return s.id
 
-    chat_id, result = asyncio.run(run())
-    assert result is None
+    chat_id = asyncio.run(run())
     mgr._computer_provider.resume.assert_not_awaited()
-    mgr._computer_provider.destroy.assert_awaited_once()
-    assert mgr._repo.get_session(chat_id).sandbox_id is None
+    mgr._computer_provider.destroy.assert_not_awaited()
+    mgr._provider.spawn.assert_not_awaited()
+    assert mgr._repo.get_session(chat_id).sandbox_id == "computer:c1:sess"
