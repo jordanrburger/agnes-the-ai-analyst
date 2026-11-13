@@ -354,7 +354,7 @@ def without_image_data_in_text(text: str) -> str:
             return text
         return json.dumps(stripped, ensure_ascii=False)
     except RecursionError:
-        return UNCHECKABLE_OUTPUT if '"data"' in text else text
+        return UNCHECKABLE_OUTPUT
     except ValueError:
         return text
 
