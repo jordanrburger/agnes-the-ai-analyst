@@ -111,7 +111,7 @@ def overlay_as_written_on_vm(image_set: bool = False, replicas: int = 1) -> str:
     """
     m = re.search(r"<<'EXTRYAML'\n(.*?)\nEXTRYAML\n", TPL.read_text(), re.DOTALL)
     assert m, "startup-script.sh.tpl must write the extraction overlay via an EXTRYAML heredoc"
-    raw = m.group(1).replace("$${", "${") + "\n"
+    raw = m.group(1).replace("$${", "${").replace("${redis_image_ref}", "redis:7-alpine") + "\n"
     raw = _resolve_image_conditional(raw, image_set)
     return _resolve_replicas_conditional(raw, replicas)
 
