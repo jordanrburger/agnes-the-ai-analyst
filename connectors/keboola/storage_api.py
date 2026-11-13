@@ -61,6 +61,7 @@ except ImportError:  # pragma: no cover - boto3 is a declared dependency
     AWSRequest = None  # type: ignore[assignment]
     Credentials = None  # type: ignore[assignment]
 
+from connectors.keboola.scratch_meter import sample_scratch, watch_scratch
 from src.parquet_publish import atomic_publish
 
 logger = logging.getLogger(__name__)
@@ -1639,6 +1640,7 @@ class KeboolaStorageClient:
             ) as tmpdir,
             hold_scratch_owner_lock(tmpdir),
         ):
+            watch_scratch(tmpdir)
             slice_paths: List[Path] = []
             for i, entry in enumerate(entries):
                 surl = entry.get("url")
@@ -1685,6 +1687,7 @@ class KeboolaStorageClient:
                 for sp in slice_paths:
                     with open(sp, "rb") as fh:
                         shutil.copyfileobj(fh, out, length=64 * 1024)
+            sample_scratch()
 
     @staticmethod
     def _gunzip_in_place(src: Path, dest: Path) -> None:

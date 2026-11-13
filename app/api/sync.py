@@ -359,6 +359,36 @@ def _last_known_size(state_row: dict | None) -> int | None:
     return state_row.get("file_size_bytes") or state_row.get("uncompressed_size_bytes") or None
 
 
+def _last_scratch_peak(state_row: dict | None) -> int | None:
+    return (state_row or {}).get("scratch_peak_bytes") or None
+
+
+def _record_scratch_peak(
+    state, sync_key: str, table: str, path: str | None, peak: int, output_bytes: int | None
+) -> None:
+    state.set_scratch_peak(sync_key, peak)
+    logger.info(
+        "Scratch peak %s: path=%s output_bytes=%s scratch_peak_bytes=%d", table, path or "unknown", output_bytes, peak
+    )
+
+
+def _record_extractor_scratch_peaks(registry_rows: list, peaks: dict[str, int]) -> None:
+    if not peaks:
+        return
+    try:
+        state = sync_state_repo()
+        registry_by_name = {r["name"]: r for r in registry_rows}
+        for name, peak in peaks.items():
+            row = registry_by_name.get(name)
+            sync_key, _ = resolve_sync_state_key_and_kind(name, row)
+            stored = state.get_table_state(sync_key) or {}
+            _record_scratch_peak(
+                state, sync_key, name, _keboola_local_path(row) if row else None, peak, stored.get("file_size_bytes")
+            )
+    except Exception:
+        logger.exception("could not record the scratch peaks of this sync")
+
+
 def _keboola_storage_sizes(rows: list) -> dict[str | None, dict[str, int]]:
     from connectors.keboola.extract_init import group_keboola_rows_by_connection
     from connectors.keboola.size_probe import table_sizes
@@ -391,6 +421,7 @@ def _hold_keboola_rows_for_disk(table_configs: list, state_repo, budget: disk_gu
             _keboola_local_path(tc),
             storage_size_bytes=sizes.get(tc.get("connection_id"), {}).get(full_table_id(tc)),
             last_size_bytes=_last_known_size(state_row),
+            last_scratch_peak_bytes=_last_scratch_peak(state_row),
         )
         low = budget.admit(need)
         if low is None:
@@ -711,7 +742,10 @@ def _run_materialized_pass(
             low_disk = (
                 disk_budget.admit(
                     disk_guard.estimate_need_bytes(
-                        row_source_type, disk_guard.PATH_MATERIALIZE, last_size_bytes=_last_known_size(state_row)
+                        row_source_type,
+                        disk_guard.PATH_MATERIALIZE,
+                        last_size_bytes=_last_known_size(state_row),
+                        last_scratch_peak_bytes=_last_scratch_peak(state_row),
                     )
                 )
                 if disk_budget is not None
@@ -735,6 +769,7 @@ def _run_materialized_pass(
                 _skip_bigquery_materialize_in_passthrough(ref_name, row, sync_key, sync_kind, state, summary)
                 continue
 
+        scratch_peak: int | None = None
         # Dispatch by source_type. BQ rows keep using `_materialize_table`
         # (the existing test seam); Keboola rows use the new Keboola
         # materialize_query via a lazily-initialized KeboolaAccess.
@@ -782,6 +817,7 @@ def _run_materialized_pass(
                 from connectors.keboola.extractor import (
                     materialize_query as kb_materialize_query,
                 )
+                from connectors.keboola.scratch_meter import measure_scratch
 
                 # Storage API needs the bucket+table split — registry rows
                 # carry both fields per the standard register-table schema.
@@ -801,14 +837,16 @@ def _run_materialized_pass(
                 # against when the snapshot was requested, not when the
                 # parquet landed (see `_KeboolaMaterializedChangeCheck`).
                 kb_started_at = datetime.now(UTC)
-                kb_stats = kb_materialize_query(
-                    table_id=ref_name,
-                    bucket=bucket,
-                    source_table=source_table,
-                    source_query=row.get("source_query"),
-                    storage_client=keboola_access,
-                    output_dir=kb_output_dir,
-                )
+                with measure_scratch() as scratch:
+                    kb_stats = kb_materialize_query(
+                        table_id=ref_name,
+                        bucket=bucket,
+                        source_table=source_table,
+                        source_query=row.get("source_query"),
+                        storage_client=keboola_access,
+                        output_dir=kb_output_dir,
+                    )
+                scratch_peak = scratch.peak
                 kb_change_check.record_extracted(row, keboola_access, keboola_urls.get(conn_id), kb_started_at)
                 # Normalize Keboola materialize_query output to the shape the
                 # BQ branch uses for downstream sync_state updates. KB returns
@@ -1006,6 +1044,10 @@ def _run_materialized_pass(
             hash=parquet_hash,
             key_kind=sync_kind,
         )
+        if scratch_peak is not None:
+            _record_scratch_peak(
+                state, sync_key, ref_name, disk_guard.PATH_MATERIALIZE, scratch_peak, stats["size_bytes"]
+            )
         # #3077: the pass summary only counts tables. One line per table is
         # what lets an operator prove afterwards that a given table refreshed.
         logger.info(
@@ -1168,6 +1210,7 @@ def _invoke_keboola_extractor_subprocess(
     synced_table_names: set,
     merge: bool = False,
     cancel_event: threading.Event | None = None,
+    scratch_peaks: dict[str, int] | None = None,
 ) -> None:
     """Run the Keboola extractor subprocess once for ``table_configs``
     against ``env`` (must carry ``KEBOOLA_STACK_URL`` + ``KEBOOLA_STORAGE_
@@ -1389,6 +1432,8 @@ _leave(compute_exit_code(result, len(configs)))
         # for the 500-char stdout tail above.
         extractor_stats = _parse_extractor_stats(result.stdout)
         extractor_table_errors = (extractor_stats or {}).get("errors") or []
+        if scratch_peaks is not None:
+            scratch_peaks.update((extractor_stats or {}).get("scratch_peak_bytes") or {})
         if extractor_table_errors:
             err_state = sync_state_repo()
             # One registry read for this batch of errors, not one
@@ -2014,6 +2059,7 @@ def _run_sync(
     # passing it straight through spammed a "tables refreshed" notification
     # on every scheduler tick even when nothing was due).
     synced_table_names: set = set()
+    scratch_peaks: dict[str, int] = {}
 
     # `_run_materialized_pass`'s summary (#1620) — surfaced via
     # `result_sink` below. Stays None if the pass never ran or blew up
@@ -2315,6 +2361,7 @@ def _run_sync(
                         synced_table_names,
                         merge=not (_first_group and _covers_keboola_surface),
                         cancel_event=cancel_event,
+                        scratch_peaks=scratch_peaks,
                     )
                     _first_group = False
                     continue
@@ -2340,6 +2387,7 @@ def _run_sync(
                     synced_table_names,
                     merge=not (_first_group and _covers_keboola_surface),
                     cancel_event=cancel_event,
+                    scratch_peaks=scratch_peaks,
                 )
                 _first_group = False
 
@@ -2486,6 +2534,7 @@ def _run_sync(
         if disk_guard.enabled():
             orch.sync_state_skip_keys = _waiting_keys_not_released(registry_rows, synced_table_names)
         views = orch.rebuild()
+        _record_extractor_scratch_peaks(registry_rows, scratch_peaks)
         print(
             f"[SYNC] Orchestrator rebuild: {{{', '.join(f'{k}: {len(v)}' for k, v in views.items())}}}",
             file=_sys.stderr,

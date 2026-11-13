@@ -185,6 +185,7 @@ def estimate_need_bytes(
     *,
     storage_size_bytes: int | None = None,
     last_size_bytes: int | None = None,
+    last_scratch_peak_bytes: int | None = None,
 ) -> DiskNeed:
     if path == PATH_MATERIALIZE:
         factor = KEBOOLA_MATERIALIZE_FACTOR if (source_type or "keboola") == "keboola" else OTHER_MATERIALIZE_FACTOR
@@ -198,7 +199,7 @@ def estimate_need_bytes(
         return NO_NEED
     return DiskNeed(
         output_bytes=basis,
-        scratch_bytes=int(basis * (factor - 1)),
+        scratch_bytes=max(int(basis * (factor - 1)), last_scratch_peak_bytes or 0),
         concurrent=path in _CONCURRENT_PATHS,
     )
 

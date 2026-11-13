@@ -18,7 +18,9 @@ the free space on the data disk with the floor (and does the same for the
 scratch disk when it is a separate one). It also estimates the disk each table
 needs: from the table size {{ brand }} reads from Keboola when it can, otherwise
 from the size of its last sync (a materialized row always uses the size of its
-last run), multiplied by a safety factor for the way the table is fetched. A table whose estimate does not fit in the free space above the
+last run), multiplied by a safety factor for the way the table is fetched. Each Keboola sync that stages its
+download on the scratch disk also records how much scratch space it really used, and a later estimate
+for that table is never lower than that record. A table whose estimate does not fit in the free space above the
 floor, together with the tables of the same pass that were let through before it
 (the Keboola tables and the materialized rows are checked in two separate
 passes), waits; the others go on. When there is less free space than the floor, every
