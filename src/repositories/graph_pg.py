@@ -2149,10 +2149,7 @@ class GraphPgRepository:
         so it can never reopen the S2 attribute oracle. It is a real FILTER
         (a fact without a matching alias never enters ``candidates`` at
         all — S6's shortfall rule: pre-limit, in SQL, never a Python
-        post-filter), not merely a sort key. The query also matches once
-        slugged the way aliases are (``name_search.slug``), so "Parts
-        Authority" or "Aluminium Alloy (210D)" matches the alias
-        ``organization:parts-authority`` or ``material:aluminium-alloy-210d``.
+        post-filter), not merely a sort key.
         Matching is by substring, EXCEPT that a normalized ``q`` shorter
         than ``SHORT_Q_TOKEN_PREFIX_LENGTH`` must start a name TOKEN of the
         alias slug (the slug itself or a punctuation-delimited part of it:
@@ -2233,7 +2230,11 @@ class GraphPgRepository:
         q_clean = (q or "").strip()
         if q_clean and len(q_clean) < MIN_SEARCH_Q_LENGTH:
             raise ValueError(f"q must be at least {MIN_SEARCH_Q_LENGTH} characters")
-        name = name_search.name_match(q_clean, SHORT_Q_TOKEN_PREFIX_LENGTH) if q_clean else None
+        name = (
+            name_search.name_match(q_clean, min_length=MIN_SEARCH_Q_LENGTH, short_length=SHORT_Q_TOKEN_PREFIX_LENGTH)
+            if q_clean
+            else None
+        )
 
         filter_clauses = []
         params: Dict[str, Any] = {

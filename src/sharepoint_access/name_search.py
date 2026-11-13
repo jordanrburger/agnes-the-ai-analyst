@@ -7,6 +7,9 @@ from typing import Any
 
 _TYPE_PREFIX = re.compile(r"[a-z][a-z0-9_]*")
 _ALIAS_SLUG = "split_part(fa.natural_key, ':', 2)"
+_LATIN_WITHOUT_DECOMPOSITION = str.maketrans(
+    {"ø": "o", "ł": "l", "đ": "d", "ð": "d", "ı": "i", "æ": "ae", "œ": "oe", "ß": "ss", "þ": "th"}
+)
 
 
 @dataclass(frozen=True)
@@ -23,11 +26,11 @@ def regex_literal(text: str) -> str:
 
 def slug(text: str) -> str:
     folded = "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch))
-    spaced = folded.casefold().replace("&", " and ")
+    spaced = folded.casefold().translate(_LATIN_WITHOUT_DECOMPOSITION).replace("&", " and ")
     return "-".join("".join(ch if ch.isalnum() else " " for ch in spaced).split())
 
 
-def query_forms(q_clean: str) -> list[str]:
+def query_forms(q_clean: str, min_length: int) -> list[str]:
     literal = q_clean.casefold().replace(" ", "-")
     type_part, sep, name_part = q_clean.partition(":")
     prefix = type_part.strip().casefold()
@@ -36,19 +39,19 @@ def query_forms(q_clean: str) -> list[str]:
         slugged = f"{prefix}:{name_slug}" if name_slug else ""
     else:
         slugged = slug(q_clean)
-    return [literal] if not slugged or slugged == literal else [literal, slugged]
+    return [literal] if len(slugged) < min_length or slugged == literal else [literal, slugged]
 
 
 def _like_escaped(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def name_match(q_clean: str, short_length: int) -> NameMatch:
+def name_match(q_clean: str, *, min_length: int, short_length: int) -> NameMatch:
     params: dict[str, Any] = {}
     match: list[str] = []
     exact: list[str] = []
     prefix: list[str] = []
-    for i, form in enumerate(query_forms(q_clean)):
+    for i, form in enumerate(query_forms(q_clean, min_length)):
         escaped = _like_escaped(form)
         params[f"q_norm{i}"] = form
         params[f"q_prefix{i}"] = f"{escaped}%"
