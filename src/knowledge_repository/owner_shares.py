@@ -292,7 +292,7 @@ def _joined_after(owner_id: str, admitted_by: Any, member_since: Any, cache: dic
         return False
     joined = _parse_time(member_since.get(admitted_by))
     shared_at = _share_since(owner_id, admitted_by, cache)
-    return joined is not None and shared_at is not None and joined > shared_at
+    return joined is not None and shared_at is not None and joined >= shared_at + timedelta(seconds=1)
 
 
 def _params(row: dict[str, Any]) -> dict[str, Any]:

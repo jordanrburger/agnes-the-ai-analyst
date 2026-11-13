@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.db_pg.test_knowledge_repository_isolation_pg import _bearer, _commit, _git, _pat, _push
+from tests.db_pg.test_knowledge_repository_isolation_pg import _bearer, _commit, _git, _pat, _push, world
 from tests.db_pg.test_shared_knowledge_isolation_pg import (
     DESIGN,
     PLAN,
@@ -16,7 +16,7 @@ from tests.db_pg.test_shared_knowledge_isolation_pg import (
 
 pytestmark = pytest.mark.pg
 
-__all__ = ["shared_world"]
+__all__ = ["shared_world", "world"]
 
 FOLDER = "knowledge-base/projects/agnes/**"
 OWNER = "/api/v1/me/knowledge-repository"
@@ -80,8 +80,16 @@ def test_a_read_through_a_group_joined_after_the_share_is_flagged(shared_world):
     from src.repositories import user_group_members_repo, users_repo
 
     w = shared_world
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
     users_repo().create(id="late1", email="late@test.com", name="Late Joiner")
     user_group_members_repo().add_member("late1", w.team, source="admin")
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE user_group_members SET added_at = now() + interval '1 hour' WHERE user_id = 'late1'")
+        )
     assert _read(w, _pat("late1", "late@test.com")).status_code == 200
     assert _read(w, w.readers.teammate).status_code == 200
     rows = w.client.get(f"{OWNER}/share-reads", headers=_bearer(w.tokens.owner)).json()["reads"]
