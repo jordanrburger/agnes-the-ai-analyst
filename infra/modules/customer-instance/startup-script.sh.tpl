@@ -596,12 +596,12 @@ case "$IMAGE_HOST" in
     *-docker.pkg.dev) gcloud auth configure-docker "$IMAGE_HOST" --quiet \
         || echo "WARN: gcloud auth configure-docker $IMAGE_HOST failed — the image pull will likely fail below" >&2 ;;
 esac
-%{ if caddy_image != "" || postgres_image != "" ~}
-# Pinned caddy_image / postgres_image: the same best-effort registry auth,
+%{ if caddy_image != "" || postgres_image != "" || redis_image != "" ~}
+# Pinned caddy_image / postgres_image / redis_image: the same best-effort registry auth,
 # keyed on each reference's own host. Compose pulls them in section 5 and on
 # every agnes-auto-upgrade tick, both as root, so the helper carries over.
 # --- third-party-image-registry-auth begin (extracted + executed by tests/test_third_party_image_pins.py) ---
-for PINNED_IMAGE in "${caddy_image}" "${postgres_image}"; do
+for PINNED_IMAGE in "${caddy_image}" "${postgres_image}" "${redis_image}"; do
     [ -n "$PINNED_IMAGE" ] || continue
     PINNED_IMAGE_HOST="$${PINNED_IMAGE%%/*}"
     case "$PINNED_IMAGE_HOST" in
@@ -1738,7 +1738,7 @@ esac
 cat > "$APP_DIR/docker-compose.extraction.yml" <<'EXTRYAML'
 services:
   redis:
-    image: redis:7-alpine
+    image: ${redis_image_ref}
     # Coordination data is ephemeral by design — see the overlay comment in
     # the startup script that writes this file.
     command: ["redis-server", "--save", "", "--appendonly", "no"]
