@@ -195,7 +195,10 @@ def current_settings(agent: dict[str, Any], owner_id: str) -> dict[str, Any]:
     out["schedules"] = _schedule_rows(str(agent["id"]))
     out["priorities"] = agent_settings_versions_repo().get_priorities(str(agent["id"]))
     out["check_before"] = check_before_of(out["instructions"])
-    out.update(place_settings(str(agent["id"])))
+    from src.people.switch import people_enabled
+
+    if people_enabled():
+        out.update(place_settings(str(agent["id"])))
     for key, setting in SETTINGS.items():
         if setting.available():
             out[key] = setting.read(agent)
