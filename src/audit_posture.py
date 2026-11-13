@@ -1056,6 +1056,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.semantic_models -----------------------------------------------
     "DELETE /api/admin/semantic-models/{model_id:path}": "semantic_model.delete",
     "DELETE /api/admin/semantic-sources/{source_id}": "semantic_source.delete",
+    "DELETE /api/admin/semantic-sources/{source_id}/secret": "semantic_source.secret.delete",
     "POST /api/admin/semantic-models": "semantic_model.create",
     "POST /api/admin/semantic-sources": "semantic_source.create",
     "POST /api/admin/semantic-sources/{source_id}/sync": "semantic_source.sync",
@@ -1063,6 +1064,7 @@ POSTURE: dict[str, str] = {
     "POST /api/semantic-models/validate-query": "semantic_model.validate_query",
     "PUT /api/admin/semantic-models/{model_id:path}": "semantic_model.update",
     "PUT /api/admin/semantic-sources/{source_id}": "semantic_source.update",
+    "PUT /api/admin/semantic-sources/{source_id}/secret": "semantic_source.secret.set",
     # Built on `mf/semantic-layer-v0` in parallel with this wave. The
     # package link/unlink pair, the detach/reattach pair and the sweep each
     # audit themselves under the cataloged action named here (see
@@ -1634,6 +1636,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/contributed-skills": "exempt:ui_support",
     # -- app.api.admin_dashboard --
     "GET /api/admin/dashboard/overview": "exempt:ui_support",
+    "GET /api/admin/dashboard/resources": "exempt:health",
     "GET /api/admin/dashboard/signals": "exempt:ui_support",
     # -- app.api.admin_datasource_secrets --
     "GET /api/admin/datasource-secrets": "datasource.secret.read",

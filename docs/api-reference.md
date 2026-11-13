@@ -1756,6 +1756,22 @@ With super admin mode on, `facets`, `kpis` and `views` need Audit log access (`4
   state. A signal whose resolver raised comes back with `failed: true` so a
   broken check never reads as all-clear. Admin-only.
 
+- /api/admin/dashboard/resources
+
+  Server resources of the instance for the `/admin` dashboard's "Server
+  resources" card and `agnes admin resources`: the data disk (`disk.data`,
+  and `disk.state` when the state directory is on another filesystem) with
+  total, used and free bytes and the free ratio; `disk.floor_bytes` and
+  `disk.status` (`ok`, `warning`, `error`) are the disk guard's reading of the
+  data disk against its free-space floor (`error` under the floor, `warning`
+  under twice the floor); the size of the synced parquet files
+  per source and in total (`extracts`); memory from `/proc/meminfo` plus the
+  container limit and usage from cgroup (`memory`); and logical CPU count,
+  container CPU quota and the 1, 5 and 15 minute load average (`cpu`). Every
+  field is best effort and comes back `null` when the host or container does
+  not expose it. Memoised in process for about 30 seconds. Answers 404 while
+  the `admin_server_resources` switch is off. Admin-only.
+
 ### `/api/admin/reports` — Marketplace usage digest (admin)
 
 - /api/admin/reports/marketplace-digest
@@ -7073,6 +7089,7 @@ apply to the model (see *Semantic annotations* below).
 - /api/admin/semantic-models/{slug}/packages/{package_id}
 - /api/admin/semantic-sources
 - /api/admin/semantic-sources/{source_id}
+- /api/admin/semantic-sources/{source_id}/secret
 - /api/admin/semantic-sources/{source_id}/sync
 - /api/semantic-models/search
 - /api/semantic-models/{slug}.yaml
@@ -7095,6 +7112,21 @@ would otherwise silently revert the change. `POST
 .../semantic-sources/{id}/sync` fetches and imports one source now; a
 failed fetch imports nothing and is recorded on the source, never mistaken
 for "upstream went empty".
+
+`PUT /api/admin/semantic-sources/{id}/secret` (`{"value": "<token>"}`, `204`)
+stores the git access token of a private-repository `git` source in the
+secrets vault, and `DELETE` on the same path removes it. Write-only: the
+value is encrypted at rest and never returned, and a source summary reports
+only `secret_stored` (true or false). A sync clones with the vault token when
+there is one, else with the variable named by `config.token_env`, else without
+a credential. The value must be one token with no whitespace; it is refused
+`400` when the repository host is not on `AGNES_SEMANTIC_GIT_HOST_ALLOWLIST`
+(when set), `400 not_a_git_source` on another kind, `404` for an unknown
+source and `409 vault_key_not_configured` when the server has no vault key.
+Changing the host of `config.repo_url` removes the stored token, and so does
+deleting the source. Both routes, and `secret_stored`, answer `409
+feature_disabled` / `false` while `features.semantic_source_vault_token_enabled`
+is off (off by default).
 
 `POST /api/admin/semantic-models/{model_id}/detach` is the escape hatch out
 of that flat `409 source_owned` guard, for a source-owned model that is

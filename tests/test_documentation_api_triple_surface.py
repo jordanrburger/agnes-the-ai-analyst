@@ -3854,6 +3854,12 @@ _EXEMPT: dict[str, str] = {
     "/api/source-credentials/{connection}/connect": _OAUTH_CONNECT_BROWSER_REASON,
     "/api/source-credentials/callback": _OAUTH_CONNECT_BROWSER_REASON,
     "/api/source-credentials/{connection}": _SOURCE_CREDENTIAL_DISCONNECT_REASON,
+    "/api/admin/semantic-sources/{source_id}/secret": (
+        "semantic-source git token (vault write) - reachable via `agnes admin semantic source "
+        "set-secret|clear-secret`. No MCP analogue by design: credential provisioning stays "
+        "human-witnessed, and an agent must never be able to store or remove a credential "
+        "through a tool call."
+    ),
     "/api/admin/registry/rebuild": (
         "admin-only registry rebuild trigger — server/consumer maintenance op "
         "(companion to register-table's defer_rebuild for bulk onboarding); no "
@@ -4125,6 +4131,13 @@ _EXEMPT: dict[str, str] = {
         "Render-path data for the /admin dashboard's setup chain and 'Needs you' "
         "approval queues: every row is a count over a page an admin can already "
         "open, and exists to link there. `agnes admin` already reaches each queue."
+    ),
+    "/api/admin/dashboard/resources": (
+        "Server resources (data disk, extracts size, memory, CPU) for the /admin dashboard card, "
+        "CLI-reachable via `agnes admin resources`, but deliberately never MCP-exposed per the "
+        "'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md: host and "
+        "container sizing is infrastructure reconnaissance in a prompt-injected agent session, not "
+        "an agent affordance"
     ),
     "/api/admin/dashboard/signals": (
         "Render-path split for the /admin dashboard's 'Needs fixing' zone, not a "

@@ -90,6 +90,7 @@ EXCLUDED_FROM_SWEEP = {
     "plugins_destination": "a guardrail approval finishing while it is on installs the entity into its author's stack",
     "voice_calls": "with voice credentials configured, a call while it is on is admitted and billed",
     "semantic_annotations": "a semantic import while it is on stores annotation-enriched metric projections",
+    "semantic_source_vault_token": "a semantic source sync while it is on clones with a vault token ahead of the env var",
     "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
     "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
@@ -271,6 +272,10 @@ SWEEP: dict[str, SweptFlag] = {
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
     "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
+    "admin_server_resources": SweptFlag(
+        ("features", "admin_server_resources"),
+        (StatusProbe("admin", "/api/admin/dashboard/resources", (404,), (200,)),),
+    ),
     "grok_bot_skills": SweptFlag(("features", "grok_bot_skills")),
     "telemetry_honours_content_export": SweptFlag(("features", "telemetry_honours_content_export")),
     "improvement_five_tabs": SweptFlag(("features", "improvement_five_tabs"), inert_while_off=("corporate_memory_v2",)),

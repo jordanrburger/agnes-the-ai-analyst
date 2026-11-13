@@ -2141,6 +2141,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/dashboard/resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Dashboard Resources
+         * @description Server resources of this instance: the data disk, the size of the
+         *     synced extracts per source, memory and CPU.
+         *
+         *     Every field is best effort: what the host or container does not expose
+         *     comes back ``null``. The numbers are memoised for about 30 seconds.
+         *     Answers 404 while the ``admin_server_resources`` switch is off.
+         */
+        get: operations["dashboard_resources_api_admin_dashboard_resources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/dashboard/signals": {
         parameters: {
             query?: never;
@@ -8179,6 +8204,37 @@ export interface paths {
         post?: never;
         /** Delete Semantic Source */
         delete: operations["delete_semantic_source_api_admin_semantic_sources__source_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/semantic-sources/{source_id}/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Semantic Source Secret
+         * @description Store (or rotate) the vault-held git token of one ``git`` source.
+         *
+         *     Write-only: the value is encrypted at rest and never returned; the source
+         *     summary reports only ``secret_stored``. The clone prefers it over
+         *     ``config.token_env``. Refused with 400 when the repository host is not on
+         *     ``AGNES_SEMANTIC_GIT_HOST_ALLOWLIST``, and with 409 ``vault_key_not_configured``
+         *     when the server has no vault key.
+         */
+        put: operations["set_semantic_source_secret_api_admin_semantic_sources__source_id__secret_put"];
+        post?: never;
+        /**
+         * Delete Semantic Source Secret
+         * @description Drop the vault-held git token of one source; the clone then falls back to
+         *     ``config.token_env``, or to no credential.
+         */
+        delete: operations["delete_semantic_source_secret_api_admin_semantic_sources__source_id__secret_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -53792,6 +53848,19 @@ export interface components {
             /** Source Id */
             source_id: string;
         };
+        /** CpuResources */
+        CpuResources: {
+            /** Load 15M */
+            load_15m?: number | null;
+            /** Load 1M */
+            load_1m?: number | null;
+            /** Load 5M */
+            load_5m?: number | null;
+            /** Logical Count */
+            logical_count?: number | null;
+            /** Quota Cores */
+            quota_cores?: number | null;
+        };
         /** CrawlConfigPatch */
         CrawlConfigPatch: {
             /** Min Modified */
@@ -54683,6 +54752,11 @@ export interface components {
             nav?: components["schemas"]["NavWaiting"][];
             /** Needs You */
             needs_you: components["schemas"]["DashboardSignal"][];
+            /**
+             * Server Resources
+             * @default false
+             */
+            server_resources: boolean;
             setup?: components["schemas"]["SetupChain"] | null;
         };
         /** DashboardSignal */
@@ -57951,6 +58025,28 @@ export interface components {
             /** Services */
             services: components["schemas"]["DiscoveredService"][];
         };
+        /** DiskResources */
+        DiskResources: {
+            data?: components["schemas"]["DiskUsageModel"] | null;
+            /** Floor Bytes */
+            floor_bytes?: number | null;
+            state?: components["schemas"]["DiskUsageModel"] | null;
+            /** Status */
+            status?: ("ok" | "warning" | "error") | null;
+        };
+        /** DiskUsageModel */
+        DiskUsageModel: {
+            /** Free Bytes */
+            free_bytes: number;
+            /** Free Ratio */
+            free_ratio?: number | null;
+            /** Path */
+            path: string;
+            /** Total Bytes */
+            total_bytes: number;
+            /** Used Bytes */
+            used_bytes: number;
+        };
         /** DisplayNameRequest */
         DisplayNameRequest: {
             /**
@@ -59245,6 +59341,15 @@ export interface components {
              */
             tool: "claude_code" | "codex";
         };
+        /** ExtractSourceSize */
+        ExtractSourceSize: {
+            /** Bytes */
+            bytes: number;
+            /** Files */
+            files: number;
+            /** Source */
+            source: string;
+        };
         /** ExtractionBreakdownResponse */
         ExtractionBreakdownResponse: {
             /** As Of */
@@ -59628,6 +59733,13 @@ export interface components {
             runs: components["schemas"]["ExtractionRunOut"][];
             /** Total */
             total: number;
+        };
+        /** ExtractsResources */
+        ExtractsResources: {
+            /** Sources */
+            sources: components["schemas"]["ExtractSourceSize"][];
+            /** Total Bytes */
+            total_bytes?: number | null;
         };
         /** FacetPage */
         FacetPage: {
@@ -69125,6 +69237,17 @@ export interface components {
              */
             reaches_almost_no_one: boolean;
             shared_with: components["schemas"]["MemorySharedWithOut"];
+        };
+        /** MemoryResources */
+        MemoryResources: {
+            /** Available Bytes */
+            available_bytes?: number | null;
+            /** Limit Bytes */
+            limit_bytes?: number | null;
+            /** Total Bytes */
+            total_bytes?: number | null;
+            /** Used Bytes */
+            used_bytes?: number | null;
         };
         /** MemoryRetargetIn */
         MemoryRetargetIn: {
@@ -79927,6 +80050,11 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /** SemanticSourceSecretBody */
+        SemanticSourceSecretBody: {
+            /** Value */
+            value: string;
+        };
         /**
          * SemanticSourceSummary
          * @description ``_annotated``'s shape, exactly — the repository row plus the two
@@ -79965,6 +80093,11 @@ export interface components {
             owned_model_source_ref?: string | null;
             /** Scan Scope */
             scan_scope?: string | null;
+            /**
+             * Secret Stored
+             * @default false
+             */
+            secret_stored: boolean;
             /** Updated At */
             updated_at?: string | null;
         };
@@ -80250,6 +80383,13 @@ export interface components {
              * @default []
              */
             warnings: string[];
+        };
+        /** ServerResourcesResponse */
+        ServerResourcesResponse: {
+            cpu: components["schemas"]["CpuResources"];
+            disk: components["schemas"]["DiskResources"];
+            extracts: components["schemas"]["ExtractsResources"];
+            memory: components["schemas"]["MemoryResources"];
         };
         /** ServiceAccountAppJob */
         ServiceAccountAppJob: {
@@ -95316,6 +95456,51 @@ export interface operations {
             };
         };
     };
+    dashboard_resources_api_admin_dashboard_resources_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerResourcesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     dashboard_signals_api_admin_dashboard_signals_get: {
         parameters: {
             query?: never;
@@ -109715,6 +109900,100 @@ export interface operations {
         };
     };
     delete_semantic_source_api_admin_semantic_sources__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_semantic_source_secret_api_admin_semantic_sources__source_id__secret_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SemanticSourceSecretBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_semantic_source_secret_api_admin_semantic_sources__source_id__secret_delete: {
         parameters: {
             query?: never;
             header?: {

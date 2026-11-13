@@ -2221,6 +2221,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="semantic_source_vault_token",
+        purpose="rollout",
+        issue=5762,
+        introduced="2026-10-27",
+        config_keys=("features", "semantic_source_vault_token_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Store the git credential of a private-repository semantic source in the secrets vault instead of "
+            "naming a server environment variable: an admin pastes a token on the source (admin page or "
+            "`agnes admin semantic source set-secret`), it is encrypted at rest and never shown again. On: the "
+            "token is used for that source's clone ahead of `token_env`, and `PUT`/`DELETE "
+            "/api/admin/semantic-sources/{id}/secret` and `secret_stored` on the source exist. Off: only "
+            "`token_env` works, as before."
+        ),
+    ),
+    Switch(
         name="data_apps",
         purpose="config",
         config_keys=("data_apps", "enabled"),
@@ -5135,6 +5156,27 @@ SWITCHES: tuple[Switch, ...] = (
             '"Is it running" and an "Is it helping" section under one 7, 14 or 30 day window (14 by default). '
             "`/admin/improvement/conflicts` and `/admin/improvement/impact` redirect there. Off: the seven tabs, "
             "as before. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="admin_server_resources",
+        purpose="rollout",
+        issue=5778,
+        introduced="2026-10-27",
+        config_keys=("features", "admin_server_resources"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Server resources for admins: a card on the /admin dashboard with the data disk (used, free, a bar, "
+            "graded by the disk guard's floor), the size of the synced extracts per source, memory (host and "
+            "container limit) and CPU (cores, container quota, load), `GET /api/admin/dashboard/resources`, "
+            "`agnes admin resources`, and a \"Data disk almost full\" row in Needs fixing when the disk is at or "
+            "below twice the floor. Off: none of these exist and the route answers 404, as before. Live, read on "
+            "every request."
         ),
     ),
     Switch(

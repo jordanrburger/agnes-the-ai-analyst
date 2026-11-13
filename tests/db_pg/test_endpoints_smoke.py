@@ -4068,6 +4068,31 @@ class TestAdminDashboardSmoke:
         assert body["setup"]["total"] == len(body["setup"]["steps"])
         assert seeded_app_both["client"].get("/api/admin/dashboard/overview").status_code in (401, 403)
 
+    def test_resources_gated_by_switch_and_shaped(self, seeded_app_both, monkeypatch):
+        from app import switches
+        from app.services.server_resources import invalidate_cache
+
+        client = seeded_app_both["client"]
+        headers = _admin_headers(seeded_app_both)
+        assert client.get("/api/admin/dashboard/resources", headers=headers).status_code == 404
+        assert client.get("/api/admin/dashboard/overview", headers=headers).json()["server_resources"] is False
+
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "admin_server_resources" or real(name))
+        invalidate_cache()
+        r = client.get("/api/admin/dashboard/resources", headers=headers)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert set(body) == {"disk", "extracts", "memory", "cpu"}
+        assert body["disk"]["data"]["total_bytes"] > 0
+        assert body["disk"]["status"] in ("ok", "warning", "error")
+        assert isinstance(body["extracts"]["sources"], list)
+        assert set(body["cpu"]) == {"logical_count", "quota_cores", "load_1m", "load_5m", "load_15m"}
+        assert client.get("/api/admin/dashboard/overview", headers=headers).json()["server_resources"] is True
+        assert client.get("/api/admin/dashboard/resources").status_code in (401, 403)
+        invalidate_cache()
+
+
 
 # ---------------------------------------------------------------------------
 # Reports (marketplace usage digest)
@@ -5862,6 +5887,38 @@ class TestSemanticLayerSmoke:
         )
 
         assert c.post(f"/api/admin/semantic-sources/{source_id}/sync", headers=h).status_code == 200
+        assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
+
+    def test_source_secret_set_and_clear(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.setattr("src.semantic.git_token.vault_token_enabled", lambda: True)
+        c = seeded_app_both["client"]
+        h = _admin_headers(seeded_app_both)
+        created = c.post(
+            "/api/admin/semantic-sources",
+            json={
+                "kind": "git",
+                "name": "private repo",
+                "adapter": "native",
+                "config": {"repo_url": "https://github.com/org/models.git"},
+            },
+            headers=h,
+        )
+        assert created.status_code == 201
+        assert created.json()["secret_stored"] is False
+        source_id = created.json()["id"]
+
+        assert (
+            c.put(f"/api/admin/semantic-sources/{source_id}/secret", json={"value": "tok"}, headers=h).status_code
+            == 204
+        )
+        shown = c.get(f"/api/admin/semantic-sources/{source_id}", headers=h)
+        assert shown.json()["secret_stored"] is True
+        assert "tok" not in shown.text
+        assert c.delete(f"/api/admin/semantic-sources/{source_id}/secret", headers=h).status_code == 204
+        assert c.get(f"/api/admin/semantic-sources/{source_id}", headers=h).json()["secret_stored"] is False
         assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
 
     def test_scheduled_sweep_syncs_a_registered_source(self, seeded_app_both):

@@ -9921,6 +9921,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "a non-admin's preview or snapshot of a policied live table, as before."
             ),
         },
+        "admin_server_resources": {
+            "kind": "bool",
+            "default": _flag_default("features", "admin_server_resources", False),
+            "hint": (
+                "Show server resources to admins: the data disk, the size of the synced extracts, memory and CPU "
+                "on the /admin dashboard and in `agnes admin resources`, and a Needs fixing row when the data "
+                "disk is at or below twice the disk guard floor. OFF by default: none of these exist."
+            ),
+        },
         "inprocess_llm_runtime_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "inprocess_llm_runtime_enabled", False),
@@ -10777,6 +10786,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 'The "Discuss in Agnes" header menu item on a data app\'s detail '
                 "page and the matching data-app-discuss chat profile. OFF by "
                 "default: new agent behavior on an existing managed surface."
+            ),
+        },
+        "semantic_source_vault_token_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "semantic_source_vault_token_enabled", False),
+            "hint": (
+                "Lets an admin store the git token of a private-repository semantic source in the vault, on the "
+                "source's page or with `agnes admin semantic source set-secret`. OFF by default: only a server "
+                "environment variable named in token_env gives a source a credential."
             ),
         },
         "data_app_labels_enabled": {
