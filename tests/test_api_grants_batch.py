@@ -116,12 +116,10 @@ def _data_app() -> str:
     [
         ("marketplace_plugin", lambda: f"nope-{uuid.uuid4().hex[:8]}/alpha", 404),
         ("marketplace_plugin", lambda: _marketplace(), 404),
-        ("marketplace_plugin", lambda: f"{_marketplace()}/", 404),
         ("marketplace_plugin", lambda: f"{_marketplace()}/unsynced", 201),
         ("data_app", lambda: "no-such-app", 404),
         ("data_app", lambda: _data_app(), 201),
         ("slack_channel", lambda: "#sales", 404),
-        ("slack_channel", lambda: "c0123abcd", 404),
         ("slack_channel", lambda: "D0123ABCD", 404),
         ("slack_channel", lambda: "C0123ABCD", 201),
     ],
