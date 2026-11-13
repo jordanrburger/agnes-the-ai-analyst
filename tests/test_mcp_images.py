@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import logging
@@ -22,7 +23,7 @@ POLICY = ImagePolicy(
     max_call_bytes=7_000_000,
     max_count=4,
     max_side=8000,
-    max_pixels=40_000_000,
+    max_pixels=20_000_000,
 )
 
 
@@ -203,3 +204,140 @@ def test_a_setting_above_the_ceiling_is_held_at_the_ceiling(monkeypatch):
     policy = image_policy()
     assert policy.max_bytes == mcp_images.CEILING_MAX_BYTES
     assert policy.max_count == mcp_images.CEILING_MAX_COUNT
+
+
+def _png_bytes(size: tuple[int, int] = (4, 4)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, (0, 128, 255)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _with_chunk(png: bytes, kind: bytes, body: bytes) -> bytes:
+    import struct
+    import zlib
+
+    chunk = struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+    end_of_ihdr = 8 + 4 + 4 + 13 + 4
+    return png[:end_of_ihdr] + chunk + png[end_of_ihdr:]
+
+
+def test_a_truncated_image_whose_header_reads_is_withheld_as_undecodable():
+    png = _png_bytes((32, 32))
+    cut = png[: png.index(b"IDAT") + 4]
+    outcome = _select(_result(RawImage("image/png", base64.b64encode(cut).decode())))
+    assert outcome.delivered == ()
+    assert [w.reason for w in outcome.withheld] == ["undecodable"]
+
+
+def test_the_default_pixel_limit_keeps_a_full_decode_small():
+    assert mcp_images.DEFAULT_MAX_PIXELS == 20_000_000
+    assert ImagePolicy(enabled=True).max_pixels == 20_000_000
+
+
+def test_line_wrapped_base64_is_delivered_without_its_whitespace():
+    compact = _encoded()
+    wrapped = "\r\n".join(compact[i : i + 20] for i in range(0, len(compact), 20)) + "\n"
+    outcome = _select(_result(RawImage("image/png", wrapped)))
+    assert [d.data for d in outcome.delivered] == [compact]
+
+
+def test_a_mime_type_with_parameters_is_read_by_its_type():
+    outcome = _select(_result(RawImage(" Image/PNG ; charset=x", _encoded())))
+    assert [d.mime_type for d in outcome.delivered] == ["image/png"]
+
+
+@pytest.mark.parametrize("configured", [float("inf"), float("-inf"), float("nan"), "1e999"])
+def test_a_non_finite_or_unreadable_setting_falls_back_to_the_default(monkeypatch, configured):
+    monkeypatch.setattr(switches, "switch_value", lambda name: True)
+    monkeypatch.setattr(instance_config, "get_value", lambda *keys, default=None: configured)
+    policy = image_policy()
+    assert policy.max_bytes == mcp_images.DEFAULT_MAX_BYTES
+    assert policy.max_pixels == mcp_images.DEFAULT_MAX_PIXELS
+
+
+def test_image_metadata_never_reaches_the_log_even_with_pillow_debug_on(caplog):
+    import zlib
+
+    marker = "patient-alice-private"
+    png = _with_chunk(_png_bytes(), b"iCCP", marker.encode() + b"\x00\x00" + zlib.compress(b"profile"))
+    caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger="PIL")
+    caplog.set_level(logging.DEBUG, logger="PIL.PngImagePlugin")
+    outcome = _select(_result(RawImage("image/png", base64.b64encode(png).decode())))
+    assert len(outcome.delivered) == 1
+    assert marker not in caplog.text
+
+
+def test_an_error_withheld_image_adds_no_summary_line():
+    outcome = _select(_result(_png(), is_error=True))
+    assert [w.reason for w in outcome.withheld] == ["error_result"]
+    assert image_summary(outcome) == ""
+
+
+def test_an_error_shaped_result_counts_as_an_error():
+    from src.mcp_images import effective_is_error
+
+    shaped = ToolCallResult(text='{"error": "not found"}', data={"error": "not found"}, is_error=False)
+    plain = ToolCallResult(text='{"rows": []}', data={"rows": []}, is_error=False)
+    text_only = ToolCallResult(text='{"error": "not found"}', data=None, is_error=False)
+    assert effective_is_error(shaped) is True
+    assert effective_is_error(text_only) is True
+    assert effective_is_error(plain) is False
+
+
+def test_the_tool_runtime_hands_delivered_images_to_the_model_and_keeps_them_out_of_the_transcript():
+    from mcp import types as mcp_types
+    from pydantic_ai.messages import BinaryContent, ToolReturn
+
+    from app.chat.tool_runtime_turn import AgnesToolset, Transcript
+    from src.mcp_tooling import passthrough_tool_result
+
+    data = _encoded()
+    result = passthrough_tool_result("chart", None, [{"mime_type": "image/png", "data": data}])
+
+    class _Session:
+        async def call_tool(self, name, arguments):
+            return result
+
+    toolset = AgnesToolset("http://agnes.invalid/mcp", "s1")
+    toolset._session = _Session()
+    returned = asyncio.run(toolset.call_tool("view", {}, None, None))
+    assert isinstance(returned, ToolReturn)
+    assert returned.return_value == "chart"
+    assert returned.content == [BinaryContent(data=base64.b64decode(data), media_type="image/png")]
+
+    plain = asyncio.run(
+        _call_plain(toolset, mcp_types.CallToolResult(content=[mcp_types.TextContent(type="text", text="ok")]))
+    )
+    assert plain == "ok"
+
+    transcript = Transcript()
+    transcript._calls["c1"] = {"type": "tool_call"}
+    transcript.result("c1", returned, False)
+    assert transcript.frames[-1]["result"] == "chart"
+    assert data not in repr(transcript.frames)
+
+
+async def _call_plain(toolset, result):
+    class _Session:
+        async def call_tool(self, name, arguments):
+            return result
+
+    toolset._session = _Session()
+    return await toolset.call_tool("ping", {}, None, None)
+
+
+def test_the_run_review_digest_names_an_image_without_its_bytes():
+    from pydantic_ai.messages import BinaryContent, ModelRequest, UserPromptPart
+
+    from app.chat.run_review import digest
+
+    raw = base64.b64decode(_encoded())
+    messages = [
+        ModelRequest(parts=[UserPromptPart(content="show the sales view")]),
+        ModelRequest(parts=[UserPromptPart(content=["chart", BinaryContent(data=raw, media_type="image/png")])]),
+    ]
+    work = digest(messages).work
+    assert "[image/png file]" in work
+    assert repr(raw)[2:30] not in work
+    assert base64.b64encode(raw).decode() not in work

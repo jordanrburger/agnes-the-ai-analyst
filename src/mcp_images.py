@@ -25,6 +25,27 @@ from connectors.mcp.client import (
 
 logger = logging.getLogger(__name__)
 
+
+class _BelowInfoDropped(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno >= logging.INFO
+
+
+_PILLOW_LOG_FILTER = _BelowInfoDropped()
+
+
+def _quiet_pillow_loggers() -> None:
+    names = ["PIL", *(name for name in logging.Logger.manager.loggerDict if name.startswith("PIL."))]
+    for name in names:
+        pillow_logger = logging.getLogger(name)
+        if _PILLOW_LOG_FILTER not in pillow_logger.filters:
+            pillow_logger.addFilter(_PILLOW_LOG_FILTER)
+
+
+_quiet_pillow_loggers()
+Image.init()
+_quiet_pillow_loggers()
+
 SWITCH = "mcp_passthrough_images"
 
 ALLOWED_TYPES = {"image/png": "PNG", "image/jpeg": "JPEG", "image/gif": "GIF", "image/webp": "WEBP"}
@@ -33,7 +54,7 @@ DEFAULT_MAX_BYTES = 3_500_000
 DEFAULT_MAX_CALL_BYTES = 7_000_000
 DEFAULT_MAX_COUNT = 4
 DEFAULT_MAX_SIDE = 8000
-DEFAULT_MAX_PIXELS = 40_000_000
+DEFAULT_MAX_PIXELS = 20_000_000
 
 CEILING_MAX_BYTES = IMAGE_MAX_ENCODED_BYTES * 3 // 4
 CEILING_MAX_CALL_BYTES = IMAGE_MAX_TOTAL_ENCODED_BYTES * 3 // 4
@@ -113,12 +134,18 @@ class ImageOutcome:
 NO_IMAGES = ImageOutcome()
 
 
+_ASCII_WHITESPACE = str.maketrans("", "", " \t\r\n\f\v")
+
+
 def _setting(name: str, default: int, ceiling: int) -> int:
     from app.instance_config import get_value
 
+    raw = get_value("mcp", name, default=default)
+    if isinstance(raw, float) and not math.isfinite(raw):
+        return default
     try:
-        configured = int(get_value("mcp", name, default=default))
-    except (TypeError, ValueError):
+        configured = int(raw)
+    except (TypeError, ValueError, OverflowError):
         return default
     if configured < 1:
         return default
@@ -141,35 +168,40 @@ def image_policy() -> ImagePolicy:
     )
 
 
-def _inspect(image: RawImage, policy: ImagePolicy) -> tuple[str | None, int]:
-    mime_type = image.mime_type.strip().lower()
-    expected = ALLOWED_TYPES.get(mime_type)
-    estimate = len(image.data) * 3 // 4
+def _media_type(declared: str) -> str:
+    return declared.split(";", 1)[0].strip().lower()
+
+
+def _inspect(image: RawImage, policy: ImagePolicy) -> tuple[str | None, int, str]:
+    expected = ALLOWED_TYPES.get(_media_type(image.mime_type))
+    data = image.data.translate(_ASCII_WHITESPACE)
+    estimate = len(data) * 3 // 4
     if expected is None:
-        return "unsupported_type", estimate
-    if len(image.data) > 4 * math.ceil(policy.max_bytes / 3) + 4:
-        return "too_large", estimate
+        return "unsupported_type", estimate, data
+    if len(data) > 4 * math.ceil(policy.max_bytes / 3) + 4:
+        return "too_large", estimate, data
     try:
-        raw = base64.b64decode(image.data, validate=True)
+        raw = base64.b64decode(data, validate=True)
     except (binascii.Error, ValueError):
-        return "bad_base64", estimate
+        return "bad_base64", estimate, data
     if not raw:
-        return "bad_base64", 0
+        return "bad_base64", 0, data
     if len(raw) > policy.max_bytes:
-        return "too_large", len(raw)
+        return "too_large", len(raw), data
     try:
         with Image.open(io.BytesIO(raw)) as opened:
             if opened.format != expected:
-                return "type_mismatch", len(raw)
+                return "type_mismatch", len(raw), data
             width, height = opened.size
             if width < 1 or height < 1 or max(width, height) > policy.max_side or width * height > policy.max_pixels:
-                return "bad_dimensions", len(raw)
+                return "bad_dimensions", len(raw), data
             if getattr(opened, "is_animated", False):
-                return "animated", len(raw)
-    except Exception as exc:  # noqa: BLE001
+                return "animated", len(raw), data
+            opened.load()
+    except Exception as exc:
         logger.info("an MCP image result could not be read (%s)", type(exc).__name__)
-        return "undecodable", len(raw)
-    return None, len(raw)
+        return "undecodable", len(raw), data
+    return None, len(raw), data
 
 
 def _all_withheld(result: ToolCallResult, reason: str, policy: ImagePolicy) -> ImageOutcome:
@@ -191,15 +223,16 @@ def select_images(
         return _all_withheld(result, "pii_masked_tool", policy)
     if is_error:
         return _all_withheld(result, "error_result", policy)
+    _quiet_pillow_loggers()
     delivered: list[DeliveredImage] = []
     withheld = [WithheldImage(omission.reason, omission.encoded_bytes * 3 // 4) for omission in omissions]
     total = 0
     for image in images:
         try:
-            reason, size = _inspect(image, policy)
-        except Exception as exc:  # noqa: BLE001
+            reason, size, data = _inspect(image, policy)
+        except Exception as exc:
             logger.info("an MCP image result could not be checked (%s)", type(exc).__name__)
-            reason, size = "undecodable", 0
+            reason, size, data = "undecodable", 0, ""
         if reason is None and len(delivered) >= policy.max_count:
             reason = "too_many"
         if reason is None and total + size > policy.max_call_bytes:
@@ -207,11 +240,17 @@ def select_images(
         if reason is not None:
             withheld.append(WithheldImage(reason, size))
             continue
-        delivered.append(DeliveredImage(image.mime_type.strip().lower(), image.data, size))
+        delivered.append(DeliveredImage(_media_type(image.mime_type), data, size))
         total += size
     return ImageOutcome(
         delivered=tuple(delivered), withheld=tuple(withheld), received=len(images) + len(omissions), policy=policy
     )
+
+
+def effective_is_error(result: ToolCallResult) -> bool:
+    from src.mcp_tooling import passthrough_payload_is_error
+
+    return bool(result.is_error) or passthrough_payload_is_error(result.text or "", result.data)
 
 
 async def screen_images(
@@ -248,6 +287,8 @@ def _reason_text(reason: str, policy: ImagePolicy) -> str:
 def image_summary(outcome: ImageOutcome) -> str:
     policy = outcome.policy
     if policy is None or not policy.enabled or not outcome.received:
+        return ""
+    if not outcome.delivered and all(image.reason == "error_result" for image in outcome.withheld):
         return ""
     parts: list[str] = []
     if outcome.delivered:

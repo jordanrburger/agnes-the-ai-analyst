@@ -3614,7 +3614,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "MCP access",
         "tier": "advanced",
-        "help": "Most pixels, width times height, in an image a tool may hand to the agent. Default 40,000,000.",
+        "help": "Most pixels, width times height, in an image a tool may hand to the agent. Default 20,000,000.",
     },
     "mcp.session_pool": {
         "label": "Keep MCP servers warm",

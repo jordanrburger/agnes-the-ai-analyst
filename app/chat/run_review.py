@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent, ModelRequestContext, ModelResponse, ModelRetry, RunContext, ToolOutput
 from pydantic_ai.capabilities import AbstractCapability, WrapModelRequestHandler
 from pydantic_ai.messages import (
+    BinaryContent,
     ModelMessage,
     RetryFeedbackPart,
     RetryPromptPart,
@@ -109,10 +110,16 @@ def reviewer_model() -> str:
     return route_model(WORKLOAD, REVIEW_PURPOSE, legacy_model=configured)
 
 
+def _without_file_bytes(value: Any) -> str:
+    if isinstance(value, BinaryContent):
+        return f"[{value.media_type} file]"
+    return str(value)
+
+
 def _text(value: Any) -> str:
     if isinstance(value, str):
         return value
-    return json.dumps(value, ensure_ascii=False, default=str)
+    return json.dumps(value, ensure_ascii=False, default=_without_file_bytes)
 
 
 def _call_text(part: ToolCallPart) -> str:

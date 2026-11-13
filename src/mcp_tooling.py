@@ -1658,7 +1658,10 @@ def tool_result_is_error(result: Any) -> bool:
     content = [block for block in content if getattr(block, "type", None) != "image"]
     if len(content) != 1:
         return False
-    text = getattr(content[0], "text", None)
+    return _text_is_error(getattr(content[0], "text", None))
+
+
+def _text_is_error(text: Any) -> bool:
     if not isinstance(text, str) or not text.lstrip().startswith("{") or '"error"' not in text:
         return False
     try:
@@ -1666,6 +1669,14 @@ def tool_result_is_error(result: Any) -> bool:
     except ValueError:
         return False
     return isinstance(payload, Mapping) and _payload_is_error(payload)
+
+
+def passthrough_payload_is_error(text: str, data: Any) -> bool:
+    if isinstance(data, Mapping):
+        return _payload_is_error(data)
+    if data is not None:
+        return False
+    return _text_is_error(text)
 
 
 _EVERYONE_SENTINEL = "everyone"

@@ -142,14 +142,15 @@ def test_a_short_credential_masked_in_the_error_document_keeps_it_valid_json():
     assert "abcd" not in document["token"]
 
 
-def _image_upstream(monkeypatch, *, is_error=False, pii_fields=None):
+def _image_upstream(monkeypatch, *, is_error=False, pii_fields=None, text=None):
     from connectors.mcp.client import RawImage, ToolCallResult
     from tests.test_mcp_images import _encoded
 
     image = RawImage("image/png", _encoded(size=(8, 8)))
 
     async def _fake(*_args, **_kwargs):
-        return ToolCallResult(text="view not found" if is_error else "", data=None, is_error=is_error, images=(image,))
+        body = text if text is not None else ("view not found" if is_error else "")
+        return ToolCallResult(text=body, data=None, is_error=is_error, images=(image,))
 
     monkeypatch.setattr(tg, "call_tool_async", _fake)
     monkeypatch.setattr("app.switches.switch_value", lambda name: name == "mcp_passthrough_images")
@@ -207,3 +208,12 @@ def test_forward_with_images_off_returns_only_the_text(monkeypatch):
     assert [block.type for block in out.content] == ["text"]
     assert out.content[0].text == ""
     assert recorded["image_withheld_reasons"] == ["switch_off"]
+
+
+def test_forward_withholds_images_from_an_error_shaped_result(monkeypatch):
+    image = _image_upstream(monkeypatch, text='{"error": "not found"}')
+    out, recorded = _forward_recording_images()
+    assert [block.type for block in out.content] == ["text"]
+    assert out.content[0].text == '{"error": "not found"}'
+    assert recorded["image_withheld_reasons"] == ["error_result"]
+    assert image.data not in repr(out)

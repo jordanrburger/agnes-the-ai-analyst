@@ -132,6 +132,7 @@ from app.chat.turn_usage import last_call_prompt_tokens
 from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED, completion_verified
+from src.mcp_images import without_image_data
 
 logger = logging.getLogger(__name__)
 
@@ -227,13 +228,6 @@ def _retry_after_seconds(resp: httpx.Response, body: Any) -> int | None:
     message = body.get("message") if isinstance(body, dict) else None
     named = [int(m.group(2) or m.group(1)) for m in _RETRY_SECONDS_IN_TEXT.finditer(str(message or ""))]
     return max(named) if named else None
-
-
-def _without_image_data(output: Any) -> Any:
-    from app.switches import switch_value
-    from src.mcp_images import SWITCH, without_image_data
-
-    return without_image_data(output) if switch_value(SWITCH) else output
 
 
 def _rate_limited_message(retry_after: int | None) -> str:
@@ -2360,7 +2354,7 @@ class KaiEngineHandle:
             if etype == "tool-output-available":
                 output = event.get("output")
                 if not isinstance(output, str):
-                    output = _without_image_data(output)
+                    output = without_image_data(output)
                 result = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
             else:
                 result = str(event.get("errorText", "") or "tool failed")

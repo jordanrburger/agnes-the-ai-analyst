@@ -11886,7 +11886,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "passthrough_image_max_pixels": {
             "kind": "int",
-            "default": 40000000,
+            "default": 20000000,
             "hint": (
                 "Most pixels (width times height) in an image an MCP tool may hand to the agent. "
                 "Between 1 and 100000000. Read per call."

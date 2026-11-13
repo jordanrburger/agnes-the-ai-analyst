@@ -1619,3 +1619,19 @@ def test_both_passthrough_paths_deliver_the_same_images_from_one_fixture(seeded_
     assert [block.type for block in path_a.content] == ["text", "image"]
     assert path_a.content == path_b.content
     assert path_b.content[1].data == result.images[0].data
+
+
+def test_invoke_withholds_images_from_an_error_shaped_result(seeded_app, monkeypatch):
+    from src.repositories import audit_repo
+
+    _seed_two_tools_two_groups()
+    _images_switch(monkeypatch, {"on": True})
+    with _upstream_returns(_image_result(text='{"error": "not found"}', data={"error": "not found"})):
+        r = _invoke(seeded_app["client"], seeded_app["admin_token"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["images"] == []
+    assert body["text"] == '{"error": "not found"}'
+    rows, _ = audit_repo().query(action="mcp.passthrough_call", limit=1)
+    params = rows[0]["params"] if isinstance(rows[0]["params"], dict) else json.loads(rows[0]["params"])
+    assert params["image_withheld_reasons"] == ["error_result"]

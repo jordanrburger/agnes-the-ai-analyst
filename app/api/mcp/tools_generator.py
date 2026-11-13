@@ -57,6 +57,7 @@ from src.artifacts.action_dispatch import (
 from src.mcp_tool_shape import passthrough_schema_problem
 from src.mcp_images import (
     begin_call_image_audit,
+    effective_is_error,
     end_call_image_audit,
     image_policy,
     record_call_images,
@@ -346,7 +347,7 @@ async def _forward_with_gates(
         logger.warning("mcp tool call to source %s failed: %s", call.source.get("id"), exc_summary(exc), exc_info=True)
         raise PassthroughRefusal(upstream_failure_text(exc, call.source, is_admin=call.caller_is_admin)) from exc
     images = await screen_images(
-        result, pii_fields=call.pii_fields, is_error=bool(result.is_error), policy=images_policy
+        result, pii_fields=call.pii_fields, is_error=effective_is_error(result), policy=images_policy
     )
     record_call_images(images)
     if result.is_error:

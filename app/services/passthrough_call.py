@@ -45,7 +45,7 @@ from connectors.mcp.client import (
 from src.agent_credentials import AgentCredentialUnavailable
 from src.artifacts.action_dispatch import DispatchRefused, action_recheck, forward_guarded, prepare_guard
 from src.audit_helpers import log_safe
-from src.mcp_images import NO_IMAGES, ImageOutcome, image_policy, screen_images
+from src.mcp_images import NO_IMAGES, ImageOutcome, effective_is_error, image_policy, screen_images
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 from src.request_memo import without_request_memo
@@ -388,7 +388,9 @@ async def call_passthrough(
         )
 
     pii_fields = tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None
-    images = await screen_images(result, pii_fields=pii_fields, is_error=bool(result.is_error), policy=images_policy)
+    images = await screen_images(
+        result, pii_fields=pii_fields, is_error=effective_is_error(result), policy=images_policy
+    )
     size = _response_bytes(result, ctx.max_response_bytes) if ctx.max_response_bytes is not None else 0
     if ctx.max_response_bytes is not None and (getattr(result, "too_large", False) or size > ctx.max_response_bytes):
         _audit_call(ctx, tool_id, tool, source, plan, result, images)
