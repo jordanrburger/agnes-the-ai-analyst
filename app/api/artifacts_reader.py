@@ -2727,7 +2727,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
 
 
 def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Place) -> Response | None:
-    if ctx.guest is not None or not viewer_links.opened_in_tab(request) or viewer_links.printing_once(request):
+    if not viewer_links.opened_in_tab(request) or viewer_links.printing_once(request):
         return None
     if request.query_params.get(viewer_links.STAY) == "1":
         stay = RedirectResponse(viewer_links.without_stay(request), status_code=302)
@@ -2735,6 +2735,8 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
         stay.headers["cache-control"] = "no-store"
         _keep_stay(stay, request, ctx.share_id)
         return stay
+    if ctx.guest is not None:
+        return None
     if _staying(request, ctx.share_id) or viewer_links.moving_inside_reader(request):
         return None
     from app.instance_config import get_artifact_viewer_enabled
