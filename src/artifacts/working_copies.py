@@ -444,27 +444,35 @@ class WorkingCopies:
         head = next((v for v in versions if int(v["number"]) == int(artifact["head_version"])), newest)
         return head, False
 
-    def edit_route(self, user_id: str, artifact: dict, page_id: str | None = None) -> tuple[str, str | None]:
+    def edit_route(self, user_id: str, artifact: dict, page_id: str | None = None) -> tuple[str, str | None, Any]:
         page_id = normalize_page_id(page_id, artifact["id"])
         if page_id is not None:
             _page, closed = self._page_gate(artifact["id"], page_id)
             if closed is not None:
-                return closed
+                return (*closed, None)
         existing = self.repo.get_for_artifact(artifact["id"], user_id, page_id)
         if existing is not None:
-            return self._route_for(str(existing.get("markdown") or ""))
+            route, reason = self._route_for(str(existing.get("markdown") or ""))
+            return route, reason, self._unpublished_at(existing)
         if page_id is not None:
-            return self._page_edit_route(artifact["id"], page_id)
+            return (*self._page_edit_route(artifact["id"], page_id), None)
         try:
             version, _ = self._seed_version(artifact)
         except NotFound:
-            return "none", None
+            return "none", None, None
         if version.get("source_type") != "markdown":
-            return "agnes", None
+            return "agnes", None, None
         stored = self.artifacts.read_source(artifact["id"], int(version["number"]))
         if stored is None:
-            return "agnes", None
-        return self._route_for(stored[1])
+            return "agnes", None, None
+        return (*self._route_for(stored[1]), None)
+
+    @staticmethod
+    def _unpublished_at(row: dict) -> Any:
+        published = row.get("published_revision")
+        if int(row["revision"]) <= int(published if published is not None else 1):
+            return None
+        return row.get("updated_at")
 
     def _page_gate(self, artifact_id: str, page_id: str) -> tuple[dict | None, tuple[str, str | None] | None]:
         if not pages_switch_on():

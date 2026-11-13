@@ -2018,6 +2018,7 @@ tr.is-expired,
 .side-panel__body--fill,
 .side-panel--docked__body.side-panel__body--fill {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
@@ -3068,13 +3069,87 @@ html[data-ui-layout='rail'] .container .sidenav-page {
   color: var(--ds-text-primary);
   background: var(--ds-state-hover);
 }
-.sidenav__item[aria-current='page'] {
-  color: var(--ds-state-selected-ink);
+.sidenav__item[aria-current='page'],
+.sidenav__item[aria-current='true'] {
+  color: var(--ds-primary-dark);
   font-weight: var(--fw-600, 600);
-  background: var(--ds-state-selected-bg);
+  background: var(--ds-primary-light);
 }
 .sidenav__select {
   display: none;
+}
+button.sidenav__item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--fs-13, 13px);
+  text-align: left;
+  cursor: pointer;
+}
+.sidenav__label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.sidenav__hint {
+  overflow: hidden;
+  font-size: var(--fs-12, 12px);
+  font-weight: var(--fw-400, 400);
+  color: var(--ds-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-sheet {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  gap: var(--space-5, 24px);
+  align-items: start;
+}
+.settings-sheet__nav {
+  position: sticky;
+  top: 0;
+}
+.settings-sheet__nav .sidenav__title {
+  display: none;
+}
+.settings-sheet__pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5, 24px);
+  min-width: 0;
+}
+.settings-sheet__pane .side-panel-section__title,
+.settings-sheet__pane .pattern-section :is(h2, h3) {
+  font-size: var(--fs-15, 15px);
+  font-weight: var(--fw-600, 600);
+  letter-spacing: -0.005em;
+}
+.settings-sheet__pane .setting-group__rows {
+  padding: 0 var(--space-3);
+  border-radius: var(--ds-radius-lg, 12px);
+  background: var(--ds-surface-sunken);
+}
+.settings-sheet__pane .setting-group__rows :is([class~='tw:bg-muted'], [data-variant='secondary']) {
+  background-color: rgb(var(--card));
+}
+.settings-sheet__pane .setting-group__rows [data-variant='secondary']:hover:not(:disabled) {
+  background-color: color-mix(in oklab, rgb(var(--card)), var(--ds-text-primary) 6%);
+}
+.settings-sheet__pane .setting-row__label {
+  font-weight: var(--fw-500, 500);
+}
+@media (max-width: 767px) {
+  .settings-sheet {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-sheet__nav .sidenav__item,
+  .settings-sheet__nav .sidenav__title {
+    display: none;
+  }
+  .settings-sheet__nav .sidenav__select {
+    display: block;
+  }
 }
 .sidenav__sep {
   margin: 6px 10px;
@@ -7728,6 +7803,20 @@ button.resource-chip:active {
   padding: 0 0 var(--space-4);
 }
 
+:is(.viewer-page, .artifact-editor) .side-panel__lead-title {
+  font-size: var(--fs-16, 16px);
+}
+
+:is(.viewer-page, .artifact-editor) .side-panel--docked .side-panel__lead {
+  align-items: center;
+  padding: 0 0 var(--space-3);
+  border-bottom: 0;
+}
+
+:is(.viewer-page, .artifact-editor) .side-panel-section__description {
+  font-size: var(--fs-13, 13px);
+}
+
 .side-panel__bar + .side-panel__lead {
   padding-top: var(--space-4);
   border-bottom: 0;
@@ -8186,6 +8275,13 @@ tr:hover .row-hover-reveal,
   .resource-name__expand svg {
     transition: none;
   }
+}
+
+.settings-sheet__pane label,
+.viewer-page__panel label {
+  font-size: var(--fs-14, 14px);
+  font-weight: var(--fw-500, 500);
+  color: var(--ds-text-primary);
 }
 
 [role='dialog'] > .modal-actions {
@@ -11616,6 +11712,47 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   flex-shrink: 1;
 }
 
+:where(#agnes-spa)
+  :is(
+    :is(.viewer-page, .artifact-editor) .side-panel--docked,
+    .viewer-page__panel,
+    .settings-sheet__pane
+  )
+  .state-panel--neutral {
+  justify-content: center;
+  padding: var(--space-5, 24px) var(--space-3, 12px);
+  border: 0;
+  background: transparent;
+  text-align: center;
+}
+:where(#agnes-spa)
+  :is(
+    :is(.viewer-page, .artifact-editor) .side-panel--docked,
+    .viewer-page__panel,
+    .settings-sheet__pane
+  )
+  .state-panel--neutral
+  .state-panel__text {
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-muted);
+}
+.settings-sheet__pane .apg-sechead__title {
+  font-size: var(--fs-15, 15px);
+  font-weight: var(--fw-600, 600);
+  letter-spacing: -0.005em;
+}
+.settings-sheet__pane td {
+  font-size: var(--fs-13, 13px);
+  vertical-align: middle;
+}
+.settings-sheet__pane .title-cell__link {
+  font-weight: var(--fw-500, 500);
+}
+.viewer-page__panel textarea,
+.artifact-editor .side-panel--docked textarea {
+  font-size: var(--fs-14, 14px);
+}
+
 .fbar-cat__toggle {
   display: flex;
   align-items: center;
@@ -11657,4 +11794,20 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   margin-inline-start: 0.25em;
   vertical-align: -0.0625em;
   flex-shrink: 0;
+}
+
+@media (hover: hover) {
+  .share-row .share-row__remove {
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .share-row:hover .share-row__remove,
+  .share-row:focus-within .share-row__remove {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .share-row .share-row__remove {
+    transition: none;
+  }
 }
