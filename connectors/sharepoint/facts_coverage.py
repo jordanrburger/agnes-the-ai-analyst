@@ -237,13 +237,18 @@ def _numeric(cell: str) -> bool:
     return bool(stripped) and bool(re.fullmatch(r"[-+(]?\d[\d.]*\)?", stripped))
 
 
-def tabular_export(units: Sequence[Unit]) -> bool:
-    rows = [unit for unit in units if unit.kind == "row"]
-    if len(rows) < EXPORT_MIN_ROWS:
-        return False
-    cells = [cell for row in rows for cell in row.cells]
-    data = sum(1 for cell in cells if _EMPTY_CELL.fullmatch(cell.strip()) or _numeric(cell))
-    return bool(cells) and data >= EXPORT_DATA_SHARE * len(cells)
+def export_tables(units: Sequence[Unit]) -> frozenset[int]:
+    rows_of: dict[int, list[Unit]] = defaultdict(list)
+    for unit in units:
+        if unit.kind == "row":
+            rows_of[unit.table or 0].append(unit)
+    out = set()
+    for table, rows in rows_of.items():
+        cells = [cell for row in rows for cell in row.cells]
+        data = sum(1 for cell in cells if _EMPTY_CELL.fullmatch(cell.strip()) or _numeric(cell))
+        if len(rows) >= EXPORT_MIN_ROWS and cells and data >= EXPORT_DATA_SHARE * len(cells):
+            out.add(table)
+    return frozenset(out)
 
 
 def _names_cell(cell: str, names: frozenset[str]) -> bool:
@@ -253,13 +258,15 @@ def _names_cell(cell: str, names: frozenset[str]) -> bool:
     return slug in names or any(len(n) >= 6 and (slug.startswith(n + "-") or n.startswith(slug + "-")) for n in names)
 
 
-def _named_row(row: Unit, names: frozenset[str], numbers: Sequence[float]) -> bool:
+def _named_row(row: Unit, names: frozenset[str], claims: Sequence[_Claim]) -> bool:
     words = [cell for cell in row.cells if not _EMPTY_CELL.fullmatch(cell.strip()) and not _numeric(cell)]
     named = [cell for cell in words if _names_cell(cell, names)]
     if len(named) != 1 or any(len(cell.strip()) > 3 for cell in words if cell not in named):
         return False
+    matched = frozenset(n for n in names if _names_cell(named[0], frozenset({n})))
+    owned = [n for c in claims if c.slugs & matched or c.names & matched for n in c.numbers]
     values = [n for cell in row.cells for n in numbers_in(normalise_text(cell)) if n >= 100 or n != int(n)]
-    return all(any(abs(v - n) < 1e-6 for n in numbers) for v in values)
+    return all(any(abs(v - n) < 1e-6 for n in owned) for v in values)
 
 
 def _part_of_rows(parts: Sequence[Sequence[str]], rows: Sequence[tuple[str, bool]]) -> list[dict[str, int]]:
@@ -307,7 +314,7 @@ def coverage_manifest(
     numbers = tuple(n for c in claims for n in c.numbers)
     names = frozenset(n for c in claims for n in c.names)
     name_words = frozenset(w for n in names for w in n.split("-") if len(w) >= 3)
-    export = tabular_export(units)
+    exports = export_tables(units)
     rows_skipped = 0
     flags: list[dict[str, Any]] = []
 
@@ -338,12 +345,12 @@ def coverage_manifest(
         stats["rows"] += 1
         quoting = unit_claims.get(index, [])
         stats["rows_quoted"] += int(bool(quoting))
-        tied = any(c.is_fact and _ties(unit, c) for c in quoting) or _named_row(unit, names, numbers)
+        tied = any(c.is_fact and _ties(unit, c) for c in quoting) or _named_row(unit, names, claims)
         stats["rows_tied"] += int(tied)
         row_lines.append((text[unit.start : unit.end].strip(), tied))
         if tied:
             continue
-        if export or _empty_row(unit):
+        if unit.table in exports or _empty_row(unit):
             rows_skipped += 1
             continue
         flag("table_row", index, unit.start, unit.end)
@@ -369,7 +376,8 @@ def coverage_manifest(
         "rows_tied": rows_tied,
         "rows_untied": rows - rows_tied,
         "rows_skipped": rows_skipped,
-        "tabular_export": export,
+        "tabular_export": bool(exports),
+        "export_tables": len(exports),
         "flag_counts": {kind: n for kind, n in sorted(Counter(str(f["kind"]) for f in flags).items())},
         "flagged_units": len(flagged),
         "flagged_chars": sum(int(end) - int(start) for start, end in flagged),

@@ -106,13 +106,18 @@ def test_spreadsheet_references_and_comma_pairs_are_not_flagged() -> None:
 
 def test_export_tables_empty_rows_and_named_mark_rows_are_not_flagged() -> None:
     export = "| Code | Qty | Cost |\n| --- | --- | --- |\n" + "".join(f"| C{i} | {i} | NaN |\n" for i in range(25))
-    manifest = coverage.coverage_manifest(export, [], [])
-    assert manifest["tabular_export"] and manifest["rows_skipped"] == 25 and not manifest["flags"]
+    prose_table = "\n| Product | Material |\n| --- | --- |\n| Trail Pack | Waxed Canvas |\n"
+    manifest = coverage.coverage_manifest(export + prose_table, [], [])
+    assert manifest["export_tables"] == 1 and manifest["rows_skipped"] == 25
+    assert [f["kind"] for f in manifest["flags"]] == ["table_row"]
 
     text = "Owners of the plan are listed below.\n\n| Name | Role | Note |\n| --- | --- | --- |\n"
-    text += "| Ana Rivera | E | NaN |\n| NaN | NaN | NaN |\n| Ana Rivera | Bo Park | Lead |\n"
-    nodes = [{"id": "person:ana-rivera", "attrs": {"name": "Ana Rivera"}, "evidence": [{"quote": "Owners"}]}]
+    text += "| Ana Rivera | E | NaN |\n| NaN | NaN | NaN |\n| Ana Rivera | Bo Park | Lead |\n| Ana Rivera | x | 900 |\n"
+    nodes = [
+        {"id": "person:ana-rivera", "attrs": {"name": "Ana Rivera"}, "evidence": [{"quote": "Owners"}]},
+        {"id": "team:plan", "attrs": {"name": "Plan", "budget": 900}, "evidence": [{"quote": "the plan"}]},
+    ]
     manifest = coverage.coverage_manifest(text, nodes, [])
     rows = [text[f["start"] : f["end"]] for f in manifest["flags"] if f["kind"] == "table_row"]
-    assert rows == ["| Ana Rivera | Bo Park | Lead |"]
+    assert rows == ["| Ana Rivera | Bo Park | Lead |", "| Ana Rivera | x | 900 |"]
     assert not manifest["tabular_export"] and manifest["rows_skipped"] == 1
