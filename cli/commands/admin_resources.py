@@ -8,7 +8,6 @@ from cli.client import api_get, error_detail
 from cli.commands.doctor import _human_bytes
 
 
-
 def _pct(ratio) -> str:
     return f"{ratio * 100:.1f}%" if isinstance(ratio, (int, float)) else "?"
 
@@ -38,7 +37,7 @@ def render(data: dict) -> list[str]:
         )
     extracts = data.get("extracts") or {}
     lines += ["", f"Synced extracts: {_human_bytes(extracts.get('total_bytes'))}"]
-    for source in (extracts.get("sources") or []):
+    for source in extracts.get("sources") or []:
         lines.append(f"  {source['source']}: {_human_bytes(source['bytes'])} in {source['files']} files")
     memory = data.get("memory") or {}
     lines += [
