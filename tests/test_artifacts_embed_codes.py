@@ -815,11 +815,10 @@ def test_view_code_data_token_reads_as_the_reader_not_as_view_as(hosts, live_art
     assert [r["id"] for r in readers] == [OWNER] and not is_view_as(readers[0])
 
 
-def test_view_code_of_a_version_readers_do_not_see_carries_no_data_token(hosts, live_artifact, monkeypatch):
-    from app.api import artifacts_reader
-
-    monkeypatch.setattr(artifacts_reader, "reader_version", lambda artifact, repo=None: 0)
-    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}&view=1", headers=HTML)
+def test_view_code_of_a_version_readers_do_not_see_carries_no_data_token(hosts, live_artifact):
+    code = _view_code(hosts["main"])
+    live_artifact["head_version"] = 2
+    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}&view=1", headers=HTML)
     assert response.status_code == 200
     assert b"data-token" not in response.content
 
