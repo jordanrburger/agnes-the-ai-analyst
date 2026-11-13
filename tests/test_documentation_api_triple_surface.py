@@ -43,6 +43,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/me/shared-knowledge": ("knowledge-repo shared", "shared_with_me"),
     "/api/v1/me/shared-knowledge/search": ("knowledge-repo shared search", "shared_knowledge_search"),
     "/api/v1/me/shared-knowledge/{owner}/files/{path}": ("knowledge-repo shared read", "shared_knowledge_read"),
+    "/api/v1/me/knowledge-repository/shares": ("knowledge-repo shares", "my_shares"),
+    "/api/v1/me/knowledge-repository/share-reads": ("knowledge-repo share-reads", "my_share_reads"),
+    "/api/v1/me/knowledge-repository/shares/stop": ("knowledge-repo shares stop", "my_share_stop"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to
@@ -1671,6 +1674,10 @@ _EXEMPT: dict[str, str] = {
         "`agnes knowledge-repo create|status|delete`; no MCP tool, because an agent never creates or deletes "
         "a person's private git remote, and the tools that read it (search, read, links) arrive with the index "
         "and are offered only in a Private Session"
+    ),
+    "/api/v1/me/knowledge-repository/shares/clear-stop": (
+        "clearing a stop widens what is shared again, and Agnes only ever narrows a share; the owner's "
+        "`scoutctl kb share` calls it at their keyboard, so there is no Agnes CLI command and no MCP tool"
     ),
     "/api/me/knowledge-repository/capture": (
         "how far a person's own repository has been read into their personal notes is shown by "

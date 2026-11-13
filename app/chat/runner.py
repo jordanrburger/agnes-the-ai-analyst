@@ -442,6 +442,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "marketplace_search",
         "metric_get",
         "metrics_list",
+        "my_share_reads",
+        "my_shares",
         "notifications_list",
         "past_conversations_search",
         "knowledge_repository_links",
