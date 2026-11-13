@@ -394,3 +394,36 @@ def test_a_restricted_principal_gets_no_summary_authorship_hint_on_the_detail_pa
     assert _page_context(world, artifact, BOB)["can_edit_summary"] is True
     agent = _principals(BOB, artifact["id"])["agent"]
     assert _as(world, agent, artifact, path="/page-context")["can_edit_summary"] is False
+
+
+def test_the_knowledge_bundle_describes_the_reader_version_to_readers(world):
+    world.switches["artifact_knowledge_spaces"] = True
+    artifact = _versions(world)
+    _approve(artifact, 1)
+    for who, number, summary in ((BOB, 1, "First summary"), (CAROL, 2, "Second summary")):
+        response = world.client.get(f"/api/artifacts/{artifact['id']}/knowledge", headers=world.tokens[who])
+        assert response.status_code == 200, response.text
+        bundle = response.json()
+        assert bundle["artifact"]["head_version"] == number, who
+        assert bundle["artifact"]["head_summary"] == summary, who
+        assert bundle["outline"]["version"] == number, who
+        assert bundle["as_of"]["head_version"] == number, who
+
+
+def test_the_collaborative_seat_reads_the_reader_versions_summary_to_a_reader(world, monkeypatch):
+    from app.api import collaborative_artifact as ca
+
+    artifact = _versions(world)
+    _approve(artifact, 1)
+    members = {BOB, CAROL}
+    monkeypatch.setattr(
+        "src.repositories.chat_channel_repo",
+        lambda: types.SimpleNamespace(
+            get_member=lambda channel_id, user_id: {"user_id": user_id} if user_id in members else None
+        ),
+    )
+    channel = {"id": "ch-seat", "kind": "collaborative_session", "artifact_id": artifact["id"]}
+    for who, number, summary in ((BOB, 1, "First summary"), (CAROL, 2, "Second summary")):
+        seat = types.SimpleNamespace(thread_id="th", turn_id="turn-1", actor_user_id=who, agent_id="agent-1")
+        out = ca.seat_session_artifact((seat, channel))
+        assert (out["version"], out["summary"]) == (number, summary), who
