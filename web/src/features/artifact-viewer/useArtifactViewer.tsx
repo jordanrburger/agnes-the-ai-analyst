@@ -392,7 +392,7 @@ export function useArtifactViewer(
       toast.error(
         'This page can’t be edited from here right now. It may be final, or editing may not be available to you.',
       )
-  }, [editAsked, data, mutateEditor, router, search.page])
+  }, [editAsked, data, id, mutateEditor, router, search.page])
 
   const act = useMutation({
     mutationFn: async (run: { kind: string; call: () => Promise<unknown>; done: string }) => {
