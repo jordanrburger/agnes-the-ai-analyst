@@ -136,7 +136,7 @@ export function sheetApi(csrfToken: string, fetcher: Fetcher = sessionFetch) {
           fetcher(url, {
             credentials: 'include',
             ...init,
-            headers: { 'X-CSRF-Token': csrfToken, ...(init.headers ?? {}) },
+            headers: { 'X-CSRF-Token': csrfToken, ...init.headers },
             signal: controller.signal,
           }),
           deadline,
@@ -163,7 +163,7 @@ export function sheetApi(csrfToken: string, fetcher: Fetcher = sessionFetch) {
   const json = <T>(url: string, init: RequestInit = {}): Promise<T> =>
     request(
       url,
-      { ...init, headers: { Accept: 'application/json', ...(init.headers ?? {}) } },
+      { ...init, headers: { Accept: 'application/json', ...init.headers } },
       async (response) => (await response.json()) as T,
     )
   const post = <T>(url: string, body: unknown) =>
