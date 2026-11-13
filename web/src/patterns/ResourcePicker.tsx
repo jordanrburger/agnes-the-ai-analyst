@@ -265,6 +265,24 @@ export function ResourcePicker({
     })),
   ]
   const leadNode = typeof lead === 'function' ? lead(chosen) : lead
+  const navItems = [
+    ...(showAll
+      ? [
+          {
+            value: ALL,
+            label: 'All',
+            count: total as number | null,
+            tile: <KindTile kind="library" size={20} />,
+          },
+        ]
+      : []),
+    ...listed.map((kind) => ({
+      value: kind.key,
+      label: kind.label,
+      count: kind.search ? null : pickable(kind.items ?? []),
+      tile: <KindTile kind={kind.glyph} size={20} />,
+    })),
+  ]
 
   function firstRow() {
     document
@@ -371,111 +389,152 @@ export function ResourcePicker({
         <StateView state="empty" message={empty} />
       ) : (
         <div className={kindMenu ? 'resource-picker resource-picker--kinds' : 'resource-picker'}>
-          {toolbar && (
-            <div className="resource-picker__tools">
-              {searchable && (
-                <div
-                  className="resource-picker__search"
-                  onKeyDown={(event) => {
-                    if (event.key !== 'ArrowDown') return
-                    event.preventDefault()
-                    firstRow()
+          {kindMenu && (
+            <nav className="resource-picker__nav" aria-label="Kind">
+              {navItems.map((entry) => (
+                <button
+                  key={entry.value}
+                  type="button"
+                  className="resource-picker__nav-item"
+                  aria-current={!reviewing && kindKey === entry.value ? 'true' : undefined}
+                  onClick={() => {
+                    setSnapshot(null)
+                    setKindKey(entry.value)
                   }}
                 >
-                  <ListSearch
-                    count={current?.search ? server.items.length : pickable(rows)}
-                    noun={noun}
-                    value={term}
-                    onChange={setTerm}
-                    id={SEARCH_ID}
-                    placeholder={
-                      current?.search ? `Search ${current.label.toLowerCase()}` : undefined
-                    }
-                  />
-                </div>
-              )}
-              {kindMenu && (
-                <div className="resource-picker__kind">
-                  <Select
-                    aria-label="Kind"
-                    items={kindOptions}
-                    value={kindKey}
-                    disabled={reviewing}
-                    onValueChange={(next) => next && setKindKey(next)}
-                  />
-                </div>
-              )}
-              <Button
-                variant={reviewing ? 'secondary' : 'invisible'}
-                size="small"
-                aria-pressed={reviewing}
+                  {entry.tile}
+                  <span className="resource-picker__nav-label">{entry.label}</span>
+                  {entry.count !== null && (
+                    <span className="resource-picker__nav-count">{entry.count}</span>
+                  )}
+                </button>
+              ))}
+              <hr className="resource-picker__nav-sep" />
+              <button
+                type="button"
+                className="resource-picker__nav-item"
+                aria-current={reviewing ? 'true' : undefined}
                 disabled={!reviewing && chosen.length === 0}
                 onClick={() => setSnapshot(reviewing ? null : chosen)}
               >
-                Selected {chosen.length}
-              </Button>
-            </div>
+                <KindTile kind="group" size={20}>
+                  <Check size={12} />
+                </KindTile>
+                <span className="resource-picker__nav-label">Selected</span>
+                <span className="resource-picker__nav-count">{chosen.length}</span>
+              </button>
+            </nav>
           )}
-          <div className="resource-picker__rows">
-            {list ??
-              groups.map((group) => {
-                const available = pickable(group.items)
-                const capped = !query && !expanded.has(group.key) && group.items.length > GROUP_LIMIT
-                return (
+          <div className="resource-picker__main">
+            {toolbar && (
+              <div className="resource-picker__tools">
+                {searchable && (
                   <div
-                    key={group.key}
-                    className="resource-picker__group"
-                    role="group"
-                    aria-label={group.label}
+                    className="resource-picker__search"
+                    onKeyDown={(event) => {
+                      if (event.key !== 'ArrowDown') return
+                      event.preventDefault()
+                      firstRow()
+                    }}
                   >
-                    {grouped && (
-                      <p className="resource-picker__label">
-                        {group.label}
-                        {available > 0 && (
-                          <span className="resource-picker__count">{available}</span>
-                        )}
-                      </p>
-                    )}
-                    <ul className="resource-picker__list">
-                      {(capped ? group.items.slice(0, GROUP_LIMIT) : group.items).map(renderRow)}
-                    </ul>
-                    {capped && (
-                      <div className="resource-picker__more">
-                        <Button
-                          variant="invisible"
-                          size="small"
-                          onClick={() => setExpanded((now) => new Set(now).add(group.key))}
-                        >
-                          Show all {group.items.length}
-                        </Button>
-                      </div>
-                    )}
+                    <ListSearch
+                      count={current?.search ? server.items.length : pickable(rows)}
+                      noun={noun}
+                      value={term}
+                      onChange={setTerm}
+                      id={SEARCH_ID}
+                      placeholder={
+                        current?.search ? `Search ${current.label.toLowerCase()}` : undefined
+                      }
+                    />
                   </div>
-                )
-              })}
-            {searching && server.failed && (
-              <StateView
-                state="failed"
-                message="Searching the larger kinds failed."
-                action={
-                  <Button variant="secondary" onClick={server.retry}>
-                    Try again
-                  </Button>
-                }
-              />
+                )}
+                {kindMenu && (
+                  <div className="resource-picker__compact">
+                    <div className="resource-picker__kind">
+                      <Select
+                        aria-label="Kind"
+                        items={kindOptions}
+                        value={kindKey}
+                        disabled={reviewing}
+                        onValueChange={(next) => next && setKindKey(next)}
+                      />
+                    </div>
+                    <Button
+                      variant={reviewing ? 'secondary' : 'invisible'}
+                      size="small"
+                      aria-pressed={reviewing}
+                      disabled={!reviewing && chosen.length === 0}
+                      onClick={() => setSnapshot(reviewing ? null : chosen)}
+                    >
+                      Selected {chosen.length}
+                    </Button>
+                  </div>
+                )}
+              </div>
             )}
-            {waiting && <StateView state="loading" message="Searching…" />}
-            {server.ready && (server.hasMore || server.loadingMore) && (
-              <Button
-                variant="secondary"
-                disabled={server.loadingMore || busy}
-                onClick={server.loadMore}
-              >
-                {server.loadingMore
-                  ? 'Loading…'
-                  : `Load more results (${server.items.length} of ${server.total})`}
-              </Button>
-            )}
+            <div className="resource-picker__rows">
+              {list ??
+                groups.map((group) => {
+                  const available = pickable(group.items)
+                  const capped =
+                    !query && !expanded.has(group.key) && group.items.length > GROUP_LIMIT
+                  return (
+                    <div
+                      key={group.key}
+                      className="resource-picker__group"
+                      role="group"
+                      aria-label={group.label}
+                    >
+                      {grouped && (
+                        <p className="resource-picker__label">
+                          {group.label}
+                          {available > 0 && (
+                            <span className="resource-picker__count">{available}</span>
+                          )}
+                        </p>
+                      )}
+                      <ul className="resource-picker__list">
+                        {(capped ? group.items.slice(0, GROUP_LIMIT) : group.items).map(renderRow)}
+                      </ul>
+                      {capped && (
+                        <div className="resource-picker__more">
+                          <Button
+                            variant="invisible"
+                            size="small"
+                            onClick={() => setExpanded((now) => new Set(now).add(group.key))}
+                          >
+                            Show all {group.items.length}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              {searching && server.failed && (
+                <StateView
+                  state="failed"
+                  message="Searching the larger kinds failed."
+                  action={
+                    <Button variant="secondary" onClick={server.retry}>
+                      Try again
+                    </Button>
+                  }
+                />
+              )}
+              {waiting && <StateView state="loading" message="Searching…" />}
+              {server.ready && (server.hasMore || server.loadingMore) && (
+                <Button
+                  variant="secondary"
+                  disabled={server.loadingMore || busy}
+                  onClick={server.loadMore}
+                >
+                  {server.loadingMore
+                    ? 'Loading…'
+                    : `Load more results (${server.items.length} of ${server.total})`}
+                </Button>
+              )}
+            </div>
           </div>
         </div>
       )}

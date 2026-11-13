@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -56,7 +56,8 @@ describe('ResourcePicker', () => {
     const { onSubmit } = picker()
     await user.click(screen.getByRole('checkbox', { name: /Orders/ }))
     await user.click(screen.getByRole('checkbox', { name: /SQL helper/ }))
-    await user.click(screen.getByRole('button', { name: 'Selected 2' }))
+    const nav = within(screen.getByRole('navigation', { name: 'Kind' }))
+    await user.click(nav.getByRole('button', { name: /Selected/ }))
     expect(screen.getAllByRole('checkbox')).toHaveLength(2)
     await user.click(screen.getByRole('button', { name: 'Grant 2' }))
     expect(onSubmit).toHaveBeenCalledWith([
