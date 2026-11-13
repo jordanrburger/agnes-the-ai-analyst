@@ -6,6 +6,7 @@ import {
   readArrival,
   reviewHref,
   stayOnReader,
+  utmTags,
   withVersion,
   withoutArrival,
 } from './arrival'
@@ -104,5 +105,18 @@ describe('documentHash', () => {
     for (const own of ['#rv-thread-t1', '#present', '#present=1', '#pd-watch', '#lifecycle'])
       expect(documentHash(own)).toBe('')
     expect(documentHash('#a"><script>')).toBe('')
+  })
+})
+
+describe('utmTags', () => {
+  it('keeps the five campaign tags the server accepts, in their order, and drops bad values', () => {
+    expect(
+      utmTags('?utm_campaign=q3&x=1&utm_source=mail&utm_medium=%01&utm_term=' + 'a'.repeat(101)),
+    ).toEqual([
+      ['utm_source', 'mail'],
+      ['utm_campaign', 'q3'],
+    ])
+    expect(utmTags('?utm_source=a&utm_source=b')).toEqual([['utm_source', 'a']])
+    expect(utmTags('')).toEqual([])
   })
 })

@@ -725,6 +725,23 @@ describe('artifact viewer reading', () => {
     await readingFrame()
   })
 
+  it('carries the link’s campaign tags into the reading frame so its visit is labelled', async () => {
+    const tagged = '?utm_source=newsletter&utm_medium=%01bad&utm_campaign=q3'
+    const minted: unknown[] = []
+    window.history.replaceState(null, '', tagged)
+    mount('read', {}, `/artifacts/${ID}${tagged}`)
+    handlers.set(`POST /api/artifacts/${ID}/embed-codes`, async (req) => {
+      minted.push(await req.json())
+      return json({ codes: { '2': 'c2' } })
+    })
+    await waitFor(() =>
+      expect(frameSrc()).toBe(
+        'https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1&utm_source=newsletter&utm_campaign=q3',
+      ),
+    )
+    expect(minted).toEqual([{ versions: [2], purpose: 'view' }])
+  })
+
   it('carries a section link into the document', async () => {
     window.history.replaceState(null, '', '#q3-totals')
     mount('read')
