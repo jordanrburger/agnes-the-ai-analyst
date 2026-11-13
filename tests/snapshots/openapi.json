@@ -38208,6 +38208,35 @@
         "title": "CommandEntry",
         "type": "object"
       },
+      "CommentImage": {
+        "properties": {
+          "marker": {
+            "description": "`agnes-asset:<sha256>`: write it into the comment as `![alt](agnes-asset:<sha256>)`.",
+            "title": "Marker",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sha256",
+          "marker",
+          "media_type",
+          "size"
+        ],
+        "title": "CommentImage",
+        "type": "object"
+      },
       "CommentStatusUpdate": {
         "properties": {
           "addressed_in_version": {
@@ -202335,6 +202364,81 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/comment-images": {
+      "post": {
+        "description": "Upload one image to attach to a comment or reply on this artifact.\n\nThe body is the raw image sent as `application/octet-stream` (a type a cross-site form cannot send, which is\nwhat stands in for a CSRF token). The type is decided from the bytes: PNG, JPEG, GIF or WebP, anything else\nanswers `415 not_an_image`; an image over `artifacts.limits.max_comment_image_bytes` (default 10 MiB) answers\n`413 image_too_large` while it streams. Whoever may comment on the artifact may upload, never an anonymous\ncaller. Answers the `marker` to write into the comment as `![alt](agnes-asset:<sha256>)`; the image shows once\nthe comment or reply is posted by the same person within a day, and only to people who can see that comment.\n`404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.",
+        "operationId": "upload_comment_image_api_artifacts__artifact_id__comment_images_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentImage"
+                }
+              }
+            },
+            "description": "You already uploaded the same image."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentImage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Comment Image",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/comments": {
       "get": {
         "description": "The threads of one page the caller may see (all of them, or only their\nown while comments are not visible to everyone \u2014 ``scope``), per-status\n``counts`` for that page, and ``may_comment``. ``page_id`` omitted means\nthe home page.",
@@ -202886,6 +202990,141 @@
           }
         },
         "summary": "Set Comment Status",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/images/{sha256}": {
+      "get": {
+        "description": "Stream an image attached to a comment thread to someone who can see that thread.\n\nSame visibility as `GET .../comments/{thread_id}`; the image must be linked to the thread or one of its\nreplies. Every refusal is the same empty `404`. Served inline with the locked-down asset headers.",
+        "operationId": "comment_image_api_artifacts__artifact_id__comments__thread_id__images__sha256__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/gif": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The image."
+          },
+          "206": {
+            "content": {
+              "image/gif": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The requested byte range."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "No such image in this thread, or the caller cannot see the thread."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Comment Image",
         "tags": [
           "artifacts"
         ]

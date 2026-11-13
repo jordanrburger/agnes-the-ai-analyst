@@ -7,7 +7,9 @@
     "0543_ops_turn_outcome_usage",
     "0544_semantic_dataset_links",
     "0545_jobs_finished_idx",
-    "0546_support_pull_state"
+    "0546_support_pull_state",
+    "0547_mcp_source_everyone_scope",
+    "0548_artifact_comment_asset_refs"
   ],
-  "stamp": "0549_directory_sync"
+  "stamp": "0551_directory_sync"
 }

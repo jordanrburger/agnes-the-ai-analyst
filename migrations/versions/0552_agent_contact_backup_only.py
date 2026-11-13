@@ -1,7 +1,7 @@
 """An Agent Contact made only by naming a backup.
 
-Revision ID: 0550_agent_contact_backup_only
-Revises: 0549_directory_sync
+Revision ID: 0552_agent_contact_backup_only
+Revises: 0551_directory_sync
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0550_agent_contact_backup_only"
-down_revision: str | None = "0549_directory_sync"
+revision: str = "0552_agent_contact_backup_only"
+down_revision: str | None = "0551_directory_sync"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

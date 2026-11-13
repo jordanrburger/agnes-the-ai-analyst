@@ -1329,6 +1329,7 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{artifact_id}/comments/{thread_id}/replies": "artifact.comment.reply",
     "PATCH /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.status",
     "DELETE /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.delete",
+    "POST /api/artifacts/{artifact_id}/comment-images": "artifact.comment.image_upload",
     "POST /api/admin/artifacts/{artifact_id}/transfer-ownership": "artifact.ownership.transfer",
     "POST /api/admin/artifacts/reassign": "artifact.ownership.bulk_reassign",
     "POST /api/admin/artifacts/{artifact_id}/code-review": "artifact.code_review.override",
@@ -1452,6 +1453,7 @@ POSTURE: dict[str, str] = {
     "POST /_pub/p/{share_id}/comments/{thread_id}/replies": "artifact.comment.reply",
     "POST /_pub/p/{share_id}/comments/{thread_id}/status": "artifact.comment.status",
     "DELETE /_pub/p/{share_id}/comments/{thread_id}": "artifact.comment.delete",
+    "POST /_pub/p/{share_id}/comment-images": "artifact.comment.image_upload",
     # A successful unlock is a real, security-relevant effect (this browser
     # proved it knows the password), so it is cataloged rather than exempt.
     # FAILED attempts are deliberately not audited: the surface is anonymous
@@ -2758,6 +2760,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/assets": "artifact.read",
     "GET /api/artifacts/{artifact_id}/assets/{sha256}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/assets/{sha256}/preview": "exempt:noise",
+    "GET /api/artifacts/{artifact_id}/comments/{thread_id}/images/{sha256}": "exempt:noise",
     "GET /api/artifacts/{artifact_id}/pages/{page_id}/outline": "artifact.read",
     "GET /api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/agent-content-grants": "artifact.read",
@@ -2813,6 +2816,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/source": "exempt:noise",
     "GET /_pub/p/{share_id}/cover.{ext}": "exempt:noise",
     "GET /_pub/p/{share_id}/assets/{sha256}": "exempt:noise",
+    "GET /_pub/p/{share_id}/comments/{thread_id}/images/{sha256}": "exempt:noise",
     "GET /_pub/p/{share_id}/review": "exempt:noise",
     "GET /_pub/p/{share_id}/respond": "exempt:noise",
     "GET /_pub/p/{share_id}/review/frame": "exempt:noise",

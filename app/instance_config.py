@@ -3713,6 +3713,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_asset_bytes": 209715200,
     "max_asset_bytes_per_artifact": 5368709120,
     "max_assets_per_artifact": 5000,
+    "max_comment_image_bytes": 10485760,
     "max_concurrent_asset_uploads": 8,
     "asset_delete_grace_days": 7,
     "max_sections_per_revision": 2000,

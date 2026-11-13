@@ -173,6 +173,12 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
     "guest-reader.js": ("artifacts/guest-reader.js", "application/javascript; charset=utf-8"),
     "guest-reader.css": ("artifacts/guest-reader.css", "text/css; charset=utf-8"),
+    "guest-theme.js": ("artifacts/guest-theme.js", "application/javascript; charset=utf-8"),
+    "style-custom.css": ("style-custom.css", "text/css; charset=utf-8"),
+    "design-tokens.css": ("css/design-tokens.css", "text/css; charset=utf-8"),
+    "color-scales.css": ("css/color-scales.css", "text/css; charset=utf-8"),
+    "look-next.css": ("css/look-next.css", "text/css; charset=utf-8"),
+    "color-roles.css": ("css/color-roles.css", "text/css; charset=utf-8"),
     "guest-frame.js": ("artifacts/guest-frame.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
     "embeds.js": ("artifacts/embeds.js", "application/javascript; charset=utf-8"),
@@ -2735,6 +2741,26 @@ def _guest_contents(ctx: ReaderContext, page_id: str | None) -> list[dict]:
     return items
 
 
+class _GuestThemeConfig:
+    @staticmethod
+    def theme_overrides() -> dict[str, str]:
+        from app.instance_config import get_theme_css_overrides
+
+        return get_theme_css_overrides()
+
+    @staticmethod
+    def look_next_accent() -> dict[str, str] | None:
+        from app.instance_config import get_look_next_accent
+
+        return get_look_next_accent()
+
+
+def _guest_theme_head() -> str:
+    from app.web.shell_templates import templates
+
+    return templates.env.get_template("_theme.html").render(config=_GuestThemeConfig)
+
+
 def _guest_reader(
     request: Request,
     ctx: ReaderContext,
@@ -2745,7 +2771,13 @@ def _guest_reader(
 ) -> Response | None:
     if ctx.user is not None or ctx.read_only or not viewer_links.opened_in_tab(request, strict=True):
         return None
-    from app.instance_config import artifacts_config, get_artifact_viewer_enabled, get_instance_name
+    from app.instance_config import (
+        artifacts_config,
+        get_artifact_viewer_enabled,
+        get_instance_name,
+        get_instance_theme,
+    )
+    from app.web.look import look_mode
     from src.artifacts.reader_menu import READER_MENU_ITEMS
 
     pub = ctx.artifact
@@ -2796,6 +2828,9 @@ def _guest_reader(
         presentable=presentable,
         markdown_url=markdown_url,
         copy_url=_host_origin() + copy_path,
+        theme=get_instance_theme(),
+        look_next=look_mode() == "on",
+        theme_head=_guest_theme_head(),
         head_prefix=(_preview_snippet(ctx) + _ai_snippet(ctx, number)).decode("utf-8"),
     )
     response = HTMLResponse(page)
@@ -4585,6 +4620,12 @@ def _visible_threads(ctx: ReaderContext) -> list[dict]:
     return _service().list_comments(actor=ctx.service_actor, artifact_id=ctx.artifact_id)["data"]
 
 
+def _comment_images_on(ctx: ReaderContext) -> bool:
+    from src.artifacts import assets as asset_service
+
+    return ctx.actor is not None and asset_service.switch_on()
+
+
 @router.get("/p/{share_id}/comments", dependencies=[Depends(_require_host_scope)])
 def list_comments(
     status: str | None = None,
@@ -4617,6 +4658,7 @@ def list_comments(
             "scope": out["scope"],
             "counts": out["counts"],
             "may_comment": bool(out["may_comment"]) and not ctx.read_only,
+            "may_attach_images": bool(out["may_comment"]) and not ctx.read_only and _comment_images_on(ctx),
             "may_moderate": out["may_moderate"],
             "threads": _thread_payload(
                 out["data"],
@@ -4730,6 +4772,66 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
     )
     apply_chrome_headers(response)
     return response
+
+
+@router.post("/p/{share_id}/comment-images", dependencies=[Depends(_require_host_scope)])
+async def upload_comment_image(request: Request, ctx: ReaderContext = _READ) -> Response:
+    """Upload one image for a comment or reply: the raw bytes as
+    ``application/octet-stream``, a signed-in reader who may comment only."""
+    from app.artifacts import comment_image_upload
+
+    _require_comment_gate(ctx)
+    row, created, user_id = await comment_image_upload.receive(
+        request, svc=_service(), actor=ctx.service_actor, artifact=ctx.artifact
+    )
+    await asyncio.to_thread(
+        log_safe,
+        user_id=user_id,
+        action="artifact.comment.image_upload",
+        resource=f"artifact:{ctx.share_id}",
+        params={
+            "sha256": row["sha256"],
+            "size": int(row["size"]),
+            "deduplicated": not created,
+            "surface": "reader_host",
+        },
+    )
+    response = JSONResponse(comment_image_upload.body(row), status_code=201 if created else 200)
+    apply_chrome_headers(response)
+    return response
+
+
+def _reader_comment_image(ctx: ReaderContext, thread_id: str, sha256: str) -> dict | None:
+    from src.artifacts import assets as asset_service
+    from src.artifacts.asset_refs import HASH, assets_repo
+
+    repo = assets_repo()
+    if repo is None or not HASH.fullmatch(sha256) or not asset_service.switch_on():
+        return None
+    try:
+        stored = _service().get_comment(actor=ctx.service_actor, artifact_id=ctx.artifact_id, thread_id=thread_id)
+        _require_page_switch(ctx, stored.get("page_id"))
+    except ArtifactError:
+        return None
+    row: dict | None = repo.comment_image(ctx.artifact_id, thread_id, sha256)
+    return row
+
+
+@router.api_route(
+    "/p/{share_id}/comments/{thread_id}/images/{sha256}",
+    methods=["GET", "HEAD"],
+    dependencies=[Depends(_require_host_scope)],
+)
+async def comment_image(request: Request, thread_id: str, sha256: str, ctx: ReaderContext = _READ) -> Response:
+    """An image attached to a comment thread, for a reader who can see that
+    thread on this host's own pages; every refusal is the same empty 404."""
+    from app.artifacts import asset_delivery, comment_image_upload
+
+    site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if site not in ("", "same-origin", "none"):
+        return asset_delivery.not_found()
+    row = await asyncio.to_thread(_reader_comment_image, ctx, thread_id, sha256)
+    return await comment_image_upload.respond(request, row)
 
 
 @router.post("/p/{share_id}/comments/{thread_id}/replies", dependencies=[Depends(_require_host_scope)])

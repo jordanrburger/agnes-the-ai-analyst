@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0548_agent_units_capabilities"
-_THIS = "0549_directory_sync"
+_PREV = "0550_agent_units_capabilities"
+_THIS = "0551_directory_sync"
 
 _SOURCE = (
     "INSERT INTO org_sources (source, generated_at, imported_at, imported_by, row_count, matched_count, "
@@ -29,6 +29,11 @@ def _sources(engine) -> dict[str, tuple[str, str | None]]:
     with engine.connect() as conn:
         rows = conn.execute(sa.text("SELECT source, kind, imported_by FROM org_sources")).all()
     return {r[0]: (r[1], r[2]) for r in rows}
+
+
+def _source_names(engine) -> set[str]:
+    with engine.connect() as conn:
+        return {r[0] for r in conn.execute(sa.text("SELECT source FROM org_sources")).all()}
 
 
 def _attribute_sources(engine) -> dict[str, str]:
@@ -55,7 +60,7 @@ def test_downgrade_then_upgrade_moves_admin_edits_back_and_leaves_a_real_import_
         conn.execute(sa.text(_ATTRIBUTE), {"email": "edit@example.com", "source": "admin"})
 
     command.downgrade(cfg, _PREV)
-    assert "admin" not in _sources(pg_engine)
+    assert "admin" not in _source_names(pg_engine)
     assert _attribute_sources(pg_engine)["edit@example.com"] == "admin-edits-2"
 
     command.upgrade(cfg, _THIS)
