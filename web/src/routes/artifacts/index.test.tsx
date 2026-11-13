@@ -127,6 +127,7 @@ function mount(
   appsMerged = true,
   webEditor = false,
   viewer = false,
+  sheets = false,
 ) {
   handlers.set('GET /api/artifacts', listHandler())
   handlers.set('GET /api/artifacts/facets', () => json(FACETS))
@@ -154,6 +155,7 @@ function mount(
       apps: appsMerged,
       viewer,
       web_editor: webEditor,
+      sheets,
     },
   }
   const history = createMemoryHistory({ initialEntries: [url] })
@@ -349,6 +351,42 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(screen.getByRole('menuitem', { name: 'New artifact' }))
     expect(await screen.findByRole('dialog', { name: /New artifact/ })).toBeInTheDocument()
   })
+
+  it('lists a new Sheet whose import report was dismissed without a reload', async () => {
+    const user = userEvent.setup()
+    let created = false
+    mount(
+      {
+        'GET /api/artifacts': (req) =>
+          listHandler(created ? [...ROWS, artifact('sh1', 'Budget', 'draft')] : ROWS)(req),
+        'POST /api/artifacts/sheets': () => {
+          created = true
+          return json(
+            {
+              artifact: { ...artifact('sh1', 'Budget', 'draft'), content_kind: 'sheet' },
+              import_report: { dropped: ['charts'], error_cell_count: 0, error_cells: [] },
+            },
+            201,
+          )
+        },
+      },
+      '/artifacts',
+      false,
+      true,
+      false,
+      false,
+      true,
+    )
+    await screen.findByRole('searchbox', { name: 'Search artifacts' })
+    expect(screen.queryByText('Budget')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'New' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'New sheet' }))
+    await user.type(await screen.findByLabelText('Title'), 'Budget')
+    await user.click(screen.getByRole('button', { name: 'Create sheet' }))
+    const report = await screen.findByRole('dialog', { name: /Sheet created/ })
+    await user.click(within(report).getByRole('button', { name: /close/i }))
+    expect(await screen.findByText('Budget')).toBeInTheDocument()
+  }, 20_000)
 
   it('Sent to me keeps what was sent to you or your groups', async () => {
     const shared = [

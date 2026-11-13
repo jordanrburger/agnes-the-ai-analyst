@@ -1,8 +1,9 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
+import { KEYS as ARTIFACT_KEYS } from '../artifacts-filters/api'
 import { sheetApi, sheetEditorPath, type ImportReport } from './api'
 import { ImportReportView, XlsxPicker, sheetActionError } from './SheetDialogs'
 
@@ -26,9 +27,11 @@ export function NewSheetDialog({
   const [title, setTitle] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [rejected, setRejected] = useState(false)
+  const queryClient = useQueryClient()
   const create = useMutation({
     mutationFn: () => sheets.create(sheetTitle(title, file), file),
     onSuccess: (created) => {
+      void queryClient.invalidateQueries({ queryKey: ARTIFACT_KEYS.all })
       if (!hasIssues(created.import_report)) {
         window.location.assign(sheetEditorPath(created.artifact.id))
       }
