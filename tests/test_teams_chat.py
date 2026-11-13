@@ -199,6 +199,55 @@ def test_sink_sends_rich_answers_as_cards_and_plain_answers_as_text(outbox):
     assert "Paragraph 0 " not in text and "Paragraph 39 " in text and "Region 1" in text
 
 
+KPI_ANSWER = (
+    "Current MRR is **about $996.4K** for November 2026.\n\n"
+    "- Sum of gross MRR per month. [source: mrr_aggregated]\n"
+    "- Rows dated up to today. [source: unknown_ref]\n\n"
+    "```sources\ntable: mrr_aggregated\nheadline: Current MRR is about $996.4K for November 2026.\n"
+    "kpi: MRR | about $996.4K | ↓ $0.8K vs October 2026\nperiod: November 2026\ncompare: October 2026\n"
+    "filter: rows dated up to today | origin: judgment\n```"
+)
+KPI_SOURCES = {
+    "claims": [{"kind": "table", "ref": "mrr_aggregated", "verified": True}],
+    "card": {
+        "label": "MRR",
+        "value": "about $996.4K",
+        "change": "↓ $0.8K vs October 2026",
+        "period": "November 2026",
+        "compare": "October 2026",
+        "filters": [{"text": "rows dated up to today", "origin": "judgment"}],
+        "headline": "Current MRR is about $996.4K for November 2026.",
+        "data_as_of": "2026-11-13T06:02:11+00:00",
+    },
+}
+
+
+def test_sink_shows_the_answer_card_number_with_its_period_and_basis(outbox):
+    async def run(sources):
+        bridge = sink_mod.TeamsSinkBridge(
+            service_url=SERVICE_URL, conversation_id="a:1", chat_id="c1", web_base="https://agnes.test", brand="Agnes"
+        )
+        await bridge.send_json({"type": "assistant_message", "content": KPI_ANSWER, "sources": sources})
+        await bridge.close()
+
+    asyncio.run(run(KPI_SOURCES))
+    body = _card_body(outbox.cards[0])
+    assert body[0]["text"] == "Current MRR is **about $996.4K** for November 2026."
+    tile = body[1]
+    assert tile["type"] == "Container"
+    assert [i["text"] for i in tile["items"]] == ["MRR · November 2026", "about $996.4K", "↓ $0.8K vs October 2026"]
+    assert "[mrr_aggregated](https://agnes.test/catalog/t/mrr_aggregated)" in body[2]["text"]
+    assert "source:" not in body[2]["text"] and "unknown_ref" not in body[2]["text"]
+    assert body[-1]["text"] == (
+        "Based on: November 2026 · Compared with October 2026 · Data as of 13 Nov 2026, 06:02 UTC\n\n"
+        "Agnes chose: rows dated up to today"
+    )
+
+    del outbox.cards[:], outbox.sent[:]
+    asyncio.run(run({"claims": []}))
+    assert outbox.cards == [] and "[source: mrr_aggregated]" in outbox.sent[0]
+
+
 def test_sink_keeps_backticks_inside_code_intact(outbox):
     code = 'print("```")\nfence = chr(96) * 3'
     content = f"```python\n{code}\n```"

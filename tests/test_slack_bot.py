@@ -230,6 +230,33 @@ def test_slack_sink_rich_reply_streams_then_settles_into_a_card(monkeypatch):
     assert any(b.get("block_id") == "agnes_prompts" for b in stripped)
 
 
+def test_slack_card_shows_the_answer_card_number_and_basis():
+    from app.chat.reply_cards import build_reply_card, with_answer_card
+    from services.slack_bot.cards import card_blocks
+
+    answer = "Revenue was **4.2M EUR** in Q3 2026.\n\n- Without intercompany. [source: finance_revenue]"
+    sources = {
+        "claims": [{"kind": "table", "ref": "finance_revenue"}],
+        "card": {
+            "label": "Net revenue",
+            "value": "4.2M EUR",
+            "change": "↑ 6% vs Q2 2026",
+            "period": "Q3 2026",
+            "compare": "Q2 2026",
+            "filters": [],
+            "headline": "Revenue was 4.2M EUR in Q3 2026.",
+        },
+    }
+    card = with_answer_card(build_reply_card(answer), sources, web_base="https://agnes.test")
+    blocks = card_blocks(card)
+    kinds = [b["type"] for b in blocks]
+    assert kinds == ["section", "context", "header", "context", "section", "context"]
+    assert blocks[2]["text"]["text"] == "4.2M EUR"
+    assert blocks[3]["elements"][0]["text"] == "↑ 6% vs Q2 2026"
+    assert "<https://agnes.test/catalog/t/finance_revenue|finance_revenue>" in blocks[4]["text"]["text"]
+    assert blocks[-1]["elements"][0]["text"] == "Based on: Q3 2026 · Compared with Q2 2026"
+
+
 def test_slack_sink_nudges_to_the_web_for_an_unattended_approval(monkeypatch):
     """Slack renders no approve/deny card, so an unattended approval_request
     posts the reason plus the Continue-on-web button — otherwise the turn
