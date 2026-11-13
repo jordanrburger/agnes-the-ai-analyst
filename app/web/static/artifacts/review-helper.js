@@ -68,8 +68,12 @@
     "outline-width:3px;transition:background .3s}");
   (document.head || document.documentElement).appendChild(style);
 
+  function onPage(message) {
+    if (PAGE) { message.page = PAGE; }
+    return message;
+  }
+
   function post(message) {
-    if (PAGE && (message.type === "pub-select" || message.type === "pub-comment")) { message.page = PAGE; }
     try { parent.postMessage(message, ORIGIN); } catch (err) { /* detached */ }
   }
 
@@ -406,10 +410,10 @@
       prefix = flat.text.slice(Math.max(0, start - CTX), start);
       suffix = flat.text.slice(end, end + CTX);
     }
-    return {
+    return onPage({
       type: "pub-select", exact: exact, prefix: prefix, suffix: suffix,
       text: String(selection.toString()).slice(0, MAX_COPY)
-    };
+    });
   }
 
   var reported = false;
@@ -448,7 +452,7 @@
       event.preventDefault();
       event.stopPropagation();
       hideChip();
-      post({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix });
+      post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
     });
     document.documentElement.appendChild(button);
     chip = button;
