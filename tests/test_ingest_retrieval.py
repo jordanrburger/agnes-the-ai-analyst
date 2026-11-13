@@ -700,6 +700,33 @@ def test_search_with_meta_all_terms_database_error(e2e_env, monkeypatch, sqlstat
     assert excinfo.value.reason == "capped_no_match"
 
 
+@pytest.mark.parametrize(
+    ("filename", "text", "query", "expected"),
+    [
+        ("annual-report.txt", "annual report for the board", "annual report", ["annual-report.txt"]),
+        ("annualized.txt", "It is the latest update", "what is in annual report", None),
+    ],
+    ids=["named-file-is-returned", "substring-only-candidate-is-refused"],
+)
+def test_search_with_meta_all_terms_timeout_keeps_only_whole_word_filename_matches(
+    e2e_env, monkeypatch, filename, text, query, expected
+):
+    from src.ingest import retrieval
+
+    cid = _seed_files("rs-db-error-named", [(filename, [{"ordinal": 0, "text": text}])])
+    failing = _FailingCandidates(retrieval.corpus_chunks_repo(), _database_error("57014"))
+    monkeypatch.setattr(retrieval, "corpus_chunks_repo", lambda: failing)
+
+    if expected is None:
+        with pytest.raises(retrieval.SearchQueryTooBroad):
+            retrieval.search_with_meta(collection_scope([cid]), query)
+        return
+    meta = retrieval.search_with_meta(collection_scope([cid]), query)
+    assert meta["timed_out"] is True
+    assert [r["filename"] for r in meta["results"]] == expected
+    assert {r["matched_on"] for r in meta["results"]} == {"filename"}
+
+
 def test_search_query_too_broad_reports_which_reason(e2e_env, monkeypatch):
     """The two refusal reasons are distinguishable — a caller renders a
     different next step for "your query has no real word" than for "the cap
