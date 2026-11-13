@@ -4460,6 +4460,10 @@ _CONVERT_CHILD_MAX_RSS_MAX_MB = 65536
 # per spare per slot), not a tuned number.
 _CONVERT_SPARES_PER_SLOT_MIN = 0
 _CONVERT_SPARES_PER_SLOT_MAX = 8
+_CRAWLER_MAX_FILE_MB_MIN = 0
+_CRAWLER_MAX_FILE_MB_MAX = 10240
+_CRAWLER_ITEM_TIMEOUT_MIN_S = 0
+_CRAWLER_ITEM_TIMEOUT_MAX_S = 1800
 
 
 def _leaf_touched(patch: Any, path: tuple[str, ...]) -> bool:
@@ -4579,6 +4583,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 detail=(
                     f"extraction.timeout_s must be between {_EXTRACTION_TIMEOUT_MIN} and "
                     f"{_EXTRACTION_TIMEOUT_MAX} (got {timeout_s})"
+                ),
+            )
+
+    folder_reindex_timeout_s = patch.get("folder_reindex_timeout_s")
+    if folder_reindex_timeout_s is not None:
+        if not isinstance(folder_reindex_timeout_s, int) or isinstance(folder_reindex_timeout_s, bool):
+            raise HTTPException(status_code=422, detail="extraction.folder_reindex_timeout_s must be an integer")
+        if not (_EXTRACTION_TIMEOUT_MIN <= folder_reindex_timeout_s <= _EXTRACTION_TIMEOUT_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.folder_reindex_timeout_s must be between {_EXTRACTION_TIMEOUT_MIN} and "
+                    f"{_EXTRACTION_TIMEOUT_MAX} (got {folder_reindex_timeout_s})"
                 ),
             )
 
@@ -4769,6 +4786,20 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                         f"{_CONVERT_SPARES_PER_SLOT_MIN} and {_CONVERT_SPARES_PER_SLOT_MAX} "
                         f"(got {spares_per_slot}); 0 disables spares"
                     ),
+                )
+        for key, lo, hi, zero_means in (
+            ("max_file_mb", _CRAWLER_MAX_FILE_MB_MIN, _CRAWLER_MAX_FILE_MB_MAX, "no size limit"),
+            ("item_timeout_s", _CRAWLER_ITEM_TIMEOUT_MIN_S, _CRAWLER_ITEM_TIMEOUT_MAX_S, "no per-file time limit"),
+        ):
+            value = crawler.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise HTTPException(status_code=422, detail=f"extraction.crawler.{key} must be an integer")
+            if not (lo <= value <= hi):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"extraction.crawler.{key} must be between {lo} and {hi} (got {value}); 0 means {zero_means}",
                 )
 
 
@@ -9775,6 +9806,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "between 60 and 86400 (24h)."
             ),
         },
+        "folder_reindex_timeout_s": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "Hard ceiling on one folder reindex, in seconds. At expiry the reindex stops and "
+                "reports a timeout; files it already indexed stay indexed. Must be between 60 and "
+                "86400 (24h). Read on every reindex."
+            ),
+        },
         "stall_after_s": {
             "kind": "int",
             "default": 900,
@@ -9865,6 +9905,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "host-level OOM kill gets. 0 disables the watchdog outright. Linux only (reads "
                         "/proc/<pid>/status) — a no-op on any other platform. Read by the worker at the "
                         "start of each run — effective on the next run, no restart."
+                    ),
+                },
+                "max_file_mb": {
+                    "kind": "int",
+                    "default": 50,
+                    "hint": (
+                        "Largest file a crawl or folder reindex downloads, in MB, 0 to 10240. A larger "
+                        "file is skipped and counted under skipped_oversize in the run report. 0 means "
+                        "no size limit. Read at the start of each run, no restart."
+                    ),
+                },
+                "item_timeout_s": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": (
+                        "Base time one file's conversion may take, in seconds, 0 to 1800. Each file gets "
+                        "this plus 20 seconds per MB, up to 30 minutes; a file that runs over is stopped "
+                        "and counted as a failed file. 0 turns the limit off. Read at the start of each "
+                        "run, no restart."
                     ),
                 },
                 "convert_spares_per_slot": {
@@ -11734,6 +11793,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Signed-in readers of the same artifact document see each other's cursor and name, and the reader "
                 "menu shows who is reading now. Each reader chooses whether they are shown. OFF by default. "
                 "Takes effect on the next page load; open cursors close within 75 seconds."
+            ),
+        },
+        "artifact_guests": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_guests", False),
+            "hint": (
+                "Let a person outside the organization sign in to one artifact they were invited to, with a code "
+                "sent to their email. Needs email delivery. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "artifact_guests_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_guests_enabled", True),
+            "hint": (
+                "Emergency off for artifact guests: turning it off ends every guest session and unused sign-in "
+                "code at once, and they stay ended when it is turned on again. Members are not affected."
             ),
         },
         "artifact_embeds": {
@@ -14695,6 +14770,14 @@ def update_server_config(
         reset_cache()
         after = _load_current_instance_yaml()
         overlay_after = _read_overlay_leniently(config_path)
+        from src.artifacts.guests import record_switch_save as _record_artifact_guest_switches
+
+        try:
+            _record_artifact_guest_switches(before, after, actor_user_id=str(user.get("id") or "") or None)
+            artifact_guest_shutdown_failed = False
+        except Exception:
+            logger.exception("server-config: artifact guests were turned off but their sessions could not be ended")
+            artifact_guest_shutdown_failed = True
     rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Saving the usage-telemetry config resumes a paused flush (spec
@@ -14755,6 +14838,15 @@ def update_server_config(
         for section, patch in request.sections.items()
     }
     restart_required = any(effect != "live" for effect in sections_effect.values())
+    if artifact_guest_shutdown_failed:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "artifact_guests_shutdown_failed",
+                "message": "artifact guests are turned off and the setting is saved, but existing guest sessions "
+                "could not be ended; run End all guest sessions (POST /api/admin/artifact-guests/end-sessions)",
+            },
+        )
 
     return {
         "status": "ok",

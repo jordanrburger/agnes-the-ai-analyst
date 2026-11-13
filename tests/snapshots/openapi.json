@@ -56074,6 +56074,19 @@
         "title": "EmbeddingsOut",
         "type": "object"
       },
+      "EndGuestSessionsResponse": {
+        "properties": {
+          "epoch": {
+            "title": "Epoch",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "epoch"
+        ],
+        "title": "EndGuestSessionsResponse",
+        "type": "object"
+      },
       "EngineReplyRequest": {
         "description": "One final reply from the engine session, raw, for parsing.\n\nThe page owns the transcript (the session's frames are its), so the page\nsends the reply and the SERVER does the parsing: the trailer is model\noutput and the sanitizer is the trust boundary, exactly as on the\none-shot path. ``config`` and ``plugin_candidates`` mean what they mean\non :class:`BuilderTurnRequest`.",
         "properties": {
@@ -108876,6 +108889,19 @@
         "title": "RevokeBody",
         "type": "object"
       },
+      "RotateChallengeKeyResponse": {
+        "properties": {
+          "rotated": {
+            "title": "Rotated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "rotated"
+        ],
+        "title": "RotateChallengeKeyResponse",
+        "type": "object"
+      },
       "RotateSecretRequest": {
         "properties": {
           "secret": {
@@ -154986,6 +155012,118 @@
         "summary": "Migrate Analytics Backend",
         "tags": [
           "admin-analytics"
+        ]
+      }
+    },
+    "/api/admin/artifact-guests/challenge-key/rotate": {
+      "post": {
+        "description": "Replace the secret that guest sign-in codes and links are checked with, then end every guest session and unused code and link. The new value is never returned.",
+        "operationId": "rotate_guest_challenge_key_api_admin_artifact_guests_challenge_key_rotate_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotateChallengeKeyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Guest Challenge Key",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/artifact-guests/end-sessions": {
+      "post": {
+        "description": "End every artifact guest session and every unused guest sign-in code on this instance at once.",
+        "operationId": "end_guest_sessions_api_admin_artifact_guests_end_sessions_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndGuestSessionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "End Guest Sessions",
+        "tags": [
+          "admin"
         ]
       }
     },
