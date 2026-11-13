@@ -15,12 +15,14 @@ import {
   type ViewerPanel,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { AppLink } from '../../patterns/AppLink'
 import { embedSrc } from './embed'
 import { baseline, readSeen, whatChanged, writeSeen, type Seen } from '../artifact-reading/model'
 import { WatchChannelDialog } from '../artifacts-filters/WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { AccessExtras } from '../artifact-detail/AccessExtras'
 import { ShareRequests } from '../artifact-detail/ShareRequests'
+import { useRecordOpen } from '../artifact-detail/recentlyOpened'
 import { OfferBanner } from '../ownership-transfer/OfferBanner'
 import { TransferDialog } from '../ownership-transfer/TransferDialog'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
@@ -131,6 +133,10 @@ function panelFor(hash: string): string | null {
 function sheetTarget(hash: string): string | null {
   const key = hashKey(hash)
   return (SHEET_TARGETS as readonly string[]).includes(key) ? key : null
+}
+
+function shareTarget(hash: string): boolean {
+  return hashKey(hash) === 'access-requests'
 }
 
 export interface ArtifactViewerState {
@@ -254,6 +260,7 @@ export function useArtifactViewer(
   const [changesShut, setChangesShut] = useState(false)
   const [dialog, setDialog] = useState<ViewerDialog>(null)
   const [sharing, setSharing] = useState(false)
+  const [shareAsked, setShareAsked] = useState(() => shareTarget(window.location.hash))
   const [shareExtraDirty, setShareExtraDirty] = useState(false)
   const detailClient = useMemo(() => artifactDetailApi(api), [api])
   const [watching, setWatching] = useState(() => hashKey(window.location.hash) === 'pd-watch')
@@ -283,6 +290,7 @@ export function useArtifactViewer(
       if (next) setSettings(next)
       const tab = panelFor(window.location.hash)
       if (tab) setPanel(tab)
+      if (shareTarget(window.location.hash)) setShareAsked(true)
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
@@ -295,6 +303,14 @@ export function useArtifactViewer(
       if (!trashed) setSharing(true)
     }
   }, [viewer, settings, trashed])
+  useEffect(() => {
+    if (!viewer || !shareAsked) return
+    setShareAsked(false)
+    if (at(viewer.level, 'owner') && !trashed) setSharing(true)
+  }, [viewer, shareAsked, trashed])
+  const recentOn = bootstrap.switches?.artifact_recently_opened === true
+  const recentlyOpenedOn = useCallback(() => recentOn, [recentOn])
+  useRecordOpen(id, id, artifact.isSuccess && !trashed, detailClient.opened, recentlyOpenedOn)
 
   useEffect(() => {
     if (!data) return
@@ -1202,6 +1218,28 @@ export function useArtifactViewer(
   ) : null
 
   return { page, overlays }
+}
+
+export function ViewerUnavailable({ back = true }: { back?: boolean }) {
+  return (
+    <StateView
+      size="page"
+      state="not_found"
+      title="This artifact isn’t available to you"
+      message="It may have been deleted, or you may not have access. Ask the person who shared it with you."
+      action={
+        !back ? undefined : standalone() ? (
+          <Button variant="secondary" onClick={() => window.location.assign(backHref())}>
+            Back to Artifacts
+          </Button>
+        ) : (
+          <Button asChild variant="secondary">
+            <AppLink href={backHref()}>Back to Artifacts</AppLink>
+          </Button>
+        )
+      }
+    />
+  )
 }
 
 export function ViewerFailed() {

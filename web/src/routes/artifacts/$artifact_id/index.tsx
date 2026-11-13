@@ -1,7 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { spacePath, spaceViewHints, readerVersion } from '../../../features/artifact-detail/model'
 import { DetailPage, ViewerPage } from '../../../patterns'
-import { StateView } from '../../../patterns/StateView'
 import {
   useArtifactDetailPage,
   type ArtifactDetailSearch,
@@ -9,6 +8,7 @@ import {
 } from '../../../features/artifact-detail/useArtifactDetailPage'
 import {
   ViewerFailed,
+  ViewerUnavailable,
   useArtifactViewer,
 } from '../../../features/artifact-viewer/useArtifactViewer'
 import { searchFlag } from '../../../searchParams'
@@ -68,9 +68,7 @@ function ArtifactRoute() {
         bar={bootstrap.framed ? (entity) => ({ ...page.bar(entity), back: undefined }) : page.bar}
         loading="Loading artifact…"
         failed={<ViewerFailed />}
-        notFound={
-          <StateView size="page" state="not_found" message="This artifact no longer exists." />
-        }
+        notFound={<ViewerUnavailable back={!bootstrap.framed} />}
       >
         {overlays}
       </ViewerPage>

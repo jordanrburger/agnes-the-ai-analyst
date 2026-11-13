@@ -22,7 +22,8 @@
 - **Guest reader for outside readers of a public artifact link (with the `artifact_viewer` switch on).** A
   signed-out visitor who opens a public `/p/<share>` link in a browser tab gets a slim Agnes page: the
   viewer-style bar (title, version, status, owner and last update, Present, Comments with a sign-in prompt,
-  Sign in, and ⋯ with Copy link, Download as Markdown and Copy for ChatGPT or Claude), the expiry notice,
+  Sign in, and ⋯ with Copy link, Download as Markdown and Copy for ChatGPT or Claude), the date the link
+  stops working when it has an end date, the viewer's review-date notice when the viewer shows it,
   Contents for documents with Pages, and the author's document in a frame below the bar
   (`/p/<share>/guest/frame`, framed by the reader host only) instead of a floating menu button over it.
   The author's For readers choices still hide Present, Markdown and Copy for AI. Present

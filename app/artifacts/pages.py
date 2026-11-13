@@ -2436,7 +2436,8 @@ def guest_reader_page(
     version: int | None,
     latest_version: int | None,
     status: str,
-    expires_at: str | None,
+    link_ends_at: str | None,
+    valid_until: dict | None,
     owner_name: str,
     updated_at: object,
     contents: list[dict],
@@ -2470,10 +2471,16 @@ def guest_reader_page(
             f"You're reading Version {int(version or 0)}.</strong> The latest is Version {int(latest_version or 0)}. "
             f'<a href="{html.escape(latest, quote=True)}">Read the latest</a></span></div>'
         )
-    elif expires_at:
+    if link_ends_at:
         notices.append(
-            f'<div class="gr-notice" role="note">{_guest_icon("warn")}<span><strong>'
-            f"Available until {_guest_date(expires_at)}.</strong> After that this link may stop working.</span></div>"
+            f'<div class="gr-notice gr-notice--info" role="note">{_guest_icon("info")}<span><strong>'
+            f"This link stops working on {_guest_date(link_ends_at)}.</strong></span></div>"
+        )
+    if valid_until:
+        headline = "This may be out of date." if valid_until.get("ended") else "This is due for review soon."
+        notices.append(
+            f'<div class="gr-notice" role="note">{_guest_icon("warn")}<span><strong>{headline}</strong> '
+            f"Valid until {_guest_date(valid_until.get('date'))}. Check with its owner before relying on it.</span></div>"
         )
     show_present = presentable and "present" not in hidden
     show_comments = "comment" not in hidden
