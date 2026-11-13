@@ -25,6 +25,7 @@ ROUTING_TABLE = "llm_routes"
 INSTANCE_TABLES = (
     "instance_version",
     "instance_health",
+    "instance_chat",
     "memory_impact",
     "memory_impact_nodes",
     "llm_routes",

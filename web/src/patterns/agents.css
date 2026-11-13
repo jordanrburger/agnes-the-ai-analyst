@@ -788,7 +788,7 @@
   min-width: 0;
 }
 
-.agents-template__title h2 {
+.agents-template__name {
   margin: 0;
   font-size: var(--fs-20, 20px);
   font-weight: var(--fw-650, 650);

@@ -159,7 +159,7 @@ class ServerResourcesResponse(BaseModel):
 
 
 @router.get("/overview", response_model=DashboardOverviewResponse)
-async def dashboard_overview(_admin: dict = Depends(require_admin)) -> dict:
+def dashboard_overview(_admin: dict = Depends(require_admin)) -> dict:
     """The setup chain, the "Needs you" approval queues of `/admin` and the admin menu's waiting badges.
 
     Both are cheap repo counts, resolved on every call. ``setup`` is null only
@@ -194,7 +194,7 @@ async def dashboard_resources(_admin: dict = Depends(require_admin)) -> dict:
 
 
 @router.get("/signals", response_model=DashboardSignalsResponse)
-async def dashboard_signals(_admin: dict = Depends(require_admin)) -> dict:
+def dashboard_signals(_admin: dict = Depends(require_admin)) -> dict:
     """Signals in the "Needs fixing" zone that currently have something to say.
 
     Clear signals are omitted entirely rather than returned with ``count: 0``

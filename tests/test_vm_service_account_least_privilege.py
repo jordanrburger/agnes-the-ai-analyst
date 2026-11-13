@@ -310,7 +310,9 @@ EXPECTED_DEFINITIONS = {
         'optional(string, ""), ui_layout = optional(string, ""), theme = '
         'optional(string, ""), role = optional(string, "dev"), app_mem_limit = '
         'optional(string, "auto"), scheduler_mem_limit = optional(string, '
-        '"auto"), app_cpus = optional(string, "2.0"), scheduler_cpus = '
+        '"auto"), postgres_mem_limit = optional(string, ""), '
+        'caddy_mem_limit = optional(string, ""), app_cpus = '
+        'optional(string, "2.0"), scheduler_cpus = '
         'optional(string, "1.0"), dispatcher_enabled = optional(bool, false), '
         "data_apps_enabled = optional(bool, false), data_apps_subdomain_base = "
         'optional(string, ""), artifacts_host = optional(string, ""), '
@@ -362,7 +364,9 @@ EXPECTED_DEFINITIONS = {
         'optional(string, "caddy"), domain = optional(string, ""), '
         'domain_alias = optional(string, ""), ui_layout = optional(string, '
         '""), theme = optional(string, ""), app_mem_limit = optional(string, '
-        '"auto"), scheduler_mem_limit = optional(string, "auto"), app_cpus = '
+        '"auto"), scheduler_mem_limit = optional(string, "auto"), '
+        'postgres_mem_limit = optional(string, ""), caddy_mem_limit = '
+        'optional(string, ""), app_cpus = '
         'optional(string, "2.0"), scheduler_cpus = optional(string, "1.0"), '
         "dispatcher_enabled = optional(bool, false), data_apps_enabled = "
         "optional(bool, false), data_apps_subdomain_base = optional(string, "
