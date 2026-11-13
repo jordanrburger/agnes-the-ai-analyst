@@ -419,6 +419,514 @@ def second_pass_command(args: argparse.Namespace) -> int:
     return 0
 
 
+REPLAY_SUMMARY_FILE = "replay.json"
+REPLAY_DOCUMENTS_FILE = "replay_documents.jsonl"
+REPLAY_MODEL = "claude-haiku-5-5"
+TOP_LAYOUTS = 10
+PER_DOCUMENTS = 100_000
+
+
+class ReplayRefused(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class StoredDocument:
+    file_id: str
+    doc_id: str
+    collection_id: str
+    chunks: list[str]
+    claims: list[dict[str, Any]]
+
+
+def _attrs_of(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        value = json.loads(value or "{}")
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def rebuild_facts(
+    claims: Sequence[Mapping[str, Any]], aliases: Mapping[str, str]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    nodes: dict[str, dict[str, Any]] = {}
+    edges: dict[str, dict[str, Any]] = {}
+    missing: set[str] = set()
+
+    def name(fact_id: str) -> str:
+        if fact_id not in aliases:
+            missing.add(fact_id)
+        return aliases.get(fact_id, fact_id)
+
+    for claim in claims:
+        attrs = _attrs_of(claim.get("attrs"))
+        evidence = {"quote": str(claim.get("quote") or "")}
+        if claim.get("fact_id"):
+            node = nodes.setdefault(
+                str(claim["fact_id"]),
+                {"id": name(str(claim["fact_id"])), "type": claim.get("node_type"), "attrs": {}, "evidence": []},
+            )
+            node["attrs"] = {**attrs, **node["attrs"]}
+            node["evidence"].append(evidence)
+        elif claim.get("edge_id"):
+            edge = edges.setdefault(
+                str(claim["edge_id"]),
+                {
+                    "src": name(str(claim["src"])),
+                    "type": claim.get("edge_type"),
+                    "dst": name(str(claim["dst"])),
+                    "attrs": {},
+                    "evidence": [],
+                },
+            )
+            edge["attrs"] = {**attrs, **edge["attrs"]}
+            edge["evidence"].append(evidence)
+    return list(nodes.values()), list(edges.values()), len(missing)
+
+
+def replay_text(
+    chunks: Sequence[str], *, max_doc_chars: int, system_prompt_tokens: int, max_prompt_tokens: int
+) -> tuple[str, bool]:
+    from connectors.sharepoint.facts_extraction import _is_tabular_text, _token_char_budget
+    from src.repositories.graph_pg import CHUNK_JOIN_SEPARATOR
+
+    text = CHUNK_JOIN_SEPARATOR.join(chunks)
+    full = len(text)
+    text = text[:max_doc_chars]
+    budget = _token_char_budget(system_prompt_tokens, max_prompt_tokens, tabular=_is_tabular_text(text))
+    text = text[:budget]
+    return text, len(text) < full
+
+
+def document_record(
+    stored: StoredDocument, manifest: Mapping[str, Any], *, truncated: bool, aliases_missing: int, offsets: bool
+) -> dict[str, Any]:
+    record: dict[str, Any] = {
+        "file_id": stored.file_id,
+        "doc_id": stored.doc_id,
+        "collection_id": stored.collection_id,
+        "possibly_truncated": truncated,
+        "aliases_missing": aliases_missing,
+        **{
+            key: manifest[key]
+            for key in (
+                "chars",
+                "units",
+                "claims",
+                "facts",
+                "quotes",
+                "quotes_unlocated",
+                "units_quoted",
+                "rows",
+                "rows_quoted",
+                "rows_tied",
+                "rows_untied",
+                "flag_counts",
+                "flagged_units",
+                "flagged_chars",
+            )
+        },
+        "tables": [
+            {key: table.get(key) for key in ("layout", "columns", "rows", "rows_quoted", "rows_tied")}
+            for table in manifest["tables"]
+        ],
+    }
+    if offsets:
+        record["flags"] = sorted([str(f["kind"]), int(f["start"]), int(f["end"])] for f in manifest["flags"])
+    return record
+
+
+def _rates(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    from connectors.sharepoint.facts_coverage import FLAG_KINDS
+
+    documents = len(records)
+    flags = Counter[str]()
+    with_kind = Counter[str]()
+    for record in records:
+        flags.update(record["flag_counts"])
+        with_kind.update(kind for kind, n in record["flag_counts"].items() if n)
+    chars = sum(int(r["chars"]) for r in records)
+    rows = sum(int(r["rows"]) for r in records)
+
+    def share(part: float, whole: float) -> float | None:
+        return round(part / whole, 4) if whole else None
+
+    return {
+        "documents": documents,
+        "documents_flagged": sum(1 for r in records if r["flagged_units"]),
+        "documents_flagged_share": share(sum(1 for r in records if r["flagged_units"]), documents),
+        "flags": sum(flags.values()),
+        "flags_per_document": share(sum(flags.values()), documents),
+        "flags_by_kind": {kind: flags.get(kind, 0) for kind in FLAG_KINDS},
+        "flags_per_document_by_kind": {kind: share(flags.get(kind, 0), documents) for kind in FLAG_KINDS},
+        "documents_with_kind_share": {kind: share(with_kind.get(kind, 0), documents) for kind in FLAG_KINDS},
+        "chars": chars,
+        "flagged_chars": sum(int(r["flagged_chars"]) for r in records),
+        "flagged_chars_share": share(sum(int(r["flagged_chars"]) for r in records), chars),
+        "rows": rows,
+        "rows_untied": sum(int(r["rows_untied"]) for r in records),
+        "rows_untied_share": share(sum(int(r["rows_untied"]) for r in records), rows),
+        "quotes": sum(int(r["quotes"]) for r in records),
+        "quotes_unlocated": sum(int(r["quotes_unlocated"]) for r in records),
+    }
+
+
+def summarize(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    tables = [table for record in records for table in record["tables"] if table["rows"]]
+    rows_by_layout = Counter[str]()
+    tables_by_layout = Counter[str]()
+    for table in tables:
+        rows_by_layout[str(table["layout"])] += int(table["rows"])
+        tables_by_layout[str(table["layout"])] += 1
+    rows = sum(rows_by_layout.values())
+    top = rows_by_layout.most_common(TOP_LAYOUTS)
+    empty = [t for t in tables if not t["rows_quoted"]]
+    untied = [t for t in tables if not t["rows_tied"]]
+    collections = sorted({str(r["collection_id"]) for r in records})
+    return {
+        "overall": _rates(records),
+        "overall_untruncated": _rates([r for r in records if not r["possibly_truncated"]]),
+        "possibly_truncated": sum(1 for r in records if r["possibly_truncated"]),
+        "aliases_missing": sum(int(r["aliases_missing"]) for r in records),
+        "by_collection": {c: _rates([r for r in records if str(r["collection_id"]) == c]) for c in collections},
+        "layouts": {
+            "tables": len(tables),
+            "documents_with_tables": sum(1 for r in records if any(t["rows"] for t in r["tables"])),
+            "rows": rows,
+            "distinct": len(rows_by_layout),
+            "seen_once": sum(1 for n in tables_by_layout.values() if n == 1),
+            "top_rows_share": round(sum(n for _, n in top) / rows, 4) if rows else None,
+            "top": [{"layout": layout, "tables": tables_by_layout[layout], "rows": n} for layout, n in top],
+        },
+        "tables_kept_nothing": {
+            "tables": len(empty),
+            "tables_share": round(len(empty) / len(tables), 4) if tables else None,
+            "rows": sum(int(t["rows"]) for t in empty),
+            "rows_share": round(sum(int(t["rows"]) for t in empty) / rows, 4) if rows else None,
+            "tables_untied": len(untied),
+            "tables_untied_share": round(len(untied) / len(tables), 4) if tables else None,
+        },
+    }
+
+
+class StoredReader:
+    def __init__(self, dsn: str, *, timeout_ms: int, max_scan_rows: int) -> None:
+        import sqlalchemy as sa
+
+        self.sa = sa
+        options = f"-c default_transaction_read_only=on -c statement_timeout={int(timeout_ms)}"
+        self.engine = sa.create_engine(dsn, connect_args={"options": options})
+        self.max_scan_rows = max_scan_rows
+        self.largest_scan = 0
+        self.statements = 0
+
+    def _plan_nodes(self, plan: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+        out = [plan]
+        for child in plan.get("Plans") or []:
+            out.extend(self._plan_nodes(child))
+        return out
+
+    def rows(self, sql: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            if conn.execute(self.sa.text("SHOW transaction_read_only")).scalar_one() != "on":
+                raise ReplayRefused("the connection is not read-only")
+            explained = conn.execute(self.sa.text("EXPLAIN (FORMAT JSON) " + sql), dict(params)).scalar_one()
+            plan = (json.loads(explained) if isinstance(explained, str) else explained)[0]["Plan"]
+            for node in self._plan_nodes(plan):
+                if node.get("Node Type") != "Seq Scan":
+                    continue
+                relation = str(node.get("Relation Name") or "")
+                size = (
+                    conn.execute(
+                        self.sa.text("SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE relname = :r"),
+                        {"r": relation},
+                    ).scalar_one_or_none()
+                    or 0
+                )
+                self.largest_scan = max(self.largest_scan, int(size))
+                if size > self.max_scan_rows:
+                    raise ReplayRefused(
+                        f"the plan scans {relation} in full (~{size} rows, over --max-scan-rows {self.max_scan_rows}); "
+                        "ask the operator before running it"
+                    )
+            self.statements += 1
+            return [dict(row) for row in conn.execute(self.sa.text(sql), dict(params)).mappings().all()]
+
+    def documents(self, collections: Sequence[str]) -> list[dict[str, Any]]:
+        where = "WHERE cf.corpus_id = ANY(:collections)" if collections else ""
+        return self.rows(
+            "SELECT cf.id AS file_id, cf.corpus_id AS collection_id, cfs.source_doc_id AS doc_id "
+            "FROM corpus_files cf LEFT JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
+            f"{where} ORDER BY cf.id",
+            {"collections": list(collections)},
+        )
+
+    def batch(self, documents: Sequence[Mapping[str, Any]]) -> list[StoredDocument]:
+        ids = [str(d["file_id"]) for d in documents]
+        claims = self.rows(
+            "SELECT c.corpus_file_id, c.fact_id, c.edge_id, c.quote, c.attrs, n.type AS node_type, "
+            "e.src, e.type AS edge_type, e.dst FROM claims c "
+            "LEFT JOIN nodes n ON n.id = c.fact_id LEFT JOIN edges e ON e.id = c.edge_id "
+            "WHERE c.corpus_file_id = ANY(:ids) ORDER BY c.corpus_file_id, c.id",
+            {"ids": ids},
+        )
+        chunks = self.rows(
+            "SELECT file_id, text FROM corpus_chunks WHERE file_id = ANY(:ids) ORDER BY file_id, ordinal",
+            {"ids": ids},
+        )
+        fact_ids = sorted(
+            {str(c["fact_id"]) for c in claims if c["fact_id"]}
+            | {str(c[end]) for c in claims if c["edge_id"] for end in ("src", "dst") if c[end]}
+        )
+        aliases = (
+            self.rows(
+                "SELECT a.fact_id, a.natural_key, s.corpus_file_id FROM node_aliases a "
+                "LEFT JOIN node_alias_file_sources s ON s.type = a.type AND s.natural_key = a.natural_key "
+                "AND s.corpus_file_id = ANY(:ids) WHERE a.fact_id = ANY(:facts)",
+                {"ids": ids, "facts": fact_ids},
+            )
+            if fact_ids
+            else []
+        )
+        claims_of: dict[str, list[dict[str, Any]]] = {i: [] for i in ids}
+        for claim in claims:
+            claims_of[str(claim["corpus_file_id"])].append(claim)
+        chunks_of: dict[str, list[str]] = {i: [] for i in ids}
+        for chunk in chunks:
+            if str(chunk["text"] or "").strip():
+                chunks_of[str(chunk["file_id"])].append(str(chunk["text"]))
+        self.aliases = aliases
+        return [
+            StoredDocument(
+                file_id=str(d["file_id"]),
+                doc_id=str(d.get("doc_id") or d["file_id"]),
+                collection_id=str(d["collection_id"]),
+                chunks=chunks_of[str(d["file_id"])],
+                claims=claims_of[str(d["file_id"])],
+            )
+            for d in documents
+        ]
+
+    def aliases_for(self, file_id: str) -> dict[str, str]:
+        chosen: dict[str, tuple[bool, str]] = {}
+        for row in self.aliases:
+            key = (row["corpus_file_id"] != file_id, str(row["natural_key"]))
+            fact = str(row["fact_id"])
+            if fact not in chosen or key < chosen[fact]:
+                chosen[fact] = key
+        return {fact: key[1] for fact, key in chosen.items()}
+
+    def ontology_models(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for row in self.rows("SELECT slug, name, document_json FROM semantic_models ORDER BY name", {}):
+            document = row.get("document_json")
+            if isinstance(document, str):
+                document = json.loads(document)
+            for model in (document or {}).get("semantic_model") or []:
+                datasets = (model or {}).get("datasets") or []
+                if any(str((d or {}).get("source") or "").startswith("ontology_node_type:") for d in datasets):
+                    out.append({"slug": row.get("slug"), "name": row.get("name"), "model": model})
+        return out
+
+
+@dataclass(frozen=True)
+class ReplaySetup:
+    model: str
+    system_prompt: str
+    models: list[dict[str, Any]]
+    max_doc_chars: int
+    max_prompt_tokens: int
+
+
+def replay_setup(reader: Any, args: argparse.Namespace) -> ReplaySetup:
+    from connectors.sharepoint.facts_ontology import render_ontology
+    from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT, build_system_prompt
+
+    if args.lock:
+        inputs = load_inputs(args.lock, table_relationships=args.table_relationships)
+        models, system, model = inputs.models, inputs.system_prompt, inputs.model
+    else:
+        models = reader.ontology_models()
+        system = build_system_prompt(
+            DEFAULT_EXTRACTION_PROMPT, render_ontology(models), table_relationships=args.table_relationships
+        )
+        model = args.model
+    return ReplaySetup(model, system, models, args.max_doc_chars, args.max_prompt_tokens)
+
+
+def replay_document(
+    stored: StoredDocument, aliases: Mapping[str, str], setup: ReplaySetup, second: Any, *, offsets: bool
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    from connectors.sharepoint import facts_coverage as coverage
+    from connectors.sharepoint.facts_extraction import _approx_tokens, _DocResult, _Work
+    from src.llm_pricing import call_cost_usd
+
+    nodes, edges, missing = rebuild_facts(stored.claims, aliases)
+    text, truncated = replay_text(
+        stored.chunks,
+        max_doc_chars=setup.max_doc_chars,
+        system_prompt_tokens=_approx_tokens(setup.system_prompt),
+        max_prompt_tokens=setup.max_prompt_tokens,
+    )
+    manifest = coverage.coverage_manifest(text, nodes, edges)
+    record = document_record(stored, manifest, truncated=truncated, aliases_missing=missing, offsets=offsets)
+    if second is None or not manifest["flags"]:
+        return record, None
+    work = _Work(
+        file_id=stored.file_id,
+        doc_id=stored.doc_id,
+        collection_id=stored.collection_id,
+        filename=None,
+        path=None,
+        sha256="",
+        mapping={},
+        chunk_texts=list(stored.chunks),
+        user_message="",
+        sent_chars=len(text),
+    )
+    result = _DocResult(
+        work=work, nodes=nodes, edges=edges, dropped=0, retried=False, repaired=0, parse_errors=0, seconds=0.0
+    )
+    prepared = second.prepare(result)
+    calls = prepared.calls
+    usage = {
+        "calls": len(calls),
+        "units": sum(len(call.units) for call in calls),
+        "units_over_call_limit": len(prepared.state["unsent"]),
+        "input_tokens": sum(call.input_tokens for call in calls),
+        "output_tokens": sum(call.output_tokens for call in calls),
+        "usd": sum(
+            call_cost_usd(model=setup.model, input_tokens=c.input_tokens, output_tokens=c.output_tokens) for c in calls
+        ),
+        "usd_batch": sum(
+            call_cost_usd(model=setup.model, input_tokens=c.input_tokens, output_tokens=c.output_tokens, batch=True)
+            for c in calls
+        ),
+    }
+    record["second_pass_calls"] = usage["calls"]
+    return record, usage
+
+
+def second_pass_estimate(usages: Sequence[Mapping[str, Any]], documents: int, model: str) -> dict[str, Any]:
+    total = {
+        key: sum(u[key] for u in usages)
+        for key in ("calls", "units", "units_over_call_limit", "input_tokens", "output_tokens", "usd", "usd_batch")
+    }
+    scale = PER_DOCUMENTS / documents if documents else 0.0
+    return {
+        "model": model,
+        "documents": documents,
+        "documents_called": len(usages),
+        **{key: (round(value, 4) if isinstance(value, float) else value) for key, value in total.items()},
+        "usd_per_100k_documents": round(total["usd"] * scale, 2),
+        "usd_batch_per_100k_documents": round(total["usd_batch"] * scale, 2),
+    }
+
+
+def extraction_time_manifests(lock: Path, doc_ids: set[str]) -> dict[str, dict[str, Any]]:
+    from connectors.sharepoint import facts_coverage as coverage
+
+    inputs = load_inputs(lock, table_relationships=False)
+    out = {}
+    for result in first_pass_results(inputs):
+        if result.work.doc_id in doc_ids:
+            out[result.work.doc_id] = coverage.coverage_manifest(
+                coverage.document_text(result.work), result.nodes, result.edges
+            )
+    return out
+
+
+def compare_replay(records: Sequence[Mapping[str, Any]], reference: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    keys = ("chars", "units", "rows", "rows_quoted", "rows_tied", "flag_counts", "flagged_units", "flagged_chars")
+    differs: Counter[str] = Counter()
+    mismatched: list[dict[str, Any]] = []
+    matched = 0
+    for record in records:
+        expected = reference.get(str(record["doc_id"]))
+        if expected is None:
+            differs["no_reference"] += 1
+            continue
+        fields = [key for key in keys if record[key] != expected[key]]
+        flags = sorted([str(f["kind"]), int(f["start"]), int(f["end"])] for f in expected["flags"])
+        if record.get("flags") != flags:
+            fields.append("flag_offsets")
+        for key in ("claims", "quotes", "quotes_unlocated"):
+            if record[key] != expected[key]:
+                differs[f"{key}_only"] += 1
+        if fields:
+            differs.update(fields)
+            mismatched.append({"doc_id": record["doc_id"], "fields": fields})
+        else:
+            matched += 1
+    return {
+        "documents": len(records),
+        "matched": matched,
+        "mismatched": len(mismatched),
+        "fields": dict(sorted(differs.items())),
+        "examples": mismatched[:20],
+    }
+
+
+def replay_command(args: argparse.Namespace) -> int:
+    from connectors.sharepoint.facts_second_pass import SecondPass, SpendCap, attribute_holders
+
+    reader = StoredReader(args.dsn, timeout_ms=args.statement_timeout_ms, max_scan_rows=args.max_scan_rows)
+    setup = replay_setup(reader, args)
+    second = (
+        None
+        if args.no_second_pass
+        else SecondPass(
+            model=setup.model,
+            system_prompt=setup.system_prompt,
+            holders=attribute_holders(setup.models),
+            cap=SpendCap(0.0),
+        )
+    )
+    documents = reader.documents(args.collection)
+    if args.limit:
+        documents = documents[: args.limit]
+    args.out.mkdir(parents=True, exist_ok=True)
+    records: list[dict[str, Any]] = []
+    usages: list[dict[str, Any]] = []
+    without_claims = 0
+    without_text = 0
+    offsets = args.offsets or bool(args.compare_lock)
+    with (args.out / REPLAY_DOCUMENTS_FILE).open("w", encoding="utf-8") as handle:
+        for start in range(0, len(documents), args.batch):
+            for stored in reader.batch(documents[start : start + args.batch]):
+                if not stored.claims:
+                    without_claims += 1
+                    continue
+                if not stored.chunks:
+                    without_text += 1
+                    continue
+                record, usage = replay_document(
+                    stored, reader.aliases_for(stored.file_id), setup, second, offsets=offsets
+                )
+                records.append(record)
+                if usage is not None:
+                    usages.append(usage)
+                handle.write(json.dumps(record, sort_keys=True) + "\n")
+    summary: dict[str, Any] = {
+        "files": len(documents),
+        "files_without_claims": without_claims,
+        "files_without_text": without_text,
+        "system_prompt_fingerprint": hashlib.sha256(setup.system_prompt.encode()).hexdigest()[:16],
+        "ontology_models": len(setup.models),
+        "statements": reader.statements,
+        "largest_full_scan_rows": reader.largest_scan,
+        **summarize(records),
+    }
+    if second is not None:
+        summary["second_pass_dry_run"] = second_pass_estimate(usages, len(records), setup.model)
+    if args.compare_lock:
+        reference = extraction_time_manifests(args.compare_lock, {str(r["doc_id"]) for r in records})
+        summary["compare"] = compare_replay(records, reference)
+    (args.out / REPLAY_SUMMARY_FILE).write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    shown = {k: v for k, v in summary.items() if k != "by_collection"}
+    print(json.dumps(shown, indent=2, sort_keys=True))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="coverage_check")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -436,7 +944,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     second.add_argument("--doc", action="append", default=[])
     second.add_argument("--table-relationships", action="store_true")
     second.add_argument("--allow-prompt-drift", action="store_true")
+    replay = commands.add_parser(
+        "replay", help="the coverage manifest rebuilt read-only from an instance's stored claims"
+    )
+    replay.add_argument("--dsn", required=True)
+    replay.add_argument("--out", type=Path, required=True)
+    replay.add_argument("--collection", action="append", default=[])
+    replay.add_argument("--limit", type=int, default=0)
+    replay.add_argument("--batch", type=int, default=50)
+    replay.add_argument("--statement-timeout-ms", type=int, default=5000)
+    replay.add_argument("--max-scan-rows", type=int, default=100_000)
+    replay.add_argument("--max-doc-chars", type=int, default=120_000)
+    replay.add_argument("--max-prompt-tokens", type=int, default=150_000)
+    replay.add_argument("--model", default=REPLAY_MODEL)
+    replay.add_argument("--lock", type=Path)
+    replay.add_argument("--compare-lock", type=Path)
+    replay.add_argument("--table-relationships", action="store_true")
+    replay.add_argument("--no-second-pass", action="store_true")
+    replay.add_argument("--offsets", action="store_true")
     args = parser.parse_args(argv)
+    if args.command == "replay":
+        return replay_command(args)
     if not args.dry_run and args.provider != PROVIDER_SCRIPTED and args.max_usd <= 0:
         parser.error("a paid second pass needs --max-usd above 0")
     return second_pass_command(args)
