@@ -357,6 +357,7 @@ def test_page_embed_connect_src_names_the_socket_only_beside_a_presence_tag(
     client, world, reading, switches, live_cursors
 ):
     switches["artifact_live_cursors"] = live_cursors
+    world["service"].repo.update_settings(world["member"]["id"], reader_menu=True)
     plain = _view(client, world, _ticket(world, "p", number=2, page_id=world["page"]), flag="")
     view = _view(client, world, _ticket(world, "v", number=2, page_id=world["page"], purpose="view"))
     assert _connect_src(plain) == "connect-src 'none'"
@@ -371,6 +372,7 @@ def test_page_embed_connect_src_names_the_socket_only_beside_a_presence_tag(
 
 def test_a_page_view_code_minted_with_a_personal_token_is_not_attributed(client, world, reading, switches):
     switches["artifact_live_cursors"] = True
+    world["service"].repo.update_settings(world["member"]["id"], reader_menu=True)
     code = _ticket(world, "pat", number=2, page_id=world["page"], purpose="view", binding=TOKEN_BINDING)
     response = _view(client, world, code)
     assert response.status_code == 200, response.text
