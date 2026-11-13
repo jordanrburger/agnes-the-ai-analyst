@@ -988,6 +988,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_responder_reply_items",
+        purpose="rollout",
+        issue=7447,
+        introduced="2026-11-13",
+        config_keys=("features", "issue_responder_reply_items"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "With issue responders on, a reply by the reporter or a participant on a report assigned to a responder "
+            "group gives the group's members a Needs you item, one per report and person, unless the report is "
+            "resolved. A reply from the group or an admin, marking it waiting on the reporter, a resolve or a "
+            "reassign closes it. Not for a report assigned to the support tracker. Off: a reply "
+            "notifies nobody on the responding side, as before. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="issue_duplicates",
         purpose="rollout",
         issue=6172,
@@ -1119,6 +1139,25 @@ SWITCHES: tuple[Switch, ...] = (
             "is shortened, with a note saying so, before it reaches the chat model: a list "
             "keeps whole items with a count, anything else is cut as text. Off: results "
             "reach the model exactly as the source returned them."
+        ),
+    ),
+    Switch(
+        name="mcp_passthrough_images",
+        purpose="rollout",
+        issue=7430,
+        introduced="2026-11-13",
+        config_keys=("features", "mcp_passthrough_images"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An image a registered MCP source's tool returns reaches the agent as an image, "
+            "after a check of its type, size and dimensions (the mcp.passthrough_image_* settings). "
+            "Images from a tool with personal fields and from an error result are withheld. "
+            "Off: only the text of a tool result reaches the agent, as before."
         ),
     ),
     Switch(

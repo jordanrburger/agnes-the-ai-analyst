@@ -24,6 +24,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { VIEWER_KEYS } from './api'
+import { reviewHref } from './arrival'
 import { humanError, placeErrors } from '../../api/errorMessages'
 import { guestDiscussionNote, originallyLabel } from '../artifact-detail/comments'
 import { AddImageButton, useCommentImages } from '../artifact-detail/CommentImageDrop'
@@ -391,7 +392,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
   if (passage && ctx.reviewUrl)
     items.push({
       label: 'Open on the page',
-      href: `${ctx.reviewUrl}${t.version_number ? `?v=${t.version_number}` : ''}`,
+      href: reviewHref(ctx.reviewUrl, t.version_number),
       external: true,
     })
   if (ctx.manage && open) {

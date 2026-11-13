@@ -2167,11 +2167,14 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     from src.corporate_memory.allocation import MAX_TOTAL, REPOSITORY_SETTING_KEY, SETTING_KEYS, TOTAL_KEY
     from src.ingest.scan_ocr import MAX_CONCURRENCY as SCAN_OCR_MAX_CONCURRENCY
     from src.ingest.scan_ocr import MAX_PAGES_CEILING as SCAN_OCR_MAX_PAGES_CEILING
+    from src.mcp_images import SETTINGS as MCP_IMAGE_SETTINGS
     from src.mcp_tooling import MIN_PASSTHROUGH_MAX_CHARS
 
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     rules[("mcp", "passthrough_max_chars")] = (int, MIN_PASSTHROUGH_MAX_CHARS, None)
+    for key, (_default, ceiling) in MCP_IMAGE_SETTINGS.items():
+        rules[("mcp", key)] = (int, 1, ceiling)
     rules[("memory", TOTAL_KEY)] = (int, 0, MAX_TOTAL)
     for key in (*SETTING_KEYS.values(), REPOSITORY_SETTING_KEY):
         rules[("memory", key)] = (float, 0.0, 1.0)
@@ -4457,6 +4460,10 @@ _CONVERT_CHILD_MAX_RSS_MAX_MB = 65536
 # per spare per slot), not a tuned number.
 _CONVERT_SPARES_PER_SLOT_MIN = 0
 _CONVERT_SPARES_PER_SLOT_MAX = 8
+_CRAWLER_MAX_FILE_MB_MIN = 0
+_CRAWLER_MAX_FILE_MB_MAX = 10240
+_CRAWLER_ITEM_TIMEOUT_MIN_S = 0
+_CRAWLER_ITEM_TIMEOUT_MAX_S = 1800
 
 
 def _leaf_touched(patch: Any, path: tuple[str, ...]) -> bool:
@@ -4576,6 +4583,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 detail=(
                     f"extraction.timeout_s must be between {_EXTRACTION_TIMEOUT_MIN} and "
                     f"{_EXTRACTION_TIMEOUT_MAX} (got {timeout_s})"
+                ),
+            )
+
+    folder_reindex_timeout_s = patch.get("folder_reindex_timeout_s")
+    if folder_reindex_timeout_s is not None:
+        if not isinstance(folder_reindex_timeout_s, int) or isinstance(folder_reindex_timeout_s, bool):
+            raise HTTPException(status_code=422, detail="extraction.folder_reindex_timeout_s must be an integer")
+        if not (_EXTRACTION_TIMEOUT_MIN <= folder_reindex_timeout_s <= _EXTRACTION_TIMEOUT_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.folder_reindex_timeout_s must be between {_EXTRACTION_TIMEOUT_MIN} and "
+                    f"{_EXTRACTION_TIMEOUT_MAX} (got {folder_reindex_timeout_s})"
                 ),
             )
 
@@ -4766,6 +4786,20 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                         f"{_CONVERT_SPARES_PER_SLOT_MIN} and {_CONVERT_SPARES_PER_SLOT_MAX} "
                         f"(got {spares_per_slot}); 0 disables spares"
                     ),
+                )
+        for key, lo, hi, zero_means in (
+            ("max_file_mb", _CRAWLER_MAX_FILE_MB_MIN, _CRAWLER_MAX_FILE_MB_MAX, "no size limit"),
+            ("item_timeout_s", _CRAWLER_ITEM_TIMEOUT_MIN_S, _CRAWLER_ITEM_TIMEOUT_MAX_S, "no per-file time limit"),
+        ):
+            value = crawler.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise HTTPException(status_code=422, detail=f"extraction.crawler.{key} must be an integer")
+            if not (lo <= value <= hi):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"extraction.crawler.{key} must be between {lo} and {hi} (got {value}); 0 means {zero_means}",
                 )
 
 
@@ -9772,6 +9806,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "between 60 and 86400 (24h)."
             ),
         },
+        "folder_reindex_timeout_s": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "Hard ceiling on one folder reindex, in seconds. At expiry the reindex stops and "
+                "reports a timeout; files it already indexed stay indexed. Must be between 60 and "
+                "86400 (24h). Read on every reindex."
+            ),
+        },
         "stall_after_s": {
             "kind": "int",
             "default": 900,
@@ -9862,6 +9905,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "host-level OOM kill gets. 0 disables the watchdog outright. Linux only (reads "
                         "/proc/<pid>/status) — a no-op on any other platform. Read by the worker at the "
                         "start of each run — effective on the next run, no restart."
+                    ),
+                },
+                "max_file_mb": {
+                    "kind": "int",
+                    "default": 50,
+                    "hint": (
+                        "Largest file a crawl or folder reindex downloads, in MB, 0 to 10240. A larger "
+                        "file is skipped and counted under skipped_oversize in the run report. 0 means "
+                        "no size limit. Read at the start of each run, no restart."
+                    ),
+                },
+                "item_timeout_s": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": (
+                        "Base time one file's conversion may take, in seconds, 0 to 1800. Each file gets "
+                        "this plus 20 seconds per MB, up to 30 minutes; a file that runs over is stopped "
+                        "and counted as a failed file. 0 turns the limit off. Read at the start of each "
+                        "run, no restart."
                     ),
                 },
                 "convert_spares_per_slot": {
@@ -11313,6 +11375,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "tracker holds. OFF by default. Takes effect on the next request."
             ),
         },
+        "issue_responder_reply_items": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_responder_reply_items", False),
+            "hint": (
+                "With responder queues on, a reply by the reporter or a participant gives the responder group a "
+                "Needs you item until someone in the group or an admin answers, or the report is resolved or reassigned. OFF by "
+                "default. Takes effect on the next request."
+            ),
+        },
         "issue_duplicates": {
             "kind": "bool",
             "default": _flag_default("features", "issue_duplicates", False),
@@ -11428,6 +11499,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Shorten a tool result from a registered MCP source that is larger than "
                 "mcp.passthrough_max_chars before it reaches the chat model. OFF by default: "
                 "results reach the model unchanged. Takes effect on the next tool call."
+            ),
+        },
+        "mcp_passthrough_images": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_passthrough_images", False),
+            "hint": (
+                "Let an image returned by a registered MCP source's tool reach the agent as an "
+                "image, checked against the mcp.passthrough_image_* limits. Images from a tool with "
+                "personal fields and from an error result are withheld. OFF by default: only the "
+                "text of a tool result reaches the agent. Takes effect on the next tool call."
             ),
         },
         "home_dashboard_enabled": {
@@ -11977,6 +12058,47 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "may hand to the model. A bigger result is cut to this size and says so. "
                 "Used when the MCP result cap switch is on; at least 1000. A smaller value is refused. "
                 "Read per call, so a change applies to the next one."
+            ),
+        },
+        "passthrough_image_max_bytes": {
+            "kind": "int",
+            "default": 3500000,
+            "hint": (
+                "Largest image, in bytes, that a registered MCP source's tool may hand to the agent. "
+                "A bigger image is withheld, never cut. Used when MCP image results are on; between 1 "
+                "and 7500000. Read per call."
+            ),
+        },
+        "passthrough_image_max_call_bytes": {
+            "kind": "int",
+            "default": 7000000,
+            "hint": (
+                "Largest total size, in bytes, of the images one MCP tool result may hand to the agent; "
+                "images past it are withheld. Between 1 and 30000000. Read per call."
+            ),
+        },
+        "passthrough_image_max_count": {
+            "kind": "int",
+            "default": 4,
+            "hint": (
+                "Most images one MCP tool result may hand to the agent; the rest are withheld. "
+                "Between 1 and 20. Read per call."
+            ),
+        },
+        "passthrough_image_max_side": {
+            "kind": "int",
+            "default": 8000,
+            "hint": (
+                "Longest side, in pixels, of an image an MCP tool may hand to the agent. "
+                "Between 1 and 16000. Read per call."
+            ),
+        },
+        "passthrough_image_max_pixels": {
+            "kind": "int",
+            "default": 20000000,
+            "hint": (
+                "Most pixels (width times height) in an image an MCP tool may hand to the agent. "
+                "Between 1 and 100000000. Read per call."
             ),
         },
         "session_pool": {

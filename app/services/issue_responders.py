@@ -5,7 +5,7 @@ from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from src.issue_responders import active_rubric, live_targets, responds_to
+from src.issue_responders import active_rubric, live_targets, reply_items_on, responds_to
 from src.issue_triage import (
     DEFAULT_RESPONDER_NAME,
     MOVE_FAILED,
@@ -34,8 +34,10 @@ TRIAGE_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED)
 TRIAGE_CONTEXT_KEYS = ("triage_responder", "passed_on_by", "passed_on_at", "reported_at")
 
 KIND = "issue_responder"
+REPLY_KIND = "issue_responder_reply"
 TARGET_TYPE = "issue_report"
 RESOLVED = "Resolved"
+ANSWERED = "Answered"
 MOVED_ON = "Assigned to another responder"
 SWITCHED_OFF = "Responder queues are off"
 
@@ -305,11 +307,11 @@ def _members_who_see(group_id: str | None, row: Mapping[str, Any]) -> list[str]:
     return [member_id for member_id in _holders(group_id, row) if member_id not in admins]
 
 
-def _payload(row: Mapping[str, Any], responder: Responder, version: int) -> dict[str, Any]:
+def _payload(row: Mapping[str, Any], kind: str, key: str, title: str) -> dict[str, Any]:
     return {
-        "kind": KIND,
-        "event_key": event_key(str(row["id"]), version),
-        "title": f"Report #{row['number']} is assigned to {responder.name}"[:200],
+        "kind": kind,
+        "event_key": key,
+        "title": title[:200],
         "body": "Reply to it, resolve it, or reassign it.",
         "url": f"/me/issues?scope=assigned&report={row['id']}",
         "target_type": TARGET_TYPE,
@@ -321,12 +323,64 @@ def close_items(issue_id: str, resolution: str) -> None:
     from app.notifications import resolve_target_notifications
 
     resolve_target_notifications(KIND, TARGET_TYPE, issue_id, resolution)
+    resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, resolution)
+
+
+def _reporter_spoke_last(issue_id: str) -> bool:
+    from src.repositories import issue_reports_repo
+
+    return issue_reports_repo().last_word(issue_id) in ("reporter", "participant")
+
+
+def close_reply_items(issue_id: str, by_user_id: str | None, *, after_reply: bool = False) -> None:
+    from app.notifications import resolve_target_notifications
+
+    if after_reply and _reporter_spoke_last(issue_id):
+        return
+    resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, ANSWERED, by_user_id=by_user_id)
+
+
+def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
+    try:
+        if not reply_items_on():
+            return
+        rubric = active_rubric()
+        if rubric is None:
+            return
+        from app.notifications import inbox_envelope, publish_notification
+        from src.repositories import issue_reports_repo, issue_triage_repo, notifications_inbox_repo
+
+        issue_id = str(row["id"])
+        current = issue_reports_repo().get(issue_id)
+        if current is None or current.get("status") == "resolved" or not _reporter_spoke_last(issue_id):
+            return
+        triage = issue_triage_repo().get(issue_id)
+        if triage is None or triage.get("responder_kind") != "group":
+            return
+        group_id = resolve_responder(rubric, triage["responder_id"]).group_id
+        members = [m for m in _members_who_see(group_id, row) if m != author_id]
+        if not members:
+            return
+        inbox = notifications_inbox_repo()
+        waiting = {user for user, _ in inbox.open_target_pairs(REPLY_KIND, TARGET_TYPE, target_id=issue_id)}
+        fresh = [m for m in members if m not in waiting]
+        payload = _payload(row, REPLY_KIND, f"{REPLY_KIND}:{issue_id}", f"Report #{row['number']} has a new reply")
+        envelope = inbox_envelope(payload)
+        if not fresh or envelope is None:
+            return
+        for member_id in inbox.upsert_rolling_many(user_ids=fresh, **envelope):
+            publish_notification(member_id, {**payload, **envelope}, inbox=False)
+    except Exception:
+        logger.warning("issue %s: could not tell its responder group about a reply", row.get("id"), exc_info=True)
 
 
 def reconcile_items() -> None:
     from app.notifications import resolve_target_notifications
 
-    if active_rubric() is None:
+    rubric = active_rubric()
+    if rubric is None or not reply_items_on():
+        resolve_target_notifications(REPLY_KIND, TARGET_TYPE, None, SWITCHED_OFF)
+    if rubric is None:
         resolve_target_notifications(KIND, TARGET_TYPE, None, SWITCHED_OFF)
         return
     from src.repositories import issue_triage_repo
@@ -341,7 +395,8 @@ def announce_assignment(row: Mapping[str, Any], responder: Responder, version: i
             return
         from app.notifications import publish_notification
 
-        payload = _payload(row, responder, version)
+        title = f"Report #{row['number']} is assigned to {responder.name}"
+        payload = _payload(row, KIND, event_key(str(row["id"]), version), title)
         for member_id in _members_who_see(responder.group_id, row):
             publish_notification(member_id, payload)
     except Exception:
