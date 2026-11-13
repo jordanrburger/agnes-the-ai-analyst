@@ -493,7 +493,7 @@ variable "prod_instance" {
   }
 
   validation {
-    condition     = alltrue([for v in [var.prod_instance.postgres_mem_limit, var.prod_instance.caddy_mem_limit] : can(regex("^([1-9][0-9]*[bkmg])?$", v))])
+    condition     = alltrue([for v in [var.prod_instance.postgres_mem_limit, var.prod_instance.caddy_mem_limit] : can(regex("^([1-9][0-9]*([kmgKMG][bB]?|[bB])?)?$", v))])
     error_message = "prod_instance.postgres_mem_limit and caddy_mem_limit must be \"\" (no limit) or a Docker memory size such as \"20g\" or \"256m\"."
   }
 
@@ -708,7 +708,7 @@ variable "dev_instances" {
   }
 
   validation {
-    condition     = alltrue(flatten([for d in var.dev_instances : [for v in [try(d.postgres_mem_limit, ""), try(d.caddy_mem_limit, "")] : can(regex("^([1-9][0-9]*[bkmg])?$", v))]]))
+    condition     = alltrue(flatten([for d in var.dev_instances : [for v in [try(d.postgres_mem_limit, ""), try(d.caddy_mem_limit, "")] : can(regex("^([1-9][0-9]*([kmgKMG][bB]?|[bB])?)?$", v))]]))
     error_message = "dev_instances[*].postgres_mem_limit and caddy_mem_limit must be \"\" (no limit) or a Docker memory size such as \"20g\" or \"256m\"."
   }
 

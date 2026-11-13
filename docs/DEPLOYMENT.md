@@ -80,7 +80,9 @@ them (e.g. `postgres_mem_limit = "20g"`, `caddy_mem_limit = "256m"`) when the
 instance runs with `data_apps.host_memory_reserve_bytes` above zero: that
 admission check refuses every new chat sandbox and data app while any running
 container has no limit. The startup script writes them to
-`docker-compose.memory-limits.yml`; the Postgres limit applies only while
+`docker-compose.caddy-memory.yml` and `docker-compose.postgres-memory.yml`,
+and the shared compose-file resolver engages each one on every boot, upgrade
+tick and state-applier run; the Postgres overlay only while
 `database.backend` is `side_car`. Keep the Postgres limit above
 `shared_buffers` plus `shm_size` from the table above.
 

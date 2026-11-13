@@ -1502,20 +1502,25 @@ if agnes_gcp_logging_active "$APP_DIR"; then
     COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.gcp-logging.yml"
 fi
 
-MEMORY_LIMITS_SERVICES=""
 %{ if caddy_mem_limit != "" ~}
-MEMORY_LIMITS_SERVICES="$MEMORY_LIMITS_SERVICES  caddy:\n    mem_limit: ${caddy_mem_limit}\n"
+printf 'services:\n  caddy:\n    mem_limit: %s\n' "${caddy_mem_limit}" > "$APP_DIR/docker-compose.caddy-memory.yml"
+%{ else ~}
+rm -f "$APP_DIR/docker-compose.caddy-memory.yml"
 %{ endif ~}
 %{ if postgres_mem_limit != "" ~}
-if [ "$PERSISTED_BACKEND" = "side_car" ]; then
-    MEMORY_LIMITS_SERVICES="$MEMORY_LIMITS_SERVICES  postgres:\n    mem_limit: ${postgres_mem_limit}\n"
-fi
+printf 'services:\n  postgres:\n    mem_limit: %s\n' "${postgres_mem_limit}" > "$APP_DIR/docker-compose.postgres-memory.yml"
+%{ else ~}
+rm -f "$APP_DIR/docker-compose.postgres-memory.yml"
 %{ endif ~}
-if [ -n "$MEMORY_LIMITS_SERVICES" ]; then
-    printf 'services:\n%b' "$MEMORY_LIMITS_SERVICES" > "$APP_DIR/docker-compose.memory-limits.yml"
-    COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.memory-limits.yml"
+if command -v agnes_memory_limit_overlays >/dev/null 2>&1; then
+    COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE$(agnes_memory_limit_overlays "$APP_DIR" "$PERSISTED_BACKEND")"
 else
-    rm -f "$APP_DIR/docker-compose.memory-limits.yml"
+    if [ -f "$APP_DIR/docker-compose.caddy-memory.yml" ]; then
+        COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.caddy-memory.yml"
+    fi
+    if [ "$PERSISTED_BACKEND" = "side_car" ] && [ -f "$APP_DIR/docker-compose.postgres-memory.yml" ]; then
+        COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.postgres-memory.yml"
+    fi
 fi
 
 %{ if dispatcher_enabled ~}
