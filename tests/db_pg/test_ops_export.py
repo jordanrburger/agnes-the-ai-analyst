@@ -451,6 +451,27 @@ def test_llm_routes_is_exported_only_with_routing_on_and_lists_tiers_and_ledger_
     assert route["purpose"] == "facets" and route["enabled"] is True and route["model"] and route["source"]
 
 
+def test_instance_chat_is_one_snapshot_row_of_engine_and_cap_settings(env):
+    from src.ops_export import rows
+    from src.ops_export.instance_tables import read_instance_table
+
+    columns, exported = read_instance_table("instance_chat")
+
+    assert "instance_chat" in rows.INSTANCE_TABLES
+    assert [c["name"] for c in columns] == [
+        "harness",
+        "provider",
+        "llm_provider",
+        "daily_spend_cap_usd",
+        "rate_messages_per_hour",
+        "copilot_enabled",
+    ]
+    assert len(exported) == 1
+    row = exported[0]
+    assert row["harness"] == "claude-code" and row["copilot_enabled"] is False
+    assert isinstance(row["daily_spend_cap_usd"], float) and isinstance(row["rate_messages_per_hour"], int)
+
+
 def test_every_change_event_action_is_a_cataloged_audit_action():
     from src.audit_events import CATALOG, DYNAMIC_ACTION_PREFIXES
     from src.ops_export.change_events import CHANGE_KINDS

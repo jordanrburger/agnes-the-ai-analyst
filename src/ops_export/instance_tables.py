@@ -114,6 +114,23 @@ def _routes_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     return _listed(tiers + routes)
 
 
+def _chat_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from app.chat.config import load_chat_config
+    from app.chat.copilot_policy import copilot_enabled
+    from app.secrets import _state_dir
+
+    config = load_chat_config(_state_dir() / "instance.yaml")
+    row = {
+        "harness": config.harness,
+        "provider": config.provider,
+        "llm_provider": config.llm_provider,
+        "daily_spend_cap_usd": config.daily_anthropic_spend_usd,
+        "rate_messages_per_hour": config.rate_messages_per_hour,
+        "copilot_enabled": copilot_enabled(config),
+    }
+    return _columns(row), [row]
+
+
 def _export_status(selected: frozenset[str]) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     from src.repositories import ops_export_repo
 
@@ -145,6 +162,8 @@ def read_instance_table(
         return _impact_table(table)
     if table == "llm_routes":
         return _routes_table()
+    if table == "instance_chat":
+        return _chat_table()
     if table in change_events.TABLES:
         return _listed(change_events.read_rows(table))
     if table == "export_status":

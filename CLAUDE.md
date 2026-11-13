@@ -111,6 +111,11 @@ structure (a type, a guard in CI) before it becomes another rule —
     [`docs/feature-flags.md`](docs/feature-flags.md#lifecycle-of-a-feature-switch).
 20. **Images come only from private registries** — review ·
     [`container-images.md`](docs/container-images.md).
+21. **Ask before a column or table is exported to telemetry.** A new column in a view the
+    ops export reads, a changed meaning of an exported column or a new exported table decides
+    what leaves an instance, so the person is asked (`AskUserQuestion`) before it is written,
+    and anything per person, free text or prompt is never exported without an explicit yes —
+    review · [`CONTRIBUTING.md`](CONTRIBUTING.md#telemetry-export--ask-before-a-column-or-table-is-exported).
 
 ## Where the rules for each area live
 
@@ -140,6 +145,7 @@ Read the linked file before changing the area.
 | `src/data_apps/**`, `services/apps_runner/**` | [`docs/architecture.md`](docs/architecture.md#hosted-data-apps), [`hosted-data-apps.md`](.claude/rules/hosted-data-apps.md) |
 | Marketplace ingestion and serving, the Library | [`docs/marketplace.md`](docs/marketplace.md), [`docs/cli-library.md`](docs/cli-library.md) |
 | LLM pricing, budgets, telemetry (`src/llm_pricing.py`, `src/observability/**`) | [`docs/observability.md`](docs/observability.md), [`llm-cost-accounting.md`](.claude/rules/llm-cost-accounting.md) |
+| The ops export (`src/ops_export/**`, an `ops_*` view in `migrations/versions/`, `_ops_table` in `connectors/internal/access.py`) | [`CONTRIBUTING.md`](CONTRIBUTING.md#telemetry-export--ask-before-a-column-or-table-is-exported), [`docs/observability.md`](docs/observability.md) |
 | The analyst prompt (`config/claude_md_template.txt`, `app/initial_workspace_default/CLAUDE.md`, `cli/skills/**`) | [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map) (the template rows); analyst query rails live in `cli/skills/agnes-data-querying.md` |
 | `infra/**`, the VM startup script, release channels | [`docs/ecosystem-map.md`](docs/ecosystem-map.md) |
 | Setting up an instance for a person | [`docs/QUICKSTART.md`](docs/QUICKSTART.md#what-to-decide-first), [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/ONBOARDING.md`](docs/ONBOARDING.md) |

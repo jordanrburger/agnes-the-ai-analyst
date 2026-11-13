@@ -254,6 +254,25 @@ switch". A `UserPromptSubmit` hook
 (`scripts/dev/feature_switch_prompt_hook.py`) reminds the agent when a prompt
 mentions an issue or a feature.
 
+## Telemetry export — ask before a column or table is exported
+
+Instances push aggregates to the fleet telemetry project (`src/ops_export/`; the destination tables are
+`src/agnes_fleet/ops_export_schema.py` in `keboola/agnes-fleet`, the rules `docs/runbooks/ops-export.md` there).
+Adding a column to a view the export reads (an `ops_*` view in `migrations/versions/` and its `_ops_table` in
+`connectors/internal/access.py`), changing what an exported column holds, or adding a table to
+`src/ops_export/rows.py` decides what leaves an instance, so the person decides it, not the change.
+
+- **Ask first.** Before writing it, ask with `AskUserQuestion` whether the column or table goes to telemetry or
+  stays on the instance. Name each column, what it holds, and whether it can single out a person. Do it for every
+  column added to an already exported view and every new table, also when the feature is not about telemetry.
+- **Yes** — the same change adds it to the fleet schema, and the PR description says that the **Ops export tables**
+  workflow (project 6547) and `scripts/ops_export_legacy_tables.py` (project 133) must run before the first
+  instance pushes it. **No** — the PR description says the column stays out of the fleet schema.
+- **Never without an explicit yes:** anything per person (an account, e-mail, user or person id, a hash of one),
+  free text, prompts, tool arguments. The runbook's promise is counts, tokens, cost, latency, outcomes and names of
+  tools or actions.
+- **Unattended run (no `AskUserQuestion`):** do not export; list the column in the final report as a decision left.
+
 ## Existing code is not precedent
 
 Agents extend what they see, so one workaround in the codebase becomes the
@@ -865,6 +884,7 @@ mirror is missing.
 | Operator-facing text: a switch description, an audit catalog description, a `/admin/server-config` hint | no internal issue number (`#1234`), tracker id (`TEAG-…`, `TCRD-…`, `UT-…`) or Linear/GitHub issue link — it means nothing on a customer's instance; the reference goes in the PR description | BLOCKING | `tests/test_user_visible_text_has_no_tracker_refs.py` (OpenAPI docstrings and runtime error strings: review only) |
 | User-visible behavior change | a CHANGELOG fragment `changelog.d/<slug>.md` (format: `changelog.d/README.md`) — never an inline `[Unreleased]` bullet, never a version bump; the dedicated cut PR folds the fragments in, see `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (skipped on a release-cut) + `tests/test_changelog_integrity.py` (fragment shape, fold rehearsal, no inline bullets) |
 | A merge that touches `CHANGELOG.md` (esp. merging `main` into a long-lived branch) | the released region stays byte-identical — your bullet belongs in a `changelog.d/` fragment, never inside a shipped section. The baseline is `pyproject.toml`'s `[tool.agnes] released_changelog_sha256`, re-stamped only by a real cut; `--rebaseline` is for a deliberate, reviewed edit to shipped notes, not for clearing the guard | BLOCKING | `tests/test_changelog_integrity.py::test_released_region_matches_the_stored_checksum` |
+| A new column in a view the ops export reads (`ops_*` in `migrations/versions/`, `_ops_table` in `connectors/internal/access.py`), a changed meaning of an exported column, or a new table in `src/ops_export/rows.py` | the person was asked whether it goes to telemetry ([Telemetry export](#telemetry-export--ask-before-a-column-or-table-is-exported)); for a yes, the fleet schema `src/agnes_fleet/ops_export_schema.py` in `keboola/agnes-fleet` carries the same column or table and the PR names the **Ops export tables** run and `scripts/ops_export_legacy_tables.py`; for a no, the PR says so | BLOCKING | none — review only |
 | New connector extractor | `_meta` table contract (`table_name, description, rows, size_bytes, extracted_at, query_mode`); see `connectors/keboola/extractor.py` as canonical example | BLOCKING | partial |
 | `query_mode='remote'` table | `_remote_attach` row in `extract.duckdb` when the table is served through a DuckDB ATTACH view; an engine that ships each statement to the upstream (dispatched by `src/remote_engines.py`, e.g. Databricks) writes it only for its optional ATTACH | BLOCKING | `scripts/verify_syncmap.py` (connector must mention `_remote_attach`) |
 | New or changed parquet-writing module outside `connectors/*/extractor.py` (a connector's transform/incremental/parquet-io module, or `src/ingest/tabular.py`) | (a) publish through `src/parquet_publish.py`'s atomic-publish protocol (`atomic_publish`, or `claim_publish_temp` + `atomic_publish_finalize`, with `discard_publish_temp` on every failure exit, for a write too spread out to nest in one `with`) — never a direct `pq.write_table`/`df.to_parquet`/DuckDB `COPY … TO … (FORMAT PARQUET)` onto the destination, because the orchestrator's MD5 hasher, a master DuckDB view's glob, and `agnes pull` all treat that path as already-complete and will hash/serve/ship it mid-write; (b) stay matched by the architecture-gate globs in `.claude/agents/agnes-reviewer-architecture.md` and the routing table in `.claude/commands/agnes-review.md`, so `agnes-reviewer-architecture` actually fires on it | BLOCKING | `tests/test_review_gate_coverage.py` (census of parquet-write call shapes ⊆ gate globs) |
