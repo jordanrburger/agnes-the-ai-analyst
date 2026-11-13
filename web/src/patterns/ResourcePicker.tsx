@@ -3,7 +3,7 @@ import { Check } from '@keboola/design/icons'
 import { useQueries } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { DialogShell } from './DialogShell'
-import type { KindGlyphName } from './KindGlyph'
+import { KindGlyph, type KindGlyphName } from './KindGlyph'
 import { KindTile } from './KindTile'
 import { ListSearch } from './LongList'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
@@ -272,7 +272,7 @@ export function ResourcePicker({
             value: ALL,
             label: 'All',
             count: total as number | null,
-            tile: <KindTile kind="library" size={20} />,
+            icon: 'library' as KindGlyphName,
           },
         ]
       : []),
@@ -280,7 +280,7 @@ export function ResourcePicker({
       value: kind.key,
       label: kind.label,
       count: kind.search ? null : pickable(kind.items ?? []),
-      tile: <KindTile kind={kind.glyph} size={20} />,
+      icon: kind.glyph,
     })),
   ]
 
@@ -402,27 +402,29 @@ export function ResourcePicker({
                     setKindKey(entry.value)
                   }}
                 >
-                  {entry.tile}
+                  <span className="resource-picker__nav-icon" aria-hidden="true">
+                    <KindGlyph kind={entry.icon} size={16} />
+                  </span>
                   <span className="resource-picker__nav-label">{entry.label}</span>
-                  {entry.count !== null && (
+                  {entry.count !== null && entry.count > 0 && (
                     <span className="resource-picker__nav-count">{entry.count}</span>
                   )}
                 </button>
               ))}
-              <hr className="resource-picker__nav-sep" />
-              <button
-                type="button"
-                className="resource-picker__nav-item"
-                aria-current={reviewing ? 'true' : undefined}
-                disabled={!reviewing && chosen.length === 0}
-                onClick={() => setSnapshot(reviewing ? null : chosen)}
-              >
-                <KindTile kind="group" size={20}>
-                  <Check size={12} />
-                </KindTile>
-                <span className="resource-picker__nav-label">Selected</span>
-                <span className="resource-picker__nav-count">{chosen.length}</span>
-              </button>
+              {(reviewing || chosen.length > 0) && (
+                <button
+                  type="button"
+                  className="resource-picker__nav-item resource-picker__nav-item--selected"
+                  aria-current={reviewing ? 'true' : undefined}
+                  onClick={() => setSnapshot(reviewing ? null : chosen)}
+                >
+                  <span className="resource-picker__nav-icon" aria-hidden="true">
+                    <Check size={16} />
+                  </span>
+                  <span className="resource-picker__nav-label">Selected</span>
+                  <span className="resource-picker__nav-count">{chosen.length}</span>
+                </button>
+              )}
             </nav>
           )}
           <div className="resource-picker__main">
@@ -476,7 +478,6 @@ export function ResourcePicker({
             <div className="resource-picker__rows">
               {list ??
                 groups.map((group) => {
-                  const available = pickable(group.items)
                   const capped =
                     !query && !expanded.has(group.key) && group.items.length > GROUP_LIMIT
                   return (
@@ -486,14 +487,7 @@ export function ResourcePicker({
                       role="group"
                       aria-label={group.label}
                     >
-                      {grouped && (
-                        <p className="resource-picker__label">
-                          {group.label}
-                          {available > 0 && (
-                            <span className="resource-picker__count">{available}</span>
-                          )}
-                        </p>
-                      )}
+                      {grouped && <p className="resource-picker__label">{group.label}</p>}
                       <ul className="resource-picker__list">
                         {(capped ? group.items.slice(0, GROUP_LIMIT) : group.items).map(renderRow)}
                       </ul>
