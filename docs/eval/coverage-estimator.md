@@ -59,7 +59,19 @@ A fact stated in two documents counts twice. On Test B that statement recall is 
    .venv/bin/python -m scripts.eval.coverage estimate --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --design <results>/plan445.json --labels <results>/label-opus
    ```
 
-   Without `--labels` the estimate uses Test B's truth for the sampled documents. `--readers admin,<email>` picks the
+   With labels, the estimate reports fact recall two ways, and only one of them is coverage:
+   - **`fact_coverage`** counts every fact the labeller stated, including those it listed as unrepresentable, which
+     the graph cannot hold and so always misses. This is the number to quote as coverage.
+   - **`fact_within_ontology`** counts only facts the ontology can hold. It answers how well extraction fills the
+     ontology, not how much of what the documents say is in the graph, and it is never lower than `fact_coverage`.
+   - `attr` and `edge` are within the ontology too, and `ontology_gap` is the share of stated facts the ontology cannot
+     hold.
+
+   With `--truth-scope`, only label statements and unrepresentable entries that name a truth fact count, so the
+   estimate can be checked against truth on the same sample.
+
+   Without `--labels` the estimate uses Test B's truth for the sampled documents and reports `fact_coverage`, since
+   truth lists facts whether or not the ontology can hold them. `--readers admin,<email>` picks the
    readers; the default is admin plus one real user per group pattern of the company. Entities that the labels name
    in different ways are unified when they share a type and a name form, so a mention is not lost as ambiguous. A graph
    type that the stated facts never use is matched to the stated type its ids name: when at least 10 of its ids, and 80%
@@ -146,8 +158,13 @@ extractor misses. Test B measures that directly against truth. Jordan approved o
 **The labeller, over the 438 documents it labelled (2,896 truth facts), after the re-label:**
 - Recall is **0.980**. It found every fact of 24 of the 26 fact types, including all 233 `yearly_cost` facts (138
   before the re-label).
-- The only misses are `rating` and `sales`: 57 store-review and meeting-notes facts the ontology has no slot for. The
-  labeller listed 55 unrepresentable statements in the store reviews, so the gap shows up where it is.
+- The only misses are `rating` and `sales`: 57 store-review and meeting-notes facts the ontology has no slot for.
+- **The labeller names every one of them as unrepresentable.** Each of the 57 has an unrepresentable entry carrying
+  its value and its store's name. In those documents its gap list holds 58 entries, and the 58th is a real gap too (no
+  relation from a store to its review). So on Test B the labeller detects ontology gaps; it does not stay silent.
+- The gap list is clean only with the current prompt. The 138 re-labelled documents hold 58 entries, all real gaps. The
+  other 300, labelled with the first prompt, hold 826, almost all of them the generator's filler sentences ("two
+  people will shadow the Sourcing team next month").
 - It missed **none** of the facts the extractor found, and 35.6% of those the extractor missed. Those it missed are
   exactly the 57 ontology-gap facts; outside them it found all 103 facts the extractor missed. So the two-phase
   correction has nothing to correct here except the ontology gap, which the gap rate reports separately.
@@ -167,26 +184,34 @@ extractor misses. Test B measures that directly against truth. Jordan approved o
 
 **The estimate from the labels, after the matching audit and the re-label** (`--drop-unlabelled`, 438 documents):
 
-| Admin fact recall on the same sample | Before the re-label | After |
+| Fact recall, same 438-document sample | Truth's own estimate | From the labels (`--truth-scope`) |
 |---|---|---|
-| Labels, statements truth also lists (`--truth-scope`) | 0.968 | **0.977 [0.965, 0.985]** |
-| Truth restricted to the facts the labeller stated | 0.972 | **0.973** |
-| Labels in scope, store-review unrepresentables counted as misses | 0.942 | **0.952** |
-| Truth's own estimate | 0.945 | 0.945 |
-| Labels, every statement | 0.744 | 0.766 |
+| Admin | 0.9453 [0.9340, 0.9552] | **0.9454 [0.9343, 0.9551]** |
+| Ada | 0.9616 [0.9431, 0.9754] | 0.9617 [0.9435, 0.9753] |
+| Cleo | 0.9231 [0.9066, 0.9376] | 0.9232 [0.9069, 0.9375] |
+| Devika | 0.9602 [0.9411, 0.9745] | 0.9603 [0.9415, 0.9744] |
+| Ken | 0.9633 [0.9460, 0.9763] | 0.9634 [0.9463, 0.9762] |
+| Lena | 0.9398 [0.9270, 0.9509] | 0.9398 [0.9273, 0.9508] |
+| Maya | 0.9686 [0.9532, 0.9800] | 0.9686 [0.9535, 0.9799] |
 
-- Label-to-graph matching agrees with truth to within 0.4 points, inside the interval.
-- The gap to truth's own 0.945 is the 57 rating and sales facts, which neither the labeller nor the graph can hold as
-  facts. Counting the labeller's store-review unrepresentables as misses closes it to 0.7 points; the rest is three
-  meeting-notes facts of the same kind that the labeller did not list.
-- `--truth-scope` keeps each statement on its own merits. It first kept a whole label fact when any part matched truth,
-  which carried a matched cost's `supplies` edge and `fiscal_year` into scope; the 0.970 reported before this fix was
-  0.968.
-- Over every label statement, fact recall reads 0.766. The graph really lacks most of the statements truth does not
-  list. It has document metadata for only about 37% of documents, no category edges for price-list products, and a
-  material's variant only inside its name.
-- The `ontology_gap` rate reads 0.14, down from 0.19 with the tighter prompt on 138 documents. The other 300 documents
-  still carry the first prompt's list, which includes the generator's filler sentences.
+The label column is `fact_coverage`. For every reader it agrees with truth to within 0.01 points.
+- **Within the ontology the admin reads 0.974.** The 2.9 points between that and coverage are the 57 rating and sales
+  facts, which the graph cannot hold. Quoting 0.974 as coverage would overstate it.
+- **How the last gap closed.** With unrepresentable entries counted as misses, the labels first read 0.952 against
+  0.945. Breaking that down by document kind put all of it in supply contracts: 457 label statements against truth's
+  284 facts, all found. Each yearly row repeats the contract's one `supplies` relationship, so one fact counted three
+  times and weighted a fully covered stratum too heavily. The estimand counts each (document, fact) pair once, so the
+  labels now do too. What is left is four statements: two project-brief facts the matcher calls found and truth calls
+  missed, and two spec-sheet statements truth does not list. These are the matching audit's disagreements.
+- These values are for the sample drawn. Truth over the whole Test B population is 0.934 for the admin; this draw runs
+  1.1 points above it, inside its interval, and the label estimate inherits the same draw.
+- **Over every label statement**, `fact_within_ontology` reads 0.757 and `fact_coverage` 0.646 for the admin. The graph
+  really lacks most of the statements truth does not list: it has document metadata for only about 37% of documents, no
+  category edges for price-list products, and a material's variant only inside its name. `fact_coverage` there is
+  depressed further by the first prompt's filler entries on 300 documents. On a real corpus every document needs the
+  current prompt before that number means anything.
+- `--truth-scope` judges each statement on its own. It first kept a whole label fact when any part matched truth, which
+  carried a matched cost's `supplies` edge and `fiscal_year` into scope.
 
 **Matching audit.**
 - **Inside truth's scope:** the matcher's verdict agrees with truth on 2,752 of 2,757 statements.

@@ -481,7 +481,15 @@ def _value_fact(base: Mapping[str, Any], relation: str, value: str) -> dict[str,
 
 def stated_facts(doc_id: str, labels: Mapping[str, Any]) -> list[dict[str, Any]]:
     aliases = _aliases(labels)
-    out = []
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, ...]] = set()
+
+    def add(row: dict[str, Any], context: str) -> None:
+        key = (str(row["subject"]), str(row["relation"]), str(row["object"]), context)
+        if key not in seen:
+            seen.add(key)
+            out.append(row)
+
     for position, fact in enumerate(labels.get("facts") or []):
         if not isinstance(fact, Mapping) or not fact.get("subject") or not fact.get("relation"):
             continue
@@ -498,19 +506,20 @@ def stated_facts(doc_id: str, labels: Mapping[str, Any]) -> list[dict[str, Any]]
         }
         if fact.get("object"):
             target = _entity_id(fact.get("object_type"), fact["object"])
-            out.append(
+            add(
                 base
                 | {
                     "relation": f"{STATED_RELATION_PREFIX}{fact['relation']}",
                     "object": target,
                     "object_name": str(fact["object"]),
                     "object_aliases": aliases.get(target) or [str(fact["object"])],
-                }
+                },
+                "",
             )
             for offset, (name, value) in enumerate(relationship_attributes(fact).items()):
-                out.append(_value_fact(base | {"id": f"{base['id']}|{offset}"}, name, value))
+                add(_value_fact(base | {"id": f"{base['id']}|{offset}"}, name, value), target)
         elif fact.get("value") not in (None, "") and str(fact["relation"]) not in IDENTITY_ATTRS:
-            out.append(_value_fact(base, str(fact["relation"]), str(fact["value"])))
+            add(_value_fact(base, str(fact["relation"]), str(fact["value"])), "")
     return out
 
 

@@ -10,8 +10,9 @@ from scripts.eval.extraction_score import VALUE_PREFIX, _documents, _forms, _ind
 RECALL_METRICS = ("fact", "attr", "edge", "entity", "entity_exists")
 SPLIT_METRIC = "split"
 GAP_METRIC = "ontology_gap"
+COVERAGE_METRIC = "fact_coverage"
 METRICS = (*RECALL_METRICS, SPLIT_METRIC)
-LABEL_METRICS = (*METRICS, GAP_METRIC)
+LABEL_METRICS = (*METRICS, COVERAGE_METRIC, GAP_METRIC)
 
 Readable = Callable[[str], bool]
 ALIAS_MIN_HITS = 10
@@ -162,10 +163,14 @@ def build_units(
     for doc, _, _, share in mention_shares(mentions):
         counts[doc][SPLIT_METRIC][0] += 1
         counts[doc][SPLIT_METRIC][1] += share
-    for doc, gaps in (unrepresentable or {}).items():
-        if readable(doc):
-            counts[doc][GAP_METRIC][0] += counts[doc]["fact"][0] + gaps
-            counts[doc][GAP_METRIC][1] += gaps
+    if unrepresentable is not None:
+        for doc in sorted(set(counts) | set(unrepresentable)):
+            if not readable(doc):
+                continue
+            gaps = float(unrepresentable.get(doc, 0))
+            in_ontology, located = counts[doc]["fact"]
+            counts[doc][COVERAGE_METRIC] = [in_ontology + gaps, located]
+            counts[doc][GAP_METRIC] = [in_ontology + gaps, gaps]
     return {
         doc: Unit(doc, {metric: (pair[0], pair[1]) for metric, pair in counts.get(doc, {}).items()})
         for doc in documents

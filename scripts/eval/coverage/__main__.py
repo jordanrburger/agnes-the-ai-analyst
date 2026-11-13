@@ -52,10 +52,17 @@ from scripts.eval.coverage.label import (
     submit_batch,
     write_requests,
 )
-from scripts.eval.coverage.production import in_truth_scope, label_facts, phase_two_doc
+from scripts.eval.coverage.production import gaps_in_truth_scope, in_truth_scope, label_facts, phase_two_doc
 from scripts.eval.coverage.readers import ADMIN, http_search, live_existence, pick_readers
 from scripts.eval.coverage.report import validation_markdown
-from scripts.eval.coverage.units import LABEL_METRICS, build_units, entity_forms, graph_mentions, mention_shares
+from scripts.eval.coverage.units import (
+    COVERAGE_METRIC,
+    LABEL_METRICS,
+    build_units,
+    entity_forms,
+    graph_mentions,
+    mention_shares,
+)
 from scripts.eval.coverage.validate import (
     Arrays,
     estimate_sample,
@@ -118,10 +125,17 @@ def _design(args: argparse.Namespace, lock: Lock) -> Design:
     return design
 
 
+def _reported_name(metric: str, labelled: bool) -> str:
+    if metric == "fact":
+        return "fact_within_ontology" if labelled else COVERAGE_METRIC
+    return metric
+
+
 def _estimates(
     units_by_reader: Mapping[str, Any],
     design: Design,
     truth_by_reader: Mapping[str, Any] | None,
+    labelled: bool,
 ) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for reader, units in units_by_reader.items():
@@ -132,11 +146,13 @@ def _estimates(
             estimate = estimate_sample(arrays, design.sample, design.population(), metric)
             if estimate is None:
                 continue
-            row[metric] = estimate.as_dict()
-            if truth is not None:
-                value = truth.truth(metric)
+            name = _reported_name(metric, labelled)
+            row[name] = estimate.as_dict()
+            against = "fact" if metric == COVERAGE_METRIC else metric
+            if truth is not None and not (labelled and metric == "fact"):
+                value = truth.truth(against)
                 if value is not None:
-                    row[metric]["truth"] = round(1 - value if metric == "split" else value, 5)
+                    row[name]["truth"] = round(1 - value if metric == "split" else value, 5)
         out[reader] = row
     return out
 
@@ -165,7 +181,11 @@ def cmd_estimate(args: argparse.Namespace) -> int:
         stated = label_facts(labels, build.extracted)
         if args.truth_scope:
             stated = in_truth_scope(stated, labels, fixture.facts)
-        gaps = {doc: len(body.get("unrepresentable") or []) for doc, body in labels.items()}
+        gaps = (
+            gaps_in_truth_scope(labels, fixture.facts)
+            if args.truth_scope
+            else {doc: len(body.get("unrepresentable") or []) for doc, body in labels.items()}
+        )
         units = {
             r.name: build_units(stated, build.extracted, docs, r.readable(audience_of), unrepresentable=gaps)
             for r in readers
@@ -173,12 +193,12 @@ def cmd_estimate(args: argparse.Namespace) -> int:
         body: dict[str, Any] = {
             "source": [str(p) for p in args.labels],
             "left_out": missing,
-            "estimates": _estimates(units, design, truth),
+            "estimates": _estimates(units, design, truth, labelled=True),
         }
         if args.second_labels:
             body["two_phase"] = _two_phase(design, labels, read_labels(args.second_labels), build, args.seed)
     else:
-        body = {"source": "truth", "estimates": _estimates(truth, design, truth)}
+        body = {"source": "truth", "estimates": _estimates(truth, design, truth, labelled=False)}
     _print(body)
     return 0
 

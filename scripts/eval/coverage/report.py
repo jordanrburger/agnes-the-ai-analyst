@@ -24,7 +24,7 @@ def validation_markdown(body: Mapping[str, Any]) -> str:
         f"Lock `{body['lock']}` ({body['lock_sha256'][:12]}), seed {body['seed']}, {body['draws']} draws per cell. "
         f"Take-all rule {dict(body['take_all_rule'])} puts {body['take_all_documents']} documents in the take-all "
         "stratum. Bias and the ± half-width are in points; coverage is the share of draws whose 95% interval "
-        "(Wilson at effective n) holds the true value. The Wald column is the plain linearised interval.",
+        "(Korn–Graubard at effective n) holds the true value. The Wald column is the plain linearised interval.",
         "",
         "## Sampling estimators",
         "",

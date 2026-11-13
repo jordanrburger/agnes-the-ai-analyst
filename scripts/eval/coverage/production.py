@@ -7,7 +7,16 @@ from typing import Any
 from scripts.eval.coverage.estimators import PhaseTwoDoc
 from scripts.eval.coverage.label import STATED_RELATION_PREFIX, extraction_rows, stated_facts
 from scripts.eval.coverage.units import graph_ids
-from scripts.eval.extraction_score import VALUE_PREFIX, Emitted, _documents, _forms, _index, _matches, emitted_facts
+from scripts.eval.extraction_score import (
+    VALUE_PREFIX,
+    Emitted,
+    _documents,
+    _forms,
+    _index,
+    _matches,
+    emitted_facts,
+    normalise_text,
+)
 
 
 def _located(fact: Mapping[str, Any], items: Sequence[Emitted]) -> bool:
@@ -143,3 +152,23 @@ def _statement_key(fact: Mapping[str, Any]) -> tuple[str, str]:
     if str(fact["relation"]).startswith(STATED_RELATION_PREFIX):
         return base, ""
     return base, str(fact.get("label_relation") or fact["relation"])
+
+
+def _names_fact(text: str, fact: Mapping[str, Any]) -> bool:
+    values = fact.get("value_forms") or [fact.get("object_name")]
+    names = fact.get("subject_aliases") or [fact.get("subject_name")]
+    return any(normalise_text(str(v)) in text for v in values if v) and any(
+        normalise_text(str(n)) in text for n in names if n
+    )
+
+
+def gaps_in_truth_scope(labels: Mapping[str, Mapping[str, Any]], truth: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    truth_by_doc: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for fact in truth:
+        for doc in _documents(fact):
+            truth_by_doc[doc].append(fact)
+    out: dict[str, int] = {}
+    for doc, body in labels.items():
+        entries = [normalise_text(str(entry)) for entry in body.get("unrepresentable") or []]
+        out[doc] = sum(any(_names_fact(text, fact) for fact in truth_by_doc.get(doc, ())) for text in entries)
+    return out
