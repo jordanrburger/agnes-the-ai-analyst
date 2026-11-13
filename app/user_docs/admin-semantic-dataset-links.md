@@ -34,3 +34,5 @@ From the command line, `agnes admin semantic link list <model-id>`, `agnes admin
 - A link is kept apart from the model's document. A sync from the source never changes or removes it, and you can link a dataset of a model the source owns without detaching it.
 - If the source renames or removes a dataset, its link stays on record and shows in the health report until you link the new name or remove the link.
 - Links need the Postgres app-state backend.
+- A link is found by the dataset's name without regard to letter case, so two datasets of one model whose names differ only in capitals share one link.
+- Deleting a model deletes its links.
