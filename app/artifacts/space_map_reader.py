@@ -297,7 +297,8 @@ def page_map_html(value: dict) -> str:
         return ""
     payload = json.dumps(value, separators=(",", ":")).replace("<", "\\u003c")
     return (
-        '<div id="page-map"></div><script id="page-map-data" type="application/json">'
+        '<section aria-labelledby="page-map-title"><h2 id="page-map-title">Map of pages</h2>'
+        '<p><a href="#pages-list">Skip to the list of pages</a></p><div id="page-map"></div></section><script id="page-map-data" type="application/json">'
         + payload
         + "</script>"
         + tags

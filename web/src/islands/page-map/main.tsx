@@ -29,7 +29,6 @@ type PageMapData = {
 }
 
 function PageMap({ data }: { data: PageMapData }) {
-  const home = data.nodes.find((node) => node.home)
   const nodes: FlowNodeSpec[] = data.nodes.map((node) => ({
     id: node.id,
     shape: 'card',
@@ -50,17 +49,19 @@ function PageMap({ data }: { data: PageMapData }) {
         label="Map of pages and the links between them"
         nodes={nodes}
         edges={edges}
-        selectedId={home?.id ?? null}
-        focusSelected="auto"
+        selectedId={null}
         panOnDrag
       />
     </Suspense>
   )
 }
 
-document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches
-  ? 'dark'
-  : 'light'
+const scheme = matchMedia('(prefers-color-scheme: dark)')
+const applyTheme = () => {
+  document.documentElement.dataset.theme = scheme.matches ? 'dark' : 'light'
+}
+applyTheme()
+scheme.addEventListener('change', applyTheme)
 
 const mount = document.getElementById('page-map')
 const bootstrap = document.getElementById('page-map-data')
