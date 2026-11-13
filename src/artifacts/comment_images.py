@@ -105,7 +105,18 @@ def _images(text: str) -> list[re.Match[str]]:
         return []
     code = code_ranges(text)
     starts = [start for start, _end in code]
-    return [match for match in _IMAGE.finditer(text) if not _covered(code, starts, match.start())]
+    return [
+        match
+        for match in _IMAGE.finditer(text)
+        if not _covered(code, starts, match.start()) and not _escaped(text, match.start())
+    ]
+
+
+def _escaped(text: str, at: int) -> bool:
+    slashes = 0
+    while at - slashes > 0 and text[at - slashes - 1] == "\\":
+        slashes += 1
+    return slashes % 2 == 1
 
 
 def lease_holder(user_id: str) -> str:

@@ -37,6 +37,13 @@ describe('comment image markers', () => {
     )
   })
 
+  it('leaves an escaped image marker as text', () => {
+    const source = `\\![x](agnes-asset:${SHA})`
+    expect(resolveCommentImages(source, 'art', 'pct_1')).toBe(source)
+    expect(hasCommentImages(source)).toBe(false)
+    expect(plainCommentImages(source)).toBe(source)
+  })
+
   it('shows an image as its alt text in a plain preview', () => {
     expect(
       plainCommentImages(`See ![my  chart](agnes-asset:${SHA}) and ![](agnes-asset:${SHA})`),

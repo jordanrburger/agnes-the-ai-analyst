@@ -29,6 +29,16 @@ function inside(ranges: Range[], at: number): boolean {
   return false
 }
 
+function escaped(text: string, at: number): boolean {
+  let slashes = 0
+  while (at - slashes > 0 && text[at - slashes - 1] === '\\') slashes += 1
+  return slashes % 2 === 1
+}
+
+function literal(text: string, code: Range[], at: number): boolean {
+  return inside(code, at) || escaped(text, at)
+}
+
 export function codeRanges(text: string): Range[] {
   const fences: Range[] = []
   let fence: string | null = null
@@ -142,7 +152,7 @@ function pairTicks(text: string, runs: Range[], spans: Range[]): void {
 export function plainCommentImages(source: string): string {
   const code = codeRanges(source)
   return source.replace(IMAGE_MARKUP, (match: string, alt: string, offset: number) => {
-    if (inside(code, offset)) return match
+    if (literal(source, code, offset)) return match
     const label = alt.split(/\s+/).filter(Boolean).join(' ')
     return label ? `[image: ${label}]` : '[image]'
   })
@@ -157,14 +167,16 @@ export function resolveCommentImages(source: string, artifactId: string, threadI
   return source.replace(
     MARKER_IN_IMAGE,
     (match: string, lead: string, sha: string, offset: number) =>
-      inside(code, offset) ? match : `${lead}${commentImageUrl(artifactId, threadId, sha)}`,
+      literal(source, code, offset)
+        ? match
+        : `${lead}${commentImageUrl(artifactId, threadId, sha)}`,
   )
 }
 
 export function hasCommentImages(source: string | null | undefined): boolean {
   const text = source ?? ''
   const code = codeRanges(text)
-  return [...text.matchAll(MARKER_IN_IMAGE)].some((found) => !inside(code, found.index ?? 0))
+  return [...text.matchAll(MARKER_IN_IMAGE)].some((found) => !literal(text, code, found.index ?? 0))
 }
 
 export function pickImages(onFiles: (files: File[]) => void): void {

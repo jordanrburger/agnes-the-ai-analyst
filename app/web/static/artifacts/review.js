@@ -248,7 +248,9 @@
     var base = PATH + "/comments/" + encodeURIComponent(threadId) + "/images/";
     var code = codeRanges(source);
     return source.replace(COMMENT_IMAGE, function (match, lead, sha, at) {
-      return insideRanges(code, at) ? match : lead + base + sha;
+      var slashes = 0;
+      while (at - slashes > 0 && source.charAt(at - slashes - 1) === "\\") { slashes += 1; }
+      return insideRanges(code, at) || slashes % 2 === 1 ? match : lead + base + sha;
     });
   }
 
