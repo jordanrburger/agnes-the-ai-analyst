@@ -1772,10 +1772,7 @@ extraction:
   # 429 budget stops a run the same way, as `"throttled"`.) The job's own
   # lease is derived from this value plus a margin.
   timeout_s: 3600
-  # Wall-clock bound on ONE folder reindex (`agnes collections reindex-folder`,
-  # the Library's Reindex folder button), in seconds, 60 to 86400. Reindexes
-  # share two worker slots, so a long bound can keep other reindexes queued.
-  # folder_reindex_timeout_s: 900
+  folder_reindex_timeout_s: 900
   # Built-in crawler tuning.
   crawler:
     # Per-file size cap in MB; larger files are skipped AND counted in the
