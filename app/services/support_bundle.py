@@ -404,10 +404,14 @@ def _collect_support_mirror() -> dict:
     from app import support_config
 
     gap = support_config.outbound_gap()
+    inbound = support_config.inbound_status()
     return {
         "status": support_config.outbound_status(gap),
         "outbound_gap": [{"variable": name, "why": why} for name, why in gap],
         "inbound_configured": support_config.configured(),
+        "inbound_mode": inbound["mode"],
+        "pull_last_success_at": _iso(inbound["last_success_at"]),
+        "pull_last_error": inbound["last_error"],
         "secret_sources": {name: support_config.secret_status(name)[0] for name in support_config.SECRET_NAMES},
     }
 

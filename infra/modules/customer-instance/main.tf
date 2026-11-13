@@ -1041,6 +1041,8 @@ resource "google_compute_instance" "vm" {
     image_repo                = var.image_repo
     caddy_image               = var.caddy_image
     postgres_image            = var.postgres_image
+    redis_image               = var.redis_image
+    redis_image_ref           = var.redis_image != "" ? var.redis_image : "redis:7-alpine"
     image_tag                 = each.value.image_tag
     app_mem_limit             = each.value.app_mem_limit
     scheduler_mem_limit       = each.value.scheduler_mem_limit

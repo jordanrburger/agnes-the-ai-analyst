@@ -1024,6 +1024,40 @@ variable "postgres_image" {
   }
 }
 
+variable "redis_image" {
+  description = <<-EOT
+    Digest-pinned image reference for the Redis container the extraction
+    lane runs (`extraction_worker_enabled = true`), e.g.
+    "<registry>/redis@sha256:<digest>". Empty (the default) keeps
+    `redis:7-alpine` from Docker Hub. The image must run `redis-server` and
+    `redis-cli` like the official Alpine image at major version 7: the
+    service starts `redis-server` with persistence off and its healthcheck
+    runs `redis-cli ping`.
+
+    Written into the module-owned docker-compose.extraction.yml at boot.
+    Like every startup-script input it reaches an existing VM on its next
+    recreate. Must end in an `@sha256:` digest, optionally after a `:tag`.
+    A tag-only reference is refused: agnes-auto-upgrade pulls a moved tag
+    but does not recreate the container for it, so a tag would not be a pin.
+
+    Registry access: same rule as image_repo — a *-docker.pkg.dev host is
+    authenticated with `gcloud auth configure-docker`; any other private
+    registry needs pre-authenticated pull access on the VM.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.redis_image == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?/)?[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.redis_image))
+    error_message = "redis_image must be empty or a lowercase Docker image reference, [host[:port]/]path[:tag]@sha256:<64 hex> (e.g. registry.example/redis@sha256:<digest>). Path components are lowercase letters and digits joined by a single ., _ or __, or by hyphens, so none may start or end with a separator."
+  }
+
+  validation {
+    condition     = var.redis_image == "" || can(regex("@sha256:[a-f0-9]{64}$", var.redis_image))
+    error_message = "redis_image must be pinned by digest, ending in @sha256:<64 lowercase hex> with or without a :tag before it. A tag-only reference is refused because a moved tag would be pulled but not deployed: the auto-upgrade tick does not recreate the container for it."
+  }
+}
+
 variable "compose_ref" {
   # RETIRED. This never pinned anything: it was threaded to the startup script
   # as COMPOSE_REF and then never read. Compose files are extracted from the

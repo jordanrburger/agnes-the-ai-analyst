@@ -3205,6 +3205,7 @@ JOB_POSTURE: dict[str, str] = {
     # Like sharepoint-acl-sync above: the generic row, but the handler also
     # writes its own `issue.external_filed` per successful send.
     "support-sync": "job.run",
+    "support-pull": "job.run",
     "sharepoint-subtree-sweep": "job.run",
     "sharepoint-folder-reindex": "job.run",
     "sharepoint-facts-extraction": "job.run",
@@ -3491,6 +3492,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # GET /api/admin/access-overview + /api/admin/data-packages + /api/admin/registry
     "admin_access_picture": "exempt:ui_support",
     "admin_register_table": "register_table",  # dry_run branch -> table_registry.register_precheck, also real
+    "admin_update_table": "update_table",
     "admin_semantic_layer_coverage": "exempt:ui_support",
     "admin_knowledge_digests_list": "exempt:ui_support",
     "admin_knowledge_digest_get": "exempt:ui_support",

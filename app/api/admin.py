@@ -1201,6 +1201,55 @@ def _validate_chat_main(before: dict, prospective: dict) -> None:
     raise _ai_routing_refusal(code, field, refusal_message(code, after_kind))
 
 
+def _chat_claude_needs(config: dict) -> list:
+    from app.chat.config import _raw_str, _resolve_chat_provider
+    from app.chat.copilot_providers import claude_needs
+    from app.instance_config import coerce_flag_value
+    from app.switches import get_switch, switch_value
+
+    chat = config.get("chat")
+    chat = chat if isinstance(chat, dict) else {}
+    raw_features = config.get("features")
+    features = raw_features if isinstance(raw_features, dict) else {}
+
+    def switch(name: str) -> bool:
+        key = get_switch(name).config_keys[-1]
+        if key in features:
+            return coerce_flag_value(features[key], get_switch(name).default)
+        return bool(switch_value(name))
+
+    return claude_needs(
+        _resolve_chat_provider(chat),
+        _raw_str(chat, "harness", "claude-code"),
+        chat.get("copilot"),
+        _ai_block(config),
+        switch,
+    )
+
+
+def _setting_at(config: dict, field: str) -> Any:
+    node: Any = config
+    for part in field.split("."):
+        node = node.get(part) if isinstance(node, dict) else None
+    return node
+
+
+def _validate_chat_claude(before: dict, prospective: dict) -> None:
+    from app.api.server_config_overview import _chat_enabled
+    from app.chat.copilot_providers import claude_need_message
+    from app.chat.llm_main import NO_CLAUDE, claude_credential
+
+    enabled, cfg = _chat_enabled(prospective)
+    if not enabled or claude_credential(cfg) or _chat_claude_needs(before):
+        return
+    needs = _chat_claude_needs(prospective)
+    if not needs:
+        return
+    changed = [need for need in needs if _setting_at(before, need.field) != _setting_at(prospective, need.field)]
+    need = (changed or needs)[0]
+    raise _ai_routing_refusal(NO_CLAUDE, need.field, claude_need_message(need))
+
+
 def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bool) -> list[dict[str, str]]:
     from app.chat.llm_gateway import PROVIDER, configured_base_url
     from app.chat.llm_main import PROVIDER as MAIN
@@ -2401,9 +2450,6 @@ def _validate_personal_agent_section(sections: dict[str, dict[str, Any]]) -> Non
         )
 
 
-#: ``support.<key>`` -> the ``AGNES_SUPPORT_*`` variable that overrides it,
-#: owned by ``support_config`` (a non-blank env value wins there). Also the
-#: closed set of keys the editor may write under ``support``.
 _SUPPORT_ENV_LOCKS: dict[str, str] = support_config.SETTING_ENV_NAMES
 
 #: The two secret keys an older recipe may have left under ``support:``.
@@ -3561,11 +3607,6 @@ def _validate_wallet_section(sections: dict[str, dict[str, Any]]) -> None:
 def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
     """Refuse what ``support_config`` would ignore or refuse at read time.
 
-    * **Only the three non-secret keys.** The two shared secrets are read
-      from the environment or the vault and never from ``instance.yaml``,
-      so a secret typed here would be stored in cleartext and then ignored.
-      The 422 points at where they do go. Any other key is refused too:
-      nothing reads it.
     * **Env-lock honesty** (409 ``field_locked_by_deployment``, the
       ``extraction`` shape): a leaf a non-blank ``AGNES_SUPPORT_*`` variable
       overrides would be saved and never read.
@@ -3598,11 +3639,12 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
                 "vault (PUT /api/admin/support-secrets/{name}, `agnes admin support-secret set`)."
             ),
         )
-    unknown = sorted(k for k in patch if k not in _SUPPORT_ENV_LOCKS.keys() | _SUPPORT_SECRET_KEYS)
+    editable = sorted(_closed_section_keys("support"))
+    unknown = sorted(k for k in patch if k not in {*editable, *_SUPPORT_SECRET_KEYS})
     if unknown:
         raise HTTPException(
             status_code=422,
-            detail=f"unknown support key(s): {', '.join(unknown)}. Editable: {', '.join(_SUPPORT_ENV_LOCKS)}",
+            detail=f"unknown support key(s): {', '.join(unknown)}. Editable: {', '.join(editable)}",
         )
 
     for key, env_var in _SUPPORT_ENV_LOCKS.items():
@@ -3643,20 +3685,33 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
                 ),
             ) from None
 
-    interval = patch.get("retry_interval")
-    if not _blank(interval) and (
-        not isinstance(interval, int)
-        or isinstance(interval, bool)
-        or interval < _SUPPORT_RETRY_INTERVAL_MIN
-        or interval % _SUPPORT_RETRY_INTERVAL_MIN
+    for key in ("retry_interval", "pull_interval"):
+        interval = patch.get(key)
+        if not _blank(interval) and (
+            not isinstance(interval, int)
+            or isinstance(interval, bool)
+            or interval < _SUPPORT_RETRY_INTERVAL_MIN
+            or interval % _SUPPORT_RETRY_INTERVAL_MIN
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"support.{key} must be a whole number of minutes in seconds (a multiple "
+                    f"of {_SUPPORT_RETRY_INTERVAL_MIN}, at least {_SUPPORT_RETRY_INTERVAL_MIN}): the "
+                    f"scheduler runs on whole minutes, got {interval!r}"
+                ),
+            )
+
+    features = sections.get("features")
+    rollout = features.get("support_pull_inbound") if isinstance(features, dict) else None
+    if (
+        str(patch.get("inbound") or "").strip().lower() == "pull"
+        and switch_value("support_inbound") != "pull"
+        and not (switch_value("support_pull_inbound") if rollout is None else rollout is True)
     ):
         raise HTTPException(
             status_code=422,
-            detail=(
-                f"support.retry_interval must be a whole number of minutes in seconds (a multiple "
-                f"of {_SUPPORT_RETRY_INTERVAL_MIN}, at least {_SUPPORT_RETRY_INTERVAL_MIN}): the "
-                f"scheduler runs on whole minutes, got {interval!r}"
-            ),
+            detail="support.inbound can be pull only while the support_pull_inbound switch is on",
         )
 
 
@@ -4023,6 +4078,8 @@ def _resolve_support_defaults(fields: dict[str, Any]) -> None:
         cutover = ""
     support["cutover_at"]["default"] = cutover
     support["retry_interval"]["default"] = support_config.retry_interval_seconds()
+    support["inbound"]["default"] = switch_value("support_inbound")
+    support["pull_interval"]["default"] = support_config.pull_interval_seconds()
 
 
 def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
@@ -6146,6 +6203,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The scheduler re-reads this every minute, so a change here, or turning the "
                 "mirror on for the first time, is retried on the new footing within about a "
                 "minute, without a restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
+            ),
+        },
+        "inbound": {
+            "kind": "select",
+            "options": ["push", "pull"],
+            "default": _switch_default_path(("support", "inbound"), "push"),
+            "hint": (
+                "How tracker changes reach this instance. push: the tracker calls this instance, "
+                "authenticated with the push secret. pull: this instance asks the tracker for them "
+                "every pull_interval seconds with the intake secret, for an instance the tracker "
+                "cannot reach; no push secret is needed. pull needs the support_pull_inbound switch."
+            ),
+        },
+        "pull_interval": {
+            "kind": "int",
+            "default": 300,
+            "hint": (
+                "Seconds between two asks for tracker changes when inbound is pull: a multiple of 60, "
+                "min 60, default 300. Read by the scheduler every minute."
             ),
         },
     },
@@ -11130,6 +11206,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "tracker holds is withdrawn from it. OFF by default. Takes effect on the next request."
             ),
         },
+        "support_pull_inbound": {
+            "kind": "bool",
+            "default": _flag_default("features", "support_pull_inbound", False),
+            "hint": (
+                "Lets support.inbound be pull: an instance the support tracker cannot reach fetches its "
+                "changes instead of receiving them. OFF by default. Turn it on only once the support intake "
+                "answers op changes. Takes effect within a minute."
+            ),
+        },
         "issue_reply_follow_up": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reply_follow_up", False),
@@ -11366,6 +11451,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "only the last 15 minutes of events instead of the whole session, with the same usage rows, and "
                 "falls back to a full projection whenever it cannot prove them equal. Each job result names the "
                 "path it took. OFF by default. Takes effect on the next job. Needs a Postgres-backed instance."
+            ),
+        },
+        "session_projection_reattribution": {
+            "kind": "bool",
+            "default": _flag_default("features", "session_projection_reattribution", False),
+            "hint": (
+                "When a marketplace change (a curated plugin added, a store entity approved, hidden or archived) "
+                "changes how invocations are attributed, update the attribution of each live session's usage events "
+                "in place on its next projection instead of projecting the whole session again. Same usage rows. "
+                "Needs incremental projection. OFF by default. Takes effect on the next job."
+            ),
+        },
+        "session_projection_merged_incremental": {
+            "kind": "bool",
+            "default": _flag_default("features", "session_projection_merged_incremental", False),
+            "hint": (
+                "Project a live session incrementally after its uploaded transcript was merged into its telemetry, "
+                "instead of projecting the whole session on every batch. Same usage rows. Needs incremental "
+                "projection. OFF by default. Takes effect on the next job."
             ),
         },
         "usage_visible_to_everyone": {
@@ -14370,6 +14474,7 @@ def update_server_config(
         _validate_ai_providers(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
+        _validate_chat_claude(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
             before, prospective, acknowledged=request.acknowledge_subprocessor
         )

@@ -611,6 +611,14 @@ for PINNED_IMAGE in "${caddy_image}" "${postgres_image}"; do
 done
 # --- third-party-image-registry-auth end ---
 %{ endif ~}
+%{ if redis_image != "" ~}
+REDIS_IMAGE="${redis_image}"
+REDIS_IMAGE_HOST="$${REDIS_IMAGE%%/*}"
+case "$REDIS_IMAGE_HOST" in
+    *-docker.pkg.dev) gcloud auth configure-docker "$REDIS_IMAGE_HOST" --quiet \
+        || echo "WARN: gcloud auth configure-docker $REDIS_IMAGE_HOST failed — the $REDIS_IMAGE pull will likely fail" >&2 ;;
+esac
+%{ endif ~}
 docker pull "$${IMAGE_REPO}:$${IMAGE_TAG}"
 EXTRACT_CONTAINER=$(docker create "$${IMAGE_REPO}:$${IMAGE_TAG}")
 trap "docker rm '$EXTRACT_CONTAINER' >/dev/null 2>&1 || true" EXIT
@@ -1738,7 +1746,7 @@ esac
 cat > "$APP_DIR/docker-compose.extraction.yml" <<'EXTRYAML'
 services:
   redis:
-    image: redis:7-alpine
+    image: ${redis_image_ref}
     # Coordination data is ephemeral by design — see the overlay comment in
     # the startup script that writes this file.
     command: ["redis-server", "--save", "", "--appendonly", "no"]
