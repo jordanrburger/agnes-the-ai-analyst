@@ -88,6 +88,7 @@ _last_built_instance_config_id: int | None = None
 _static_config_error: str | None = None
 
 _instance_config_lock = threading.Lock()
+_reset_generation = 0
 
 # Keys already warned about once this process — see `_warn_once`. Process
 # lifetime, like `_loaded_once` above: a retired config value should log a
@@ -186,9 +187,10 @@ def reset_cache() -> None:
 
     Also clears every derived cache ``_clear_derived_config_caches`` knows
     about (currently ``get_bq_access``) — see its docstring."""
-    global _instance_config
+    global _instance_config, _reset_generation
     with _instance_config_lock:
         _instance_config = None
+        _reset_generation += 1
     from src.request_memo import clear as clear_request_memo
 
     clear_request_memo()
@@ -294,12 +296,13 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     overlay_path = _overlay_file(_state_dir())
     config: dict = {}
     for _attempt in range(2):
+        generation = _reset_generation
         fingerprint = _overlay_fingerprint(overlay_path)
         cached = _cached_instance_config(overlay_path, fingerprint)
         if cached is not None:
             return cached
         config, good = _build_instance_config(overlay_path, strict=strict)
-        if _publish_instance_config(overlay_path, fingerprint, config, good=good):
+        if _publish_instance_config(overlay_path, fingerprint, generation, config, good=good):
             return config
     with _instance_config_lock:
         if _instance_config is not None:
@@ -329,12 +332,12 @@ def _cached_instance_config(overlay_path: Any, fingerprint: tuple[int, int] | No
 
 
 def _publish_instance_config(
-    overlay_path: Any, fingerprint: tuple[int, int] | None, config: dict, *, good: bool
+    overlay_path: Any, fingerprint: tuple[int, int] | None, generation: int, config: dict, *, good: bool
 ) -> bool:
     global _instance_config, _loaded_once, _last_good_config
     global _overlay_cache_fingerprint, _last_built_instance_config_id
     with _instance_config_lock:
-        if _overlay_fingerprint(overlay_path) != fingerprint:
+        if generation != _reset_generation or _overlay_fingerprint(overlay_path) != fingerprint:
             return False
         _instance_config = config
         if good:
