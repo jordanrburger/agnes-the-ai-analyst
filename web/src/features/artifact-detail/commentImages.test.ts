@@ -18,6 +18,15 @@ describe('comment image markers', () => {
     expect(hasCommentImages(source)).toBe(false)
   })
 
+  it('does not let stray backticks in other paragraphs hide an image', () => {
+    const source = `one \` tick\n\n![a](agnes-asset:${SHA})\n\nanother \` tick`
+    expect(hasCommentImages(source)).toBe(true)
+    expect(plainCommentImages(source)).toBe('one ` tick\n\n[image: a]\n\nanother ` tick')
+    expect(resolveCommentImages(source, 'art', 'pct_1')).toContain(
+      `![a](/api/artifacts/art/comments/pct_1/images/${SHA})`,
+    )
+  })
+
   it('shows an image as its alt text in a plain preview', () => {
     expect(
       plainCommentImages(`See ![my  chart](agnes-asset:${SHA}) and ![](agnes-asset:${SHA})`),

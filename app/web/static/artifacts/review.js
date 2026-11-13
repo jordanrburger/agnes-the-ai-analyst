@@ -156,22 +156,37 @@
       offset += line.length;
     });
     if (fence !== null) { fences.push([opened, text.length]); }
+    var barriers = [];
+    var blanks = /\n[ \t]*(?=\n)/g;
+    var blank;
+    while ((blank = blanks.exec(text)) !== null) { barriers.push(blank.index); }
+    fences.forEach(function (range) { barriers.push(range[0], range[1]); });
+    function paragraphOf(at) {
+      return barriers.filter(function (edge) { return edge <= at; }).length;
+    }
     var runs = [];
     var ticks = /`+/g;
     var tick;
     while ((tick = ticks.exec(text)) !== null) {
-      if (!insideRanges(fences, tick.index)) { runs.push([tick.index, tick.index + tick[0].length]); }
+      if (insideRanges(fences, tick.index)) { continue; }
+      var slashes = 0;
+      while (tick.index - slashes > 0 && text.charAt(tick.index - slashes - 1) === "\\") { slashes += 1; }
+      var tickEnd = tick.index + tick[0].length;
+      runs.push({ start: tick.index, end: tickEnd, opens: tick[0].length - (slashes % 2), paragraph: paragraphOf(tick.index) });
     }
     var spans = [];
     var index = 0;
     while (index < runs.length) {
-      var width = runs[index][1] - runs[index][0];
+      var run = runs[index];
       var closing = -1;
-      for (var later = index + 1; later < runs.length; later += 1) {
-        if (runs[later][1] - runs[later][0] === width) { closing = later; break; }
+      for (var later = index + 1; later < runs.length && run.opens > 0; later += 1) {
+        if (runs[later].paragraph === run.paragraph && runs[later].end - runs[later].start === run.opens) {
+          closing = later;
+          break;
+        }
       }
       if (closing === -1) { index += 1; continue; }
-      spans.push([runs[index][0], runs[closing][1]]);
+      spans.push([run.end - run.opens, runs[closing].end]);
       index = closing + 1;
     }
     return fences.concat(spans);

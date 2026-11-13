@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bisect
 import re
 from collections.abc import Callable
 
@@ -18,6 +19,7 @@ _IMAGE = re.compile(r"!\[([^\]\n]{0,300})\]\(\s*<?agnes-asset:([0-9a-f]{64})>?(?
 
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 _TICKS = re.compile(r"`+")
+_BLANK = re.compile(r"\n[ \t]*(?=\n)")
 
 
 def _inside(ranges: list[tuple[int, int]], at: int) -> bool:
@@ -45,19 +47,32 @@ def code_ranges(text: str) -> list[tuple[int, int]]:
         offset += len(line)
     if fence is not None:
         fences.append((opened, len(text)))
-    runs = [(m.start(), m.end()) for m in _TICKS.finditer(text) if not _inside(fences, m.start())]
+    barriers = sorted([m.start() for m in _BLANK.finditer(text)] + [edge for fenced in fences for edge in fenced])
+    runs = []
+    for m in _TICKS.finditer(text):
+        if _inside(fences, m.start()):
+            continue
+        slashes = 0
+        while m.start() - slashes > 0 and text[m.start() - slashes - 1] == "\\":
+            slashes += 1
+        opens = m.end() - m.start() - (slashes % 2)
+        runs.append((m.start(), m.end(), opens, bisect.bisect_right(barriers, m.start())))
     spans: list[tuple[int, int]] = []
     index = 0
     while index < len(runs):
-        start, end = runs[index]
+        start, end, opens, paragraph = runs[index]
         closing = next(
-            (later for later in range(index + 1, len(runs)) if runs[later][1] - runs[later][0] == end - start),
+            (
+                later
+                for later in range(index + 1, len(runs))
+                if runs[later][3] == paragraph and runs[later][1] - runs[later][0] == opens
+            ),
             None,
         )
-        if closing is None:
+        if opens == 0 or closing is None:
             index += 1
             continue
-        spans.append((start, runs[closing][1]))
+        spans.append((end - opens, runs[closing][1]))
         index = closing + 1
     return fences + spans
 

@@ -44,28 +44,39 @@ export function codeRanges(text: string): Range[] {
     offset += line.length
   }
   if (fence !== null) fences.push([opened, text.length])
-  const runs: Range[] = []
+  const barriers = [
+    ...[...text.matchAll(/\n[ \t]*(?=\n)/g)].map((blank) => blank.index ?? 0),
+    ...fences.flat(),
+  ]
+  const paragraphOf = (at: number) => barriers.filter((edge) => edge <= at).length
+  const runs: { start: number; end: number; opens: number; paragraph: number }[] = []
   for (const tick of text.matchAll(/`+/g)) {
     const start = tick.index ?? 0
-    if (!inside(fences, start)) runs.push([start, start + tick[0].length])
+    if (inside(fences, start)) continue
+    let slashes = 0
+    while (start - slashes > 0 && text[start - slashes - 1] === '\\') slashes += 1
+    const end = start + tick[0].length
+    runs.push({ start, end, opens: end - start - (slashes % 2), paragraph: paragraphOf(start) })
   }
   const spans: Range[] = []
   let index = 0
   while (index < runs.length) {
-    const [start, end] = runs[index] as Range
+    const run = runs[index]
+    if (!run) break
     let closing = -1
-    for (let later = index + 1; later < runs.length; later += 1) {
-      const [laterStart, laterEnd] = runs[later] as Range
-      if (laterEnd - laterStart === end - start) {
+    for (let later = index + 1; later < runs.length && run.opens > 0; later += 1) {
+      const next = runs[later]
+      if (next && next.paragraph === run.paragraph && next.end - next.start === run.opens) {
         closing = later
         break
       }
     }
-    if (closing === -1) {
+    const close = runs[closing]
+    if (closing === -1 || !close) {
       index += 1
       continue
     }
-    spans.push([start, (runs[closing] as Range)[1]])
+    spans.push([run.end - run.opens, close.end])
     index = closing + 1
   }
   return [...fences, ...spans]
