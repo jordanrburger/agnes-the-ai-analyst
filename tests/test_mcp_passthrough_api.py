@@ -1431,7 +1431,7 @@ def test_invoke_tool_error_stays_a_200_with_is_error(seeded_app):
             json={"arguments": {}, "for_model": True},
         )
     assert r.status_code == 200, r.text
-    assert r.json() == {"is_error": True, "text": "upstream said no", "data": None}
+    assert r.json() == {"is_error": True, "text": "upstream said no", "data": None, "images": []}
 
 
 def test_invoke_429_names_the_wait_in_whole_seconds(seeded_app):
