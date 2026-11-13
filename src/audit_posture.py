@@ -1434,6 +1434,7 @@ POSTURE: dict[str, str] = {
     "POST /api/collections/{collection_id}/files/{file_id}/publish": "artifact.create",
     # -- app.api.artifacts_gc -------------------------------------------
     "POST /api/admin/artifacts/gc": "artifact.gc",
+    "POST /api/admin/artifact-guests/end-sessions": "artifact.guest.sessions_invalidated",
     # -- app.api.artifacts_reader (host) --------------------------------
     # The artifacts reader host (spec 2026-09-15 §8). Paths carry the internal
     # `/_pub` prefix the host middleware rewrites onto; they are unreachable

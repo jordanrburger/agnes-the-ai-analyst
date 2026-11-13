@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import asyncio
+import hmac
 import logging
+import math
 import time
 from datetime import UTC, datetime
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from app.api.artifacts_reader import _host, _host_origin, _ReaderRoute, _require_host_scope, reader_error_response
@@ -14,6 +18,8 @@ from app.artifacts.guest_auth import GUEST_COOKIE, guest_claims, member_present,
 from app.artifacts.headers import GATE_CSP, apply_chrome_headers
 from app.artifacts.host_middleware import INTERNAL_PREFIX
 from app.artifacts.reader_auth import (
+    CSRF_COOKIE,
+    cookie_name,
     csrf_ok,
     delete_reader_cookie,
     end_reader_session,
@@ -31,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix=INTERNAL_PREFIX, include_in_schema=False, route_class=_ReaderRoute)
 
-UNIFORM_RESPONSE_SECONDS = 0.6
+UNIFORM_RESPONSE_SECONDS = 1.0
 REQUEST_LIMIT_PER_IP = "10/hour"
 REQUEST_LIMIT_PER_EMAIL = "5/hour"
 REQUEST_LIMIT_PER_ARTIFACT = "60/hour"
@@ -43,15 +49,16 @@ _SENT = "If this address was invited, a code is on its way."
 _NOT_ACCEPTED = "That code was not accepted. Check it, or send a new code."
 
 
-def _artifact(share_id: str) -> dict:
+def _artifact(share_id: str) -> tuple[dict, int]:
     from src.repositories import artifacts_repo
 
-    if not guests.guests_enabled():
+    epoch = guests.admit()
+    if epoch is None:
         raise NotFound("not found")
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed" or artifact.get("share_id") != share_id:
         raise NotFound("no such artifact")
-    return artifact
+    return artifact, epoch
 
 
 def _smtp_configured() -> bool:
@@ -60,10 +67,20 @@ def _smtp_configured() -> bool:
     return smtp_configured()
 
 
-def _hold(started: float) -> None:
-    remaining = UNIFORM_RESPONSE_SECONDS - (time.monotonic() - started)
-    if remaining > 0:
-        time.sleep(remaining)
+def _held_until(started: float) -> float:
+    if UNIFORM_RESPONSE_SECONDS <= 0:
+        return 0.0
+    elapsed = time.monotonic() - started
+    return max(1, math.ceil(elapsed / UNIFORM_RESPONSE_SECONDS)) * UNIFORM_RESPONSE_SECONDS - elapsed
+
+
+async def _uniform(started: float, work, *args) -> Response:
+    response, hold = await run_in_threadpool(work, *args)
+    if hold:
+        remaining = _held_until(started)
+        if remaining > 0:
+            await asyncio.sleep(remaining)
+    return response
 
 
 def _under_limits(scope: str, *limits: tuple[str, str]) -> bool:
@@ -106,6 +123,18 @@ def _refused(request: Request, status_code: int, message: str) -> Response:
     return response
 
 
+def _link_form_ok(request: Request, csrf_token: str, challenge_id: str, key: bytes) -> Response | None:
+    origin = (request.headers.get("origin") or "").strip()
+    if origin and origin.lower() != "null" and not origin_allowed(request):
+        return _refused(request, 403, "This form did not come from this site.")
+    cookie = request.cookies.get(cookie_name(request, CSRF_COOKIE), "")
+    if not cookie or not csrf_token or not isinstance(challenge_id, str) or not challenge_id:
+        return _refused(request, 403, "This form expired. Open the link again.")
+    if not hmac.compare_digest(csrf_token.encode(), guests.link_csrf(key, cookie, challenge_id).encode()):
+        return _refused(request, 403, "This form expired. Open the link again.")
+    return None
+
+
 def _form_ok(request: Request, csrf_token: str) -> Response | None:
     if not origin_allowed(request):
         return _refused(request, 403, "This form did not come from this site.")
@@ -125,8 +154,11 @@ def _sign_in_link(share_id: str, challenge_id: str, token: str) -> str:
     return f"{_host_origin()}/p/{quote(share_id, safe='')}/guest/link?{query}"
 
 
-def _send_code(to_email: str, title: str, code: str, link: str) -> None:
+def _send_code(to_email: str, title: str, code: str, link: str, challenge_id: str) -> None:
     from app.auth._common import send_smtp_email
+
+    if not guests.challenge_still_live(challenge_id):
+        return
 
     subject_title = " ".join(str(title or "").split())[:120] or "an artifact"
     body = (
@@ -163,7 +195,7 @@ def _signed_in(request: Request, artifact: dict, guest: dict) -> Response:
 
 @router.get("/p/{share_id}/guest", dependencies=[Depends(_require_host_scope)])
 def guest_sign_in_page(request: Request, share_id: str) -> Response:
-    artifact = _artifact(share_id)
+    artifact, _epoch = _artifact(share_id)
     csrf = mint_csrf(request)
     if member_present(request):
         return _page(request, pages.guest_email_page(share_id, csrf_token=csrf, member=True), csrf=csrf)
@@ -178,149 +210,158 @@ def guest_sign_in_page(request: Request, share_id: str) -> Response:
     return _page(request, pages.guest_email_page(share_id, csrf_token=csrf), csrf=csrf)
 
 
+def _request_code(
+    request: Request, share_id: str, background: BackgroundTasks, email: str, csrf_token: str
+) -> tuple[Response, bool]:
+    artifact, epoch = _artifact(share_id)
+    refused = _form_ok(request, csrf_token)
+    if refused is not None:
+        return refused, False
+    if not _smtp_configured():
+        return _refused(request, 503, "This site cannot send sign-in codes by email right now."), False
+    canonical = guests.canonical_email(email)
+    csrf = mint_csrf(request)
+    if canonical is None:
+        body = pages.guest_email_page(share_id, csrf_token=csrf, error="Enter a valid email address.")
+        return _page(request, body, status_code=400, csrf=csrf), False
+    if not _under_limits(
+        "artifact-guest-request",
+        (REQUEST_LIMIT_PER_IP, _client_ip(request)),
+        (REQUEST_LIMIT_PER_EMAIL, f"email:{artifact['id']}:{canonical}"),
+        (REQUEST_LIMIT_PER_ARTIFACT, "artifact:" + str(artifact["id"])),
+        (REQUEST_LIMIT_PER_INSTANCE, "instance"),
+    ):
+        return _refused(request, 429, "Too many sign-in requests. Wait a while and try again."), False
+    try:
+        key = guests.challenge_key()
+        accepts = guests.artifact_accepts_guests(artifact)
+        issued = guests.issue_challenge(artifact, canonical, key, epoch) if accepts else None
+    except guests.GuestSignInUnavailable:
+        return _refused(request, 503, "Guest sign-in is unavailable right now."), True
+    if issued is not None:
+        link = _sign_in_link(share_id, issued.challenge_id, issued.link_token)
+        title = str(artifact.get("title") or "")
+        background.add_task(_send_code, canonical, title, issued.code, link, issued.challenge_id)
+    _audit(
+        "artifact.guest.sign_in_requested",
+        artifact,
+        {"guest_id": issued.guest_id if issued else None, "challenge_id": issued.challenge_id if issued else None},
+    )
+    return _page(request, pages.guest_code_page(share_id, csrf_token=csrf, email=canonical), csrf=csrf), True
+
+
 @router.post("/p/{share_id}/guest/code", dependencies=[Depends(_require_host_scope)])
-def guest_request_code(
+async def guest_request_code(
     request: Request,
     share_id: str,
     background: BackgroundTasks,
     email: str = Form(""),
     csrf_token: str = Form(""),
 ) -> Response:
-    started = time.monotonic()
-    artifact = _artifact(share_id)
+    return await _uniform(time.monotonic(), _request_code, request, share_id, background, email, csrf_token)
+
+
+def _verify_code(request: Request, share_id: str, email: str, code: str, csrf_token: str) -> tuple[Response, bool]:
+    artifact, epoch = _artifact(share_id)
     refused = _form_ok(request, csrf_token)
     if refused is not None:
-        return refused
-    if not _smtp_configured():
-        return _refused(request, 503, "This site cannot send sign-in codes by email right now.")
-    canonical = guests.canonical_email(email)
-    csrf = mint_csrf(request)
-    if canonical is None:
-        body = pages.guest_email_page(share_id, csrf_token=csrf, error="Enter a valid email address.")
-        return _page(request, body, status_code=400, csrf=csrf)
+        return refused, False
     if not _under_limits(
-        "artifact-guest-request",
-        (REQUEST_LIMIT_PER_IP, _client_ip(request)),
-        (REQUEST_LIMIT_PER_EMAIL, "email:" + canonical),
-        (REQUEST_LIMIT_PER_ARTIFACT, "artifact:" + str(artifact["id"])),
-        (REQUEST_LIMIT_PER_INSTANCE, "instance"),
+        "artifact-guest-spend",
+        (SPEND_LIMIT_PER_IP, _client_ip(request)),
+        (SPEND_LIMIT_PER_ARTIFACT, "artifact:" + str(artifact["id"])),
     ):
-        _hold(started)
-        return _refused(request, 429, "Too many sign-in requests. Wait a while and try again.")
+        return _refused(request, 429, "Too many sign-in attempts. Wait a while and try again."), False
+    canonical = guests.canonical_email(email)
+    supplied = guests.clean_code(code)
+    guest = None
     try:
-        key = guests.challenge_key()
-        issued = guests.issue_challenge(artifact, canonical, key) if guests.artifact_accepts_guests(artifact) else None
+        if canonical is not None and supplied is not None and guests.artifact_accepts_guests(artifact):
+            guest = guests.spend_code(artifact, canonical, supplied, guests.challenge_key(), epoch)
     except guests.GuestSignInUnavailable:
-        _hold(started)
-        return _refused(request, 503, "Guest sign-in is unavailable right now.")
-    if issued is not None:
-        link = _sign_in_link(share_id, issued.challenge_id, issued.link_token)
-        background.add_task(_send_code, canonical, str(artifact.get("title") or ""), issued.code, link)
-    _audit(
-        "artifact.guest.sign_in_requested",
-        artifact,
-        {"guest_id": issued.guest_id if issued else None, "challenge_id": issued.challenge_id if issued else None},
-    )
-    _hold(started)
-    return _page(request, pages.guest_code_page(share_id, csrf_token=csrf, email=canonical), csrf=csrf)
+        return _refused(request, 503, "Guest sign-in is unavailable right now."), True
+    if guest is None:
+        _audit("artifact.guest.sign_in_failed", artifact, {"method": "code"})
+        csrf = mint_csrf(request)
+        body = pages.guest_code_page(share_id, csrf_token=csrf, email=canonical or "", error=_NOT_ACCEPTED)
+        return _page(request, body, status_code=400, csrf=csrf), True
+    _audit("artifact.guest.sign_in", artifact, {"guest_id": str(guest["id"]), "method": "code"})
+    return _signed_in(request, artifact, guest), True
 
 
 @router.post("/p/{share_id}/guest/verify", dependencies=[Depends(_require_host_scope)])
-def guest_verify_code(
+async def guest_verify_code(
     request: Request,
     share_id: str,
     email: str = Form(""),
     code: str = Form(""),
     csrf_token: str = Form(""),
 ) -> Response:
-    started = time.monotonic()
-    artifact = _artifact(share_id)
-    refused = _form_ok(request, csrf_token)
+    return await _uniform(time.monotonic(), _verify_code, request, share_id, email, code, csrf_token)
+
+
+def _dead_link_page(request: Request, share_id: str, csrf: str, status_code: int = 200) -> Response:
+    body = pages.guest_link_page(share_id, csrf_token="", email=None, challenge_id="", token="")
+    return _page(request, body, status_code=status_code, csrf=csrf, form=False)
+
+
+@router.get("/p/{share_id}/guest/link", dependencies=[Depends(_require_host_scope)])
+def guest_link_page(request: Request, share_id: str, c: str = "", t: str = "") -> Response:
+    artifact, _epoch = _artifact(share_id)
+    csrf = mint_csrf(request)
+    if not (guests.valid_link_secret(c, t) and guests.artifact_accepts_guests(artifact)):
+        return _dead_link_page(request, share_id, csrf)
+    try:
+        key = guests.challenge_key()
+        email = guests.link_email(artifact, c, t, key)
+    except guests.GuestSignInUnavailable:
+        return _dead_link_page(request, share_id, csrf)
+    if email is None:
+        return _dead_link_page(request, share_id, csrf)
+    bound = guests.link_csrf(key, csrf, c)
+    body = pages.guest_link_page(share_id, csrf_token=bound, email=email, challenge_id=c, token=t)
+    return _page(request, body, csrf=csrf, form=False)
+
+
+def _spend_link(request: Request, share_id: str, c: str, t: str, csrf_token: str) -> tuple[Response, bool]:
+    artifact, epoch = _artifact(share_id)
+    try:
+        key = guests.challenge_key()
+    except guests.GuestSignInUnavailable:
+        return _refused(request, 503, "Guest sign-in is unavailable right now."), True
+    refused = _link_form_ok(request, csrf_token, c, key)
     if refused is not None:
-        return refused
+        return refused, False
     if not _under_limits(
         "artifact-guest-spend",
         (SPEND_LIMIT_PER_IP, _client_ip(request)),
         (SPEND_LIMIT_PER_ARTIFACT, "artifact:" + str(artifact["id"])),
     ):
-        _hold(started)
-        return _refused(request, 429, "Too many sign-in attempts. Wait a while and try again.")
-    canonical = guests.canonical_email(email)
-    supplied = guests.clean_code(code)
+        return _refused(request, 429, "Too many sign-in attempts. Wait a while and try again."), False
     guest = None
-    try:
-        if canonical is not None and supplied is not None and guests.artifact_accepts_guests(artifact):
-            guest = guests.spend_code(artifact, canonical, supplied, guests.challenge_key())
-    except guests.GuestSignInUnavailable:
-        _hold(started)
-        return _refused(request, 503, "Guest sign-in is unavailable right now.")
-    _hold(started)
-    if guest is None:
-        _audit("artifact.guest.sign_in_failed", artifact, {"method": "code"})
-        csrf = mint_csrf(request)
-        body = pages.guest_code_page(share_id, csrf_token=csrf, email=canonical or "", error=_NOT_ACCEPTED)
-        return _page(request, body, status_code=400, csrf=csrf)
-    _audit("artifact.guest.sign_in", artifact, {"guest_id": str(guest["id"]), "method": "code"})
-    return _signed_in(request, artifact, guest)
-
-
-@router.get("/p/{share_id}/guest/link", dependencies=[Depends(_require_host_scope)])
-def guest_link_page(request: Request, share_id: str, c: str = "", t: str = "") -> Response:
-    artifact = _artifact(share_id)
-    csrf = mint_csrf(request)
-    email = None
     if guests.valid_link_secret(c, t) and guests.artifact_accepts_guests(artifact):
-        try:
-            email = guests.link_email(artifact, c, t, guests.challenge_key())
-        except guests.GuestSignInUnavailable:
-            email = None
-    if email is None:
-        body = pages.guest_link_page(share_id, csrf_token=csrf, email=None, challenge_id="", token="")
-        return _page(request, body, csrf=csrf)
-    body = pages.guest_link_page(share_id, csrf_token=csrf, email=email, challenge_id=c, token=t)
-    return _page(request, body, csrf=csrf)
+        guest = guests.spend_link(artifact, c, t, key, epoch)
+    if guest is None:
+        _audit("artifact.guest.sign_in_failed", artifact, {"method": "link"})
+        return _dead_link_page(request, share_id, mint_csrf(request), status_code=400), True
+    _audit("artifact.guest.sign_in", artifact, {"guest_id": str(guest["id"]), "method": "link"})
+    return _signed_in(request, artifact, guest), True
 
 
 @router.post("/p/{share_id}/guest/link", dependencies=[Depends(_require_host_scope)])
-def guest_spend_link(
+async def guest_spend_link(
     request: Request,
     share_id: str,
     c: str = Form(""),
     t: str = Form(""),
     csrf_token: str = Form(""),
 ) -> Response:
-    started = time.monotonic()
-    artifact = _artifact(share_id)
-    refused = _form_ok(request, csrf_token)
-    if refused is not None:
-        return refused
-    if not _under_limits(
-        "artifact-guest-spend",
-        (SPEND_LIMIT_PER_IP, _client_ip(request)),
-        (SPEND_LIMIT_PER_ARTIFACT, "artifact:" + str(artifact["id"])),
-    ):
-        _hold(started)
-        return _refused(request, 429, "Too many sign-in attempts. Wait a while and try again.")
-    guest = None
-    try:
-        if guests.valid_link_secret(c, t) and guests.artifact_accepts_guests(artifact):
-            guest = guests.spend_link(artifact, c, t, guests.challenge_key())
-    except guests.GuestSignInUnavailable:
-        _hold(started)
-        return _refused(request, 503, "Guest sign-in is unavailable right now.")
-    _hold(started)
-    if guest is None:
-        _audit("artifact.guest.sign_in_failed", artifact, {"method": "link"})
-        csrf = mint_csrf(request)
-        body = pages.guest_link_page(share_id, csrf_token=csrf, email=None, challenge_id="", token="")
-        return _page(request, body, status_code=400, csrf=csrf)
-    _audit("artifact.guest.sign_in", artifact, {"guest_id": str(guest["id"]), "method": "link"})
-    return _signed_in(request, artifact, guest)
+    return await _uniform(time.monotonic(), _spend_link, request, share_id, c, t, csrf_token)
 
 
 @router.post("/p/{share_id}/guest/signout", dependencies=[Depends(_require_host_scope)])
 def guest_sign_out(request: Request, share_id: str, csrf_token: str = Form("")) -> Response:
-    artifact = _artifact(share_id)
+    artifact, _epoch = _artifact(share_id)
     refused = _form_ok(request, csrf_token)
     if refused is not None:
         return refused

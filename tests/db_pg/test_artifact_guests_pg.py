@@ -15,6 +15,8 @@ pytestmark = pytest.mark.pg_only
 KEY = b"k" * 48
 ARTIFACT = {"id": "pub_guest_1", "share_id": "shareGuest1", "status": "draft", "data_mode": "none"}
 EMAIL = "ada@example.org"
+ON = {"features": {"artifact_guests": True, "artifact_guests_enabled": True}}
+KILLED = {"features": {"artifact_guests": True, "artifact_guests_enabled": False}}
 
 
 @pytest.fixture
@@ -61,17 +63,34 @@ def _invite(email: str = EMAIL, level: str = "read") -> dict:
     )
 
 
+def _issue(email: str = EMAIL):
+    return guests.issue_challenge(ARTIFACT, email, KEY, guests.admit())
+
+
+def _code(code: str, email: str = EMAIL):
+    return guests.spend_code(ARTIFACT, email, code, KEY, guests.admit())
+
+
+def _sign_in(email: str = EMAIL) -> dict:
+    guest = _code(_issue(email).code, email)
+    assert guest is not None
+    return guest
+
+
 def _wrong(code: str) -> str:
     return f"{(int(code) + 1) % 1_000_000:06d}"
 
 
+def _sql(world, statement: str, **params):
+    with world["engine"].begin() as conn:
+        result = conn.execute(sa.text(statement), params)
+        return [dict(r) for r in result.mappings()] if result.returns_rows else []
+
+
 def _attempts(world, challenge_id: str) -> int:
-    with world["engine"].connect() as conn:
-        return int(
-            conn.execute(
-                sa.text("SELECT attempts FROM artifact_guest_challenges WHERE id = :c"), {"c": challenge_id}
-            ).scalar_one()
-        )
+    return int(
+        _sql(world, "SELECT attempts FROM artifact_guest_challenges WHERE id = :c", c=challenge_id)[0]["attempts"]
+    )
 
 
 def _together(*calls):
@@ -103,110 +122,203 @@ def _principal(guest: dict):
 
 def test_one_challenge_signs_in_once_when_its_code_and_link_are_spent_together(world):
     _invite()
-    issued = guests.issue_challenge(ARTIFACT, EMAIL, KEY)
-    assert issued is not None
+    issued = _issue()
+    epoch = guests.admit()
     results = _together(
-        lambda: guests.spend_code(ARTIFACT, EMAIL, issued.code, KEY),
-        lambda: guests.spend_link(ARTIFACT, issued.challenge_id, issued.link_token, KEY),
-        lambda: guests.spend_code(ARTIFACT, EMAIL, issued.code, KEY),
+        lambda: guests.spend_code(ARTIFACT, EMAIL, issued.code, KEY, epoch),
+        lambda: guests.spend_link(ARTIFACT, issued.challenge_id, issued.link_token, KEY, epoch),
+        lambda: guests.spend_code(ARTIFACT, EMAIL, issued.code, KEY, epoch),
     )
     assert sum(result is not None for result in results) == 1
-    assert guests.spend_code(ARTIFACT, EMAIL, issued.code, KEY) is None
+    assert _code(issued.code) is None
 
 
 def test_five_attempts_are_counted_atomically_and_then_the_right_code_fails(world):
     _invite()
-    issued = guests.issue_challenge(ARTIFACT, EMAIL, KEY)
+    issued = _issue()
     wrong = _wrong(issued.code)
-    results = _together(*[lambda: guests.spend_code(ARTIFACT, EMAIL, wrong, KEY) for _ in range(8)])
+    epoch = guests.admit()
+    results = _together(*[lambda: guests.spend_code(ARTIFACT, EMAIL, wrong, KEY, epoch) for _ in range(8)])
     assert results == [None] * 8
     assert _attempts(world, issued.challenge_id) == guests.MAX_ATTEMPTS
-    assert guests.spend_code(ARTIFACT, EMAIL, issued.code, KEY) is None
-    assert guests.spend_link(ARTIFACT, issued.challenge_id, issued.link_token, KEY) is None
+    assert _code(issued.code) is None
+    assert guests.spend_link(ARTIFACT, issued.challenge_id, issued.link_token, KEY, epoch) is None
 
 
-def test_a_new_code_ends_the_previous_one_and_keeps_the_attempts_already_used(world):
+def test_each_code_has_its_own_attempts_and_at_most_five_codes_are_sent_an_hour(world):
     _invite()
-    first = guests.issue_challenge(ARTIFACT, EMAIL, KEY)
+    first = _issue()
     for _ in range(3):
-        assert guests.spend_code(ARTIFACT, EMAIL, _wrong(first.code), KEY) is None
-    second = guests.issue_challenge(ARTIFACT, EMAIL, KEY)
-    assert guests.spend_link(ARTIFACT, first.challenge_id, first.link_token, KEY) is None
+        assert _code(_wrong(first.code)) is None
+    second = _issue()
+    assert _attempts(world, second.challenge_id) == 0
+    epoch = guests.admit()
+    assert guests.spend_link(ARTIFACT, first.challenge_id, first.link_token, KEY, epoch) is None
     assert guests.link_email(ARTIFACT, first.challenge_id, first.link_token, KEY) is None
-    assert _attempts(world, second.challenge_id) == 3
-    for _ in range(2):
-        assert guests.spend_code(ARTIFACT, EMAIL, _wrong(second.code), KEY) is None
-    assert guests.spend_code(ARTIFACT, EMAIL, second.code, KEY) is None
+    assert _code(_wrong(second.code)) is None
+    assert _code(second.code) is not None
+    for _ in range(guests.MAX_CODES_PER_HOUR - 2):
+        assert _issue() is not None
+    assert _issue() is None
 
 
 def test_an_expired_removed_or_unknown_invitation_gets_no_code_and_cannot_spend_one(world):
-    assert guests.issue_challenge(ARTIFACT, "nobody@example.org", KEY) is None
+    assert _issue("nobody@example.org") is None
     guest = _invite()
-    issued = guests.issue_challenge(ARTIFACT, EMAIL, KEY)
-    with world["engine"].begin() as conn:
-        conn.execute(
-            sa.text("UPDATE artifact_guests SET expires_at = now() - interval '1 minute' WHERE id = :g"),
-            {"g": guest["id"]},
-        )
-    assert guests.spend_code(ARTIFACT, EMAIL, issued.code, KEY) is None
-    assert guests.issue_challenge(ARTIFACT, EMAIL, KEY) is None
+    issued = _issue()
+    _sql(world, "UPDATE artifact_guests SET expires_at = now() - interval '1 minute' WHERE id = :g", g=guest["id"])
+    assert _code(issued.code) is None
+    assert _issue() is None
     other = _invite("bob@example.org")
     guests.revoke_guest(str(other["id"]), actor_user_id="owner-g")
-    assert guests.issue_challenge(ARTIFACT, "bob@example.org", KEY) is None
+    assert _issue("bob@example.org") is None
 
 
 def test_removing_re_inviting_or_changing_the_role_ends_an_existing_session(world):
     _invite()
-    issued = guests.issue_challenge(ARTIFACT, EMAIL, KEY)
-    guest = guests.spend_code(ARTIFACT, EMAIL, issued.code, KEY)
+    guest = _sign_in()
     principal = _principal(guest)
     assert principal is not None and principal.email == EMAIL
     assert human_actor(principal) == (None, None)
-    pending = guests.issue_challenge(ARTIFACT, EMAIL, KEY)
+    pending = _issue()
 
     guests.set_guest_level(str(guest["id"]), "contribute", actor_user_id="owner-g")
     assert _principal(guest) is None
-    assert guests.spend_code(ARTIFACT, EMAIL, pending.code, KEY) is None
+    assert _code(pending.code) is None
 
-    again = guests.spend_code(ARTIFACT, EMAIL, guests.issue_challenge(ARTIFACT, EMAIL, KEY).code, KEY)
+    again = _sign_in()
     assert _principal(again) is not None
     _invite()
     assert _principal(again) is None
-    current = guests.spend_code(ARTIFACT, EMAIL, guests.issue_challenge(ARTIFACT, EMAIL, KEY).code, KEY)
+    current = _sign_in()
     guests.revoke_guest(str(current["id"]), actor_user_id="owner-g")
     assert _principal(current) is None
     assert world["repo"].get(str(current["id"]))["revoked_at"] is not None
 
 
-def test_turning_guests_off_ends_sessions_and_codes_and_turning_them_on_does_not_bring_them_back(world):
+def test_shortening_or_reviving_an_invitation_ends_sessions_and_only_a_later_end_keeps_them(world):
+    guest = _invite()
+    session = _sign_in()
+    later = datetime.now(UTC) + timedelta(days=60)
+    guests.extend_guest(str(guest["id"]), later, actor_user_id="owner-g")
+    assert _principal(session) is not None
+
+    pending = _issue()
+    guests.extend_guest(str(guest["id"]), datetime.now(UTC) + timedelta(minutes=1), actor_user_id="owner-g")
+    assert _principal(session) is None
+    assert _code(pending.code) is None
+
+    revived = _sign_in()
+    _sql(world, "UPDATE artifact_guests SET expires_at = now() - interval '1 minute' WHERE id = :g", g=guest["id"])
+    guests.extend_guest(str(guest["id"]), later, actor_user_id="owner-g")
+    assert _principal(revived) is None
+
+
+def test_an_admin_save_that_turns_guests_off_ends_everything_and_turning_them_on_restores_nothing(world):
     _invite()
-    guest = guests.spend_code(ARTIFACT, EMAIL, guests.issue_challenge(ARTIFACT, EMAIL, KEY).code, KEY)
-    pending = guests.issue_challenge(ARTIFACT, EMAIL, KEY)
-    assert _principal(guest) is not None
+    guest = _sign_in()
+    pending = _issue()
+    before = world["repo"].current_epoch()
+    guests.record_switch_save(ON, ON, actor_user_id="admin-1")
+    guests.record_switch_save(KILLED, KILLED, actor_user_id="admin-1")
+    assert world["repo"].current_epoch() == before
+
+    guests.record_switch_save(ON, KILLED, actor_user_id="admin-1")
+    assert world["repo"].current_epoch() == before + 1
+    assert _principal(guest) is None
+    assert _code(pending.code) is None
+    assert _principal(_sign_in()) is not None
+    assert all(pending.code not in repr(row) and pending.link_token not in repr(row) for row in world["audit"])
+
+
+def test_an_admin_save_fails_when_guest_sessions_cannot_be_ended(world, monkeypatch):
+    def broken():
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(world["repo"], "bump_epoch", broken)
+    with pytest.raises(RuntimeError):
+        guests.record_switch_save(ON, KILLED, actor_user_id="admin-1")
+
+
+def test_guests_seen_off_by_any_request_end_sessions_for_good(world):
+    _invite()
+    guest = _sign_in()
+    pending = _issue()
+    before = world["repo"].current_epoch()
 
     world["on"] = False
-    assert _principal(guest) is None
-    guests.note_switch_change(True, False, actor_user_id="admin-1")
+    assert guests.admit() is None
+    assert guests.admit() is None
+    assert world["repo"].current_epoch() == before + 1
     world["on"] = True
 
     assert _principal(guest) is None
-    assert guests.spend_code(ARTIFACT, EMAIL, pending.code, KEY) is None
-    fresh = guests.spend_code(ARTIFACT, EMAIL, guests.issue_challenge(ARTIFACT, EMAIL, KEY).code, KEY)
-    assert _principal(fresh) is not None
+    assert _code(pending.code) is None
+    assert guests.challenge_still_live(pending.challenge_id) is False
+    assert _principal(_sign_in()) is not None
     actions = [row["action"] for row in world["audit"]]
-    assert "artifact.guest.sessions_invalidated" in actions
-    assert all(pending.code not in repr(row) and pending.link_token not in repr(row) for row in world["audit"])
+    assert actions.count("artifact.guest.sessions_invalidated") == 1
+
+
+def test_a_request_admitted_before_a_shutdown_cannot_issue_or_spend_a_code(world):
+    _invite()
+    admitted = guests.admit()
+    pending = guests.issue_challenge(ARTIFACT, EMAIL, KEY, admitted)
+    guests.invalidate_all_guest_sessions(actor_user_id="admin-1", reason="admin")
+    assert guests.issue_challenge(ARTIFACT, EMAIL, KEY, admitted) is None
+    assert guests.spend_code(ARTIFACT, EMAIL, pending.code, KEY, admitted) is None
+    fresh = guests.admit()
+    assert guests.spend_code(ARTIFACT, EMAIL, pending.code, KEY, fresh) is None
+    assert _sql(world, "SELECT count(*) AS n FROM artifact_guest_challenges")[0]["n"] == 1
+
+
+def test_a_queued_code_is_not_sent_once_it_is_no_longer_live(world):
+    guest = _invite()
+    issued = _issue()
+    assert guests.challenge_still_live(issued.challenge_id) is True
+    guests.revoke_guest(str(guest["id"]), actor_user_id="owner-g")
+    assert guests.challenge_still_live(issued.challenge_id) is False
+
+
+def test_turning_on_live_data_is_refused_while_the_artifact_has_a_live_guest(world, monkeypatch):
+    from app.instance_config import artifacts_limits
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.service import ArtifactsService
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+    from src.repositories.resource_grants_pg import ResourceGrantsPgRepository
+    from src.repositories.user_group_members_pg import UserGroupMembersPgRepository
+    from src.repositories.user_groups_pg import UserGroupsPgRepository
+    from tests.artifacts.fakes import FakeObjectStore
+
+    engine = world["engine"]
+    artifacts = ArtifactsPgRepository(engine)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: artifacts)
+    monkeypatch.setattr("src.repositories.user_groups_repo", lambda: UserGroupsPgRepository(engine))
+    monkeypatch.setattr("src.repositories.user_group_members_repo", lambda: UserGroupMembersPgRepository(engine))
+    monkeypatch.setattr("src.repositories.resource_grants_repo", lambda: ResourceGrantsPgRepository(engine))
+    service = ArtifactsService(
+        repo=artifacts, comments_repo=None, store=FakeObjectStore(), limits=artifacts_limits(), config={}
+    )
+    guest = _invite()
+    with pytest.raises(ArtifactError) as refused:
+        service.set_data_settings(actor={"id": "owner-g"}, artifact_id=ARTIFACT["id"], data_mode="viewer")
+    assert refused.value.code == "artifact_has_guests" and refused.value.status == 409
+    assert artifacts.get(ARTIFACT["id"])["data_mode"] == "none"
+
+    guests.revoke_guest(str(guest["id"]), actor_user_id="owner-g")
+    try:
+        service.set_data_settings(actor={"id": "owner-g"}, artifact_id=ARTIFACT["id"], data_mode="viewer")
+    except ArtifactError as other:
+        assert other.code != "artifact_has_guests"
 
 
 def test_live_data_trashed_or_external_access_deny_refuses_a_guest_session(world, monkeypatch):
     _invite()
-    guest = guests.spend_code(ARTIFACT, EMAIL, guests.issue_challenge(ARTIFACT, EMAIL, KEY).code, KEY)
+    guest = _sign_in()
     assert _principal(guest) is not None
-    with world["engine"].begin() as conn:
-        conn.execute(sa.text("UPDATE artifacts SET data_mode = 'shared' WHERE id = :a"), {"a": ARTIFACT["id"]})
+    _sql(world, "UPDATE artifacts SET data_mode = 'shared' WHERE id = :a", a=ARTIFACT["id"])
     assert _principal(guest) is None
-    with world["engine"].begin() as conn:
-        conn.execute(sa.text("UPDATE artifacts SET data_mode = 'none' WHERE id = :a"), {"a": ARTIFACT["id"]})
+    _sql(world, "UPDATE artifacts SET data_mode = 'none' WHERE id = :a", a=ARTIFACT["id"])
     assert _principal(guest) is not None
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True, "external_access": "deny"})
     assert _principal(guest) is None

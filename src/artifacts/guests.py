@@ -19,6 +19,7 @@ KILL_SWITCH = "artifact_guests_enabled"
 GUEST_LEVELS: tuple[str, ...] = ("read", "contribute")
 CHALLENGE_TTL_SECONDS = 15 * 60
 MAX_ATTEMPTS = 5
+MAX_CODES_PER_HOUR = 5
 SESSION_TTL_SECONDS = 12 * 60 * 60
 MAX_INVITATION_DAYS = 365
 EMAIL_MAX_LENGTH = 254
@@ -26,6 +27,7 @@ DISPLAY_NAME_MAX_LENGTH = 120
 VAULT_KEY_NAME = "artifact_guests/challenge_key"
 
 _VERIFIER_DOMAIN = b"agnes-artifact-guest-challenge:v1"
+_LINK_CSRF_DOMAIN = b"agnes-artifact-guest-link-csrf:v1"
 _EMAIL_RE = re.compile(
     r"[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
     r"@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
@@ -74,6 +76,57 @@ def guests_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(ROLLOUT_SWITCH)) and bool(switch_value(KILL_SWITCH))
+
+
+def guests_on_in(config: dict) -> bool:
+    from app.instance_config import coerce_flag_value
+    from app.switches import get_switch
+
+    def value(name: str) -> bool:
+        switch = get_switch(name)
+        node: Any = config
+        for key in switch.config_keys:
+            node = node.get(key) if isinstance(node, dict) else None
+        return bool(switch.default if node is None else coerce_flag_value(node, switch.default))
+
+    return value(ROLLOUT_SWITCH) and value(KILL_SWITCH)
+
+
+def admit() -> int | None:
+    if not guests_enabled():
+        observe_off()
+        return None
+    epoch, _changed = _repo().observe(True)
+    return int(epoch)
+
+
+def observe_off() -> None:
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        epoch, changed = _repo().observe(False)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("artifact guests: could not record that guests are off")
+        return
+    if changed:
+        _audit(
+            "artifact.guest.sessions_invalidated",
+            actor_user_id=None,
+            resource="artifact_guests",
+            params={"epoch": int(epoch), "reason": "observed_off"},
+        )
+
+
+def challenge_still_live(challenge_id: str) -> bool:
+    if not guests_enabled():
+        return False
+    try:
+        return bool(_repo().challenge_live(challenge_id))
+    except Exception:
+        logger.exception("artifact guests: could not re-check a sign-in code before sending it")
+        return False
 
 
 def external_access_denied() -> bool:
@@ -148,6 +201,11 @@ def verifier(key: bytes, challenge_id: str, kind: str, secret: str) -> str:
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
+def link_csrf(key: bytes, csrf_cookie: str, challenge_id: str) -> str:
+    message = b"\x00".join([_LINK_CSRF_DOMAIN, challenge_id.encode(), csrf_cookie.encode()])
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
 def _matches(key: bytes, kind: str, supplied: str):
     def check(challenge_id: str, stored: str) -> bool:
         return hmac.compare_digest(verifier(key, challenge_id, kind, supplied), stored)
@@ -161,38 +219,47 @@ def _repo() -> Any:
     return artifact_guests_repo()
 
 
-def issue_challenge(artifact: dict, email: str, key: bytes) -> IssuedChallenge | None:
+def issue_challenge(artifact: dict, email: str, key: bytes, admission_epoch: int) -> IssuedChallenge | None:
+    from src.repositories.artifact_guests_pg import StaleGuestEpoch
+
     challenge_id = "agc_" + secrets.token_hex(16)
     code = f"{secrets.randbelow(1_000_000):06d}"
     link_token = secrets.token_urlsafe(32)
-    guest = _repo().create_challenge(
-        artifact_id=str(artifact["id"]),
-        email=email,
-        challenge_id=challenge_id,
-        link_verifier=verifier(key, challenge_id, "link", link_token),
-        code_verifier=verifier(key, challenge_id, "code", code),
-        ttl_seconds=CHALLENGE_TTL_SECONDS,
-    )
+    try:
+        guest = _repo().create_challenge(
+            artifact_id=str(artifact["id"]),
+            email=email,
+            challenge_id=challenge_id,
+            link_verifier=verifier(key, challenge_id, "link", link_token),
+            code_verifier=verifier(key, challenge_id, "code", code),
+            ttl_seconds=CHALLENGE_TTL_SECONDS,
+            admission_epoch=int(admission_epoch),
+            max_per_hour=MAX_CODES_PER_HOUR,
+        )
+    except StaleGuestEpoch:
+        return None
     if guest is None:
         return None
     return IssuedChallenge(str(guest["id"]), challenge_id, code, link_token)
 
 
-def spend_code(artifact: dict, email: str, code: str, key: bytes) -> dict | None:
+def spend_code(artifact: dict, email: str, code: str, key: bytes, admission_epoch: int) -> dict | None:
     return _repo().spend_code(
         artifact_id=str(artifact["id"]),
         email=email,
         check=_matches(key, "code", code),
         max_attempts=MAX_ATTEMPTS,
+        admission_epoch=int(admission_epoch),
     )
 
 
-def spend_link(artifact: dict, challenge_id: str, token: str, key: bytes) -> dict | None:
+def spend_link(artifact: dict, challenge_id: str, token: str, key: bytes, admission_epoch: int) -> dict | None:
     return _repo().spend_link(
         artifact_id=str(artifact["id"]),
         challenge_id=challenge_id,
         check=_matches(key, "link", token),
         max_attempts=MAX_ATTEMPTS,
+        admission_epoch=int(admission_epoch),
     )
 
 
@@ -224,9 +291,10 @@ def principal_for(row: dict, *, session_id: str) -> GuestPrincipal:
 def live_principal(
     artifact: dict, *, guest_id: str, artifact_id: str, generation: int, epoch: int, session_id: str
 ) -> GuestPrincipal | None:
-    if not guests_enabled() or not artifact_accepts_guests(artifact):
-        return None
     if str(artifact.get("id")) != artifact_id:
+        return None
+    admitted = admit()
+    if admitted is None or not artifact_accepts_guests(artifact):
         return None
     row = _repo().resolve_session(guest_id)
     if row is None or not row.get("live"):
@@ -235,7 +303,9 @@ def live_principal(
         return None
     if row.get("artifact_status") == "trashed" or row.get("data_mode") != "none":
         return None
-    if int(row["generation"]) != int(generation) or int(row.get("epoch") or 0) != int(epoch):
+    if int(row["generation"]) != int(generation) or not row.get("observed_on"):
+        return None
+    if int(row.get("epoch") or 0) != int(epoch) or int(epoch) != admitted:
         return None
     if row["level"] not in GUEST_LEVELS:
         return None
@@ -356,8 +426,8 @@ def invalidate_all_guest_sessions(*, actor_user_id: str | None, reason: str) -> 
     return epoch
 
 
-def note_switch_change(was_on: bool, now_on: bool, *, actor_user_id: str | None) -> None:
-    if not was_on or now_on:
+def record_switch_save(before: dict, after: dict, *, actor_user_id: str | None) -> None:
+    if not guests_on_in(before) or guests_on_in(after):
         return
     from src.repositories import RequiresPostgresBackend
 
@@ -365,5 +435,3 @@ def note_switch_change(was_on: bool, now_on: bool, *, actor_user_id: str | None)
         invalidate_all_guest_sessions(actor_user_id=actor_user_id, reason="switch_off")
     except RequiresPostgresBackend:
         return
-    except Exception:
-        logger.exception("artifact guests: could not end guest sessions after the switch was turned off")

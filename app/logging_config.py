@@ -24,7 +24,7 @@ from pathlib import Path
 _SHARED_FILE_LINK_PATH = re.compile(r"(/api/v1/files/shared/)[^/?#\s]+")
 _ARTIFACT_ASSET_TOKEN = re.compile(r"(/p/[^/?#\s]+/assets/[0-9a-f]{64})\?[^\s#]*")
 _ISSUE_LINK_SIGNATURE = re.compile(r"(/api/issue-(?:file|screenshot)-links/[^?#\s]*/)[^/?#\s]+")
-_ARTIFACT_GUEST_LINK = re.compile(r"(/p/[^/?#\s]+/guest/link)\?[^\s#]*")
+_ARTIFACT_GUEST_LINK = re.compile(r"((?:/|%2f)guest(?:/|%2f)+link[^?\s#]*)\?[^\s#]*", re.IGNORECASE)
 
 
 def redact_secret_path(path: str) -> str:

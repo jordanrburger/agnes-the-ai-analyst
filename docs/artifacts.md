@@ -4558,21 +4558,26 @@ a check refuses a row naming both a member and a guest author.
 
 **Sign-in.** `/p/{share}/guest` on the reader host asks for the email.
 `POST /p/{share}/guest/code` answers the same page, status and body for an
-invited, unknown, expired or removed address and holds every answer to at
-least 0.6 seconds; the email is sent after the response, and a mail failure is
-logged, never shown. Each request makes one challenge with two secrets, a
+invited, unknown, expired or removed address and holds every accepted answer
+to the next whole second (a refusal for a rate limit or a bad form answers at
+once, and the wait never holds a worker thread); the email is sent after the
+response, only if the code is still live then, and a mail failure is logged,
+never shown. Each request makes one challenge with two secrets, a
 random link token and a six-digit code, stored only as HMAC-SHA256 verifiers
 bound to the challenge id under the vault secret
 `artifact_guests/challenge_key` (created on first use, read on every call). A
-challenge lives 15 minutes and allows 5 attempts in total; every attempt is
+challenge lives 15 minutes and allows 5 attempts of its own; every attempt is
 counted under a row lock, spending either secret uses the whole challenge,
-and a new request ends the previous challenge and carries its attempts
-forward for 15 minutes. Requests are limited per address, per IP, per
-artifact and per instance; attempts per IP and per artifact. The link
+and a new request ends the previous challenge. At most five codes are made
+per invitation per hour (a sixth request sends nothing and answers the same);
+requests are also limited per address and artifact, per IP, per artifact and
+per instance; attempts per IP and per artifact. The link
 (`/p/{share}/guest/link?c=…&t=…`, built from the configured reader origin,
-query redacted from access logs) opens a page; GET never signs in. The
-"Sign in as <email>" button POSTs it with the reader-host CSRF token and an
-own-origin check. Without SMTP the page says email sign-in is unavailable and
+query redacted from access logs in every path variant) opens a page with
+`Referrer-Policy: no-referrer`; GET never signs in. The "Sign in as <email>"
+button POSTs it with a CSRF token bound to the challenge and the browser's
+`pub_csrf` cookie. Under `no-referrer` browsers send `Origin: null`, which this
+one form accepts; any other origin must be the reader host's own. Without SMTP the page says email sign-in is unavailable and
 the request answers 503 for every address.
 
 **Session.** A host-only `pub_guest` cookie (`__Host-` over HTTPS, HttpOnly,
@@ -4582,10 +4587,21 @@ instance guest epoch, lasting until the invitation ends or 12 hours, whichever
 is first. Every resolution re-checks both switches, `external_access`
 (`deny` refuses guests), the artifact (not in the bin, `data_mode` `none`),
 the invitation (not removed, not ended) and both counters. Removing, re-inviting
-or changing a guest's role moves `generation`; turning either guest switch
-off in `/admin/server-config` moves the instance epoch
-(`artifact_guest_epoch`), so old cookies and unused codes never come back
-when the switch is turned on again. A member session (the reader-host
+or changing a guest's role moves `generation`, and so does an end date
+change that shortens the invitation or revives an ended one; only a later
+end date on a live invitation keeps sessions. Turning either guest switch off
+in `/admin/server-config` moves the instance epoch (`artifact_guest_epoch`)
+inside the save, and the save fails if it cannot. Every guest admission
+(a guest page, a sign-in, a session check) also records whether guests are on;
+the first request that sees them off, however they were turned off (a hand
+edit, a fleet push), moves the epoch. So old cookies and unused codes never
+come back when the switch is turned on again, with one gap: a hand edit that
+turns guests off and on again with no guest request in between is not seen.
+`POST /api/admin/artifact-guests/end-sessions` (Admin) moves the epoch on
+demand. A code is issued and spent only under the epoch the request was
+admitted with. While an artifact has a live guest, switching it to live data
+is refused (`409 artifact_has_guests`); an invitation and that switch take the
+same per-artifact lock. A member session (the reader-host
 `pub_session` or a PAT) always wins over a guest cookie and the two never
 combine. `POST /p/{share}/guest/signout` ends the guest session server-side
 and clears only `pub_guest`. Audit actions: `artifact.guest.sign_in_requested`,

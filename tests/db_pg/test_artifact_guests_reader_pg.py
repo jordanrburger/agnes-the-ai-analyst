@@ -129,8 +129,12 @@ def test_the_answer_is_the_same_for_an_invited_an_unknown_and_a_removed_address(
     }
     assert len(shapes) == 1 and next(iter(shapes))[0] == 200
     assert [to for to, _ in world["mail"]] == ["invited@example.org"]
+    csrf = _csrf(client.get(f"/p/{SHARE}/guest"))
     world["smtp"] = False
-    refused = {_request_code(client, email).status_code for email in ("invited@example.org", "unknown@example.org")}
+    refused = {
+        client.post(f"/p/{SHARE}/guest/code", data={"email": email, "csrf_token": csrf}, headers=ORIGIN).status_code
+        for email in ("invited@example.org", "unknown@example.org")
+    }
     assert refused == {503}
     assert len(world["mail"]) == 1
     code, challenge_id, token = _sent(world, "invited@example.org")
@@ -146,16 +150,29 @@ def test_opening_the_link_does_not_sign_in_and_the_confirm_button_does(client, w
         assert page.status_code == 200 and "Sign in as ada@example.org" in page.text
         assert GUEST_COOKIE not in page.headers.get("set-cookie", "")
         assert page.headers["cache-control"] == "no-store"
+        assert page.headers["referrer-policy"] == "no-referrer"
     assert client.head(f"/p/{SHARE}/guest/link", params={"c": challenge_id, "t": token}).status_code in (200, 405)
     assert client.cookies.get(GUEST_COOKIE) is None
     forged = client.post(
         f"/p/{SHARE}/guest/link", data={"c": challenge_id, "t": token, "csrf_token": "x"}, headers=ORIGIN
     )
     assert forged.status_code == 403
+    unbound = client.post(
+        f"/p/{SHARE}/guest/link",
+        data={"c": challenge_id, "t": token, "csrf_token": client.cookies.get("__Host-pub_csrf")},
+        headers={"origin": "null"},
+    )
+    assert unbound.status_code == 403
+    elsewhere = client.post(
+        f"/p/{SHARE}/guest/link",
+        data={"c": challenge_id, "t": token, "csrf_token": _csrf(page)},
+        headers={"origin": "https://evil.example.com"},
+    )
+    assert elsewhere.status_code == 403
     signed = client.post(
         f"/p/{SHARE}/guest/link",
         data={"c": challenge_id, "t": token, "csrf_token": _csrf(page)},
-        headers=ORIGIN,
+        headers={"origin": "null"},
         follow_redirects=False,
     )
     assert signed.status_code == 303 and signed.headers["location"] == f"/p/{SHARE}"
@@ -222,3 +239,67 @@ def test_a_member_session_wins_over_a_guest_cookie(client, world, monkeypatch):
     client.cookies.set("__Host-pub_session", "member-session", domain=HOST)
     page = client.get(f"/p/{SHARE}/guest")
     assert "signed in with an Agnes account" in page.text and "signed in as a guest" not in page.text
+
+
+def test_a_refused_request_is_answered_at_once_and_an_accepted_one_is_held_to_the_floor(client, world, monkeypatch):
+    import time
+
+    from app.api import artifacts_guest
+
+    _invite("ada@example.org")
+    csrf = _csrf(client.get(f"/p/{SHARE}/guest"))
+    monkeypatch.setattr(artifacts_guest, "UNIFORM_RESPONSE_SECONDS", 0.5)
+    started = time.monotonic()
+    held = client.post(f"/p/{SHARE}/guest/code", data={"email": "ada@example.org", "csrf_token": csrf}, headers=ORIGIN)
+    assert held.status_code == 200 and time.monotonic() - started >= 0.5
+    monkeypatch.setattr(artifacts_guest, "UNIFORM_RESPONSE_SECONDS", 30)
+    monkeypatch.setattr(artifacts_guest, "_under_limits", lambda *args: False)
+    started = time.monotonic()
+    limited = client.post(
+        f"/p/{SHARE}/guest/code", data={"email": "ada@example.org", "csrf_token": csrf}, headers=ORIGIN
+    )
+    assert limited.status_code == 429 and time.monotonic() - started < 10
+
+
+def test_a_queued_sign_in_email_is_not_sent_after_the_guest_was_removed(client, world):
+    from app.api import artifacts_guest
+
+    guest = _invite("ada@example.org")
+    _request_code(client, "ada@example.org")
+    code, challenge_id, token = _sent(world, "ada@example.org")
+    guests.revoke_guest(str(guest["id"]), actor_user_id="owner-r")
+    artifacts_guest._send_code("ada@example.org", "Report", code, "https://link", challenge_id)
+    assert len(world["mail"]) == 1
+
+
+def test_an_admin_ends_every_guest_session_from_the_main_origin(client, world, seeded_app):
+    _invite("ada@example.org")
+    _request_code(client, "ada@example.org")
+    code, _cid, _token = _sent(world, "ada@example.org")
+    csrf = _csrf(client.get(f"/p/{SHARE}/guest"))
+    client.post(
+        f"/p/{SHARE}/guest/verify", data={"email": "ada@example.org", "code": code, "csrf_token": csrf}, headers=ORIGIN
+    )
+    assert "You are signed in as a guest" in client.get(f"/p/{SHARE}/guest").text
+    main = seeded_app["client"]
+    path = "/api/admin/artifact-guests/end-sessions"
+    assert main.post(path, headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}).status_code == 403
+    ended = main.post(path, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
+    assert ended.status_code == 200, ended.text
+    assert "You are signed in as a guest" not in client.get(f"/p/{SHARE}/guest").text
+    assert any(row["action"] == "artifact.guest.sessions_invalidated" for row in world["audit"])
+    world["on"] = False
+    assert main.post(path, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}).status_code == 404
+
+
+def test_every_variant_of_a_sign_in_link_is_redacted_in_access_logs():
+    from app.logging_config import redact_secret_path
+
+    for path in (
+        "/p/s/guest/link?c=agc_1&t=SECRET",
+        "/p/s/guest/link/?c=agc_1&t=SECRET",
+        "/p/s/guest%2Flink?t=SECRET",
+        "/p/s/GUEST/link/extra?t=SECRET",
+        "/p/s/guest//link?t=SECRET",
+    ):
+        assert "SECRET" not in redact_secret_path(path), path

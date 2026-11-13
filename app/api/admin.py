@@ -14529,9 +14529,18 @@ def update_server_config(
         #      ${SMTP_PASSWORD}` into `smtp_password: hunter2` in the overlay.
         # By writing only the sections in `request.sections` we keep both the
         # static-evolution and the env-var-placeholder properties intact.
-        from src.artifacts.guests import guests_enabled as _artifact_guests_enabled
+        from src.artifacts.guests import record_switch_save as _record_artifact_guest_switches
 
-        artifact_guests_before = _artifact_guests_enabled()
+        try:
+            _record_artifact_guest_switches(before, prospective, actor_user_id=str(user.get("id") or "") or None)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "artifact_guests_shutdown_failed",
+                    "message": "guest sessions could not be ended, so artifact guests were not turned off; try again",
+                },
+            ) from exc
         reset_cache()
         _validate_group_sources_section(scrubbed_sections)
         _write_overlay_sections(
@@ -14547,12 +14556,6 @@ def update_server_config(
         after = _load_current_instance_yaml()
         overlay_after = _read_overlay_leniently(config_path)
     rebuild_bigquery_extract_if_projects_moved(background, projects_before)
-
-    from src.artifacts.guests import note_switch_change as _note_artifact_guest_switches
-
-    _note_artifact_guest_switches(
-        artifact_guests_before, _artifact_guests_enabled(), actor_user_id=str(user.get("id") or "") or None
-    )
 
     # Saving the usage-telemetry config resumes a paused flush (spec
     # 2026-09-26 §2 "Pipeline") — the admin has just looked at it. Best-effort.

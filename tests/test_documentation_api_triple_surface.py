@@ -1557,6 +1557,10 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/admin/artifact-guests/end-sessions": (
+        "an admin's emergency action that ends every artifact guest session at once; it gets its button with the "
+        "guest management page, and neither the CLI nor an agent's MCP tools should be able to sign out every guest"
+    ),
     "/api/workflows/{artifact_id}/job-grant": (
         "an admin's one-time setup of an instance workflow; the CLI has `agnes workflow grant-job` / `revoke-job`, "
         "and MCP is left out on purpose because instance workflows are operated by admins, not agents (TEAG-1344 "

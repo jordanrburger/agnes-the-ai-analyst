@@ -4,6 +4,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -75,3 +76,4 @@ class ArtifactGuestEpoch(Base):
 
     id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
     epoch: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    observed_on: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))

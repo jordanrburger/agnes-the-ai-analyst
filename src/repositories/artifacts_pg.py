@@ -491,6 +491,18 @@ class ArtifactsPgRepository:
         """The SQLAlchemy engine, so a caller can own a multi-step transaction."""
         return self._engine
 
+    def live_guest_count(self, artifact_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        "SELECT count(*) FROM artifact_guests "
+                        "WHERE artifact_id = :a AND revoked_at IS NULL AND expires_at > now()"
+                    ),
+                    {"a": artifact_id},
+                ).scalar_one()
+            )
+
     @contextmanager
     def reach_lock(self, artifact_id: str) -> Iterator[None]:
         """Serialize every change to WHO an artifact's data reaches.

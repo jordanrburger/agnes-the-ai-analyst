@@ -5,5 +5,6 @@
   artifact only, never an Agnes account. The answer is the same whether or not an address was invited, a code
   works once, for 15 minutes and for five attempts, and a member's own sign-in always wins. The kill switch
   `artifact_guests_enabled` ends every guest session and unused code at once and they stay ended when it is
-  turned on again. Reading, commenting and inviting guests come in later releases behind the same switch.
+  turned on again; an Admin can also end every guest session at once
+  (`POST /api/admin/artifact-guests/end-sessions`). Reading, commenting and inviting guests come in later releases behind the same switch.
   Postgres only.

@@ -18,6 +18,10 @@ _CHALLENGE_COLUMNS = "c.id, c.guest_id, c.link_verifier, c.code_verifier, c.atte
 _LIVE_CHALLENGE = "c.consumed_at IS NULL AND c.expires_at > now() AND c.attempts < :max_attempts"
 
 
+class StaleGuestEpoch(Exception):
+    pass
+
+
 def _row(result: Any) -> dict | None:
     row = result.mappings().first()
     return dict(row) if row is not None else None
@@ -65,11 +69,23 @@ class ArtifactGuestsPgRepository:
             return int(
                 conn.execute(
                     sa.text(
-                        "INSERT INTO artifact_guest_epoch (id, epoch) VALUES (1, 1) "
-                        "ON CONFLICT (id) DO UPDATE SET epoch = artifact_guest_epoch.epoch + 1 RETURNING epoch"
+                        "INSERT INTO artifact_guest_epoch (id, epoch, observed_on) VALUES (1, 1, false) "
+                        "ON CONFLICT (id) DO UPDATE SET epoch = artifact_guest_epoch.epoch + 1, observed_on = false "
+                        "RETURNING epoch"
                     )
                 ).scalar_one()
             )
+
+    def observe(self, enabled: bool) -> tuple[int, bool]:
+        with self._engine.begin() as conn:
+            changed = conn.execute(
+                sa.text(
+                    "UPDATE artifact_guest_epoch SET epoch = CASE WHEN :on THEN epoch ELSE epoch + 1 END, "
+                    "observed_on = :on WHERE id = 1 AND observed_on <> :on RETURNING epoch"
+                ),
+                {"on": bool(enabled)},
+            ).scalar()
+            return (int(changed), True) if changed is not None else (self._epoch(conn), False)
 
     def invite(
         self,
@@ -83,6 +99,9 @@ class ArtifactGuestsPgRepository:
         invited_by: str,
     ) -> dict | None:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"artifact-reach:{artifact_id}"}
+            )
             eligible = conn.execute(
                 sa.text(
                     "SELECT 1 FROM artifacts WHERE id = :a AND status <> 'trashed' "
@@ -135,15 +154,31 @@ class ArtifactGuestsPgRepository:
 
     def extend(self, guest_id: str, expires_at: datetime) -> dict | None:
         with self._engine.begin() as conn:
-            return _row(
+            current = _row(
                 conn.execute(
                     sa.text(
-                        "UPDATE artifact_guests AS g SET expires_at = :x "
-                        f"WHERE g.id = :g AND g.revoked_at IS NULL RETURNING {_GUEST_COLUMNS}"
+                        "SELECT (g.expires_at > now() AND :x > g.expires_at) AS keeps FROM artifact_guests g "
+                        "WHERE g.id = :g AND g.revoked_at IS NULL FOR UPDATE"
                     ),
                     {"g": guest_id, "x": expires_at},
                 )
             )
+            if current is None:
+                return None
+            keeps = bool(current["keeps"])
+            row = _row(
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifact_guests AS g SET expires_at = :x, "
+                        "generation = CASE WHEN :keeps THEN g.generation ELSE g.generation + 1 END "
+                        f"WHERE g.id = :g RETURNING {_GUEST_COLUMNS}"
+                    ),
+                    {"g": guest_id, "x": expires_at, "keeps": keeps},
+                )
+            )
+            if not keeps:
+                self._close_challenges(conn, guest_id)
+            return row
 
     def revoke(self, guest_id: str) -> dict | None:
         with self._engine.begin() as conn:
@@ -169,6 +204,8 @@ class ArtifactGuestsPgRepository:
         link_verifier: str,
         code_verifier: str,
         ttl_seconds: int,
+        admission_epoch: int,
+        max_per_hour: int,
     ) -> dict | None:
         with self._engine.begin() as conn:
             guest = _row(
@@ -182,32 +219,51 @@ class ArtifactGuestsPgRepository:
             )
             if guest is None:
                 return None
-            carried = conn.execute(
+            recent = conn.execute(
                 sa.text(
-                    "SELECT COALESCE(MAX(attempts), 0) FROM artifact_guest_challenges "
-                    "WHERE guest_id = :g AND created_at > now() - make_interval(secs => :ttl)"
+                    "SELECT count(*) FROM artifact_guest_challenges "
+                    "WHERE guest_id = :g AND created_at > now() - interval '1 hour'"
                 ),
-                {"g": guest["id"], "ttl": ttl_seconds},
+                {"g": guest["id"]},
             ).scalar_one()
+            if int(recent) >= max_per_hour:
+                return None
             self._close_challenges(conn, str(guest["id"]))
-            conn.execute(
+            inserted = conn.execute(
                 sa.text(
                     "INSERT INTO artifact_guest_challenges "
                     "(id, guest_id, link_verifier, code_verifier, attempts, expires_at, generation, epoch) "
-                    "VALUES (:id, :g, :lv, :cv, :att, now() + make_interval(secs => :ttl), :gen, :ep)"
+                    "SELECT :id, :g, :lv, :cv, 0, now() + make_interval(secs => :ttl), :gen, e.epoch "
+                    "FROM artifact_guest_epoch e WHERE e.id = 1 AND e.epoch = :ep AND e.observed_on "
+                    "RETURNING id"
                 ),
                 {
                     "id": challenge_id,
                     "g": guest["id"],
                     "lv": link_verifier,
                     "cv": code_verifier,
-                    "att": int(carried),
                     "ttl": ttl_seconds,
                     "gen": int(guest["generation"]),
-                    "ep": self._epoch(conn),
+                    "ep": int(admission_epoch),
                 },
-            )
+            ).first()
+            if inserted is None:
+                raise StaleGuestEpoch()
             return guest
+
+    def challenge_live(self, challenge_id: str) -> bool:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM artifact_guest_challenges c JOIN artifact_guests g ON g.id = c.guest_id "
+                    "JOIN artifact_guest_epoch e ON e.id = 1 "
+                    "WHERE c.id = :c AND c.consumed_at IS NULL AND c.expires_at > now() "
+                    "AND g.revoked_at IS NULL AND g.expires_at > now() AND c.generation = g.generation "
+                    "AND c.epoch = e.epoch AND e.observed_on"
+                ),
+                {"c": challenge_id},
+            ).first()
+        return row is not None
 
     def link_challenge(self, *, artifact_id: str, challenge_id: str, max_attempts: int) -> dict | None:
         with self._engine.connect() as conn:
@@ -218,14 +274,20 @@ class ArtifactGuestsPgRepository:
                         "JOIN artifact_guests g ON g.id = c.guest_id "
                         f"WHERE c.id = :c AND g.artifact_id = :a AND {_LIVE_CHALLENGE} "
                         "AND g.revoked_at IS NULL AND g.expires_at > now() AND c.generation = g.generation "
-                        "AND c.epoch = (SELECT epoch FROM artifact_guest_epoch WHERE id = 1)"
+                        "AND c.epoch = (SELECT epoch FROM artifact_guest_epoch WHERE id = 1 AND observed_on)"
                     ),
                     {"c": challenge_id, "a": artifact_id, "max_attempts": max_attempts},
                 )
             )
 
     def spend_code(
-        self, *, artifact_id: str, email: str, check: Callable[[str, str], bool], max_attempts: int
+        self,
+        *,
+        artifact_id: str,
+        email: str,
+        check: Callable[[str, str], bool],
+        max_attempts: int,
+        admission_epoch: int,
     ) -> dict | None:
         with self._engine.begin() as conn:
             guest = _row(
@@ -249,10 +311,16 @@ class ArtifactGuestsPgRepository:
                     {"g": guest["id"]},
                 )
             )
-            return self._settle(conn, guest, challenge, "code_verifier", check, max_attempts)
+            return self._settle(conn, guest, challenge, "code_verifier", check, max_attempts, admission_epoch)
 
     def spend_link(
-        self, *, artifact_id: str, challenge_id: str, check: Callable[[str, str], bool], max_attempts: int
+        self,
+        *,
+        artifact_id: str,
+        challenge_id: str,
+        check: Callable[[str, str], bool],
+        max_attempts: int,
+        admission_epoch: int,
     ) -> dict | None:
         with self._engine.begin() as conn:
             guest_id = conn.execute(
@@ -279,7 +347,7 @@ class ArtifactGuestsPgRepository:
                     {"c": challenge_id, "g": guest_id},
                 )
             )
-            return self._settle(conn, guest, challenge, "link_verifier", check, max_attempts)
+            return self._settle(conn, guest, challenge, "link_verifier", check, max_attempts, admission_epoch)
 
     def resolve_session(self, guest_id: str) -> dict | None:
         with self._engine.connect() as conn:
@@ -288,7 +356,8 @@ class ArtifactGuestsPgRepository:
                     sa.text(
                         f"SELECT {_GUEST_COLUMNS}, a.share_id, a.status AS artifact_status, "
                         "COALESCE(a.data_mode, 'none') AS data_mode, "
-                        "(SELECT epoch FROM artifact_guest_epoch WHERE id = 1) AS epoch "
+                        "(SELECT epoch FROM artifact_guest_epoch WHERE id = 1) AS epoch, "
+                        "(SELECT observed_on FROM artifact_guest_epoch WHERE id = 1) AS observed_on "
                         "FROM artifact_guests g JOIN artifacts a ON a.id = g.artifact_id WHERE g.id = :g"
                     ),
                     {"g": guest_id},
@@ -303,6 +372,7 @@ class ArtifactGuestsPgRepository:
         verifier_column: str,
         check: Callable[[str, str], bool],
         max_attempts: int,
+        admission_epoch: int,
     ) -> dict | None:
         if guest is None or challenge is None:
             return None
@@ -315,8 +385,13 @@ class ArtifactGuestsPgRepository:
         ).first()
         if counted is None:
             return None
-        epoch = self._epoch(conn)
-        if int(challenge["generation"]) != int(guest["generation"]) or int(challenge["epoch"]) != epoch:
+        epoch, observed = self._epoch_state(conn)
+        if (
+            not observed
+            or epoch != int(admission_epoch)
+            or int(challenge["epoch"]) != epoch
+            or int(challenge["generation"]) != int(guest["generation"])
+        ):
             self._consume(conn, str(challenge["id"]))
             return None
         if not check(str(challenge["id"]), str(challenge[verifier_column])):
@@ -351,6 +426,11 @@ class ArtifactGuestsPgRepository:
             ),
             {"g": guest_id},
         )
+
+    @staticmethod
+    def _epoch_state(conn: Connection) -> tuple[int, bool]:
+        row = conn.execute(sa.text("SELECT epoch, observed_on FROM artifact_guest_epoch WHERE id = 1")).first()
+        return (int(row[0]), bool(row[1])) if row is not None else (0, False)
 
     @staticmethod
     def _epoch(conn: Connection) -> int:
