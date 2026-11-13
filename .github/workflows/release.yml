@@ -613,6 +613,18 @@ jobs:
           echo "::error::Both push attempts failed (first: ${{ steps.push.outcome }}, retry: ${{ steps.push_retry.outcome }}). This is not the transient GHCR fault the retry exists for — read the buildx output above."
           exit 1
 
+      - name: Push the web stage layer cache
+        if: github.ref == 'refs/heads/main' && (steps.push.outcome == 'success' || steps.push_retry.outcome == 'success')
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: web
+          push: true
+          tags: ghcr.io/${{ github.repository }}:web-cache
+          cache-from: type=registry,ref=ghcr.io/${{ github.repository }}:web-cache
+          cache-to: type=inline
+
   smoke-test:
     needs: build-and-push
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
