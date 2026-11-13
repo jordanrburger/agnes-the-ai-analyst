@@ -494,7 +494,10 @@ def shared_search(
     """
     group_owner, group_json = _group_options(ctx)
     if group_owner and owner and group_owner.strip().lower() != owner.strip().lower():
-        typer.echo("Two different --owner values; give it once, after search.", err=True)
+        typer.echo(
+            f'Two different --owner values; give it once: agnes knowledge-repo shared search "{query}" --owner {owner}',
+            err=True,
+        )
         raise typer.Exit(2)
     owner = owner or group_owner
     as_json = as_json or group_json
@@ -544,7 +547,10 @@ def shared_read(
 
     group_owner, group_json = _group_options(ctx)
     if group_owner and group_owner.strip().lower() != owner.strip().lower():
-        typer.echo("read takes the owner as its first argument; drop --owner before read.", err=True)
+        typer.echo(
+            f"read takes the owner as its first argument; drop --owner: agnes knowledge-repo shared read {owner} {path}",
+            err=True,
+        )
         raise typer.Exit(2)
     as_json = as_json or group_json
 

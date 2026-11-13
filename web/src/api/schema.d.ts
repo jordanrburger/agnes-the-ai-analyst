@@ -36438,8 +36438,9 @@ export interface paths {
          *
          *     `owner` is their email or user id, `path` the note's path as search returns it, or a link to it as a note
          *     shows it (`design`, `design.md`, `sub/notes.md`), which opens the one note shared with you that it names.
-         *     A note that is not shared with you answers `404 file_not_found`, whether or not it exists. Your read is
-         *     recorded for the owner.
+         *     A name that matches more than one note shared with you answers `409 ambiguous_note` with their full
+         *     paths. A note that is not shared with you answers `404 file_not_found`, whether or not it exists. Your read
+         *     is recorded for the owner.
          */
         get: operations["read_shared_with_me_api_v1_me_shared_knowledge__owner__files__path__get"];
         put?: never;

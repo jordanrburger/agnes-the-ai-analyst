@@ -24,7 +24,7 @@ agnes knowledge-repo shared read jordan@example.com knowledge-base/projects/agne
 
 `shared` lists who shares notes with you and the folders and counts. `shared search` finds notes by their words (and by meaning, when your organization has turned that on); `--owner` limits it to one person. `shared read` shows one note. `--json` and `--owner` work before or after `search`. Your agent has the same three tools: `shared_with_me`, `shared_knowledge_search` and `shared_knowledge_read`. It is offered them only when something is shared with you.
 
-A link in a note that is still a link points to a note shared with you, and `shared read` opens it as the link names it: `[[design]]` opens with `shared read jordan@example.com design`, and the answer shows the note's full path. A link to something you cannot see shows its text only, never where it points. `[[people/sam|Sam Novak]]` reads as `Sam Novak`. Asking for a note that is not shared with you answers the same way whether or not it exists.
+A link in a note that is still a link points to a note shared with you, and `shared read` opens it as the link names it: `[[design]]` opens with `shared read jordan@example.com design`, and the answer shows the note's full path. When a name fits more than one note shared with you, the answer lists their full paths to choose from. A link to something you cannot see shows its text only, never where it points. `[[people/sam|Sam Novak]]` reads as `Sam Novak`. Asking for a note that is not shared with you answers the same way whether or not it exists.
 
 ## Where you can read them
 

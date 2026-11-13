@@ -28,6 +28,7 @@ SWITCH = "knowledge_repository_sharing"
 ORIGIN = "shared_knowledge"
 OWNER_NOT_FOUND = "owner_not_found"
 FILE_NOT_FOUND = "file_not_found"
+AMBIGUOUS_NOTE = "ambiguous_note"
 _CONFIDENCE_ORDER = {"low": 0, "medium": 1, "high": 2}
 
 _MD_TITLE = re.compile(r"""[ \t]+(?:"[^"\n]*"|'[^'\n]*')[ \t]*\Z""")
@@ -736,9 +737,10 @@ def _repository_row(owner_id: str) -> dict[str, Any] | None:
 _LIST_HINTS = {
     "cli": "`agnes knowledge-repo shared` lists what is",
     "mcp": "shared_with_me lists what is",
-    "chat": "shared_with_me, or `agnes knowledge-repo shared`, lists what is",
+    "chat": "shared_with_me lists what is",
 }
 _LEADING_DOTS = re.compile(r"^(?:\.{1,2}/)+")
+_MAX_CHOICES = 10
 
 
 def note_not_shared(surface: str) -> RepositoryReadError:
@@ -746,17 +748,26 @@ def note_not_shared(surface: str) -> RepositoryReadError:
     return RepositoryReadError(FILE_NOT_FOUND, 404, f"No note by that path or name is shared with you; {hint}")
 
 
-def _visible_target(view: _OwnerView, path: str) -> str | None:
+def _visible_targets(view: _OwnerView, path: str) -> list[str]:
     key = link_key(_LEADING_DOTS.sub("", path.strip().replace("\\", "/")).split("#", 1)[0])
     if not key:
-        return None
+        return []
     view.live.prime(view.paths)
     found = []
     for candidate in view.paths:
         bare = (candidate[:-3] if candidate.lower().endswith(".md") else candidate).lower()
         if (bare == key or bare.endswith(f"/{key}")) and view.live.normal(candidate):
             found.append(candidate)
-    return found[0] if len(found) == 1 else None
+    return sorted(found)
+
+
+def _which_one(paths: list[str]) -> RepositoryReadError:
+    shown = ", ".join(paths[:_MAX_CHOICES]) + (
+        f" and {len(paths) - _MAX_CHOICES} more" if len(paths) > _MAX_CHOICES else ""
+    )
+    return RepositoryReadError(
+        AMBIGUOUS_NOTE, 409, f"That name matches more than one note shared with you; read one by its full path: {shown}"
+    )
 
 
 def read_shared(
@@ -772,12 +783,14 @@ def read_shared(
     if exact is not None and indexed is not None and view.live.normal(exact):
         clean = exact
     else:
-        resolved = _visible_target(view, path)
-        if resolved is None:
+        found = _visible_targets(view, path)
+        if len(found) > 1:
+            raise _which_one(found)
+        if not found:
             if exact is None:
                 normalize_path(path)
             raise not_found
-        clean = resolved
+        clean = found[0]
         indexed = _index().file(reader=view.reader, path=clean)
         if indexed is None:
             raise not_found
