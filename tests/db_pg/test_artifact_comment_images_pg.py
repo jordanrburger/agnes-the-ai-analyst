@@ -142,6 +142,8 @@ def test_an_image_is_served_only_to_people_who_can_see_its_thread(state_backend,
     for who in (people["commenter1"], owner, people["reader1"]):
         shown = c.get(url, headers=who)
         assert shown.status_code == 200 and shown.content == data
+    titled = _comment(c, aid, people["commenter1"], f"![chart]({marker} 'Screenshot')")
+    assert c.get(f"/api/artifacts/{aid}/comments/{titled}/images/{sha}", headers=owner).status_code == 200
     assert shown.headers["content-type"] == "image/png"
     assert shown.headers["x-content-type-options"] == "nosniff"
     assert shown.headers["content-disposition"] == "inline"

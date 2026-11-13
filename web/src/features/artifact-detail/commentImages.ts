@@ -10,7 +10,8 @@ export const COMMENT_IMAGE_ACCEPT: Record<string, string[]> = {
 
 const MARKER_IN_IMAGE = /(!\[[^\]\n]{0,300}\]\(\s*<?)agnes-asset:([0-9a-f]{64})/g
 
-const IMAGE_MARKUP = /!\[([^\]\n]{0,300})\]\(\s*<?agnes-asset:[0-9a-f]{64}>?(?:\s+"[^"\n]*")?\s*\)/g
+const IMAGE_MARKUP =
+  /!\[([^\]\n]{0,300})\]\(\s*<?agnes-asset:[0-9a-f]{64}>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)/g
 
 type Range = [number, number]
 
@@ -257,6 +258,14 @@ export async function uploadCommentImage(
     throw new Error('The image could not be added. Try again.')
   }
   throw new Error('The image could not be added. Try again.')
+}
+
+export function removePlaceholder(text: string, placeholder: string): string {
+  const at = text.indexOf(placeholder)
+  if (at === -1) return text
+  const before = text.slice(0, at).replace(/\n{1,2}$/, '')
+  const after = text.slice(at + placeholder.length).replace(/^\n{1,2}/, '')
+  return before && after ? `${before}\n\n${after}` : `${before}${after}`
 }
 
 export function insertAt(text: string, at: number, end: number, insert: string): string {

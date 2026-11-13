@@ -313,6 +313,15 @@
     changed(box);
   }
 
+  function dropText(box, text) {
+    var at = box.value.indexOf(text);
+    if (at === -1) { return; }
+    var before = box.value.slice(0, at).replace(/\n{1,2}$/, "");
+    var after = box.value.slice(at + text.length).replace(/^\n{1,2}/, "");
+    box.value = before && after ? before + "\n\n" + after : before + after;
+    changed(box);
+  }
+
   function swapText(box, from, to) {
     var at = box.value.indexOf(from);
     if (at === -1) { return; }
@@ -344,7 +353,7 @@
       var alt = imageAlt(file);
       return { file: file, alt: alt, placeholder: "![Uploading " + alt + " " + uploadCount + "…]()" };
     });
-    insertAtCursor(getBox(), batch.map(function (item) { return item.placeholder; }).join("\n"));
+    insertAtCursor(getBox(), batch.map(function (item) { return item.placeholder; }).join("\n\n"));
     batch.forEach(function (item) {
       item.getBox = getBox;
       item.errBox = errBox;
@@ -371,7 +380,7 @@
       swapText(item.getBox(), item.placeholder, "![" + item.alt + "](" + data.marker + ")");
       finished();
     }, function (err) {
-      swapText(item.getBox(), item.placeholder, "");
+      dropText(item.getBox(), item.placeholder);
       setError(item.errBox, err.message);
       finished();
     });

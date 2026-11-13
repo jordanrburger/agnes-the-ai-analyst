@@ -14,7 +14,10 @@ REPLY = "comment_reply"
 UPLOAD_CONTENT_TYPE = "application/octet-stream"
 MAX_IMAGES_PER_COMMENT = 50
 
-_IMAGE = re.compile(r"!\[([^\]\n]{0,300})\]\(\s*<?agnes-asset:([0-9a-f]{64})>?(?:\s+\"[^\"\n]*\")?\s*\)")
+_IMAGE = re.compile(
+    r"!\[([^\]\n]{0,300})\]\(\s*<?agnes-asset:([0-9a-f]{64})>?"
+    r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?\s*\)"
+)
 
 
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")

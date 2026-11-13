@@ -8,6 +8,7 @@ import {
   insertAt,
   isCommentImage,
   pickImages,
+  removePlaceholder,
   uploadCommentImage,
 } from './commentImages'
 
@@ -45,7 +46,7 @@ export function useCommentImages({
           setBody((previous) => previous.replace(placeholder, `![${alt}](${marker})`)),
         )
         .catch((error: unknown) => {
-          setBody((previous) => previous.replace(placeholder, ''))
+          setBody((previous) => removePlaceholder(previous, placeholder))
           setProblem(
             error instanceof Error ? error.message : 'The image could not be added. Try again.',
           )
@@ -74,7 +75,7 @@ export function useCommentImages({
     const field = document.getElementById(fieldId)
     const at = field instanceof HTMLTextAreaElement ? field.selectionStart : null
     const end = field instanceof HTMLTextAreaElement ? field.selectionEnd : null
-    const block = batch.map((item) => item.placeholder).join('\n')
+    const block = batch.map((item) => item.placeholder).join('\n\n')
     setBody((previous) =>
       insertAt(previous, at ?? previous.length, end ?? at ?? previous.length, block),
     )
