@@ -16,6 +16,8 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
 
 ### Fixed
 
+- Grant access and other resource pickers: the category menu and item list scroll inside their own area again, so the chosen items and the Optional / Automatic switch no longer cover them or get cut off (TEAG-1905).
+
 ### Removed
 
 ### Internal

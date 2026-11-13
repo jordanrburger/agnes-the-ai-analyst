@@ -9774,8 +9774,9 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .resource-picker {
   display: grid;
   grid-template-columns: minmax(180px, 220px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 16px;
-  max-height: min(60vh, 520px);
+  max-height: min(520px, calc(100vh - 400px));
 }
 
 .resource-picker__kinds {
@@ -9816,6 +9817,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
     grid-template-rows: auto minmax(0, 1fr);
     height: auto;
     min-height: 0;
+    max-height: none;
   }
 
   .resource-picker__rows {
