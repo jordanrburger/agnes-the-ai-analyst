@@ -264,6 +264,16 @@ def test_query_full_text_q(audit_repo):
     assert len(rows) == 1
 
 
+def test_query_q_also_matches_action_and_resource(audit_repo):
+    repo, _, _ = audit_repo
+    repo.log(action="agent.create", resource="agent:a1", params={"name": "Biller"})
+    repo.log(action="table.update", resource="table:orders", params={"name": "other"})
+    rows, _ = repo.query(q="agent.create")
+    assert [r["action"] for r in rows] == ["agent.create"]
+    rows, _ = repo.query(q="table:orders")
+    assert [r["action"] for r in rows] == ["table.update"]
+
+
 def test_query_ordering_newest_first(audit_repo, monkeypatch):
     repo, _, _ = audit_repo
     _stepping_clock(monkeypatch, repo)

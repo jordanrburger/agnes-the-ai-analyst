@@ -359,9 +359,37 @@ def _connection_name(source_id: str) -> str:
     return str((source or {}).get("name") or source_id)
 
 
-def _routine(item: dict[str, Any]) -> str:
+def _routine(item: dict[str, Any], zone: tuple[str, Any, datetime] | None = None) -> str:
     state = "" if item.get("enabled", True) else ", paused"
-    return f"{item['name']} ({item['schedule']} UTC{state}): {item['prompt']}"
+    if zone is None:
+        return f"{item['name']} ({item['schedule']} UTC{state}): {item['prompt']}"
+    from src.agent_tasks.when import ScheduleNotConvertible, schedule_to_local_exact
+    from src.scheduler import describe_schedule
+
+    name, tz, now = zone
+    raw = " ".join(str(item["schedule"]).split())
+    try:
+        local = schedule_to_local_exact(raw, tz, now)
+    except ScheduleNotConvertible:
+        local = raw
+    if local == raw:
+        offset = now.astimezone(tz).utcoffset()
+        when = describe_schedule(raw, "UTC") if not offset or offset.total_seconds() % 3600 == 0 else f"{raw} UTC"
+    elif tz.utcoffset(datetime(now.year, 1, 15)) == tz.utcoffset(datetime(now.year, 7, 15)):
+        when = describe_schedule(local, name)
+    else:
+        here = describe_schedule(local, name)
+        when = f"{describe_schedule(raw, 'UTC')}, which is {here[:1].lower()}{here[1:]} until the clocks change"
+    return f"{item['name']} ({when}{state}): {item['prompt']}"
+
+
+def _owner_zone(owner_id: str | None) -> tuple[str, Any, datetime] | None:
+    if not owner_id:
+        return None
+    from src.agent_tasks.when import user_timezone, zone_of
+
+    name = user_timezone(owner_id)
+    return name, zone_of(name), datetime.now(UTC)
 
 
 def _names_for(values: dict[str, Any], owner_id: str) -> dict[str, str]:
@@ -376,7 +404,9 @@ def _names_for(values: dict[str, Any], owner_id: str) -> dict[str, str]:
         return {}
 
 
-def _change_rows(values: dict[str, Any], before: dict[str, Any], names: dict[str, str]) -> list[dict[str, Any]]:
+def _change_rows(
+    values: dict[str, Any], before: dict[str, Any], names: dict[str, str], owner_id: str | None = None
+) -> list[dict[str, Any]]:
     shown = [key for key in SETTING_FIELDS if key in values]
     if "check_before" in values and values.get("_instructions_asked") is not True:
         shown = [key for key in shown if key != "instructions"]
@@ -389,8 +419,9 @@ def _change_rows(values: dict[str, Any], before: dict[str, Any], names: dict[str
             row["added"] = [name(v) for v in new if v not in (old or [])]
             row["removed"] = [name(v) for v in (old or []) if v not in new]
         elif field == "schedules":
-            was = {_routine(item) for item in old or []}
-            now = {_routine(item) for item in new}
+            zone = _owner_zone(owner_id)
+            was = {_routine(item, zone) for item in old or []}
+            now = {_routine(item, zone) for item in new}
             row["added"] = sorted(now - was)
             row["removed"] = sorted(was - now)
         elif field in SETTINGS:
@@ -503,13 +534,15 @@ def change_view(
         "status": row["status"],
         "origin": row["origin"],
         "critical": bool(row["critical"]),
-        "changes": _change_rows(values, row["before"], _names_for(values, str(row["owner_user_id"]))),
+        "changes": _change_rows(
+            values, row["before"], _names_for(values, str(row["owner_user_id"])), str(row["owner_user_id"])
+        ),
         "ignored": ignored or [],
         "created_at": row["created_at"].isoformat(),
         "expires_at": row["expires_at"].isoformat() if row.get("expires_at") else None,
         "decided_at": row["decided_at"].isoformat() if row.get("decided_at") else None,
         "confirm_in_chat": True,
-        "undoable": undoable(values),
+        "undoable": undoable(values) and bool(agent) and agent.get("deleted_at") is None,
         "reason": _reason(row, values),
         "revealed": revealed or [],
     }
