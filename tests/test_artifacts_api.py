@@ -452,6 +452,7 @@ class FakeCommentsRepo:
         in_transaction=None,
         page_id=None,
         before_insert=None,
+        link_assets=None,
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
@@ -539,7 +540,7 @@ class FakeCommentsRepo:
         )
         return dict(row)
 
-    def delete_thread(self, thread_id: str, *, events=None) -> bool:
+    def delete_thread(self, thread_id: str, *, events=None, before_delete=None) -> bool:
         return self._threads.pop(thread_id, None) is not None
 
     def count_threads_referencing(
@@ -555,7 +556,15 @@ class FakeCommentsRepo:
         )
 
     def add_reply(
-        self, thread_id: str, *, body, author_user_id=None, mention_user_ids=(), events=None, in_transaction=None
+        self,
+        thread_id: str,
+        *,
+        body,
+        author_user_id=None,
+        mention_user_ids=(),
+        events=None,
+        in_transaction=None,
+        link_assets=None,
     ) -> dict:
         reply = {
             "id": self._new_id("pcr_"),

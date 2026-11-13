@@ -31,10 +31,10 @@ so a DuckDB-backed instance answers the typed ``501``.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -357,7 +357,8 @@ async def upload_comment_image(
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(
+    await asyncio.to_thread(
+        log_safe,
         user_id=user_id,
         action="artifact.comment.image_upload",
         resource=pub["id"],
@@ -391,7 +392,7 @@ def _comment_image_row(svc: Any, user: Any, level: str, pub: dict, thread_id: st
         404: {"description": "No such image in this thread, or the caller cannot see the thread."},
     },
 )
-async def comment_image(
+def comment_image(
     request: Request,
     thread_id: str,
     sha256: str = Path(pattern=r"^[0-9a-f]{64}$"),
@@ -406,8 +407,8 @@ async def comment_image(
     from app.artifacts import comment_image_upload
 
     user, pub, level = ctx
-    row = await run_in_threadpool(_comment_image_row, svc, user, level, pub, thread_id, sha256)
-    return await comment_image_upload.respond(request, row)
+    row = _comment_image_row(svc, user, level, pub, thread_id, sha256)
+    return comment_image_upload.respond(request, row, svc.store)
 
 
 @router.delete("/{artifact_id}/comments/{thread_id}", status_code=204)

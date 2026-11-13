@@ -34,7 +34,7 @@ def _routers():
     ]
 
 
-_BODY_STREAMING_HANDLERS = {"/api/artifacts/imports"}
+_BODY_STREAMING_HANDLERS = {"/api/artifacts/imports", "/api/artifacts/{artifact_id}/comment-images"}
 
 
 def test_main_origin_artifact_handlers_are_sync():
@@ -68,6 +68,7 @@ def test_reader_host_async_handlers_are_only_the_body_readers():
         "engagement_report",
         "presence_visibility",
         "reply",
+        "upload_comment_image",
     ]
 
 
