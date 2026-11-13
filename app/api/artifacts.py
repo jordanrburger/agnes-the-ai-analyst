@@ -1223,7 +1223,7 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
         user_may_start_chat(request.app, user)
         and not is_view_as(user)
         and bool(pub.get("share_id"))
-        and pub_access.at_least(pub_access.agent_read_level(user, pub, str(pub.get("share_id") or "")), "read")
+        and pub_access.at_least(level, "read")
     )
     ask_url = None
     if artifact_chat_enabled() and pub.get("chat_enabled") and may_chat and pub.get("share_id"):

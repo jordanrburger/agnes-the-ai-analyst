@@ -120,6 +120,11 @@ def _artifact(world) -> dict:
         a=ADMIN,
         id=artifact["id"],
     )
+    _sql(
+        "UPDATE artifact_versions SET author_user_id = :a WHERE artifact_id = :id AND number = 2",
+        a=ADMIN,
+        id=artifact["id"],
+    )
     first = artifacts_repo().get_version(artifact["id"], 1)
     _sql(
         "UPDATE artifact_versions SET code_review_binding = :b WHERE artifact_id = :id AND number = 1",
