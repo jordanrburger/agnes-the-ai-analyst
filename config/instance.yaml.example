@@ -1772,7 +1772,6 @@ extraction:
   # 429 budget stops a run the same way, as `"throttled"`.) The job's own
   # lease is derived from this value plus a margin.
   timeout_s: 3600
-  folder_reindex_timeout_s: 900
   # Built-in crawler tuning.
   crawler:
     # Per-file size cap in MB; larger files are skipped AND counted in the
