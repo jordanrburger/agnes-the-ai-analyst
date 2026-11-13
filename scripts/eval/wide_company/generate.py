@@ -139,6 +139,8 @@ def write_fixture(out: Path, seed: int = SEED, *, adversarial: bool = False) -> 
     cases, evidence = select_cases(world, documents, seed)
     out.mkdir(parents=True, exist_ok=True)
     _write_documents(out, documents)
+    if (out / LOCK_FILES["truth"]).exists():
+        shutil.rmtree(out / LOCK_FILES["truth"])
     write_truth(world, out / LOCK_FILES["truth"])
     if adversarial:
         write_collisions(collisions, out / LOCK_FILES["truth"])

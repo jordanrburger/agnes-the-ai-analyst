@@ -74,21 +74,24 @@ def strict_name(node: Node) -> list[Key]:
 
 def qualifier_order(node: Node) -> list[Key]:
     out = []
-    for attr, value in sorted(node.attrs.items()):
-        if attr in IDENTITY_ATTRS or not isinstance(value, (str, int, float)) or isinstance(value, bool):
+    for attr in sorted(node.attrs):
+        if attr in IDENTITY_ATTRS:
             continue
-        value_words = tokens(value)
-        if not value_words or len(value_words) > MAX_QUALIFIER_TOKENS or len(node.words) <= len(value_words):
-            continue
-        if list(node.words[: len(value_words)]) == value_words:
-            key = _name([*node.words[len(value_words) :], *value_words], node.type)
-            if key:
-                out.append(key)
+        for value in _values(node, attr):
+            if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+                continue
+            value_words = tokens(value)
+            if not value_words or len(value_words) > MAX_QUALIFIER_TOKENS or len(node.words) <= len(value_words):
+                continue
+            if list(node.words[: len(value_words)]) == value_words:
+                key = _name([*node.words[len(value_words) :], *value_words], node.type)
+                if key:
+                    out.append(key)
     return out
 
 
 def _person_words(node: Node) -> list[str]:
-    raw = str(node.attrs.get("name") or " ".join(node.words)).strip()
+    raw = str(next(iter(_values(node, "name")), " ".join(node.words))).strip()
     if "," in raw:
         last, _, first = raw.partition(",")
         raw = f"{first} {last}"
@@ -317,7 +320,10 @@ def build_replay(entities: Iterable[Entity], extracted: Path) -> tuple[list[Node
             for node in row.get("nodes") or []:
                 found = attrs.setdefault(str(node["id"]), {})
                 for key, value in (node.get("attrs") or {}).items():
-                    found.setdefault(key, value)
+                    seen = found.setdefault(key, [])
+                    for item in value if isinstance(value, list) else [value]:
+                        if item not in (None, "") and item not in seen:
+                            seen.append(item)
             for edge in row.get("edges") or []:
                 for side in ("src", "dst"):
                     if edge.get(side):
