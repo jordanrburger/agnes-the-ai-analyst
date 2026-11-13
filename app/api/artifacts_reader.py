@@ -3555,7 +3555,8 @@ def version_embed(
             body, (_data_tail(ctx, number) or b"") + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8")
         )
     elif mode == "view":
-        tail = (_data_tail(ctx, number) or b"") + ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
+        data = _data_tail(ctx, number) if number == reader_version(ctx.artifact) else None
+        tail = (data or b"") + ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
         body = _chain(body, tail)
         if _viewer_reads_as_self(ctx):
             _record_read(replace(ctx, read_only=False), number, source="page")
