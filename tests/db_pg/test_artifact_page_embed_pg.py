@@ -235,14 +235,13 @@ def switches(monkeypatch):
 
 @pytest.fixture
 def reading(world, switches, pg_engine_at_head, monkeypatch):
-    from src.repositories.artifact_reads_pg import ArtifactReadsPgRepository
-    from src.repositories.artifact_visits_pg import ArtifactVisitsPgRepository
+    from src.repositories import artifact_reads_repo
 
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr("src.repositories._pg_engine", lambda: pg_engine_at_head)
     service = world["service"]
     service.repo.update_settings(world["member"]["id"], readership_enabled=True)
-    monkeypatch.setattr(service, "_reads", ArtifactReadsPgRepository(pg_engine_at_head), raising=False)
-    visits = ArtifactVisitsPgRepository(pg_engine_at_head)
-    monkeypatch.setattr("src.repositories.artifact_visits_repo", lambda: visits)
+    monkeypatch.setattr(service, "_reads", artifact_reads_repo(), raising=False)
     monkeypatch.setattr("src.artifacts.engagement._on_postgres", lambda: True)
     monkeypatch.setattr("app.api.artifacts_reader._under_limit", lambda *args: True)
     monkeypatch.setattr(
