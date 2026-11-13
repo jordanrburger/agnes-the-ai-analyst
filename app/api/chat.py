@@ -5527,13 +5527,20 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
             raise
 
     async def attach_and_replay() -> None:
+        from src.computers import config as computers_config
+
         stop = asyncio.Event()
-        heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, stop))
+        heartbeat = (
+            asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, stop))
+            if computers_config.enabled()
+            else None
+        )
         try:
             await mgr.attach(chat_id_v, gate)
         finally:
             stop.set()
-            await heartbeat
+            if heartbeat is not None:
+                await heartbeat
         await _flush_gap_replay(ws, gate, mgr, chat_id_v, last_seq)
         from app.chat.steering import steering_supported
 

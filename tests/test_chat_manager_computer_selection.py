@@ -24,6 +24,7 @@ def wired(manager, monkeypatch):  # noqa: F811
     monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
     monkeypatch.setattr("app.auth.access.mint_co_session_jwt", lambda *a, **k: "tok")
     monkeypatch.setattr(computers_service, "computer_for_run", lambda agent, user_id: COMPUTER)
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: True)
 
     class Users:
         def get_by_email(self, email):
@@ -344,3 +345,39 @@ def test_a_computer_put_to_sleep_parks_its_conversation_so_the_next_message_star
         await _stop(mgr, s, task, computer)
 
     asyncio.run(run())
+
+
+def test_a_session_in_a_computer_moves_to_the_ordinary_sandbox_once_computers_are_off(wired, monkeypatch):
+    mgr, docker, computer, _ = wired
+
+    async def run():
+        s, task = await _start(mgr)
+        assert mgr._live[s.id].provider_kind == "computer"
+        monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+        await mgr.send_user_message(s.id, "after the switch")
+        assert mgr._live[s.id].handle.sandbox_id == "docker-sbx"
+        await _stop(mgr, s, task, computer, docker)
+
+    asyncio.run(run())
+    mgr._computer_provider.pause.assert_awaited_once()
+    mgr._computer_provider.destroy.assert_awaited()
+    mgr._computer_provider.spawn.assert_awaited_once()
+    mgr._provider.spawn.assert_awaited_once()
+    assert _stdin_user_texts(docker)[-1].endswith("after the switch")
+
+
+def test_a_row_only_computer_session_is_not_resumed_in_the_computer_once_computers_are_off(wired, monkeypatch):
+    mgr, _, _, _ = wired
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+    mgr._computer_provider.resume = AsyncMock()
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id="computer:c1:sess", runner_pid=42)
+        return s.id, await mgr._resume_from_row(mgr._repo.get_session(s.id))
+
+    chat_id, result = asyncio.run(run())
+    assert result is None
+    mgr._computer_provider.resume.assert_not_awaited()
+    mgr._computer_provider.destroy.assert_awaited_once()
+    assert mgr._repo.get_session(chat_id).sandbox_id is None

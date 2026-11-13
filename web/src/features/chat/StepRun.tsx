@@ -1,3 +1,4 @@
+import { computersAvailable } from '../computers/api'
 import { HandRequestStep, isHandRequestTool } from '../computers/HandRequestStep'
 import type { ToolPart } from './model'
 import { inlineAgentOutputOn } from './inlineAgentOutput'
@@ -9,8 +10,9 @@ export const StepRun = (props: {
   live: boolean
   recovered: boolean
 }) => {
-  const hands = props.parts.filter((part) => isHandRequestTool(part.tool))
-  const rest = props.parts.filter((part) => !isHandRequestTool(part.tool))
+  const handsOn = computersAvailable()
+  const hands = handsOn ? props.parts.filter((part) => isHandRequestTool(part.tool)) : []
+  const rest = handsOn ? props.parts.filter((part) => !isHandRequestTool(part.tool)) : props.parts
   const group =
     rest.length === 0 ? null : inlineAgentOutputOn() ? (
       <ProgressLine {...props} parts={rest} />

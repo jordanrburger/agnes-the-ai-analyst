@@ -3285,6 +3285,21 @@ class ChatManager:
     def purge_channel_workdir(self, chat_id: str) -> None:
         self._workdir_mgr.purge_channel_session_dir(chat_id)
 
+    def _leaving_computer(self, live: LiveSession | None, session: Any) -> bool:
+        from src.computers import config as computers_config
+
+        return not computers_config.enabled() and self._is_computer_session(live, session)
+
+    async def _retire_idle_computer_session(self, chat_id: str, live: LiveSession) -> None:
+        async with self._get_session_lock(chat_id):
+            if (
+                self._live.get(chat_id) is live
+                and live.state == SessionState.ACTIVE
+                and not live.turn_in_flight
+                and self._leaving_computer(live, None)
+            ):
+                await self._pause_live(live, interrupt_reason="computers_off")
+
     def _is_computer_session(self, live: LiveSession | None, session: Any) -> bool:
         if live is not None and (
             live.provider_kind == "computer"
@@ -6175,6 +6190,7 @@ class ChatManager:
             if (
                 session is None
                 or handoff is not None
+                or self._leaving_computer(live, session)
                 or not self._is_current_protocol(session)
                 or self._action_resume_rejected(session)
                 or getattr(session, "channel_thread_id", None)
@@ -6540,6 +6556,11 @@ class ChatManager:
         return True
 
     async def _resume_from_row(self, session: ChatSession) -> LiveSession | None:
+        if self._leaving_computer(None, session):
+            refs_cleared = await self._destroy_old_sandbox(session)
+            if not refs_cleared:
+                self._repo.clear_sandbox_ref(session.id)
+            return None
         await self._require_retained_marketplace_snapshot(session)
         # Post-restart companion: validated BEFORE any reconnect (B6). On
         # refusal nothing is resumed, nothing is registered. The validated
@@ -7556,12 +7577,16 @@ class ChatManager:
                 logger.warning("Could not cache the captured CLI wheel; using sandbox upload", exc_info=True)
         spawn_extra = {"cli_wheel": cli_wheel} if cli_wheel is not None else {}
         early_admission.mark_startup("provider_spawn_begin")
-        spawns = self.__dict__.setdefault("_computer_spawns", set())
-        spawns.add(session.id)
-        try:
-            handle = await self._spawn_in_computer(session, session_dir, env, argv, sandbox_template)
-        finally:
-            spawns.discard(session.id)
+        from src.computers import config as computers_config
+
+        handle = None
+        if getattr(self, "_computer_provider", None) is not None and computers_config.enabled():
+            spawns = self.__dict__.setdefault("_computer_spawns", set())
+            spawns.add(session.id)
+            try:
+                handle = await self._spawn_in_computer(session, session_dir, env, argv, sandbox_template)
+            finally:
+                spawns.discard(session.id)
         if handle is None:
             handle = await self._spawn_with_capacity_reclaim(
                 workdir=session_dir, env=env, argv=argv, sandbox_template=sandbox_template, **spawn_extra
@@ -12865,6 +12890,13 @@ class ChatManager:
             await self._enforce_sender_limits(sender, chat_id, resident, text=text)
         await self.renew_conversation_segment(chat_id)
         live = self._live.get(chat_id)
+        if (
+            live is not None
+            and live.state == SessionState.ACTIVE
+            and not live.turn_in_flight
+            and self._leaving_computer(live, None)
+        ):
+            await self._retire_idle_computer_session(chat_id, live)
         if live is not None:
             await self._durable.verify_dispatchable(live)
         if live is None:
