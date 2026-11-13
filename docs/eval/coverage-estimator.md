@@ -102,7 +102,29 @@ A fact stated in two documents counts twice. On Test B that statement recall is 
 6. **Check a non-admin through the product.** `readers-live` searches the loaded graph as each reader with their own
    token (`POST /api/graph/search`) and compares the entities found with the offline expectation from document ACLs. A
    difference is an ACL effect to explain before a non-admin number is quoted. It needs a stack with the build loaded
-   (`run_eval load-build`) and writes no state of its own.
+   (`run_eval load-build`) and writes no state of its own. It tries every name truth gives an entity, because search is
+   literal ("Aluminium Alloy (210D)" finds nothing where "Aluminium Alloy 210D" finds the entity), and it searches with
+   the graph's own type (`person` for truth's `staff`).
+
+   **Run on Test B (13 Nov 2026)** against the Test B session's plain stage1r stack, search only. The stack has no
+   reconcile, so 865 entities are split, and any split node counts as found.
+
+   | Reader | Entities in sampled documents they can read | Found live | Found offline |
+   |---|---|---|---|
+   | admin | 1,750 | 1,750 | 1,750 |
+   | Ada (Everyone + Support) | 1,575 | 1,575 | 1,575 |
+   | Cleo (Everyone + Ops) | 1,613 | 1,613 | 1,613 |
+   | Devika (Everyone + Sales) | 1,568 | 1,568 | 1,568 |
+   | Ken (Everyone + Sales + Support) | 1,601 | 1,601 | 1,601 |
+   | Lena (Everyone + Finance + Ops) | 1,698 | 1,698 | 1,698 |
+   | Maya (Everyone + Finance) | 1,630 | 1,630 | 1,630 |
+
+   - The product shows each reader every entity the document ACLs say they should see, so the offline per-reader
+     estimates hold through the product.
+   - One split shows the ACL at work: a supplier's "Ltd" node comes only from Finance contracts, and Ada, who cannot read
+     them, finds the supplier through its other split nodes instead.
+   - The check asks only for entities from documents the reader can read. So it tests that nothing is wrongly hidden,
+     not that nothing leaks; leak testing belongs to the ACL harness.
 
 ## Validation on Test B
 

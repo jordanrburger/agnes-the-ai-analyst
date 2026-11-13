@@ -62,6 +62,7 @@ from scripts.eval.coverage.units import (
     entity_forms,
     graph_mentions,
     mention_shares,
+    type_aliases,
 )
 from scripts.eval.coverage.validate import (
     Arrays,
@@ -366,12 +367,16 @@ def cmd_readers_live(args: argparse.Namespace) -> int:
     audience_of = _audience_of(fixture)
     sampled = set(design.documents())
     forms = entity_forms(fixture.facts)
-    names: dict[str, str] = {}
+    graph_type = {truth_type: kind for kind, truth_type in type_aliases(build.extracted, forms).items()}
+    names: dict[str, list[str]] = {}
     for fact in fixture.facts:
         for side in ("subject", "object"):
             entity = str(fact[side])
             if not entity.startswith("value:"):
-                names.setdefault(entity, str(fact[f"{side}_name"]))
+                held = names.setdefault(entity, [])
+                for name in [fact[f"{side}_name"], *(fact.get(f"{side}_aliases") or [])]:
+                    if name and str(name) not in held:
+                        held.append(str(name))
     out: dict[str, dict[str, Any]] = {}
     for reader in pick_readers(args.readers):
         if reader.name != ADMIN and reader.name not in tokens:
@@ -388,7 +393,7 @@ def cmd_readers_live(args: argparse.Namespace) -> int:
             }
         )
         offline = {e for (doc, _), ents in graph_mentions(build.extracted, forms, readable).items() for e in ents}
-        live = live_existence(((e, names[e], forms[e]) for e in wanted), search, reader.name)
+        live = live_existence(((e, names[e], forms[e]) for e in wanted), search, reader.name, graph_type)
         expected = {e: e in offline for e in wanted}
         out[reader.name] = {
             "reader": reader.label(),

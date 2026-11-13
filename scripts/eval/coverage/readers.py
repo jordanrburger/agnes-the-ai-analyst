@@ -67,14 +67,27 @@ def pick_readers(names: Sequence[str] | None, company: Mapping[str, Any] | None 
 Search = Callable[[str, str, str], Sequence[Mapping[str, Any]]]
 
 
-def live_existence(entities: Iterable[tuple[str, str, frozenset[str]]], search: Search, reader: str) -> dict[str, bool]:
+def _alias_slug(alias: Any) -> str:
+    text = str(alias)
+    return slugify(text.split(":", 1)[1] if ":" in text else text)
+
+
+def live_existence(
+    entities: Iterable[tuple[str, Sequence[str], frozenset[str]]],
+    search: Search,
+    reader: str,
+    graph_type: Mapping[str, str] | None = None,
+) -> dict[str, bool]:
     found: dict[str, bool] = {}
-    for entity, name, forms in entities:
+    for entity, names, forms in entities:
         if entity in found:
             continue
-        subjects = search(reader, entity.split(":", 1)[0], name)
+        kind = entity.split(":", 1)[0]
         found[entity] = any(
-            slugify(str(alias)) in forms for subject in subjects for alias in subject.get("aliases") or []
+            _alias_slug(alias) in forms
+            for name in names
+            for subject in search(reader, (graph_type or {}).get(kind, kind), name)
+            for alias in subject.get("aliases") or []
         )
     return found
 
