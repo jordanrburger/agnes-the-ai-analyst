@@ -191,8 +191,8 @@
     var end = typeof box.selectionEnd === "number" ? box.selectionEnd : start;
     var before = box.value.slice(0, start);
     var after = box.value.slice(end);
-    var lead = before && before.charAt(before.length - 1) !== "\n" ? "\n" : "";
-    var trail = after && after.charAt(0) !== "\n" ? "\n" : "";
+    var lead = !before || before.slice(-2) === "\n\n" ? "" : before.slice(-1) === "\n" ? "\n" : "\n\n";
+    var trail = !after || after.slice(0, 2) === "\n\n" ? "" : after.charAt(0) === "\n" ? "\n" : "\n\n";
     box.value = before + lead + text + trail + after;
     var caret = (before + lead + text).length;
     try { box.setSelectionRange(caret, caret); } catch (err) {}

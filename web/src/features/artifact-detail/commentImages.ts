@@ -117,7 +117,7 @@ export async function uploadCommentImage(
 export function insertAt(text: string, at: number, end: number, insert: string): string {
   const before = text.slice(0, at)
   const after = text.slice(end)
-  const lead = before && !before.endsWith('\n') ? '\n' : ''
-  const trail = after && !after.startsWith('\n') ? '\n' : ''
+  const lead = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
+  const trail = !after || after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n'
   return `${before}${lead}${insert}${trail}${after}`
 }
