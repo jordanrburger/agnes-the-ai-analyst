@@ -300,6 +300,52 @@ describe('path view', () => {
     expectNoOverlap(narrow)
   })
 
+  describe('with a viewer who has reports', () => {
+    const reports = Array.from({ length: 8 }, (_, index) =>
+      node(`person:r${index}`, 'person:v0', 0),
+    )
+    const wide = treeOf([
+      ...nodes.filter((entry) => entry.id !== 'person:v0'),
+      node('person:v0', 'person:c0', 8),
+      ...reports,
+    ])
+    const line = linesChain(wide, 'person:v0')
+
+    it('keeps the root, the parent and the viewer in one column that fits a phone frame', () => {
+      const stubs = stubPlan(wide, line, new Set())
+      const layout = layoutOrgChart({ tree: wide, isOpen: open, hasMoreAtTop: false, stubs })
+      const centres = line.map((id) => {
+        const box = layout.byId.get(id) as ChartBox
+        return box.x + box.w / 2
+      })
+      for (const centre of centres) expect(Math.abs(centre - (centres[0] ?? 0))).toBeLessThan(1)
+      const picked = line.map((id) => layout.byId.get(id) as ChartBox)
+      const span =
+        Math.max(...picked.map((box) => box.x + box.w)) - Math.min(...picked.map((box) => box.x))
+      expect(span).toBeLessThanOrEqual(639)
+      for (const link of layout.links.filter((entry) => line.includes(entry.to)))
+        expect(link.x1).toBe(link.x2)
+      for (const report of reports) {
+        const box = layout.byId.get(report.id) as ChartBox
+        expect(box.y).toBeGreaterThan((layout.byId.get('person:v0') as ChartBox).y)
+      }
+      expectNoOverlap(layout)
+    })
+
+    it('keeps the same column from a start person down to the viewer', () => {
+      const from = linesChain(wide, 'person:v0').slice(1)
+      const stubs = stubPlan(wide, from, new Set())
+      const layout = layoutOrgChart({ tree: wide, isOpen: open, hasMoreAtTop: false, stubs })
+      const centres = from.map((id) => {
+        const box = layout.byId.get(id) as ChartBox
+        return box.x + box.w / 2
+      })
+      for (const centre of centres) expect(Math.abs(centre - (centres[0] ?? 0))).toBeLessThan(1)
+      for (const box of layout.boxes) expect(box.x).toBeGreaterThanOrEqual(MARGIN)
+      expectNoOverlap(layout)
+    })
+  })
+
   it('counts the peers each stub stands for', () => {
     const stubs = stubPlan(tree, chain, new Set())
     expect([...stubs]).toEqual([

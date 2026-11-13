@@ -136,6 +136,13 @@ function leaf(box: Omit<ChartBox, 'x' | 'y'>): Sub {
   }
 }
 
+function edge0(sub: Sub): number {
+  const entry = sub.boxes[0]
+  const frame = sub.frames.find((candidate) => candidate.id === entry?.id)
+  const right = frame ? frame.x + frame.w : (entry?.x ?? 0) + (entry?.w ?? 0)
+  return right + GAP_X
+}
+
 function place(id: string, parentId: string | null, input: OrgChartInput): Sub | null {
   const { tree, isOpen } = input
   const node = tree.nodes.get(id)
@@ -162,14 +169,20 @@ function place(id: string, parentId: string | null, input: OrgChartInput): Sub |
     children.push(leaf({ id: moreId(id), kind: 'more', parentId: id, w: CARD_W, h: MORE_H }))
   let sub: Sub = card
   if (children.length > 0) {
-    const row = children.reduce((sum, child) => sum + child.w, 0) + GAP_X * (children.length - 1)
-    let at = 0
+    const beside = stubbed && children.length === 2
+    const offsets: number[] = []
     const anchors: number[] = []
-    for (const child of children) {
-      anchors.push(at + child.anchor)
-      at += child.w + GAP_X
-    }
-    const centre = ((anchors[0] ?? 0) + (anchors[anchors.length - 1] ?? 0)) / 2
+    let at = 0
+    children.forEach((child, index) => {
+      const start = beside && index === 1 ? (children[0] ? edge0(children[0]) : at) : at
+      offsets.push(start)
+      anchors.push(start + child.anchor)
+      at = start + child.w + GAP_X
+    })
+    const row = Math.max(...children.map((child, index) => (offsets[index] ?? 0) + child.w))
+    const centre = beside
+      ? (anchors[0] ?? 0)
+      : ((anchors[0] ?? 0) + (anchors[anchors.length - 1] ?? 0)) / 2
     const left = centre - CARD_W / 2
     const dx = Math.max(0, -left)
     const width = Math.max(row + dx, left + dx + CARD_W)
@@ -177,10 +190,8 @@ function place(id: string, parentId: string | null, input: OrgChartInput): Sub |
     const boxes = [...card.boxes.map((box) => ({ ...box, x: left + dx }))]
     const frames: ChartFrame[] = []
     const links: ChartLink[] = []
-    let offset = dx
     children.forEach((child, index) => {
-      shift(child, offset, top)
-      offset += child.w + GAP_X
+      shift(child, (offsets[index] ?? 0) + dx, top)
       boxes.push(...child.boxes)
       frames.push(...child.frames)
       links.push(...child.links)
