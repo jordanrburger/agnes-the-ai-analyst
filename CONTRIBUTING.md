@@ -1020,8 +1020,17 @@ exception that covers a whole file is a `per-file-ignores` entry in
 ([`REVIEW.md`](REVIEW.md) §1). Style (import order and modern annotations,
 ruff's `I` and `UP` rules, and `ruff format`) is not gated: the post-edit hook
 fixes it in every file an agent edits without blocking the edit, and
-reformatting the whole tree would conflict with every open PR. `make lint` runs the same check. mypy stays advisory in the `lint` job;
-type checking that blocks covers the typed core (`scripts/typecheck-core.sh`).
+reformatting the whole tree would conflict with every open PR. `make lint` runs the same check.
+
+Type checking blocks per package, not over the whole tree. The `mypy` CI job
+(part of the required `test` check) runs `scripts/typecheck-core.sh`, which
+checks the packages listed in its `CORE_MODULES` with the mypy version and
+dependencies `uv.lock` pins and the `[tool.mypy]` settings in `pyproject.toml`.
+The rest of the tree is not checked, and there is no baseline file or paydown
+budget. When you clean a package anyway, add its path to `CORE_MODULES`: run
+`scripts/typecheck-core.sh` with the path added and it must report no errors,
+and from then on the job keeps it clean. A module that uses `assert_never` has
+to be on the list (`tests/test_exhaustiveness_gate.py`).
 
 ### Frontend toolchain (web/)
 

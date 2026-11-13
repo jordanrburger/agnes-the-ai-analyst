@@ -498,7 +498,7 @@
     "tests/test_database_backend_readers.py": 1,
     "tests/test_db_backup_pg_canary.py": 1,
     "tests/test_duckdb_session_tz.py": 1,
-    "tests/test_exhaustiveness_gate.py": 6,
+    "tests/test_exhaustiveness_gate.py": 5,
     "tests/test_extraction_overlay_compose_merge.py": 1,
     "tests/test_feature_coverage.py": 1,
     "tests/test_global_search_ranking_js.py": 3,
