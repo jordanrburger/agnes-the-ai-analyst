@@ -343,8 +343,18 @@ def _params(row: dict[str, Any]) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _cursor(value: str | None) -> tuple[datetime, str] | None:
+    if not value:
+        return None
+    stamp, sep, row_id = value.partition("|")
+    parsed = _parse_time(stamp)
+    if not sep or parsed is None or not row_id:
+        raise ShareRefusal("invalid_cursor", 422, "That cursor is not one share-reads returned")
+    return parsed, row_id
+
+
 def share_reads(
-    owner_id: str, *, since: datetime | None, until: datetime | None = None, person: str | None, limit: int
+    owner_id: str, *, since: datetime | None, cursor: str | None = None, person: str | None, limit: int
 ) -> dict[str, Any]:
     from src.repositories import audit_repo
 
@@ -352,14 +362,14 @@ def share_reads(
     if person:
         row = _users().get_by_email_ci(person.strip()) if "@" in person else _users().get_by_id(person.strip())
         if row is None:
-            return {"reads": [], "truncated": False}
+            return {"reads": [], "truncated": False, "next_cursor": None}
         reader_id = str(row["id"])
     rows, more = audit_repo().query(
         action_in=list(READ_ACTIONS),
         resource=f"knowledge_repository:{owner_id}",
         user_id=reader_id,
         since=since,
-        until=until,
+        cursor=_cursor(cursor),
         limit=max(1, min(int(limit), MAX_READS)),
     )
     names: dict[str, dict[str, Any] | None] = {}
@@ -409,7 +419,8 @@ def share_reads(
                     "joined_after_share": _joined_after(owner_id, hit.get("admitted_by"), member_since, cache),
                 }
             )
-    return {"reads": out, "truncated": more is not None}
+    next_cursor = f"{more[0].isoformat()}|{more[1]}" if more is not None else None
+    return {"reads": out, "truncated": more is not None, "next_cursor": next_cursor}
 
 
 def pending_server_commits(owner_id: str) -> int:

@@ -83337,6 +83337,8 @@ export interface components {
          * @description Who was shown which of your shared notes, when and through which surface, newest first: read in full, or shown as a snippet in a search result. Never what they searched for.
          */
         ShareReadsResponse: {
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Reads */
             reads: components["schemas"]["ShareRead"][];
             /** Truncated */
@@ -172847,8 +172849,8 @@ export interface operations {
             query?: {
                 /** @description Only reads at or after this time (ISO 8601) */
                 since?: string | null;
-                /** @description Only reads before this time (ISO 8601), to page back */
-                until?: string | null;
+                /** @description The next_cursor of the previous page, to page back */
+                cursor?: string | null;
                 /** @description Only this reader, by email or user id */
                 person?: string | null;
                 /** @description How many audit rows to read, newest first */

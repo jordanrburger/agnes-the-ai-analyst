@@ -176,7 +176,9 @@ function readRow(read: ShareRead, index: number) {
   )
 }
 
-function readsBody(reads: Loaded<{ reads: ShareRead[]; truncated: boolean }>) {
+function readsBody(
+  reads: Loaded<{ reads: ShareRead[]; truncated: boolean; next_cursor?: string | null }>,
+) {
   if (reads.isPending)
     return <StateView state="loading" message="Loading who was shown your notes" />
   if (reads.isError || !reads.data) return retry(reads, 'Who was shown your notes')
@@ -215,7 +217,7 @@ export function repositorySections({
   onStop,
 }: {
   shares: Loaded<SharesResponse>
-  reads: Loaded<{ reads: ShareRead[]; truncated: boolean }>
+  reads: Loaded<{ reads: ShareRead[]; truncated: boolean; next_cursor?: string | null }>
   sharingOn: boolean
   onStop: (share: Share) => void
 }): DetailSection[] {
@@ -232,7 +234,7 @@ export function repositorySections({
       id: 'share-reads',
       title: 'Who was shown what',
       description: reads.data?.truncated
-        ? `Showing the latest ${pluralize(reads.data.reads.length, 'read')}. Older ones: agnes knowledge-repo share-reads --until ${reads.data.reads[reads.data.reads.length - 1]?.at ?? ''}`
+        ? `Showing the latest ${pluralize(reads.data.reads.length, 'read')}. Older ones: agnes knowledge-repo share-reads --cursor '${reads.data.next_cursor ?? ''}'`
         : undefined,
       hidden: !sharingOn,
       body: readsBody(reads),

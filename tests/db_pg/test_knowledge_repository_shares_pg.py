@@ -76,10 +76,12 @@ def test_the_owner_sees_what_they_share_and_who_was_shown_what(shared_world):
         ("max@test.com", DESIGN, "shown_in_search"),
     }
     assert SHARED_WORD not in reads.text and "query" not in reads.text
-    newest = reads.json()["reads"][0]
-    assert newest["how"] == "read"
-    older = w.client.get(f"{OWNER}/share-reads", params={"until": newest["at"]}, headers=_bearer(w.tokens.owner))
-    assert {r["how"] for r in older.json()["reads"]} == {"shown_in_search"}
+    first = w.client.get(f"{OWNER}/share-reads", params={"limit": 1}, headers=_bearer(w.tokens.owner)).json()
+    assert [r["how"] for r in first["reads"]] == ["read"] and first["truncated"]
+    older = w.client.get(
+        f"{OWNER}/share-reads", params={"cursor": first["next_cursor"]}, headers=_bearer(w.tokens.owner)
+    ).json()
+    assert {r["how"] for r in older["reads"]} == {"shown_in_search"} and older["next_cursor"] is None
 
 
 def test_a_read_through_a_group_joined_after_the_share_is_flagged(shared_world):

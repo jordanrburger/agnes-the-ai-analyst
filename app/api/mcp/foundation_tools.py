@@ -3566,7 +3566,7 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="List Who Read My Shared Notes")
     async def my_share_reads(
-        since: str | None = None, until: str | None = None, person: str | None = None, limit: int = 100
+        since: str | None = None, cursor: str | None = None, person: str | None = None, limit: int = 100
     ) -> dict:
         """Who was shown which of the asking person's shared notes, when, and through which surface.
 
@@ -3577,15 +3577,15 @@ def register_foundation_tools(
 
         Args:
             since: Only reads at or after this ISO 8601 time.
-            until: Only reads before this ISO 8601 time; pass the oldest ``at`` shown to page back.
+            cursor: The ``next_cursor`` of the previous answer, to page back to older reads.
             person: Only this reader, by email or user id.
             limit: How many audit rows to read, newest first (default 100, at most 500).
         """
         params: dict[str, Any] = {"limit": min(max(limit, 1), 500)}
         if since:
             params["since"] = since
-        if until:
-            params["until"] = until
+        if cursor:
+            params["cursor"] = cursor
         if person:
             params["person"] = person
         async with _self_call_client() as c:

@@ -100,6 +100,7 @@ class ShareReadsResponse(BaseModel):
 
     reads: list[ShareRead]
     truncated: bool
+    next_cursor: str | None = None
 
 
 class ShareStopRequest(BaseModel):
@@ -178,7 +179,7 @@ def keyboard_owner(request: Request, user=Depends(get_current_user)) -> ShareOwn
 
 def _bearer_pat(request: Request, payload: dict | None) -> bool:
     header = request.headers.get("Authorization") or ""
-    return bool(payload) and payload.get("typ") == "pat" and header[:7].lower() == "bearer "
+    return payload is not None and payload.get("typ") == "pat" and header[:7].lower() == "bearer "
 
 
 def _refusal(exc: owner_shares.ShareRefusal) -> HTTPException:
@@ -202,7 +203,7 @@ def my_shares(owner: ShareOwner = Depends(share_owner)) -> SharesResponse:
 @router.get("/share-reads", response_model=ShareReadsResponse)
 def my_share_reads(
     since: datetime | None = Query(None, description="Only reads at or after this time (ISO 8601)"),
-    until: datetime | None = Query(None, description="Only reads before this time (ISO 8601), to page back"),
+    cursor: str | None = Query(None, max_length=200, description="The next_cursor of the previous page, to page back"),
     person: str | None = Query(None, max_length=320, description="Only this reader, by email or user id"),
     limit: int = Query(100, ge=1, le=owner_shares.MAX_READS, description="How many audit rows to read, newest first"),
     owner: ShareOwner = Depends(share_owner),
@@ -213,9 +214,11 @@ def my_share_reads(
     result. What the reader searched for is never shown. `joined_after_share` marks a read admitted through
     a group the reader joined after you shared with that group. Only you, as for `GET /shares`.
     """
-    return ShareReadsResponse(
-        **owner_shares.share_reads(owner.user_id, since=since, until=until, person=person, limit=limit)
-    )
+    try:
+        found = owner_shares.share_reads(owner.user_id, since=since, cursor=cursor, person=person, limit=limit)
+    except owner_shares.ShareRefusal as exc:
+        raise _refusal(exc) from exc
+    return ShareReadsResponse(**found)
 
 
 @router.post("/shares/stop", response_model=ShareStopResponse, status_code=201)

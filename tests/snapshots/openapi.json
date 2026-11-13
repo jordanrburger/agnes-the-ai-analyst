@@ -123980,6 +123980,17 @@
       "ShareReadsResponse": {
         "description": "Who was shown which of your shared notes, when and through which surface, newest first: read in full, or shown as a snippet in a search result. Never what they searched for.",
         "properties": {
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
           "reads": {
             "items": {
               "$ref": "#/components/schemas/ShareRead"
@@ -269590,22 +269601,22 @@
             }
           },
           {
-            "description": "Only reads before this time (ISO 8601), to page back",
+            "description": "The next_cursor of the previous page, to page back",
             "in": "query",
-            "name": "until",
+            "name": "cursor",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "format": "date-time",
+                  "maxLength": 200,
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Only reads before this time (ISO 8601), to page back",
-              "title": "Until"
+              "description": "The next_cursor of the previous page, to page back",
+              "title": "Cursor"
             }
           },
           {
