@@ -16,8 +16,9 @@ switches `people`, `directory_sync` and `capabilities`, is in
 [PR #7185](https://github.com/keboola/agnes-the-ai-analyst/pull/7185); the
 automated import with safety checks is
 [#5642](https://github.com/keboola/agnes-the-ai-analyst/issues/5642). Where
-this document and the shipped behaviour differ, the user guide pages
-`people.md` and `admin-directory.md` describe what Agnes does.
+this document and the shipped behaviour differ, the user guide pages that PR
+#7185 adds (`app/user_docs/people.md` and `app/user_docs/admin-directory.md`)
+describe what Agnes does.
 
 ## 1. In plain words
 
