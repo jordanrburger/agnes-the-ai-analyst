@@ -970,6 +970,29 @@ describe('artifact viewer parity with the reader', () => {
     }
   })
 
+  it('leaves typing in a comment alone while presenting inside the page', async () => {
+    const user = userEvent.setup()
+    mount('read', { share_id: 'a1' })
+    const frame = await readingFrame()
+    await settled()
+    const send = vi.spyOn(frame.contentWindow!, 'postMessage')
+    activation(true)
+    fromFrame(frame, { type: 'pub-navigate', share: 'a1', anchor: 'present' })
+    const asked = send.mock.calls
+      .map((call) => call[0] as { type?: string; req?: string })
+      .find((m) => m.type === 'pub-present')
+    fromFrame(frame, { type: 'pub-present-state', active: true, req: asked!.req })
+    expect(await screen.findByRole('button', { name: 'Leave presentation' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^(Side panel|Comments)/ }))
+    const box = await screen.findByPlaceholderText('Comment on the whole page…')
+    send.mockClear()
+    await user.click(box)
+    await user.keyboard('a b{ArrowLeft}c{Home}{End}d')
+    expect(box).toHaveValue('a cbd')
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pub-present-key' }), '*')
+    expect(screen.getByRole('button', { name: 'Leave presentation' })).toBeInTheDocument()
+  })
+
   it('scrolls the document already shown to a section it links to', async () => {
     mount('read', { share_id: 'a1' })
     const frame = await readingFrame()
