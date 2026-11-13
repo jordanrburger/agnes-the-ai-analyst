@@ -76,6 +76,7 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
   return {
     id: `${APP_PREFIX}${app.slug}`,
     title: app.name || plainDescription(app.effective_description) || app.slug,
+    content_kind: 'document',
     url: canOpenApp(app) ? app.url : null,
     owner_user_id: app.owner_user_id,
     owner_email: app.owner_email,

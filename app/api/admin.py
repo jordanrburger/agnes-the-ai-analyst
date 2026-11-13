@@ -2543,6 +2543,15 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_sections_per_revision",
         "max_media_conversions_per_call",
         "max_concurrent_media_conversions",
+        "max_sheet_cells",
+        "max_sheet_tabs",
+        "max_sheet_import_bytes",
+        "max_sheet_unpacked_bytes",
+        "max_sheet_workbook_bytes",
+        "max_sheet_diff_bytes",
+        "sheet_calc_seconds",
+        "sheet_calc_memory_mb",
+        "sheet_calc_concurrency",
         "max_html_bytes",
         "max_versions_per_day",
         "max_live_versions",
@@ -2555,6 +2564,18 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_fetch_page_concurrency",
     }
 )
+
+_ARTIFACTS_SHEET_LIMIT_RANGES: dict[str, tuple[int, int]] = {
+    "max_sheet_cells": (1, 1000000),
+    "max_sheet_tabs": (1, 255),
+    "max_sheet_import_bytes": (65536, 104857600),
+    "max_sheet_unpacked_bytes": (1048576, 1073741824),
+    "max_sheet_workbook_bytes": (65536, 104857600),
+    "max_sheet_diff_bytes": (1024, 4194304),
+    "sheet_calc_seconds": (1, 120),
+    "sheet_calc_memory_mb": (128, 8192),
+    "sheet_calc_concurrency": (1, 16),
+}
 
 _ARTIFACTS_ACTION_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "action_approval_ttl_seconds": (30, 3600),
@@ -2905,6 +2926,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             **_ARTIFACTS_ACTION_LIMIT_RANGES,
             **_ARTIFACTS_WORKING_COPY_LIMIT_RANGES,
             **_ARTIFACTS_FETCH_LIMIT_RANGES,
+            **_ARTIFACTS_SHEET_LIMIT_RANGES,
         }.items():
             value = limits.get(field)
             if value is not None and (
@@ -4957,6 +4979,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_comment_image_bytes (the largest image attached to a comment) and "
         "artifacts.limits.max_sections_per_revision (the section cap of one Markdown revision) and "
         "artifacts.limits.max_media_conversions_per_call and max_concurrent_media_conversions (inline media conversion) and "
+        "artifacts.limits.max_sheet_* and sheet_calc_* (Sheet size and calculation caps) and "
         "artifacts.limits.max_versions_per_day and max_live_versions (version publish and retention caps) and "
         "artifacts.limits.max_html_bytes (the largest built page or Markdown source of one version) and "
         "artifacts.limits.max_fetches_per_artifact, max_fetch_pages, max_fetch_rows, max_fetch_bytes, "
@@ -5045,6 +5068,15 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_sections_per_revision"),
         ("limits", "max_media_conversions_per_call"),
         ("limits", "max_concurrent_media_conversions"),
+        ("limits", "max_sheet_cells"),
+        ("limits", "max_sheet_tabs"),
+        ("limits", "max_sheet_import_bytes"),
+        ("limits", "max_sheet_unpacked_bytes"),
+        ("limits", "max_sheet_workbook_bytes"),
+        ("limits", "max_sheet_diff_bytes"),
+        ("limits", "sheet_calc_seconds"),
+        ("limits", "sheet_calc_memory_mb"),
+        ("limits", "sheet_calc_concurrency"),
         ("limits", "max_html_bytes"),
         ("limits", "max_versions_per_day"),
         ("limits", "max_live_versions"),
@@ -8310,6 +8342,79 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "429. Read per call."
                     ),
                 },
+                "max_sheet_cells": {
+                    "kind": "int",
+                    "default": 100000,
+                    "hint": (
+                        "Most cells one Sheet workbook may hold, counted cell by cell across all its tabs (1 to "
+                        "1000000). A write, import or create over it is refused. Read per call."
+                    ),
+                },
+                "max_sheet_tabs": {
+                    "kind": "int",
+                    "default": 50,
+                    "hint": (
+                        "Most tabs one Sheet workbook may hold (1 to 255). A write, import or create over it is "
+                        "refused. Read per call."
+                    ),
+                },
+                "max_sheet_import_bytes": {
+                    "kind": "int",
+                    "default": 10485760,
+                    "hint": (
+                        "Largest xlsx file one Sheet import or create may upload, in bytes (65536 to 104857600). A "
+                        "file over it is refused before it is opened. Read per call."
+                    ),
+                },
+                "max_sheet_unpacked_bytes": {
+                    "kind": "int",
+                    "default": 52428800,
+                    "hint": (
+                        "Largest total size an uploaded xlsx may unpack to, in bytes (1048576 to 1073741824). "
+                        "A file over it is refused before it is opened. Read per call."
+                    ),
+                },
+                "max_sheet_workbook_bytes": {
+                    "kind": "int",
+                    "default": 8388608,
+                    "hint": (
+                        "Largest saved form and xlsx file of one Sheet workbook, in bytes (65536 to 104857600). A "
+                        "change whose result is over it is refused. Read per call."
+                    ),
+                },
+                "max_sheet_diff_bytes": {
+                    "kind": "int",
+                    "default": 262144,
+                    "hint": (
+                        "Largest single change sent to or produced by a Sheet write, in bytes (1024 to 4194304). A "
+                        "change over it is refused. Read per call."
+                    ),
+                },
+                "sheet_calc_seconds": {
+                    "kind": "int",
+                    "default": 5,
+                    "hint": (
+                        "Most seconds one Sheet calculation may run before it is stopped and the change refused (1 to"
+                        " 120). Read per call."
+                    ),
+                },
+                "sheet_calc_memory_mb": {
+                    "kind": "int",
+                    "default": 512,
+                    "hint": (
+                        "Most memory one Sheet calculation may use, in MiB (128 to 8192). Up to "
+                        "sheet_calc_concurrency calculations run at once in every server process, so their total must"
+                        " fit the container next to Agnes. Read per call."
+                    ),
+                },
+                "sheet_calc_concurrency": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "How many Sheet calculations one server process runs at once (1 to 16); twice as many more "
+                        "may wait, the rest answer 503. Read per call."
+                    ),
+                },
                 "max_rows_per_query": {
                     "kind": "int",
                     "default": 5000,
@@ -11461,6 +11566,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "slides from front matter and page settings (fonts, width, Inter by default), plus the Agnes "
                 "assistant, diagrams and the message box, which send text to the AI model. OFF by default. "
                 "Takes effect on the next request."
+            ),
+        },
+        "artifact_sheets": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_sheets", False),
+            "hint": (
+                "Sheets: spreadsheet artifacts with formulas, edited by everyone who may edit the artifact on one "
+                "shared draft and published as a read-only page with an xlsx download. OFF by default; off, creating "
+                "and changing Sheets answers 404 while published Sheets stay readable. Takes effect on the next request."
             ),
         },
         "session_projection_incremental": {

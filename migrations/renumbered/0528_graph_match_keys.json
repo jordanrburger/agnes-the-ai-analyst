@@ -20,7 +20,9 @@
     "0545_jobs_finished_idx",
     "0546_support_pull_state",
     "0547_mcp_source_everyone_scope",
-    "0548_artifact_comment_asset_refs"
+    "0548_artifact_comment_asset_refs",
+    "0549_artifact_content_kind",
+    "0550_sheet_drafts"
   ],
-  "stamp": "0549_graph_match_keys"
+  "stamp": "0551_graph_match_keys"
 }

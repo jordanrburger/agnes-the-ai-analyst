@@ -43,6 +43,26 @@ def edit_chat_path(title: object, artifact_id: str, page: dict | None = None) ->
     return "/chat?q=" + quote(prompt, safe="")
 
 
+def sheet_editor_path(artifact_id: str) -> str:
+    return f"/artifacts/sheet/{quote(str(artifact_id), safe='')}"
+
+
+def _sheets_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_sheets"))
+
+
+def _sheet_entry(artifact: dict, page: dict | None) -> EditEntry | None:
+    from app.switches import switch_value
+
+    if page is not None or not _sheets_enabled():
+        return None
+    if artifact.get("status") == "final" and not switch_value("artifact_settings_redesign"):
+        return EditEntry(state="final", route="sheet")
+    return EditEntry(state="edit", route="sheet")
+
+
 def page_edit_entry(app: Any, user: Any, artifact: dict, level: str | None, page_id: str) -> EditEntry | None:
     from src.repositories import artifact_pages_repo
 
@@ -62,6 +82,8 @@ def edit_entry(app: Any, user: Any, artifact: dict, level: str | None, page: dic
 
     if not at_least(level, "manage") or artifact.get("status") == "trashed":
         return None
+    if artifact.get("content_kind") == "sheet":
+        return _sheet_entry(artifact, page)
     if not bool(switch_value("artifact_web_editor")):
         return None
     if artifact.get("status") == "final" and not switch_value("artifact_settings_redesign"):

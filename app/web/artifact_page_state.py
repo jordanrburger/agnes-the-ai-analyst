@@ -28,6 +28,7 @@ READER_MENU_ITEM_META: dict[str, tuple[str, str]] = {
     "present": ("read", "Present as slides"),
     "versions": ("read", "Version history"),
     "markdown": ("read", "Download Markdown"),
+    "xlsx": ("read", "Download xlsx"),
     "chat": ("ai", "Ask {brand} / {brand} chat"),
     "copy_for_ai": ("ai", "Copy for an AI assistant"),
     "about": ("footer", "About artifacts"),
@@ -156,6 +157,8 @@ def reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
     hidden = set(pub.get("reader_menu_hidden") or [])
     items = []
     for key in READER_MENU_ITEMS:
+        if key == "xlsx" and pub.get("content_kind") != "sheet":
+            continue
         group, _ = READER_MENU_ITEM_META[key]
         items.append(
             {
