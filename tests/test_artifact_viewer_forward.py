@@ -438,10 +438,8 @@ def test_other_forwards_do_not_follow(hosts, viewer_switch, follows, suffix):
     assert follows == []
 
 
-@pytest.mark.parametrize(("home_mode", "followed"), [("index", False), ("authored", True)])
-def test_a_space_index_head_does_not_follow_on_its_forward(
-    hosts, viewer_switch, follows, monkeypatch, home_mode, followed
-):
+@pytest.mark.parametrize("home_mode", ["index", "authored"])
+def test_a_space_head_follows_on_its_forward_whatever_its_home(hosts, viewer_switch, follows, monkeypatch, home_mode):
     class _Spaces:
         def get(self, artifact_id):
             return {"artifact_id": artifact_id, "home_mode": home_mode}
@@ -452,4 +450,4 @@ def test_a_space_index_head_does_not_follow_on_its_forward(
     monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: _Spaces())
     response = reader.get(f"/p/{SHARE}", headers=NAVIGATION, follow_redirects=False)
     assert _target(response)[0] == f"{MAIN_URL}/artifacts/{ID}"
-    assert bool(follows) is followed
+    assert follows
