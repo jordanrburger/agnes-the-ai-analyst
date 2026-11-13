@@ -229,6 +229,64 @@ def test_an_agent_asks_for_the_hand_the_owner_takes_control_and_hands_back(world
     assert resolved == ["Handed back"] and resumed[0][0] == "s-1" and resumed[0][1].endswith("Done.")
 
 
+def _screens_world(world, monkeypatch, request_session):
+    from src.computers import config, hand, screens
+
+    started = []
+    items = [
+        {"agent_id": "a-b", "agent_name": "Bee", "session_id": "s-b", "display": ":101", "view_path": "/v/screen-2/"},
+        {"agent_id": "a-a", "agent_name": "Ann", "session_id": "s-a", "display": ":100", "view_path": "/v/screen-1/"},
+    ]
+    monkeypatch.setattr(computers_api, "browser_enabled", lambda: True)
+    monkeypatch.setattr(computers_api, "screens_enabled", lambda: True)
+    monkeypatch.setattr(config, "screens_enabled", lambda: True)
+    monkeypatch.setattr(hand, "computers_repo", lambda: world.repo)
+    monkeypatch.setattr(hand, "write_audit", lambda **kw: None)
+    monkeypatch.setattr(screens, "screens_for", lambda row: items)
+    monkeypatch.setattr(screens, "image_has_browser", lambda row: True)
+    monkeypatch.setattr(screens, "start_owner_browser", lambda row: started.append(row["id"]) or True)
+    monkeypatch.setattr(screens, "profile_for_session", lambda sid: screens.profile_key({"s-a": "a-a"}.get(sid)))
+    row = make(world, status="running")
+    if request_session:
+        row = world.repo.update(
+            row["id"],
+            hand_request_reason="Sign in",
+            hand_request_session_id=request_session,
+            hand_requested_at=hand.datetime.now(hand.UTC),
+        )
+    return row, started
+
+
+def test_taking_control_for_a_hand_request_hands_over_the_asking_agents_screen(world, monkeypatch):
+    row, started = _screens_world(world, monkeypatch, "s-a")
+    base = f"/api/v1/computers/{row['id']}"
+    held = world.http.post(f"{base}/take-control", headers=world.owner).json()
+    assert held["held"] is True
+    assert held["held_screen"]["view_path"] == "/v/screen-1/" and held["held_screen"]["agent_id"] == "a-a"
+    assert started == []
+    state = world.http.get(f"{base}/hold", headers=world.owner).json()
+    assert state["held_profile"] == "agent-a-a"
+    one = world.http.get(base, headers=world.owner).json()
+    assert one["held_screen"]["display"] == ":100"
+    assert [screen["display"] for screen in one["screens"]] == [":101", ":100"]
+
+
+def test_taking_control_with_no_hand_request_uses_the_owners_own_screen(world, monkeypatch):
+    row, started = _screens_world(world, monkeypatch, None)
+    base = f"/api/v1/computers/{row['id']}"
+    held = world.http.post(f"{base}/take-control", headers=world.owner).json()
+    assert (held["held"], held["held_screen"]) == (True, None)
+    assert started == [row["id"]]
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
+
+
+def test_a_hand_request_whose_agent_has_no_screen_falls_back_to_the_owners_screen(world, monkeypatch):
+    row, started = _screens_world(world, monkeypatch, "s-gone")
+    held = world.http.post(f"/api/v1/computers/{row['id']}/take-control", headers=world.owner).json()
+    assert (held["held"], held["held_screen"]) == (True, None)
+    assert started == [row["id"]]
+
+
 def test_an_agents_computer_is_created_on_start_and_shown_with_its_source(world):
     base = "/api/v1/agents/mine/computer"
     before = world.http.get(base, headers=world.owner).json()

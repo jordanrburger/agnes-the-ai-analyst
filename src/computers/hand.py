@@ -34,15 +34,71 @@ def state(row: dict[str, Any]) -> dict[str, Any]:
 def hold(row: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
     if row.get("held_by_user_id"):
         return row
+    target = _requested_screen(row)
     updated = computers_repo().update(row["id"], held_by_user_id=str(user["id"]), held_at=datetime.now(UTC))
-    _start_owner_browser(updated)
+    if target is None:
+        _start_owner_browser(updated)
     write_audit(
         user_email=user["email"],
         action="computer.hold",
-        details={"computer_id": row["id"], "requested": bool(row.get("hand_requested_at"))},
+        details={
+            "computer_id": row["id"],
+            "requested": bool(row.get("hand_requested_at")),
+            "agent_screen": target.get("view_path") if target else None,
+        },
         user_id=user["id"],
     )
     return updated
+
+
+def _request_session(row: dict[str, Any]) -> str | None:
+    session_id = row.get("hand_request_session_id")
+    requested_at = row.get("hand_requested_at")
+    if not session_id or not requested_at:
+        return None
+    held_at = row.get("held_at")
+    if row.get("held_by_user_id") and isinstance(held_at, datetime) and isinstance(requested_at, datetime):
+        if requested_at > held_at:
+            return None
+    return str(session_id)
+
+
+def _requested_screen(row: dict[str, Any]) -> dict[str, Any] | None:
+    from src.computers.config import screens_enabled
+
+    session_id = _request_session(row)
+    if not session_id or not screens_enabled():
+        return None
+    from src.computers import screens
+
+    profile = screens.profile_for_session(session_id)
+    items = screens.screens_for(row)
+    for item in items:
+        if item.get("session_id") == session_id:
+            return item
+    for item in items:
+        if screens.profile_key(item.get("agent_id")) == profile:
+            return item
+    return None
+
+
+def held_profile(row: dict[str, Any]) -> str | None:
+    from src.computers.config import screens_enabled
+
+    if not row.get("held_by_user_id") or not screens_enabled():
+        return None
+    session_id = _request_session(row)
+    if not session_id:
+        return None
+    from src.computers import screens
+
+    return screens.profile_for_session(session_id)
+
+
+def held_screen(row: dict[str, Any]) -> dict[str, Any] | None:
+    if not row.get("held_by_user_id"):
+        return None
+    return _requested_screen(row)
 
 
 def hand_back(row: dict[str, Any], user: dict[str, Any]) -> tuple[dict[str, Any], str | None]:

@@ -1,0 +1,2 @@
+### Fixed
+- **Take control after an agent asks for your hand now gives you that agent's own screen and browser.** With a screen for each agent, you used to work in your own browser while the agent that asked saw nothing change; now you work in the browser it was using, its browser waits while you hold it, and after Hand back it continues from the same page. Taking control with no request open is unchanged.

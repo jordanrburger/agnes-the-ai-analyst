@@ -42411,6 +42411,8 @@ export interface components {
             held: boolean;
             /** Held At */
             held_at?: string | null;
+            /** @description While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_screens` switch on and only on the single-computer read and the take-control answer. */
+            held_screen?: components["schemas"]["ScreenOut"] | null;
             /** Id */
             id: string;
             /** Is Default */
@@ -52876,6 +52878,8 @@ export interface components {
             held: boolean;
             /** Held At */
             held_at?: string | null;
+            /** @description While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_screens` switch on and only on the single-computer read and the take-control answer. */
+            held_screen?: components["schemas"]["ScreenOut"] | null;
             /** Id */
             id: string;
             /** Is Default */
@@ -63208,6 +63212,11 @@ export interface components {
             held: boolean;
             /** Held At */
             held_at?: string | null;
+            /**
+             * Held Profile
+             * @description With the `computer_screens` switch on and the hold taken for an agent's hand request: the browser profile of that agent (`agent-<id>` or `default`), whose browser tools wait; null otherwise.
+             */
+            held_profile?: string | null;
         };
         /** HomeAgent */
         HomeAgent: {

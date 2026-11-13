@@ -7,6 +7,7 @@ import {
   handControl,
   hasNoBrowser,
   parentPath,
+  screenLine,
   screenSrc,
   type Computer,
 } from './model'
@@ -133,5 +134,17 @@ describe('handControl', () => {
     expect(hasNoBrowser({ browser_ready: false })).toBe(true)
     expect(hasNoBrowser({ browser_ready: null })).toBe(false)
     expect(hasNoBrowser({})).toBe(false)
+  })
+})
+
+describe('screenLine while holding an agent’s screen', () => {
+  it('names the agent whose screen the owner controls', () => {
+    const computer = {
+      status: 'running',
+      held: true,
+      held_screen: { agent_name: 'Writer' },
+    } as unknown as Computer
+    expect(screenLine(computer)).toContain('You have control of Writer’s screen')
+    expect(screenLine({ ...computer, held_screen: null })).toContain('You have control.')
   })
 })

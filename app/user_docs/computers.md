@@ -54,7 +54,7 @@ When several of your agents work on one computer, each gets a screen and a brows
 
 The sites you sign in to on **Your screen** reach your agents. **Take control** opens a browser on your screen; sign in to what you need, then **Hand back**. {{ brand }} copies the cookies and local storage of the sites you visited into a login store for the computer, and each agent's browser starts with them, so an agent does not sign in again; an agent that is already working has them within about half a minute. If you limited the sites the browser may open, only those sites are copied. The store keeps no password you typed, but it does keep the session of a site, so treat it like your logins. {{ brand }} never shows its values to anyone, you included: `agnes computer login-store <computer>` lists the sites and counts, and `--clear` deletes it.
 
-**Take control** holds only your own screen: agents working on their own screens keep going. `agnes computer screens <computer>` lists the screens that are open.
+**Take control** holds only your own screen: agents working on their own screens keep going. The exception is a hand request: when you take control from an agent's **I need your hand**, you get that agent's screen and browser instead of your own, with the line "You have control of <agent>'s screen"; its browser waits, you work on the page it was on, and after **Hand back** it carries on from there. If that agent's browser has been closed meanwhile, you get your own screen as usual. `agnes computer screens <computer>` lists the screens that are open.
 
 ## Files
 

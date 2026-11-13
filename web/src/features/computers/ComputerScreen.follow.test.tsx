@@ -65,4 +65,31 @@ describe('a computer screen beside a conversation', () => {
       'Screen of My computer',
     )
   })
+
+  it('hands the owner the screen of the agent that asked, and only that one', () => {
+    const node = computer({
+      held: true,
+      held_screen: {
+        display: ':101',
+        agent_id: 'a2',
+        agent_name: 'Writer',
+        session_id: 'chat_two',
+        view_path: '/s/101',
+      },
+    })
+    const client = new QueryClient()
+    for (const src of [
+      screenSrc({ id: 'c1', view_path: '/s/100' }, false),
+      screenSrc({ id: 'c1', view_path: '/s/101' }, true),
+    ])
+      client.setQueryData(['computers', 'c1', 'screen-probe', src], true)
+    render(
+      <QueryClientProvider client={client}>
+        <ComputerScreen computer={node} follow={{ sessionId: 'chat_one' }} />
+      </QueryClientProvider>,
+    )
+    const frame = screen.getByTitle('Screen of Writer')
+    expect(frame.getAttribute('src')).not.toContain('view_only')
+    expect(screenSrc({ id: 'c1', view_path: '/s/100' }, false)).toContain('view_only=1')
+  })
 })
