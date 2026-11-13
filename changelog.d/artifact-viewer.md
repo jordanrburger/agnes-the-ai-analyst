@@ -158,3 +158,6 @@
   Lifecycle), Access (who can open it, the link and password, comments, who opens it), Details, Space and
   pages, Versions, Reader view, Live data, Notifications and Ownership (transfer and trash). In the title menu,
   "Link and password" is a plain "Rotate link…" when there is no password to manage.
+  In the settings sheet, fields, selects and buttons inside the grey groups sit on white so they stand out
+  from the group, and the active section in any side navigation uses the brand colour, like the main
+  sidebar's active page.

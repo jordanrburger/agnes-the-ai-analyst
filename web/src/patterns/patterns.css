@@ -3071,9 +3071,9 @@ html[data-ui-layout='rail'] .container .sidenav-page {
 }
 .sidenav__item[aria-current='page'],
 .sidenav__item[aria-current='true'] {
-  color: var(--ds-state-selected-ink);
+  color: var(--ds-primary-dark);
   font-weight: var(--fw-600, 600);
-  background: var(--ds-state-selected-bg);
+  background: var(--ds-primary-light);
 }
 .sidenav__select {
   display: none;
@@ -3129,6 +3129,12 @@ button.sidenav__item {
   padding: 0 var(--space-3);
   border-radius: var(--ds-radius-lg, 12px);
   background: var(--ds-surface-sunken);
+}
+.settings-sheet__pane .setting-group__rows :is([class~='tw:bg-muted'], [data-variant='secondary']) {
+  background-color: rgb(var(--card));
+}
+.settings-sheet__pane .setting-group__rows [data-variant='secondary']:hover:not(:disabled) {
+  background-color: color-mix(in oklab, rgb(var(--card)), var(--ds-text-primary) 6%);
 }
 .settings-sheet__pane .setting-row__label {
   font-weight: var(--fw-500, 500);
