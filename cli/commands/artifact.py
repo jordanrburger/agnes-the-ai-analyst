@@ -3292,6 +3292,10 @@ from cli.commands.artifact_page import page_app as _page_app
 
 artifact_app.add_typer(_page_app, name="page", rich_help_panel=_SECTION_FIND)
 
+from cli.commands.artifact_sheet import sheet_app as _sheet_app
+
+artifact_app.add_typer(_sheet_app, name="sheet", rich_help_panel=_SECTION_PUBLISH)
+
 from cli.commands.artifact_asset import asset_app as _asset_app
 
 artifact_app.add_typer(_asset_app, name="asset", rich_help_panel=_SECTION_FIND)

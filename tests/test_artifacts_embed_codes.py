@@ -790,6 +790,58 @@ def test_view_code_renders_live_data_and_counts_as_a_read(hosts, live_artifact, 
     assert [c["user_id"] for c in calls] == [OWNER]
 
 
+def test_view_code_data_token_reads_as_the_reader_not_as_view_as(hosts, live_artifact):
+    from app.api import artifacts_reader
+    from app.auth.jwt import verify_token
+    from src.source_access.principal import is_view_as
+
+    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}&view=1", headers=HTML)
+    token = _data_token(response.content)
+    claims = verify_token(token)
+    assert "vas" not in claims
+    assert claims["bnd"]["sb"] == "code" and claims["bnd"]["cadm"] == OWNER
+
+    readers: list[dict] = []
+
+    class _Recording:
+        def manifest_for(self, artifact, *, viewer=None):
+            readers.append(viewer)
+            return {"mode": "shared", "queries": [], "generation": 1}
+
+    app = hosts["reader"].app
+    app.dependency_overrides[artifacts_reader.live_data_dependency] = lambda: _Recording()
+    fresh = TestClient(app, base_url=BASE_URL)
+    assert fresh.get(f"/p/{SHARE}/data", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    assert [r["id"] for r in readers] == [OWNER] and not is_view_as(readers[0])
+
+
+def test_view_code_of_a_version_readers_do_not_see_carries_no_per_reader_data_token(hosts, live_artifact):
+    live_artifact["data_mode"] = "viewer"
+    code = _view_code(hosts["main"])
+    live_artifact["head_version"] = 2
+    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}&view=1", headers=HTML)
+    assert response.status_code == 200
+    assert b"data-token" not in response.content
+
+
+def test_view_code_of_a_version_readers_do_not_see_keeps_form_responses(hosts, live_artifact):
+    live_artifact.update(data_mode="viewer", form_responses=True)
+    code = _view_code(hosts["main"])
+    live_artifact["head_version"] = 2
+    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}&view=1", headers=HTML)
+    assert response.status_code == 200
+    assert b'data-form-responses="1"' in response.content
+    assert b"data-token" not in response.content
+
+
+def test_view_code_of_an_older_version_keeps_shared_data(hosts, live_artifact):
+    code = _view_code(hosts["main"])
+    live_artifact["head_version"] = 2
+    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}&view=1", headers=HTML)
+    assert response.status_code == 200
+    assert _data_token(response.content)
+
+
 def test_view_code_without_the_flag_and_flag_without_view_code_are_plain(hosts, live_artifact):
     _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}", headers=HTML))
     _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_code(hosts['main'])}&view=1", headers=HTML))

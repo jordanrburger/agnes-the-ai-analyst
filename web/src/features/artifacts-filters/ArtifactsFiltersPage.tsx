@@ -120,6 +120,7 @@ import {
 } from './searchPaging'
 import { NewArtifactDialog } from './NewArtifactDialog'
 import { AddToSpaceDialog, canEditSomeSpace, useSpaces } from './AddToSpaceDialog'
+import { NewSheetDialog } from '../artifact-sheet/NewSheetDialog'
 import { NewSpaceDialog } from './NewSpaceDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
@@ -319,6 +320,7 @@ export interface ArtifactsFiltersPageProps {
 export interface ArtifactSettings {
   space_reader_enabled?: boolean
   web_editor?: boolean
+  sheets?: boolean
   static_previews?: boolean
   public_links: boolean
   default_visibility: 'instance' | 'public'
@@ -904,6 +906,7 @@ export function ArtifactsFiltersPage({
   const [spacing, setSpacing] = useState<ArtifactRowData[] | null>(null)
   const spaceList = useSpaces(client, spacesOn)
   const canAddToSpace = spacesOn && (!spaceList.isSuccess || canEditSomeSpace(spaceList.data))
+  const [newSheetOpen, setNewSheetOpen] = useState(false)
   const [bulkRef, bulkHeight] = useElementHeight()
   const [newArtifactPreset, setNewArtifactPreset] = useState<
     { contentSystem?: string; writingStyle?: string; designSystem?: string } | undefined
@@ -933,6 +936,10 @@ export function ArtifactsFiltersPage({
   const openNewSpaceDialog = () => {
     newArtifactOpener.current = dialogOpener()
     setNewSpaceOpen(true)
+  }
+  const openNewSheetDialog = () => {
+    newArtifactOpener.current = dialogOpener()
+    setNewSheetOpen(true)
   }
   const [needsChannel, setNeedsChannel] = useState(false)
   const [watchTarget, setWatchTarget] = useState<{
@@ -2136,6 +2143,15 @@ export function ArtifactsFiltersPage({
                     hint: KIND_HINTS[PAGE],
                   },
                 ]),
+            ...(instanceSettings?.sheets === true
+              ? [
+                  {
+                    label: 'New sheet',
+                    onClick: openNewSheetDialog,
+                    hint: 'A spreadsheet with formulas, empty or from an .xlsx file.',
+                  },
+                ]
+              : []),
             ...(appsMerged && apps.data?.enabled
               ? [
                   {
@@ -2657,6 +2673,15 @@ export function ArtifactsFiltersPage({
           webEditor={instanceSettings?.web_editor === true}
           preset={newArtifactPreset}
         />
+        {instanceSettings?.sheets === true && (
+          <NewSheetDialog
+            open={newSheetOpen}
+            onOpenChange={(next) => {
+              setNewSheetOpen(next)
+              if (!next) window.setTimeout(() => newArtifactOpener.current?.focus(), 0)
+            }}
+          />
+        )}
       </div>
     </TooltipProvider>
   )

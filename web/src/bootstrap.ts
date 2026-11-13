@@ -180,6 +180,8 @@ export const BootstrapSchema = z.object({
   artifacts: z
     .object({
       web_editor: z.boolean().optional(),
+      sheets: z.boolean().optional(),
+      sheet_engine_version: z.string().nullish(),
       space_reader_enabled: z.boolean().optional(),
       confluence_import_enabled: z.boolean().optional(),
       editor_assistant: z

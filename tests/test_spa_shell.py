@@ -904,6 +904,8 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "confluence_import_enabled": False,
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
+        "sheets": False,
+        "sheet_engine_version": "",
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": True,
         "public_links": False,

@@ -45,6 +45,8 @@ class ArtifactsPageData(BaseModel):
     confluence_import_enabled: bool = False
     web_editor: bool
     editor_assistant: EditorAssistant
+    sheets: bool = False
+    sheet_engine_version: str = ""
     edit_prompt: str
     static_previews: bool
     public_links: bool

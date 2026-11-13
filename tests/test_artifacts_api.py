@@ -45,6 +45,9 @@ class _FakeEngine:
     def begin(self):
         return _FakeTxn()
 
+    def connect(self):
+        return _FakeTxn()
+
 
 class _FakeTxn:
     def __enter__(self) -> _FakeConn:
@@ -96,6 +99,7 @@ class FakeArtifactsRepo:
         content_system_ref=None,
         writing_style_ref=None,
         origin="person",
+        content_kind="document",
     ) -> dict:
         pub_id = self._new_id("pub_")
         row = {
@@ -105,6 +109,7 @@ class FakeArtifactsRepo:
             "created_by_agent_id": created_by_agent_id,
             "created_by_context": created_by_context,
             "origin": origin,
+            "content_kind": content_kind,
             "title": title or "Untitled",
             "visibility": visibility,
             "instance_audience": instance_audience,
@@ -190,7 +195,7 @@ class FakeArtifactsRepo:
         ]
         return decorated[offset : offset + limit], len(decorated)
 
-    def get_in(self, conn, artifact_id: str, *, for_update: bool = False) -> dict | None:
+    def get_in(self, conn, artifact_id: str, *, for_update: bool = False, include_import: bool = False) -> dict | None:
         """:meth:`get`, in the caller's (fake) transaction — no real locking,
         an in-memory stand-in has nothing else to race with."""
         return self.get(artifact_id)
@@ -283,6 +288,7 @@ class FakeArtifactsRepo:
         publish_token=None,
         inherit_keywords=False,
         properties=None,
+        workbook_key=None,
     ) -> None:
         if inherit_keywords and keywords is None:
             head = self._versions.get((artifact_id, self._pubs[artifact_id].get("head_version")))
@@ -305,6 +311,7 @@ class FakeArtifactsRepo:
             "source_type": source_type,
             "html_key": html_key,
             "source_key": source_key,
+            "workbook_key": workbook_key,
             "html_bytes": 0,
             "source_bytes": 0,
             "html_sha256": None,
@@ -331,6 +338,7 @@ class FakeArtifactsRepo:
         cover_key=None,
         cover_sha256=None,
         inherit_keywords=False,
+        workbook_bytes=0,
     ) -> None:
         v = self._versions[(artifact_id, number)]
         v.update(

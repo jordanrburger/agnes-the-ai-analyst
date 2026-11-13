@@ -9,7 +9,11 @@ import {
   readersBody,
 } from './settings'
 
-const artifact = (over: Partial<ArtifactDetail> = {}): ArtifactDetail => ({ id: 'a1', ...over })
+const artifact = (over: Partial<ArtifactDetail> = {}): ArtifactDetail => ({
+  id: 'a1',
+  content_kind: 'document',
+  ...over,
+})
 const item = (key: string, checked = true): ReaderMenuItem => ({
   key,
   group: 'read',
