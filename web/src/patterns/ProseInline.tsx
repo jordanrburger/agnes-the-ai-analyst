@@ -38,7 +38,9 @@ const INLINE_COMPONENTS: MarkdownComponents = {
   a: ExternalLink,
 }
 
-const { img: _hiddenImage, ...INLINE_WITH_IMAGES } = INLINE_COMPONENTS
+const INLINE_WITH_IMAGES: MarkdownComponents = Object.fromEntries(
+  Object.entries(INLINE_COMPONENTS).filter(([name]) => name !== 'img'),
+)
 
 export interface ProseInlineProps {
   source: string
