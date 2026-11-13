@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0545_jobs_finished_idx"
+    "0545_jobs_finished_idx",
+    "0546_support_pull_state"
   ],
-  "stamp": "0546_session_classification"
+  "stamp": "0547_session_classification"
 }

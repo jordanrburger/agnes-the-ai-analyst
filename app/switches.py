@@ -429,7 +429,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             'The shipped workspace prompt gains an "Answer card" section: an answer with one headline number '
             "declares it in its sources block as kpi, period, compare and filter lines, and the chat returns the "
-            "parsed card with the message's sources. Off: the section is left out and no card is returned."
+            "parsed card with the message's sources, which the web chat, Teams and Slack (with slack_rich_replies "
+            "also on) draw as a number tile. "
+            "Off: the section is left out and no card is returned."
         ),
     ),
     Switch(
@@ -775,6 +777,43 @@ SWITCHES: tuple[Switch, ...] = (
             "report (op rebind) before delivering it, and the earlier key shows as 'follows <key>'. "
             "Needs a support intake that answers op rebind. Off: such a report refuses replies with "
             "409 replies_closed, as before."
+        ),
+    ),
+    Switch(
+        name="support_pull_inbound",
+        purpose="rollout",
+        issue=7392,
+        introduced="2026-11-13",
+        config_keys=("features", "support_pull_inbound"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lets support.inbound be set to pull: an instance the support tracker cannot reach asks it for "
+            "changes every support.pull_interval seconds (op changes) and applies them the way POST "
+            "/api/support/changes does, so the mirror works both ways with no inbound route. Needs a support "
+            "intake that answers op changes. Off: support.inbound is read as push, as before."
+        ),
+    ),
+    Switch(
+        name="support_inbound",
+        purpose="config",
+        config_keys=("support", "inbound"),
+        env_var="",
+        kind="select",
+        options=("push", "pull"),
+        default="push",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "How support tracker changes reach this instance. push: the tracker calls POST "
+            "/api/support/changes, authenticated with the push secret. pull: this instance asks the tracker "
+            "for them every support.pull_interval seconds with the intake secret, and needs no push secret "
+            "or inbound route. pull takes effect only while the support_pull_inbound switch is on."
         ),
     ),
     Switch(
@@ -5281,7 +5320,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Server resources for admins: a card on the /admin dashboard with the data disk (used, free, a bar, "
             "graded by the disk guard's floor), the size of the synced extracts per source, memory (host and "
             "container limit) and CPU (cores, container quota, load), `GET /api/admin/dashboard/resources`, "
-            "`agnes admin resources`, and a \"Data disk almost full\" row in Needs fixing when the disk is at or "
+            '`agnes admin resources`, and a "Data disk almost full" row in Needs fixing when the disk is at or '
             "below twice the floor. Off: none of these exist and the route answers 404, as before. Live, read on "
             "every request."
         ),
@@ -5409,8 +5448,52 @@ SWITCHES: tuple[Switch, ...] = (
             "`client_session_projections`, instead of the whole session on every batch. The rows are the same as "
             "a full projection; a run falls back to the full projection whenever it cannot prove that, and every "
             "job result says which path it took and why (`projection`, `fallback`). Sessions with an uploaded "
-            "transcript merged in always project in full. Off: every run projects the whole session, as before. "
-            "Postgres only. Read on every job."
+            "transcript merged in project in full unless `session_projection_merged_incremental` is on. Off: every "
+            "run projects the whole session, as before. Postgres only. Read on every job."
+        ),
+    ),
+    Switch(
+        name="session_projection_reattribution",
+        purpose="rollout",
+        issue=5359,
+        introduced="2026-11-13",
+        config_keys=("features", "session_projection_reattribution"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Marketplace changes without full re-projections: when the marketplace lookup changed since a "
+            "session's projection checkpoint (a curated plugin added, a store entity approved, hidden or "
+            "archived), the incremental projection re-resolves `source` and `ref_id` of the session's stored "
+            "`usage_events` rows in place and stays incremental, instead of projecting the whole session again. "
+            "The rows are the same as a full projection. Each job result carries `reattributed`, the number of "
+            "stored rows it re-attributed in place (0 on a full run, which rewrites every row). Needs "
+            "`session_projection_incremental`. Off: a lookup change makes the next run of "
+            "every session a full one, as before. Postgres only. Read on every job."
+        ),
+    ),
+    Switch(
+        name="session_projection_merged_incremental",
+        purpose="rollout",
+        issue=5359,
+        introduced="2026-11-13",
+        config_keys=("features", "session_projection_merged_incremental"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Incremental projection for sessions with an uploaded transcript merged in: such a session keeps a "
+            "projection checkpoint, carrying the working directory of each agent, so the telemetry batches after "
+            "an upload are projected incrementally. A run falls back to the full projection while the "
+            "transcript's own events are still inside the window (`fallback` `file_window`); each upload is one "
+            "full run. Needs `session_projection_incremental`. Off: these sessions always project in full "
+            "(`fallback` `merged_upload`), as before. Postgres only. Read on every job."
         ),
     ),
     Switch(
@@ -5681,6 +5764,26 @@ SWITCHES: tuple[Switch, ...] = (
             "everyone else, labels it for admins, and its successor lists what it replaces. Off: marks are "
             "kept but ignored, and setting one answers 404. Postgres only. Live: cached for up to five minutes and "
             "cleared when the setting is saved or a table is edited."
+        ),
+    ),
+    Switch(
+        name="table_connection_edit",
+        purpose="rollout",
+        issue=7394,
+        introduced="2026-11-13",
+        config_keys=("features", "table_connection_edit"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Choose a table's source connection: the Connection field in the Edit panel of a Keboola table "
+            "on Admin > Tables, the `connection_id` argument of the MCP tool `admin_register_table` and the "
+            "MCP tool `admin_update_table`. Off: the field is not shown, the MCP tool is hidden from "
+            "`tools/list` and `connection_id` is refused over MCP; `PUT /api/admin/registry/{id}`, "
+            "`POST /api/admin/register-table` and the CLI keep accepting `connection_id`. Read on every request."
         ),
     ),
     Switch(

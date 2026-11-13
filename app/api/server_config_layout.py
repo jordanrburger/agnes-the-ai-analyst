@@ -603,6 +603,28 @@ FIELDS: dict[str, _Field] = {
         "help": "How often, in seconds, to retry support reports that failed to send. "
         "Use a multiple of 60, at least 60.",
     },
+    "support.inbound": {
+        "label": "How support tracker changes arrive",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Pull is for an instance the support tracker cannot reach. It needs the switch to pull "
+        "changes from the support tracker.",
+        "control": "radio",
+        "option_labels": {
+            "push": ["The tracker sends them", "The support tracker calls this instance, with the push secret"],
+            "pull": ["This instance pulls them", "Every few minutes, with the intake secret. No push secret"],
+        },
+    },
+    "support.pull_interval": {
+        "label": "Pull support tracker changes every",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How often, in seconds, this instance pulls support tracker changes. "
+        "Use a multiple of 60, at least 60. Default 300.",
+    },
     "group_sources.okta.enabled": {
         "label": "Okta group sync on",
         "area": "access",
@@ -3598,6 +3620,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
     },
+    "features.support_pull_inbound": {
+        "label": "Pull changes from the support tracker",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Lets support tracker changes be pulled, for an instance the support tracker cannot reach. "
+        "Off by default. Turn it on only once the support intake answers changes.",
+        "control": "toggle",
+    },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
         "area": "integrations",
@@ -4003,6 +4034,15 @@ FIELDS: dict[str, _Field] = {
         "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
         "control": "toggle",
     },
+    "features.table_connection_edit": {
+        "label": "Choose a table's connection",
+        "area": "data",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets an admin choose which source connection a Keboola table is read from: in the table's Edit "
+        "panel and over MCP (register with a connection, edit a registered table). Off by default.",
+        "control": "toggle",
+    },
     "features.cant_answer_reports": {
         "label": "Can't-Answer Reports and Data Requests",
         "area": "knowledge",
@@ -4048,6 +4088,24 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Builds the usage rows of a live Claude Code or Codex session from its last few minutes instead "
         "of the whole session on every batch, with the same result. Each projection job names the path it took.",
+        "control": "toggle",
+    },
+    "features.session_projection_reattribution": {
+        "label": "Re-attribute instead of re-projecting after marketplace changes",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "When a store or plugin change alters how skills are attributed, updates the attribution of each "
+        "live session's usage events in place instead of rebuilding the whole session. Needs incremental projection.",
+        "control": "toggle",
+    },
+    "features.session_projection_merged_incremental": {
+        "label": "Project sessions with an uploaded transcript incrementally",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Keeps projecting a live session incrementally after its uploaded transcript was merged in, instead "
+        "of rebuilding it on every batch. Needs incremental projection.",
         "control": "toggle",
     },
     "features.directory": {

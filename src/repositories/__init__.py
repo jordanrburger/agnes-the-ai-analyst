@@ -111,6 +111,7 @@ __all__ = [
     "notifications_script_repo",
     "notifications_inbox_repo",
     "admin_queue_notification_state_repo",
+    "support_pull_state_repo",
     "admin_queue_items_repo",
     # Telemetry
     "session_processor_state_repo",
@@ -1269,6 +1270,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "admin_queue_notification_state": {
         PG: ("src.repositories.admin_queue_notification_state_pg", "AdminQueueNotificationStatePgRepository"),
+    },
+    "support_pull_state": {
+        PG: ("src.repositories.support_pull_state_pg", "SupportPullStatePgRepository"),
     },
     "admin_queue_items": {
         PG: ("src.repositories.admin_queue_items_pg", "AdminQueueItemsPgRepository"),
@@ -2464,6 +2468,11 @@ def notifications_inbox_repo() -> Any:
 def admin_queue_notification_state_repo() -> Any:
     """Last announced count per admin queue (PG-only)."""
     return _build("admin_queue_notification_state")
+
+
+def support_pull_state_repo() -> Any:
+    """The support mirror's pull cursor and pending results (PG-only)."""
+    return _build("support_pull_state")
 
 
 def admin_queue_items_repo() -> Any:

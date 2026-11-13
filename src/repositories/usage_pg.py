@@ -2129,6 +2129,25 @@ class UsagePgRepository:
         with self._engine.begin() as conn:
             return self.replace_events_in(conn, session_file, rows, processor_version=processor_version)
 
+    def reattribute_in(self, conn: sa.Connection, session_file: str, lookup: Any) -> int:
+        rows = conn.execute(
+            sa.text(
+                "SELECT id, skill_name, subagent_type, command_name, source, ref_id FROM usage_events "
+                "WHERE session_file = :sf AND (skill_name IS NOT NULL OR subagent_type IS NOT NULL "
+                "OR command_name IS NOT NULL OR source <> 'builtin')"
+            ),
+            {"sf": session_file},
+        ).all()
+        changed = []
+        for row in rows:
+            source, parent, _name, _type = lookup.resolve_names(row.skill_name, row.subagent_type, row.command_name)
+            ref_id = parent or None
+            if (source, ref_id) != (row.source, row.ref_id):
+                changed.append({"id": row.id, "source": source, "ref_id": ref_id})
+        if changed:
+            conn.execute(sa.text("UPDATE usage_events SET source = :source, ref_id = :ref_id WHERE id = :id"), changed)
+        return len(changed)
+
     def replace_events_in(
         self,
         conn: sa.Connection,

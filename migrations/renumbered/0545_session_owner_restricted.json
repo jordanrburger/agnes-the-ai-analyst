@@ -1,7 +1,8 @@
 {
   "apply": [
     "0544_semantic_dataset_links",
-    "0545_jobs_finished_idx"
+    "0545_jobs_finished_idx",
+    "0546_support_pull_state"
   ],
-  "stamp": "0547_session_owner_restricted"
+  "stamp": "0548_session_owner_restricted"
 }
